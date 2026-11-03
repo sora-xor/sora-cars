@@ -95,9 +95,9 @@ best clear-road time per yen from a stock car.
 | Yokohama | Daichi | Intake → boost controller → cams → intercooler → torque six → big turbine → tyres → coilovers → rally |
 | Nikko | Jun | Intake → roll cage → boost controller → intercooler → tyres → coilovers → twin turbo |
 
-On the current report Yui's intake podiums 98% of the time on Hakone's first
-night (nothing 93%, controller 96%, tyres 76%, cage 77%), and Daichi's
-controller 52% on Yokohama's (nothing 40%, tyres 28%, cage 30%).
+On the current report Yui's intake podiums 99.6% of the time on Hakone's first
+night (nothing 98%, controller 99%, tyres 91%, cage 95%), and Daichi's
+controller 70% on Yokohama's (nothing 57%, tyres 44%, cage 46%).
 
 Until November 2026 each step was the part that saved rookies and regulars the
 most time per yen on a clear road from a stock car. That rule put sport tyres
@@ -265,7 +265,10 @@ the Arcade circuits are flat out (below):
 
 - **Club** drivers, your crew and the club-night regulars, never fire the boost.
 - **Pro** drivers wait for 85% of a tank and hold the burst; **ace** drivers wait
-  for 95%. Both boost past a car once their path is clear.
+  for 95%. Both boost past a car once their path is clear and no sharp bend
+  is coming.
+- Every AI driver pulls out only for a car slower than it would go, and tucks
+  back in behind one it gains nothing on.
 - **Ace** drivers drift through every bend when their build has drift charge.
 
 Story rivals use `STORY_REI` / `STORY_TORU`: Rei from chapter ID 2 (boost build,
@@ -339,39 +342,40 @@ re-measured.
   per ¥1k each). The plan's 40 and 12 seeds put it behind, at 3.0 ticks a race,
   and past the tier's 3× spread. At ¥8k it leads by 12% over the larger sample
   (0.45 against 0.40) and 7% on the plan's seeds.
-- A finished car is 8–16% faster than stock (12.5–14.6% measured).
+- A finished car is 8–16% faster than stock (12.5–14.2% measured).
 - The fields form a ladder for a pro starting 7th, raced in 32 lanes on each
   track, 0.15 m apart and within 2.4 m of its line (96 races per build; it was
   eight lanes 0.3 m apart, 24 races). Lanes further out run beside the rail: at
   0.3 m steps a ¥120k car podiumed Championship only from 3.9–4.5 m off its
   line. One AI race is chaotic. A finished car placed 4th, 4th and 7th from that
   grid spot and podiumed 15 times in 18 from the slots around it. A car boxed in
-  from the start can sit behind the pack all race and never boost: ¥60k placed
-  4th that way in one club-night race of 24, while it podiums 95 times in 96. So
+  from the start used to sit behind the pack all race and never boost: ¥60k
+  placed 4th that way in one club-night race of 24 and podiumed 95 times in 96.
+  Since the AI stopped running three wide (November 2026) it podiums all 96. So
   a rung that always podiums, or never does, may lose at most two of its 96
   races the other way. That is sharper than every one of 24 races, both ways. A
   true 95% podium rate fails it 86% of the time (71% for 24 of 24), and a true
   99% rate passes it 93% of the time (79%). A stock car cannot podium club night
   every time, but ¥60k always does. Touge and Championship never podium a stock
   car and ¥120k respectively and always podium ¥420k; Legends never podiums
-  ¥180k, and a finished car podiums at least two times in three (83 of 96).
+  ¥180k, and a finished car podiums at least two times in three (79 of 96).
   Legends' rivals are built from ¥400k: at ¥420k one of them carried the
   wind-tunnel body and, with passes slower on the gentler keyboard wheel, a
   finished car podiumed only 11 times in 24 (20 on the earlier handling).
 - With equal cars a regular clears every story chapter at least half the time
-  (Hakone and Nikko 11 times in 12 or more, Yokohama 8 in 12). Against the
-  tuned rivals a stock regular still wins through the harbor chapters IDs 4 and 7
-  more often than not.
+  (12 times in 12 on every chapter; Yokohama was 8 in 12 while the AI ran three
+  wide). Against the tuned rivals a stock regular still wins through the harbor
+  chapters IDs 4 and 7 more often than not.
 - On the first harbor night (96 seeds) a rookie with the crew's picks as rookies
   have them there, Yui's intake and Daichi's boost controller (¥22k), clears it
-  50% of the time: three times as often as in a stock car (16%), and over twice as
-  often as when the same funds (¥25.4k after a Hakone second place) go
-  cheapest-first on tyres, coilovers, a roll cage and bumpers (¥25k, 19%). The
+  67% of the time: about twice as often as in a stock car (34%) or when the same
+  funds (¥25.4k after a Hakone second place) go cheapest-first on tyres,
+  coilovers, a roll cage and bumpers (¥25k, 38%). The
   report keeps every seed's result, and the test holds the picks at least 20
   points above stock and 10 above cheapest-first, with the seed-by-seed gain
-  above zero at a one-sided 95% bound (0.21 measured: the picks win 36 seeds
-  that cheapest-first loses, the reverse 6). ¥46k of engine and boost
-  parts clears it 56% of the time: a harbor pack race rewards top speed, and a
+  above zero at a one-sided 95% bound (0.19 measured: the picks win 35 seeds
+  that cheapest-first loses, the reverse 7). ¥46k of engine and boost
+  parts clears it 84% of the time: a harbor pack race rewards top speed, and a
   rookie cannot afford those parts by then. This check used to compare Daichi's
   three picks (¥28k) with ¥46k of engine and ¥32k of chassis parts on 12 seeds;
   the picks only came out ahead by chance (at 36 seeds the engine parts won on
@@ -398,21 +402,20 @@ after 15 tries counts as a wall. It holds:
   of the time (56% for none in 16), and one that walls off 1% passes it 86% of
   the time (85%). The crew's picks must never stall.
 - In Act 3, a regular on the crew's picks beats the faster of Rei and Toru on the
-  first try by under two seconds on average (0.8 s); casual builds (−1.1 s and
-  −0.8 s) and rookies (−2.7 s) lose that first race to her.
+  first try by under two seconds on average (1.6 s); casual builds (−1.4 s and
+  −0.5 s) and rookies (−2.1 s) lose that first race to her.
 
 | Garage habit (64 runs each) | Races to finish the story | Act 3 lead over the faster rival |
 | --- | --- | --- |
-| Crew's picks: rookie / regular | 14.5 / 12.1 | −2.7 s / 0.8 s |
-| Cheapest first: rookie / regular | 19.0, 1 stall (ID 1) / 12.5 | −3.5 s / −1.1 s |
-| Priciest first: rookie / regular | 15.0 / 12.2 | −2.7 s / −0.8 s |
-| Never buys: rookie / regular | 43.5, stalls in Yokohama / 23.0, stalls at the showdown | −6.9 s / −4.5 s |
+| Crew's picks: rookie / regular | 13.2 / 12.0 | −2.1 s / 1.6 s |
+| Cheapest first: rookie / regular | 16.5 / 12.0 | −3.8 s / −1.4 s |
+| Priciest first: rookie / regular | 13.8 / 12.0 | −3.6 s / −0.5 s |
+| Never buys: rookie / regular | 31.9, 44 stalls at the showdown / 18.4, 10 stalls at the showdown | −5.0 s / −3.9 s |
 
-Cheapest-first rookies still stall once in 64, on the first harbor night (ID 1).
-They clear only 22% of tries there (63 in 285), because the roll cage and tyres
-they buy first run a rookie starting 7th into the car ahead (see the findings
-below). The check passes with that one wall but sits near its limit; the
-start-line nudge is left for a follow-up.
+Cheapest-first rookies no longer stall. On the first harbor night (ID 1) they
+clear 31% of tries (64 in 209; 22% while the AI ran three wide), because the
+roll cage and tyres they buy first still run a rookie starting 7th into the car
+ahead (see the findings below). The start-line nudge is left for a follow-up.
 
 ### Findings that shaped the tree
 
@@ -438,6 +441,15 @@ start-line nudge is left for a follow-up.
   Club drivers no longer boost, so a rookie with the crew's first picks can win
   the first chapter. Toru's showdown car came down from ¥90k to ¥60k, where
   rookies on the crew's picks stopped stalling.
+- **Equal AI cars ran three wide.** The AI pulled out whenever a lane beside
+  the car ahead was open, so equal club cars spent most of a flat-out race in
+  the passing lanes, gaining nothing, and boxed in faster cars and the player
+  alike. Since November 2026 a driver pulls out only for a car slower than it
+  would go (`docs/driving-model.md`). Club fields run in line, a ¥60k pro
+  podiums every club night, and the story got easier: on the first harbor night
+  rookies clear 67% on the crew's picks (was 50%), 34% in a stock car (16%) and
+  38% cheapest-first (19%). A stock rookie finishes the story in 31.9 races
+  (43.5), and a regular on the picks beats Rei in Act 3 by 1.6 s (0.8 s).
 - **Launch traction loses a story race from the player's grid spot.** The
   player starts 7th, 1.6 m behind the car in front, so tyres or a roll cage on
   an otherwise stock launch run a rookie into it at the start. Those parts pay on

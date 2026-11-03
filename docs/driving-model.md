@@ -205,14 +205,32 @@ though their deadband means it rarely changes a key for them. The AI moves
 off the line for traffic, and back, at 8 m/s: away from a bend the wheel winds
 on slowly at speed, and a sudden swerve overshot into the rails (instant moves
 doubled the AI's rail contact at Harbor Run), while at 5 m/s a quicker car
-stayed boxed in behind the pack. The Arcade
+stayed boxed in behind the pack. It remembers where it was allowed to aim
+after keeping 2 m from a car alongside; remembering where it wanted to go let
+the move run on while a car held it there, then swung it across the next car's
+line. It pulls out only for a car slower than it would go itself: its top
+speed, or the boost's with a ready tank. A car at the rev limiter cruises
+0.6–0.7 m/s below its top speed, and out of the slipstream an equal car gains
+nothing, so equal cars now stay in line. They used to pull out whenever a lane
+was open: each club car spent over half of a flat-out race in the passing
+lanes, gaining nothing, three wide. A faster car behind them had no clear
+path to boost through, and a ¥60k pro finished a club night 4th with a full
+tank. A driver that gains less than 1.5 m in 2 s on the car it is passing
+tucks back in behind it and tries that car again after 3 s. The Arcade
 circuits' bends are 253–760 m in radius, so there no bend limits that speed, no
 driver brakes and the engine holds the rev limiter; the drivers differ in how
 they use the boost. A burst's extra speed coasts down slowly, so long bursts
 gain far more than short ones: club drivers never fire it, pro drivers wait for
 85% of a tank and ace drivers for 95%. A driver boosts past a car once its own
-path is clear, and an ace whose build has drift charge drifts through every
-bend. The AI has not been calibrated against measured human lap times. The
+path is clear and the racing line ahead stays gentler than a radius of about
+670 m for 1.5 s, the keyboard drivers' limit for a burst. Nearly every hard
+rail hit in the Championship and Legends fields came within a second of a burst
+into one of the 250–400 m bends: the boost loads the rear tyres and the car
+slides across into the outside rail. On the racing line the AI still boosts
+into those bends; keeping it out of them there too ended almost all of those
+hits, but Rei's boost builds then lost about a second and a half to the
+reference drivers in Act 3. An ace whose build has drift charge drifts through
+every bend. The AI has not been calibrated against measured human lap times. The
 garage balance, and the race time each part card shows (`RACE_GAINS`), are
 measured on this model with the AI and with keyboard reference drivers that
 steer late, lift and brake when they run wide and keep their own boost habits;
