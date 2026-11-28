@@ -59,7 +59,7 @@ import { streetScene, type StreetScene } from './period-city/street-scenes';
 import { setPeriodCityGolden } from './period-city/materials';
 import { periodCityForestVegetationGround, type PeriodLocals } from './period-city/layout';
 import { SIGN_REGIONS } from './period-city/signs';
-import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, crownTranslucencyGlsl, LEAF_HASH_GLSL, leafGrowthGlsl, roadsideLeafGrowth } from './autumn-foliage';
+import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, crownThin, crownThinGlsl, crownTranslucencyGlsl, LEAF_HASH_GLSL, leafGrowthGlsl, roadsideLeafGrowth } from './autumn-foliage';
 import { CarFleet, plateTexture, raceNumberTexture } from './period-cars/fleet';
 import { pavingUniforms } from './paving-joints';
 import { compileFor, materialTextures, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
@@ -238,9 +238,11 @@ function mapleCrownLight(material: THREE.MeshStandardMaterial, amount: { value: 
     shader.uniforms.soraLampWindowReach = lampWindowReach;
     // Dusk on the maples, leaf by leaf (round eighteen: autumn-foliage.ts crownDuskGlsl).
     shader.uniforms.soraCrownDusk = crownDusk;
+    // Round twenty: whole inner sprays folded away (autumn-foliage.ts crownThin).
+    shader.uniforms.soraCrownThin = crownThin;
     shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'attribute vec4 leafCentre;\nuniform vec3 soraLeafGrowth;\nvarying vec4 vSoraClip;\nvarying float vSoraLeaf;\nvoid main() {')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>${leafGrowthGlsl('soraLeafGrowth')}\n${LEAF_HASH_GLSL}`)
+      .replace('void main() {', 'attribute vec4 leafCentre;\nuniform vec3 soraLeafGrowth;\nuniform float soraCrownThin;\nvarying vec4 vSoraClip;\nvarying float vSoraLeaf;\nvoid main() {')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>${leafGrowthGlsl('soraLeafGrowth')}${crownThinGlsl('soraCrownThin')}\n${LEAF_HASH_GLSL}`)
       .replace('#include <project_vertex>', '#include <project_vertex>\nvSoraClip = gl_Position;');
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `uniform vec3 soraCrownLight; uniform float soraMapleLight; uniform float soraMapleLeaves;
@@ -271,7 +273,7 @@ void main() {
   ${crownDuskGlsl('soraCrownDusk.x * soraMapleLeaves', 'soraCrownDusk', 'vSoraLeaf', 'soraLampAdd')}
   #include <opaque_fragment>`);
   };
-  material.customProgramCacheKey = () => `${baseKey()}:sora-maple-light-v8`;
+  material.customProgramCacheKey = () => `${baseKey()}:sora-maple-light-v9`;
 }
 
 /**

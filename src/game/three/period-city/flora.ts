@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, floraLeafGrowth, LEAF_HASH_GLSL, leafGrowthGlsl } from '../autumn-foliage';
+import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, crownThin, crownThinGlsl, floraLeafGrowth, LEAF_HASH_GLSL, leafGrowthGlsl } from '../autumn-foliage';
 import { withCanopyGaps } from '../canopy-gaps';
 import { seeded } from './layout';
 
@@ -43,9 +43,10 @@ class Part {
   /** Each vertex's leaf centre and whether it grows with distance (w 0; autumn-foliage.ts leafGrowthGlsl). */
   readonly centres: number[] = [];
   get count(): number { return this.positions.length / 3; }
-  vertex(p: V3, n: V3, u: number, v: number, c: THREE.Color, centre?: V3): number {
+  vertex(p: V3, n: V3, u: number, v: number, c: THREE.Color, centre?: V3, spray = 0): number {
     this.positions.push(p.x, p.y, p.z); this.normals.push(n.x, n.y, n.z); this.uvs.push(u, v); this.colors.push(c.r, c.g, c.b);
-    if (centre) this.centres.push(centre.x, centre.y, centre.z, 0); else this.centres.push(p.x, p.y, p.z, 1);
+    // A growing leaf's w: 0, or its inner spray's own value (.05-.45; autumn-foliage.ts crownThin).
+    if (centre) this.centres.push(centre.x, centre.y, centre.z, spray); else this.centres.push(p.x, p.y, p.z, 1);
     return this.count - 1;
   }
   geometry(): THREE.BufferGeometry {
@@ -93,7 +94,7 @@ const GRASS_CELLS = [0, 1, 2, 3].map(i => cell(i * 256, 1280, 256));
  * normal blends the card's facing with `volume` (the crown's outward direction at the card).
  */
 function card(part: Part, c: V3, facing: V3, volume: V3, size: number, turn: number, uv: readonly number[], colour: THREE.Color, stretch = 1,
-  grows = false): void {
+  grows = false, spray = 0): void {
   const helper = Math.abs(facing.y) < .95 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
   const across = new THREE.Vector3().crossVectors(helper, facing).normalize(), up = new THREE.Vector3().crossVectors(facing, across);
   const a = across.clone().multiplyScalar(Math.cos(turn)).addScaledVector(up, Math.sin(turn)).multiplyScalar(size);
@@ -101,10 +102,10 @@ function card(part: Part, c: V3, facing: V3, volume: V3, size: number, turn: num
   const n = facing.clone().multiplyScalar(.35).addScaledVector(volume, .65).normalize();
   const [u0, v0, u1, v1] = uv as [number, number, number, number], base = part.count, p = new THREE.Vector3();
   const centre = grows ? c : undefined;
-  part.vertex(p.copy(c).sub(a).sub(b), n, u0, v0, colour, centre);
-  part.vertex(p.copy(c).add(a).sub(b), n, u1, v0, colour, centre);
-  part.vertex(p.copy(c).add(a).add(b), n, u1, v1, colour, centre);
-  part.vertex(p.copy(c).sub(a).add(b), n, u0, v1, colour, centre);
+  part.vertex(p.copy(c).sub(a).sub(b), n, u0, v0, colour, centre, spray);
+  part.vertex(p.copy(c).add(a).sub(b), n, u1, v0, colour, centre, spray);
+  part.vertex(p.copy(c).add(a).add(b), n, u1, v1, colour, centre, spray);
+  part.vertex(p.copy(c).sub(a).add(b), n, u0, v1, colour, centre, spray);
   part.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
 }
 
@@ -123,7 +124,10 @@ function buildMaple(seed: number): { wood: THREE.BufferGeometry; leaves: THREE.B
   const top = new THREE.Vector3(lean.x, forkY, lean.z);
   tube(wood, new THREE.Vector3(0, -.3, 0), new THREE.Vector3(lean.x * .3, .25, lean.z * .3), .36, .27, 7, BARK.maple, random);
   tube(wood, new THREE.Vector3(lean.x * .3, .25, lean.z * .3), top, .27, .2, 7, BARK.maple, random);
-  const pads: { p: V3; size: number }[] = [];
+  // A pad's spray value: 0 for the outer tips, .05-.45 for the inner pads (halfway along the twigs, and the fillers),
+  // which the crown thinning folds away whole (round twenty, autumn-foliage.ts crownThin).
+  const pads: { p: V3; size: number; spray?: number }[] = [];
+  const inner = () => .05 + .4 * ((pads.length + 1) * 0.6180339887 % 1);
   const limbs = 3 + Math.floor(random() * 2), spin = random() * TAU;
   for (let i = 0; i < limbs; i++) {
     const yaw = spin + i / limbs * TAU + (random() - .5) * .8, elevation = (.7 + random() * .35);
@@ -140,13 +144,13 @@ function buildMaple(seed: number): { wood: THREE.BufferGeometry; leaves: THREE.B
         const q = from.clone().addScaledVector(direction(bYaw, bElevation), height * (.1 + random() * .09));
         tube(wood, from, q, .06, .025, 4, BARK.maple, random);
         pads.push({ p: q.clone().add(new THREE.Vector3(0, .15, 0)), size: .95 + random() * .2 });
-        pads.push({ p: from.clone().lerp(q, .55).add(new THREE.Vector3(0, .3, 0)), size: .75 });
+        pads.push({ p: from.clone().lerp(q, .55).add(new THREE.Vector3(0, .3, 0)), size: .75, spray: inner() });
       }
     }
   }
   // A few pads hang inside the crown so it reads full from below and through its gaps.
   const centre = pads.reduce((sum, pad) => sum.add(pad.p), new THREE.Vector3()).divideScalar(pads.length);
-  for (let k = 0; k < 4; k++) pads.push({ p: centre.clone().add(new THREE.Vector3((random() - .5) * 2.5, -.4 + random() * .6, (random() - .5) * 2.5)), size: .8 });
+  for (let k = 0; k < 4; k++) pads.push({ p: centre.clone().add(new THREE.Vector3((random() - .5) * 2.5, -.4 + random() * .6, (random() - .5) * 2.5)), size: .8, spray: inner() });
   const crownTop = Math.max(...pads.map(pad => pad.p.y)), crownBottom = Math.min(...pads.map(pad => pad.p.y));
   const colour = new THREE.Color(), facing = new THREE.Vector3(), volume = new THREE.Vector3(), c = new THREE.Vector3();
   for (const pad of pads) {
@@ -159,7 +163,7 @@ function buildMaple(seed: number): { wood: THREE.BufferGeometry; leaves: THREE.B
       facing.set(volume.x * .7 + (random() - .5) * .5, 1.1 + random() * .6, volume.z * .7 + (random() - .5) * .5).normalize();
       const height01 = (c.y - crownBottom) / Math.max(.1, crownTop - crownBottom), outer = Math.min(1, c.clone().sub(centre).setY(0).length() / 3.5);
       colour.setScalar(THREE.MathUtils.clamp(.62 + .3 * height01 + .12 * outer + (random() - .5) * .14, .45, 1.1));
-      card(leaves, c, facing, volume, (.52 + random() * .24) * pad.size, random() * TAU, MAPLE_CELLS[Math.floor(random() * 4)]!, colour, 1, true);
+      card(leaves, c, facing, volume, (.52 + random() * .24) * pad.size, random() * TAU, MAPLE_CELLS[Math.floor(random() * 4)]!, colour, 1, true, pad.spray ?? 0);
     }
   }
   return { wood: wood.geometry(), leaves: leaves.geometry() };
@@ -526,10 +530,11 @@ function floraMaterials() {
     // Dusk on the maples, card by card (round eighteen: autumn-foliage.ts crownDuskGlsl).
     shader.uniforms.soraCrownDusk = crownDusk;
     shader.uniforms.soraPlantSpot = floraPlantSpot;
+    shader.uniforms.soraCrownThin = crownThin;
     // A maple's leaf cards drawn larger with distance (round thirteen), as the roadside maples' leaves.
     shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'attribute vec4 leafCentre;\nuniform vec3 soraLeafGrowth;\nvarying float vSoraLeaf;\nvoid main() {')
-      .replace('#include <begin_vertex>', `#include <begin_vertex>${leafGrowthGlsl('soraLeafGrowth')}\n${LEAF_HASH_GLSL}`);
+      .replace('void main() {', 'attribute vec4 leafCentre;\nuniform vec3 soraLeafGrowth;\nuniform float soraCrownThin;\nvarying float vSoraLeaf;\nvoid main() {')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>${leafGrowthGlsl('soraLeafGrowth')}${crownThinGlsl('soraCrownThin')}\n${LEAF_HASH_GLSL}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 soraCrownLight;\nuniform vec4 soraCrownDusk;\nuniform float soraPlantSpot;\nvarying float vSoraLeaf;')
       // Round nineteen: the plants' share of the spot lights, through the spot light lookup (a macro round the lights
@@ -547,7 +552,7 @@ void soraPlantSpotInfo( const in SpotLight spot, const in vec3 position, out Inc
 ${crownDuskGlsl('soraCrownDusk.x', 'soraCrownDusk', 'vSoraLeaf')}
 #include <opaque_fragment>`);
   };
-  foliage.customProgramCacheKey = () => 'period-flora-leaves-v7';
+  foliage.customProgramCacheKey = () => 'period-flora-leaves-v8';
   const depth = withCanopyGaps(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: .5 }));
   return materials = { wood, foliage, depth };
 }

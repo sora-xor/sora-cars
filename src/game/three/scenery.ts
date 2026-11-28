@@ -1007,8 +1007,12 @@ function buildTree(kind: TreeKind): THREE.Group {
         }
         geometry.setAttribute('color', new THREE.Float32BufferAttribute(colorData, 3));
         // Each leaf's stalk, about which a maple leaf grows with distance (autumn-foliage.ts leafGrowthGlsl; w 0 grows).
+        // A maple's inner leaves (the pad round the twig tip) carry their spray's own value, .05-.45, for the crown
+        // thinning (round twenty, autumn-foliage.ts crownThin): a golden-ratio sequence over the sprays, so the folded
+        // ones spread evenly round the crown, and no draw from the tree's random stream, which shapes the tree.
+        const spray = .05 + .4 * ((limb * 3 + twig + 1) * 0.6180339887 % 1);
         geometry.setAttribute('leafCentre', new THREE.Float32BufferAttribute(Array.from({ length: leafVertices },
-          () => [position.x, position.y, position.z, maple ? 0 : 1]).flat(), 4));
+          () => [position.x, position.y, position.z, maple ? innerLeaf ? spray : 0 : 1]).flat(), 4));
         leaves.push(geometry);
       }
     }

@@ -306,14 +306,16 @@ test('maple leaves grow about their stalks with distance, in both crown systems,
   assert.ok(glsl.includes('soraLeafAt = batchingMatrix * soraLeafAt;') && glsl.includes('soraLeafAt = instanceMatrix * soraLeafAt;'));
   assert.ok(glsl.includes('clamp(length(soraLeafAt.xyz - cameraPosition) / soraLeafGrowth.x, 1., soraLeafGrowth.y)'));
   assert.ok(glsl.includes('transformed = leafCentre.xyz + (transformed - leafCentre.xyz) * soraGrow;'));
-  // The flora maples' leaf cards carry their centres (w 0); every other plant's vertices carry their own place (w 1).
+  // The flora maples' leaf cards carry their centres (w 0, or .05-.45 on an inner pad: round twenty's crown thinning);
+  // every other plant's vertices carry their own place (w 1).
   for (const kind of [FLORA_KIND.maple, FLORA_KIND.cedar, FLORA_KIND.grass, FLORA_KIND.bush]) {
     const meshes = floraMeshes([kind, 0, 0, 0, 0, 1, .5, .2, .1, 0]), leaves = meshes.find(m => m.name.includes('leaves'))!;
     const at = leaves.geometry.getAttribute('position'), centre = leaves.geometry.getAttribute('leafCentre');
     assert.ok(centre && centre.itemSize === 4, `kind ${kind} carries leafCentre`);
     const used = leaves.geometry.index ? new Set(Array.from(leaves.geometry.index.array)) : new Set(Array.from({ length: at.count }, (_, i) => i));
     const ws = [...used].map(i => centre.getW(i));
-    assert.ok(ws.every(w => w === (kind === FLORA_KIND.maple ? 0 : 1)), `kind ${kind}: w ${kind === FLORA_KIND.maple ? 0 : 1} on every vertex`);
+    if (kind === FLORA_KIND.maple) assert.ok(ws.every(w => w === 0 || w >= .05 && w <= .45) && ws.includes(0), `kind ${kind}: w 0 or an inner spray's .05-.45`);
+    else assert.ok(ws.every(w => w === 1), `kind ${kind}: w 1 on every vertex`);
     if (kind === FLORA_KIND.maple) for (let i = 0; i + 3 < 400; i += 4) {
       // A card's four corners share its centre, their mean.
       const mean = [0, 1, 2].map(axis => [0, 1, 2, 3].reduce((sum, k) => sum + at.getComponent(i + k, axis), 0) / 4);
@@ -321,12 +323,13 @@ test('maple leaves grow about their stalks with distance, in both crown systems,
     }
     for (const mesh of meshes) mesh.dispose();
   }
-  // The roadside crowns: each leaf's stalk, w 0 for a maple's leaves and 1 for the cherries' petals; their material grows them.
+  // The roadside crowns: each leaf's stalk, w 0 for a maple's leaves (its spray's .05-.45 on an inner leaf, round twenty)
+  // and 1 for the cherries' petals; their material grows them.
   const [scenery, world, flora] = await Promise.all([source('game/three/scenery.ts'), source('game/three/world.ts'), source('game/three/period-city/flora.ts')]);
   assert.ok(scenery.includes("geometry.setAttribute('leafCentre', new THREE.Float32BufferAttribute(Array.from({ length: leafVertices },")
-    && scenery.includes('() => [position.x, position.y, position.z, maple ? 0 : 1]).flat(), 4));'));
-  assert.ok(world.includes("shader.uniforms.soraLeafGrowth = roadsideLeafGrowth;") && world.includes("`#include <begin_vertex>${leafGrowthGlsl('soraLeafGrowth')}\\n${LEAF_HASH_GLSL}`"));
-  assert.ok(flora.includes("shader.uniforms.soraLeafGrowth = floraLeafGrowth;") && flora.includes("'period-flora-leaves-v7'"));
+    && scenery.includes('() => [position.x, position.y, position.z, maple ? innerLeaf ? spray : 0 : 1]).flat(), 4));'));
+  assert.ok(world.includes("shader.uniforms.soraLeafGrowth = roadsideLeafGrowth;") && world.includes("`#include <begin_vertex>${leafGrowthGlsl('soraLeafGrowth')}${crownThinGlsl('soraCrownThin')}\\n${LEAF_HASH_GLSL}`"));
+  assert.ok(flora.includes("shader.uniforms.soraLeafGrowth = floraLeafGrowth;") && flora.includes("'period-flora-leaves-v8'"));
   // Shadows keep the leaves' true size: the depth materials never take the growth.
   assert.ok(!flora.slice(flora.indexOf('const depth = withCanopyGaps('), flora.indexOf('return materials = {')).includes('leafGrowth'));
 });
@@ -343,7 +346,7 @@ test('far lamp heads open small windows through the roadside crowns, placed as t
   // Only lit lamps, nearest first; a lamp closing in shuts its window gradually.
   assert.ok(world.includes('if (this.lampWindowsOn && this.lampIntensityNow > 0) {'));
   assert.ok(world.includes('* THREE.MathUtils.smoothstep(depth, LAMP_WINDOW_NEAR, LAMP_WINDOW_FULL));'));
-  assert.ok(world.includes(':sora-maple-light-v8'));
+  assert.ok(world.includes(':sora-maple-light-v9'));
 });
 
 test('a warm lamp halo over warm, saturated ground keeps its chroma instead of greying', async () => {

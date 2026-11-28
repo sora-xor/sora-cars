@@ -52,7 +52,7 @@ test('round nineteen: plants other than the maples take a share of the spot ligh
   assert.ok(flora.includes('void soraPlantSpotInfo( const in SpotLight spot, const in vec3 position, out IncidentLight incident ) {'));
   // The lights include stays in place, wrapped by the macro, so the spot light early-out (spotlight-shading.ts) still applies.
   assert.ok(flora.includes("'#define getSpotLightInfo( a, b, c ) soraPlantSpotInfo( a, b, c )\\n#include <lights_fragment_begin>\\n#undef getSpotLightInfo'"));
-  assert.ok(flora.includes("'period-flora-leaves-v7'"));
+  assert.ok(flora.includes("'period-flora-leaves-v8'"));
 });
 
 test('round nineteen: the popcorn fills more of the sky and reaches the frame’s top, and 0 restores the earlier sky', async () => {

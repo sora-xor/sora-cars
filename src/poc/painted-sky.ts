@@ -108,7 +108,7 @@ export function createPaintedSky() {
   const raceAway = { value: RACE_DUSK_AWAY.map(() => new THREE.Vector3()) };
   const raceToward = { value: RACE_DUSK_AWAY.map(() => new THREE.Vector3()) };
   // x: cloud amount, y: lit-edge warmth toward the sun, z: sunrise palette
-  // weight (the cloud brightness cap and sparser popcorn, R3 sunrise sky).
+  // weight (the cloud brightness cap and sparser popcorn, R3 sunrise sky), w: dusk/dawn deck-light window.
   const raceCloud = { value: new THREE.Vector4(1, .5, 0, 0) };
   // x: star density, y: lowest elevation (rad), z: art cell size in target
   // pixels, w: share of the brightest stars drawn as a 5-cell plus.
@@ -147,6 +147,8 @@ export function createPaintedSky() {
   // gaps between a few large strata blobs and a smooth ceiling above them (Codex's review; its bank breakup only thinned
   // the clouds further and was not kept).
   const racePopcornFill = { value: .7 };
+  const raceLitGroups = { value: 1 };
+  const raceDeckGlow = { value: 1 };
   let ridgeColour = '';
   let evaluatedDaylight = NaN, evaluatedNight = '', evaluatedStars = NaN;
   // Tokyo's daylight changes every frame: allocation-free.
@@ -184,7 +186,7 @@ export function createPaintedSky() {
   const gradient = RACE_STOP_ELEVATIONS.slice(1).map((elevation, i) =>
     `  c = mix(c, raceStop[${i + 1}], smoothstep(${glslFloat(RACE_STOP_ELEVATIONS[i]!)}, ${glslFloat(elevation)}, e));`).join('\n');
   const strata = RACE_STRATA.map(({ layer, shape, seed, coverage, tone, day }) =>
-    `        sky = raceStratum(sky, angular, vec4(${layer.map(glslFloat).join(', ')}), vec2(${shape.map(glslFloat).join(', ')}), vec3(${glslFloat(seed)}, ${glslFloat(coverage)}${day ? ' - (1. - skyRaceDay) * .8' : ''} - lowSunThin * ${tone < 0 ? '.3' : '.12'}, ${glslFloat(tone)}), cellAngle, pixelAngle, sunward, nearSun);`).join('\n');
+    `        sky = raceStratum(sky, angular, vec4(${layer.map(glslFloat).join(', ')}), vec2(${shape.map(glslFloat).join(', ')}), vec3(${glslFloat(seed)}, ${glslFloat(coverage)}${day ? ' - (1. - skyRaceDay) * .8' : ''} - lowSunThin * ${tone < 0 ? '.3' : '.12'}, ${glslFloat(tone)}), cellAngle, pixelAngle, sunward, nearSun, deckLight);`).join('\n');
   const material = new THREE.ShaderMaterial({
     name: 'SORA painted dusk clouds',
     side: THREE.BackSide,
@@ -211,6 +213,7 @@ export function createPaintedSky() {
       skyRaceDawn: raceDawn, skyRaceDawnToward: raceDawnToward, skyRaceRidge: raceRidge, skyRaceGoldenAway: raceGoldenAway,
       skyRaceStyle: raceStyle, skyRaceGlow: raceGlow, skyRaceAfternoon: raceAfternoon,
       skyRacePopcornFill: racePopcornFill,
+      skyRaceLitGroups: raceLitGroups, skyRaceDeckGlow: raceDeckGlow,
     },
     vertexShader: /* glsl */`
       void main() {
@@ -246,6 +249,7 @@ export function createPaintedSky() {
       uniform float skyRaceGlow; // the glow low over the horizon in the golden hours (finish pass): 1 on, 0 off
       uniform float skyRaceAfternoon; // a late-day route's sunlit afternoon, not its afterglow (finish pass)
       uniform float skyRacePopcornFill; // round nineteen: 0 as before .. 1 popcorn clusters over most of the sky, to the frame's top
+      uniform float skyRaceLitGroups, skyRaceDeckGlow;
       const float PI = 3.14159265359;
 
       const vec3 SUN_DISC = vec3(.996, .949, .773), SUN_HALO = vec3(.988, .722, .467), SUN_HALO_OUTER = vec3(.961, .592, .420);
@@ -257,6 +261,7 @@ export function createPaintedSky() {
       // Sun-facing rims within ~15 degrees of the sunrise disc may reach cream
       // (#fee59a); every other cloud cell stays below the halo (R3).
       const vec3 RIM_CREAM = vec3(.995, .898, .604);
+      const vec3 DECK_EMBER = vec3(.98, .32, .19), DECK_AIR = vec3(.99, .42, .19);
 
       float hash(vec2 p) {
         vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
@@ -432,7 +437,7 @@ ${gradient}
       // where clear sky lies just below, are its lit underside, broken into
       // clusters; the very lowest cell toward the sun is a bright amber edge.
       vec3 raceStratum(vec3 sky, vec2 angular, vec4 layer, vec2 shape, vec3 look,
-                       float cellAngle, float pixelAngle, float sunward, float nearSun) {
+                       float cellAngle, float pixelAngle, float sunward, float nearSun, float deckLight) {
         if (abs(angular.y - layer.x) > layer.y * 2.6) return sky;
         float seed = look.x;
         // A slow field along the azimuth lifts, thickens and thins the bank.
@@ -492,6 +497,7 @@ ${gradient}
         // Away from the sun the low light catches the undersides' faces, coral (the popcorn lobes' front light, below), in
         // the golden hours and at sunrise (skyRaceCloud.z).
         paint = mix(paint, vec3(1., .58, .42) * .95, under * .6 * max(skyRaceGolden, skyRaceCloud.z) * (1. - sunward) * (1. - sunward) * clusters * skyRaceCloud.y);
+        paint = mix(paint, DECK_EMBER, deckLight * under * (.45 + .5 * clusters));
         return mix(sky, paint, cloud * min(1., skyRaceCloud.x * 1.5));
       }
 
@@ -503,11 +509,12 @@ ${gradient}
       // 1080p; never tied to the art cell, so a speed-driven FOV change cannot
       // re-roll it), one lobe per lattice cell where a slow field groups them.
       // Positive inside: 1 - the nearest lobe's normalised distance.
-      float popcornField(vec2 angular, out float lobeHash, out float cluster) {
+      float popcornField(vec2 angular, out vec2 nearestId, out vec2 toCentre) {
         vec2 q = vec2(angular.x * 512., angular.y * 180.);
         vec2 base = floor(q);
         float best = 9.;
-        lobeHash = 0.; cluster = .5;
+        nearestId = base;
+        toCentre = vec2(0.);
         float sparse = skyRaceCloud.z;
         for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
           vec2 id = base + vec2(float(i), float(j));
@@ -538,24 +545,28 @@ ${gradient}
           float radius = mix(.5, .85, hash(wrapped + 4.4));
           float d = length(q - centre) / radius;
           if (d < best) {
-            best = d; lobeHash = hash(wrapped + 11.3);
-            // Finish pass: a slow field over the lobes (16 columns by 5 rows), so a whole cluster is lit or shaded, as the
-            // cutscene-style repaints paint each cluster one warm mass; lobe by lobe it read as a mottle of bricks.
-            cluster = lattice(vec2(wrapped.x / 16., id.y / 5.) + vec2(0., 17.7), 32.);
+            best = d;
+            nearestId = id;
+            toCentre = centre - q;
           }
         }
         return 1. - best;
       }
-      vec3 racePopcorn(vec3 sky, vec2 angular, float cellAngle, float sunward, float nearSun) {
+      vec3 racePopcorn(vec3 sky, vec2 angular, float cellAngle, float sunward, float nearSun, float deckLight) {
         float amount = smoothstep(.3, .8, skyRaceCloud.x);
         // Round nineteen: with the fill, up to about 30 degrees, the top of the race frame (the band fades out above .42).
         if (amount <= 0. || angular.y < .008 || angular.y > mix(.36, .52, clamp(skyRacePopcornFill, 0., 1.))) return sky;
-        float lobeHash, cluster;
-        float field = popcornField(angular, lobeHash, cluster);
+        vec2 id, toCentre;
+        float field = popcornField(angular, id, toCentre);
         if (field <= 0.) return sky;
-        float lowerHash, lowerCluster;
+        // Colour only the winning lobe. The underside probe below needs just the distance.
+        vec2 wrapped = vec2(mod(id.x, 512.), id.y);
+        float lobeHash = hash(wrapped + 11.3);
+        float cluster = lattice(vec2(wrapped.x / 16., id.y / 5.) + vec2(0., 17.7), 32.);
+        vec2 lowerId, lowerToCentre;
         // At a dawn the puffs toward the sun are backlit, lit up to two cells deep along their undersides.
-        bool edge = popcornField(angular - vec2(0., cellAngle * (1. + skyRaceDawn * sunward)), lowerHash, lowerCluster) <= 0.;
+        float lowerField = popcornField(angular - vec2(0., cellAngle * (1. + skyRaceDawn * sunward)), lowerId, lowerToCentre);
+        bool edge = lowerField <= 0.;
         float e = angular.y;
         // Half the clusters lit (warmer, lighter), half in shade (a step
         // darker from higher in the gradient): one palette step off the band.
@@ -588,11 +599,34 @@ ${gradient}
         shadeBody = mix(shadeBody, sky * vec3(.8, .76, .9), skyRaceStyle.z * .8);
         // Lit or shaded by cluster, a few lobes of each cluster the other way.
         float pick = mix(lobeHash, mix(lobeHash, 1. - cluster * 1.15, .85), skyRaceStyle.x);
-        vec3 body = pick < mix(mix(.5, .42, skyRaceCloud.z), .3, skyRaceDawn * sunward) ? sunriseCap(litBody, SUNRISE_BODY_L) : shadeBody;
+        float warmth = pick < mix(mix(.5, .42, skyRaceCloud.z), .3, skyRaceDawn * sunward) ? 1. : 0.;
+        float rim = .85;
+        float groups = clamp(skyRaceLitGroups, 0., 1.) * skyRaceDay * skyRaceStyle.x;
+        float underside = clamp(field - lowerField, 0., 1.);
+        if (groups > 0.) {
+          // The coarse 16 x 5 lobe field holds the bodies together. Sunlight breaks over them at about 12 x 5.6
+          // art cells per interval (58 degrees / 470 rows). Pull the sample toward the winning lobe centre so the
+          // warm marks follow the cloud's scallops across lattice boundaries, including the azimuth seam.
+          vec2 groupPos = vec2(angular.x * 224. + e * 9., e * 76.) + vec2(.40, .38) * toCentre;
+          float light = lattice(groupPos + vec2(8.1, 23.7), 224.);
+          light += .22 * (cluster - .5) + .30 * underside;
+          // Feather the tips and lose their contrast as the shorter interval shrinks from four art cells to two.
+          float footprint = cellAngle * 76.;
+          float feather = max(.085, footprint * .7);
+          float sunlit = smoothstep(.64 - feather, .64 + feather, light) * (1. - smoothstep(.25, .5, footprint));
+          warmth = mix(warmth, sunlit, groups);
+          rim *= mix(1., .12 + .88 * sunlit, groups);
+        }
+        vec3 body = shadeBody;
+        if (warmth > 0.) {
+          vec3 warm = sunriseCap(litBody, SUNRISE_BODY_L);
+          body = warmth >= 1. ? warm : mix(shadeBody, warm, warmth);
+        }
         // The underside cell is lit: pink, turning amber only toward the sun
         // (cream only near the sunrise disc).
         vec3 lit = mix(raceGradient(e - .12) * 1.06, mix(RIM_AMBER, RIM_CREAM, nearSun), sunward * sunward * sunward * skyRaceCloud.y);
-        vec3 paint = edge ? sunriseCap(mix(body, lit, .85), mix(SUNRISE_RIM_L, 1., nearSun)) : body;
+        vec3 paint = edge ? sunriseCap(mix(body, lit, rim), mix(SUNRISE_RIM_L, 1., nearSun)) : body;
+        paint = mix(paint, DECK_EMBER, deckLight * underside * .85);
         return mix(sky, paint, amount);
       }
 
@@ -909,13 +943,18 @@ ${gradient}
       vec3 raceSky(vec3 direction, vec2 angular) {
         float elevation = angular.y;
         vec2 sunFlat = normalize(skyRacingSun.xz + vec2(1e-5, 0.));
-        float sunward = smoothstep(-.25, 1., dot(normalize(direction.xz + vec2(1e-5, 0.)), sunFlat));
+        float sunBearing = dot(normalize(direction.xz + vec2(1e-5, 0.)), sunFlat);
+        float sunward = smoothstep(-.25, 1., sunBearing);
         // In a late-day route's golden hours the upper sky keeps its violet even toward the sun (refine round 4: its
         // repaints glow orange only low down, the clouds above lit gold against violet).
 ${stopMix}
         vec3 sky = raceGradient(elevation);
         // Broad, very quiet scumbling in the clear sky (direction-anchored).
         sky += (pigment(vec2(angular.x * 80., elevation * 210.), 80.) - .5) * .012;
+        // The afterglow fans out either side of the sun. Carry it above the ridge line to the distant deck.
+        float deckLight = clamp(skyRaceDeckGlow, 0., 1.) * skyRaceDay * skyRaceCloud.w
+          * smoothstep(-.9, .60, sunBearing) * (1. - smoothstep(.105, .32, elevation));
+        sky = mix(sky, DECK_AIR, deckLight * .68);
         sky = raceStars(sky, angular.x, elevation);
         // One target pixel and one art cell, in radians along the vertical.
         float pixelAngle = 2. / (abs(skyProjection[1][1]) * skyViewport.w);
@@ -929,7 +968,7 @@ ${stopMix}
         // repaints' (brightest tenth of the upper sky L .71 and .63 against .50 and .47).
         float lowSunThin = skyRaceStyle.w * max(max(skyRaceAfternoon, skyRaceCloud.z), skyRaceDawn);
 ${strata}
-        sky = racePopcorn(sky, angular, cellAngle, sunward, nearSun);
+        sky = racePopcorn(sky, angular, cellAngle, sunward, nearSun, deckLight);
         // Finish pass (November 11): the glow low over the horizon, under the far ridges and city drawn next. The
         // true-light repaints wash the sky within about 9 degrees of the horizon, clouds and all, with the low sun's
         // light: gold toward it and orange away from it in the afternoon (Nara Park's sunward horizon #f29944 against our
@@ -939,7 +978,8 @@ ${strata}
         float glowShare = (1. - smoothstep(.05, .2, elevation)) * skyRaceGolden * skyRaceGlow * mix(.55, .9, sunward);
         vec3 glowToward = mix(vec3(.85, .33, .2), vec3(.97, .64, .3), skyRaceCloud.z);
         vec3 glowAway = mix(vec3(.74, .3, .27), vec3(.9, .53, .38), skyRaceCloud.z);
-        sky = mix(sky, mix(glowAway, glowToward, sunward), glowShare);
+        vec3 haze = mix(glowAway, glowToward, sunward);
+        sky = mix(sky, mix(haze, DECK_AIR, deckLight * .72), glowShare);
         // Below the true horizon is distant atmospheric colour. Real terrain
         // can occlude it with its ordinary depth. (The harbour's water band
         // is drawn over it.)
@@ -1049,6 +1089,7 @@ ${strata}
     raceGlow,
     /** Inspection (A/B captures): round nineteen's popcorn fill; 0 restores the earlier sky. */
     racePopcornFill,
+    raceLitGroups, raceDeckGlow,
     setEnabled(enabled: boolean) { mesh.visible = enabled; },
     /**
      * Draw after the opaque scene with a depth test at the far plane, so only
@@ -1076,6 +1117,11 @@ ${strata}
       evaluateRacePalette(THREE.MathUtils.clamp(daylight, 0, 1), mood?.night ?? 'city', mood?.stars ?? .5);
       racingSun.value.copy(sun).normalize();
       racingSunrise.value = THREE.MathUtils.clamp(sunrise, 0, 1);
+      // Aizu's dusk key stands at 20 degrees. The painted sun in a late-day route's afternoon can sit lower than
+      // that and even use the sunrise disc, so use the route's hour as well as the solar elevation.
+      const duskWindow = 1 - THREE.MathUtils.smoothstep(daylight, .55, .72);
+      const dawnWindow = mood?.lowSun ? 0 : .65 * racingSunrise.value;
+      raceCloud.value.w = Math.max(duskWindow, dawnWindow) * (1 - THREE.MathUtils.smoothstep(racingSun.value.y, .36, .5));
       // The golden afternoon's own share, as RaceWorld's golden hours rise (its afterglow term below daylight .5 excluded).
       raceAfternoon.value = mood?.lowSun ? THREE.MathUtils.smoothstep(THREE.MathUtils.clamp(daylight, 0, 1), .6, .85) : 0;
       // A route's own ridges hold by day and give way to the night's below dusk.

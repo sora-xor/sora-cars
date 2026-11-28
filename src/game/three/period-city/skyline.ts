@@ -234,6 +234,12 @@ const LANDMARKS: readonly Landmark[] = [
   { lat: 35.36060, lon: 138.72740, build: mountain(3776, 15000, .64, '#4a5684', '#eceaf2') },
 ];
 
+/** Round twenty: 1 holds the far towers near the night's violet through the twilight (0: they lightened from daylight .2). */
+export const skylineTwilight = { value: 1 };
+/** Round twenty: the far towers' lights (lit floor bands, aviation lights, Tokyo Tower's bulbs) from the twilight on, x their
+ * emission (1: as before; the night keeps them whole). */
+export const skylineWindowGain = { value: .6 };
+
 /** Distant landmark silhouettes for a course whose origin is a real place. */
 export class PeriodSkyline {
   readonly group = new THREE.Group();
@@ -272,8 +278,15 @@ export class PeriodSkyline {
 
   /** Re-place every tower around the camera; daylight 0 night .. 1 sunrise. */
   update(camera: THREE.Vector3, daylight: number): void {
-    this.silhouette.color.lerpColors(this.night, this.dawn, THREE.MathUtils.smoothstep(daylight, .2, 1));
-    this.lights.color.setScalar(THREE.MathUtils.lerp(1, .12, THREE.MathUtils.smoothstep(daylight, .45, 1)));
+    // Round twenty: in the twilight the far towers stay near the night's violet, darker than the glowing sky behind them,
+    // and take the dawn's mauve only as the day comes (from daylight .45, was .2; skylineTwilight 0 restores it). From
+    // .2 a pale office tower near Tokyo's twilight chapter stood lighter than the afterglow, its lit floor bands at twice
+    // white over it, and read as a glowing white cube with a halo.
+    this.silhouette.color.lerpColors(this.night, this.dawn, THREE.MathUtils.smoothstep(daylight, .2 + .25 * skylineTwilight.value, 1));
+    // Round twenty: from the twilight on, the lights take skylineWindowGain (the night keeps them whole): over the twilight's
+    // paler walls the lit floor bands at twice white merged into one glowing grid.
+    this.lights.color.setScalar(THREE.MathUtils.lerp(1, .12, THREE.MathUtils.smoothstep(daylight, .45, 1))
+      * THREE.MathUtils.lerp(1, skylineWindowGain.value, THREE.MathUtils.smoothstep(daylight, .1, .3)));
     this.land?.update(daylight);
     for (const tower of this.towers) {
       const dx = tower.x - camera.x, dz = tower.z - camera.z, distance = Math.hypot(dx, dz);

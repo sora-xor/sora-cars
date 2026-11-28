@@ -127,6 +127,21 @@ export function crownDuskGlsl(amount: string, shape: string, leaf: string, keep 
 /** GLSL for a leaf material's vertex shader, after `#include <begin_vertex>`: `vSoraLeaf`, a value 0-1 of each maple leaf's
  * own from its stalk (the `leafCentre` attribute, w 0), and -1 on any other plant (w 1, or no attribute), which
  * crownDuskGlsl leaves alone. Declare `varying float vSoraLeaf`. */
+/**
+ * Round twenty (Codex's review, item 4): the share of a maple crown's inner sprays folded away, 0 (as before) .. 1. Both
+ * crown systems packed every spray's inner leaves into solid pads (the roadside momiji nine large leaves round each twig
+ * tip, the flora maples' halfway and filler pads), so a crown read as one red mass with pinholes where the repaints let
+ * a dark branch disappear behind one spray and reappear through the opening before the next. An inner leaf carries its
+ * spray's own value in `leafCentre.w` (.05-.45; 0 an outer leaf, 1 any other plant), so whole sprays go together, the
+ * outer tips stay, and every check that a leaf is a maple's (`w < .5`) still holds.
+ */
+export const crownThin = { value: .7 };
+/** GLSL after `#include <begin_vertex>` (and the leaf growth): an inner spray under the thinning folds to its stalk. */
+export function crownThinGlsl(amount: string): string {
+  return `
+  if (leafCentre.w > .02 && leafCentre.w < .5 && (leafCentre.w - .05) / .4 < ${amount}) transformed = leafCentre.xyz;`;
+}
+
 export const LEAF_HASH_GLSL = 'vSoraLeaf = leafCentre.w < .5 ? fract(sin(dot(leafCentre.xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453) : -1.;';
 
 /** GLSL (where crownLightGlsl goes): the key light through a red or orange crown's leaves, on its side turned away;
