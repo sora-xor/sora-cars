@@ -265,7 +265,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   const { surface, reflect, temporal, sparkle } = surfaces.stages;
   linework.setLampHeads(surfaces.lampHeads);
   const cars = createCars(shared, PIXEL_PALETTE, { movers: surfaces.movers, exposure: grade.uniforms.toneMappingExposure,
-    key: linework.carHandoff, band: quantize.uniforms, glints: linework.glintUniforms });
+    key: linework.carHandoff, band: quantize.uniforms, glints: linework.glintUniforms, lampHeads: surfaces.lampHeads });
   const accumulate = createAccumulate(shared, { movers: surfaces.movers, speedParams: surfaces.speedParams, reflectReady: surfaces.reflectReady,
     scrollRows: surfaces.scrollRows, scrollParams: surfaces.scrollParams, band: quantize.uniforms });
   const [lines, glints, ...afterGlints] = linework.stages;
@@ -530,12 +530,14 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     grid: () => grid,
     setWetness: (wetness, rain) => {
       surfaces.setWetness(wetness, rain);
+      cars.setWetness(wetness, rain);
       roadWetness = Number.isFinite(wetness) ? THREE.MathUtils.clamp(wetness, 0, 1) : 1;
       updateRoadColour();
     },
     setNight: value => {
       const next = Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0, 1) : 0;
       surfaces.setNight(next);
+      cars.setNight(next);
       // The grade's uniforms only (the surfaces' lamp flecks above): nothing else in applySettings depends on the night.
       if (Math.abs(next - night) < 1e-3) return;
       night = next;

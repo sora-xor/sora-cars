@@ -437,6 +437,8 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
   const stripes = custom && (custom.stripe !== 'none' || custom.bonnet === 'black') ? stripeShader(stripeUniforms(custom, colours!.stripe, paintFrame)) : undefined;
   const lidStripes = custom && custom.stripe !== 'none' ? stripeShader(stripeUniforms(custom, colours!.stripe, paintFrame, false)) : undefined;
   const tails = tailGlow(custom ?? undefined);
+  // The pixel-art car stage draws the rear lamps from this (pixel-art/cars.ts): lit wider under braking, darker when smoked.
+  const tailLamp = { braking: false, smoked: custom?.tails === 'smoked' }; group.userData.tailLamp = tailLamp;
   let bodyPaint: THREE.MeshStandardMaterial | undefined;
   const customWheels = custom && custom.wheels !== 'stock';
   for (const [surfaceIndex, surface] of template.surfaces.entries()) {
@@ -681,6 +683,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       // Tail and parking lamps stay lit on the move, brighter under braking, so wet roads mirror them in red streaks
       // and they glow red-orange in the pixel art as in the user's concept (dim, they read as dark red blocks).
       for (const material of brakes) material.emissiveIntensity = tails[braking ? 1 : 0];
+      tailLamp.braking = braking;
       exhaust.visible = boosting; exhaust.scale.z = boosting ? 0.9 + Math.sin(now * 37) * 0.14 : 1;
     },
     dispose() {

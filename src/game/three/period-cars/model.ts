@@ -215,6 +215,8 @@ export function createPeriodCar(body: ProceduralBody, build: CarBuild, decals: C
 
   let lastTime: number | null = null, angle = 0, lastColor = '', lastDetached = -1;
   const thrown = new Map<number, THREE.BufferGeometry[]>(), tails = tailGlow(build);
+  // The pixel-art car stage draws the rear lamps from this (pixel-art/cars.ts): lit wider under braking, darker when smoked.
+  const tailLamp = { braking: false, smoked: build.tails === 'smoked' }; group.userData.tailLamp = tailLamp;
   const car: CarModel = {
     group,
     setDamage(detached) {
@@ -259,6 +261,7 @@ export function createPeriodCar(body: ProceduralBody, build: CarBuild, decals: C
       const steering = Number.isFinite(steerRadians) ? THREE.MathUtils.clamp(steerRadians, -0.52, 0.52) : 0;
       for (const wheel of wheelGroups) { wheel.steering.rotation.y = wheel.front ? steering : 0; wheel.spin.rotation.x = angle; }
       materials.tail.emissiveIntensity = tails[braking ? 1 : 0];
+      tailLamp.braking = braking;
       exhaust.visible = boosting; exhaust.scale.z = boosting ? 0.9 + Math.sin(now * 37) * 0.14 : 1;
     },
     dispose() {
