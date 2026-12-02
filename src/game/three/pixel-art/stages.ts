@@ -7,12 +7,11 @@ import type { PixelPalette } from './palette';
  * Stage contract of the pixel-art renderer. Stages run in order at art
  * resolution between the supersampled scene render and the final upscale:
  *
- *   scene (HDR, MSAA) -> resolve -> normals -> [surface, reflect] -> grade -> quantize
+ *   scene (HDR, MSAA) -> resolve -> normals -> [surface, reflect, gi] -> grade -> quantize
  *     -> [temporal] -> [lines, glints, glow, cleanup] -> [sparkle] -> [debug] -> upscale
  *
  * Stages communicate through shared uniforms rather than direct references:
- *  - `hdr`: current linear HDR art colour (resolve output; the reflect stage
- *    composites wet-ground reflections into its own target and rebinds it);
+ *  - `hdr`: current linear HDR art colour, rebound after resolve, reflect and GI;
  *  - `image`: current paletted art image, RGBA8 sRGB with the palette index in
  *    alpha (index / 255). Stages that rewrite it draw into
  *    frame.beginImageWrite() and then call frame.endImageWrite().
@@ -581,7 +580,7 @@ void main() {
 }`, uniforms);
   const draw = drawStage('grade', material, frame => frame.targets.graded,
     frame => { frame.uniforms.graded.value = frame.targets.graded.texture; });
-  /** Set by a stage that already graded this frame (the reflect composite): the grade pass is skipped. */
+  /** The reflect or GI composite sets this when it has already graded the frame. */
   const done = { value: false };
   const stage: PixelArtStage = {
     name: 'grade', enabled: true,
@@ -636,12 +635,14 @@ void main() {
 }
 
 export const PIXEL_ART_DEBUG_VIEWS = ['final', 'scene', 'resolve', 'grade', 'index', 'ramp', 'depth', 'normal',
-  'coverage', 'offset', 'peak', 'lut', 'marks', 'wet', 'reflect', 'held', 'cars', 'ground', 'foliage', 'accum'] as const;
+  'coverage', 'offset', 'peak', 'lut', 'marks', 'wet', 'reflect', 'held', 'cars', 'ground', 'foliage', 'accum', 'gi'] as const;
 export type PixelArtDebugView = typeof PIXEL_ART_DEBUG_VIEWS[number];
 
 /** Visualises an intermediate buffer as an art-resolution RGBA8 image. */
-export function createDebugStage(shared: PixelArtSharedUniforms, bandUniforms: Record<string, THREE.IUniform>) {
+export function createDebugStage(shared: PixelArtSharedUniforms, bandUniforms: Record<string, THREE.IUniform>,
+  gi: { input: THREE.IUniform<THREE.Texture | null>; output: THREE.Texture }) {
   const view = { value: 0 };
+  const debugHdr = { value: shared.hdr.value };
   const debugAux = { value: null as THREE.Texture | null };
   const target = artTarget(THREE.UnsignedByteType, 'SORA pixel-art debug view');
   const material = stageMaterial('SORA pixel-art debug view', shared, /* glsl */ `
@@ -649,8 +650,7 @@ ${THREE.ShaderChunk.tonemapping_pars_fragment}
 ${lutAddress}
 ${PIXEL_ART_BAND_OFFSET}
 uniform int debugView;
-// The history of the 'held' view or the accumulation of the 'accum' view (one
-// sampler: the debug shader is at WebGL 2's 16-unit limit).
+// Reuse this unit for temporal history, accumulation or the pre-GI colour.
 uniform sampler2D debugAux;
 layout(location = 0) out vec4 outDebug;
 vec3 falseColor(float t) { return .5 + .5 * cos(6.28318 * (t + vec3(0., .33, .67))); }
@@ -723,12 +723,27 @@ void main() {
     float w = artAccumReady > .5 ? texelFetch(debugAux, cell, 0).w : 0.;
     vec3 art = texelFetch(image, cell, 0).rgb * .3;
     c = w > 0. ? vec3(.1, .75, .2) : w < 0. ? vec3(.8, .12, .1) : art;
+  } else if (debugView == 20) {
+    // GI stores the post-bounce HDR in half floats. Round the baseline to the
+    // same precision so protected emitters have exactly zero diagnostic light.
+    vec4 before = texelFetch(debugAux, cell, 0);
+    vec3 baseline = vec3(unpackHalf2x16(packHalf2x16(before.rg)), unpackHalf2x16(packHalf2x16(before.ba)).x);
+    vec3 indirect = texelFetch(hdr, cell, 0).rgb - baseline;
+    c = artLinearToDisplay(NeutralToneMapping(max(indirect, vec3(0.))));
   }
   outDebug = vec4(c, 1.);
-}`, { ...bandUniforms, debugView: view, toneMappingExposure: { value: 1 }, debugAux });
-  /** Binds the view's own buffer (held: the temporal history; accum: the accumulation). */
+}`, { ...bandUniforms, hdr: debugHdr, debugView: view, toneMappingExposure: { value: 1 }, debugAux });
   const prepare = () => {
-    debugAux.value = PIXEL_ART_DEBUG_VIEWS[view.value] === 'accum' ? shared.accumulated.value : shared.history.value;
+    const name = PIXEL_ART_DEBUG_VIEWS[view.value];
+    debugHdr.value = shared.hdr.value;
+    debugAux.value = name === 'accum' ? shared.accumulated.value : shared.history.value;
+    if (name === 'gi') {
+      // When bypassed, subtract this frame's HDR from itself. No stale GI target is read.
+      debugAux.value = gi.input.value ?? shared.hdr.value;
+      if (gi.input.value) debugHdr.value = gi.output;
+    } else if (name === 'reflect' && gi.input.value) {
+      debugHdr.value = gi.input.value;
+    }
   };
   const stage: PixelArtStage = {
     name: 'debug', enabled: false,

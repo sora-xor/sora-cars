@@ -3047,7 +3047,7 @@ export interface SurfaceStages {
 
 export interface Surfaces {
   readonly stages: SurfaceStages;
-  configure(options: SurfaceOptions): void;
+  configure(options: SurfaceOptions, deferGrade?: boolean): void;
   /** Road wetness (the road finish's value: 0.6 damp dusk .. 1 rain) and rain (0-1). */
   setWetness(wetness: number, rain: number): void;
   /** How much of the night applies (0 day, dusk and sunrise .. 1 night): the reflection columns' thresholds rise by day (wetColumnDay). */
@@ -3056,6 +3056,8 @@ export interface Surfaces {
   setMovers(objects: readonly THREE.Object3D[]): void;
   /** Drop the temporal history (camera cut, course change). */
   resetHistory(): void;
+  /** Invalidate held palette colours when live lighting settings change. */
+  resetColourHistory(): void;
   /** Inspection: each mover slot's local box (null when inactive). */
   moverBounds(): ({ min: number[]; max: number[] } | null)[];
   /** The mover slots (boxes and transforms, updated in the surface stage's beginFrame), shared with cars.ts. */
@@ -3114,6 +3116,9 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   emitterRowsTarget.texture.format = THREE.RedIntegerFormat;
   // HDR with the reflections (0; alpha: reflection share + 1 on road paint) and, when deps.grade is given, its graded OKLab (1).
   const wetTarget = artTarget(THREE.HalfFloatType, 'SORA pixel-art wet HDR', 2);
+  // GI grades in the following draw. Carry the composite's full precision to it so protected
+  // cells receive exactly the grade they would have had inside this shader, before half-float storage.
+  const ungradedWetTarget = artTarget(THREE.FloatType, 'SORA pixel-art wet HDR before GI');
   // Image + history pairs that alternate: one is written, the other's history is read.
   const historyTargets = [artTarget(THREE.UnsignedByteType, 'SORA pixel-art temporal A', 2),
     artTarget(THREE.UnsignedByteType, 'SORA pixel-art temporal B', 2)] as const;
@@ -3239,7 +3244,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const surface: PixelArtStage = {
     name: 'surface', enabled: true,
     setSize(grid: PixelArtGrid) {
-      for (const target of [...surfaceTargets, traceTarget, spreadTarget, wetTarget, ...historyTargets]) target.setSize(grid.artWidth, grid.artHeight);
+      for (const target of [...surfaceTargets, traceTarget, spreadTarget, wetTarget, ungradedWetTarget, ...historyTargets]) target.setSize(grid.artWidth, grid.artHeight);
       for (const target of scrollTargets) target.setSize(1, grid.artHeight);
       emitterRowsTarget.setSize(grid.artWidth, Math.ceil(grid.artHeight / 32));
       emitterRowsInitialized = false;
@@ -3352,17 +3357,18 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
         frame.draw(emitterRowsMaterial, emitterRowsTarget);
         emitterRowsInitialized = true;
       }
-      frame.draw(compositeMaterial, wetTarget);
-      shared.hdr.value = wetTarget.textures[0]!;
+      const target = deps.grade && compositeUniforms.compositeGrade.value === 0 ? ungradedWetTarget : wetTarget;
+      frame.draw(compositeMaterial, target);
+      shared.hdr.value = target.texture;
       reflectReady.value = 1;
-      if (deps.grade) {
+      if (deps.grade && compositeUniforms.compositeGrade.value > 0) {
         shared.graded.value = wetTarget.textures[1]!;
         deps.grade.done.value = true;
       }
     },
     dispose() {
       traceMaterial.dispose(); spreadMaterial.dispose(); emitterRowsMaterial.dispose(); compositeMaterial.dispose();
-      traceTarget.dispose(); spreadTarget.dispose(); emitterRowsTarget.dispose(); wetTarget.dispose();
+      traceTarget.dispose(); spreadTarget.dispose(); emitterRowsTarget.dispose(); wetTarget.dispose(); ungradedWetTarget.dispose();
     },
   };
 
@@ -3413,7 +3419,8 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
 
   return {
     stages: { surface, reflect, temporal, sparkle },
-    configure(o) {
+    configure(o, deferGrade = false) {
+      compositeUniforms.compositeGrade.value = deps.grade && !deferGrade ? 1 : 0;
       roadRelief.value = Number.isFinite(o.roadRelief) ? THREE.MathUtils.clamp(o.roadRelief, 0, 4) : 0;
       compositeUniforms.roadSpeedSmooth.value = Number.isFinite(o.roadSpeedSmooth) ? THREE.MathUtils.clamp(o.roadSpeedSmooth, 0, 1) : 1;
       surface.enabled = o.surfaceField > 0;
@@ -3578,6 +3585,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       surfaceUniforms.hazardCount.value = oilOn ? hazardCount : 0;
     },
     lampHeads: ground.heads,
+    resetColourHistory() { historyReset = true; },
     resetHistory() {
       historyReset = true; cameraTravel.reset(); lateral.reset(); speedSteps.reset(); turnSteps.reset();
       pickTime = NaN; surfaceUniforms.pickMotion.value.set(0, 0, 0, 0);

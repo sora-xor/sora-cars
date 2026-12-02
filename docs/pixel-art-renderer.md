@@ -20,6 +20,7 @@ Status (final build, 2026-09-26): design approved by the user on 2026-09-25. Imp
 
 **Debug switches** (URL, read once at load):
 - `?pixelDebug=<view>` shows an intermediate buffer: `scene`, `resolve`, `grade`, `index`, `ramp`, `depth`, `normal`, `coverage`, `offset`, `peak`, `lut`, `marks`, `wet`, `reflect`, `held`, `cars`, `ground`, `foliage` (`final` is the normal image; `cars` is the car mask, see [car definition](#implementation-notes-car-definition); `ground` is the ground stage's lit fraction and dashes, see [ground and lamp reflections](#implementation-notes-ground-and-lamp-reflections); `foliage` shows canopy cells in green and oil-slick cells in red, see [refine round 1](#implementation-notes-refine-round-1)).
+- `?pixelDebug=gi` shows the indirect HDR light added this frame. With `window.__soraPixelArt.configure({ giBounce: 0 })` this view is black.
 - `?pixelUpscale=nearest` makes the canvas one colour per art cell, for colour counts and grid checks. It is palette-exact only with `?pixelPalette=lock`.
 - `?pixelPalette=lock` restores the 128-colour palette over the whole image, with the cleanup, temporal accumulation and band offset that went with it (the build until refine round 4; see [the fourth pass](#implementation-notes-refine-round-4-2026-10-29)).
 - `?pixelLinework=off` or `?pixelLinework=lines,glints,glow,cleanup,foliage` selects linework stages; `?pixelSurfaces=off` or `?pixelSurfaces=field,wet,temporal` selects the surface stages; `?pixelCars=off` or `?pixelCars=mask,band,paint,lines` selects the car stages; `?pixelGround=off` or `?pixelGround=dashes,flecks,columns,dry,glints,oil` selects the ground stage's parts. `off` reproduces the frame of the earlier stage exactly (A/B captures).
@@ -42,13 +43,13 @@ This section describes the renderer as built after refine round 2. The later sec
 
 ```
 scene (HDR, MSAA 4, S × art grid, depth texture)
-  ─► resolve ─► normals ─► carMask ─► surface ─► reflect            (art resolution, HDR)
-  ─► grade (the one tone map) ─► carPaint ─► quantize ─► temporal     (palette entries from here on)
+  ─► resolve ─► normals ─► carMask ─► surface ─► reflect ─► gi     (art resolution, HDR)
+  ─► grade (the one tone map) ─► carPaint ─► accumulate ─► quantize ─► temporal
   ─► lines ─► carLines ─► glints ─► glow ─► cleanup ─► foliage ─► sparkle
   ─► sharp-bilinear upscale to the backing canvas ─► 2D overlays on the art grid ─► crisp HUD
 ```
 
-`window.__soraPixelArt.stageNames()` returns exactly this order: `resolve, normals, carMask, surface, reflect, grade, carPaint, quantize, temporal, lines, carLines, glints, glow, cleanup, foliage, sparkle`. The debug view and the upscale follow.
+`window.__soraPixelArt.stageNames()` returns exactly this order: `resolve, normals, carMask, surface, reflect, gi, grade, carPaint, accumulate, quantize, temporal, lines, carLines, glints, glow, cleanup, foliage, sparkle`. The debug view and the upscale follow.
 
 | Stage | Code | What it does | Switch |
 |---|---|---|---|
@@ -57,6 +58,7 @@ scene (HDR, MSAA 4, S × art grid, depth texture)
 | carMask | `cars.ts` | Per cell: car id, body or glass, and lamp, plate and cabin zones (two draws). | `?pixelCars` |
 | surface | `surfaces.ts` | Stable anchors (world point, sky direction or car-local point); the band-offset field; ground dashes (world rows at rest, screen rows at speed); lamp-lit fraction; canopy flags; oil cells. | `?pixelSurfaces=field`, `?pixelGround` |
 | reflect | `surfaces.ts` | Two draws: a screen-space reflection trace, then the HDR composite. The composite adds wet-ground reflections, analytic street-lamp columns and lamp-pool flecks over a violet floor, and applies moving-cell smoothing and the wall motion filter. | `?pixelSurfaces=wet`, `?pixelGround` |
+| gi | `gi.ts`, `gi-radiance.ts`, `gi-composite.ts` | At night, the resolve’s peak sample luminance preserves small emitters through five radiance levels. The 1/4 gather lights sills and reveals. The 1/32 gather spreads the emitter’s colour across nearby surfaces, weighted by source depth, receiver normal and diffuse texture. Its reach is capped at 15% of view height and 6.5 m. Full daylight skips the pyramid. The composite applies the blue-violet ambient fill and the grade. | `giBounce` (0.75), `giAmbient` (0.8) |
 | grade | `stages.ts` | The single tone map, then the OKLab hue drive (indigo/violet shadows, amber/cream highlights), with chroma kept on car paint and sky. | none |
 | carPaint | `cars.ts` | Flat paint bands, red held on the crimson ramp, navy glass. Distant cars become two livery tones, chosen in an 8 × 1 car-tone pass. | `?pixelCars=paint` |
 | quantize | `stages.ts` | Band offset, then an OKLab nearest-colour LUT to the 128-colour cutscene palette. | none |
