@@ -6,7 +6,10 @@ import { boxIndex, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint,
   vneonIndex, type PrintRect, type SignPools } from './signs';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
-import { SHOP_TILES, shopArt, shopBays, shopTileIndex, type ShopTileSet } from './shop-tiles';
+import { LOBBY_LEVEL, LOBBY_WARMTH, SHOP_TILES, shopArt, shopBays, shopTileIndex, type ShopTileSet } from './shop-tiles';
+
+/** Round 22's painted additions (shop-tiles.ts shopArt 2): landmark lobbies, flanks, car parks, warehouse doors. */
+const art22 = () => shopArt.value >= 2;
 
 /** A shop light the race can assign to one of its spot lights (world space). */
 export interface CityFixture { readonly position: THREE.Vector3; readonly target: THREE.Vector3 }
@@ -218,6 +221,9 @@ function lowFlankGrid(x: Context, f: Facade, w: number, d: number, h: number, ke
 const ENAMEL_SIGN = new THREE.Color(0, 0, 1);
 function tinSigns(x: Context, w: number, d: number, h: number): void {
   const { b, lot, toward } = x;
+  // Round 22: where the flank becomes a painted side wall (flankWall, under the same conditions), the strips are the
+  // painting's own; their draws are still taken, so the board above them is where it was.
+  const painted = art22() && SIDE_WALLS.has(lot.typology) && Math.min(d - .6, 10.4) - .4 >= 3.4;
   if (h < 3.4 || h > 10.5 || d < 5) return;
   const pick = seeded(hashInts(lot.seed, 1986, 733)), face = toward * (w / 2 + .035);
   if (pick() < .42) return;
@@ -226,7 +232,7 @@ function tinSigns(x: Context, w: number, d: number, h: number): void {
   for (let i = 0; i < strips && z + .5 < d - .6; i++) {
     const tall = 1.5 + pick() * .3, y = 1.25 + pick() * .5;
     b.print = signPrint('vertical', pickSign(b.signs, 'vertical', pick)); b.colour.copy(ENAMEL_SIGN);
-    b.side('sign', face, z, z + tall / 4, y, y + tall, toward);
+    if (!painted) b.side('sign', face, z, z + tall / 4, y, y + tall, toward);
     z += tall / 4 + .25 + pick() * .9;
   }
   if (d > 7.5 && h > 5 && pick() < .5) {
@@ -492,9 +498,10 @@ function shopClutter(x: Context, w: number): void {
       b.colour.set('#244e80'); b.cylinder('metal', px, .62, -.45, .24, .05, 8);
     } else if (roll < .8) {
       // An A-board (立て看板) with a vertical print, leaning out from the shop front.
-      const z = -.55;
+      const z = -.55, board = boardWord(x, pickSign(b.signs, 'vertical', extra));
+      if (board < 0) continue;
       b.colour.set('#3a3632'); b.box('metal', px - .3, px + .3, 0, .08, z - .2, z + .2);
-      b.print = printSlice(signPrint('vertical', pickSign(b.signs, 'vertical', extra)), .2, .8); b.colour.set('#f0ece2');
+      b.print = printSlice(signPrint('vertical', board), .2, .8); b.colour.set('#f0ece2');
       b.face('sign', [[px - .27, .08, z - .12], [px + .27, .08, z - .12], [px + .27, 1.05, z + .02], [px - .27, 1.05, z + .02]], [0, .14, -.99]);
     }
   }
@@ -528,6 +535,22 @@ function bicycle(b: CityMeshBuilder, px: number, z: number, tint: THREE.Color): 
 /** The share of its light a white SORA lantern at a painted shop's door withholds (materials.ts, the neon material's lanterns): at a red
  * lantern's level its white paper burnt out to a blank square. */
 const SORA_LANTERN_DIM = .6;
+/** The word a painted shop's own standing board carries, by its tile (the vertical signs the atlas prints). */
+export const SHOP_BOARD_WORDS: Readonly<Record<string, string>> = { yakitori: 'やきとり', ramen: 'ラーメン', kissaten: '喫茶', tobacco: 'たばこ', bookshop: '書店', pharmacy: '薬局',
+  records: 'レコード', barber: '理容', soba: 'そば', souvenirs: 'みやげ', inn: '旅館', buns: '饅頭', sushi: '寿司', clocks: '時計', dentist: '歯科', estate: '不動産',
+  cameras: 'カメラ', chinese: '中華', snack: 'スナック', photo: '写真' };
+/**
+ * The vertical sign on a shop's standing board (round 22): before a painted front, its own trade's word (a そば board
+ * stood before a tea shop), or -1 for no board where the atlas prints no word for the trade; otherwise `drawn`, the
+ * street's word the caller drew, as before.
+ */
+function boardWord(x: Context, drawn: number): number {
+  if (!art22() || x.tile < 0) return drawn;
+  const word = SHOP_BOARD_WORDS[SHOP_TILES[x.tile]!.id];
+  return word ? signIndex('vertical', word) : -1;
+}
+/** Whether the lot's painted front (round 22) draws clutter of its own at the pavement line. */
+const paintedClutter = (x: Context) => art22() && x.tile >= 0 && !!SHOP_TILES[x.tile]!.clutter;
 /** How far behind the facade plane a painted shop front hangs (m): inside the frame, before the old room. */
 const SHOP_ART_Z = .12;
 /**
@@ -537,21 +560,23 @@ const SHOP_ART_Z = .12;
  * transom panel. Returns the first tile. Everything is chosen by the lot's seed: no draw from its streams.
  */
 function shopTiles(x: Context, x0: number, x1: number, top: number, z: number, title: string, set: ShopTileSet, seed: number, lattice = 1, salt = 0, first = -1,
-  transom = true): number {
-  const { b, lot } = x, { bays, tall } = shopBays(title, set, hashInts(lot.seed, 2021, salt), x1 - x0, top, lattice, first);
+  transom = true, more: { readonly least?: number; readonly base?: number } = {}): number {
+  const { b, lot } = x, { bays, tall } = shopBays(title, set, hashInts(lot.seed, 2021, salt), x1 - x0, top, lattice, first, { ...more, spread: art22() }), base = more.base ?? 0;
   bays.forEach((bay, i) => {
     // A shop is lit whenever the street's shops are; a house's or teahouse's lattice front by its own seed. The viewer's
     // left is the opening's +X end.
     // An office hall's pale stone and ceiling panels glow at half a shop's level: at a shop's they stood as white slabs.
-    const about = SHOP_TILES[bay.tile]!, level = (.88 + (hashInts(lot.seed, 2021, 11, salt, i) % 100) / 100 * .24) * (about.set === 'lobby' ? LOBBY_LEVEL : 1);
-    b.print = bay.print; b.colour.setRGB(about.lattice ? seed : Math.min(seed, .2), level, about.set === 'lobby' ? LOBBY_WARMTH : 0);
-    b.front('shop', x1 - bay.to, x1 - bay.from, 0, tall, z);
+    const about = SHOP_TILES[bay.tile]!, level = (.88 + (hashInts(lot.seed, 2021, 11, salt, i) % 100) / 100 * .24) * (SET_LEVEL[about.set] ?? 1);
+    b.print = bay.print; b.colour.setRGB((about.lattice ? seed : Math.min(seed, .2)) + (about.set === 'side' ? SIDE_WALL : 0), level, about.set === 'lobby' ? LOBBY_WARMTH : 0);
+    b.front('shop', x1 - bay.to, x1 - bay.from, base, base + tall, z);
   });
-  if (transom && top > tall + .01) { b.colour.set('#2b2826'); b.front('metal', x0, x1, tall, top, z); }
+  if (transom && top > tall + .01) { b.colour.set('#2b2826'); b.front('metal', x0, x1, base + tall, base + top, z); }
   return bays[0]!.tile;
 }
-/** A lobby tile's light against a shop's (round 21), and how far it is warmed toward the street's amber (materials.ts). */
-const LOBBY_LEVEL = .42, LOBBY_WARMTH = .7;
+/** Each set's light against a shop's: a hall's pale stone lower, a shed's sodium-lit bay a little lower (a side wall's is the material's, live). */
+const SET_LEVEL: Partial<Record<ShopTileSet, number>> = { lobby: LOBBY_LEVEL, dock: .8 };
+/** Added to a face's seed (the vertex colour's red) to mark a painted side wall for the material (materials.ts shopWallLight). */
+const SIDE_WALL = 2;
 /** Districts whose street fronts are shops from end to end (round 21): the shopping and harbour streets and the towns. */
 const ARCADES: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'onsen', 'nikko', 'harbour', 'town']);
 /**
@@ -562,14 +587,42 @@ const ARCADES: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'onsen', 'nikko',
  * hidden. Chosen by the lot's seed: no draw from its streams.
  */
 function flankReturn(x: Context, w: number, d: number, h: number): void {
-  const { b, lot, toward } = x, long = Math.min(d - .8, 5.2);
-  if (h <= 10.5 || long < 3.2 || !ARCADES.has(lot.district) || !(lot.typology === 'zakkyo' || lot.typology === 'mansion' || lot.typology === 'office')) return;
-  const tall = 2.6, face = toward * (w / 2 + .05), { bays } = shopBays('', 'showa', hashInts(lot.seed, 2021, 29), long, tall);
-  // A little under a street front's level: it faces down the road, and its whole light lies mirrored on the wet road before it.
-  b.print = bays[0]!.print; b.colour.setRGB(.1, .75, 0);
-  b.side('shop', face, .4, .4 + long, 0, tall, toward);
+  const { b, lot, toward } = x, long = Math.min(d - .8, 5.2), block = lot.typology === 'zakkyo' || lot.typology === 'mansion' || lot.typology === 'office';
+  const face = toward * (w / 2 + .05);
+  let from = .4;
+  if (h > 10.5 && long >= 3.2 && ARCADES.has(lot.district) && block) {
+    const tall = 2.6, { bays } = shopBays('', 'showa', hashInts(lot.seed, 2021, 29), long, tall);
+    // A little under a street front's level: it faces down the road, and its whole light lies mirrored on the wet road before it.
+    b.print = bays[0]!.print; b.colour.setRGB(.1, .75, 0);
+    b.side('shop', face, .4, .4 + long, 0, tall, toward);
+    b.colour.set('#2b2826');
+    b.box('metal', Math.min(face, face + toward * .14), Math.max(face, face + toward * .14), tall, tall + .14, .3, .5 + long, '');
+    from = .4 + long + .3;
+  }
+  if (art22()) flankWall(x, w, d, from);
+}
+/** Buildings whose flank toward approaching drivers is dressed as a lived-in side wall (round 22). */
+const SIDE_WALLS: ReadonlySet<PeriodTypology> = new Set(['shophouse', 'zakkyo', 'mansion', 'office', 'machiya', 'ryokan', 'warehouse', 'pachinko']);
+/**
+ * Round 22: the rest of a flank that faces approaching drivers is a lived-in side wall at street level (shop-tiles.ts
+ * `side` tiles: a service door under its bulb, vending machines, a kitchen's back window, potted plants, a jizo niche),
+ * up to ten metres of it from `from` (m from the street corner), under a thin ledge. Bare, the flanks of low blocks
+ * stood beside the pavement as dark walls with a tin sign or two (Yokohama's right-hand side). Timber and plaster
+ * buildings take the walls that suit them. Hidden where a neighbour stands against the flank; chosen by the lot's seed.
+ */
+function flankWall(x: Context, w: number, d: number, from: number): void {
+  const { b, lot, toward } = x, long = Math.min(d - .6, 10.4) - from;
+  if (!SIDE_WALLS.has(lot.typology) || long < 3.4) return;
+  const tall = 2.5, face = toward * (w / 2 + .05), wood = lot.typology === 'machiya' || lot.typology === 'ryokan';
+  const { bays } = shopBays('', 'side', hashInts(lot.seed, 2022, 3), long, tall, 1, -1, { wood, spread: true });
+  bays.forEach((bay, i) => {
+    // The viewer's left of a flank facing +X is its far end; of one facing -X, its street end.
+    const z0 = toward > 0 ? from + long - bay.to : from + bay.from, z1 = toward > 0 ? from + long - bay.from : from + bay.to;
+    b.print = bay.print; b.colour.setRGB(.1 + SIDE_WALL, .88 + (hashInts(lot.seed, 2022, 5, i) % 100) / 100 * .24, 0);
+    b.side('shop', face, z0, z1, 0, tall, toward);
+  });
   b.colour.set('#2b2826');
-  b.box('metal', Math.min(face, face + toward * .14), Math.max(face, face + toward * .14), tall, tall + .14, .3, .5 + long, '');
+  b.box('metal', Math.min(face, face + toward * .08), Math.max(face, face + toward * .08), tall, tall + .07, from - .05, from + long + .05, '');
 }
 /**
  * The painted front of the shop opening shopfront left (round 21), now that its fascia's `title` is known: an open shop
@@ -661,9 +714,10 @@ function streetFurniture(x: Context, w: number, books: boolean): void {
     b.colour.set('#c42a24'); b.cylinder('metal', px, 0, apron + .35, .24, 1.15, 10);
     b.colour.set('#2a2224'); b.cylinder('metal', px, 1.15, apron + .35, .28, .1, 10);
   } else if (roll < .55) {
-    const z = apron + .2;
+    const z = apron + .2, board = boardWord(x, pickSign(x.b.signs, 'vertical', random));
+    if (board < 0) return;
     b.colour.set('#3a3a3c'); b.box('metal', px - .3, px + .3, 0, .95, z, z + .06, 'b');
-    b.print = printSlice(signPrint('vertical', pickSign(x.b.signs, 'vertical', random)), .25, .75); b.colour.set('#ffffff');
+    b.print = printSlice(signPrint('vertical', board), .25, .75); b.colour.set('#ffffff');
     b.front('sign', px - .26, px + .26, .1, .9, z - .01);
   } else if (roll < .75) {
     for (const dx of [-.4, .4]) {
@@ -682,7 +736,9 @@ function shopLife(x: Context, w: number, shopTop: number | null): void {
   if (lot.row !== 1 || x.detail !== 2) return;
   // A small lit box sign at the shop's outer edge, clear of its awning (the concept's 酒 box).
   if ((SHOPPING.has(lot.district) || NIGHTLIFE.has(lot.district)) && extra() < .5) boxSign(x, -toward * (w / 2 - .12), 1.7);
-  if (w > 3.2) shopClutter(x, w);
+  // Round 22: before a front whose painting has its own bicycle, crates or vending machines, the modelled clutter stays
+  // away (the same draws, no geometry).
+  if (w > 3.2) { b.mute = paintedClutter(x); shopClutter(x, w); b.mute = false; }
   if (shopTop !== null && shopTop > 2.2 && extra() < .3) windowNeon(b, (extra() - .5) * Math.max(0, w - 2), shopTop - .95, neonFor(lot.district, extra, .1), extra, .35);
   if (lot.clearance >= 2.6 && extra() < (SHOPPING.has(lot.district) ? .65 : .3)) {
     const apron = -(lot.clearance - 2.15) + .15;
@@ -761,7 +817,7 @@ function shophouse(x: Context): void {
     // The shopping and nightlife streets hang lanterns at more doors, rows of red lights down the street as in the
     // user's rain-night concept (their own stream, so the building is unchanged).
     if (random() < .3 || (SHOPPING.has(lot.district) || NIGHTLIFE.has(lot.district)) && x.extra() < .8) lanterns(x, 0, shopTop - .05, Math.min(1.2, w / 3));
-    if (random() < .3) vending(x, toward * (w / 2 - .7));
+    if (random() < .3) { b.mute = paintedClutter(x); vending(x, toward * (w / 2 - .7)); b.mute = false; }
     if (random() < .5) acUnit(x, -toward * (w / 2 - .7), ground + .3, 0);
   }
   if (random() < .6) rooftopAntenna(x, w, d, h + 1.2);
@@ -1167,7 +1223,7 @@ function zakkyo(x: Context): void {
     b.front('sign', -w / 2 + .9, Math.min(w / 2 - .9, -w / 2 + 4.4), y, y + .5, -.02);
   }
   if (detail && random() < .4) for (let floor = 1; floor < storeys - 1; floor++) if (random() < .45) acUnit(x, -toward * (w / 2 - .7), ground + floor * storey - .1, 0);
-  if (detail === 2 && random() < .25) vending(x, -toward * (w / 2 - .7));
+  if (detail === 2 && random() < .25) { b.mute = paintedClutter(x); vending(x, -toward * (w / 2 - .7)); b.mute = false; }
   if (detail === 2 && (random() < .2 || (NIGHTLIFE.has(lot.district) || SHOPPING.has(lot.district)) && x.extra() < .8)) lanterns(x, (split ?? -w / 2) / 2 + w / 4, shopTop - .05, 1);
   const board = random() < .5 ? (random() < .4 ? SORA_BOARDS[Math.floor(random() * SORA_BOARDS.length)]! : pickSign(x.b.signs, 'board', random)) : undefined;
   rooftop(x, w, d, h, { billboard: board });
@@ -1235,7 +1291,7 @@ function office(x: Context): void {
     // Round 21: each bay a painted ground floor (shop-tiles.ts lobby tiles: a bank, a reception, a lift hall, a
     // showroom) at its true scale behind the piers, in place of one office room stretched four metres tall in every
     // bay. By the lot's seed, bay by bay; the same draw either way.
-    if (shopArt.value > 0 && g1 - g0 >= 2.4) { shopTiles(x, g0, g1, ground - .9, .3, '', 'lobby', .05, 1, 50 + i); b.colour.set('#4a4a50'); }
+    if (shopArt.value > 0 && g1 - g0 >= 2.4) { shopTiles(x, g0, g1, ground - .9, .3, '', 'lobby', .05, 1, 50 + i, -1, true, art22() ? { least: .3 } : {}); b.colour.set('#4a4a50'); }
     else b.front('glass', g0, g1, 0, ground - .9, .6);
   }
   b.colour.set('#3a3632'); b.flat('wall', -w / 2, w / 2, 0, .6, ground - .9, -1);
@@ -1476,6 +1532,13 @@ function parking(x: Context): void {
   b.print = signPrint('fascia', pickSign(x.b.signs, 'fascia', random)); b.colour.set('#e8e8e8');
   b.box('metal', toward * (w / 2 - .4) - .04, toward * (w / 2 - .4) + .04, -.1, 2.2, .15, .25);
   b.front('sign', toward * (w / 2 - .4) - .8, toward * (w / 2 - .4) + .8, 1.5, 1.9, .1);
+  if (art22() && detail === 2 && level && d > 6) {
+    // Round 22: the car park's back wall is the backs of the buildings behind it, lived-in at street level (shop-tiles.ts
+    // `side` tiles): a service door under its bulb, vending machines, an attendant's hut. Open to the dark, a car park
+    // was a gap of black in a lit street. By the lot's seed.
+    b.colour.set('#57534d'); b.box('wall', -w / 2, w / 2, lot.rise, lot.rise + 2.62, d - .3, d - .1, 'b');
+    shopTiles(x, -w / 2, w / 2, 2.5, d - .32, '', 'side', .1, 1, 61, -1, false, { base: lot.rise });
+  }
   if (!detail || !level) return;
   for (let i = 0; i < bays; i++) {
     if (random() < .45) continue;
@@ -1780,6 +1843,10 @@ function warehouse(x: Context): void {
     for (let i = 0; i < doors; i++) {
       const cx = -w / 2 + w * (i + .5) / doors;
       b.colour.set(random() < .5 ? '#5a5e60' : '#6a5040'); b.front('metal', cx - 2.2, cx + 2.2, 0, 4.4, -.08);
+      // Round 22: two doors in three stand open on a lit, working bay (shop-tiles.ts `dock` tiles): a forklift among
+      // crates, sacks on pallets, a lorry's nose; the third is a painted pair of shut doors under its caged lamp. Every
+      // door a plain grey panel, a shed's front was one blank ribbed wall.
+      if (art22() && detail) shopTiles(x, cx - 2.2, cx + 2.2, 4.4, -.1, '', 'dock', .1, 1, 70 + i, hashInts(lot.seed, 2022, 7, i) % 3 < 2 ? -1 : shopTileIndex('shed-doors'), false, { least: .3 });
       // The dock lamp over the door, warm and bright enough to glow (refine round 4; it was a dim cream box).
       b.colour.setRGB(1.7, 1.15, .55); b.box('lamp', cx - .2, cx + .2, 4.8, 5, -.4, -.08);
       b.beacon(cx, 4.9, -.45, 2.2, 1.35, .55, .4);
@@ -1799,6 +1866,20 @@ function warehouse(x: Context): void {
     windowRows(x, f, -w / 2, w / 2, levels(4.4, 4.4, storeys).slice(1), evenColumns(-w / 2, w / 2, Math.max(2, Math.round(w / 7)), 1.2), 2.4, 3.4, 0);
     b.colour.copy(f.wall); b.front('wall', -w / 2, w / 2, 0, 4.4, 0);
     b.colour.set('#4a4a4e'); b.front('metal', -2.6, 2.6, 0, 3.6, -.06);
+    if (art22() && detail) {
+      // Round 22: the freight door, and a loading bay about every ten metres of the street floor either side of it, are
+      // lit working bays (shop-tiles.ts `dock` tiles); the store's street floor was blank concrete from end to end.
+      const bays = Math.max(1, Math.floor(w / 10));
+      let centred = false;
+      for (let k = 0; k < bays; k++) {
+        let cx = -w / 2 + w * (k + .5) / bays;
+        // The bay nearest the middle is the freight door itself.
+        if (Math.abs(cx) < 5.6) { if (centred) continue; cx = 0; centred = true; }
+        shopTiles(x, cx - 2.6, cx + 2.6, 3.6, -.08, '', 'dock', .1, 1, 70 + k, cx !== 0 && hashInts(lot.seed, 2022, 9, k) % 3 === 0 ? shopTileIndex('shed-doors') : -1, false,
+          { least: .3 });
+      }
+      if (!centred) shopTiles(x, -2.6, 2.6, 3.6, -.08, '', 'dock', .1, 1, 69, -1, false, { least: .3 });
+    }
     harbourLamps(x, w, 4);
     b.print = signPrint('fascia', signIndex('fascia', '三栄倉庫')); b.colour.set('#e8e8e8');
     b.front('sign', -Math.min(w * .3, 6), Math.min(w * .3, 6), h - 2.2, h - .6, -.06);

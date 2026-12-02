@@ -2121,3 +2121,37 @@ Round 21 gave the near cars their parts; this round closes its ranked gaps and a
 **Cost.** Car lines-and-glints program: 209 → 211 conservative fragment uniform vectors of 224; car paint 113 → 115. No pass, target, sampler or draw added. One 512 × 256 canvas texture per plate text (at most eight in a race), set as the material's map, so it reaches the warm-up.
 
 **Gaps.** Badges, exhaust tip, mud flaps and bumper garnish are still not drawn. The far cars' paint is still two livery tones (their parts now sit on it). Lamp catches on the glass still need a lamp a few metres ahead. The compact plates' strokes are marks, not digits.
+
+## Round twenty-two, shops — December 1, 2026 (daylight fronts, landmark halls, side walls, shed doors)
+
+Round 21's painted shop fronts were painted night-lit, so at sunrise and in the golden hours a front was the night painting under daylight: navy posts and a dim red room with its lights on, where the day repaints (Nikkō sunrise, Tokyo sunrise, Nara Sanjō) paint sunlit timber, paper and goods with the lamps still warm inside. Details in [the period city](period-city.md#round-22-daylight-fronts-landmark-halls-side-walls-shed-doors-2026-12-01).
+
+**Kept.**
+- **Daylight fronts.** Codex's `image_gen` repainted each night sheet in daylight, tile for tile (attach the night sheet, "the same sheet again in daytime, change only the light"; every sheet accepted first try, registering with its night sheet within 1 px in 490). The shop material takes the daylight tile as albedo with the weight `1 - cityNight` and keeps the night painting's light parts as the shop's own light: lamp cores whole, the lit room at half by full day. At night the weight is 0 and the frame is round 21's. `world.periodCity.shopDay.x = 0` restores the night painting at every hour.
+- **Office halls keep the night painting by day** (`shopHall` 0). Decided on Tokyo's sunrise frame (`output/finish-20261201/r22/shops/d3/halls.png`): in the daylight painting, at full or at 0.57 / 0.43 / 0.29 of its albedo, Mitsui Bussan's halls stood lilac-white in a shaded wall; with the night painting they glow warm, as the repaint's ground floor does.
+- **Landmark halls** (`landmarks.ts` `lobbyRun`): the office, bank and hotel landmarks' street-level lobby panes (Mitsui Bussan, Meiji Seimei, Yūsen, the Palace Hotel, Hotel Grand Palace, Dai-ichi, the Bund Hotel: 34 panes) show one row of lobby tiles continuing behind the piers. Theatres, stations, museums and temples keep their lit glass.
+- **Side walls, car-park walls, shed doors** (tiles 60-83): up to ten metres of every flank that faces approaching drivers, a level car park's back wall, a corrugated shed's doors and a concrete store's loading bays about every ten metres.
+- **Twelve more Showa shops** (tiles 84-95) and a well-mixed hash for the bays after the first: round 21's wide fronts alternated two tiles.
+- **Painted clutter keeps modelled clutter away** (the builder runs muted for its draws), and a painted shop's standing board carries its own trade's word.
+
+**Switches.** `world.periodCity.shopArt`: 0 before round 21, 1 round 21's fronts exactly, 2 (default) round 22's additions. `world.periodCity.shopDay` (x daylight painting, y the lit room's light kept by day, z albedo gain, w golden-hours cut), `world.periodCity.shopHall`, `world.periodCity.shopWall` (a side wall's edge fade, level, core share). Before | after below are `shopDay.x = 0; shopArt = 1` against the defaults, in one capture run per scene; the off variant differs from the round-22 baseline frames (a separate run) by run-to-run noise only on the street routes (0.00-2.6% of pixels: leaves, neon, walkers; two runs of one variant differ as much).
+
+**Tried and dropped.**
+- All of the shops' light scaled by day (0.5, 0.25): lanterns and bulbs dimmed with the rooms, and the shops read cooler than the repaints', which keep them lit. Replaced by Codex's split below.
+- The daylight painting on office halls, whole or dimmed and warmed: see above.
+- The walls' golden-hours cut on the daylight fronts (`shopDay.w` 1): on Nara Sanjō the tea shop under its awning barely changed; left at 0.
+- Painted halls on every landmark lobby pane: a bank counter behind the Minami-za's or Nara Station's glass is wrong; restricted to offices, banks and hotels, and to panes whose sill is within 1.6 m of the street.
+
+**Codex's critique of the sheets** (`output/finish-20261201/r22/shops/codex/critique.md`), and what was done with it:
+- *Fade the lit room by day, keep the lamp cores* (Nikkō's cream panes and lantern "jump forward"): done. `shopDay.y` now scales the room only; at 0.5 the lantern stays luminous and the paper screens show their timber (`c1/day-light.png`: 1, 0.5, 0.25; 0.25 greys the fronts).
+- *Side walls end at a ruled line; Kanda's white rack pulls focus from the shop* (its one regression): the wall's lit plaster now fades toward the tile's edges and is held at 0.5 (`c1/walls.png`), its cores take 0.4 of the lamp boost (`c2/cores.png`), and the vending-machine row is drawn half as often. Kanda's row of machines is calmer but is still the brightest thing beside the souvenir shop.
+- *Nara's tea shop carries a そば board*: boards now take the shop's own word.
+- Not done: a light patch carried onto the cladding and apron round a lit door (real light, or a lit skirt on the wall material), and more life at the Tokyo sunrise entrance (the landmark's piers and empty pavement dominate). Both are in the gaps.
+
+**Numbers.**
+- Flicker (`--drive 40 --keep 8`, A-B-A share, round 21 → 22; left wall, right wall, road): Nikkō sunrise 0.05 → 0.05, 0.11 → 0.11, 0.05 → 0.05; Nara Sanjō 5.26 → 5.24, 3.15 → 3.02, 2.47 → 2.47; Yokohama's start 0.10 → 0.09, 0.52 → 0.53, 1.01 → 1.01.
+- Triangles in the nine visible chunks: Kanda 329,152 → 329,376; Nikkō 171,573 → 172,007; Tokyo sunrise 144,600 → 144,760; Nara 158,428 → 158,484; Yokohama's start 237,279 → 237,703; Yokohama's sheds 112,908 → 113,378.
+- Changed pixels, round 21 against 22 in one run: Nikkō 3.74%, Tokyo sunrise 3.97%, Nara 3.05%, Aizu dusk 4.66%, Kyoto dusk 6.01%, Yokohama's start 4.03%, its sheds 4.63%, Kanda 1.62%, Hakone 1.31%, the office street 0.24%, Tokyo dusk 0.04%.
+- Textures: two atlases of 2016 x 2816 (about 30 MB each on the GPU with mips) in place of one of 2016 x 1760 (19 MB): about 42 MB more. One more sampler on the shop material; none in the pixel pass. Frame time not measured.
+
+Tests: `tests/finish-pass-r22-shops.test.ts` (the day sheets and new sets, the slice and row layout, the bay spread, level 1 against level 2 with the lots' draws unchanged, the muted builder, the landmark halls and the landmarks that keep their glass, the material's day weight and loading), and round 21's file updated for the new atlas and default.

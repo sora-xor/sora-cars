@@ -6,7 +6,7 @@ import { farLights } from './far-lights';
 import { cityWires } from './wires';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
-import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopTileLight, shopTilesFailed } from './materials';
+import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight } from './materials';
 import { shopArt } from './shop-tiles';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
@@ -55,20 +55,24 @@ export class PeriodCity {
   /**
    * `emblemUrl`: the exact SORA emblem image for the city's billboards; `spritesUrl`: the street-people sprite atlas;
    * `interiorsUrl`: the rooms seen through lit windows; `shopfrontsUrl`: the painted shop fronts (shop-tiles.ts), without
-   * which the ground floors are built as before round 21; `spriteLadderUrl`: the street people's size ladder (round 21).
+   * which the ground floors are built as before round 21; `spriteLadderUrl`: the street people's size ladder (round 21);
+   * `shopfrontsDayUrl`: the shop fronts painted in daylight (round 22), without which the night painting serves at every hour.
    */
   constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string, shopfrontsUrl?: string,
-    spriteLadderUrl?: string) {
+    spriteLadderUrl?: string, shopfrontsDayUrl?: string) {
     this.group.name = 'SORA period city (Tokyo 1986)';
-    this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl);
+    this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl);
     this.people = new PeriodPeople(spritesUrl, spriteLadderUrl);
     if (!shopfrontsUrl) shopArt.value = 0;
   }
 
-  /** The painted shop fronts (graphics round 21): 1 on, 0 the ground floors exactly as before. Setting it rebuilds the chunks. */
+  /**
+   * The painted shop fronts: 0 the ground floors exactly as before round 21, 1 round 21's fronts, 2 (the default) round
+   * 22's as well (landmark lobbies, flanks, car parks, warehouse doors). Setting it rebuilds the chunks.
+   */
   get shopArt(): number { return shopArt.value; }
   set shopArt(value: number) {
-    const next = value > 0 && !shopTilesFailed.value ? 1 : 0;
+    const next = shopTilesFailed.value ? 0 : Math.max(0, Math.min(2, Math.round(value)));
     if (next === shopArt.value) return;
     shopArt.value = next;
     this.rebuild();
@@ -80,6 +84,17 @@ export class PeriodCity {
 
   /** The painted shop fronts' light, live (materials.ts shopTileLight): own light, core boost, direct-light cut, mip bias. */
   get shopLight(): THREE.Vector4 { return shopTileLight.value; }
+  /** The painted shop fronts by day, live (materials.ts shopTileDay): daylight painting (0: round 21's night painting at
+   * every hour), own light kept in daylight, albedo gain, golden-hours cut. */
+  get shopDay(): THREE.Vector4 { return shopTileDay.value; }
+  /** A painted side wall's light, live (materials.ts shopWallLight): x the fade of its lit plaster toward the tile's edges, y its level,
+   * z its cores' share of the lamp boost. */
+  get shopWall(): THREE.Vector3 { return shopWallLight.value; }
+  /** The share of the daylight painting an office hall takes, live (materials.ts shopHallDay): 0 keeps its night painting by day. */
+  get shopHall(): number { return shopHallDay.value; }
+  set shopHall(value: number) { shopHallDay.value = Math.max(0, Math.min(1, value)); }
+  /** The city's night factor (0 by day, 1 and over at night), which fades the daylight shop fronts out. */
+  get night(): number { return cityNight.value; }
 
   /** Drop every built chunk and build the window around the player again at once (a build-time switch changed). */
   rebuild(): void {

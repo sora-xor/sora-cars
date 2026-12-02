@@ -21,7 +21,7 @@ test('round twenty-one shops: the atlas holds every sheet\'s twelve tiles, each 
   SHOP_TILES.forEach((tile, index) => assert.equal(shopTileIndex(tile.id), index));
   assert.throws(() => shopTileIndex('no such shop'));
   // Each set can fill a front on its own, and every lantern word is one the lantern atlas prints.
-  for (const set of ['showa', 'trad', 'lobby'] as const) assert.ok(SHOP_TILES.filter(tile => tile.set === set && tile.free > 0).length >= 8, set);
+  for (const set of ['showa', 'trad', 'lobby', 'dock', 'side'] as const) assert.ok(SHOP_TILES.filter(tile => tile.set === set && tile.free > 0).length >= 8, set);
   for (const tile of SHOP_TILES) if (tile.lantern) assert.doesNotThrow(() => lanternIndex(tile.lantern!), tile.id);
   // Lattice fronts are townhouse fronts; lobby tiles carry no lettering.
   assert.ok(SHOP_TILES.filter(tile => tile.lattice).every(tile => tile.set === 'trad'));
@@ -75,7 +75,7 @@ test('round twenty-one shops: a shop shows the trade its fascia names, and its o
   assert.deepEqual(shopTilesForTitle('天空生命'), []);
   const seen = new Set<number>();
   for (let seed = 1; seed < 400; seed++) {
-    for (const set of ['showa', 'trad', 'lobby'] as const) {
+    for (const set of ['showa', 'trad', 'lobby', 'dock', 'side'] as const) {
       const tile = shopTileFor('', set, seed, 0);
       assert.equal(SHOP_TILES[tile]!.set, set);
       assert.equal(shopTileFor('', set, seed, 0), tile, 'by the seed alone');
@@ -96,7 +96,8 @@ test('round twenty-one shops: a shop shows the trade its fascia names, and its o
     assert.equal(shopBays('', 'showa', seed, 5, 2.5, 1, shopTileIndex('shutter')).bays[0]!.tile, shopTileIndex('shutter'));
   }
   // Over many lots every free tile turns up; a townhouse row asked for lattice fronts is mostly lattice.
-  for (const [index, tile] of SHOP_TILES.entries()) if (tile.free > 0) assert.ok(seen.has(index), tile.id);
+  // (Round 22's extra shops are drawn only by round 22's fronts: tests/finish-pass-r22-shops.test.ts.)
+  for (const [index, tile] of SHOP_TILES.entries()) if (tile.free > 0 && !tile.extra) assert.ok(seen.has(index), tile.id);
   let lattice = 0;
   for (let seed = 1; seed <= 400; seed++) if (SHOP_TILES[shopTileFor('', 'trad', seed, 0, 40)]!.lattice) lattice++;
   assert.ok(lattice > 360, `${lattice} of 400 lattice fronts`);
@@ -144,25 +145,28 @@ test('round twenty-one shops: switched off, no painted front is built; switched 
 
 test('round twenty-one shops: the material lights the painting by its own light and the city can switch the fronts off', async () => {
   assert.deepEqual(shopTileLight.value.toArray(), [.75, 1.8, .6, -.5]);
-  assert.equal(shopArt.value, 1);
+  // Round 22 raised the default to 2 (tests/finish-pass-r22-shops.test.ts); 1 is still round 21's fronts.
+  assert.equal(shopArt.value, 2);
   const [materials, index, geometry, world] = await Promise.all([source('game/three/period-city/materials.ts'), source('game/three/period-city/index.ts'),
     source('game/three/period-city/geometry.ts'), source('game/three/world.ts')]);
   // The painting's light parts glow with the windows' gain, its cores above the rest; a face is lit by its seed as a shop window is.
-  assert.ok(materials.includes('totalEmissiveRadiance += shopPaint.rgb * mix(vec3(1.), vec3(1., .78, .5), vColor.b) * shopGlow * (cityShopLight.x + cityShopLight.y * shopCore) * cityWindows.y * vColor.g * shopLit;'));
-  assert.ok(materials.includes('float shopLit = cityWindows.y > 0. && vColor.r < cityWindows.w ? 1. : 0.;'));
+  assert.ok(materials.includes('totalEmissiveRadiance += shopPaint.rgb * mix(vec3(1.), vec3(1., .78, .5), vColor.b) * shopGlow * (shopRoom + cityShopLight.y * shopCore * mix(1., cityShopWall.z, shopWall))\n'));
+  assert.ok(materials.includes('float shopLit = cityWindows.y > 0. && vColor.r - 2. * shopWall < cityWindows.w ? 1. : 0.;'));
   assert.ok(materials.includes('vec4 shopPaint = texture2D(map, vMapUv, cityShopLight.w);'));
   // Hidden until its atlas has loaded; a failed load turns the fronts off rather than leaving holes.
   assert.ok(materials.includes("material.name = 'period-city-shop-fronts'; material.visible = false;"));
   assert.ok(materials.includes('() => { material.visible = true; settle(); }, undefined,\n    () => { shopTilesFailed.value = true; settle(); });'));
   // The race waits for the atlas (loaded or failed) before it warms up, so no ground floor is a hole at GO.
-  assert.ok(materials.includes('material.userData.ready = new Promise<void>(resolve => { settle = resolve; });'));
+  assert.ok(materials.includes('const night = new Promise<void>(resolve => { settle = resolve; });'));
+  assert.ok(materials.includes('material.userData.ready = Promise.all([night, dayReady]).then(() => undefined);'));
   assert.ok(index.includes('return Promise.all([this.materials.shop.userData.ready as Promise<void> | undefined, this.people.ready()]).then(() => undefined);'));
   assert.ok(world.includes('this.architectureAmbient.apply([...this.buildings, ...this.apartments]), this.periodCity.artReady()]).then(async ([assets, props]) => {'));
   assert.ok(index.includes('if (shopTilesFailed.value && shopArt.value > 0) { shopArt.value = 0;'));
   assert.ok(index.includes("mesh.castShadow = !SHADOWLESS.has(material) && material !== 'shop';"));
   assert.ok(index.includes('if (!shopfrontsUrl) shopArt.value = 0;'));
   assert.ok(geometry.includes("key === 'awning' || key === 'shop'"));
-  assert.ok(world.includes("asset('r21/shops/shopfronts-v1.webp')"));
+  // Round 22's atlas holds round 21's tiles first, in the same order, and more after them.
+  assert.ok(world.includes("asset('r22/shops/shopfronts-v2-night.webp')"));
 });
 
 test('round twenty-one shops: enamel and painted wall signs are marked, and keep a quarter of a lit box\'s own light', async () => {
