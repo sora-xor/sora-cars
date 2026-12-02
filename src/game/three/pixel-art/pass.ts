@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { ACCUMULATE_DEFAULTS, createAccumulate, type AccumulateOptions } from './accumulate';
 import { CAR_DEFAULTS, carOptionsFromQuery, createCars, type CarOptions } from './cars';
+import { createGiStage, GI_DEFAULTS, type GiOptions } from './gi';
 import { pixelArtGrid, sameGrid, type PixelArtGrid } from './grid';
 import { createLinework, LINEWORK_DEFAULTS, lineworkOptionsFromQuery, type LineworkOptions } from './linework';
 import { PIXEL_PALETTE } from './palette';
@@ -17,7 +18,7 @@ export type { PixelArtDebugView, PixelArtFrame, PixelArtStage, PixelArtToneMappi
 export { PIXEL_ART_DEBUG_VIEWS } from './stages';
 
 /** Tunables. Angles are degrees; lightness values are OKLab L. Linework: linework.ts; surfaces and temporal: surfaces.ts; cars: cars.ts. */
-export interface PixelArtOptions extends LineworkOptions, SurfaceOptions, CarOptions, AccumulateOptions {
+export interface PixelArtOptions extends LineworkOptions, SurfaceOptions, CarOptions, AccumulateOptions, GiOptions {
   /** 'renderer' follows renderer.toneMapping, the race pipeline's single choice. */
   toneMapping: PixelArtToneMapping | 'renderer';
   /** Multiplies renderer.toneMappingExposure (the global exposure). */
@@ -219,6 +220,7 @@ const DEFAULTS: PixelArtOptions = {
   upscaleSoftness: 0.4, sceneSamples: 4,
   ...LINEWORK_DEFAULTS,
   ...SURFACE_DEFAULTS,
+  ...GI_DEFAULTS,
   ...CAR_DEFAULTS,
   ...ACCUMULATE_DEFAULTS,
   // The orphan-cell cleanup mended palette speckle; in full colour it only erased one-cell detail (lettering strokes,
@@ -234,7 +236,7 @@ const DEFAULTS: PixelArtOptions = {
  * scene is rendered at S x the art grid, resolved to one colour per art cell,
  * graded and tone-mapped once, snapped to the cutscene palette and upscaled to
  * the backing canvas. Every intermediate lives on an explicit target. Stages:
- * resolve, normals, carMask, surface, reflect, grade, carPaint, accumulate,
+ * resolve, normals, carMask, surface, reflect, gi, grade, carPaint, accumulate,
  * quantize, temporal, lines, carLines, glints, glow, cleanup, foliage, sparkle
  * (then the optional debug view and upscale).
  */
@@ -258,20 +260,21 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   const resolve = createResolveStage(shared);
   const grade = createGradeStage(shared);
   const quantize = createQuantizeStage(shared);
-  const debug = createDebugStage(shared, quantize.uniforms);
   const upscale = createUpscale(shared);
   const linework = createLinework(shared, PIXEL_PALETTE, grade.uniforms.toneMappingExposure, quantize.uniforms.paletteFull);
   const surfaces = createSurfaces(shared, PIXEL_PALETTE,
     { exposure: grade.uniforms.toneMappingExposure, lutWeights: lut.weights, band: quantize.uniforms, key: linework.carHandoff,
       grade: { uniforms: grade.uniforms, done: grade.done } });
   const { surface, reflect, temporal, sparkle } = surfaces.stages;
+  const gi = createGiStage(shared, grade, surfaces.reflectReady);
+  const debug = createDebugStage(shared, quantize.uniforms, gi);
   linework.setLampHeads(surfaces.lampHeads);
   const cars = createCars(shared, PIXEL_PALETTE, { movers: surfaces.movers, exposure: grade.uniforms.toneMappingExposure,
     key: linework.carHandoff, band: quantize.uniforms, glints: linework.glintUniforms, lampHeads: surfaces.lampHeads });
   const accumulate = createAccumulate(shared, { movers: surfaces.movers, speedParams: surfaces.speedParams, reflectReady: surfaces.reflectReady,
     scrollRows: surfaces.scrollRows, scrollParams: surfaces.scrollParams, band: quantize.uniforms });
   const [lines, glints, ...afterGlints] = linework.stages;
-  const stages: PixelArtStage[] = [resolve.stage, createNormalStage(shared), cars.stages.mask, surface, reflect, grade.stage,
+  const stages: PixelArtStage[] = [resolve.stage, createNormalStage(shared), cars.stages.mask, surface, reflect, gi.stage, grade.stage,
     cars.stages.paint, accumulate.stage, quantize.stage, temporal, lines!, cars.stages.lines, glints!, ...afterGlints, sparkle];
   const quad = new FullScreenQuad();
   const compileGeometry = new THREE.PlaneGeometry(2, 2), compileCamera = new THREE.Camera();
@@ -363,7 +366,8 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       targets.scene.dispose();
     }
     linework.configure(settings);
-    surfaces.configure(settings);
+    gi.configure(settings);
+    surfaces.configure(settings, gi.stage.enabled);
     cars.configure(settings);
     accumulate.configure(settings);
     // The temporal stage snaps to the palette itself: the quantize pass runs only without it.
@@ -500,6 +504,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     },
     configure(options) {
       if (disposed) return;
+      const oldBounce = settings.giBounce, oldAmbient = settings.giAmbient;
       for (const key of Object.keys(options) as (keyof PixelArtOptions)[]) {
         const value = options[key];
         if (key === 'toneMapping') {
@@ -507,10 +512,15 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
             settings.toneMapping = value as PixelArtOptions['toneMapping'];
           }
         } else if (key in DEFAULTS && typeof value === 'number' && Number.isFinite(value)) {
-          (settings as unknown as Record<string, number>)[key] = value;
+          (settings as unknown as Record<string, number>)[key] = key === 'giBounce' || key === 'giAmbient'
+            ? THREE.MathUtils.clamp(value, 0, 4) : value;
         }
       }
       applySettings();
+      if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient)) {
+        surfaces.resetColourHistory();
+        accumulate.reset();
+      }
     },
     options: () => ({ ...settings }),
     get roadReliefStrength() { return settings.roadRelief; },
