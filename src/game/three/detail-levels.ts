@@ -25,10 +25,23 @@ const MAX_RELATIVE_ERROR = 0.02;
 const MIN_STEP = 0.2;
 /** The largest deviation a drawn level may show, in pixels of the target it is drawn into. */
 export const MAX_PIXEL_ERROR = 0.5;
+/** Live coupe mesh/feature switch, exposed as world.carDetail. */
+export const CAR_DETAIL = { value: 1 };
 /** Normals take part in the error, so shading keeps its shape where the surface bends. */
 const NORMAL_WEIGHT = 0.5;
 
-const levelsOf = new WeakMap<THREE.BufferGeometry, readonly DetailLevel[]>();
+interface GeometryDetail {
+  levels: readonly DetailLevel[];
+  /** Keep the source range available to asset tools until Three first draws this geometry. */
+  pendingIndex?: THREE.BufferAttribute;
+}
+const levelsOf = new WeakMap<THREE.BufferGeometry, GeometryDetail>();
+// Damage groups share the packed index with the whole surface but use their own geometry.
+const sourceCounts = new WeakMap<THREE.BufferAttribute, number>();
+
+export function originalIndexCount(index: THREE.BufferAttribute): number {
+  return sourceCounts.get(index) ?? index.count;
+}
 
 /** Let input, downloads and the loading bar run between simplification steps. */
 function yieldToMain(): Promise<void> {
@@ -37,7 +50,7 @@ function yieldToMain(): Promise<void> {
 
 /** The geometry's levels, full mesh first, or undefined if it has none. */
 export function detailLevels(geometry: THREE.BufferGeometry): readonly DetailLevel[] | undefined {
-  return levelsOf.get(geometry);
+  return levelsOf.get(geometry)?.levels;
 }
 
 /**
@@ -45,8 +58,9 @@ export function detailLevels(geometry: THREE.BufferGeometry): readonly DetailLev
  * is set to the full mesh, so a mesh without `selectDetailByScreen` draws exactly what it drew before. False when the
  * geometry cannot be simplified (no index, multi-material groups, packed positions) or WebAssembly is unavailable.
  * `lockBorder` keeps open edges (collars, cuffs, hems) where they are, so separate meshes never open gaps.
+ * `keepSourceIndex` exposes the original range before the first draw, when the shadow baker reads the fleet.
  */
-export async function addDetailLevels(geometry: THREE.BufferGeometry, options: { lockBorder?: boolean } = {}): Promise<boolean> {
+export async function addDetailLevels(geometry: THREE.BufferGeometry, options: { lockBorder?: boolean; keepSourceIndex?: boolean } = {}): Promise<boolean> {
   if (levelsOf.has(geometry)) return true;
   const index = geometry.index, position = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
   // Material groups would clamp the levels' ranges away (three intersects a group with the draw range).
@@ -81,13 +95,28 @@ export async function addDetailLevels(geometry: THREE.BufferGeometry, options: {
   const combined = position.count <= 65536 ? new Uint16Array(offset) : new Uint32Array(offset);
   let at = 0;
   for (const part of parts) { combined.set(part, at); at += part.length; }
-  geometry.setIndex(new THREE.BufferAttribute(combined, 1));
+  const packed = new THREE.BufferAttribute(combined, 1);
+  sourceCounts.set(packed, full.length);
+  const detail: GeometryDetail = { levels: Object.freeze(levels) };
+  if (options.keepSourceIndex) {
+    detail.pendingIndex = packed;
+    geometry.setIndex(new THREE.BufferAttribute(combined.subarray(0, full.length), 1));
+  } else geometry.setIndex(packed);
   geometry.setDrawRange(0, full.length);
-  levelsOf.set(geometry, Object.freeze(levels));
+  levelsOf.set(geometry, detail);
   return true;
 }
 
 const bounds = new THREE.Sphere(), eye = new THREE.Vector3(), buffer = new THREE.Vector2();
+
+function detailForDraw(geometry: THREE.BufferGeometry) {
+  const detail = levelsOf.get(geometry);
+  if (detail?.pendingIndex) {
+    geometry.setIndex(detail.pendingIndex);
+    delete detail.pendingIndex;
+  }
+  return detail;
+}
 
 /**
  * The level to draw for `object` seen by `camera` into an image `height` pixels tall: the coarsest whose deviation
@@ -116,17 +145,25 @@ export function levelForView(levels: readonly DetailLevel[], object: THREE.Mesh,
  */
 export function selectDetailByScreen(mesh: THREE.Mesh, enabled?: { readonly value: number }): void {
   const before = mesh.onBeforeRender, after = mesh.onAfterRender;
+  if (levelsOf.get(mesh.geometry)?.pendingIndex) {
+    // The first frame may request a shadow before the main draw, including the full-index shadow fallback.
+    const beforeShadow = mesh.onBeforeShadow;
+    mesh.onBeforeShadow = function (renderer, object, camera, shadowCamera, geometry, material, group) {
+      detailForDraw(geometry);
+      beforeShadow.call(this, renderer, object, camera, shadowCamera, geometry, material, group);
+    };
+  }
   mesh.onBeforeRender = function (renderer, scene, camera, geometry, material, group) {
     before.call(this, renderer, scene, camera, geometry, material, group);
-    const levels = levelsOf.get(geometry);
-    if (!levels || (enabled && !(enabled.value > 0))) return;
+    const detail = detailForDraw(geometry);
+    if (!detail || (enabled && !(enabled.value > 0))) return;
     const target = renderer.getRenderTarget();
-    const level = levelForView(levels, mesh, camera, target ? target.height : renderer.getDrawingBufferSize(buffer).y);
+    const level = levelForView(detail.levels, mesh, camera, target ? target.height : renderer.getDrawingBufferSize(buffer).y);
     geometry.drawRange.start = level.start; geometry.drawRange.count = level.count;
   };
   mesh.onAfterRender = function (renderer, scene, camera, geometry, material, group) {
     // Other users of the shared geometry (shader preparation, bounds, picking) keep seeing the full mesh.
-    const full = levelsOf.get(geometry)?.[0];
+    const full = levelsOf.get(geometry)?.levels[0];
     if (full) { geometry.drawRange.start = full.start; geometry.drawRange.count = full.count; }
     after.call(this, renderer, scene, camera, geometry, material, group);
   };

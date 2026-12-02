@@ -6,7 +6,7 @@ import { projectCarDecal } from './car-decal';
 import { plateTexture } from './car-plates';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CarModel } from './car';
-import { addDetailLevels, detailLevels, selectDetailByScreen } from './detail-levels';
+import { addDetailLevels, CAR_DETAIL, detailLevels, selectDetailByScreen } from './detail-levels';
 import { createDetailedDriver } from './driver';
 import { buildColours, isFactoryHachiroku, resolvedBuild, type CarBuild } from '../car-builds';
 import { HACHIROKU_BONNET, HACHIROKU_FRAME, HACHIROKU_WHEEL_WIDTH } from './period-cars/hachiroku';
@@ -25,7 +25,7 @@ import { applyFinish, stripeShader, stripeUniforms } from './period-cars/paint';
  * surface stays within half a scene pixel (a quarter of an art cell). A damaged car's surfaces (their own draw
  * groups) and the shadow pass (its own reduced index) are unchanged.
  */
-export const CAR_DETAIL = { value: 1 };
+export { CAR_DETAIL };
 /** Main-thread milliseconds spent making the coupe's detail levels (once per session; inspection). */
 export let carDetailBuildMs = 0;
 
@@ -155,6 +155,7 @@ interface ShadowIndices { sourceIndexCount: number; vertexCount: number; index: 
 let templatePromise: Promise<Template> | undefined;
 /** Surfaces under 1,500 triangles keep one level: simplifying them saves nothing a frame would notice. */
 const CAR_DETAIL_MIN_INDICES = 4500;
+const castsCoupeShadow = (material: string) => material !== 'Windows' && material !== 'LampCovers';
 
 async function loadShadowIndices(): Promise<Map<string, ShadowIndices>> {
   const directory = `${import.meta.env.BASE_URL}assets/models/sora-ae86/`;
@@ -340,11 +341,11 @@ async function prepareTemplate(): Promise<Template> {
   flame.rotateX(-Math.PI / 2); flame.translate(0, 0, -0.19);
   const breakage = prepareBreakage(surfaces, left);
   // Round 23: detail levels last, after everything that reads a surface's whole index (the shadow index check, the
-  // decal projections, the panel sort). Each level is appended to the index; the draw range stays the full surface.
+  // decal projections, the panel sort). Shadow casters expose the original array/count to the shadow-pack baker.
   const detailStart = performance.now();
   for (const surface of surfaces) {
     if (surface.geometry.index!.count < CAR_DETAIL_MIN_INDICES) continue;
-    await addDetailLevels(surface.geometry, { lockBorder: true }).catch(error => {
+    await addDetailLevels(surface.geometry, { lockBorder: true, keepSourceIndex: castsCoupeShadow(surface.material.name) }).catch(error => {
       console.warn('A coupe surface keeps its full detail.', error); return false;
     });
   }
@@ -541,15 +542,17 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     const mesh = new THREE.Mesh(surface.geometry, material);
     mesh.name = `Detailed coupe ${material.name}`;
     mesh.userData.shadowKey = `${surface.wheel}:${surface.fixed}:${surface.headlight}:${material.name}`;
-    mesh.castShadow = !['Windows', 'LampCovers'].includes(material.name); mesh.receiveShadow = mesh.castShadow;
+    mesh.castShadow = castsCoupeShadow(material.name); mesh.receiveShadow = mesh.castShadow;
     if (mesh.castShadow && surface.shadowIndex) {
-      const sourceIndex = surface.geometry.index!;
+      let beautyIndex = surface.geometry.index!;
       mesh.userData.shadowIndexCount = surface.shadowIndex.count;
       // Three invokes these around each shadow draw. Only the depth pass uses
       // the bounded indices; original UVs, normals and full beauty topology are
       // restored immediately, including for shared geometry on the next car.
-      mesh.onBeforeShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => { geometry.setIndex(surface.shadowIndex!); };
-      mesh.onAfterShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => { geometry.setIndex(sourceIndex); };
+      mesh.onBeforeShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => {
+        beautyIndex = geometry.index!; geometry.setIndex(surface.shadowIndex!);
+      };
+      mesh.onAfterShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => { geometry.setIndex(beautyIndex); };
     }
     if (mesh.castShadow) shadowMeshes.push(mesh);
     // Round 23: the level this draw's size on screen needs (a damaged surface draws its own groups in full).

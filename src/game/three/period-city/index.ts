@@ -49,6 +49,7 @@ export class PeriodCity {
   private snow = 0;
   private signs: SignPools | null = null;
   private frame = 0;
+  private buildWithWorldGi = true;
   /** Told of each chunk as it is built, so its shader programs can compile before it comes near. */
   chunkBuilt: ((chunk: THREE.Group) => void) | null = null;
 
@@ -77,6 +78,13 @@ export class PeriodCity {
     if (next === shopArt.value) return;
     shopArt.value = next;
     this.rebuild();
+  }
+
+  /** A world-GI toggle changes the topology of both visible and retained chunks. */
+  set worldGiEnabled(enabled: boolean) {
+    if (enabled === this.buildWithWorldGi) return;
+    this.buildWithWorldGi = enabled;
+    if (this.chunks.size > 0) this.rebuild();
   }
 
   /** A corrugated shed's name board over painted doors (shop-tiles.ts shedSignAbove): 1 above the canopy, 0 across the doors as round 22
@@ -258,10 +266,11 @@ export class PeriodCity {
 
   /** Every shop light of the visible chunks within `range` of a point, in chunk order (round 23: the bounce light's candidates). */
   fixturesNear(position: THREE.Vector3, range: number, out: CityFixture[] = []): CityFixture[] {
-    out.length = 0;
+    let count = 0;
     const limit = range * range;
     for (const chunk of this.chunks.values()) if (chunk.group.visible) for (const fixture of chunk.fixtures)
-      if (fixture.position.distanceToSquared(position) < limit) out.push(fixture);
+      if (fixture.position.distanceToSquared(position) < limit) out[count++] = fixture;
+    out.length = count;
     return out;
   }
 
@@ -277,7 +286,7 @@ export class PeriodCity {
   private build(key: number, layout: PeriodCityLayout): Chunk {
     const lots = layout.chunks.get(key) ?? [];
     const origin = lots[0] ?? { x: 0, z: 0 };
-    const builder = new CityMeshBuilder(origin.x, origin.z), fixtures: CityFixture[] = [];
+    const builder = new CityMeshBuilder(origin.x, origin.z, this.buildWithWorldGi), fixtures: CityFixture[] = [];
     builder.snow = this.snow; builder.signs = this.signs;
     for (const lot of lots) buildLot(builder, lot, fixtures);
     buildOpenGround(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength, this.snow);

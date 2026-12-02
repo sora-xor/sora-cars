@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import * as THREE from 'three';
-import { addDetailLevels, detailLevels, selectDetailByScreen } from '../src/game/three/detail-levels';
+import { addDetailLevels, CAR_DETAIL, detailLevels, selectDetailByScreen } from '../src/game/three/detail-levels';
+import { createCarFeatures, measureCarParts } from '../src/game/three/pixel-art/cars';
+import { createMovers } from '../src/game/three/pixel-art/surfaces';
+import { createLocalCarReflections } from '../src/game/three/reflections';
 import { createPaintedSky } from '../src/poc/painted-sky';
 
 const source = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
@@ -60,11 +63,94 @@ test('round twenty-three: without a switch the levels always apply (the drivers)
   assert.deepEqual({ ...view.drawRange }, { start: 0, count: Infinity });
 });
 
+test('round twenty-three: the rear-glass feature cache switches between the packed and original planes live', async t => {
+  const saved = CAR_DETAIL.value; t.after(() => { CAR_DETAIL.value = saved; });
+  CAR_DETAIL.value = 1;
+  // The area-weighted fit over a curved pane changes when simplified triangles are counted a second time.
+  const geometry = new THREE.SphereGeometry(0.5, 60, 45).translate(0, 1, -1);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ name: 'Windows' }));
+  geometry.computeBoundingBox();
+  const original = measureCarParts(mesh, null, geometry.boundingBox).glass;
+  assert.ok(original);
+  assert.equal(await addDetailLevels(geometry, { lockBorder: true }), true);
+  const reference = new THREE.Mesh(geometry.clone(), mesh.material);
+  const packed = measureCarParts(reference, null, geometry.boundingBox).glass;
+  assert.ok(packed);
+  assert.notDeepEqual(packed, original);
+  new THREE.Scene().add(mesh).updateMatrixWorld();
+  const movers = createMovers(), features = createCarFeatures(movers);
+  movers.set([mesh]); movers.update(); features.update();
+  const initial = features.parts[0]!;
+  assert.deepEqual(initial.glass, packed);
+  CAR_DETAIL.value = 0;
+  features.update();
+  assert.deepEqual(features.parts[0]!.glass, original);
+  // Damaged panel groups use a separate geometry backed by the same index and have no LOD draw ranges.
+  const grouped = new THREE.BufferGeometry();
+  grouped.setAttribute('position', geometry.getAttribute('position'));
+  grouped.setIndex(geometry.index); grouped.addGroup(0, detailLevels(geometry)![0]!.count, 0);
+  assert.deepEqual(measureCarParts(new THREE.Mesh(grouped, mesh.material), null, geometry.boundingBox).glass, original);
+  CAR_DETAIL.value = 1;
+  features.update();
+  assert.equal(features.parts[0], initial, 'returning to detail reuses the original packed fit');
+});
+
+test('round twenty-three: the shadow baker reads source triangles and render passes share one packed beauty index', async () => {
+  const { MeshoptSimplifier } = await import(import.meta.resolve('three/addons/libs/meshopt_simplifier.module.js')) as typeof import('meshoptimizer/simplifier');
+  await MeshoptSimplifier.ready;
+  const geometry = new THREE.SphereGeometry(0.5, 60, 45);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ name: 'Primary' }));
+  const original = Uint32Array.from(geometry.index!.array), positions = geometry.getAttribute('position').array;
+  assert.ok(positions instanceof Float32Array);
+  // The public baker reads a fresh fleet before any draw and passes the complete array and count to Three's meshopt.
+  const bake = () => {
+    const index = geometry.index!;
+    return MeshoptSimplifier.simplify(Uint32Array.from(index.array), positions, 3,
+      Math.floor(index.count * 0.08 / 3) * 3, 0.003, ['Permissive', 'ErrorAbsolute']);
+  };
+  const expectedPack = bake();
+  assert.equal(await addDetailLevels(geometry, { lockBorder: true, keepSourceIndex: true }), true);
+  assert.equal(geometry.index!.count, original.length);
+  assert.deepEqual(Uint32Array.from(geometry.index!.array), original);
+  assert.deepEqual(bake(), expectedPack);
+  const bakedIndex = new THREE.BufferAttribute(expectedPack[0], 1);
+  geometry.computeBoundingSphere();
+  let beautyIndex: THREE.BufferAttribute | null = null;
+  mesh.onBeforeShadow = () => { beautyIndex = geometry.index; geometry.setIndex(bakedIndex); };
+  mesh.onAfterShadow = () => { geometry.setIndex(beautyIndex); };
+  const enabled = { value: 0 };
+  selectDetailByScreen(mesh, enabled);
+  const camera = new THREE.PerspectiveCamera(), scene = new THREE.Scene(), group = new THREE.Group();
+  camera.position.z = 300; camera.updateMatrixWorld();
+  const renderer = { getRenderTarget: () => ({ height: 940 }) } as unknown as THREE.WebGLRenderer;
+  const drawShadow = () => {
+    mesh.onBeforeShadow(renderer, scene, camera, camera, geometry, mesh.material, group);
+    assert.equal(geometry.index, bakedIndex);
+    mesh.onAfterShadow(renderer, scene, camera, camera, geometry, mesh.material, group);
+  };
+  drawShadow();
+  const packed = geometry.index!;
+  assert.ok(packed.count > original.length);
+  for (const setting of [1, 0, 1]) {
+    enabled.value = setting;
+    mesh.onBeforeRender(renderer, scene, camera, geometry, mesh.material, group);
+    const drawn = geometry.index!.array.subarray(geometry.drawRange.start, geometry.drawRange.start + geometry.drawRange.count);
+    if (setting === 0) assert.deepEqual(Uint32Array.from(drawn), original);
+    else {
+      assert.ok(drawn.length > 0 && drawn.length < original.length);
+      assert.equal(drawn.length, detailLevels(geometry)!.at(-1)!.count);
+    }
+    mesh.onAfterRender(renderer, scene, camera, geometry, mesh.material, group);
+    drawShadow();
+    assert.equal(geometry.index, packed);
+  }
+});
+
 test('round twenty-three: the coupe takes its levels last in the template and each surface mesh selects by the shared switch', async () => {
   const [car, world] = await Promise.all([source('game/three/asset-car.ts'), source('game/three/world.ts')]);
-  assert.ok(car.includes('export const CAR_DETAIL = { value: 1 };'));
+  assert.equal(CAR_DETAIL.value, 1);
   // After the shadow index check, the decal projections and the panel sort, which all read a surface's whole index.
-  const sort = car.indexOf('const breakage = prepareBreakage(surfaces, left);'), levels = car.indexOf('await addDetailLevels(surface.geometry, { lockBorder: true })');
+  const sort = car.indexOf('const breakage = prepareBreakage(surfaces, left);'), levels = car.indexOf('await addDetailLevels(surface.geometry, { lockBorder: true, keepSourceIndex: castsCoupeShadow(surface.material.name) })');
   const check = car.indexOf('shadow.sourceIndexCount === geometry.index?.count'), decal = car.lastIndexOf('projectCarDecal(');
   assert.ok(check > 0 && decal > check && sort > decal && levels > sort);
   assert.ok(car.indexOf('return { surfaces, wheels, decals, decalRuns', levels) > levels);
@@ -76,23 +162,6 @@ test('round twenty-three: the coupe takes its levels last in the template and ea
   assert.ok(car.includes('geometry.setIndex(surface.shadowIndex!);'));
   // The live switch for comparisons.
   assert.ok(world.includes('readonly carDetail = CAR_DETAIL;'));
-});
-
-test('round twenty-three: switching the scene MSAA count swaps cached targets instead of reallocating one', async () => {
-  const [pass, stages] = await Promise.all([source('game/three/pixel-art/pass.ts'), source('game/three/pixel-art/stages.ts')]);
-  assert.ok(stages.includes('export function createSceneTarget(samples: number): THREE.WebGLRenderTarget {'));
-  assert.ok(stages.includes('const scene = createSceneTarget(Math.min(4, renderer.capabilities.maxSamples));'));
-  // The default stays four samples.
-  assert.match(pass, /upscaleSoftness: 0\.4, sceneSamples: 4,/);
-  assert.ok(pass.includes('const sceneTargets = new Map<number, THREE.WebGLRenderTarget>([[sceneTarget.samples, sceneTarget]]);'));
-  // A new count makes its target once, at the grid's size, and both the colour and the depth uniforms follow it.
-  assert.ok(pass.includes('next = createSceneTarget(samples);') && pass.includes('if (grid) next.setSize(grid.sceneWidth, grid.sceneHeight);'));
-  assert.ok(pass.includes('const bindScene = () => { shared.sceneColor.value = sceneTarget.texture; shared.sceneDepth.value = sceneTarget.depthTexture; };'));
-  assert.ok(pass.includes('renderer.setRenderTarget(sceneTarget);'));
-  // Only the target in use survives a resize, and every one is released with the pass.
-  assert.ok(pass.includes('for (const [samples, target] of sceneTargets) if (target !== sceneTarget) { disposeScene(target); sceneTargets.delete(samples); }'));
-  assert.ok(pass.includes('for (const target of sceneTargets.values()) disposeScene(target);'));
-  assert.ok(!pass.includes('targets.scene.dispose()'));
 });
 
 /** A renderer that records what the art-cell sky asks of it. */
@@ -174,10 +243,46 @@ test('round twenty-three: the sky shader measures its filters in scene pixels th
   assert.ok(world.includes('readonly skyCells = { value: SKY_CELLS_DEFAULT };'));
   // Default 2: the sky's own samples (7b75fd5f's picture, 0.00% of Kanda's pixels differ) painted outside the multisampled pass.
   assert.ok(world.includes('const SKY_CELLS_DEFAULT = 2;'));
-  assert.ok(world.includes(`const skyCells = this.pixelArtActive && this.skyCells.value > 0
+  // Aerial uses the original far-depth sky draw at either nonzero setting, including the default.
+  assert.ok(world.includes('this.paintedSky.setDepthOccluded(true);'));
+  assert.ok(world.includes(`const skyCells = this.pixelArtActive && view !== 'aerial' && this.skyCells.value > 0
       && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
         this.skyCells.value >= 2);`));
   assert.ok(world.includes('} finally { if (skyCells) this.paintedSky.endArtCells(); }'));
   assert.ok(world.includes('if (this.pixelArtActive) warming.push(this.paintedSky.compileArtCells(this.renderer, this.camera, this.scene));'));
   assert.ok(world.includes('this.artGridSupersample = grid.supersample; this.artGridCellsWide = grid.artWidth; this.artGridCellsHigh = grid.artHeight;'));
+});
+
+test('a paused reflection probe restarts at face zero when world GI changes and publishes only complete captures', async () => {
+  const world = await source('game/three/world.ts');
+  assert.match(world, /localCarReflections\.update\(this\.scene,\s*this\.cars\.map\(model => model\.group\), probePosition, time, this\.treeBatch, this\.giWorld\)/);
+  const noop = () => {};
+  const renderer = {
+    coordinateSystem: THREE.WebGLCoordinateSystem, xr: { enabled: false }, shadowMap: {},
+    getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+    getViewport: noop, getScissor: noop, getClearColor: noop, getClearAlpha: () => 1, getScissorTest: () => false,
+    setRenderTarget: noop, setViewport: noop, setScissor: noop, setClearColor: noop, setScissorTest: noop,
+    compile: noop, render: noop,
+  } as unknown as THREE.WebGLRenderer;
+  const probe = createLocalCarReflections(renderer), scene = new THREE.Scene(), position = new THREE.Vector3();
+  const paint = new THREE.MeshStandardMaterial({ name: 'Primary' }), car = new THREE.Mesh(new THREE.BoxGeometry(), paint);
+  const draw = (gain: number) => probe.update(scene, [car], position, 10, undefined, gain);
+  try {
+    for (let face = 0; face < 6; face++) assert.equal(draw(1).face, face);
+    assert.deepEqual(draw(1), { stage: 'filter', face: -1, ready: true, generations: 1 });
+    assert.ok(paint.envMap);
+    assert.equal(draw(1).stage, 'idle');
+    assert.deepEqual(draw(0), { stage: 'capture', face: 0, ready: false, generations: 1 });
+    assert.equal(paint.envMap, null);
+    assert.equal(draw(0).face, 1);
+    for (let face = 0; face < 6; face++) {
+      assert.deepEqual(draw(.5), { stage: 'capture', face, ready: false, generations: 1 });
+      assert.equal(paint.envMap, null);
+    }
+    assert.deepEqual(draw(.5), { stage: 'filter', face: -1, ready: true, generations: 2 });
+    assert.ok(paint.envMap);
+    assert.equal(draw(.5).stage, 'idle');
+  } finally {
+    probe.dispose(); car.geometry.dispose(); paint.dispose();
+  }
 });

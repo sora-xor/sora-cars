@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type CityMeshBuilder, type CityMaterialKey, type Vec3, type WallSpill, HALL_PLAIN, WALL_PATTERN, WINDOW_KIND } from './geometry';
+import { type CityMeshBuilder, type CityMaterialKey, type Vec3, type WallSpill, HALL_PLAIN, WALL_PATTERN, wallSpillReach, WINDOW_KIND } from './geometry';
 import { hashInts, seeded, type PeriodDistrict, type PeriodLot, type PeriodTypology } from './layout';
 import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, rooftopNeon, verticalNeon, vneonFor, windowNeon } from './nightlife';
 import { boxIndex, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
@@ -11,14 +11,7 @@ import { LOBBY_LEVEL, LOBBY_WARMTH, SHOP_TILES, shedSignAbove, shopArt, shopBays
 /** Round 22's painted additions (shop-tiles.ts shopArt 2): landmark lobbies, flanks, car parks, warehouse doors. */
 const art22 = () => shopArt.value >= 2;
 
-/**
- * Round 23 (world-gi.ts): how far a lit window's light spills over the wall round it, in metres. The facade round each
- * window of the frontage and the second row is then built as that window's own faces (windowRows), which carry the
- * spill out to this reach or half way to the next opening, and its reveals and sill glow with it (the wall shader lights
- * them while the pane is lit). 0 builds every facade exactly as before the round. A build-time switch: the city
- * rebuilds its chunks when it changes (index.ts `windowSpill`).
- */
-export const wallSpillReach = { value: .6 };
+export { wallSpillReach } from './geometry';
 
 /** A shop light the race can assign to one of its spot lights (world space). */
 export interface CityFixture { readonly position: THREE.Vector3; readonly target: THREE.Vector3 }
@@ -84,7 +77,7 @@ function opening(x: Context, f: Facade, x0: number, x1: number, y0: number, y1: 
   room?: SpillRoom): void {
   const { b, detail } = x, recess = detail ? .16 : .02;
   // Round 23: the reveals and the sill glow with the pane, and so does the wall round it where the caller left it room.
-  const spill = detail && wallSpillReach.value > 0 && kind !== WINDOW_KIND.dark ? wallSpill(seed, kind, x0, x1, y0, y1, room) : null;
+  const spill = detail && b.windowSpill && kind !== WINDOW_KIND.dark ? wallSpill(seed, kind, x0, x1, y0, y1, room) : null;
   if (room) {
     const xs = [room.x0, x0, x1, room.x1], ys = [room.y0, y0, y1, room.y1];
     b.colour.copy(f.wall); b.spill = spill;
@@ -148,7 +141,7 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
   columns: readonly (readonly [number, number])[], sill: number, head: number, mullions = 1,
   skip?: (floor: number, column: number) => boolean): void {
   const { b, random } = x, top = floors.length - 2;
-  const rooms = x.detail > 0 && wallSpillReach.value > 0 && columns.length > 0;
+  const rooms = x.detail > 0 && b.windowSpill && columns.length > 0;
   const sillAt = (floor: number) => floors[floor]! + sill, headAt = (floor: number) => Math.min(floors[floor + 1]! - .2, floors[floor]! + head);
   const left = (column: number) => columns[column]![0] - columns[column]![1] / 2, right = (column: number) => columns[column]![0] + columns[column]![1] / 2;
   // The grid's lines: the facade's own edges, and half way between one opening and the next.
@@ -709,7 +702,7 @@ function shopfront(x: Context, x0: number, x1: number, top: number, open: boolea
     if (!open) colour(random, ['#6a6e70', '#5e6264', '#4f5a55', '#6e6a62']);
     b.colour.set('#3a3632');
     // Round 23: an open shop's reveals glow with it (a shop stays lit: a low seed, as the glass front below).
-    if (open && wallSpillReach.value > 0) b.spill = wallSpill((lot.seed % 997) / 997 * .2, WINDOW_KIND.shop, x0, x1, 0, top);
+    if (open && b.windowSpill) b.spill = wallSpill((lot.seed % 997) / 997 * .2, WINDOW_KIND.shop, x0, x1, 0, top);
     b.side('wall', x0, 0, SHOP_ART_Z, 0, top, 1); b.side('wall', x1, 0, SHOP_ART_Z, 0, top, -1); b.flat('wall', x0, x1, 0, SHOP_ART_Z, top, -1);
     b.spill = null;
     x.shop = { x0, x1, top, open };

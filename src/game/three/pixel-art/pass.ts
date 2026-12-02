@@ -249,12 +249,9 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   shared.paletteRamps.value = palette.ramps;
   shared.paletteLut.value = targets.lut.texture;
   shared.paletteSize.value = PIXEL_PALETTE.size;
-  // The scene target in use, and the ones of other MSAA sample counts chosen since the last resize: a switch of
-  // sceneSamples swaps targets instead of reallocating one, so a paired frame measurement can alternate the count
-  // every frame (round 23). Only the target in use survives a resize.
-  let sceneTarget = targets.scene;
-  const sceneTargets = new Map<number, THREE.WebGLRenderTarget>([[sceneTarget.samples, sceneTarget]]);
-  const bindScene = () => { shared.sceneColor.value = sceneTarget.texture; shared.sceneDepth.value = sceneTarget.depthTexture; };
+  // Paired MSAA benchmarks alternate targets every frame. Keep spare targets only for those runs.
+  const spareSceneTargets = searchParam('pixelBench') === 'msaa' ? new Map<number, THREE.WebGLRenderTarget>() : null;
+  const bindScene = () => { shared.sceneColor.value = targets.scene.texture; shared.sceneDepth.value = targets.scene.depthTexture; };
   bindScene();
   shared.resolvedColor.value = targets.resolved.textures[0]!;
   shared.resolvedData.value = targets.resolved.textures[1]!;
@@ -318,6 +315,10 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   function renderStages(list: readonly PixelArtStage[], count: number) {
     for (let i = 0; i < count; i++) {
       const stage = list[i]!;
+      if (compiling && stage.prepare) {
+        stage.prepare(frame);
+        continue;
+      }
       if (!stage.enabled) continue;
       // An inserted stage between the two must see the ordinary car output.
       if (stage === cars.stages.lines && i + 1 < count && list[i + 1] === glints && glints?.enabled
@@ -365,15 +366,15 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     quantize.uniforms.bandSkyScale.value = settings.bandSkyScale;
     upscale.softness.value = settings.upscaleSoftness;
     const samples = Math.max(0, Math.min(Math.round(settings.sceneSamples), renderer.capabilities.maxSamples));
-    if (samples !== sceneTarget.samples) {
-      let next = sceneTargets.get(samples);
-      if (!next) {
-        next = createSceneTarget(samples);
-        if (grid) next.setSize(grid.sceneWidth, grid.sceneHeight);
-        sceneTargets.set(samples, next);
-      }
-      sceneTarget = next;
+    if (samples !== targets.scene.samples) {
+      const previous = targets.scene;
+      targets.scene = spareSceneTargets?.get(samples) ?? createSceneTarget(samples);
+      if (grid) targets.scene.setSize(grid.sceneWidth, grid.sceneHeight);
       bindScene();
+      if (spareSceneTargets) {
+        spareSceneTargets.delete(samples);
+        spareSceneTargets.set(previous.samples, previous);
+      } else previous.dispose();
     }
     linework.configure(settings);
     gi.configure(settings);
@@ -389,11 +390,15 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   }
   applySettings();
 
-  const disposeScene = (target: THREE.WebGLRenderTarget) => { target.depthTexture?.dispose(); target.dispose(); };
+  function disposeSpareSceneTargets() {
+    if (!spareSceneTargets) return;
+    for (const target of spareSceneTargets.values()) target.dispose();
+    spareSceneTargets.clear();
+  }
   function resize(next: PixelArtGrid) {
     grid = next;
-    for (const [samples, target] of sceneTargets) if (target !== sceneTarget) { disposeScene(target); sceneTargets.delete(samples); }
-    sceneTarget.setSize(next.sceneWidth, next.sceneHeight);
+    disposeSpareSceneTargets();
+    targets.scene.setSize(next.sceneWidth, next.sceneHeight);
     for (const target of [targets.resolved, targets.normals, targets.graded, ...targets.images]) {
       target.setSize(next.artWidth, next.artHeight);
     }
@@ -475,7 +480,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         if (lutDirty) { draw(lut.material, targets.lut); lutDirty = false; }
 
-        renderer.setRenderTarget(sceneTarget);
+        renderer.setRenderTarget(targets.scene);
         // three.js clears inside render(), after the shadow map: clearing first opened the multisampled scene pass,
         // which the shadow pass then interrupted, storing and reloading every sample.
         renderer.autoClear = true;
@@ -664,8 +669,8 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       debug.stage.dispose();
       lut.material.dispose();
       upscale.material.dispose();
-      for (const target of sceneTargets.values()) disposeScene(target);
-      sceneTargets.clear();
+      disposeSpareSceneTargets();
+      targets.scene.dispose();
       for (const target of [targets.resolved, targets.normals, targets.graded, ...targets.images, targets.lut]) target.dispose();
       palette.colors.dispose(); palette.lab.dispose(); palette.ramps.dispose();
       compileGeometry.dispose();
@@ -709,6 +714,7 @@ function debugViewFromLocation(): PixelArtDebugView | null {
  * ?pixelSurfaces=off|field,wet,temporal the surface stages,
  * ?pixelGround=off|dashes,flecks,columns,dry,glints the ground stage's parts and
  * ?pixelCars=off|mask,paint,lines the car stages (A/B captures).
+ * ?pixelBench=msaa retains alternate scene targets for paired MSAA timings.
  */
 function registerDebugHandle(pass: PixelArtPass) {
   if (typeof window === 'undefined') return;

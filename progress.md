@@ -6830,3 +6830,11 @@ After round 21 the user said "keep going". Five Fable 5.2 agents, working with C
 - **Daylight:** the dry roads' missing sun patches turned out to be light the true sun does not make. Only a galvanized day finish on the guard rails was kept.
 
 A Codex review of the merged diff found a period error (the 1988 game), the shed board overlap, NaN and race risks, and texture waste; all were fixed. The 237 graphics tests pass. The ranked gaps are at the end of `docs/pixel-art-renderer.md`.
+
+## December 2, 2026 · Graphics round 23 review
+
+The Irohazaka lamp gather now uses fixed course stations on both sides of the 4,940 m streaming boundary. On 16 frontage lots, switching world GI off reproduced all 3,414,708 bytes of round 22's geometry attributes and indices. A change to world GI also restarts the car reflection capture while paused.
+
+Offscreen shader readback measured 50%, 75% and 100% lamp emission at two, three and four covered samples. Sky-owned cells emitted zero. The four screen-space GI programs compile during daytime preparation. Paired MSAA benchmarks can request spare targets with `?pixelBench=msaa`.
+
+The shadow baker received the original source indices and produced identical meshopt output before and after detail preparation in the regression test. All 80 requested graphics tests and 133 additional renderer tests passed, along with `npx tsc --noEmit -p .`.

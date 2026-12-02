@@ -19,7 +19,10 @@ float giSourceBrightness(vec3 exposedColor) {
   return max(artLuminance(exposedColor), .5 * max(exposedColor.r, max(exposedColor.g, exposedColor.b)));
 }
 bool giProtectedCell(ivec2 cell, vec4 data) {
-  if (data.w >= .5 || artMaterialCounts(cell) != 0) return true;
+  // The resolve's winning layer can be a lamp even when half the samples are sky.
+  // Allow for rounding when the resolve averages up to nine far-plane depths.
+  bool skyOwner = data.w > 0. && data.x >= artLinearDepth(1.) * .999999;
+  if (skyOwner || artMaterialCounts(cell) != 0) return true;
   if (artCarsReady > .5) return artCarId(cell) != 0;
   return artSurfaceReady > .5 && texelFetch(anchors, cell, 0).w > .5;
 }
@@ -44,7 +47,7 @@ vec4 giSample(ivec2 cell) {
   float energy = min(mix(mean, peak, .65), 3. / max(giExposure, .001));
   vec3 hue = resolved.rgb / max(mean, .0001);
   hue = max(mix(vec3(artLuminance(hue)), hue, 1.16), vec3(0.));
-  return vec4(hue * energy * weight, data.x);
+  return vec4(hue * energy * weight * data.y, data.x);
 }`;
 
 const DOWNSAMPLE = /* glsl */ `

@@ -22,6 +22,8 @@ export interface PixelArtStage {
   setSize(grid: PixelArtGrid): void;
   /** Optional per-frame reset, called for every stage (enabled or not) before any stage renders. */
   beginFrame?(frame: PixelArtFrame): void;
+  /** Submit all program variants during compile-only preparation, including those currently bypassed. */
+  prepare?(frame: PixelArtFrame): void;
   render(frame: PixelArtFrame): void;
   dispose(): void;
 }
@@ -192,7 +194,7 @@ export function createSceneTarget(samples: number): THREE.WebGLRenderTarget {
   return scene;
 }
 
-export function createTargets(renderer: THREE.WebGLRenderer): PixelArtTargets {
+export function createTargets(renderer: THREE.WebGLRenderer) {
   const scene = createSceneTarget(Math.min(4, renderer.capabilities.maxSamples));
   const lut = artTarget(THREE.UnsignedByteType, 'SORA pixel-art OKLab palette LUT');
   lut.setSize(LUT_ATLAS, LUT_ATLAS);
@@ -203,7 +205,7 @@ export function createTargets(renderer: THREE.WebGLRenderer): PixelArtTargets {
     graded: artTarget(THREE.HalfFloatType, 'SORA pixel-art graded OKLab'),
     images: [artTarget(THREE.UnsignedByteType, 'SORA pixel-art image A'), artTarget(THREE.UnsignedByteType, 'SORA pixel-art image B')],
     lut,
-  };
+  } satisfies PixelArtTargets;
 }
 
 export function stageMaterial(name: string, shared: PixelArtSharedUniforms, fragment: string,

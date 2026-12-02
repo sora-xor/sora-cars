@@ -57,6 +57,8 @@ class Stream {
  */
 export interface WallSpill { readonly seed: number; readonly kind: number; readonly x0: number; readonly x1: number; readonly y0: number; readonly y1: number;
   readonly left: number; readonly right: number; readonly down: number; readonly up: number }
+/** Window light reaches this far over its own wall (metres). Setting the reach rebuilds the city's chunks. */
+export const wallSpillReach = { value: .6 };
 /** A corner's place in a spill on a side with no reach: far outside it. */
 const NO_REACH = 1e3;
 /**
@@ -115,7 +117,10 @@ export class CityMeshBuilder {
   /** Modelled plants (flora.ts): FLORA_STRIDE floats per plant, in the chunk's frame. */
   readonly flora: number[] = [];
 
-  constructor(readonly originX: number, readonly originZ: number) {}
+  readonly windowSpill: boolean;
+  constructor(readonly originX: number, readonly originZ: number, worldGiEnabled = true) {
+    this.windowSpill = worldGiEnabled && wallSpillReach.value > 0;
+  }
 
   /** Lot frame: the facade's front-centre at grade and the world yaw of local +Z. */
   frame(x: number, y: number, z: number, yaw: number): void {
@@ -171,7 +176,7 @@ export class CityMeshBuilder {
     for (let index = 0; index < corners; index++) {
       const p = points[index]!;
       stream.positions.push(this.ox + p[0] * this.c + p[2] * this.s, this.oy + p[1], this.oz - p[0] * this.s + p[2] * this.c);
-      if (key === 'wall') {
+      if (key === 'wall' && this.windowSpill) {
         // (along, up, kind + 1, seed): a wall with no opening carries zeros, as a geometry without the attribute reads.
         const spill = this.spill;
         if (spill) { const [u, v] = spillReach(spill, p[0], p[1]); stream.spills.push(u, v, spill.kind + 1, spill.seed); }
@@ -318,7 +323,7 @@ export class CityMeshBuilder {
       geometry.setAttribute('color', color);
       if (window) geometry.setAttribute('cityWindow', window);
       if (pattern) geometry.setAttribute('cityPattern', pattern);
-      if (key === 'wall') geometry.setAttribute('citySpill', new THREE.Float32BufferAttribute(stream.spills, 4));
+      if (stream.spills.length) geometry.setAttribute('citySpill', new THREE.Float32BufferAttribute(stream.spills, 4));
       geometry.boundingBox = new THREE.Box3(new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ));
       // Three centres the sphere on the float32 position bounds. Reuse those
       // bounds and visit the vertices once to find the same farthest distance.

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GI_COMPOSITE_GLSL } from './gi-composite';
 import { createGiRadiance } from './gi-radiance';
-import { artTarget, PIXEL_ART_GRADE, stageMaterial, type createGradeStage, type PixelArtSharedUniforms, type PixelArtStage } from './stages';
+import { artTarget, PIXEL_ART_GRADE, stageMaterial, type createGradeStage, type PixelArtFrame, type PixelArtSharedUniforms, type PixelArtStage } from './stages';
 
 export interface GiOptions {
   /** Strength of local bounce and ambient fill (0–4). Zero bypasses every GI draw. */
@@ -33,6 +33,13 @@ void main() {
     giBounce: bounce, giNight: night, giAmbient: ambient, giReflectReady: reflectReady });
   // Inspection reads the actual pair of HDR textures used this frame, even if a later stage rebinds a uniform.
   const input = { value: null as THREE.Texture | null };
+  function composite(frame: PixelArtFrame) {
+    input.value = shared.hdr.value;
+    frame.draw(material, output);
+    shared.hdr.value = output.textures[0]!;
+    shared.graded.value = output.textures[1]!;
+    grade.done.value = true;
+  }
   const stage: PixelArtStage = {
     name: 'gi', enabled: true,
     setSize(grid) {
@@ -40,13 +47,14 @@ void main() {
       output.setSize(grid.artWidth, grid.artHeight);
     },
     beginFrame() { input.value = null; },
+    prepare(frame) {
+      radiance.render(frame);
+      if (stage.enabled) composite(frame);
+      else frame.draw(material, output); // Compile it and preserve the disabled stage's HDR/grade handoff.
+    },
     render(frame) {
-      input.value = shared.hdr.value;
       if (night.value > 0) radiance.render(frame);
-      frame.draw(material, output);
-      shared.hdr.value = output.textures[0]!;
-      shared.graded.value = output.textures[1]!;
-      grade.done.value = true;
+      composite(frame);
     },
     dispose() {
       radiance.dispose();

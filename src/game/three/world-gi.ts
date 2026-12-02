@@ -14,7 +14,7 @@ import * as THREE from 'three';
  * - a spill, gathered from a short list of emitters near the camera (lit shop fronts and street-lamp heads): world-space
  *   points with a reach, a tint and a direction they throw their light in. The list is placed by the race each frame
  *   from what the period city built (its shop fixtures) and the lamps; an emitter fades in from nothing as it enters
- *   the list (selectGiEmitters), so nothing pops, and the light is fixed to the world: it cannot shimmer as a
+ *   the list (GiEmitterSelection), so nothing pops, and the light is fixed to the world: it cannot shimmer as a
  *   screen-space gather does. Only the ground, stone, rails and crowns gather; the facades carry their windows' spill
  *   in their own geometry (period-city/buildings.ts wallSpillReach), at no cost per pixel.
  *
@@ -23,18 +23,32 @@ import * as THREE from 'three';
 /** The emitter slots: the first GI_SHOPS are lit shop fronts, the GI_LAMPS after them street-lamp heads. */
 export const GI_SHOPS = 8, GI_LAMPS = 4, GI_EMITTERS = GI_SHOPS + GI_LAMPS;
 
+// Rows are world position/reach, scene-linear tint, and direction/spread. One RGBA32F texture is shared
+// across programs and draws, including cube faces. Three uploads each texture version once per renderer.
+const emitterData = new Float32Array(GI_EMITTERS * 3 * 4);
+const emitterTexture = new THREE.DataTexture(emitterData, GI_EMITTERS, 3, THREE.RGBAFormat, THREE.FloatType);
+emitterTexture.name = 'World GI emitters';
+let emittersDirty = true;
+
+function writeEmitter(row: number, slot: number, x: number, y: number, z: number, w: number): void {
+  const offset = (row * GI_EMITTERS + slot) * 4;
+  x = Math.fround(x); y = Math.fround(y); z = Math.fround(z); w = Math.fround(w);
+  if (emitterData[offset] === x && emitterData[offset + 1] === y && emitterData[offset + 2] === z && emitterData[offset + 3] === w) return;
+  emitterData[offset] = x; emitterData[offset + 1] = y; emitterData[offset + 2] = z; emitterData[offset + 3] = w;
+  emittersDirty = true;
+}
+
 /** Live levels and this frame's emitters, shared by reference with every decorated material's program. */
 export const worldGi = {
   /** x: the shops' spill; y: the fill (already times the night); z: a lit window's spill on its own wall; w: the lamps' spill. */
   level: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** The fill's colour (scene-linear light on a white wall). */
   fill: { value: new THREE.Vector3(.1, .108, .22) },
-  /** Each emitter's world position (xyz) and reach in metres (w; 0: an empty slot). */
-  at: { value: Array.from({ length: GI_EMITTERS }, () => new THREE.Vector4(0, 0, 0, 0)) },
-  /** Its light (rgb, scene-linear at its foot, already times its fade). */
-  tint: { value: Array.from({ length: GI_EMITTERS }, () => new THREE.Vector4(0, 0, 0, 0)) },
-  /** The unit direction it throws its light in (xyz) and how far it keeps to that side (w: 0 all round, 1 a half space). */
-  aim: { value: Array.from({ length: GI_EMITTERS }, () => new THREE.Vector4(0, 0, 0, 0)) },
+  emitters: { get value(): THREE.DataTexture | null {
+    if (!(worldGi.level.value.x > 0 || worldGi.level.value.w > 0)) return null;
+    if (emittersDirty) { emitterTexture.needsUpdate = true; emittersDirty = false; }
+    return emitterTexture;
+  } },
 };
 
 /**
@@ -45,14 +59,14 @@ export const worldGi = {
  */
 export const WORLD_GI_GLSL = /* glsl */ `
 uniform vec4 soraGiLevel; uniform vec3 soraGiFill;
-uniform vec4 soraGiAt[${GI_EMITTERS}]; uniform vec4 soraGiTint[${GI_EMITTERS}]; uniform vec4 soraGiAim[${GI_EMITTERS}];
+uniform highp sampler2D soraGiEmitters;
 /** One emitter's light on a point (world position and unit normal). wrap: the share a face turned away still takes. */
 vec3 soraGiEmitter(int i, vec3 world, vec3 normal, float wrap) {
-  vec4 at = soraGiAt[i];
+  vec4 at = texelFetch(soraGiEmitters, ivec2(i, 0), 0);
   vec3 to = at.xyz - world;
   float d2 = dot(to, to), r2 = at.w * at.w;
   if (d2 >= r2) return vec3(0.);
-  vec4 aim = soraGiAim[i];
+  vec4 aim = texelFetch(soraGiEmitters, ivec2(i, 2), 0);
   vec3 l = to * inversesqrt(max(d2, 1e-4));
   // A bright foot falling off with the square of the distance, brought to nothing at the reach.
   float fall = 1. - d2 / r2;
@@ -60,7 +74,7 @@ vec3 soraGiEmitter(int i, vec3 world, vec3 normal, float wrap) {
   float facing = mix(max(dot(normal, l), 0.), 1., wrap);
   // Only the side the emitter throws its light to (a shop lights the street, not the rooms behind its wall).
   float side = mix(1., smoothstep(-.3, .45, -dot(l, aim.xyz)), aim.w);
-  return soraGiTint[i].rgb * (fall * facing * side);
+  return texelFetch(soraGiEmitters, ivec2(i, 1), 0).rgb * (fall * facing * side);
 }
 /** The lit shop fronts' light on a point, times their level. */
 vec3 soraGiShops(vec3 world, vec3 normal, float wrap) {
@@ -80,7 +94,6 @@ vec3 soraGiLamps(vec3 world, vec3 normal, float wrap) {
 /** Shares the live uniforms with a material's program (call from its onBeforeCompile). */
 export function shareWorldGiUniforms(shader: { uniforms: Record<string, THREE.IUniform> }): void {
   shader.uniforms.soraGiLevel = worldGi.level; shader.uniforms.soraGiFill = worldGi.fill;
-  shader.uniforms.soraGiAt = worldGi.at; shader.uniforms.soraGiTint = worldGi.tint; shader.uniforms.soraGiAim = worldGi.aim;
 }
 
 /** A material's share of the bounce light. */
@@ -128,6 +141,7 @@ export function decorateWorldGi(material: THREE.MeshStandardMaterial, share: Wor
     if (!shader.fragmentShader.includes('#include <lights_fragment_end>') || !shader.fragmentShader.includes('void main() {'))
       throw new Error('Unsupported material shader layout for the world bounce light');
     shareWorldGiUniforms(shader);
+    if (share.shops || share.lamps) shader.uniforms.soraGiEmitters = worldGi.emitters;
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `${WORLD_GI_GLSL}\nvoid main() {`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>${worldGiFragment(share)}`);
@@ -140,34 +154,71 @@ export function decorateWorldGi(material: THREE.MeshStandardMaterial, share: Wor
 export interface GiCandidate { readonly x: number; readonly y: number; readonly z: number }
 export interface GiPick { index: number; weight: number; distance: number }
 
-/**
- * The `count` candidates nearest `reference` within `range`, nearest first, each with a weight that falls to nothing at
- * the edge of the set: the distance of the nearest candidate left out, or the range. A source therefore enters the list
- * at no light and leaves it at none, however the camera moves. Ties keep the candidates' order. `out` and its entries
- * are reused from call to call (the race calls this every frame).
- */
-export function selectGiEmitters(candidates: readonly GiCandidate[], reference: GiCandidate, count: number, range: number,
-  out: GiPick[] = []): GiPick[] {
-  const limit = Math.max(0, Math.floor(count));
-  // The nearest limit + 1, by insertion: the last of them only sets the edge.
-  let kept = 0;
-  if (limit && range > 0) for (let index = 0; index < candidates.length; index++) {
-    const c = candidates[index]!, distance = Math.hypot(c.x - reference.x, c.y - reference.y, c.z - reference.z);
-    if (!(distance < range)) continue;
-    let i = kept;
-    if (kept > limit) { if (distance >= nearestDistance[limit]!) continue; i = limit; } else kept++;
-    while (i > 0 && nearestDistance[i - 1]! > distance) { nearestDistance[i] = nearestDistance[i - 1]!; nearestIndex[i] = nearestIndex[i - 1]!; i--; }
-    nearestDistance[i] = distance; nearestIndex[i] = index;
+/** Fixed storage for the nearest emitters and one extra candidate whose distance is the fade boundary. */
+export class GiEmitterSelection {
+  readonly picks: GiPick[];
+  constructor(readonly limit: number) {
+    this.picks = Array.from({ length: limit + 1 }, () => ({ index: 0, weight: 0, distance: 0 }));
   }
-  const edge = kept > limit ? nearestDistance[limit]! : range, picked = Math.min(kept, limit);
-  for (let i = 0; i < picked; i++) {
-    const pick = out[i] ?? (out[i] = { index: 0, weight: 0, distance: 0 });
-    pick.index = nearestIndex[i]!; pick.distance = nearestDistance[i]!; pick.weight = giFade(pick.distance, edge);
+
+  /** Returns the number of active records in picks. Equal distances keep candidate order. */
+  select(candidates: readonly GiCandidate[], reference: GiCandidate, range: number, sortedByX = false): number {
+    if (!this.limit || !(range > 0)) return 0;
+    const first = sortedByX ? lowerBoundX(candidates, reference.x - range) : 0;
+    const end = sortedByX ? lowerBoundX(candidates, reference.x + range) : candidates.length;
+    const picks = this.picks;
+    let kept = 0;
+    for (let index = first; index < end; index++) {
+      const c = candidates[index]!, distance = Math.hypot(c.x - reference.x, c.y - reference.y, c.z - reference.z);
+      if (!(distance < range)) continue;
+      let i = kept;
+      if (kept === picks.length) {
+        if (distance >= picks[this.limit]!.distance) continue;
+        i = this.limit;
+      } else kept++;
+      while (i > 0 && picks[i - 1]!.distance > distance) {
+        picks[i]!.distance = picks[i - 1]!.distance;
+        picks[i]!.index = picks[i - 1]!.index;
+        i--;
+      }
+      picks[i]!.distance = distance; picks[i]!.index = index;
+    }
+    const edge = kept > this.limit ? picks[this.limit]!.distance : range, picked = Math.min(kept, this.limit);
+    for (let i = 0; i < picked; i++) picks[i]!.weight = giFade(picks[i]!.distance, edge);
+    return picked;
   }
-  out.length = picked;
-  return out;
 }
-const nearestIndex: number[] = [], nearestDistance: number[] = [];
+
+function lowerBoundX(points: readonly GiCandidate[], x: number): number {
+  let lo = 0, hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (points[mid]!.x < x) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+export const STREET_LAMP = { spacing: 22, clearance: 1.8, headHeight: 6.58, arm: 1.28 } as const;
+
+/** The same two lamp stations the scenery pool visits every step, indexed along X once per course. All legs of
+ * a switchback participate even when the visible instance window recycles stations on just one leg. */
+export function courseGiLampHeads(course: { length: number; circuit: boolean; poses: readonly { p: number }[] },
+  pose: (p: number) => GiCandidate & { heading: number; width: number }): THREE.Vector3[] {
+  const count = Math.max(1, Math.ceil(course.length / STREET_LAMP.spacing));
+  const step = course.circuit ? course.length / count : STREET_LAMP.spacing;
+  const first = course.circuit ? 0 : Math.ceil(course.poses[0]!.p / step);
+  const last = course.circuit ? count - 1 : Math.floor(course.poses.at(-1)!.p / step);
+  const heads: THREE.Vector3[] = [];
+  for (let station = first; station <= last; station++) {
+    const at = pose(station * step);
+    for (const side of [-1, 1]) {
+      const lateral = side * (at.width + STREET_LAMP.clearance - STREET_LAMP.arm);
+      heads.push(new THREE.Vector3(at.x + Math.cos(at.heading) * lateral, at.y + STREET_LAMP.headHeight,
+        at.z - Math.sin(at.heading) * lateral));
+    }
+  }
+  return heads.sort((a, b) => a.x - b.x);
+}
 
 /** An emitter's weight at `distance` in a set that ends at `edge`: 1 within three quarters of it, easing to 0 at the edge. */
 export function giFade(distance: number, edge: number): number {
@@ -180,12 +231,15 @@ export function giFade(distance: number, edge: number): number {
 export function setGiEmitter(slot: number, position: GiCandidate, reach: number, colour: THREE.Color, gain: number, aim: GiCandidate, spread: number): void {
   if (!(slot >= 0 && slot < GI_EMITTERS)) return;
   const on = gain > 0 && reach > 0;
-  worldGi.at.value[slot]!.set(position.x, position.y, position.z, on ? reach : 0);
-  worldGi.tint.value[slot]!.set(on ? colour.r * gain : 0, on ? colour.g * gain : 0, on ? colour.b * gain : 0, 0);
-  worldGi.aim.value[slot]!.set(aim.x, aim.y, aim.z, THREE.MathUtils.clamp(spread, 0, 1));
+  writeEmitter(0, slot, position.x, position.y, position.z, on ? reach : 0);
+  writeEmitter(1, slot, on ? colour.r * gain : 0, on ? colour.g * gain : 0, on ? colour.b * gain : 0, 0);
+  writeEmitter(2, slot, aim.x, aim.y, aim.z, THREE.MathUtils.clamp(spread, 0, 1));
 }
 
 /** Empties the emitter slots from `from` up to `to` (default: all of them). */
 export function clearGiEmitters(from = 0, to = GI_EMITTERS): void {
-  for (let slot = Math.max(0, from); slot < Math.min(to, GI_EMITTERS); slot++) { worldGi.at.value[slot]!.w = 0; worldGi.tint.value[slot]!.set(0, 0, 0, 0); }
+  for (let slot = Math.max(0, from); slot < Math.min(to, GI_EMITTERS); slot++) {
+    writeEmitter(0, slot, 0, 0, 0, 0);
+    writeEmitter(1, slot, 0, 0, 0, 0);
+  }
 }

@@ -23,7 +23,7 @@ import { soraEmblemTexture, soraStripTexture } from './sora-emblem';
 import { TailStreaks } from './tail-streaks';
 import { loadDetailedScenery } from './asset-scenery';
 import { createRoadsideInfrastructure, guardrailGeometry } from './infrastructure';
-import { clearGiEmitters, decorateWorldGi, GI_EMITTERS, GI_LAMPS, GI_SHOPS, selectGiEmitters, setGiEmitter, worldGi, type GiPick } from './world-gi';
+import { clearGiEmitters, courseGiLampHeads, decorateWorldGi, GI_EMITTERS, GI_LAMPS, GI_SHOPS, GiEmitterSelection, setGiEmitter, STREET_LAMP, worldGi } from './world-gi';
 import { streetPresentation } from '../street/presentation';
 import { createDrivingEffects } from './driving-effects';
 import { createCrashEffects } from './crash-effects';
@@ -612,7 +612,7 @@ export class RaceWorld {
   /**
    * Round 23: the painted sky drawn ahead of the scene pass in pixel-art frames (painted-sky.ts beginArtCells), which
    * then only reads it: 2 paints it once per scene pixel (the samples of 7b75fd5f, outside the multisampled pass),
-   * 1 once per art cell, 0 inside the scene pass as in 7b75fd5f.
+   * 1 once per art cell, 0 inside the scene pass as in 7b75fd5f. Aerial views always use the depth-tested scene pass.
    */
   readonly skyCells = { value: SKY_CELLS_DEFAULT };
   private readonly localCarReflections;
@@ -729,9 +729,10 @@ export class RaceWorld {
   private readonly mapleLight = { value: 0 };
   /** 1 while the crowns are autumn maples: their leaves pass the key light at any hour (mapleCrownLight). */
   private readonly mapleLeaves = { value: 0 };
-  /** Street lamps: the pool (20 a side) and their spacing (m). */
+  /** Visible street-lamp instances, 20 per side. */
   private readonly lampPool = 40;
-  private readonly lampSpacing = 22;
+  /** All lamp heads for the current course, sorted by world X for the GI gather. */
+  private giLampHeads: THREE.Vector3[] = [];
   /** This frame's road-finish pool dim (the share of the road's direct light taken off). */
   private roadPoolDim = 0;
   /** This frame's road-finish ambient dim. */
@@ -781,7 +782,8 @@ export class RaceWorld {
   giShopSpots = GI_SHOP_SPOTS;
   private readonly giFixtures: CityFixture[] = [];
   private readonly giFixturePoints: THREE.Vector3[] = [];
-  private readonly giPicks: GiPick[] = [];
+  private readonly giShopPicks = new GiEmitterSelection(GI_SHOPS);
+  private readonly giLampPicks = new GiEmitterSelection(GI_LAMPS);
   private readonly giReference = new THREE.Vector3();
   private readonly giAim = new THREE.Vector3();
   private readonly giAt = new THREE.Vector3();
@@ -1383,6 +1385,7 @@ export class RaceWorld {
         && object.material instanceof THREE.MeshStandardMaterial) shareSpecularLimits(object.material, this.roadFinish, true);
     });
     this.road.add(infrastructure);
+    this.giLampHeads = this.periodCity.active ? courseGiLampHeads(course, p => poseAt(course, p)) : [];
   }
 
   private prepareCityBlocks(): void {
@@ -1603,12 +1606,12 @@ export class RaceWorld {
       this.plantHeights = nextHeights;
       this.understoryStart = patchStart;
     }
-    populate(this.lamps, this.lampSpacing, 50, 0, (lamp, _station, p, side) => place(lamp, p, side, 1.8));
+    populate(this.lamps, STREET_LAMP.spacing, 50, 0, (lamp, _station, p, side) => place(lamp, p, side, STREET_LAMP.clearance));
     this.closestLamps.length = 0;
     for (const lamp of this.lamps) {
       if (!lamp.visible) continue;
       lamp.updateWorldMatrix(true, false);
-      lamp.head.set(0, 6.58, -1.28).applyMatrix4(lamp.matrixWorld);
+      lamp.head.set(0, STREET_LAMP.headHeight, -STREET_LAMP.arm).applyMatrix4(lamp.matrixWorld);
       lamp.lens.copy(LAMP_LENS.position).applyMatrix4(lamp.matrixWorld);
       for (const mesh of this.lampMeshes) mesh.setMatrixAt(this.closestLamps.length, lamp.matrix);
       this.closestLamps.push(lamp);
@@ -1734,14 +1737,16 @@ export class RaceWorld {
     const lampShare = this.lampIntensityFull > 0 ? THREE.MathUtils.clamp(lampIntensity / this.lampIntensityFull, 0, 1) : 0;
     const parts = this.giParts;
     worldGi.level.value.set(parts.shops * windowGain / WINDOW_LIGHTS.night.gain, parts.fill, parts.windows, parts.lamps * lampShare).multiplyScalar(night * master);
-    if (!(night * master > 0)) { clearGiEmitters(); return; }
+    if (!(worldGi.level.value.x > 0 || worldGi.level.value.w > 0)) return;
     this.camera.getWorldDirection(this.giAim);
     const reference = this.giReference.copy(this.camera.position).addScaledVector(this.giAim.setY(0).normalize(), GI_AHEAD);
     let slot = 0;
     const fixtures = this.periodCity.fixturesNear(reference, GI_SHOP_RANGE, this.giFixtures), points = this.giFixturePoints;
     points.length = fixtures.length;
     for (let i = 0; i < fixtures.length; i++) points[i] = fixtures[i]!.position;
-    for (const pick of selectGiEmitters(points, reference, GI_SHOPS, GI_SHOP_RANGE, this.giPicks)) {
+    const shops = this.giShopPicks.select(points, reference, GI_SHOP_RANGE);
+    for (let i = 0; i < shops; i++) {
+      const pick = this.giShopPicks.picks[i]!;
       const { position, target } = fixtures[pick.index]!;
       // Out over the pavement from a little before the front, part way up its opening.
       const aim = this.giAim.set(target.x - position.x, 0, target.z - position.z);
@@ -1751,10 +1756,11 @@ export class RaceWorld {
     }
     clearGiEmitters(slot, GI_SHOPS);
     slot = GI_SHOPS;
-    points.length = this.closestLamps.length;
-    for (let i = 0; i < this.closestLamps.length; i++) points[i] = this.closestLamps[i]!.head;
-    for (const pick of selectGiEmitters(points, reference, GI_LAMPS, GI_LAMP_RANGE, this.giPicks))
-      setGiEmitter(slot++, points[pick.index]!, GI_LAMP_REACH, mood.lamp, GI_LAMP_GAIN * pick.weight, GI_DOWN, GI_LAMP_SPREAD);
+    const lamps = this.giLampPicks.select(this.giLampHeads, reference, GI_LAMP_RANGE, true);
+    for (let i = 0; i < lamps; i++) {
+      const pick = this.giLampPicks.picks[i]!;
+      setGiEmitter(slot++, this.giLampHeads[pick.index]!, GI_LAMP_REACH, mood.lamp, GI_LAMP_GAIN * pick.weight, GI_DOWN, GI_LAMP_SPREAD);
+    }
     clearGiEmitters(slot, GI_EMITTERS);
   }
 
@@ -1774,6 +1780,7 @@ export class RaceWorld {
     this.speedEnvelope += (speed - this.speedEnvelope) * (1 - Math.exp(-dt * 7));
     this.boostEnvelope += ((player.boosting && !this.reduced.matches ? 1 : 0) - this.boostEnvelope) * (1 - Math.exp(-dt * 10));
     this.placeScenery(course, player.p);
+    this.periodCity.worldGiEnabled = Number.isFinite(this.giWorld) && this.giWorld > 0;
     this.periodCity.update(player.p, reset);
     this.periodCity.animate(player.p, this.reduced.matches ? 0 : time, this.lastRoadWetness);
     const playerPosition = point(at, player.lateral);
@@ -2292,12 +2299,12 @@ export class RaceWorld {
       const probePosition = playerPosition.clone();
       probePosition.y += 1.1;
       const reflection = this.localCarReflections.update(this.scene,
-        this.cars.map(model => model.group), probePosition, time, this.treeBatch);
+        this.cars.map(model => model.group), probePosition, time, this.treeBatch, this.giWorld);
       this.output.dataset.localReflectionReady = String(reflection.ready);
       this.output.dataset.localReflectionGenerations = String(reflection.generations);
     }
-    // Round 23: the sky once per art cell, drawn before the scene pass opens its multisampled target.
-    const skyCells = this.pixelArtActive && this.skyCells.value > 0
+    // In the aerial view, terrain occludes most or all of the sky before its procedural shader runs.
+    const skyCells = this.pixelArtActive && view !== 'aerial' && this.skyCells.value > 0
       && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
         this.skyCells.value >= 2);
     try {

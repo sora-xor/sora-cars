@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CLUB_ITEMS } from '../../catalog';
 import { LIVERIES } from '../../rules';
 import { PLATE_SERIALS } from '../car-plates';
+import { CAR_DETAIL, originalIndexCount } from '../detail-levels';
 import { EMBLEM_COVER_SIZE, EMBLEM_COVER_WORDS } from './emblem-mask.generated';
 import type { PixelArtGrid } from './grid';
 import { GLINTS_GLSL, LINE_COLOURS, LINEWORK_COMMON, nearestPaletteIndex } from './linework';
@@ -2232,7 +2233,9 @@ export function measureCarParts(object: THREE.Object3D, tail: THREE.Box3 | null,
       }
     }
     if (names.includes('Windows')) {
-      const index = mesh.geometry.index, count = index ? index.count : position.count;
+      const index = mesh.geometry.index;
+      // Preserve the round-23 fit over the packed levels when enabled and the original plane when off.
+      const count = index && !(CAR_DETAIL.value > 0) ? originalIndexCount(index) : index?.count ?? position.count;
       for (let i = 0; i + 2 < count; i += 3) {
         a.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(toCar);
         b.fromBufferAttribute(position, index ? index.getX(i + 1) : i + 1).applyMatrix4(toCar);
@@ -2320,7 +2323,7 @@ export function measureCarParts(object: THREE.Object3D, tail: THREE.Box3 | null,
 export function createCarFeatures(movers: MoverSlots) {
   const slots = () => Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4());
   const plateMin = slots(), plateMax = slots(), tailMin = slots(), tailMax = slots(), cabinMin = slots(), cabinMax = slots();
-  const known = new WeakMap<THREE.Object3D, { plate: THREE.Box3 | null; tail: THREE.Box3 | null; cabin: THREE.Box3 | null; parts: CarPartShapes }>();
+  const known = new WeakMap<THREE.Object3D, { plate: THREE.Box3 | null; tail: THREE.Box3 | null; cabin: THREE.Box3 | null; parts: [CarPartShapes?, CarPartShapes?] }>();
   const parts: (CarPartShapes | null)[] = new Array(MAX_MOVERS).fill(null);
   const names = ['LicensePlate', 'TailightFrame', 'Windows'];
   const inverse = new THREE.Matrix4(), relative = new THREE.Matrix4(), box = new THREE.Box3();
@@ -2339,8 +2342,7 @@ export function createCarFeatures(movers: MoverSlots) {
       box.copy(mesh.geometry.boundingBox!).applyMatrix4(relative.multiplyMatrices(inverse, mesh.matrixWorld));
       (name === 'LicensePlate' ? plate : name === 'Windows' ? cabin : tail).union(box);
     });
-    entry = { plate: plate.isEmpty() ? null : plate, tail: tail.isEmpty() ? null : tail, cabin: cabin.isEmpty() ? null : cabin,
-      parts: measureCarParts(object, tail.isEmpty() ? null : tail, cabin.isEmpty() ? null : cabin) };
+    entry = { plate: plate.isEmpty() ? null : plate, tail: tail.isEmpty() ? null : tail, cabin: cabin.isEmpty() ? null : cabin, parts: [] };
     known.set(object, entry);
     return entry;
   };
@@ -2354,13 +2356,15 @@ export function createCarFeatures(movers: MoverSlots) {
     parts: parts as readonly (CarPartShapes | null)[],
     /** After the mover slots updated this frame (matrixWorld current). */
     update() {
+      const detail = CAR_DETAIL.value > 0 ? 1 : 0;
       for (let i = 0; i < MAX_MOVERS; i++) {
         const object = movers.objects[i];
         const entry = object && movers.max[i]!.w > 0.5 ? measure(object) : null;
         write(plateMin[i]!, plateMax[i]!, entry?.plate ?? null);
         write(tailMin[i]!, tailMax[i]!, entry?.tail ?? null);
         write(cabinMin[i]!, cabinMax[i]!, entry?.cabin ?? null);
-        parts[i] = entry?.parts ?? null;
+        if (entry && object && !entry.parts[detail]) entry.parts[detail] = measureCarParts(object, entry.tail, entry.cabin);
+        parts[i] = entry?.parts[detail] ?? null;
       }
     },
   };

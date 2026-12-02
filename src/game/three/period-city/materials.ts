@@ -261,7 +261,7 @@ function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number,
           // unlit facades indigo-slate (OKLab hue about 285); half desaturated toward grey-brown, ours turned plum.
           float night = clamp(cityNight, 0., 1.);
           // Round 23: the pigment as the day shows it, which a shop's or a window's spill lights (world-gi.ts).
-          cityGiPigment = diffuseColor.rgb;
+          cityGiPigment = diffuseColor.rgb * vColor.rgb;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .55, .15))) * vec3(.8, .86, 1.22), night * cityWallSlate);
           diffuseColor.rgb *= 1. - night * cityWallNightCut;
         }`))

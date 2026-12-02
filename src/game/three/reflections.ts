@@ -25,8 +25,9 @@ export interface LocalCarReflections {
   /** Call once per displayed frame, after moving scenery/cars and before the beauty pass.
    * Position is the centre of the followed car, at its glazing height (about 1.1 m).
    * Each call renders at most ONE cubemap face, or filters an already complete cube.
+   * Changing giWorld restarts capture even at a fixed pose and time.
    */
-  update(scene: THREE.Scene, cars: readonly THREE.Object3D[], position: THREE.Vector3, time: number, trees?: TreeBatch): LocalReflectionUpdate;
+  update(scene: THREE.Scene, cars: readonly THREE.Object3D[], position: THREE.Vector3, time: number, trees?: TreeBatch, giWorld?: number): LocalReflectionUpdate;
   /** Discard the old location after changing courses, without reallocating targets. */
   invalidate(): void;
   /**
@@ -67,6 +68,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
   let disposed = false, face = -1, generations = 0, lastStart = -Infinity;
   let sourceScene: THREE.Scene | null = null;
   let sourceEnvironment: THREE.Texture | null = null;
+  let sourceGiWorld = 1;
   /** The scene's LODs, gathered once per six-face capture rather than by walking the whole scene every face. */
   let captureLods: THREE.LOD[] = [];
   const capturedPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
@@ -187,13 +189,13 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
       });
       await Promise.all(pending);
     },
-    update(scene, cars, position, time, trees) {
+    update(scene, cars, position, time, trees, giWorld = 1) {
       const result = (stage: LocalReflectionUpdate['stage'], renderedFace = -1): LocalReflectionUpdate =>
         ({ stage, face: renderedFace, ready: Number.isFinite(publishedPosition.x), generations });
       if (disposed || !Number.isFinite(position.lengthSq()) || !Number.isFinite(time)) return result('idle');
-      if (sourceScene !== scene || sourceEnvironment !== scene.environment || time < lastStart
+      if (sourceScene !== scene || sourceEnvironment !== scene.environment || !Object.is(giWorld, sourceGiWorld) || time < lastStart
         || face >= 0 && capturedPosition.distanceToSquared(position) > influenceRadiusSq) {
-        invalidate(); sourceScene = scene; sourceEnvironment = scene.environment;
+        invalidate(); sourceScene = scene; sourceEnvironment = scene.environment; sourceGiWorld = giWorld;
       }
       if (face < 0 && (generations === 0 || !Number.isFinite(publishedPosition.x)
         || time - lastStart >= interval || publishedPosition.distanceToSquared(position) >= updateDistanceSq)) {
