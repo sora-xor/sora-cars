@@ -765,7 +765,8 @@ export class RaceWorld {
     this.crash = createCrashEffects(this.scene);
     const loader = new ManagedTextureLoader();
     this.flag = loader.load(asset('sora-flag.png')); this.flag.colorSpace = THREE.SRGBColorSpace;
-    this.periodCity = new PeriodCity(asset('branding/sora-emblem-source.png'), asset('sprites/street-people.png'), asset('sprites/window-interiors.png'));
+    this.periodCity = new PeriodCity(asset('branding/sora-emblem-source.png'), asset('sprites/street-people.png'), asset('sprites/window-interiors.png'),
+      asset('r21/shops/shopfronts-v1.webp'));
     this.periodCity.chunkBuilt = chunk => this.warmChunk(chunk);
     this.scene.add(this.periodCity.group);
     this.scene.add(this.tailStreaks.mesh, this.lampFarLights.points);

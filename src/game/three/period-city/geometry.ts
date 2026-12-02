@@ -3,9 +3,11 @@ import type { SignPools } from './signs';
 
 /** Shared city materials; every chunk merges each into one mesh. `tsuiji`: a temple's plastered earthen wall (築地塀), the
  * floodlit plaster with leaf shade over it in a late-day route's golden hours (materials.ts). `leaf`: fallen maple
- * leaves, each a square whose maple outline the material cuts (its corners carry the leaf's own coordinates). */
+ * leaves, each a square whose maple outline the material cuts (its corners carry the leaf's own coordinates). `shop`:
+ * painted street-level shop fronts (shop-tiles.ts): the current print is the tile's atlas rectangle, the current colour
+ * its light (red: the seed that decides when it is lit, as a window's; green: its light's level; blue: how far it is warmed). */
 export type CityMaterialKey = 'wall' | 'stone' | 'roof' | 'metal' | 'glass' | 'sign' | 'lamp' | 'water' | 'ground' | 'floodlit' | 'neon' | 'flag' | 'awning'
-  | 'tsuiji' | 'leaf';
+  | 'shop' | 'tsuiji' | 'leaf';
 /** World-scale texture size per material; glass and print use their own UVs. */
 const SURFACE_METRES: Partial<Record<CityMaterialKey, number>> = { wall: 3, stone: 2, roof: 2, metal: 1.5, water: 6, ground: 4, floodlit: 3, tsuiji: 3 };
 export type Vec3 = readonly [number, number, number];
@@ -145,7 +147,7 @@ export class CityMeshBuilder {
         stream.uvs.push(p[uAxis] / metres, p[vAxis] / metres);
       } else if (key === 'lamp') {
         stream.uvs.push(this.animation[0], this.animation[1]);
-      } else if (key === 'sign' || key === 'neon' || key === 'flag' || key === 'awning') {
+      } else if (key === 'sign' || key === 'neon' || key === 'flag' || key === 'awning' || key === 'shop') {
         const [u0, v0, u1, v1] = this.print, k = FACE_UV[index]!;
         stream.uvs.push(u0 + (u1 - u0) * k[0], v0 + (v1 - v0) * k[1]);
       } else {

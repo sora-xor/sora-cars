@@ -527,18 +527,20 @@ function neonSignMaterial(texture: THREE.Texture): THREE.MeshStandardMaterial {
   material.onBeforeCompile = shader => {
     shader.uniforms.cityTime = time;
     shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'attribute vec3 color; varying vec2 vNeon;\nvoid main() {')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvNeon = color.rg;');
+      .replace('void main() {', 'attribute vec3 color; varying vec3 vNeon;\nvoid main() {')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvNeon = color.rgb;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform float cityTime; varying vec2 vNeon;\nvoid main() {')
+      .replace('void main() {', 'uniform float cityTime; varying vec3 vNeon;\nvoid main() {')
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
       {
         float phase = vNeon.x * 97.;
         float flicker = .9 + .1 * sin(cityTime * 23. + phase);
         float dropout = step(.05, fract(sin(floor(cityTime * 9. + phase) * 12.9898) * 43758.5453));
         float lit = 1.;
-        // Mode 4: paper lanterns and lit box signs burn steadily, as lamps do (no tube flicker or dropout).
-        if (vNeon.y > 3.5) { flicker = 1.; dropout = 1.; }
+        // Mode 4: paper lanterns and lit box signs burn steadily, as lamps do (no tube flicker or dropout). The vertex
+        // colour's blue withholds that share of a lantern's light (round 21: a white paper lantern at a red one's level
+        // burnt out to a blank square, its emblem gone).
+        if (vNeon.y > 3.5) { flicker = 1.; dropout = 1.; lit = 1. - vNeon.z; }
         else if (vNeon.y > .5 && vNeon.y < 1.5) lit = step(.3, fract(cityTime * .7 + vNeon.x));
         else if (vNeon.y > 1.5) {
           // Where this texel sits along the sign (0-1), across a horizontal board or down a vertical one.
@@ -549,7 +551,7 @@ function neonSignMaterial(texture: THREE.Texture): THREE.MeshStandardMaterial {
         totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;
       }`);
   };
-  material.customProgramCacheKey = () => 'period-city-neon-v2';
+  material.customProgramCacheKey = () => 'period-city-neon-v3';
   return material;
 }
 
@@ -764,9 +766,56 @@ function fallenLeafMaterial(): THREE.MeshStandardMaterial {
   return material;
 }
 
+/**
+ * The painted shop fronts' light (graphics round 21), live: x the painting's own light after dark (its lit parts glow at
+ * this times the windows' gain), y how much more its white-hot cores (tubes, bulbs, lantern bellies) give, so they
+ * reach the pixel pass's emitter halos while the goods and walls they light stay mid-tones; z the share of the street
+ * lamps' direct light the front loses after dark (the painting carries its own shadows); w the atlas's mip bias.
+ */
+export const shopTileLight = { value: new THREE.Vector4(.75, 1.8, .6, -.5) };
+/** The share of a lit sign's own light an enamel or painted wall sign keeps (round 21): 1 as before, when they glowed like lightboxes. */
+export const enamelSignGlow = { value: .25 };
+/** Set when the shop-front atlas cannot be loaded: the city then builds its ground floors without it (index.ts). */
+export const shopTilesFailed = { value: false };
+/**
+ * Painted street-level shop fronts (shop-tiles.ts): each face shows one tile of the atlas, a shop drawn front-on and
+ * lit from inside. The painting is the albedo; where it is light (the lit room, its goods, lamps and lanterns) it is
+ * also the shop's own light, on whenever a shop window with the face's seed is (the vertex colour's red, as the glass
+ * takes it; green scales it, blue warms it), with the white-hot cores well above the rest. Hidden until the atlas has loaded.
+ */
+function shopTileMaterial(url: string | undefined): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, metalness: 0 });
+  material.name = 'period-city-shop-fronts'; material.visible = false;
+  if (!url) return material;
+  const texture = new ManagedTextureLoader().load(url, () => { material.visible = true; }, undefined, () => { shopTilesFailed.value = true; });
+  texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8; texture.name = 'SORA period shop fronts';
+  material.map = texture;
+  material.onBeforeCompile = shader => {
+    shader.uniforms.cityWindows = windows; shader.uniforms.cityNight = cityNight; shader.uniforms.cityShopLight = shopTileLight;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform vec4 cityWindows; uniform float cityNight; uniform vec4 cityShopLight;\nvoid main() {')
+      .replace('#include <map_fragment>', '')
+      .replace('#include <color_fragment>', /* glsl */ `
+      vec4 shopPaint = texture2D(map, vMapUv, cityShopLight.w);
+      float shopLum = dot(shopPaint.rgb, vec3(.2126, .7152, .0722));
+      // The painting's light parts are the shop's own light; its darks are the unlit front and every silhouette.
+      float shopGlow = smoothstep(.02, .2, shopLum), shopCore = smoothstep(.72, .95, shopLum);
+      float shopLit = cityWindows.y > 0. && vColor.r < cityWindows.w ? 1. : 0.;
+      // Under the scene's own light the lit parts count for less (they glow), and a dark shop's room is dim.
+      diffuseColor.rgb = shopPaint.rgb * mix(1., mix(.25, .45, shopLit), shopGlow);`)
+      .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
+      // The vertex colour's blue warms the light toward the street's amber (an office hall's white stone and ceiling panels).
+      totalEmissiveRadiance += shopPaint.rgb * mix(vec3(1.), vec3(1., .78, .5), vColor.b) * shopGlow * (cityShopLight.x + cityShopLight.y * shopCore) * cityWindows.y * vColor.g * shopLit;`)
+      // As on the walls: after dark the street lamps and the sky map light the front less than its own light does.
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= 1. - clamp(cityNight, 0., 1.) * cityShopLight.z;\nreflectedLight.indirectDiffuse *= 1. - clamp(cityNight, 0., 1.) * .7;');
+  };
+  material.customProgramCacheKey = () => 'period-city-shop-fronts-v3';
+  return material;
+}
+
 let shared: Record<CityMaterialKey, THREE.Material> | undefined;
-/** One set of materials for every chunk; `interiorsUrl` gives the lit windows their rooms. */
-export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string): Record<CityMaterialKey, THREE.Material> {
+/** One set of materials for every chunk; `interiorsUrl` gives the lit windows their rooms, `shopfrontsUrl` the painted shop fronts. */
+export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, shopfrontsUrl?: string): Record<CityMaterialKey, THREE.Material> {
   if (shared) return shared;
   const wall = pigmented(new THREE.MeshStandardMaterial({ vertexColors: true, ...scannedSurface('beige_wall_001'),
     normalScale: new THREE.Vector2(.8, .8), roughness: .96, metalness: 0 }), [0.339758, 0.262138, 0.188094], 'period-city-wall');
@@ -804,9 +853,19 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string): R
   const metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .5 });
   metal.name = 'period-city-metal';
   const { texture } = signAtlas(emblemUrl);
-  signMaterial = new THREE.MeshStandardMaterial({ map: texture, emissiveMap: texture, emissive: '#ffffff', emissiveIntensity: 0, roughness: .55 });
+  signMaterial = new THREE.MeshStandardMaterial({ map: texture, emissiveMap: texture, emissive: '#ffffff', emissiveIntensity: 0, roughness: .55, vertexColors: true });
   signMaterial.name = 'period-city-signs';
-  sharpPrints(signMaterial, 'period-city-signs-v2');
+  // Round 21: enamel strips and painted boards nailed flat to a wall (buildings.ts tinSigns, marked by ENAMEL_SIGN in
+  // the vertex colour) are paint, lit by the street like the wall they hang on: they keep only `enamelSignGlow` of the
+  // lit boxes' own light. Nothing else reads the vertex colour (no tint), so every other sign is as it was.
+  signMaterial.onBeforeCompile = shader => {
+    shader.uniforms.cityEnamelGlow = enamelSignGlow;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform float cityEnamelGlow;\nvoid main() {')
+      .replace('#include <color_fragment>', '')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  if (vColor.b > .99 && vColor.r + vColor.g < .01) totalEmissiveRadiance *= cityEnamelGlow;');
+  };
+  sharpPrints(signMaterial, 'period-city-signs-v3');
   // Deep, dark moat water. The pixel pass draws its reflections and lamp
   // columns; the dusk HDR's warm band would otherwise mirror as a pink sheet.
   // Refine round 4: half rough with a fifth of the environment. At roughness
@@ -830,6 +889,6 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string): R
   sharpPrints(neonMaterial, 'period-city-neon-v3');
   shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
     floodlit: floodlitMaterial(), neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
-    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial() };
+    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(shopfrontsUrl) };
   return shared;
 }

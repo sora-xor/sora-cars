@@ -36,6 +36,7 @@ Code: `src/game/three/period-city/`.
 | `sky.ts` | SORA's airship over the road ahead, ad balloons trailing banners over tall roofs, and searchlights at night. |
 | `index.ts` | `PeriodCity`: per-chunk streaming, shop-light fixtures, planting tests. |
 | `street-scenes.ts` | How each street route is dressed: districts by sector, landmarks, crossings, street furniture, far silhouettes, trees, sign pool and light. |
+| `shop-tiles.ts` | Painted street-level shop fronts (round 21): the atlas layout, each tile's trade, and how a ground floor picks and lays out its tiles. Pure; unit-tested. |
 
 **Districts** (`TOKYO_1986_DISTRICTS`, by the route's own `sector` field; the loop runs counter-clockwise, so the palace is on the driver's left):
 
@@ -214,6 +215,24 @@ references are in `docs/art-prompts/street-sprites-v1.json`.
   2. It box-filters each figure down to the atlas scale: a 1.70 m adult is 78 pixels in a 64 x 96 cell, and wide poses take two cells.
   3. It sets the feet on row 93 and centres the head.
   4. Any sheet not yet made falls back to the code-drawn sprites (`sprites.ts`), enlarged x1.5. The script will not overwrite the atlas while a sheet is missing unless given `--allow-stand-ins`.
+
+## Painted shop fronts (round 21, 2026-12-01)
+
+The cutscenes' shops are compositions: framed doors and windows, goods on shelves, a counter, people, lanterns, clutter on the pavement. The race's were one interior painting stretched behind bare mullions, glowing as a whole, or a blank wall. Since round 21 the ground floors hang **painted fronts**: 60 tiles drawn front-on in the cutscenes' pixel art and lit from inside as at night (`public/assets/r21/shops/shopfronts-v1.webp`, 2016 x 1760; five generated sheets in `art/shopfronts/`, prompts in `docs/art-prompts/r21-shops.json`, built by `scripts/build-r21-shopfronts.ts`).
+
+| Tiles | What they are | Where they hang |
+|---|---|---|
+| 0-11, 24-35 `showa` | Shopping-street shops, 5 m x 2.5 m each: yakitori, ramen, kissaten, tobacco kiosk, bookshop, pharmacy, records and radios, greengrocer, fishmonger, bakery, liquor, barber, tonkatsu, sushi, clocks, dentist, estate agent, cameras, car repair, Chinese, snack bar, a shuttered shop beside its vending machines, flowers, toys | Shop-houses, tenant buildings, brick shops; under the flats of a mansion block and on a tall block's exposed flank in the shopping districts |
+| 12-23, 36-47 `trad` | Timber townhouse fronts: sweets, tea, sake, pickles, fans, soba, pottery, souvenirs, incense, steamed buns, kimono, tofu, tatami, rice crackers, lanterns, brushes, lacquer; and quiet lattice fronts (teahouse, townhouse, inn, ryōtei, brewery) | Machiya, kura, the lattice stretches of a ryokan's street floor; nearly half the shop-houses of Kyoto, Nara, Aizu and the post towns |
+| 48-59 `lobby` | An office block's glazed bay, 8 m x 4 m: bank, reception, travel agency, car showroom, show window, coffee lounge, lift hall, electronics, securities, bookshop, post office, hotel lobby | Every bay between an office block's piers |
+
+- **One trade per shop.** The first tile shows the trade the shop's fascia names (`shopTilesForTitle`: 松風書店 a bookshop, 中華料理 a ramen counter, 茶舗 a tea shop), so board, awning and shop agree; further bays of a wide front are neighbouring tenants, never the same tile twice running. The lanterns at a painted shop's door carry its trade's word (やきとり, ラーメン, 寿司, 酒), and SORA's festival lanterns where the trade hangs none; those white lanterns withhold 0.6 of their light, so the paper keeps its emblem instead of burning out. The random noren (おでん over a marquetry shop) is gone: the paintings hang their own.
+- **Layout** (`shopTileLayout`): a tile is hung at most 2.75 m tall (a lobby tile 4.6 m), a dark transom above it in a taller opening. A narrow shop shows less of the painting (down to 60%, from the side its lettering is on) rather than squeezing it by more than a tenth; a wide one stretches it by at most a quarter before another tile joins. Tiles without lettering are mirrored on half the lots.
+- **No blank walls on a shopping street.** A closed shop there is mostly open after all, or shuttered beside lit vending machines; a mansion block stands over shops under canvas awnings; a tall block's flank facing oncoming drivers carries a shop front along its first five metres from the corner, under a steel lintel (Kanda's right-hand side was a black wall of about 110 x 45 art cells).
+- **Light** (`shopTileMaterial`, `shopTileLight`): the painting is the albedo, and where it is light it is also the shop's own light, on by the face's seed as a shop window's is. Lamps, tubes and lantern bellies (linear luminance above 0.72) give 2.55 times the windows' gain, the lit room and goods 0.75 times: fixtures reach the pixel pass's halos while counters and shelves stay mid-tones with dark frames between them. A lobby tile glows at 0.42 of a shop's level, warmed toward amber (at a shop's level its pale stone and ceiling panels stood as white slabs). After dark the front loses 60% of the street lamps' direct light, as the walls do.
+- **Switch:** `PeriodCity.shopArt = 0` (from the page: `world.periodCity.shopArt = 0`) rebuilds the chunks with every ground floor exactly as before, drawing the same random values; a failed atlas download does the same. The painted fronts are chosen by hashes of the lot's seed and take no draw from its streams, so everything else about a building is unchanged.
+- **Enamel wall signs:** tin strips, tin boards and painted flank advertisements (marked `ENAMEL_SIGN` in the sign material's vertex colour) keep a quarter of a lit box's own light (`enamelSignGlow`; `world.periodCity.enamelGlow = 1` restores the glow): paint lit by the street, not a lightbox.
+- **Cost:** one more mesh per chunk (the tiles), one 2016 x 1760 texture (about 19 MB with mips, anisotropy 8, mip bias -0.5), and fewer triangles than before: a painted front replaces a pane, its mullions, or a townhouse's lattice bars (Kanda's nine visible chunks 339,056 to 329,152 triangles; Shijō's 228,532 to 213,454).
 
 ## Refine round 4: closer to the rain-night target (2026-10-29)
 
