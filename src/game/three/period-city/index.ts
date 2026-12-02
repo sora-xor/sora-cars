@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import type { SignPools } from './signs';
 import { CityMeshBuilder, type CityMaterialKey } from './geometry';
-import { buildLot, type CityFixture } from './buildings';
+import { buildLot, wallSpillReach, type CityFixture } from './buildings';
 import { farLights } from './far-lights';
 import { cityWires } from './wires';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
-import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight } from './materials';
+import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi } from './materials';
 import { shedSignAbove, shopArt } from './shop-tiles';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
@@ -88,6 +88,21 @@ export class PeriodCity {
     shedSignAbove.value = next;
     this.rebuild();
   }
+
+  /**
+   * Round 23: how far a lit window's light spills over the wall round it, in metres (buildings.ts wallSpillReach). 0
+   * builds every facade exactly as before the round. Setting it rebuilds the chunks.
+   */
+  get windowSpill(): number { return wallSpillReach.value; }
+  set windowSpill(value: number) {
+    const next = Number.isFinite(value) ? Math.max(0, Math.min(2, value)) : 0;
+    if (next === wallSpillReach.value) return;
+    wallSpillReach.value = next;
+    this.rebuild();
+  }
+  /** The facades' share of the world's bounce light, live (materials.ts wallGi): x the floor under dark pigments in the
+   * night fill, y a lit window's spill, z the shops' spill on the walls, w the share of its warm pigment a lit wall shows. */
+  get wallGi(): THREE.Vector4 { return wallGi.value; }
 
   /** The share of a lit sign's light that enamel and painted wall signs keep (materials.ts enamelSignGlow): 1 as before round 21. */
   get enamelGlow(): number { return enamelSignGlow.value; }
@@ -238,6 +253,15 @@ export class PeriodCity {
       out[i] = fixture;
     }
     out.length = Math.min(out.length, count);
+    return out;
+  }
+
+  /** Every shop light of the visible chunks within `range` of a point, in chunk order (round 23: the bounce light's candidates). */
+  fixturesNear(position: THREE.Vector3, range: number, out: CityFixture[] = []): CityFixture[] {
+    out.length = 0;
+    const limit = range * range;
+    for (const chunk of this.chunks.values()) if (chunk.group.visible) for (const fixture of chunk.fixtures)
+      if (fixture.position.distanceToSquared(position) < limit) out.push(fixture);
     return out;
   }
 

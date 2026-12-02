@@ -7,6 +7,7 @@ import { HALL_BAY, type CityMaterialKey } from './geometry';
 import { SHOP_TILE_GRID } from './shop-tiles';
 import { sharePavingUniforms } from '../paving-joints';
 import { MAPLE_LEAF_GLSL } from '../maple-leaf-glsl';
+import { decorateWorldGi, shareWorldGiUniforms, WORLD_GI_GLSL } from '../world-gi';
 
 /**
  * Lighting shared by every city material, set once per frame from the race
@@ -118,6 +119,29 @@ const wallAmbient = { value: new THREE.Vector3(.07, .075, .125) };
 const wallSlate = { value: .9 };
 /** The share of their albedo the facades lose after dark. */
 const wallNightCut = { value: .6 };
+/**
+ * Round 23, the facades' share of the world's bounce light (world-gi.ts), live: x the reflectance a dark pigment is
+ * raised to under the night fill (a brown tile or charcoal curtain wall read black beside a mortar one, where the
+ * repaints paint every unlit facade a dim blue-violet); y the lit windows' spill at the opening's edge (linear light,
+ * times the windows' gain); z the same for a lit shop front's reveals; w the share of its warm pigment a lit wall
+ * shows (the rest stays the night's slate).
+ */
+export const wallGi = { value: new THREE.Vector4(.3, .22, .5, .85) };
+/**
+ * Whether a pane is lit, as the glass shader decides it (seed and WINDOW_KIND against the night's lit shares), and its
+ * light's tone: the wall round a window glows only while the window does.
+ */
+const WINDOW_LIT_GLSL = /* glsl */ `
+float cityWindowLit(float seed, float kind) {
+  float hall = step(4.5, kind), lobby = step(3.5, kind) * (1. - hall);
+  float share = lobby > .5 ? min(1., cityWindows.w * cityLobbyShare) : kind > 1.5 ? cityWindows.w : kind > .5 ? min(1., cityWindows.x * 1.2) : cityWindows.x;
+  return (kind < 2.5 || kind > 3.5) && cityWindows.y > 0. && seed < share ? 1. : 0.;
+}
+vec3 cityWindowTone(float seed, float kind) {
+  float level = fract(seed * 7.31 + .37), hue = fract(seed * 13.71 + .11);
+  vec3 warm = level < .4 ? vec3(1., .4, .11) : level < .8 ? vec3(1., .46, .15) : vec3(1., .53, .21);
+  return kind > .5 && kind < 1.5 && hue < .3 ? vec3(1., .58, .3) : kind < .5 && hue < cityWindows.z * .5 ? vec3(.4, .45, .9) * .7 : warm;
+}`;
 /** Place the street-lamp heads whose light washes the facades beside them after dark (world.ts, every frame). */
 export function setPeriodCityLampHeads(heads: readonly THREE.Vector3[]): void {
   cityLampHeads.value.forEach((head, i) => { const at = heads[i]; if (at) head.set(at.x, at.y, at.z, 1); else head.w = 0; });
@@ -125,16 +149,19 @@ export function setPeriodCityLampHeads(heads: readonly THREE.Vector3[]): void {
 function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number, number, number], name: string): THREE.MeshStandardMaterial {
   material.name = name;
   material.userData.wallDirectCut = wallDirectCut; material.userData.lampWash = lampWash; material.userData.wallAmbient = wallAmbient; material.userData.wallSlate = wallSlate; material.userData.wallNightCut = wallNightCut;
+  material.userData.wallGi = wallGi;
   material.onBeforeCompile = shader => {
     shader.uniforms.cityNight = cityNight; shader.uniforms.citySheetRust = sheetRust;
+    shareWorldGiUniforms(shader); shader.uniforms.cityWallGi = wallGi; shader.uniforms.cityWindows = windows; shader.uniforms.cityLobbyShare = lobbyShare;
     shader.uniforms.cityWallDirectCut = wallDirectCut; shader.uniforms.cityWallGoldenCut = wallGoldenCut;
     shader.uniforms.cityLampHeads = cityLampHeads; shader.uniforms.cityLampWash = lampWash; shader.uniforms.cityGroundLights = cityGroundLights;
     shader.uniforms.cityWallAmbient = wallAmbient; shader.uniforms.cityWallSlate = wallSlate; shader.uniforms.cityWallNightCut = wallNightCut;
     shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'attribute float cityPattern; varying float vCityPattern; varying vec3 vCityWorld; varying vec3 vCityWorldNormal;\nvoid main() {')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityPattern = cityPattern;\nvCityWorld = (modelMatrix * vec4(transformed, 1.)).xyz; vCityWorldNormal = normalize(mat3(modelMatrix) * objectNormal);');
+      .replace('void main() {', 'attribute float cityPattern; attribute vec4 citySpill; varying float vCityPattern; varying vec4 vCitySpill; varying vec3 vCityWorld; varying vec3 vCityWorldNormal;\nvoid main() {')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityPattern = cityPattern; vCitySpill = citySpill;\nvCityWorld = (modelMatrix * vec4(transformed, 1.)).xyz; vCityWorldNormal = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform float cityNight; uniform float cityWallDirectCut; uniform float cityWallGoldenCut; uniform vec4 cityLampHeads[6]; uniform float cityLampWash; uniform float cityGroundLights; uniform vec3 cityWallAmbient; uniform float cityWallSlate; uniform float cityWallNightCut; uniform float citySheetRust;\nvarying float vCityPattern; varying vec3 vCityWorld; varying vec3 vCityWorldNormal;\n'
+      .replace('void main() {', 'uniform float cityNight; uniform float cityWallDirectCut; uniform float cityWallGoldenCut; uniform vec4 cityLampHeads[6]; uniform float cityLampWash; uniform float cityGroundLights; uniform vec3 cityWallAmbient; uniform float cityWallSlate; uniform float cityWallNightCut; uniform float citySheetRust;\nvarying float vCityPattern; varying vec4 vCitySpill; varying vec3 vCityWorld; varying vec3 vCityWorldNormal;\n'
+        + 'uniform vec4 cityWallGi; uniform vec4 cityWindows; uniform float cityLobbyShare; vec3 cityGiPigment;\n' + WORLD_GI_GLSL + WINDOW_LIT_GLSL + '\n'
         + 'float cityWallHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }\n'
         + 'float cityWallNoise(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);'
         + ' return mix(mix(cityWallHash(i), cityWallHash(i + vec2(1., 0.)), u.x), mix(cityWallHash(i + vec2(0., 1.)), cityWallHash(i + vec2(1., 1.)), u.x), u.y); }\nvoid main() {')
@@ -233,6 +260,8 @@ function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number,
           // the warmth back only where they shine. Refine round 4: a cutscene-style repaint of a race frame paints
           // unlit facades indigo-slate (OKLab hue about 285); half desaturated toward grey-brown, ours turned plum.
           float night = clamp(cityNight, 0., 1.);
+          // Round 23: the pigment as the day shows it, which a shop's or a window's spill lights (world-gi.ts).
+          cityGiPigment = diffuseColor.rgb;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .55, .15))) * vec3(.8, .86, 1.22), night * cityWallSlate);
           diffuseColor.rgb *= 1. - night * cityWallNightCut;
         }`))
@@ -260,9 +289,24 @@ function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number,
               * clamp(1. - (vCityWorld.y - head.y + .5) / 3.5, 0., 1.);
           }
           reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .7, .42) * min(wash, 1.) * cityLampWash * cityGroundLights;
+        }
+        // Round 23, the world's bounce light on the facades (world-gi.ts). The night fill over the wall's own ambient,
+        // dark pigments raised to a floor so their tile reads too; then the warm spill of each lit window on the wall
+        // round it and of each lit shop front on its reveals (the ring, reveals and sill built with the opening carry
+        // its seed and their place in its reach), lighting the wall's own pigment. No loop over emitters: the light is
+        // in the geometry.
+        {
+          float cityGiLift = max(1., cityWallGi.x / max(dot(vColor.rgb, vec3(.3, .55, .15)), .03));
+          totalEmissiveRadiance += diffuseColor.rgb * cityGiLift * soraGiFill * soraGiLevel.y;
+          if (vCitySpill.z > .5 && soraGiLevel.z > 0.) {
+            float cityGiKind = vCitySpill.z - 1., cityGiReach = max(1. - length(vCitySpill.xy), 0.);
+            vec3 cityGiSpilled = cityWindowTone(vCitySpill.w, cityGiKind) * (cityWindowLit(vCitySpill.w, cityGiKind) * cityGiReach * cityGiReach
+              * soraGiLevel.z * (cityGiKind > 1.5 && cityGiKind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * .5);
+            totalEmissiveRadiance += mix(diffuseColor.rgb, cityGiPigment, cityWallGi.w) * cityGiSpilled;
+          }
         }`);
   };
-  material.customProgramCacheKey = () => `${name}-v17`;
+  material.customProgramCacheKey = () => `${name}-v19`;
   return material;
 }
 
@@ -950,6 +994,13 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, sh
   const neon = neonAtlasTexture(emblemUrl).texture;
   neonMaterial = neonSignMaterial(neon);
   sharpPrints(neonMaterial, 'period-city-neon-v3');
+  // Round 23: the world's bounce light on the city's other lit surfaces (world-gi.ts); the walls carry their own.
+  // Scanned stone and soil are dark, so they take more of the fill than a wall's pigment does.
+  // Roofs and metalwork take the fill alone (no gather); stone and soil also the shops' and the lamps' spill.
+  decorateWorldGi(stone, { fill: 2.4, shops: 1, lamps: 1, floor: .04, key: 'stone-v2' });
+  decorateWorldGi(roof, { fill: 1.6, key: 'roof-v2' });
+  decorateWorldGi(metal, { fill: 1, key: 'metal-v2' });
+  decorateWorldGi(ground, { fill: 1.2, shops: 1, lamps: 1, key: 'ground-v2' });
   shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
     floodlit: floodlitMaterial(), neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
     tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(shopfrontsUrl, shopfrontsDayUrl) };

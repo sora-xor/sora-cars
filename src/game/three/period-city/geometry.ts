@@ -47,6 +47,27 @@ class Stream {
   readonly colors: number[] = [];
   readonly windows: number[] = [];
   readonly patterns: number[] = [];
+  /** Wall corners only (round 23): four floats a corner, the lit opening a wall face glows with (CityMeshBuilder.spill). */
+  readonly spills: number[] = [];
+}
+/**
+ * A lit opening whose light the wall faces built meanwhile take (round 23, world-gi.ts): its seed and WINDOW_KIND, its
+ * rectangle on the facade (local x and y) and how far its spill reaches on each side (m; a face inside the rectangle,
+ * a reveal or a sill, takes it in full).
+ */
+export interface WallSpill { readonly seed: number; readonly kind: number; readonly x0: number; readonly x1: number; readonly y0: number; readonly y1: number;
+  readonly left: number; readonly right: number; readonly down: number; readonly up: number }
+/** A corner's place in a spill on a side with no reach: far outside it. */
+const NO_REACH = 1e3;
+/**
+ * A wall corner's place in an opening's spill, along and up the wall: 0 at the opening's edge (and inside it), 1 at
+ * the reach, and on beyond it in the same measure (not clamped: a face that runs past the reach then interpolates the
+ * true distance, and the shader ends the light at 1).
+ */
+export function spillReach(spill: WallSpill, x: number, y: number): readonly [number, number] {
+  const part = (before: number, after: number, reachBefore: number, reachAfter: number) =>
+    before > 0 ? (reachBefore > 0 ? before / reachBefore : NO_REACH) : after > 0 ? (reachAfter > 0 ? after / reachAfter : NO_REACH) : 0;
+  return [part(spill.x0 - x, x - spill.x1, spill.left, spill.right), part(spill.y0 - y, y - spill.y1, spill.down, spill.up)];
 }
 /**
  * Wall finishes the wall shader draws as joints (materials.ts): plain, tile
@@ -72,6 +93,8 @@ export class CityMeshBuilder {
   window: [number, number] = [0, WINDOW_KIND.dark];
   /** Current wall finish (WALL_PATTERN), drawn on wall faces. */
   pattern: number = WALL_PATTERN.plain;
+  /** The lit opening the wall faces built meanwhile glow with (round 23), or null: an ordinary wall. */
+  spill: WallSpill | null = null;
   /** Current print rectangle in the sign atlas (u0, v0, u1, v1). */
   print: [number, number, number, number] = [0, 0, 1, 1];
   /** Lying snow (0-1) on upward faces: roofs, slabs, awnings, sills and parked cars. */
@@ -148,6 +171,12 @@ export class CityMeshBuilder {
     for (let index = 0; index < corners; index++) {
       const p = points[index]!;
       stream.positions.push(this.ox + p[0] * this.c + p[2] * this.s, this.oy + p[1], this.oz - p[0] * this.s + p[2] * this.c);
+      if (key === 'wall') {
+        // (along, up, kind + 1, seed): a wall with no opening carries zeros, as a geometry without the attribute reads.
+        const spill = this.spill;
+        if (spill) { const [u, v] = spillReach(spill, p[0], p[1]); stream.spills.push(u, v, spill.kind + 1, spill.seed); }
+        else stream.spills.push(0, 0, 0, 0);
+      }
       if (metres) {
         // Planar, metre-scale mapping in the building's own frame.
         stream.uvs.push(p[uAxis] / metres, p[vAxis] / metres);
@@ -289,6 +318,7 @@ export class CityMeshBuilder {
       geometry.setAttribute('color', color);
       if (window) geometry.setAttribute('cityWindow', window);
       if (pattern) geometry.setAttribute('cityPattern', pattern);
+      if (key === 'wall') geometry.setAttribute('citySpill', new THREE.Float32BufferAttribute(stream.spills, 4));
       geometry.boundingBox = new THREE.Box3(new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ));
       // Three centres the sphere on the float32 position bounds. Reuse those
       // bounds and visit the vertices once to find the same farthest distance.
