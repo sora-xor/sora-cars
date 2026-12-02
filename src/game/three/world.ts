@@ -349,6 +349,12 @@ const GI_DOWN = new THREE.Vector3(0, -1, 0);
 /** The city's night (period-city `night`) at which the bounce light starts and at which it is full. */
 const GI_NIGHT = [.3, .65] as const;
 /**
+ * Round 23 (dusk): the facade fill, world and screen-space, eases in later than the spill. At dusk (the city's night
+ * about .61-.63: Tokyo dusk, Aizu's castle moat, Shijo) the repaints keep unlit walls near black under a bright sky,
+ * so the fill there is about a fifth; Iimoriyama (.73) takes about .6, full night (1 and over) all of it.
+ */
+const GI_FILL_NIGHT = [.5, .9] as const;
+/**
  * The shop fronts' five spot lights: 1 kept. Without them (0) a Hakone frame's GPU time fell by about 2 ms of 57
  * (paired per drawn frame, round 23), but they are what lights the gold pool on the pavement before an open shop by
  * day, most of all in shade, and the warm rims on the rail and kerb beside it at night; the bounce light's soft spill
@@ -775,6 +781,8 @@ export class RaceWorld {
    */
   giWorld = 1;
   readonly giParts = { fill: 1, shops: 1, lamps: 1, windows: 1 };
+  /** Round 23: 1 eases the facade fill in from dusk to full night (GI_FILL_NIGHT); 0 gives it the spill's curve at every hour. */
+  giDuskFill = 1;
   /**
    * Whether the five nearest shop fronts keep their spot lights (1, as before round 23) or go without (0: five of the
    * frame's thirteen spot lights leave the light layout; GI_SHOP_SPOTS has what that saves and loses). For measurement.
@@ -1736,7 +1744,10 @@ export class RaceWorld {
     const night = THREE.MathUtils.smoothstep(this.periodCity.night, GI_NIGHT[0], GI_NIGHT[1]);
     const lampShare = this.lampIntensityFull > 0 ? THREE.MathUtils.clamp(lampIntensity / this.lampIntensityFull, 0, 1) : 0;
     const parts = this.giParts;
-    worldGi.level.value.set(parts.shops * windowGain / WINDOW_LIGHTS.night.gain, parts.fill, parts.windows, parts.lamps * lampShare).multiplyScalar(night * master);
+    const dusk = this.giDuskFill > 0;
+    const fillNight = dusk ? THREE.MathUtils.smoothstep(this.periodCity.night, GI_FILL_NIGHT[0], GI_FILL_NIGHT[1]) : night;
+    this.pixelArt.setGiFill(dusk && this.periodCity.active ? fillNight : 1);
+    worldGi.level.value.set(parts.shops * windowGain / WINDOW_LIGHTS.night.gain, parts.fill * (night > 0 ? fillNight / night : 0), parts.windows, parts.lamps * lampShare).multiplyScalar(night * master);
     if (!(worldGi.level.value.x > 0 || worldGi.level.value.w > 0)) return;
     this.camera.getWorldDirection(this.giAim);
     const reference = this.giReference.copy(this.camera.position).addScaledVector(this.giAim.setY(0).normalize(), GI_AHEAD);

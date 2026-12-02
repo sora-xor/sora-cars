@@ -10,6 +10,7 @@ uniform float giNight;
 uniform float giExposure;
 uniform float giBounce;
 uniform float giAmbient;
+uniform float giFill;
 uniform float giReflectReady;
 
 vec3 giGather(sampler2D level, float scale, bool broad, vec2 centre, float depth, vec3 depthRay, vec3 viewNormal) {
@@ -68,7 +69,7 @@ vec3 artGiIndirect(ivec2 cell, vec4 base) {
   float luminance = artLuminance(exposed);
   vec3 diffuse = mix(vec3(luminance), exposed, .35);
   float shade = 1. - smoothstep(.035, .22, luminance);
-  vec3 ambient = vec3(.072, .084, .172) * (giAmbient * ambientMask * shade / giExposure);
+  vec3 ambient = vec3(.072, .084, .172) * (giAmbient * giFill * ambientMask * shade / giExposure);
   vec3 indirect = ambient * inversesqrt(max(luminance, .0025));
   if (giNight > 0. && localMask > 0.) {
     vec2 centre = vec2(cell) + .5;

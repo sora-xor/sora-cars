@@ -320,3 +320,24 @@ test('all submitted GI fragment shaders fit the WebGL 2 uniform-vector guarantee
     assert.ok(vectors <= 224, program.name + ' needs ' + vectors + ' vectors');
   }
 });
+
+test('round twenty-three dusk: both facade fills ease in from dusk to full night, the spill keeps its own curve', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
+  const [world, gi, composite, pass] = await Promise.all([read('game/three/world.ts'), read('game/three/pixel-art/gi.ts'),
+    read('game/three/pixel-art/gi-composite.ts'), read('game/three/pixel-art/pass.ts')]);
+  assert.ok(world.includes('const GI_FILL_NIGHT = [.5, .9] as const;'));
+  assert.ok(world.includes('giDuskFill = 1;'));
+  // Off (giDuskFill 0): the fill takes the spill's night curve and the screen fill is whole, round 23 before the fix.
+  assert.ok(world.includes('const fillNight = dusk ? THREE.MathUtils.smoothstep(this.periodCity.night, GI_FILL_NIGHT[0], GI_FILL_NIGHT[1]) : night;'));
+  assert.ok(world.includes('this.pixelArt.setGiFill(dusk && this.periodCity.active ? fillNight : 1);'));
+  assert.ok(world.includes('parts.fill * (night > 0 ? fillNight / night : 0)'));
+  assert.ok(composite.includes('(giAmbient * giFill * ambientMask * shade / giExposure)'));
+  assert.ok(gi.includes('const fill = { value: 1 };'));
+  assert.ok(pass.includes('setGiFill: value => gi.setFill(value),'));
+  // The curve: about a fifth at the dusk scenes (the city's night .61-.63), .6 at Iimoriyama (.73), all of it at night.
+  const fill = (n: number) => THREE.MathUtils.smoothstep(n, .5, .9);
+  assert.ok(fill(.611) < .25 && fill(.63) < .3);
+  assert.ok(Math.abs(fill(.726) - .6) < .05);
+  assert.equal(fill(1.08), 1);
+});

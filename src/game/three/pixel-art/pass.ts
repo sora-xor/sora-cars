@@ -161,6 +161,8 @@ export interface PixelArtPass {
   setWetness(wetness: number, rain: number): void;
   /** How much of the night grade applies (0 day, dusk and sunrise .. 1 night); see nightShadowHue. */
   setNight(night: number): void;
+  /** Round 23: the share of the screen-space ambient fill the hour allows (0 .. 1, 1 by default; world.ts GI_FILL_NIGHT). */
+  setGiFill(fill: number): void;
   /** Rigid moving objects (the cars, at most 8), anchored in their own frame and reprojected with their motion. */
   setMovers(objects: readonly THREE.Object3D[]): void;
   /** Drop the temporal history (camera cut, course change, seek). */
@@ -564,6 +566,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       roadWetness = Number.isFinite(wetness) ? THREE.MathUtils.clamp(wetness, 0, 1) : 1;
       updateRoadColour();
     },
+    setGiFill: value => gi.setFill(value),
     setNight: value => {
       const next = Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0, 1) : 0;
       gi.setNight(next);

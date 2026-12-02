@@ -17,6 +17,8 @@ export function createGiStage(shared: PixelArtSharedUniforms,
   reflectReady: THREE.IUniform<number>) {
   const bounce = { value: GI_DEFAULTS.giBounce }, ambient = { value: GI_DEFAULTS.giAmbient };
   const night = { value: 0 };
+  // Round 23 (dusk): how much of the ambient fill the hour allows; 1 by default and at full night (world.ts GI_FILL_NIGHT).
+  const fill = { value: 1 };
   const radiance = createGiRadiance(shared, grade.uniforms.toneMappingExposure);
   const output = artTarget(THREE.HalfFloatType, 'SORA pixel-art GI HDR and grade', 2);
   const material = stageMaterial('SORA pixel-art GI composite', shared, /* glsl */ `
@@ -30,7 +32,7 @@ void main() {
   outHdr = vec4(base.rgb + artGiIndirect(cell, base), base.a);
   outGraded = vec4(artGrade(cell, outHdr.rgb), 1.);
 }`, { ...grade.uniforms, ...radiance.uniforms, giExposure: grade.uniforms.toneMappingExposure,
-    giBounce: bounce, giNight: night, giAmbient: ambient, giReflectReady: reflectReady });
+    giBounce: bounce, giNight: night, giAmbient: ambient, giFill: fill, giReflectReady: reflectReady });
   // Inspection reads the actual pair of HDR textures used this frame, even if a later stage rebinds a uniform.
   const input = { value: null as THREE.Texture | null };
   function composite(frame: PixelArtFrame) {
@@ -65,6 +67,7 @@ void main() {
   return {
     stage, input, output: output.textures[0]!,
     setNight(value: number) { night.value = value; },
+    setFill(value: number) { fill.value = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1; },
     configure(options: GiOptions) {
       bounce.value = options.giBounce;
       ambient.value = options.giAmbient;
