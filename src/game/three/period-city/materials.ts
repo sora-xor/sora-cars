@@ -786,8 +786,12 @@ export const shopTilesFailed = { value: false };
 function shopTileMaterial(url: string | undefined): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, metalness: 0 });
   material.name = 'period-city-shop-fronts'; material.visible = false;
+  material.userData.ready = Promise.resolve();
   if (!url) return material;
-  const texture = new ManagedTextureLoader().load(url, () => { material.visible = true; }, undefined, () => { shopTilesFailed.value = true; });
+  let settle!: () => void;
+  material.userData.ready = new Promise<void>(resolve => { settle = resolve; });
+  const texture = new ManagedTextureLoader().load(url, () => { material.visible = true; settle(); }, undefined,
+    () => { shopTilesFailed.value = true; settle(); });
   texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8; texture.name = 'SORA period shop fronts';
   material.map = texture;
   material.onBeforeCompile = shader => {

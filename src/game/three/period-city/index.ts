@@ -92,6 +92,12 @@ export class PeriodCity {
   /** The street people's look (people.ts PeopleLook): read it, or change it live (resolves when its image has loaded). */
   peopleLook(): PeopleLook { return this.people.options(); }
   configurePeople(look: Partial<PeopleLook>): Promise<void> { return this.people.configure(look); }
+  /** Settles when the painted shop fronts and the street people's images have loaded or failed. */
+  artReady(): Promise<void> {
+    return Promise.all([this.materials.shop.userData.ready as Promise<void> | undefined, this.people.ready()]).then(() => undefined);
+  }
+  /** The renderer's MAX_TEXTURE_SIZE: a street-people ladder taller than it is not drawn (people.ts). */
+  set maxTextureSize(texels: number) { this.people.maxTextureSize = texels; }
   /** Scene pixels to an art cell while the pixel-art pass draws (0 otherwise), for the sprites' cell-by-cell sampling. */
   setArtCell(pixels: number): void { this.people.setArtCell(pixels); }
   /** The moat water, so the race can give it the road's specular ceilings. */

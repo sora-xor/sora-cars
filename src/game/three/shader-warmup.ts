@@ -120,6 +120,9 @@ export function materialTextures(root: THREE.Object3D, near?: THREE.Sphere): THR
     if (!material || near && !reaches(object)) return;
     for (const surface of Array.isArray(material) ? material : [material]) {
       Object.values(surface).forEach(add);
+      // Textures a material binds only through onBeforeCompile uniforms (the street people's size ladder).
+      const warm = (surface as THREE.Material).userData?.warmTextures;
+      if (Array.isArray(warm)) warm.forEach(add);
       const uniforms = (surface as THREE.ShaderMaterial).uniforms;
       if (uniforms) for (const uniform of Object.values(uniforms)) add(uniform?.value);
     }

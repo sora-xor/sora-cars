@@ -191,3 +191,22 @@ test('round twenty-one: the new crowd fills the shopping street, opens more umbr
   assert.deepEqual(rows(off, 1), rows(ladder, 1));
   assert.deepEqual(rows(off, 0), rows(ladder, 0));
 });
+
+test('round twenty-one people: the ladder is warmed before GO, and a failed or oversized ladder keeps the atlas look', async () => {
+  const [people, warmup, index, world] = await Promise.all([source('game/three/period-city/people.ts'), source('game/three/shader-warmup.ts'),
+    source('game/three/period-city/index.ts'), source('game/three/world.ts')]);
+  // The ladder is bound only through onBeforeCompile, so the material lists it for the warm-up's texture upload.
+  assert.ok(people.includes('material.userData.warmTextures = [ladder];'));
+  assert.ok(warmup.includes('const warm = (surface as THREE.Material).userData?.warmTextures;'));
+  // Taller than MAX_TEXTURE_SIZE, three.js would rescale it and lose the palette indices: draw from the atlas instead.
+  assert.ok(people.includes('if (Math.max(image?.width ?? 0, image?.height ?? 0) > this.maxTextureSize)'));
+  assert.ok(index.includes('set maxTextureSize(texels: number) { this.people.maxTextureSize = texels; }'));
+  assert.ok(world.includes('this.periodCity.maxTextureSize = this.renderer.capabilities.maxTextureSize;'));
+  // Once failed, the look stays on the atlas: a later configure cannot turn an empty ladder back on.
+  const crowd = new PeriodPeople(undefined, undefined);
+  (crowd as unknown as { ladderFailed: boolean }).ladderFailed = true;
+  await crowd.configure({ ...PEOPLE_LOOK });
+  assert.equal(crowd.options().crisp, 0);
+  assert.equal(crowd.options().painted, 0);
+  assert.equal(crowd.options().shape, PEOPLE_LOOK.shape);
+});

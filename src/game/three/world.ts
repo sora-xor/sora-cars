@@ -767,6 +767,7 @@ export class RaceWorld {
     this.flag = loader.load(asset('sora-flag.png')); this.flag.colorSpace = THREE.SRGBColorSpace;
     this.periodCity = new PeriodCity(asset('branding/sora-emblem-source.png'), asset('sprites/street-people.png'), asset('sprites/window-interiors.png'),
       asset('r21/shops/shopfronts-v1.webp'), asset('r21/people/street-people-ladder-v1.png'));
+    this.periodCity.maxTextureSize = this.renderer.capabilities.maxTextureSize;
     this.periodCity.chunkBuilt = chunk => this.warmChunk(chunk);
     this.scene.add(this.periodCity.group);
     this.scene.add(this.tailStreaks.mesh, this.lampFarLights.points);
@@ -929,7 +930,7 @@ export class RaceWorld {
       output.dataset.understoryAsset = 'detailed';
     }).catch(error => { output.dataset.understoryAsset = 'failed'; console.error('Forest understory failed to load.', error); });
     void Promise.all([loadDetailedScenery(), loadShopProps(), scannedSurfacesReady(),
-      this.architectureAmbient.apply([...this.buildings, ...this.apartments])]).then(async ([assets, props]) => {
+      this.architectureAmbient.apply([...this.buildings, ...this.apartments]), this.periodCity.artReady()]).then(async ([assets, props]) => {
       this.trees.forEach((tree, i) => {
         const pine = assets.createMatureTree(i);
         pine.position.copy(tree.position); pine.rotation.copy(tree.rotation);

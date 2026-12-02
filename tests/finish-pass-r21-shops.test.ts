@@ -153,7 +153,11 @@ test('round twenty-one shops: the material lights the painting by its own light 
   assert.ok(materials.includes('vec4 shopPaint = texture2D(map, vMapUv, cityShopLight.w);'));
   // Hidden until its atlas has loaded; a failed load turns the fronts off rather than leaving holes.
   assert.ok(materials.includes("material.name = 'period-city-shop-fronts'; material.visible = false;"));
-  assert.ok(materials.includes('() => { material.visible = true; }, undefined, () => { shopTilesFailed.value = true; }'));
+  assert.ok(materials.includes('() => { material.visible = true; settle(); }, undefined,\n    () => { shopTilesFailed.value = true; settle(); });'));
+  // The race waits for the atlas (loaded or failed) before it warms up, so no ground floor is a hole at GO.
+  assert.ok(materials.includes('material.userData.ready = new Promise<void>(resolve => { settle = resolve; });'));
+  assert.ok(index.includes('return Promise.all([this.materials.shop.userData.ready as Promise<void> | undefined, this.people.ready()]).then(() => undefined);'));
+  assert.ok(world.includes('this.architectureAmbient.apply([...this.buildings, ...this.apartments]), this.periodCity.artReady()]).then(async ([assets, props]) => {'));
   assert.ok(index.includes('if (shopTilesFailed.value && shopArt.value > 0) { shopArt.value = 0;'));
   assert.ok(index.includes("mesh.castShadow = !SHADOWLESS.has(material) && material !== 'shop';"));
   assert.ok(index.includes('if (!shopfrontsUrl) shopArt.value = 0;'));

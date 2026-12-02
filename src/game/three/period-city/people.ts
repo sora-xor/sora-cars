@@ -236,6 +236,10 @@ export class PeriodPeople {
   private atlasReady: Promise<void> | null = null;
   private readonly ladder = new THREE.Texture();
   private ladderReady: Promise<void> | null = null;
+  /** Set when the ladder cannot be drawn (it failed to load, or is taller than the GPU's textures): the look stays on the atlas. */
+  private ladderFailed = false;
+  /** The renderer's MAX_TEXTURE_SIZE (world.ts sets it): a taller ladder would be rescaled by three.js and its palette indices lost. */
+  maxTextureSize = Infinity;
   private readonly cache = new Map<number, Figure[]>();
   private layout: PeriodCityLayout | null = null;
   private firstStation = 0;
@@ -269,9 +273,16 @@ export class PeriodPeople {
     ladder.format = THREE.RedFormat; ladder.type = THREE.UnsignedByteType; ladder.colorSpace = THREE.NoColorSpace;
     ladder.magFilter = ladder.minFilter = THREE.NearestFilter; ladder.generateMipmaps = false; ladder.flipY = false; ladder.unpackAlignment = 1;
     ladder.name = 'SORA street people (size ladder)';
+    const fail = (why: string, error?: unknown) => {
+      console.error(`The street-people size ladder ${why}; drawing from the atlas.`, error ?? '');
+      this.ladderFailed = true;
+      return this.configure({ crisp: 0, painted: 0 });
+    };
     if (ladderUrl && browser) this.ladderReady = new Promise(resolve => new ManagedTextureLoader().load(ladderUrl, texture => {
+      const image = texture.image as { width?: number; height?: number } | undefined;
+      if (Math.max(image?.width ?? 0, image?.height ?? 0) > this.maxTextureSize) { void fail(`exceeds this GPU's ${this.maxTextureSize}-texel textures`).then(resolve); return; }
       ladder.image = texture.image; ladder.needsUpdate = true; resolve();
-    }, undefined, error => { console.error('The street-people size ladder failed to load; drawing from the atlas.', error); void this.configure({ crisp: 0, painted: 0 }).then(resolve); }));
+    }, undefined, error => { void fail('failed to load', error).then(resolve); }));
     this.syncLook();
     const quad = new THREE.PlaneGeometry(1, 1); quad.translate(0, .5, 0);
     this.cellA = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4);
@@ -280,6 +291,8 @@ export class PeriodPeople {
     quad.setAttribute('spriteA', this.cellA); quad.setAttribute('spriteB', this.cellB);
     const material = new THREE.MeshStandardMaterial({ map: this.atlas, alphaTest: .5, roughness: 1, metalness: 0 });
     material.name = 'period-city-street-sprites';
+    // The ladder reaches the shader only as a uniform: list it so the race's warm-up uploads it before GO (shader-warmup.ts).
+    material.userData.warmTextures = [ladder];
     const L = SPRITE_LAYOUT, levels = spriteLadder(), glsl = (value: number) => Number.isInteger(value) ? `${value}.` : String(value);
     material.onBeforeCompile = shader => {
       shader.uniforms.spriteTime = this.time; shader.uniforms.spriteNight = cityNight;
@@ -458,10 +471,14 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   /** The look in use. */
   options(): PeopleLook { return { ...this.look }; }
 
+  /** Settles once the image the look draws from has loaded or failed (the race waits for it before warming up). */
+  ready(): Promise<void> { return this.look.crisp < .5 ? this.loadAtlas() : this.ladderReady ?? Promise.resolve(); }
+
   /** Change the look live; resolves once the image the new look draws from has loaded. PEOPLE_LOOK_OFF is the round-20 picture. */
   configure(look: Partial<PeopleLook>): Promise<void> {
     const before = this.look;
     this.look = { ...before, ...look };
+    if (this.ladderFailed) { this.look.crisp = 0; this.look.painted = 0; }
     this.syncLook();
     // Rows and umbrellas follow the look: every figure is written again, and a new crowd is cast.
     if (this.look.crowd !== before.crowd) this.cache.clear();
