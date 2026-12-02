@@ -18,7 +18,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { scannedSurface, scannedSurfacesReady } from './surfaces';
 import { getPixelFinish } from './graphics';
-import { loadDetailedCarFleet, setDetailedCarNight } from './asset-car';
+import { CAR_DETAIL, loadDetailedCarFleet, setDetailedCarNight } from './asset-car';
 import { soraEmblemTexture, soraStripTexture } from './sora-emblem';
 import { TailStreaks } from './tail-streaks';
 import { loadDetailedScenery } from './asset-scenery';
@@ -574,6 +574,9 @@ function sooty(color: string): string {
   return result;
 }
 
+/** Round 23: how pixel-art frames paint the sky (RaceWorld.skyCells); 2, the same samples outside the multisampled pass, by default. */
+const SKY_CELLS_DEFAULT = 2;
+
 /** One WebGL scene per shared display canvas; both driving modes use the same real 3D assets. */
 export class RaceWorld {
   readonly canvas = document.createElement('canvas');
@@ -583,6 +586,14 @@ export class RaceWorld {
   readonly pass;
   /** Hand-drawn pixel-art renderer (docs/pixel-art-renderer.md). */
   readonly pixelArt;
+  /** Round 23: the coupes' screen-space detail levels (asset-car.ts CAR_DETAIL): `.value = 0` draws every triangle. */
+  readonly carDetail = CAR_DETAIL;
+  /**
+   * Round 23: the painted sky drawn ahead of the scene pass in pixel-art frames (painted-sky.ts beginArtCells), which
+   * then only reads it: 2 paints it once per scene pixel (the samples of 7b75fd5f, outside the multisampled pass),
+   * 1 once per art cell, 0 inside the scene pass as in 7b75fd5f.
+   */
+  readonly skyCells = { value: SKY_CELLS_DEFAULT };
   private readonly localCarReflections;
   private readonly paintedSky = createPaintedSky();
   // With Pixel finish on, both Arcade and Tokyo use the pixel-art renderer.
@@ -742,6 +753,8 @@ export class RaceWorld {
   private artGridWidth = 0;
   private artGridHeight = 0;
   private artGridSupersample = 2;
+  private artGridCellsWide = 0;
+  private artGridCellsHigh = 0;
   private readonly posts: THREE.InstancedMesh;
   /** The wet film every oil slick shares, compiled with the shader warm-up rather than on the first slick's sight. */
   private readonly oilFilm: THREE.MeshPhysicalMaterial;
@@ -2132,7 +2145,8 @@ export class RaceWorld {
     // small square at display resolution otherwise.
     if (this.pixelArtActive && (this.output.width !== this.artGridWidth || this.output.height !== this.artGridHeight)) {
       this.artGridWidth = this.output.width; this.artGridHeight = this.output.height;
-      this.artGridSupersample = pixelArtGrid(this.output.width, this.output.height).supersample;
+      const grid = pixelArtGrid(this.output.width, this.output.height);
+      this.artGridSupersample = grid.supersample; this.artGridCellsWide = grid.artWidth; this.artGridCellsHigh = grid.artHeight;
     }
     this.paintedSky.setArtCell(this.pixelArtActive ? this.artGridSupersample
       : Math.max(1, Math.round(Math.min(this.output.width, this.output.height) / 540)));
@@ -2172,6 +2186,7 @@ export class RaceWorld {
         warming.push(compileFor(this.renderer, this.scene, this.camera, [slick]));
         warming.push((this.pixelArtActive ? this.pixelArt : this.pass)
           .prepare(this.scene, this.camera, this.output.width, this.output.height, time));
+        if (this.pixelArtActive) warming.push(this.paintedSky.compileArtCells(this.renderer, this.camera, this.scene));
       }, () => materialTextures(this.scene, new THREE.Sphere(this.camera.position.clone(), FIRST_SECONDS_RADIUS)))
         .then(() => { if (generation === this.warmGeneration) this.compiledWarmGeneration = generation; })
         .catch(error => {
@@ -2196,8 +2211,14 @@ export class RaceWorld {
       this.output.dataset.localReflectionReady = String(reflection.ready);
       this.output.dataset.localReflectionGenerations = String(reflection.generations);
     }
-    (this.pixelArtActive ? this.pixelArt : this.pass)
-      .render(this.scene, this.camera, this.output.width, this.output.height, time);
+    // Round 23: the sky once per art cell, drawn before the scene pass opens its multisampled target.
+    const skyCells = this.pixelArtActive && this.skyCells.value > 0
+      && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
+        this.skyCells.value >= 2);
+    try {
+      (this.pixelArtActive ? this.pixelArt : this.pass)
+        .render(this.scene, this.camera, this.output.width, this.output.height, time);
+    } finally { if (skyCells) this.paintedSky.endArtCells(); }
     // A successful real first frame, after compilation and texture upload, is
     // the readiness boundary. Finishing the compile promise alone is not enough.
     this.output.dataset.shaderAsset = 'detailed';
