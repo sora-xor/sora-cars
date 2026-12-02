@@ -177,7 +177,8 @@ function resolveTarget(): THREE.WebGLRenderTarget {
   return target;
 }
 
-export function createTargets(renderer: THREE.WebGLRenderer): PixelArtTargets {
+/** The supersampled scene target (linear HDR colour and a depth texture) with `samples` MSAA samples. */
+export function createSceneTarget(samples: number): THREE.WebGLRenderTarget {
   const depth = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   depth.name = 'SORA pixel-art scene depth';
   depth.minFilter = depth.magFilter = THREE.NearestFilter;
@@ -185,10 +186,15 @@ export function createTargets(renderer: THREE.WebGLRenderer): PixelArtTargets {
     type: THREE.HalfFloatType, format: THREE.RGBAFormat,
     minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
     depthBuffer: true, depthTexture: depth, resolveDepthBuffer: true, stencilBuffer: false,
-    generateMipmaps: false, samples: Math.min(4, renderer.capabilities.maxSamples),
+    generateMipmaps: false, samples,
   });
   scene.texture.name = 'SORA pixel-art scene linear HDR';
   scene.texture.colorSpace = THREE.LinearSRGBColorSpace;
+  return scene;
+}
+
+export function createTargets(renderer: THREE.WebGLRenderer): PixelArtTargets {
+  const scene = createSceneTarget(Math.min(4, renderer.capabilities.maxSamples));
   const lut = artTarget(THREE.UnsignedByteType, 'SORA pixel-art OKLab palette LUT');
   lut.setSize(LUT_ATLAS, LUT_ATLAS);
   return {

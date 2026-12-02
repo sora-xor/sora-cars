@@ -110,13 +110,16 @@ export function levelForView(levels: readonly DetailLevel[], object: THREE.Mesh,
   return chosen;
 }
 
-/** Draw `mesh` at the level its size on screen allows, chosen for each draw (each camera and render target). */
-export function selectDetailByScreen(mesh: THREE.Mesh): void {
+/**
+ * Draw `mesh` at the level its size on screen allows, chosen for each draw (each camera and render target). While
+ * `enabled.value` is 0 the full mesh is drawn (a live switch for comparisons; without it the levels always apply).
+ */
+export function selectDetailByScreen(mesh: THREE.Mesh, enabled?: { readonly value: number }): void {
   const before = mesh.onBeforeRender, after = mesh.onAfterRender;
   mesh.onBeforeRender = function (renderer, scene, camera, geometry, material, group) {
     before.call(this, renderer, scene, camera, geometry, material, group);
     const levels = levelsOf.get(geometry);
-    if (!levels) return;
+    if (!levels || (enabled && !(enabled.value > 0))) return;
     const target = renderer.getRenderTarget();
     const level = levelForView(levels, mesh, camera, target ? target.height : renderer.getDrawingBufferSize(buffer).y);
     geometry.drawRange.start = level.start; geometry.drawRange.count = level.count;

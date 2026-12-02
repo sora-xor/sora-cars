@@ -8,7 +8,7 @@ import { PIXEL_PALETTE } from './palette';
 import { createSurfaces, SURFACE_DEFAULTS, surfaceOptionsFromQuery, type GroundEmitter, type GroundHazard, type SurfaceOptions } from './surfaces';
 import {
   createDebugStage, createGradeStage, createLutBuilder, createNormalStage, createPaletteTextures,
-  createQuantizeStage, createResolveStage, createSharedUniforms, createTargets, createUpscale,
+  createQuantizeStage, createResolveStage, createSceneTarget, createSharedUniforms, createTargets, createUpscale,
   PIXEL_ART_DEBUG_VIEWS, TONE_MAPPING_IDS,
   type PixelArtDebugView, type PixelArtFrame, type PixelArtStage, type PixelArtToneMapping,
 } from './stages';
@@ -247,8 +247,13 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   shared.paletteRamps.value = palette.ramps;
   shared.paletteLut.value = targets.lut.texture;
   shared.paletteSize.value = PIXEL_PALETTE.size;
-  shared.sceneColor.value = targets.scene.texture;
-  shared.sceneDepth.value = targets.scene.depthTexture;
+  // The scene target in use, and the ones of other MSAA sample counts chosen since the last resize: a switch of
+  // sceneSamples swaps targets instead of reallocating one, so a paired frame measurement can alternate the count
+  // every frame (round 23). Only the target in use survives a resize.
+  let sceneTarget = targets.scene;
+  const sceneTargets = new Map<number, THREE.WebGLRenderTarget>([[sceneTarget.samples, sceneTarget]]);
+  const bindScene = () => { shared.sceneColor.value = sceneTarget.texture; shared.sceneDepth.value = sceneTarget.depthTexture; };
+  bindScene();
   shared.resolvedColor.value = targets.resolved.textures[0]!;
   shared.resolvedData.value = targets.resolved.textures[1]!;
   shared.materialCoverage.value = targets.resolved.textures[2]!;
@@ -357,10 +362,15 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     quantize.uniforms.bandSkyScale.value = settings.bandSkyScale;
     upscale.softness.value = settings.upscaleSoftness;
     const samples = Math.max(0, Math.min(Math.round(settings.sceneSamples), renderer.capabilities.maxSamples));
-    if (samples !== targets.scene.samples) {
-      // Reallocated on the next render (three re-initialises a disposed target).
-      targets.scene.samples = samples;
-      targets.scene.dispose();
+    if (samples !== sceneTarget.samples) {
+      let next = sceneTargets.get(samples);
+      if (!next) {
+        next = createSceneTarget(samples);
+        if (grid) next.setSize(grid.sceneWidth, grid.sceneHeight);
+        sceneTargets.set(samples, next);
+      }
+      sceneTarget = next;
+      bindScene();
     }
     linework.configure(settings);
     surfaces.configure(settings);
@@ -375,9 +385,11 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   }
   applySettings();
 
+  const disposeScene = (target: THREE.WebGLRenderTarget) => { target.depthTexture?.dispose(); target.dispose(); };
   function resize(next: PixelArtGrid) {
     grid = next;
-    targets.scene.setSize(next.sceneWidth, next.sceneHeight);
+    for (const [samples, target] of sceneTargets) if (target !== sceneTarget) { disposeScene(target); sceneTargets.delete(samples); }
+    sceneTarget.setSize(next.sceneWidth, next.sceneHeight);
     for (const target of [targets.resolved, targets.normals, targets.graded, ...targets.images]) {
       target.setSize(next.artWidth, next.artHeight);
     }
@@ -459,7 +471,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         if (lutDirty) { draw(lut.material, targets.lut); lutDirty = false; }
 
-        renderer.setRenderTarget(targets.scene);
+        renderer.setRenderTarget(sceneTarget);
         // three.js clears inside render(), after the shadow map: clearing first opened the multisampled scene pass,
         // which the shadow pass then interrupted, storing and reloading every sample.
         renderer.autoClear = true;
@@ -641,8 +653,9 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       debug.stage.dispose();
       lut.material.dispose();
       upscale.material.dispose();
-      targets.scene.depthTexture?.dispose();
-      for (const target of [targets.scene, targets.resolved, targets.normals, targets.graded, ...targets.images, targets.lut]) target.dispose();
+      for (const target of sceneTargets.values()) disposeScene(target);
+      sceneTargets.clear();
+      for (const target of [targets.resolved, targets.normals, targets.graded, ...targets.images, targets.lut]) target.dispose();
       palette.colors.dispose(); palette.lab.dispose(); palette.ramps.dispose();
       compileGeometry.dispose();
       quad.dispose();

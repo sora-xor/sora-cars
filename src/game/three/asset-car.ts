@@ -6,12 +6,28 @@ import { projectCarDecal } from './car-decal';
 import { plateTexture } from './car-plates';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CarModel } from './car';
+import { addDetailLevels, detailLevels, selectDetailByScreen } from './detail-levels';
 import { createDetailedDriver } from './driver';
 import { buildColours, isFactoryHachiroku, resolvedBuild, type CarBuild } from '../car-builds';
 import { HACHIROKU_BONNET, HACHIROKU_FRAME, HACHIROKU_WHEEL_WIDTH } from './period-cars/hachiroku';
 import { flareTrack, kitPieces, wheelGeometry } from './period-cars/kit';
 import { carMaterials, headLamp, neonGlow, neonGlowOpacity, NUMBER_SIZE, STANCE, stripeFrame, tailGlow, tintGlass, type CarDecals } from './period-cars/model';
 import { applyFinish, stripeShader, stripeUniforms } from './period-cars/paint';
+
+/**
+ * Round 23: the detailed coupe's shell at the detail its size on screen needs (1 on, the default; 0 draws every
+ * triangle, the picture of 7b75fd5f). `world.carDetail.value = 0` switches it live.
+ *
+ * Each coupe drew about 700,000 triangles in the beauty pass at any distance: on Hakone's grid 3.9 of a frame's 8.6
+ * million, most of them smaller than a scene pixel, each shaded once per triangle and MSAA sample group. The shell's
+ * surfaces now carry the drivers' screen-space levels (detail-levels.ts: simplified index ranges over the same
+ * vertices, made once with the template), and each draw takes the coarsest level whose deviation from the full
+ * surface stays within half a scene pixel (a quarter of an art cell). A damaged car's surfaces (their own draw
+ * groups) and the shadow pass (its own reduced index) are unchanged.
+ */
+export const CAR_DETAIL = { value: 1 };
+/** Main-thread milliseconds spent making the coupe's detail levels (once per session; inspection). */
+export let carDetailBuildMs = 0;
 
 /** Martin Trafas's detailed period AE86, independently adapted for the race.
  * Primary attribution, licensed redistribution and checksums accompany the GLB.
@@ -137,6 +153,8 @@ function groupedGeometry(source: THREE.BufferGeometry): THREE.BufferGeometry {
 
 interface ShadowIndices { sourceIndexCount: number; vertexCount: number; index: THREE.BufferAttribute }
 let templatePromise: Promise<Template> | undefined;
+/** Surfaces under 1,500 triangles keep one level: simplifying them saves nothing a frame would notice. */
+const CAR_DETAIL_MIN_INDICES = 4500;
 
 async function loadShadowIndices(): Promise<Map<string, ShadowIndices>> {
   const directory = `${import.meta.env.BASE_URL}assets/models/sora-ae86/`;
@@ -321,6 +339,16 @@ async function prepareTemplate(): Promise<Template> {
   const flame = new THREE.ConeGeometry(0.064, 0.38, 12, 1, true);
   flame.rotateX(-Math.PI / 2); flame.translate(0, 0, -0.19);
   const breakage = prepareBreakage(surfaces, left);
+  // Round 23: detail levels last, after everything that reads a surface's whole index (the shadow index check, the
+  // decal projections, the panel sort). Each level is appended to the index; the draw range stays the full surface.
+  const detailStart = performance.now();
+  for (const surface of surfaces) {
+    if (surface.geometry.index!.count < CAR_DETAIL_MIN_INDICES) continue;
+    await addDetailLevels(surface.geometry, { lockBorder: true }).catch(error => {
+      console.warn('A coupe surface keeps its full detail.', error); return false;
+    });
+  }
+  carDetailBuildMs = performance.now() - detailStart;
   return { surfaces, wheels, decals, decalRuns, emblems, emblemRuns, strip, aero, flame, breakage, numbers, banner };
 }
 
@@ -524,6 +552,8 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       mesh.onAfterShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => { geometry.setIndex(sourceIndex); };
     }
     if (mesh.castShadow) shadowMeshes.push(mesh);
+    // Round 23: the level this draw's size on screen needs (a damaged surface draws its own groups in full).
+    if (detailLevels(surface.geometry)) selectDetailByScreen(mesh, CAR_DETAIL);
     surfaceMaterials[surfaceIndex] = material;
     const ranges = template.breakage.ranges[surfaceIndex];
     if (ranges) breakable.push({ mesh, surface, material, ranges, beforeShadow: mesh.onBeforeShadow, afterShadow: mesh.onAfterShadow });
