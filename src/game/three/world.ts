@@ -23,7 +23,7 @@ import { soraEmblemTexture, soraStripTexture } from './sora-emblem';
 import { TailStreaks } from './tail-streaks';
 import { loadDetailedScenery } from './asset-scenery';
 import { createRoadsideInfrastructure, guardrailGeometry } from './infrastructure';
-import { clearGiEmitters, courseGiLampHeads, decorateWorldGi, GI_EMITTERS, GI_LAMPS, GI_SHOPS, GiEmitterSelection, setGiEmitter, STREET_LAMP, worldGi } from './world-gi';
+import { clearGiEmitters, courseGiLampHeads, decorateWorldGi, giSpotLevel, setGiSpotLayers, GI_EMITTERS, GI_LAMPS, GI_SHOPS, GiEmitterSelection, setGiEmitter, STREET_LAMP, worldGi } from './world-gi';
 import { streetPresentation } from '../street/presentation';
 import { createDrivingEffects } from './driving-effects';
 import { createCrashEffects } from './crash-effects';
@@ -49,6 +49,7 @@ import { installSpotlightEarlyOut, prepareSpotlightEarlyOut } from './spotlight-
 import { ArchitectureAmbient } from './architecture-ambient';
 import { CityGardenBatch, createCityGardens, type CityGardenLayout } from './city-gardens';
 import { decorateRoadFinish, shareSpecularLimits, type RoadFinish } from './road-finish';
+import { StreetPoolField } from './street-pools';
 import { RAIL_STEEL, railDayShare, setRailBeam } from './rail-finish';
 import { attachShopfront, setShopfrontGlow, shopfrontReady } from './shopfronts';
 import { createLocalCarReflections } from './reflections';
@@ -64,7 +65,7 @@ import { SIGN_REGIONS } from './period-city/signs';
 import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, crownThin, crownThinGlsl, crownTranslucencyGlsl, LEAF_HASH_GLSL, leafGrowthGlsl, roadsideLeafGrowth } from './autumn-foliage';
 import { CarFleet, plateTexture, raceNumberTexture } from './period-cars/fleet';
 import { pavingUniforms } from './paving-joints';
-import { compileFor, materialTextures, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
+import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 
@@ -354,12 +355,7 @@ const GI_NIGHT = [.3, .65] as const;
  * so the fill there is about a fifth; Iimoriyama (.73) takes about .6, full night (1 and over) all of it.
  */
 const GI_FILL_NIGHT = [.5, .9] as const;
-/**
- * The shop fronts' five spot lights: 1 kept. Without them (0) a Hakone frame's GPU time fell by about 2 ms of 57
- * (paired per drawn frame, round 23), but they are what lights the gold pool on the pavement before an open shop by
- * day, most of all in shade, and the warm rims on the rail and kerb beside it at night; the bounce light's soft spill
- * does not stand in for either, so they stay.
- */
+/** Round 23's A/B switch for extinguishing all five shop fixtures, including their wet-ground paint. */
 const GI_SHOP_SPOTS = 1;
 /**
  * Shop fronts as wet-ground column emitters (pixel art): at most this many of the nearest, their warm light, its gain
@@ -706,12 +702,11 @@ export class RaceWorld {
   private readonly classicCity = new URLSearchParams(window.location.search).get('city') === 'classic';
   private readonly cityFixtures: CityFixture[] = [];
   private periodDistrictAt: ((p: number, side: -1 | 1) => PeriodDistrict) | null = null;
-  /** Whether every pooled material (trees, understory, cars) has been compiled for this course. */
-  private shadersWarmed = false;
+  /** Three keys programs on the spot count. Only prepare layouts actually selected on this course and fleet. */
+  private warmSpotLayout: 0 | 1 | 2 = 0;
+  private readonly spotWarmups = new Map<0 | 1 | 2, { state: 'loading' | 'ready' | 'failed' }>();
   /** Invalidates queued preparation when the course or fleet changes. */
   private warmGeneration = 0;
-  /** Compilation is distinct from a successfully rendered first frame. */
-  private compiledWarmGeneration = -1;
   private sceneryCell = NaN;
   private readonly rigidScenery = new WeakMap<THREE.Object3D, THREE.Matrix4>();
   private understoryStart = NaN;
@@ -783,11 +778,11 @@ export class RaceWorld {
   readonly giParts = { fill: 1, shops: 1, lamps: 1, windows: 1 };
   /** Round 23: 1 eases the facade fill in from dusk to full night (GI_FILL_NIGHT); 0 gives it the spill's curve at every hour. */
   giDuskFill = 1;
-  /**
-   * Whether the five nearest shop fronts keep their spot lights (1, as before round 23) or go without (0: five of the
-   * frame's thirteen spot lights leave the light layout; GI_SHOP_SPOTS has what that saves and loses). For measurement.
-   */
+  /** Round 23 comparison switch. Leave at 1 to feed both the street pools and wet-ground paint. */
   giShopSpots = GI_SHOP_SPOTS;
+  /** Period-city pixel finish: 0 keeps the round-23 layout, 1 replaces the shops, 2 also replaces the lamp pools. */
+  giSpots = 1;
+  private readonly streetPools = new StreetPoolField();
   private readonly giFixtures: CityFixture[] = [];
   private readonly giFixturePoints: THREE.Vector3[] = [];
   private readonly giShopPicks = new GiEmitterSelection(GI_SHOPS);
@@ -845,6 +840,7 @@ export class RaceWorld {
     this.roadMaterial = new THREE.MeshStandardMaterial({ ...scannedSurface('asphalt_02'), normalScale: new THREE.Vector2(0.55, 0.55), color: ROAD_ALBEDO, roughness: 0.88, metalness: 0 });
     this.vehicleAmbient.decorate(this.roadMaterial);
     this.roadFinish = decorateRoadFinish(this.roadMaterial);
+    this.streetPools.decorate(this.roadMaterial);
     this.oilFilm = new THREE.MeshPhysicalMaterial({ ...scannedSurface('asphalt_02'), color: '#48404c',
       normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.36, metalness: 0,
       clearcoat: 0.7, clearcoatRoughness: 0.22, transparent: true, opacity: 0.83, depthWrite: false });
@@ -957,6 +953,7 @@ export class RaceWorld {
     this.railBeam = new THREE.MeshStandardMaterial({ ...RAIL_STEEL });
     // Round 23: the rail and its posts before a lit shop take its warm spill (world-gi.ts); the lamps light them already.
     for (const material of [railMaterial, this.railBeam]) decorateWorldGi(material, { fill: .6, shops: .35, wrap: .55, floor: .1, key: 'rail-v6' });
+    for (const material of [railMaterial, this.railBeam]) this.streetPools.decorate(material, 'steel');
     this.posts.castShadow = this.rails.castShadow = true;
     this.posts.receiveShadow = this.rails.receiveShadow = true;
     this.posts.frustumCulled = this.rails.frustumCulled = false;
@@ -1088,6 +1085,25 @@ export class RaceWorld {
     this.paintedSky.setEnabled(enabled);
   }
 
+  private applyGiSpotLayout(level: 0 | 1 | 2): void {
+    setGiSpotLayers(level, this.shopLights, this.lightPools);
+    this.streetPools.enabled = level > 0;
+  }
+
+  private selectGiSpotLayout(level: 0 | 1 | 2): void {
+    if (this.warmSpotLayout === level) return;
+    this.warmSpotLayout = level;
+    // Drop even a partially captured cube: its faces otherwise mix the two lighting layouts.
+    this.localCarReflections.invalidate();
+    this.output.dataset.shaderAsset = this.spotWarmups.get(level)?.state === 'failed' ? 'failed' : 'loading';
+  }
+
+  private invalidateShaderWarmup(): void {
+    this.warmGeneration++;
+    this.spotWarmups.clear();
+    this.output.dataset.shaderAsset = 'loading';
+  }
+
   /**
    * Compile programs off the frame. Both finishes draw the scene into an HDR target (no tone map, linear output),
    * so `compile` runs with one bound: screen-target programs never match.
@@ -1144,15 +1160,18 @@ export class RaceWorld {
    * the first that only appear later on a route (the moat, its flora) do not stall the race when they come near.
    */
   private warmChunk(chunk: THREE.Group): void {
-    if (!this.shadersWarmed) return; // The course's own warm-up covers it.
+    if (!this.spotWarmups.size) return; // The course's own warm-up covers it.
     prepareSpotlightEarlyOut(this.renderer, chunk);
     const surfaces: THREE.Object3D[] = [];
     chunk.traverse(object => { surfaces.push(object); });
+    const shadowBatches = shadowCasterBatches(chunk);
     // Its textures still upload on first sight: an upload mid-race stalls the frame it lands in, idle or not.
     void this.warmShaders(warming => {
-      warming.push(compileFor(this.renderer, this.scene, this.camera, surfaces));
-      for (const batch of shadowCasterBatches(chunk))
-        warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false }));
+      forWarmSpotLayouts(this.warmSpotLayout, this.spotWarmups.keys(), level => this.applyGiSpotLayout(level), () => {
+        warming.push(compileFor(this.renderer, this.scene, this.camera, surfaces));
+        for (const batch of shadowBatches)
+          warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false }));
+      });
     }).catch(error => console.warn('Streamed scenery shader warm-up failed.', error));
   }
 
@@ -1203,7 +1222,7 @@ export class RaceWorld {
 
   private setCourse(course: Course): void {
     if (this.course === course) return;
-    this.warmGeneration++;
+    this.invalidateShaderWarmup();
     this.localCarReflections.invalidate();
     this.effects.reset();
     this.crash.reset();
@@ -1213,7 +1232,7 @@ export class RaceWorld {
     this.streetscape = streetscapes.get(course) ?? createStreetscape(course);
     streetscapes.set(course, this.streetscape);
     this.cityLayout = undefined; this.cityGround = undefined; this.cityPlotLayout = undefined; this.cityGardenLayout = undefined;
-    this.periodCity.clear(); this.periodDistrictAt = null; this.shadersWarmed = false; this.output.dataset.shaderAsset = 'loading';
+    this.periodCity.clear(); this.periodDistrictAt = null;
     this.cityBatch?.setPlacements({ buildings: [], apartments: [] });
     this.cityPlotBatch.setPlots(null, { buildings: [], apartments: [] });
     this.cityGardenBatch.setGardens(null, { buildings: [], apartments: [] });
@@ -1283,6 +1302,7 @@ export class RaceWorld {
     // The gutter strip takes the road's key-specular ceiling (R3 Nikko glare),
     // and so does the moat: a smooth sheet otherwise mirrors the key as one pink band.
     shareSpecularLimits(shoulder, this.roadFinish, true);
+    for (const material of [ground, shoulder, paint, yellow]) this.streetPools.decorate(material);
     shareSpecularLimits(this.periodCity.water, this.roadFinish);
     if (course.style === 3) {
       // The period city's moats and lawns replace the paved ground beside them.
@@ -1389,8 +1409,9 @@ export class RaceWorld {
     // otherwise scatters one smooth cream glare band along the shoulder,
     // where sunrise-wide's roadside stays diffuse (faint warm speckle).
     infrastructure.traverse(object => {
-      if (object instanceof THREE.Mesh && object.name === 'Beveled curb and sidewalk'
-        && object.material instanceof THREE.MeshStandardMaterial) shareSpecularLimits(object.material, this.roadFinish, true);
+      if (!(object instanceof THREE.Mesh && object.material instanceof THREE.MeshStandardMaterial)) return;
+      if (object.name === 'Beveled curb and sidewalk') shareSpecularLimits(object.material, this.roadFinish, true);
+      if (object.material.userData.worldGi) this.streetPools.decorate(object.material);
     });
     this.road.add(infrastructure);
     this.giLampHeads = this.periodCity.active ? courseGiLampHeads(course, p => poseAt(course, p)) : [];
@@ -1778,9 +1799,18 @@ export class RaceWorld {
   private draw(course: Course, cars: VisualCar[], slot: number, view: 'chase' | 'bumper' | 'aerial', hazards: Hazard[], wet: boolean, time: number,
     light: { readonly mood: RaceMood; readonly daylight: number } | null = null, crashes: { events: readonly DriveEvent[]; props: readonly Hazard[] } | null = null): void {
     this.setCourse(course);
+    const pixelFinish = getPixelFinish();
+    const useStreetGi = pixelFinish && !this.regionRoute && this.renderingMode !== 'cinematic'
+      && this.periodCity.active && Number.isFinite(this.giWorld) && this.giWorld > 0;
+    const spotLevel = giSpotLevel(this.giSpots, useStreetGi);
+    if (spotLevel !== this.warmSpotLayout) {
+      this.applyGiSpotLayout(spotLevel);
+      this.selectGiSpotLayout(spotLevel);
+    }
     // Keep material variants and geometry stable while their async compilation runs.
     // Simulation and download progress continue independently of rendering.
-    if (this.shadersWarmed && this.compiledWarmGeneration !== this.warmGeneration) return;
+    const preparation = this.spotWarmups.get(this.warmSpotLayout);
+    if (preparation && preparation.state !== 'ready') return;
     const player = cars[slot]; if (!player) return;
     const at = poseAt(course, player.p), ahead = poseAt(course, player.p + 20);
     const reset = !Number.isFinite(this.lastProgress) || player.p < this.lastProgress - 5 || Math.abs(player.p - this.lastProgress) > 100;
@@ -1800,9 +1830,7 @@ export class RaceWorld {
     // Use the original pool order when lamps are equidistant, including after reversing through the course.
     closestLamps.sort((a, b) => a.distanceSq - b.distanceSq || a.id - b.id);
     this.lightPools.forEach((light, i) => {
-      // Keep every bounded light slot in Three's shader layout. Unassigned
-      // slots receive zero intensity below, without compiling a new program
-      // for every material as street lamps enter or leave range.
+      // Fixed slots serve both the scene and wet-road paint. Empty stations get zero intensity below.
       const lamp = closestLamps[i];
       if (lamp) {
         light.position.copy(lamp.head);
@@ -1858,7 +1886,7 @@ export class RaceWorld {
       const shop = closestShops[i];
       // Keep the bounded light layout stable through quiet blocks so crossing
       // a shop threshold does not trigger new shaders throughout the scene.
-      // Round 23: with the spots off (giShopSpots 0, for measurement) they leave the light layout.
+      // Round 23's diagnostic switch extinguishes the source. giSpots only changes its beauty layer.
       light.visible = this.giShopSpots > 0;
       if (!shop || !light.visible) { light.intensity = 0; return; }
       // A physical pool of tungsten light connects the illuminated fixture to
@@ -2057,10 +2085,9 @@ export class RaceWorld {
     // A spring dawn paints its own sky.
     this.paintedSky.setRacingDawn(dawn);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
-      this.warmGeneration++;
-      this.pixelArt.setMovers(this.cars.map(model => model.group));
       // New bodies bring new paint: warm their reflection and shadow programs too.
-      this.shadersWarmed = false; this.output.dataset.shaderAsset = 'loading';
+      this.invalidateShaderWarmup();
+      this.pixelArt.setMovers(this.cars.map(model => model.group));
     }
     this.cars.forEach((model, i) => {
       const car = cars[i]; model.group.visible = !!car && !(view === 'bumper' && i === slot) && !(car?.retired && i !== slot);
@@ -2167,7 +2194,7 @@ export class RaceWorld {
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
     this.updateWorldGi(mood, lampIntensity, windowGain);
-    const pixelFinish = getPixelFinish();
+    if (spotLevel > 0) this.streetPools.update(this.shopLights, spotLevel === 2 ? this.lightPools : []);
     const groupedVisuals = this.regionRoute && pixelFinish;
     if (groupedVisuals !== this.groupedVisuals) {
       this.groupedVisuals = groupedVisuals;
@@ -2270,9 +2297,10 @@ export class RaceWorld {
     const assetsReady = ['sceneryAsset', 'carAsset', 'understoryAsset', 'lightingAsset', 'groundAsset']
       .every(key => this.output.dataset[key] === 'detailed');
     if (!assetsReady) return;
-    if (!this.shadersWarmed) {
-      this.shadersWarmed = true;
-      const generation = this.warmGeneration;
+    if (!this.spotWarmups.has(this.warmSpotLayout)) {
+      const layout = this.warmSpotLayout;
+      const job: { state: 'loading' | 'ready' | 'failed' } = { state: 'loading' };
+      this.spotWarmups.set(layout, job);
       this.output.dataset.shaderAsset = 'loading';
       prepareSpotlightEarlyOut(this.renderer, this.scene);
       const carGroups = this.cars.map(model => model.group);
@@ -2286,14 +2314,20 @@ export class RaceWorld {
           warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false }));
         const slick = new THREE.Mesh(OIL_FILM_SHAPE, this.oilFilm);
         prepareSpotlightEarlyOut(this.renderer, slick);
-        warming.push(compileFor(this.renderer, this.scene, this.camera, [slick]));
+        // At night the beam shares the posts' steel. Warm the material daybreak will put on the same instances.
+        const alternateRail = Object.create(this.rails) as THREE.InstancedMesh;
+        alternateRail.material = this.rails.material === this.railBeam ? this.posts.material : this.railBeam;
+        if (this.groupedVisuals) this.groupedLighting?.apply(alternateRail);
+        prepareSpotlightEarlyOut(this.renderer, alternateRail);
+        warming.push(compileFor(this.renderer, this.scene, this.camera, [slick, alternateRail]));
         warming.push((this.pixelArtActive ? this.pixelArt : this.pass)
           .prepare(this.scene, this.camera, this.output.width, this.output.height, time));
         if (this.pixelArtActive) warming.push(this.paintedSky.compileArtCells(this.renderer, this.camera, this.scene));
       }, () => materialTextures(this.scene, new THREE.Sphere(this.camera.position.clone(), FIRST_SECONDS_RADIUS)))
-        .then(() => { if (generation === this.warmGeneration) this.compiledWarmGeneration = generation; })
+        .then(() => { job.state = 'ready'; })
         .catch(error => {
-          if (generation === this.warmGeneration) this.output.dataset.shaderAsset = 'failed';
+          job.state = 'failed';
+          if (this.spotWarmups.get(this.warmSpotLayout) === job) this.output.dataset.shaderAsset = 'failed';
           console.error('Driving scene shader preparation failed.', error);
         });
       return;

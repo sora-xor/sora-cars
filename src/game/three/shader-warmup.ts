@@ -13,6 +13,21 @@ export async function waitForShaderPrograms(programs: readonly ReadyShaderProgra
   }
 }
 
+/** Submit streamed materials for the layouts used on this course. Three gathers lights synchronously when
+ * compileAsync is called, so restoring the racing layout needn't wait for the driver to finish linking. */
+export function forWarmSpotLayouts(active: 0 | 1 | 2, layouts: Iterable<0 | 1 | 2>,
+  apply: (level: 0 | 1 | 2) => void, submit: () => void): void {
+  let current = active;
+  try {
+    for (const level of layouts) {
+      if (level !== current) { current = level; apply(level); }
+      submit();
+    }
+  } finally {
+    if (current !== active) apply(active);
+  }
+}
+
 /** WebGLShadowMap's side flip for PCF shadows (its `shadowSide`). */
 const SHADOW_SIDE: Record<THREE.Side, THREE.Side> = {
   [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide,
