@@ -498,9 +498,10 @@ function shopClutter(x: Context, w: number): void {
       b.colour.set('#244e80'); b.cylinder('metal', px, .62, -.45, .24, .05, 8);
     } else if (roll < .8) {
       // An A-board (立て看板) with a vertical print, leaning out from the shop front.
-      const z = -.55;
+      const z = -.55, board = boardWord(x, pickSign(b.signs, 'vertical', extra));
+      if (board < 0) continue;
       b.colour.set('#3a3632'); b.box('metal', px - .3, px + .3, 0, .08, z - .2, z + .2);
-      b.print = printSlice(signPrint('vertical', pickSign(b.signs, 'vertical', extra)), .2, .8); b.colour.set('#f0ece2');
+      b.print = printSlice(signPrint('vertical', board), .2, .8); b.colour.set('#f0ece2');
       b.face('sign', [[px - .27, .08, z - .12], [px + .27, .08, z - .12], [px + .27, 1.05, z + .02], [px - .27, 1.05, z + .02]], [0, .14, -.99]);
     }
   }
@@ -534,6 +535,20 @@ function bicycle(b: CityMeshBuilder, px: number, z: number, tint: THREE.Color): 
 /** The share of its light a white SORA lantern at a painted shop's door withholds (materials.ts, the neon material's lanterns): at a red
  * lantern's level its white paper burnt out to a blank square. */
 const SORA_LANTERN_DIM = .6;
+/** The word a painted shop's own standing board carries, by its tile (the vertical signs the atlas prints). */
+export const SHOP_BOARD_WORDS: Readonly<Record<string, string>> = { yakitori: 'やきとり', ramen: 'ラーメン', kissaten: '喫茶', tobacco: 'たばこ', bookshop: '書店', pharmacy: '薬局',
+  records: 'レコード', barber: '理容', soba: 'そば', souvenirs: 'みやげ', inn: '旅館', buns: '饅頭', sushi: '寿司', clocks: '時計', dentist: '歯科', estate: '不動産',
+  cameras: 'カメラ', chinese: '中華', snack: 'スナック', photo: '写真' };
+/**
+ * The vertical sign on a shop's standing board (round 22): before a painted front, its own trade's word (a そば board
+ * stood before a tea shop), or -1 for no board where the atlas prints no word for the trade; otherwise `drawn`, the
+ * street's word the caller drew, as before.
+ */
+function boardWord(x: Context, drawn: number): number {
+  if (!art22() || x.tile < 0) return drawn;
+  const word = SHOP_BOARD_WORDS[SHOP_TILES[x.tile]!.id];
+  return word ? signIndex('vertical', word) : -1;
+}
 /** Whether the lot's painted front (round 22) draws clutter of its own at the pavement line. */
 const paintedClutter = (x: Context) => art22() && x.tile >= 0 && !!SHOP_TILES[x.tile]!.clutter;
 /** How far behind the facade plane a painted shop front hangs (m): inside the frame, before the old room. */
@@ -552,14 +567,16 @@ function shopTiles(x: Context, x0: number, x1: number, top: number, z: number, t
     // left is the opening's +X end.
     // An office hall's pale stone and ceiling panels glow at half a shop's level: at a shop's they stood as white slabs.
     const about = SHOP_TILES[bay.tile]!, level = (.88 + (hashInts(lot.seed, 2021, 11, salt, i) % 100) / 100 * .24) * (SET_LEVEL[about.set] ?? 1);
-    b.print = bay.print; b.colour.setRGB(about.lattice ? seed : Math.min(seed, .2), level, about.set === 'lobby' ? LOBBY_WARMTH : 0);
+    b.print = bay.print; b.colour.setRGB((about.lattice ? seed : Math.min(seed, .2)) + (about.set === 'side' ? SIDE_WALL : 0), level, about.set === 'lobby' ? LOBBY_WARMTH : 0);
     b.front('shop', x1 - bay.to, x1 - bay.from, base, base + tall, z);
   });
   if (transom && top > tall + .01) { b.colour.set('#2b2826'); b.front('metal', x0, x1, base + tall, base + top, z); }
   return bays[0]!.tile;
 }
-/** Each set's light against a shop's: a hall's pale stone lower, a shed's sodium-lit bay and a side wall's one bulb a little lower. */
-const SET_LEVEL: Partial<Record<ShopTileSet, number>> = { lobby: LOBBY_LEVEL, dock: .8, side: .85 };
+/** Each set's light against a shop's: a hall's pale stone lower, a shed's sodium-lit bay a little lower (a side wall's is the material's, live). */
+const SET_LEVEL: Partial<Record<ShopTileSet, number>> = { lobby: LOBBY_LEVEL, dock: .8 };
+/** Added to a face's seed (the vertex colour's red) to mark a painted side wall for the material (materials.ts shopWallLight). */
+const SIDE_WALL = 2;
 /** Districts whose street fronts are shops from end to end (round 21): the shopping and harbour streets and the towns. */
 const ARCADES: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'onsen', 'nikko', 'harbour', 'town']);
 /**
@@ -601,7 +618,7 @@ function flankWall(x: Context, w: number, d: number, from: number): void {
   bays.forEach((bay, i) => {
     // The viewer's left of a flank facing +X is its far end; of one facing -X, its street end.
     const z0 = toward > 0 ? from + long - bay.to : from + bay.from, z1 = toward > 0 ? from + long - bay.from : from + bay.to;
-    b.print = bay.print; b.colour.setRGB(.1, (.7 + (hashInts(lot.seed, 2022, 5, i) % 100) / 100 * .2) * (SET_LEVEL.side ?? 1), 0);
+    b.print = bay.print; b.colour.setRGB(.1 + SIDE_WALL, .88 + (hashInts(lot.seed, 2022, 5, i) % 100) / 100 * .24, 0);
     b.side('shop', face, z0, z1, 0, tall, toward);
   });
   b.colour.set('#2b2826');
@@ -697,9 +714,10 @@ function streetFurniture(x: Context, w: number, books: boolean): void {
     b.colour.set('#c42a24'); b.cylinder('metal', px, 0, apron + .35, .24, 1.15, 10);
     b.colour.set('#2a2224'); b.cylinder('metal', px, 1.15, apron + .35, .28, .1, 10);
   } else if (roll < .55) {
-    const z = apron + .2;
+    const z = apron + .2, board = boardWord(x, pickSign(x.b.signs, 'vertical', random));
+    if (board < 0) return;
     b.colour.set('#3a3a3c'); b.box('metal', px - .3, px + .3, 0, .95, z, z + .06, 'b');
-    b.print = printSlice(signPrint('vertical', pickSign(x.b.signs, 'vertical', random)), .25, .75); b.colour.set('#ffffff');
+    b.print = printSlice(signPrint('vertical', board), .25, .75); b.colour.set('#ffffff');
     b.front('sign', px - .26, px + .26, .1, .9, z - .01);
   } else if (roll < .75) {
     for (const dx of [-.4, .4]) {

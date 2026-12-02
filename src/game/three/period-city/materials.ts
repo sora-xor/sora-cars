@@ -4,6 +4,7 @@ import { scannedSurface } from '../surfaces';
 import { awningAtlas } from './awnings';
 import { neonAtlasTexture, signAtlas, VNEON_BOTTOM_V, VNEON_TOP_V } from './signs';
 import { HALL_BAY, type CityMaterialKey } from './geometry';
+import { SHOP_TILE_GRID } from './shop-tiles';
 import { sharePavingUniforms } from '../paving-joints';
 import { MAPLE_LEAF_GLSL } from '../maple-leaf-glsl';
 
@@ -775,12 +776,15 @@ function fallenLeafMaterial(): THREE.MeshStandardMaterial {
 export const shopTileLight = { value: new THREE.Vector4(.75, 1.8, .6, -.5) };
 /**
  * The painted shop fronts by day (graphics round 22), live: x how far the daylight painting takes over as the city's
- * lights go off (0: the night painting at every hour, as round 21 drew it); y the share of the shops' own light kept
- * in full daylight (1: the lamps stay on inside, as every sunrise and golden-hour repaint keeps its shops lit); z the
- * daylight painting's albedo gain;
+ * lights go off (0: the night painting at every hour, as round 21 drew it); y the share of the lit room's light kept
+ * in full daylight (the lamps' own cores keep all of theirs: a lantern stays luminous while a lit paper screen falls
+ * back and shows its timber); z the daylight painting's albedo gain;
  * w the share of the direct light the daylight painting loses in a late-day route's golden hours, as the walls do.
  */
-export const shopTileDay = { value: new THREE.Vector4(1, 1, 1, 0) };
+export const shopTileDay = { value: new THREE.Vector4(1, .5, 1, 0) };
+/** A painted side wall's light (round 22), live: x how far its lit plaster fades out toward the tile's edges (0: lit to a ruled line), y its
+ * light against a shop front's, z the share of the lamp cores' boost its cores take. */
+export const shopWallLight = { value: new THREE.Vector3(1, .5, .4) };
 /** The share of the daylight painting an office hall takes (round 22): 0, a hall keeps its lamp-lit night painting at every hour. */
 export const shopHallDay = { value: 0 };
 /** The share of a lit sign's own light an enamel or painted wall sign keeps (round 21): 1 as before, when they glowed like lightboxes. */
@@ -820,17 +824,21 @@ function shopTileMaterial(url: string | undefined, dayUrl?: string): THREE.MeshS
   material.onBeforeCompile = shader => {
     shader.uniforms.cityWindows = windows; shader.uniforms.cityNight = cityNight; shader.uniforms.cityShopLight = shopTileLight;
     shader.uniforms.cityShopDayMap = { value: day }; shader.uniforms.cityShopDay = shopTileDay; shader.uniforms.cityShopDayLoaded = shopDayLoaded;
-    shader.uniforms.cityWallGoldenCut = wallGoldenCut; shader.uniforms.cityShopHall = shopHallDay;
+    shader.uniforms.cityWallGoldenCut = wallGoldenCut; shader.uniforms.cityShopHall = shopHallDay; shader.uniforms.cityShopWall = shopWallLight;
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `uniform vec4 cityWindows; uniform float cityNight; uniform vec4 cityShopLight;
-uniform sampler2D cityShopDayMap; uniform vec4 cityShopDay; uniform float cityShopDayLoaded; uniform float cityWallGoldenCut; uniform float cityShopHall;\nvoid main() {`)
+uniform sampler2D cityShopDayMap; uniform vec4 cityShopDay; uniform float cityShopDayLoaded; uniform float cityWallGoldenCut; uniform float cityShopHall;
+uniform vec3 cityShopWall;\nvoid main() {`)
       .replace('#include <map_fragment>', '')
       .replace('#include <color_fragment>', /* glsl */ `
       vec4 shopPaint = texture2D(map, vMapUv, cityShopLight.w);
       float shopLum = dot(shopPaint.rgb, vec3(.2126, .7152, .0722));
       // The painting's light parts are the shop's own light; its darks are the unlit front and every silhouette.
       float shopGlow = smoothstep(.02, .2, shopLum), shopCore = smoothstep(.72, .95, shopLum);
-      float shopLit = cityWindows.y > 0. && vColor.r < cityWindows.w ? 1. : 0.;
+      // The vertex colour's red is the seed that lights the face, as a shop window's; from 2 up it marks a side wall
+      // (round 22), whose light fades toward the tile's edges and is held lower.
+      float shopWall = step(1.5, vColor.r);
+      float shopLit = cityWindows.y > 0. && vColor.r - 2. * shopWall < cityWindows.w ? 1. : 0.;
       // Under the scene's own light the lit parts count for less (they glow), and a dark shop's room is dim.
       diffuseColor.rgb = shopPaint.rgb * mix(1., mix(.25, .45, shopLit), shopGlow);
       // Round 22: by day the front is the same tile painted in daylight, lit by the scene's own sun and sky; it gives way
@@ -843,16 +851,24 @@ uniform sampler2D cityShopDayMap; uniform vec4 cityShopDay; uniform float citySh
       diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb * cityShopDay.z, shopDayness);`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
       // The vertex colour's blue warms the light toward the street's amber (an office hall's white stone and ceiling panels).
-      // cityShopDay.y: the share of that light kept in daylight.
-      totalEmissiveRadiance += shopPaint.rgb * mix(vec3(1.), vec3(1., .78, .5), vColor.b) * shopGlow * (cityShopLight.x + cityShopLight.y * shopCore) * cityWindows.y * vColor.g * shopLit
-        * mix(1., cityShopDay.y, shopDayness);`)
+      // cityShopDay.y: the share of the lit room's light kept in daylight; the lamps' own cores keep all of theirs.
+      // A side wall's lit plaster fades out before the tile's edges (its side and top margins, from the tile's own
+      // coordinates in the atlas), so the light dies on the wall and not at a ruled line; its bulbs and panes stay.
+      vec2 shopLocal = (fract(vMapUv * vec2(${SHOP_TILE_GRID.columns}., ${SHOP_TILE_GRID.rows}.)) * vec2(${SHOP_TILE_GRID.width + SHOP_TILE_GRID.pad * 2}., ${SHOP_TILE_GRID.height + SHOP_TILE_GRID.pad * 2}.) - ${SHOP_TILE_GRID.pad}.)
+        / vec2(${SHOP_TILE_GRID.width}., ${SHOP_TILE_GRID.height}.);
+      float shopEdge = smoothstep(0., .16, shopLocal.x) * smoothstep(0., .16, 1. - shopLocal.x) * smoothstep(0., .22, 1. - shopLocal.y);
+      float shopRoom = cityShopLight.x * mix(1., cityShopDay.y, shopDayness) * mix(1., mix(1., shopEdge, cityShopWall.x), shopWall);
+      // On a side wall the cores (a bulb, but also a vending machine's whole white front) take a share of their boost
+      // (cityShopWall.z): at a shop lamp's level a row of machines outshone the shop beside it.
+      totalEmissiveRadiance += shopPaint.rgb * mix(vec3(1.), vec3(1., .78, .5), vColor.b) * shopGlow * (shopRoom + cityShopLight.y * shopCore * mix(1., cityShopWall.z, shopWall))
+        * cityWindows.y * vColor.g * shopLit * mix(1., cityShopWall.y, shopWall);`)
       // As on the walls: after dark the street lamps and the sky map light the front less than its own light does; in a
       // late-day route's golden hours the low key lights the daylight painting less (cityShopDay.w of the walls' cut).
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 reflectedLight.directDiffuse *= (1. - clamp(cityNight, 0., 1.) * cityShopLight.z) * (1. - cityWallGoldenCut * cityShopDay.w * shopDayness);
 reflectedLight.indirectDiffuse *= 1. - clamp(cityNight, 0., 1.) * .7;`);
   };
-  material.customProgramCacheKey = () => 'period-city-shop-fronts-v7';
+  material.customProgramCacheKey = () => 'period-city-shop-fronts-v9';
   return material;
 }
 

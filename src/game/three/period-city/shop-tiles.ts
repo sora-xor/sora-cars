@@ -89,7 +89,7 @@ export const SHOP_TILES: readonly ShopTile[] = [
   t('truck', 'dock', 1), t('cold-store', 'dock', .8), t('welder', 'dock', .8),
   t('ropes', 'dock', .8), t('canteen', 'dock', .8), t('shed-doors', 'dock', 1),
   t('drums', 'dock', 1), t('customs', 'dock', .5), t('containers', 'dock', 1),
-  t('service-door', 'side', 1.2), t('vending-row', 'side', 1.2), t('kitchen-back', 'side', 1),
+  t('service-door', 'side', 1.2), t('vending-row', 'side', .6), t('kitchen-back', 'side', 1),
   t('tin-plates', 'side', 1), t('plant-window', 'side', 1, { wood: true }), t('phone-post', 'side', .7),
   t('jizo', 'side', .5, { wood: true }), t('bikes', 'side', 1, { wood: true }), t('attendant', 'side', .5),
   t('fence-gate', 'side', .8, { wood: true }), t('garage-shutter', 'side', 1), t('block-wall', 'side', 1),

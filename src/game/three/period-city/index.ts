@@ -6,7 +6,7 @@ import { farLights } from './far-lights';
 import { cityWires } from './wires';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
-import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed } from './materials';
+import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight } from './materials';
 import { shopArt } from './shop-tiles';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
@@ -87,6 +87,9 @@ export class PeriodCity {
   /** The painted shop fronts by day, live (materials.ts shopTileDay): daylight painting (0: round 21's night painting at
    * every hour), own light kept in daylight, albedo gain, golden-hours cut. */
   get shopDay(): THREE.Vector4 { return shopTileDay.value; }
+  /** A painted side wall's light, live (materials.ts shopWallLight): x the fade of its lit plaster toward the tile's edges, y its level,
+   * z its cores' share of the lamp boost. */
+  get shopWall(): THREE.Vector3 { return shopWallLight.value; }
   /** The share of the daylight painting an office hall takes, live (materials.ts shopHallDay): 0 keeps its night painting by day. */
   get shopHall(): number { return shopHallDay.value; }
   set shopHall(value: number) { shopHallDay.value = Math.max(0, Math.min(1, value)); }

@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import type * as THREE from 'three';
-import { buildLot } from '../src/game/three/period-city/buildings';
+import { buildLot, SHOP_BOARD_WORDS } from '../src/game/three/period-city/buildings';
+import { signIndex } from '../src/game/three/period-city/signs';
 import { CityMeshBuilder, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { buildLandmark } from '../src/game/three/period-city/landmarks';
 import { seeded, type PeriodDistrict, type PeriodLot, type PeriodTypology } from '../src/game/three/period-city/layout';
-import { shopHallDay, shopTileDay } from '../src/game/three/period-city/materials';
+import { shopHallDay, shopTileDay, shopWallLight } from '../src/game/three/period-city/materials';
 import { LOBBY_TILE_TALLEST, SHOP_TILE_DAY_SHEETS, SHOP_TILE_GRID, SHOP_TILE_SHEETS, SHOP_TILES, shopArt, shopBays, shopBaySlice, shopTileFor, shopTileIndex,
   shopTileLayout, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
 
@@ -127,6 +128,11 @@ test('round twenty-two shops: level 1 builds round 21\'s fronts; level 2 adds si
   const shown = tilesShown(two.get('shop'));
   assert.ok(shown.has('side') && shown.has('dock') && shown.has('showa') && shown.has('trad'));
   assert.ok(two.get('shop')!.getAttribute('position').count > one.get('shop')!.getAttribute('position').count + 4 * 30);
+  // Side walls are marked in the vertex colour's red (2 and up); every other painted face keeps a seed under 1.
+  const red = two.get('shop')!.getAttribute('color');
+  let walls = 0;
+  for (let i = 0; i < red.count; i++) { const r = red.getX(i); assert.ok(r < .7 || r >= 2 && r < 2.7); if (r >= 2) walls++; }
+  assert.ok(walls >= 4 * 20, `${walls / 4} side-wall faces`);
   // The painted additions take no draw from the lots' streams: roofs and banners are where they were.
   for (const key of ['roof', 'flag'] as const) assert.deepEqual(array(two.get(key), 'position'), array(one.get(key), 'position'), key);
   // A painted side wall replaces the flank's tin strips; the lit boards and fascias stay.
@@ -162,6 +168,22 @@ test('round twenty-two shops: modelled clutter stays away from painted clutter, 
     for (const map of [one, two]) for (const geometry of map.values()) geometry.dispose();
   }
   assert.ok(fewer >= 5, `${fewer} of 60 shop-houses left clutter out`);
+});
+
+test('round twenty-two shops: a painted shop\'s standing board carries its own trade\'s word', async () => {
+  // Every word is one the sign atlas prints, for a tile that exists.
+  for (const [id, word] of Object.entries(SHOP_BOARD_WORDS)) {
+    assert.doesNotThrow(() => shopTileIndex(id), id);
+    assert.doesNotThrow(() => signIndex('vertical', word), word);
+  }
+  assert.equal(SHOP_BOARD_WORDS.soba, 'そば'); assert.equal(SHOP_BOARD_WORDS.tea, undefined);
+  const buildings = await source('game/three/period-city/buildings.ts');
+  // Round 21's fronts and unpainted lots keep the street's word; a trade without a printed word stands no board.
+  assert.ok(buildings.includes('if (!art22() || x.tile < 0) return drawn;'));
+  assert.ok(buildings.includes("return word ? signIndex('vertical', word) : -1;"));
+  // Both boards take their draw before deciding, so the lot's streams are unchanged.
+  assert.ok(buildings.includes("board = boardWord(x, pickSign(b.signs, 'vertical', extra));"));
+  assert.ok(buildings.includes("board = boardWord(x, pickSign(x.b.signs, 'vertical', random));"));
 });
 
 test('round twenty-two shops: a landmark\'s street-level lobby panes show one painted hall behind the piers', () => {
@@ -207,7 +229,7 @@ test('round twenty-two shops: a landmark\'s street-level lobby panes show one pa
 });
 
 test('round twenty-two shops: by day the fronts are the daylight painting, by night round 21\'s frame', async () => {
-  assert.deepEqual(shopTileDay.value.toArray(), [1, 1, 1, 0]);
+  assert.deepEqual(shopTileDay.value.toArray(), [1, .5, 1, 0]);
   assert.equal(shopArt.value, 2);
   const [materials, index, world, script] = await Promise.all([source('game/three/period-city/materials.ts'), source('game/three/period-city/index.ts'),
     source('game/three/world.ts'), readFile(new URL('../scripts/build-r21-shopfronts.ts', import.meta.url), 'utf8')]);
@@ -217,7 +239,17 @@ test('round twenty-two shops: by day the fronts are the daylight painting, by ni
   // A hall (marked by the lobby's warmth in the vertex colour's blue, .7) keeps its night painting by day.
   assert.equal(shopHallDay.value, 0);
   assert.ok(materials.includes('shopDayness *= mix(1., cityShopHall, clamp(vColor.b * 1.4286, 0., 1.));'));
-  assert.ok(materials.includes('* mix(1., cityShopDay.y, shopDayness);'));
+  // By day the lit room keeps cityShopDay.y of its light; the lamps' cores keep all of theirs. By night (weight 0) and off a
+  // side wall the room's light is cityShopLight.x, as in round 21.
+  assert.ok(materials.includes('float shopRoom = cityShopLight.x * mix(1., cityShopDay.y, shopDayness) * mix(1., mix(1., shopEdge, cityShopWall.x), shopWall);'));
+  // A side wall (the vertex colour's red from 2 up) fades its lit plaster toward the tile's edges and is held lower.
+  assert.deepEqual(shopWallLight.value.toArray(), [1, .5, .4]);
+  assert.ok(materials.includes('float shopWall = step(1.5, vColor.r);'));
+  assert.ok(materials.includes('* cityWindows.y * vColor.g * shopLit * mix(1., cityShopWall.y, shopWall);'));
+  assert.ok(materials.includes('cityShopLight.y * shopCore * mix(1., cityShopWall.z, shopWall))'));
+  // The tile's own coordinates come from the atlas grid itself, so they follow it when it grows.
+  assert.ok(materials.includes('vec2 shopLocal = (fract(vMapUv * vec2(${SHOP_TILE_GRID.columns}., ${SHOP_TILE_GRID.rows}.))'));
+  assert.ok(materials.includes('float shopEdge = smoothstep(0., .16, shopLocal.x) * smoothstep(0., .16, 1. - shopLocal.x) * smoothstep(0., .22, 1. - shopLocal.y);'));
   // The daylight atlas is awaited with the night one and named for the race's warm-up; a failed load leaves the night painting.
   assert.ok(materials.includes('material.userData.warmTextures = [day];'));
   assert.ok(materials.includes('day = new ManagedTextureLoader().load(dayUrl, () => { shopDayLoaded.value = 1; settleDay(); }, undefined, () => settleDay());'));

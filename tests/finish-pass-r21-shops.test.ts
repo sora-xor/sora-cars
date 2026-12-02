@@ -150,8 +150,8 @@ test('round twenty-one shops: the material lights the painting by its own light 
   const [materials, index, geometry, world] = await Promise.all([source('game/three/period-city/materials.ts'), source('game/three/period-city/index.ts'),
     source('game/three/period-city/geometry.ts'), source('game/three/world.ts')]);
   // The painting's light parts glow with the windows' gain, its cores above the rest; a face is lit by its seed as a shop window is.
-  assert.ok(materials.includes('totalEmissiveRadiance += shopPaint.rgb * mix(vec3(1.), vec3(1., .78, .5), vColor.b) * shopGlow * (cityShopLight.x + cityShopLight.y * shopCore) * cityWindows.y * vColor.g * shopLit\n'));
-  assert.ok(materials.includes('float shopLit = cityWindows.y > 0. && vColor.r < cityWindows.w ? 1. : 0.;'));
+  assert.ok(materials.includes('totalEmissiveRadiance += shopPaint.rgb * mix(vec3(1.), vec3(1., .78, .5), vColor.b) * shopGlow * (shopRoom + cityShopLight.y * shopCore * mix(1., cityShopWall.z, shopWall))\n'));
+  assert.ok(materials.includes('float shopLit = cityWindows.y > 0. && vColor.r - 2. * shopWall < cityWindows.w ? 1. : 0.;'));
   assert.ok(materials.includes('vec4 shopPaint = texture2D(map, vMapUv, cityShopLight.w);'));
   // Hidden until its atlas has loaded; a failed load turns the fronts off rather than leaving holes.
   assert.ok(materials.includes("material.name = 'period-city-shop-fronts'; material.visible = false;"));
