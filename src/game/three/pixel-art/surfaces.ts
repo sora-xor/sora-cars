@@ -2390,8 +2390,8 @@ void composite() {
     // so a streak dissolves into the wet asphalt at its edges and where it fades, as the repaints draw it, instead of
     // ending in a ruled outline. A dash fades in over a little of its threshold (a hard pick blinked at speed).
     // The thresholds come mostly from a cluster-scale field (a few cells wide, in the ripple bands' perspective) and
-    // only partly from the dash's own hash: picked dash by dash, a broad dim reflection (the dusk sky, a pale wall)
-    // dissolved into an even dither mesh that boiled as the road moved, where clusters read as ripple strokes.
+    // only partly from the dash's own hash, so a broad dim reflection (the dusk sky, a pale wall) breaks into
+    // clusters that read as ripple strokes rather than an even dither of single dashes.
     int row = cell.y;
     float span = 1. + floor(artHash01(ivec3(row, 47, 9331)) * 3.);
     float fine = artHash01(ivec3(int(floor((float(cell.x) + artHash01(ivec3(row, 53, 9337)) * span) / span)), row, 9341));
