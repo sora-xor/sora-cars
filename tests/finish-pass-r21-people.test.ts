@@ -7,7 +7,7 @@ import { createPeriodCityLayout } from '../src/game/three/period-city/layout';
 import { PEOPLE_LOOK, PEOPLE_LOOK_OFF, PeriodPeople } from '../src/game/three/period-city/people';
 import { SPRITE_ATLAS, SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER_COLOURS, SPRITE_LADDER_EXTRA_ROWS, SPRITE_LADDER_INK, SPRITE_LADDER_ROWS, SPRITE_LADDER_UNITS,
   SPRITE_ROWS, ladderRow, spriteLadder, spriteRow } from '../src/game/three/period-city/street-sprites';
-import { indexCell, LADDER_FILE, LADDER_SHEETS, rowPalette } from '../scripts/build-street-sprites-r21';
+import { EMBLEM_SHEETS, indexCell, LADDER_FILE, LADDER_SHEETS, rowPalette, stampEmblems } from '../scripts/build-street-sprites-r21';
 
 const source = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
 const straight = [0, 1200].map(p => ({ p, x: 0, y: 0, z: p, heading: 0, width: 6 }));
@@ -16,7 +16,8 @@ const kanda = createPeriodCityLayout({ length: 1200, circuit: false, poses: stra
 test('round twenty-one: the ladder keeps the shipped rows in place, adds its own after them, and its levels step by about 1/sqrt(2)', () => {
   SPRITE_ROWS.forEach((row, i) => { assert.equal(SPRITE_LADDER_ROWS[i], row); assert.equal(ladderRow(row.name), spriteRow(row.name)); });
   assert.equal(SPRITE_LADDER_ROWS.length, SPRITE_ROWS.length + SPRITE_LADDER_EXTRA_ROWS.length);
-  for (const name of ['umbrella-schoolgirl', 'umbrella-schoolboy', 'umbrella-youth', 'umbrella-housewife', 'shopper', 'obaachan-painted', 'umbrella-obaachan'])
+  for (const name of ['umbrella-schoolgirl', 'umbrella-schoolboy', 'umbrella-youth', 'umbrella-housewife', 'shopper', 'obaachan-painted', 'umbrella-obaachan',
+    'umbrella-trench', 'umbrella-office-lady', 'umbrella-denim', 'umbrella-old-man'])
     assert.ok(ladderRow(name) >= SPRITE_ROWS.length, `${name} is a ladder-only row`);
   assert.equal(SPRITE_LADDER_UNITS[0] * 2, SPRITE_CELL.width); assert.equal(SPRITE_LADDER_UNITS[0] * 3, SPRITE_CELL.height);
   for (let k = 1; k < SPRITE_LADDER_UNITS.length; k++) {
@@ -129,6 +130,29 @@ test('round twenty-one: the look defaults, and every field at its off value is t
   assert.ok(world.includes("asset('r21/people/street-people-ladder-v1.png')"));
 });
 
+test('round twenty-one: the generated SORA marks on crew and fans are replaced by the exact emblem and flag disc', () => {
+  const read = (file: string) => pngjs.PNG.sync.read(readFileSync(new URL(`../art/street-sprites/${file}`, import.meta.url)));
+  const expected: Record<string, readonly [number, number]> = { 'crew.png': [4, 0], 'fan.png': [8, 12], 'fan-cheer.png': [7, 7] };
+  assert.deepEqual([...EMBLEM_SHEETS].sort(), Object.keys(expected).sort());
+  for (const [file, [emblems, flags]] of Object.entries(expected)) {
+    const image = read(file), marks = stampEmblems(image);
+    assert.equal(marks.filter(mark => mark.kind === 'emblem').length, emblems, `${file}: emblems`);
+    assert.equal(marks.filter(mark => mark.kind === 'flag').length, flags, `${file}: flags`);
+    const at = (x: number, y: number) => { const i = (Math.round(y) * image.width + Math.round(x)) * 4; return [image.data[i]!, image.data[i + 1]!, image.data[i + 2]!]; };
+    const white = ([r, g, b]: number[]) => r! > 190 && g! > 190 && b! > 190, red = ([r, g, b]: number[]) => r! > 170 && g! < 90 && b! < 90;
+    for (const mark of marks) {
+      if (mark.r < 20) continue; // A shirt badge is a few pixels: only its size and place are checked.
+      // The emblem: a white top bar on the red disc, red beside the stem; the flag's disc is the reverse. A flag's turns with its cloth.
+      const turn = mark.degrees * Math.PI / 180, point = (dx: number, dy: number) => at(mark.x + (dx * Math.cos(turn) - dy * Math.sin(turn)) * mark.r, mark.y + (dx * Math.sin(turn) + dy * Math.cos(turn)) * mark.r);
+      const [bar, field] = mark.kind === 'emblem' ? [white, red] : [red, white];
+      assert.ok(bar(point(0, -.45)), `${file}: no top bar at ${Math.round(mark.x)},${Math.round(mark.y)} (${point(0, -.45)})`);
+      assert.ok(field(point(-.72, .05)) && field(point(.72, .05)), `${file}: the field beside the mark at ${Math.round(mark.x)},${Math.round(mark.y)}`);
+      // The connector never rises above the top bar.
+      assert.ok(field(point(0, -.75)), `${file}: something above the top bar at ${Math.round(mark.x)},${Math.round(mark.y)}`);
+    }
+  }
+});
+
 function rows(people: PeriodPeople, wetness: number): Map<string, number> {
   const seen = new Map<string, number>();
   for (let p = 60; p < 1100; p += 90) {
@@ -146,7 +170,8 @@ test('round twenty-one: the new crowd fills the shopping street, opens more umbr
   assert.ok(dry.has('shopper'), 'no shoppers in Kanda');
   // The repainted grandmother stands in for the shipped one, wet or dry.
   assert.ok(dry.has('obaachan-painted') && !dry.has('obaachan'), [...dry.keys()].join(', '));
-  for (const name of ['umbrella-schoolgirl', 'umbrella-schoolboy', 'umbrella-youth', 'umbrella-housewife', 'umbrella-salaryman', 'umbrella-woman'])
+  for (const name of ['umbrella-schoolgirl', 'umbrella-schoolboy', 'umbrella-youth', 'umbrella-housewife', 'umbrella-salaryman', 'umbrella-woman',
+    'umbrella-trench', 'umbrella-office-lady', 'umbrella-denim', 'umbrella-old-man', 'umbrella-obaachan'])
     assert.ok(wet.has(name) && !dry.has(name), `${name}: wet ${wet.get(name)}, dry ${dry.get(name)}`);
   const umbrellas = (seen: Map<string, number>) => [...seen].filter(([name]) => name.startsWith('umbrella-')).reduce((n, [, count]) => n + count, 0);
   assert.equal(total(wet), total(dry), 'rain changes no one\'s place');

@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pngjs from 'pngjs';
 import { SHEET_SPECS, despeck, figures, headCentre, reduce, walker, type Image, type Sheet } from './build-street-sprites';
+import { EMBLEM_CIRCLE } from '../src/game/three/sora-emblem';
 import { SPRITE_BASELINE, SPRITE_CELL, SPRITE_LADDER_COLOURS, SPRITE_LADDER_INK, SPRITE_SCALE, ladderRow, spriteLadder,
   type SpriteLadder } from '../src/game/three/period-city/street-sprites';
 
@@ -28,9 +29,123 @@ export const LADDER_FILE = 'public/assets/r21/people/street-people-ladder-v1.png
 /** The round's new sheets (docs/art-prompts/r21-people.json). Sizes as in SHEET_SPECS: the reference cell's height at the first atlas scale. */
 export const LADDER_SHEETS: readonly Sheet[] = [
   ...SHEET_SPECS,
-  walker('umbrella-schoolgirl', 84), { ...walker('umbrella-schoolboy', 88), file: 'umbrella-schoolboy-v2.png' }, walker('umbrella-youth', 84), walker('umbrella-housewife', 82), walker('shopper', 74),
-  { ...walker('obaachan-painted', 68), file: 'obaachan-v3.png' }, { ...walker('umbrella-obaachan', 80), file: 'umbrella-obaachan-v2.png' },
+  // An umbrella sheet's size: the walker's own size x the figure's height over its height below the canopy's rim x 0.92
+  // (the shipped umbrella rows' ratio; tmp/r21-people/umbrella-ratio.ts measures it).
+  walker('umbrella-schoolgirl', 84), { ...walker('umbrella-schoolboy', 91), file: 'umbrella-schoolboy-v2.png' }, walker('umbrella-youth', 87), walker('umbrella-housewife', 79), walker('shopper', 74),
+  { ...walker('obaachan-painted', 68), file: 'obaachan-v4.png' }, { ...walker('umbrella-obaachan', 79), file: 'umbrella-obaachan-v3.png' },
+  walker('umbrella-trench', 87), walker('umbrella-office-lady', 81), walker('umbrella-denim', 87), walker('umbrella-old-man', 84),
 ];
+
+/**
+ * Sheets whose generated SORA marks are replaced by the exact artwork before the ladder is cut (the generated ones
+ * drift between poses and toward a kanji lookalike): red roundels on overalls and shirts take the emblem
+ * (public/assets/branding/sora-emblem-source.png), the flags' white discs take the flag's own disc
+ * (public/assets/sora-flag.png), turned with the cloth. The sheets on disk are not touched.
+ */
+export const EMBLEM_SHEETS: ReadonlySet<string> = new Set(['crew.png', 'fan.png', 'fan-cheer.png']);
+interface Stamp { readonly image: Image; readonly cx: number; readonly cy: number; readonly r: number }
+let stamps: { readonly disc: Stamp; readonly flag: Stamp } | null = null;
+function emblemStamps(): { readonly disc: Stamp; readonly flag: Stamp } {
+  if (stamps) return stamps;
+  const emblem: Image = PNG.sync.read(readFileSync(join(root, 'public/assets/branding/sora-emblem-source.png')));
+  const flag: Image = PNG.sync.read(readFileSync(join(root, 'public/assets/sora-flag.png')));
+  // The flag's white disc: the extent of its white pixels.
+  let x0 = flag.width, y0 = flag.height, x1 = 0, y1 = 0;
+  for (let y = 0; y < flag.height; y += 2) for (let x = 0; x < flag.width; x += 2) {
+    const i = (y * flag.width + x) * 4;
+    if (flag.data[i]! > 215 && flag.data[i + 1]! > 215 && flag.data[i + 2]! > 215) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  }
+  return stamps = { disc: { image: emblem, cx: EMBLEM_CIRCLE.x + EMBLEM_CIRCLE.size / 2, cy: EMBLEM_CIRCLE.y + EMBLEM_CIRCLE.size / 2, r: EMBLEM_CIRCLE.size / 2 },
+    flag: { image: flag, cx: (x0 + x1 + 1) / 2, cy: (y0 + y1 + 1) / 2, r: (x1 - x0 + 1) / 2 } };
+}
+/** The artwork's disc drawn over the circle (cx, cy, r) of `image`, turned by `angle` (radians, clockwise on screen), each pixel the mean of its footprint. */
+function stamp(image: Image, from: Stamp, cx: number, cy: number, r: number, angle: number): void {
+  const k = from.r / r, cos = Math.cos(angle), sin = Math.sin(angle), taps = 6;
+  for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
+    if (x < 0 || y < 0 || x >= image.width || y >= image.height || Math.hypot(x + .5 - cx, y + .5 - cy) > r - .35) continue;
+    let red = 0, green = 0, blue = 0, n = 0;
+    for (let j = 0; j < taps; j++) for (let i = 0; i < taps; i++) {
+      const dx = x + (i + .5) / taps - cx, dy = y + (j + .5) / taps - cy;
+      const sx = Math.round(from.cx + (dx * cos + dy * sin) * k - .5), sy = Math.round(from.cy + (-dx * sin + dy * cos) * k - .5);
+      if (sx < 0 || sy < 0 || sx >= from.image.width || sy >= from.image.height) continue;
+      const p = (sy * from.image.width + sx) * 4; red += from.image.data[p]!; green += from.image.data[p + 1]!; blue += from.image.data[p + 2]!; n++;
+    }
+    if (!n) continue;
+    const o = (y * image.width + x) * 4; image.data[o] = Math.round(red / n); image.data[o + 1] = Math.round(green / n); image.data[o + 2] = Math.round(blue / n); image.data[o + 3] = 255;
+  }
+}
+export interface StampedMark { readonly kind: 'emblem' | 'flag'; readonly x: number; readonly y: number; readonly r: number; readonly degrees: number }
+/** Find the generated marks on a sheet and stamp the exact artwork over them; returns what was stamped. */
+export function stampEmblems(image: Image): StampedMark[] {
+  const { width, height, data } = image, marks: StampedMark[] = [];
+  const kind = new Uint8Array(width * height); // 1 mark red, 2 white
+  for (let k = 0; k < width * height; k++) {
+    const i = k * 4; if (data[i + 3]! < 200) continue;
+    const r = data[i]!, g = data[i + 1]!, b = data[i + 2]!;
+    if (r > 150 && g < 75 && b < 85 && r > 2.4 * Math.max(g, b)) kind[k] = 1; else if (r > 205 && g > 205 && b > 205) kind[k] = 2;
+  }
+  interface Blob { x0: number; y0: number; x1: number; y1: number; n: number; sx: number; sy: number; sxx: number; syy: number; sxy: number; pixels: number[] }
+  const blobs = (of: number, least: number): Blob[] => {
+    const seen = new Uint8Array(width * height), list: Blob[] = [];
+    for (let start = 0; start < width * height; start++) {
+      if (kind[start] !== of || seen[start]) continue;
+      const blob: Blob = { x0: width, y0: height, x1: 0, y1: 0, n: 0, sx: 0, sy: 0, sxx: 0, syy: 0, sxy: 0, pixels: [] }, stack = [start];
+      seen[start] = 1;
+      while (stack.length) {
+        const k = stack.pop()!, x = k % width, y = (k - x) / width;
+        blob.n++; blob.sx += x; blob.sy += y; blob.sxx += x * x; blob.syy += y * y; blob.sxy += x * y; blob.pixels.push(k);
+        blob.x0 = Math.min(blob.x0, x); blob.x1 = Math.max(blob.x1, x); blob.y0 = Math.min(blob.y0, y); blob.y1 = Math.max(blob.y1, y);
+        for (const n of [k - 1, k + 1, k - width, k + width]) {
+          if (n < 0 || n >= width * height || seen[n] || kind[n] !== of || (n === k - 1 && x === 0) || (n === k + 1 && x === width - 1)) continue;
+          seen[n] = 1; stack.push(n);
+        }
+      }
+      if (blob.n >= least) list.push(blob);
+    }
+    return list;
+  };
+  /** A blob shaped like a disc with a mark cut from it: square extent, clear corners, most of the circle its own. */
+  const round = (blob: Blob): { cx: number; cy: number; r: number } | null => {
+    const w = blob.x1 - blob.x0 + 1, h = blob.y1 - blob.y0 + 1, r = Math.max(w, h) / 2, cx = (blob.x0 + blob.x1 + 1) / 2, cy = (blob.y0 + blob.y1 + 1) / 2;
+    if (w < 7 || h < 7 || w / h < .8 || w / h > 1.25) return null;
+    // It reaches its circle all the way round (a tilted flag fills a square extent too, but only at its corners).
+    let outside = 0; const reach = new Float32Array(16);
+    for (const k of blob.pixels) {
+      const x = k % width, y = (k - x) / width, dx = x + .5 - cx, dy = y + .5 - cy, d = Math.hypot(dx, dy);
+      if (d > r + 1) outside++;
+      const sector = Math.floor((Math.atan2(dy, dx) + Math.PI) / (2 * Math.PI) * 16) % 16; reach[sector] = Math.max(reach[sector]!, d);
+    }
+    const fill = blob.n / (Math.PI * r * r);
+    // (The emblem's legs cut its lower rim, so a few sectors may fall short.)
+    return outside > blob.n * .02 || fill < .42 || fill > .97 || reach.filter(d => d >= r * .8).length < 12 ? null : { cx, cy, r };
+  };
+  const { disc, flag } = emblemStamps(), reds = blobs(1, 60), whites = blobs(2, 60), roundels: StampedMark[] = [];
+  for (const red of reds) {
+    // A flag: a large red cloth round a white disc. Its long axis gives the cloth's turn (within a quarter turn of level).
+    // Otherwise a red roundel takes the emblem.
+    const before = marks.length, w = red.x1 - red.x0 + 1, h = red.y1 - red.y0 + 1;
+    const emblem = () => { const circle = round(red); if (circle) roundels.push({ kind: 'emblem', x: circle.cx, y: circle.cy, r: circle.r, degrees: 0 }); };
+    if (Math.min(w, h) < 40) { emblem(); continue; }
+    const mx = red.sx / red.n, my = red.sy / red.n, a = red.sxx / red.n - mx * mx, c = red.syy / red.n - my * my, b = red.sxy / red.n - mx * my;
+    let angle = .5 * Math.atan2(2 * b, a - c); if (angle > Math.PI / 2) angle -= Math.PI; if (angle < -Math.PI / 2) angle += Math.PI;
+    for (const white of whites) {
+      const circle = round(white); if (!circle || circle.r < Math.min(w, h) * .12) continue;
+      if (circle.cx < red.x0 || circle.cx > red.x1 || circle.cy < red.y0 || circle.cy > red.y1) continue;
+      // Ringed by the cloth's red.
+      let ring = 0, around = 0;
+      for (let t = 0; t < 24; t++) {
+        const x = Math.round(circle.cx + Math.cos(t / 24 * 2 * Math.PI) * (circle.r + 3)), y = Math.round(circle.cy + Math.sin(t / 24 * 2 * Math.PI) * (circle.r + 3));
+        if (x < 0 || y < 0 || x >= width || y >= height) continue; around++; if (kind[y * width + x] === 1) ring++;
+      }
+      if (ring > around * .7) marks.push({ kind: 'flag', x: circle.cx, y: circle.cy, r: circle.r, degrees: angle * 180 / Math.PI });
+    }
+    if (marks.length === before) emblem();
+  }
+  // A flag's own mark is a red blob too: only roundels outside every flag disc take the emblem.
+  for (const roundel of roundels) if (!marks.some(mark => mark.kind === 'flag' && Math.hypot(mark.x - roundel.x, mark.y - roundel.y) < mark.r)) marks.push(roundel);
+  for (const mark of marks) stamp(image, mark.kind === 'flag' ? flag : disc, mark.x, mark.y, mark.r, mark.degrees * Math.PI / 180);
+  return marks;
+}
 
 interface Cell { readonly width: number; readonly height: number; readonly data: Uint8ClampedArray }
 const blank = (width: number, height: number): Cell => ({ width, height, data: new Uint8ClampedArray(width * height * 4) });
@@ -164,17 +279,21 @@ export function indexCell(cell: Cell, palette: readonly number[][]): Uint8Array 
   return out;
 }
 
-export interface LadderBuild { readonly ladder: SpriteLadder; readonly data: Uint8Array; readonly used: string[]; readonly missing: string[]; readonly palettes: number[][][] }
+export interface LadderBuild { readonly ladder: SpriteLadder; readonly data: Uint8Array; readonly used: string[]; readonly missing: string[]; readonly palettes: number[][][];
+  /** The SORA marks replaced by the exact artwork, by sheet. */ readonly stamped: Record<string, StampedMark[]> }
 /** `only`: build just these rows (a quick look); `sharp`: the small levels' sharpening. */
 export function buildLadder(only?: ReadonlySet<string>, sharp = .35): LadderBuild {
   const ladder = spriteLadder(), data = new Uint8Array(ladder.width * ladder.height), used: string[] = [], missing: string[] = [];
+  const stamped: Record<string, StampedMark[]> = {};
   const rows = new Map<number, { column: number; cells: Cell[] }[]>();
   for (const sheet of LADDER_SHEETS) {
     if (only && !sheet.frames.some(frame => only.has(frame.row))) continue;
     const file = join(SHEETS, sheet.file);
     if (!existsSync(file)) { missing.push(sheet.file); continue; }
     used.push(sheet.file);
-    const image: Image = PNG.sync.read(readFileSync(file)), grid = figures(image, sheet.columns, sheet.rows);
+    const image: Image = PNG.sync.read(readFileSync(file));
+    if (EMBLEM_SHEETS.has(sheet.file)) stamped[sheet.file] = stampEmblems(image);
+    const grid = figures(image, sheet.columns, sheet.rows);
     const cellBox = ([c, r]: readonly [number, number]) => grid[r]?.[c] ?? null;
     const ref = cellBox(sheet.reference);
     if (!ref) throw new Error(`${sheet.file}: the scale reference cell is empty.`);
@@ -201,7 +320,7 @@ export function buildLadder(only?: ReadonlySet<string>, sharp = .35): LadderBuil
       for (let y = 0; y < cell.height; y++) data.set(bytes.subarray(y * cell.width, (y + 1) * cell.width), (y0 + y) * ladder.width + x0);
     });
   }
-  return { ladder, data, used, missing, palettes };
+  return { ladder, data, used, missing, palettes, stamped };
 }
 
 /** One frame of a row at a level as RGBA (the rim inked as the shader's full ink does), for review images and tests. */
@@ -229,6 +348,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     png.data = Buffer.from(build.data.buffer, build.data.byteOffset, build.data.length);
     writeFileSync(out, (PNG.sync.write as (png: unknown, options: unknown) => Buffer)(png, grey));
     console.log(`wrote ${out} (${ladder.width} x ${ladder.height}, ${ladder.levels.length} levels, ${ladder.rows} rows) from ${build.used.length} sheets in ${Math.round((Date.now() - started) / 1000)} s`);
+  }
+  for (const [file, marks] of Object.entries(build.stamped))
+    console.log(`${file}: ${marks.length} marks stamped (${marks.map(m => `${m.kind} r${m.r.toFixed(0)}${m.kind === 'flag' ? ` ${m.degrees.toFixed(0)}deg` : ''}`).join(', ')})`);
+  const stampReview = arg('--stamp-review');
+  if (stampReview) for (const file of EMBLEM_SHEETS) {
+    const image = PNG.sync.read(readFileSync(join(SHEETS, file))); stampEmblems(image);
+    mkdirSync(stampReview, { recursive: true }); writeFileSync(join(stampReview, file), PNG.sync.write(image));
   }
   const review = arg('--review');
   if (review) {

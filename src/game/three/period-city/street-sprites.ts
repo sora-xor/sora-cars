@@ -72,6 +72,8 @@ export const SPRITE_LADDER_EXTRA_ROWS: readonly SpriteRowSpec[] = [
   { name: 'umbrella-schoolgirl', layout: 'walker' }, { name: 'umbrella-schoolboy', layout: 'walker' }, { name: 'umbrella-youth', layout: 'walker' },
   { name: 'umbrella-housewife', layout: 'walker' }, { name: 'shopper', layout: 'walker' },
   { name: 'obaachan-painted', layout: 'walker' }, { name: 'umbrella-obaachan', layout: 'walker' },
+  { name: 'umbrella-trench', layout: 'walker' }, { name: 'umbrella-office-lady', layout: 'walker' }, { name: 'umbrella-denim', layout: 'walker' },
+  { name: 'umbrella-old-man', layout: 'walker' },
 ];
 /** Every ladder row: the shipped atlas's rows in their order, then the extra ones. */
 export const SPRITE_LADDER_ROWS: readonly SpriteRowSpec[] = [...SPRITE_ROWS, ...SPRITE_LADDER_EXTRA_ROWS];

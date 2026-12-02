@@ -94,9 +94,10 @@ const CATS = ['calico', 'orange-tabby', 'black-cat'] as const;
 const UMBRELLAS: Readonly<Record<string, string>> = { salaryman: 'umbrella-salaryman', trench: 'umbrella-salaryman', 'office-lady': 'umbrella-woman',
   housewife: 'umbrella-woman', maiko: 'umbrella-maiko' };
 const UMBRELLA_WETNESS = .7;
-/** The round-21 crowd's umbrellas (ladder rows): schoolchildren, shoppers and grandmothers open theirs too. */
-const UMBRELLAS_R21: Readonly<Record<string, string>> = { ...UMBRELLAS, housewife: 'umbrella-housewife', schoolgirl: 'umbrella-schoolgirl',
-  schoolboy: 'umbrella-schoolboy', youth: 'umbrella-youth', obaachan: 'umbrella-obaachan' };
+/** The round-21 crowd's umbrellas (ladder rows): everyone keeps their own clothes under one, and schoolchildren, youths and the old open theirs too. */
+const UMBRELLAS_R21: Readonly<Record<string, string>> = { ...UMBRELLAS, trench: 'umbrella-trench', 'office-lady': 'umbrella-office-lady',
+  housewife: 'umbrella-housewife', shopper: 'umbrella-woman', schoolgirl: 'umbrella-schoolgirl', schoolboy: 'umbrella-schoolboy', youth: 'umbrella-youth',
+  denim: 'umbrella-denim', obaachan: 'umbrella-obaachan', 'old-man': 'umbrella-old-man' };
 /** The round-21 crowd: shoppers among each shopping street's walkers (their share), and how much fuller its pavements are. */
 const SHOPPING: Partial<Record<PeriodDistrict, { readonly shoppers: number; readonly fuller: number }>> = {
   kanda: { shoppers: .09, fuller: .8 }, town: { shoppers: .06, fuller: .6 }, onsen: { shoppers: .03, fuller: .6 }, nikko: { shoppers: .03, fuller: .5 },
