@@ -8,7 +8,7 @@ import {
   artTarget, stageMaterial,
   type PixelArtFrame, type PixelArtSharedUniforms, type PixelArtStage,
 } from './stages';
-import { MAX_MOVERS, type MoverSlots } from './surfaces';
+import { MAX_MOVERS, type LampHeads, type MoverSlots } from './surfaces';
 
 /**
  * Car definition stages of the pixel-art renderer (docs/pixel-art-renderer.md,
@@ -122,6 +122,36 @@ export interface CarOptions {
    * sub-cell shimmer.
    */
   carEdgeSteady: number;
+  /**
+   * Round 21 (car parts; each 0 reproduces the frame before it exactly).
+   * carLampRelief (0-1): a rear red lens is drawn as a lamp, not a red block: a warm bulb centre in each red section
+   * with a connected bright-red shoulder over a darker lower housing, in the lens's own frame (the car-local anchor
+   * against the rear lens's measured box), the shoulder wider under braking; amber and reverse inserts keep theirs.
+   */
+  carLampRelief: number;
+  /** Reach scale (art cells) of the lit rear lamps' red bloom on the cells around them, the road beside the car included; 0 off. */
+  carLampHalo: number;
+  /**
+   * Rear glass (0-1): the cabin keeps more of its own contrast (carPaint), the lower pane lifts toward the sky, the
+   * street's lamps are mirrored in the glass as warm catches (each lamp head's true mirror direction), rain leaves
+   * short runs that brighten near a catch, and the rear wiper is drawn. All in the glass's own plane, measured from
+   * the model's rear-facing 'Windows' triangles.
+   */
+  carRearGlassDetail: number;
+  /**
+   * 1: the roof's SORA emblem is drawn on the art grid from the master artwork's own geometry (EMBLEM_MARK, checked
+   * against branding/sora-emblem-source.png in tests): where a bar or the gap between the bars is thinner than a
+   * cell it is drawn exactly one cell thick, so the emblem stays the emblem instead of a smear.
+   */
+  carEmblemCrisp: number;
+  /**
+   * 1: where the chase camera's grazing view leaves the roof emblem's disc fewer rows than its strokes need
+   * (EMBLEM_ROWS), the roundel is drawn up to EMBLEM_TALLEST times taller on the grid, about its own centre; 0 draws
+   * it exactly as it projects.
+   */
+  carEmblemTall: number;
+  /** 1: a near car's rear plate carries drawn lettering (a class line and a four-digit serial per car) on its held rectangle. */
+  carPlateSerial: number;
 }
 
 export const CAR_DEFAULTS: CarOptions = {
@@ -141,6 +171,8 @@ export const CAR_DEFAULTS: CarOptions = {
   carFarStart: 28, carFarFull: 42, carFarContrast: 0.1, carTaillights: 1, carMarksFar: 22, carHueLock: 25,
   // Refine round 3.
   carPlateHold: 1, carPlateStepHold: 0.03, carLampFlat: 1, carEdgeSteady: 1,
+  // Round 21.
+  carLampRelief: 1, carLampHalo: 1, carRearGlassDetail: 0.7, carEmblemCrisp: 1, carEmblemTall: 1, carPlateSerial: 1,
 };
 
 /**
@@ -208,6 +240,59 @@ export const CAR_COLOURS = {
     pale: ['#c9a68c', '#efdcc2', '#fff6dc'],
   },
 } as const;
+
+/**
+ * Round 21: SORA's emblem mark inside the master's circle (branding/sora-emblem-source.png, sora-emblem.ts
+ * EMBLEM_CIRCLE), as fractions of the circle's square with y down: two equal bars, the connector between them (never
+ * above the top bar), and two straight legs from under the lower bar through the rim. tests/finish-pass-r21-cars.test.ts
+ * holds emblemMarkAt against the artwork's own pixels.
+ */
+export const EMBLEM_MARK = {
+  barLeft: 0.194, barRight: 0.8055, topBar: [0.25, 0.332], bottomBar: [0.417, 0.4995],
+  connectorHalf: 0.04125,
+  /** A leg covers |x - 0.5| from legSlope (y - legInnerFrom) to legOuterAt + legSlope (y - bottomBar[1]). */
+  legSlope: 0.67, legOuterAt: 0.0415, legInnerFrom: 0.5836,
+} as const;
+
+/**
+ * Whether a point of the master circle's square lies on the white mark. `hx`, `hy` are half an art cell in the same
+ * units: where a bar, the gap between the bars, the connector or a leg is thinner than a cell it is widened to exactly
+ * one cell (the bars move apart about their own midpoint, which moves down until a cell of disc shows above the top
+ * bar, and the legs start under the moved lower bar), so the drawn emblem keeps every stroke. With 0, 0 this is the
+ * artwork's own geometry.
+ */
+export function emblemMarkAt(x: number, y: number, hx = 0, hy = 0): boolean {
+  const m = EMBLEM_MARK;
+  const c1 = (m.topBar[0] + m.topBar[1]) / 2, c2 = (m.bottomBar[0] + m.bottomBar[1]) / 2, mid = (c1 + c2) / 2;
+  const barHalf = Math.max((m.topBar[1] - m.topBar[0]) / 2, hy), halfSep = Math.max((c2 - c1) / 2, 2 * hy);
+  // A cell of red disc stays above the top bar (else the bar joins the roundel's white ring).
+  const centre = Math.min(Math.max(mid, 2 * hy + halfSep + barHalf), 0.52);
+  const top = centre - halfSep - barHalf, bottom = centre + halfSep + barHalf, a = Math.abs(x - 0.5);
+  if (y < top) return false;
+  if (y < bottom) {
+    // Half-open bars: a row centre on a bar's lower edge belongs to the gap, so a one-cell bar is one row at any phase.
+    const upper = y - (centre - halfSep), lower = y - (centre + halfSep);
+    if (x >= m.barLeft && x <= m.barRight && ((upper >= -barHalf && upper < barHalf) || (lower >= -barHalf && lower < barHalf))) return true;
+    return a <= Math.max(m.connectorHalf, hx);
+  }
+  const v = m.bottomBar[1] + (y - bottom) * (1 - m.bottomBar[1]) / Math.max(1 - bottom, 1e-3);
+  const inner = m.legSlope * (v - m.legInnerFrom), outer = Math.max(m.legOuterAt + m.legSlope * (v - m.bottomBar[1]), inner + 2 * hx);
+  return a >= inner && a <= outer;
+}
+
+/** Round 21: the four-digit serials drawn on the rear plates, by mover slot (a Japanese plate's two pairs, as 13-54). */
+export const PLATE_SERIALS = [1354, 1724, 8619, 2468, 5586, 3192, 7045, 9361] as const;
+/** 3 x 5 digits for the plate, rows from the top, three bits a row. */
+export const PLATE_DIGITS = ['111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001',
+  '111100111001111', '111100111101111', '111001010010010', '111101111101111', '111101111001111'].map(bits => parseInt(bits, 2));
+/** Round 21: the largest half cell (master-circle units) at which the roof emblem is still drawn: about four rows of disc. */
+export const EMBLEM_HINT_LIMIT = 0.125;
+/** Rows of red disc the drawn roof emblem keeps (a row of disc, bar, gap, bar and two of legs). */
+export const EMBLEM_ROWS = 6;
+/** The most the roundel is drawn taller than it projects to reach those rows (the chase camera sees the roof at a grazing angle). */
+export const EMBLEM_TALLEST = 1.35;
+/** Lamp heads mirrored in the rear glass (the nearest of the ground stage's). */
+export const CAR_STREET_LAMPS = 8;
 
 const CAR_BOXES = /* glsl */ `
 const int MAX_CARS = ${MAX_MOVERS};
@@ -421,6 +506,7 @@ uniform vec2 carSmooth;       // x: L, y: ab difference that still counts as the
 uniform vec3 carLobe;         // x: highlight knee (OKLab L); y: kept fraction above it; z: glint rise over the paint around a peak
 uniform float carCrimson;
 uniform vec4 carGlass;        // x: lightness floor; y: kept fraction of the interior's lightness; z: chroma floor; w: darkest-cell limit
+uniform float carGlassDepth;  // round 21: the cabin's own contrast kept about its midpoint (0: the flat remap)
 uniform sampler2D carTone;    // per mover slot: r the distant car's tone pair (lower step, 1-4)
 uniform vec4 moverMin[MAX_CARS];
 uniform vec4 moverMax[MAX_CARS];
@@ -470,7 +556,10 @@ void main() {
     float turn = radians(285.) - hue;
     turn = mod(turn + 3.14159265, 6.28318531) - 3.14159265;
     hue += turn * .7;
-    outGraded = vec4(carGlass.x + source.x * carGlass.y, chroma * cos(hue), chroma * sin(hue), 0.);
+    float glassL = carGlass.x + source.x * carGlass.y;
+    // Round 21: seats and the parcel shelf keep their depth: the cabin's lightness spread about its midpoint.
+    if (carGlassDepth > 0.) glassL = clamp(glassL + carGlassDepth * .9 * (source.x - .15), .045, carGlass.x + carGlass.w * carGlass.y + .04);
+    outGraded = vec4(glassL, chroma * cos(hue), chroma * sin(hue), 0.);
     return;
   }
   if (!paintAt(cell, id)) return;
@@ -568,6 +657,306 @@ void main() {
   outGraded = vec4(paint, glint);
 }`;
 
+/**
+ * Round 21: car parts drawn on the art grid in the car's own frame (docs/pixel-art-renderer.md, round twenty-one):
+ * the lit rear lamp and its bloom, the rear glass, the roof emblem and the plate's lettering.
+ */
+const PARTS_GLSL = /* glsl */ `
+const int STREET_LAMPS = ${CAR_STREET_LAMPS};
+const int EMBLEM_ROWS = ${EMBLEM_ROWS};
+uniform vec4 carParts;                  // x: lamp relief (0-1); y: rear-glass detail (0-1); z: 1 crisp roof emblem; w: lamp bloom reach scale (0 off)
+uniform vec4 carPartScene;              // x: rain on the glass (0-1); y: night (0-1); z: 1 plate lettering
+uniform vec4 carLens[MAX_CARS];         // one side's rear lens in the car's frame: inner |x|, outer |x|, bottom y, top y (outer <= inner: unknown)
+uniform vec4 carGlassTop[MAX_CARS];     // world: top centre of the rear glass; w: its length down the slope (0: none)
+uniform vec4 carGlassSlope[MAX_CARS];   // world: unit vector down the slope; w: half width at the top
+uniform vec4 carGlassAcross[MAX_CARS];  // world: unit vector across the car; w: half width at the bottom
+uniform vec4 carEmblemU[MAX_CARS];      // master-circle x of a world point: dot(world, xyz) + w
+uniform vec4 carEmblemV[MAX_CARS];      // master-circle y (down)
+uniform vec4 carEmblemY[MAX_CARS];      // height over the roof patch's floor: dot(world, xyz) + w (xyz zero: no emblem)
+uniform vec4 carEmblemRim[MAX_CARS];    // x: the roundel's outer radius in master-circle units (0.5 is the red disc's); y, z: half an art cell in master x and y (0: too small to draw); w: master units a screen row in the row frame (0: as projected)
+uniform vec4 carEmblemFrame[MAX_CARS];  // the row frame: the roundel's top edge in cells (x) at column y, leaning z rows a column
+uniform vec4 carStreetLamp[STREET_LAMPS]; // world position of a lamp head; w: its level (0: none)
+/** Set by a cell the lamp bloom must leave alone (a lamp, the plate). */
+bool carOwnLight = false;
+vec3 displayToLinear(vec3 c) { return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(vec3(.04045), c)); }
+vec3 displayOfLab(vec3 lab) { return clamp(artLinearToDisplay(artOklabToLinear(lab)), 0., 1.); }
+/** A car's lamp state from its tail state: x 1 braking, y 1 smoked lenses. */
+vec2 lampState(int id) {
+  int state = int(carTailState[id - 1].y + .5) - 1;
+  return state < 0 ? vec2(0.) : vec2(float(state & 1), float((state >> 1) & 1));
+}
+/** How strongly a car's rear lamps burn: running lamps by day and by night, full under braking. */
+float lampLevel(int id) { return lampState(id).x > .5 ? 1. : mix(.35, .72, carPartScene.y); }
+/**
+ * A red lens cell as a lamp: lens coordinates (x 0 inner .. 1 outer, y 0 bottom .. 1 top) from the car-local anchor.
+ * Each red section holds one bulb: a warm centre, a connected bright-red shoulder that widens under braking, the rest
+ * of the lens lit red over a darker lower housing. Never white: an incandescent bulb behind a red lens.
+ */
+vec3 lampRelief(ivec2 cell, int id, float depth, vec3 plain) {
+  vec4 lens = carLens[id - 1];
+  vec4 anchor = texelFetch(anchors, cell, 0);
+  if (artSurfaceReady < .5 || lens.y <= lens.x || abs(anchor.w - float(id)) > .5) return plain;
+  vec2 uv = vec2((abs(anchor.x) - lens.x) / (lens.y - lens.x), (anchor.y - lens.z) / (lens.w - lens.z));
+  vec2 cells = vec2(lens.y - lens.x, lens.w - lens.z) / max(artCellWorldSize(depth), 1e-4);
+  // Too small to hold a bulb: the flat lens (and, farther, the distant pair).
+  if (cells.x < 5. || cells.y < 2.5) return plain;
+  vec2 state = lampState(id);
+  float glow = lampLevel(id), wide = smoothstep(.3, 1., glow);
+  bool two = cells.x >= 18.;
+  vec2 radius = vec2(max(.05, .8 / cells.x), max(.2, .8 / cells.y));
+  vec2 shoulder = max(vec2(mix(.13, .3, wide), mix(.34, .5, wide)), 1.7 * radius);
+  float core = 1e9, lit = 1e9;
+  for (int b = 0; b < 2; b++) {
+    if (b == 1 && !two) break;
+    vec2 d = uv - (two ? (b == 0 ? vec2(.17, .6) : vec2(.68, .6)) : vec2(.5, .6));
+    core = min(core, length(d / radius));
+    lit = min(lit, length(d / shoulder));
+  }
+  // Housing, lens, the lit shoulder, the bulb and its centre: dark red to warm amber, each a flat step.
+  vec3 colour = uv.y < .34 ? vec3(.431, .047, .071) : vec3(.722, .078, .11);
+  if (lit < 1.) colour = mix(vec3(.87, .12, .125), vec3(1., .173, .133), glow);
+  if (core < (state.x > .5 ? 1.5 : 1.)) colour = mix(vec3(1., .416, .235), vec3(1., .635, .306), glow);
+  if (core < (state.x > .5 ? .8 : .5) && glow > .6) colour = vec3(1., .847, .565);
+  return state.y > .5 ? colour * .62 : colour;
+}
+/**
+ * The red bloom of the lit rear lamps on the cells round them (the bumper and boot lip, the road beside the car): two
+ * flat rings falling off from each lamp's rectangle, screened over the cell. Cells well in front of a lamp take none.
+ */
+vec3 lampBloom(ivec2 cell, vec3 colour, float depth) {
+  if (carParts.w <= 0.) return colour;
+  float best = 0.;
+  vec2 at = vec2(cell) + .5;
+  for (int i = 0; i < MAX_CARS; i++) {
+    vec4 state = carTailState[i];
+    if (state.y < .5 || depth < state.x - 1.5) continue;
+    // The lens's half size in cells (its measured box's shape; state.w: its centre's shift outward along the pair).
+    vec4 lens = carLens[i];
+    vec2 halfSize = max(vec2(state.z, state.z * (lens.y > lens.x ? (lens.w - lens.z) / (lens.y - lens.x) : .45)), vec2(.5));
+    float reach = carParts.w * clamp(.9 * halfSize.y + .9, 1.2, 4.);
+    float level = lampLevel(i + 1) * (lampState(i + 1).y > .5 ? .6 : 1.);
+    vec4 tail = carTail[i];
+    vec2 pair = tail.zw - tail.xy;
+    vec2 outward = state.w * pair / max(length(pair), 1e-3);
+    for (int side = 0; side < 2; side++) {
+      vec2 d = max(abs(at - (side == 0 ? tail.xy - outward : tail.zw + outward)) - halfSize, 0.);
+      // The bloom is wider than tall: lamps are wide, and a wet lens smears sideways.
+      best = max(best, level * (1. - length(d * vec2(.8, 1.)) / reach));
+    }
+  }
+  if (best <= 0.) return colour;
+  // On dark cells only: a lit road or pale paint outshines a tail lamp's spill.
+  float amount = (best > .6 ? .55 : best > .3 ? .34 : .16) * mix(.3, 1., carPartScene.y)
+    * (1. - smoothstep(.12, .45, artLuminance(displayToLinear(colour))));
+  return 1. - (1. - colour) * (1. - vec3(1., .13, .09) * amount);
+}
+/**
+ * The rear glass in its own plane (the model's rear-facing Windows triangles; the cell's ray meets it). The cooler
+ * lower pane, the street's lamp heads mirrored where their true mirror direction falls, rain as short runs that
+ * brighten near a catch, the parked wiper. A cell of margin stays with the frame's ink; whatever lies on the glass
+ * (the club strip) keeps its cell.
+ */
+bool drawRearGlass(ivec2 cell, int id, vec4 data, vec4 current, vec4 prior) {
+  float amount = carParts.y;
+  vec4 top = carGlassTop[id - 1];
+  if (amount <= 0. || top.w <= 0. || carExact < .5) return false;
+  vec4 slope = carGlassSlope[id - 1], across = carGlassAcross[id - 1];
+  vec3 n = normalize(cross(slope.xyz, across.xyz));
+  if (n.y < 0.) n = -n;
+  vec2 centre = vec2(cell) + .5;
+  vec3 origin = artCameraWorld[3].xyz, ray = artWorldRay(centre);
+  float facing = dot(ray, n);
+  if (facing > -.06) return false;
+  float reach = dot(top.xyz - origin, n) / facing;
+  if (reach <= 0.) return false;
+  float behind = data.w >= .5 ? 1e9 : length(artViewPosition(centre, data.x));
+  if (behind < reach + .05) return false;
+  vec3 hit = origin + ray * reach, rel = hit - top.xyz;
+  float along = dot(rel, slope.xyz), t = along / top.w, x = dot(rel, across.xyz);
+  float halfSize = mix(slope.w, across.w, clamp(t, 0., 1.));
+  float cellSize = max(artCellWorldSize(reach), 1e-4), cellAlong = cellSize / max(-facing, .1);
+  if (along < 1.3 * cellAlong || along > top.w - 1.3 * cellAlong || abs(x) > halfSize - 1.3 * cellSize) return false;
+  float night = carPartScene.y, wet = carPartScene.x;
+  vec3 colour = current.rgb;
+  float mark = 0.;
+  // The lower pane mirrors the open sky behind the car: cooler and a little lighter, split on a slant.
+  float pane = step(.56 + .1 * x / max(halfSize, 1e-3), t);
+  colour = mix(colour, mix(vec3(.36, .4, .58), vec3(.15, .16, .34), night), amount * (.1 + .22 * pane));
+  // The street's lamps in the glass: each lamp head where the cell's mirror direction meets it, smeared down the slope.
+  // The glass bulges: its normal leans outward toward each edge, so lamps over the pavements find the pane's sides.
+  float across01 = x / max(halfSize, 1e-3);
+  vec3 mirror = reflect(ray, normalize(n + across.xyz * (.36 * across01) + slope.xyz * (.22 * (t - .5))));
+  float catchLight = 0., lobe = 0.;
+  for (int i = 0; i < STREET_LAMPS; i++) {
+    vec4 lamp = carStreetLamp[i];
+    if (lamp.w <= 0.) continue;
+    vec3 toLamp = lamp.xyz - hit;
+    float distance = length(toLamp);
+    toLamp /= max(distance, 1e-3);
+    if (dot(toLamp, n) <= 0.) continue;
+    vec3 off = toLamp - mirror;
+    vec2 e = vec2(dot(off, across.xyz), dot(off, slope.xyz));
+    float level = min(lamp.w, 1.) * clamp(1.5 - distance / 36., 0., 1.);
+    // Wet glass draws a lamp out down the slope, as the wet road does.
+    catchLight = max(catchLight, level * (1. - length(e / vec2(.03, mix(.05, .08, wet)))));
+    lobe = max(lobe, level * (1. - length(e / vec2(.2, .4))));
+  }
+  if (catchLight > 0.) {
+    // Restrained: an amber smear with a small warm heart, never a pale bar across the pane.
+    colour = mix(colour, catchLight > .6 ? vec3(1., .8, .5) : vec3(.8, .45, .18), amount * (catchLight > .6 ? .9 : catchLight > .3 ? .5 : .25));
+    mark = .6;
+  }
+  // Rain: short runs down the glass on a lattice in the glass's own frame, warm and bright near a catch.
+  if (wet > 0. && mark <= 0.) {
+    float sx = exp2(floor(log2(cellSize * 3.) + .5)), sy = exp2(floor(log2(cellAlong * 5.) + .5));
+    vec2 g = vec2(x / sx, along / sy), f = fract(g);
+    ivec3 key = ivec3(ivec2(floor(g)), id * 131 + 17);
+    float pick = artHash01(key), place = artHash01(key + ivec3(0, 0, 53)), run = artHash01(key + ivec3(0, 0, 97));
+    vec2 size = vec2(cellSize / sx, cellAlong / sy);
+    vec2 from = vec2(place * (1. - size.x), run * (1. - 3. * size.y));
+    bool inside = f.x >= from.x && f.x < from.x + size.x && f.y >= from.y && f.y < from.y + size.y * (run > .5 ? 3. : 2.);
+    if (inside && pick < wet * (.14 + .6 * max(lobe, 0.))) {
+      colour = lobe > .08 ? mix(colour, vec3(1., .8, .52), amount) : mix(colour, vec3(.42, .43, .62), .6 * amount);
+      mark = .6;
+    }
+  }
+  // The parked rear wiper: from its pivot at the bottom centre along the lower edge.
+  if (reach < carFar.w) {
+    vec2 pivot = vec2(0., top.w - 2.2 * cellAlong), tip = vec2(-.5 * across.w, top.w - 2.2 * cellAlong - .09);
+    vec2 pa = vec2(x, along) - pivot, ba = tip - pivot;
+    vec2 d = pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.);
+    if (length(d / vec2(cellSize, cellAlong)) < .6) { colour = mix(colour, mix(vec3(.5, .49, .56), vec3(.3, .29, .4), night), amount); mark = .6; }
+  }
+  outImage = vec4(colour, current.a);
+  outMarks = mark > 0. ? vec4(prior.r, mark, prior.b, 1.) : prior;
+  return true;
+}
+/** The emblem's mark in the master circle's frame (EMBLEM_MARK), with half a cell (h) of hinting; see emblemMarkAt. */
+bool emblemMark(vec2 p, vec2 h) {
+  const float C1 = ${((EMBLEM_MARK.topBar[0] + EMBLEM_MARK.topBar[1]) / 2).toFixed(6)}, C2 = ${((EMBLEM_MARK.bottomBar[0] + EMBLEM_MARK.bottomBar[1]) / 2).toFixed(6)};
+  const float BAR = ${((EMBLEM_MARK.topBar[1] - EMBLEM_MARK.topBar[0]) / 2).toFixed(6)}, BOTTOM = ${EMBLEM_MARK.bottomBar[1].toFixed(6)};
+  float barHalf = max(BAR, h.y), halfSep = max(.5 * (C2 - C1), 2. * h.y);
+  float mid = min(max(.5 * (C1 + C2), 2. * h.y + halfSep + barHalf), .52);
+  float top = mid - halfSep - barHalf, bottom = mid + halfSep + barHalf, a = abs(p.x - .5);
+  if (p.y < top) return false;
+  if (p.y < bottom) {
+    float upper = p.y - (mid - halfSep), lower = p.y - (mid + halfSep);
+    if (p.x >= ${EMBLEM_MARK.barLeft.toFixed(6)} && p.x <= ${EMBLEM_MARK.barRight.toFixed(6)}
+      && ((upper >= -barHalf && upper < barHalf) || (lower >= -barHalf && lower < barHalf))) return true;
+    return a <= max(${EMBLEM_MARK.connectorHalf.toFixed(6)}, h.x);
+  }
+  float v = BOTTOM + (p.y - bottom) * (1. - BOTTOM) / max(1. - bottom, 1e-3);
+  float inner = ${EMBLEM_MARK.legSlope.toFixed(6)} * (v - ${EMBLEM_MARK.legInnerFrom.toFixed(6)});
+  float outer = max(${EMBLEM_MARK.legOuterAt.toFixed(6)} + ${EMBLEM_MARK.legSlope.toFixed(6)} * (v - BOTTOM), inner + 2. * h.x);
+  return a >= inner && a <= outer;
+}
+/** A roof paint cell's place in the emblem's master circle (ok: this car's own roof paint over the emblem's floor). */
+vec2 emblemAt(ivec2 c, int id, out bool ok) {
+  vec4 d = texelFetch(resolvedData, artClamp(c), 0);
+  vec3 world = artWorldPosition(vec2(c) + .5, d.x);
+  ok = artCarId(c) == id && artCarKind(c) == 1 && artCarFeature(c) == 0 && d.w < .5
+    && dot(world, carEmblemY[id - 1].xyz) + carEmblemY[id - 1].w >= 0.;
+  return vec2(dot(world, carEmblemU[id - 1].xyz) + carEmblemU[id - 1].w, dot(world, carEmblemV[id - 1].xyz) + carEmblemV[id - 1].w);
+}
+/**
+ * A cell's height in the drawn roundel, from its centre (master units, down): as projected (shape.w 0), or evenly by
+ * screen rows from the roundel's top row (frame.x at column frame.y, leaning frame.z rows a column), shape.w a row.
+ */
+float emblemDown(ivec2 c, float projected, vec4 shape, vec3 frame) {
+  if (shape.w <= 0.) return projected - .5;
+  return (frame.x + (float(c.x) + .5 - frame.y) * frame.z - (float(c.y) + .5)) * shape.w - shape.x;
+}
+/**
+ * The roof's emblem drawn on the grid: the roundel's white ring, the red disc and the mark, each cell one of two flat
+ * tones lit as the roof is (the palest and least coloured light on the cells round it), with the strokes hinted to
+ * whole cells. The decal's blended rim cells take the paint beyond them.
+ */
+bool drawRoofEmblem(ivec2 cell, int id, vec4 data, vec4 current, vec4 prior) {
+  vec4 up = carEmblemY[id - 1], shape = carEmblemRim[id - 1];
+  // One hint per car (the emblem's centre on screen), so every cell agrees on where the strokes fall.
+  vec2 h = shape.yz;
+  if (carParts.z < .5 || carExact < .5 || dot(up.xyz, up.xyz) < .5 || h.y <= 0.) return false;
+  bool ok;
+  vec2 p = emblemAt(cell, id, ok);
+  if (!ok) return false;
+  // The drawn frame: from behind, the roof's crown squeezes the roundel's far rows together and hides its far edge,
+  // so the roundel is drawn evenly over the screen rows that show it (emblemDown), tall enough for its strokes.
+  float rim = shape.x;
+  vec3 frame = carEmblemFrame[id - 1].xyz;
+  if (shape.w > 0.) h.y = .5 * shape.w;
+  vec2 q = vec2(p.x - .5, emblemDown(cell, p.y, shape, frame));
+  float r = length(q);
+  float cellR = 2. * (abs(q.x) * h.x + abs(q.y) * h.y) / max(r, 1e-3);
+  if (r > rim) {
+    if (r > rim + cellR) return false;
+    // The decal's blended rim: the roof paint two cells farther out (the neighbour farthest from the centre).
+    ivec2 beyond = cell;
+    float farthest = r;
+    for (int k = 0; k < 4; k++) {
+      ivec2 other = cell + 2 * STEPS[k];
+      bool there;
+      vec2 o = emblemAt(other, id, there);
+      float radius = length(vec2(o.x - .5, emblemDown(other, o.y, shape, frame)));
+      if (there && radius > farthest) { farthest = radius; beyond = other; }
+    }
+    if (farthest < rim + cellR) return false;
+    outImage = texelFetch(image, artClamp(beyond), 0);
+    outMarks = prior;
+    return true;
+  }
+  // The red disc: the master's own share of the roundel while that gives its strokes their rows, else grown toward
+  // the rim until the white ring is one row.
+  float row = 2. * h.y, disc = max(.5, min(.5 * float(EMBLEM_ROWS) * row, rim - row));
+  bool white = r > disc || emblemMark(.5 + q * (.5 / disc), h * (.5 / disc));
+  // The roof's light: the palest cell round this one that is not red (the ring, the mark, white paint).
+  float light = 0.;
+  vec2 tint = vec2(0.);
+  for (int y = -2; y <= 2; y++) for (int x = -5; x <= 5; x++) {
+    ivec2 other = cell + ivec2(x, y);
+    if (artCarId(other) != id) continue;
+    vec3 lab = texelFetch(graded, artClamp(other), 0).xyz;
+    float chroma = length(lab.yz), hue = degrees(atan(lab.z, lab.y));
+    if ((chroma < .1 || hue < -25. || hue > 52.) && lab.x > light) { light = lab.x; tint = lab.yz; }
+  }
+  if (light <= 0.) light = max(texelFetch(graded, cell, 0).x, .6);
+  // Warm light tints the white; a cool glare does not (it read as a grey cell).
+  if (tint.y < 0.) tint = vec2(0.);
+  vec3 lab = white ? vec3(clamp(light, .6, .97), tint * .6)
+    : vec3(clamp(light * .62, .34, .6), vec2(.168, .089) * clamp(light * 1.15, .7, 1.05));
+  outImage = vec4(displayOfLab(lab), float(snapToPalette(lab)) / 255.);
+  outMarks = vec4(0., .6, prior.b, 1.);
+  return true;
+}
+/**
+ * The plate's lettering on its held rectangle: a class line (two characters and two figures) over the serial (a kana
+ * and four digits in two pairs), 23 x 9 units scaled by whole cells; false where the plate is too small to carry it.
+ */
+const int PLATE_DIGITS[10] = int[10](${PLATE_DIGITS.join(', ')});
+const int PLATE_SERIALS[MAX_CARS] = int[MAX_CARS](${Array.from({ length: MAX_MOVERS }, (_, i) => PLATE_SERIALS[i % PLATE_SERIALS.length]).join(', ')});
+bool glyph3(int bits, int x, int y, int rows) { return x >= 0 && x < 3 && y >= 0 && y < rows && ((bits >> (rows * 3 - 1 - (y * 3 + x))) & 1) == 1; }
+bool plateLettering(ivec2 cell, vec4 rect, int id, out bool ink) {
+  ink = false;
+  int width = int(rect.z) - int(rect.x) - 2, height = int(rect.w) - int(rect.y) - 2;
+  int scale = min(width / 23, height / 9);
+  if (carPartScene.z < .5 || scale < 1) return false;
+  int left = int(rect.x) + 1 + (width - 23 * scale) / 2, topRow = int(rect.w) - 2 - (height - 9 * scale) / 2;
+  int x = (cell.x - left) / scale, y = (topRow - cell.y) / scale;
+  if (cell.x < left || cell.y > topRow || x >= 23 || y >= 9) return true;
+  int serial = PLATE_SERIALS[id - 1];
+  if (y < 3) {
+    // The class line: two characters and two figures, too small to read, drawn as their weight.
+    ink = glyph3(495, x - 4, y, 3) || glyph3(189, x - 8, y, 3) || glyph3(430, x - 13, y, 3) || glyph3(435, x - 17, y, 3);
+  } else if (y > 3) {
+    int row = y - 4;
+    ink = glyph3(1982, x, row - 1, 4)
+      || glyph3(PLATE_DIGITS[(serial / 1000) % 10], x - 5, row, 5) || glyph3(PLATE_DIGITS[(serial / 100) % 10], x - 9, row, 5)
+      || (row == 2 && x >= 13 && x <= 14)
+      || glyph3(PLATE_DIGITS[(serial / 10) % 10], x - 16, row, 5) || glyph3(PLATE_DIGITS[serial % 10], x - 20, row, 5);
+  }
+  return true;
+}
+`;
+
 const LINES_FRAGMENT = /* glsl */ `
 ${LINEWORK_COMMON}
 ${LINE_COLOURS}
@@ -587,7 +976,7 @@ uniform int carPlateRamp[5];   // warm pale greys, dark to light
 const int MAX_CARS = ${MAX_MOVERS};
 uniform vec4 carFar;           // x, y: depth (m) where a car is drawn as a distant car; w: glints and beads only nearer (m)
 uniform vec4 carTail[MAX_CARS];      // analytic taillight pair: left (xy), right (zw) lamp centres in cells
-uniform vec4 carTailState[MAX_CARS]; // x: view depth of the lamps; y: 1 when the rear faces the camera
+uniform vec4 carTailState[MAX_CARS]; // x: view depth of the lamps; y: 0 hidden, else 1 (+1 braking, +2 smoked lenses); z: a lamp's half width in cells; w: its centre's shift outward (round 21)
 uniform int carLampRed;              // the cutscene lamp red (#d13d32)
 uniform vec4 carTailMin[MAX_CARS];   // taillight frame box in the car's own frame (w: 1 known)
 uniform vec4 carTailMax[MAX_CARS];
@@ -670,7 +1059,8 @@ bool litPanelEdge(ivec2 c, int id) {
   return L >= max(carRim.y, carEdgeLit) && L - edgeLab(c + ivec2(0, 1)).x >= carEdge.y && L >= edgeLab(c - ivec2(0, 1)).x - .04;
 }
 bool heldGlint(ivec2 c) { return artHistoryReady > .5 && (int(texelFetch(history, artClamp(c), 0).a * 255. + .5) & 64) != 0; }
-void drawCarLines() {
+${PARTS_GLSL}
+void drawCarCells() {
   ivec2 cell = artCell();
   vec4 current = texelFetch(image, cell, 0);
   vec4 prior = texelFetch(marks, cell, 0);
@@ -756,6 +1146,11 @@ void drawCarLines() {
     return;
   }
 
+  // Round 21: the rear glass and the roof emblem, each drawn in its own frame.
+  if (feature == 3 && far < .5 && !emitter && (artCarKind(cell) == 2 || sourceLab(cell).x < carGlassMax)
+    && drawRearGlass(cell, id, data, current, prior)) return;
+  if (feature == 0 && far <= 0. && drawRoofEmblem(cell, id, data, current, prior)) return;
+
   // The rear plate: a flat pale rectangle (its lettering dropped) with a dark
   // border where the plate is big enough to carry one. Refine round 3: the
   // plate is the held rectangle of the car's plate box and its tone one held
@@ -792,9 +1187,17 @@ void drawCarLines() {
     }
     bool wide = rect.z - rect.x >= 3., tall = rect.w - rect.y >= 3.;
     bool border = (wide && (cell.x == int(rect.x) || cell.x == int(rect.z) - 1)) || (tall && (cell.y == int(rect.y) || cell.y == int(rect.w) - 1));
+    bool lettered = false, ink = false;
+    carOwnLight = carParts.w > 0.;
     if (border) {
       outImage = entryTexel(drawnIndex(carDark(lchOf(entryLab(plateEntry)), haze), plateEntry, false));
       outMarks = vec4(1., 0., prior.b, 1.);
+    } else if (carExact > .5 && heldPalest > 0. && wide && tall && plateLettering(cell, rect, id, ink)) {
+      // Round 21: drawn lettering, dark green on the plate's white (its own lamp keeps it white at night).
+      float plateWhite = max(heldPlateL, .86);
+      vec3 face = ink ? vec3(plateWhite * .36, -.05, .014) : vec3(plateWhite, -.002, .014);
+      outImage = vec4(displayOfLab(face), entryTexel(plateEntry).a);
+      outMarks = vec4(0., ink ? .6 : 0., prior.b, 1.);
     } else {
       outImage = carExact > .5 && heldPalest > 0. ? plateTexel(cell, heldPalest, heldPlateL, plateEntry) : entryTexel(plateEntry);
       outMarks = vec4(0., 0., prior.b, 1.);
@@ -865,7 +1268,15 @@ void drawCarLines() {
       // In full colour the lens keeps its ridges (refine round 4): the tone scaled by the cell's light against its
       // section's, as the model's lamp texture moulds it.
       float ridge = carExact > .5 ? clamp(.5 + .5 * own.x / max(mean.x, 1e-3), .78, 1.18) : 1.;
-      outImage = vec4(clamp(carLampGlow[tone] * ridge, 0., 1.), entryTexel(carLampTones[tone]).a);
+      vec3 lampColour = carLampGlow[tone] * ridge;
+      // Round 21: a red lens is a lamp (a bulb centre, a lit shoulder, a darker housing), its ridges kept at a third of their strength.
+      if (carParts.x > 0. && carExact > .5 && family == 0) {
+        vec3 flatColour = lampColour;
+        vec3 relief = lampRelief(cell, id, data.x, flatColour);
+        if (relief != flatColour) lampColour = mix(flatColour, relief * mix(1., ridge, .3), carParts.x);
+      }
+      carOwnLight = carParts.w > 0.;
+      outImage = vec4(clamp(lampColour, 0., 1.), entryTexel(carLampTones[tone]).a);
       outMarks = vec4(0., 0., prior.b, 1.);
       return;
     }
@@ -960,6 +1371,18 @@ void drawCarLines() {
   if (carRim.z < 1. && anchoredHash(cell, data, 3., 13) >= carRim.z) return;
   outImage = entryTexel(drawnIndex(brightLine(smoothLch, 1.4), index, true));
   outMarks = vec4(prior.r, .8, prior.b, 1.);
+}
+/** Car cells, then (round 21) the lit rear lamps' bloom on every car cell that is no lamp or plate. */
+void drawCarLines() {
+  drawCarCells();
+  ivec2 cell = artCell();
+  if (carParts.w > 0. && !carOwnLight && artCarId(cell) > 0) outImage.rgb = lampBloom(cell, outImage.rgb, texelFetch(resolvedData, cell, 0).x);
+}
+/** Round 21: the same bloom on the cells beside a car (the road, a kerb), after their own stage drew them. */
+void carBloomOutside() {
+  ivec2 cell = artCell();
+  vec4 data = texelFetch(resolvedData, cell, 0);
+  if (carParts.w > 0. && data.w < .5) outImage.rgb = lampBloom(cell, outImage.rgb, data.x);
 }`;
 
 export interface Cars {
@@ -971,6 +1394,10 @@ export interface Cars {
   configure(options: CarOptions & { emitterThreshold: number }): void;
   /** Livery colour (sRGB hex) of a mover slot; cached, so calling it every frame costs a string compare. */
   setMoverColour(slot: number, hex: string): void;
+  /** Round 21: rain (0-1, with the road's wetness 0.6 damp .. 1 soaked) for the drops on the rear glass. */
+  setWetness(wetness: number, rain: number): void;
+  /** Round 21: the night level (0 day, dusk and sunrise .. 1 night) for the rear lamps' glow and the glass. */
+  setNight(night: number): void;
 }
 
 export interface CarDependencies {
@@ -989,6 +1416,8 @@ export interface CarDependencies {
   glints?: Record<string, THREE.IUniform>;
   /** The quantize stage's band uniforms (carBandStreaks). */
   band: Record<string, THREE.IUniform>;
+  /** Round 21: this frame's lamp heads (the ground stage's), mirrored in the rear glass. */
+  lampHeads?: LampHeads;
 }
 
 export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette, deps: CarDependencies): Cars {
@@ -1019,7 +1448,7 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
   const paintUniforms = {
     carGradedIn: { value: null as THREE.Texture | null }, carExposure: deps.exposure, carEmitter: { value: 0.9 },
     carSmooth: { value: new THREE.Vector2() }, carLobe: { value: new THREE.Vector3() }, carCrimson: { value: 1 },
-    carGlass: { value: new THREE.Vector4() },
+    carGlass: { value: new THREE.Vector4() }, carGlassDepth: { value: 0 },
     carLivery: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
     carRamp: { value: new Array<number>(MAX_MOVERS * CAR_RAMP_STEPS).fill(0) },
     carFar, carHueLock: { value: 0 },
@@ -1074,6 +1503,128 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
       .map(hex => { const c = new THREE.Color(hex).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace); return new THREE.Vector3(c.r, c.g, c.b); }) },
     carLampFlat: { value: 1 }, carExact: deps.band.paletteFull ?? { value: 1 }, carPlateRect: plateRect, carPlateState: plateState,
     carTone: { value: toneTargets[0].texture as THREE.Texture }, carToneReady: { value: 0 }, carEdgeSteady: { value: 1 },
+    // Round 21: car parts.
+    carParts: { value: new THREE.Vector4() }, carPartScene: { value: new THREE.Vector4(0, 0, 0, 0) },
+    carLens: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carGlassTop: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carGlassSlope: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carGlassAcross: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carEmblemU: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carEmblemV: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carEmblemY: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carEmblemRim: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carEmblemFrame: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carStreetLamp: { value: Array.from({ length: CAR_STREET_LAMPS }, () => new THREE.Vector4()) },
+  };
+  let partsOn = false, glassOn = false, emblemOn = false, emblemRows = 1, rain = 0;
+  const partPoint = new THREE.Vector3(), partAxis = new THREE.Vector3(), lampPicked = new Float32Array(CAR_STREET_LAMPS);
+  /**
+   * Round 21: each car's rear glass (world frame) and roof emblem (as functions of a world point), and the lamp
+   * heads nearest the camera, once per frame after the mover slots updated. Allocation-free.
+   */
+  const emblemCentre = new THREE.Vector2(), emblemAlongU = new THREE.Vector2(), emblemAlongV = new THREE.Vector2();
+  let emblemDepth = 0;
+  /** Where the roof emblem's master point (0.5 + du, 0.5 + dv) falls on screen, in cells (false: behind the camera). */
+  const emblemPoint = (emblem: NonNullable<CarPartShapes['emblem']>, object: THREE.Object3D, size: THREE.Vector2, du: number, dv: number, out: THREE.Vector2) => {
+    const { u, v } = emblem, det = u[0] * v[1] - u[1] * v[0], ru = 0.5 + du - u[2], rv = 0.5 + dv - v[2];
+    partPoint.set((ru * v[1] - u[1] * rv) / det, emblem.top, (u[0] * rv - ru * v[0]) / det).applyMatrix4(object.matrixWorld);
+    boxClip.set(partPoint.x, partPoint.y, partPoint.z, 1).applyMatrix4(boxViewProjection);
+    if (boxClip.w <= 0.2) return false;
+    out.set((boxClip.x / boxClip.w * 0.5 + 0.5) * size.x, (boxClip.y / boxClip.w * 0.5 + 0.5) * size.y);
+    emblemDepth = boxClip.w;
+    return true;
+  };
+  const projectParts = (frame: PixelArtFrame) => {
+    const size = frame.uniforms.artSize.value;
+    boxViewProjection.multiplyMatrices(frame.camera.projectionMatrix, frame.camera.matrixWorldInverse);
+    for (let i = 0; i < MAX_MOVERS; i++) {
+      const shapes = features.parts[i], object = movers.objects[i];
+      const lens = linesUniforms.carLens.value[i]!, top = linesUniforms.carGlassTop.value[i]!;
+      const up = linesUniforms.carEmblemY.value[i]!;
+      lens.set(0, 0, 0, 0); top.set(0, 0, 0, 0); up.set(0, 0, 0, 0);
+      if (!partsOn || !shapes || !object || movers.max[i]!.w < 0.5) continue;
+      if (shapes.lens) lens.set(shapes.lens.inner, shapes.lens.outer, shapes.lens.bottom, shapes.lens.top);
+      if (shapes.glass && glassOn) {
+        const glass = shapes.glass;
+        partPoint.copy(glass.top).applyMatrix4(object.matrixWorld);
+        top.set(partPoint.x, partPoint.y, partPoint.z, glass.length);
+        partAxis.copy(glass.slope).transformDirection(object.matrixWorld);
+        linesUniforms.carGlassSlope.value[i]!.set(partAxis.x, partAxis.y, partAxis.z, glass.halfTop);
+        partAxis.set(1, 0, 0).transformDirection(object.matrixWorld);
+        linesUniforms.carGlassAcross.value[i]!.set(partAxis.x, partAxis.y, partAxis.z, glass.halfBottom);
+      }
+      if (shapes.emblem && emblemOn) {
+        // local = toLocal x world: each local coordinate is a row of toLocal, so u = a x + b z + c is one row too.
+        const e = movers.toLocal[i]!.elements, { u, v, floor } = shapes.emblem;
+        linesUniforms.carEmblemU.value[i]!.set(u[0] * e[0]! + u[1] * e[2]!, u[0] * e[4]! + u[1] * e[6]!, u[0] * e[8]! + u[1] * e[10]!, u[0] * e[12]! + u[1] * e[14]! + u[2]);
+        linesUniforms.carEmblemV.value[i]!.set(v[0] * e[0]! + v[1] * e[2]!, v[0] * e[4]! + v[1] * e[6]!, v[0] * e[8]! + v[1] * e[10]!, v[0] * e[12]! + v[1] * e[14]! + v[2]);
+        up.set(e[1]!, e[5]!, e[9]!, e[13]! - floor);
+        // Half a cell in master units at the emblem's centre: the centre and a tenth of a unit along each master
+        // axis, projected into cells; the inverse of that map is the master step per cell.
+        const det = u[0] * v[1] - u[1] * v[0];
+        const rim = linesUniforms.carEmblemRim.value[i]!;
+        rim.set(shapes.emblem.rim, 0, 0, 0);
+        if (Math.abs(det) > 1e-9) {
+          let centreDepth = 0;
+          if (emblemPoint(shapes.emblem, object, size, 0, 0, emblemCentre) && (centreDepth = emblemDepth) > 0
+            && emblemPoint(shapes.emblem, object, size, 0.1, 0, emblemAlongU) && emblemPoint(shapes.emblem, object, size, 0, 0.1, emblemAlongV)) {
+            const fromTop = emblemDepth <= centreDepth, rimRadius = shapes.emblem.rim;
+            // Cells per master unit along each axis; its inverse gives master units per cell.
+            const ax = (emblemAlongU.x - emblemCentre.x) * 10, ay = (emblemAlongU.y - emblemCentre.y) * 10;
+            const bx = (emblemAlongV.x - emblemCentre.x) * 10, by = (emblemAlongV.y - emblemCentre.y) * 10;
+            const j = ax * by - bx * ay;
+            if (Math.abs(j) > 1e-6) {
+              const hx = 0.5 * Math.max(Math.abs(by / j), Math.abs(bx / j)), hy = 0.5 * Math.max(Math.abs(ay / j), Math.abs(ax / j));
+              // Under about four rows of disc the strokes cannot be told apart: the rendered decal stays.
+              if (hx <= EMBLEM_HINT_LIMIT && hy <= EMBLEM_HINT_LIMIT) {
+                rim.set(rimRadius, hx, hy, 0);
+                // From behind and above (the master's lower half nearer, its y down the screen): the roof's own
+                // profile along the centre line gives the rows that show the roundel, its top under the crown's
+                // horizon (whose own row is the roof's lit edge line).
+                const profile = shapes.emblem.profile;
+                if (fromTop && emblemRows > 0 && by < 0 && Math.abs(ax) > 2 * Math.abs(ay) && profile.length >= 4) {
+                  let top = -Infinity, bottom = Infinity, topZ = 0, farZ = profile[0]!;
+                  for (let k = 0; k < profile.length; k += 2) {
+                    partPoint.set(0, profile[k + 1]!, profile[k]!).applyMatrix4(object.matrixWorld);
+                    boxClip.set(partPoint.x, partPoint.y, partPoint.z, 1).applyMatrix4(boxViewProjection);
+                    if (boxClip.w <= 0.2) continue;
+                    const y = (boxClip.y / boxClip.w * 0.5 + 0.5) * size.y;
+                    if (y > top) { top = y; topZ = profile[k]!; }
+                    bottom = Math.min(bottom, y);
+                    // The far end of the patch: the master's smallest y.
+                    if (v[1] * profile[k]! < v[1] * farZ) farZ = profile[k]!;
+                  }
+                  if (Math.abs(topZ - farZ) > 0.03) top -= 1;
+                  const rows = top - bottom;
+                  if (rows >= 3 && rows < 3 * (EMBLEM_ROWS + 2)) {
+                    const drawn = THREE.MathUtils.clamp(EMBLEM_ROWS + 2, rows, rows * EMBLEM_TALLEST);
+                    rim.w = 2 * rimRadius / drawn;
+                    linesUniforms.carEmblemFrame.value[i]!.set(top, emblemCentre.x, ay / ax, 0);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    // The lamp heads nearest the camera (the glass mirrors those just ahead of the car).
+    const heads = deps.lampHeads, lamps = linesUniforms.carStreetLamp.value;
+    for (const lamp of lamps) lamp.set(0, 0, 0, 0);
+    if (!glassOn || !heads) return;
+    cameraPosition.setFromMatrixPosition(frame.camera.matrixWorld);
+    lampPicked.fill(Infinity);
+    for (let k = 0; k < heads.count; k++) {
+      const head = heads.positions[k]!, level = heads.level[k] ?? 1;
+      if (!(level > 0.05)) continue;
+      const d = (head.x - cameraPosition.x) ** 2 + (head.y - cameraPosition.y) ** 2 + (head.z - cameraPosition.z) ** 2;
+      // Insertion into the nearest CAR_STREET_LAMPS.
+      let slot = -1;
+      for (let j = 0; j < CAR_STREET_LAMPS; j++) if (d < lampPicked[j]!) { slot = j; break; }
+      if (slot < 0) continue;
+      for (let j = CAR_STREET_LAMPS - 1; j > slot; j--) { lampPicked[j] = lampPicked[j - 1]!; lamps[j]!.copy(lamps[j - 1]!); }
+      lampPicked[slot] = d; lamps[slot]!.set(head.x, head.y, head.z, level);
+    }
   };
   let taillightsOn = true;
   const tailLocal = new THREE.Vector3(), tailWorld = new THREE.Vector3(), tailClip = new THREE.Vector4();
@@ -1104,7 +1655,16 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
         if (side === 0) tail.set(x, yy, tail.z, tail.w); else tail.set(tail.x, tail.y, x, yy);
         depth += 0.5 * tailClip.w;
       }
-      if (ok) state.set(depth, 1, 0, 0);
+      if (!ok) continue;
+      // Round 21: each lamp's half width in cells and how far its centre lies outside the pair's point (the
+      // measured lens; else a third of the frame, no shift) for the bloom, and the lamp state (1 lit, +1 braking,
+      // +2 smoked lenses) from the car model (asset-car.ts, period-cars/model.ts).
+      const lens = features.parts[i]?.lens ?? null;
+      const cells = size.y / (2 * Math.tan(THREE.MathUtils.degToRad((frame.camera as THREE.PerspectiveCamera).fov ?? 50) / 2) * Math.max(depth, 0.5));
+      const halfX = 0.5 * (lens ? lens.outer - lens.inner : 0.3 * (hi.x - lo.x)) * cells;
+      const shift = lens ? (0.5 * (lens.inner + lens.outer) - (0.5 * (hi.x - lo.x) - inset)) * cells : 0;
+      const lamp = object.userData.tailLamp as { braking?: boolean; smoked?: boolean } | undefined;
+      state.set(depth, 1 + (lamp?.braking ? 1 : 0) + (lamp?.smoked ? 2 : 0), halfX, shift);
     }
   };
   let platesOn = true;
@@ -1164,14 +1724,14 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
   const toneMaterial = stageMaterial('SORA pixel-art car tone', shared, TONE_FRAGMENT, toneUniforms);
   const linesMaterial = stageMaterial('SORA pixel-art car lines', shared,
     `${LINES_FRAGMENT}
-void main() { drawCarLines(); }`, linesUniforms);
+void main() { drawCarLines(); if (artCarId(artCell()) == 0) carBloomOutside(); }`, linesUniforms);
   // The car mask partitions these adjacent passes: each shader writes exclusively on its side.
   const combinedMaterial = deps.glints && stageMaterial('SORA pixel-art car lines and glints', shared, /* glsl */ `
 ${LINES_FRAGMENT}
 ${GLINTS_GLSL}
 void main() {
   if (artCarId(artCell()) > 0) drawCarLines();
-  else drawStreetGlints();
+  else { drawStreetGlints(); carBloomOutside(); }
 }`, { ...linesUniforms, ...deps.glints });
   let glassReach = CAR_DEFAULTS.carGlassReach;
   let paintRan = false;
@@ -1187,6 +1747,7 @@ void main() {
     render(frame: PixelArtFrame) {
       features.update();
       projectPlates(frame);
+      projectParts(frame);
       frame.draw(directMaterial, directTarget);
       frame.draw(maskMaterial, maskTarget);
       shared.cars.value = maskTarget.texture;
@@ -1283,6 +1844,13 @@ void main() {
       toneUniforms.carPlateStepHold.value = platesOn ? Math.max(0, o.carPlateStepHold) : -1;
       linesUniforms.carLampFlat.value = o.carLampFlat > 0 ? 1 : 0;
       linesUniforms.carEdgeSteady.value = o.carEdgeSteady > 0 ? 1 : 0;
+      // Round 21.
+      const relief = THREE.MathUtils.clamp(o.carLampRelief, 0, 1), glass = THREE.MathUtils.clamp(o.carRearGlassDetail, 0, 1);
+      glassOn = glass > 0; emblemOn = o.carEmblemCrisp > 0; emblemRows = o.carEmblemTall > 0 ? 1 : 0;
+      partsOn = relief > 0 || o.carLampHalo > 0 || glassOn || emblemOn;
+      linesUniforms.carParts.value.set(relief, glass, emblemOn ? 1 : 0, Math.max(0, o.carLampHalo));
+      linesUniforms.carPartScene.value.z = o.carPlateSerial > 0 ? 1 : 0;
+      paintUniforms.carGlassDepth.value = glass;
       (deps.band.carFarBand!.value as THREE.Vector2).set(o.carFarStart, Math.max(o.carFarStart + 1, o.carFarFull));
     },
     setMoverColour(slot, hex) {
@@ -1295,7 +1863,143 @@ void main() {
       livery.set(L, a, b, 1);
       for (let k = 0; k < CAR_RAMP_STEPS; k++) paintUniforms.carRamp.value[slot * CAR_RAMP_STEPS + k] = ramp[Math.min(k, ramp.length - 1)]!;
     },
+    setWetness(wetness, rainLevel) {
+      // Drops stand on the glass in rain, and with the road's wetness as the paint's do (surfaces.ts carDrop).
+      const soaked = Number.isFinite(wetness) ? THREE.MathUtils.clamp((wetness - 0.3) / 0.55, 0, 1) : 0;
+      rain = Math.max(Number.isFinite(rainLevel) ? THREE.MathUtils.clamp(rainLevel, 0, 1) : 0, soaked);
+      linesUniforms.carPartScene.value.x = rain;
+    },
+    setNight(night) { linesUniforms.carPartScene.value.y = Number.isFinite(night) ? THREE.MathUtils.clamp(night, 0, 1) : 0; },
   };
+}
+
+/** Round 21: a rear lens (one side), the rear glass and the roof emblem of a car, in its own frame. */
+export interface CarPartShapes {
+  /** One side's rear lens: inner and outer |x|, bottom and top y. */
+  lens: { inner: number; outer: number; bottom: number; top: number } | null;
+  /** The rear glass: its top centre, the unit vector down its slope, its length down the slope and half widths at top and bottom. */
+  glass: { top: THREE.Vector3; slope: THREE.Vector3; length: number; halfTop: number; halfBottom: number } | null;
+  /**
+   * The roof emblem: master-circle x and y (y down; EMBLEM_MARK) as a x + b z + c of the car-local point, above `floor`
+   * (local y); `rim` the roundel's radius in those units, `profile` the roof along the car's centre line (z, y pairs).
+   */
+  emblem: { u: [number, number, number]; v: [number, number, number]; floor: number; top: number; rim: number; profile: Float32Array } | null;
+}
+
+/**
+ * Round 21: the parts' shapes from a car's meshes (once per object), in the frame `toCar` maps each mesh into.
+ *  - lens: the 'LampCovers', 'Indicator' and 'Reverse' vertices at the taillight frame's end of the car, one side;
+ *  - glass: the 'Windows' triangles facing the rear and the sky in the rear third of the glazing's box (`cabin`; the
+ *    instrument glass faces the same way), their area-weighted plane and extent;
+ *  - emblem: the roof patch of the mesh whose map is the SORA roundel (sora-emblem.ts), its decal uv fitted to the
+ *    car-local x and z by least squares (a decal projects along the vertical), turned into the master circle's frame.
+ */
+export function measureCarParts(object: THREE.Object3D, tail: THREE.Box3 | null, cabin: THREE.Box3 | null = null): CarPartShapes {
+  const inverse = new THREE.Matrix4().copy(object.matrixWorld).invert(), toCar = new THREE.Matrix4();
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), normal = new THREE.Vector3(), edge = new THREE.Vector3();
+  const rear = tail ? Math.sign(tail.min.z + tail.max.z) || -1 : -1;
+  // The rear screen lies behind the middle of the glazing by at least a sixth of its length.
+  const cabinMiddle = cabin ? (cabin.min.z + cabin.max.z) / 2 : 0, cabinReach = cabin ? (cabin.max.z - cabin.min.z) / 6 : 0.4;
+  const lens = { inner: Infinity, outer: -Infinity, bottom: Infinity, top: -Infinity };
+  const glassNormal = new THREE.Vector3(), glassCentre = new THREE.Vector3(), glassPoints: number[] = [];
+  let glassArea = 0;
+  // Roof emblem fit: sums for u, v = a x + b z + c.
+  const roof: number[] = [];
+  let roofTop = -Infinity, ring = 0.1;
+  object.traverse(child => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry || !mesh.visible) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+    if (!position) return;
+    toCar.multiplyMatrices(inverse, mesh.matrixWorld);
+    const names = materials.map(material => material?.name ?? '');
+    if (tail && names.some(name => name === 'LampCovers' || name === 'Indicator' || name === 'Reverse')) {
+      for (let i = 0; i < position.count; i++) {
+        a.fromBufferAttribute(position, i).applyMatrix4(toCar);
+        if (a.z < tail.min.z - 0.12 || a.z > tail.max.z + 0.12 || a.y < tail.min.y - 0.1 || a.y > tail.max.y + 0.1) continue;
+        const x = Math.abs(a.x);
+        lens.inner = Math.min(lens.inner, x); lens.outer = Math.max(lens.outer, x);
+        lens.bottom = Math.min(lens.bottom, a.y); lens.top = Math.max(lens.top, a.y);
+      }
+    }
+    if (names.includes('Windows')) {
+      const index = mesh.geometry.index, count = index ? index.count : position.count;
+      for (let i = 0; i + 2 < count; i += 3) {
+        a.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(toCar);
+        b.fromBufferAttribute(position, index ? index.getX(i + 1) : i + 1).applyMatrix4(toCar);
+        c.fromBufferAttribute(position, index ? index.getX(i + 2) : i + 2).applyMatrix4(toCar);
+        normal.copy(b).sub(a).cross(edge.copy(c).sub(a));
+        const area = normal.length() / 2;
+        if (area < 1e-7) continue;
+        normal.divideScalar(area * 2);
+        // The rear screen's outer face: toward the rear and the sky, not a side window.
+        if (normal.z * rear < 0.2 || normal.y < 0.2 || Math.abs(normal.x) > 0.35) continue;
+        if (((a.z + b.z + c.z) / 3 - cabinMiddle) * rear < cabinReach) continue;
+        glassNormal.addScaledVector(normal, area); glassArea += area;
+        glassCentre.addScaledVector(a, area / 3).addScaledVector(b, area / 3).addScaledVector(c, area / 3);
+        glassPoints.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+      }
+    }
+    const map = (materials[0] as THREE.MeshStandardMaterial | undefined)?.map;
+    const uv = mesh.geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    if (map?.name === 'SORA emblem roundel' && uv) {
+      if (typeof map.userData?.ring === 'number') ring = map.userData.ring;
+      for (let i = 0; i < position.count; i++) {
+        a.fromBufferAttribute(position, i).applyMatrix4(toCar);
+        roof.push(a.x, a.y, a.z, uv.getX(i), uv.getY(i));
+        roofTop = Math.max(roofTop, a.y);
+      }
+    }
+  });
+  const shapes: CarPartShapes = { lens: null, glass: null, emblem: null };
+  if (lens.outer - lens.inner > 0.05 && lens.top - lens.bottom > 0.02) shapes.lens = lens;
+  if (glassArea > 0.05) {
+    glassNormal.normalize(); glassCentre.divideScalar(glassArea);
+    // Down the slope: in the glass's plane, across the car's x axis, toward the ground.
+    const slope = new THREE.Vector3(0, -glassNormal.z, glassNormal.y).normalize();
+    if (slope.y > 0) slope.negate();
+    let low = Infinity, high = -Infinity;
+    for (let i = 0; i < glassPoints.length; i += 3) {
+      const t = (glassPoints[i]! - glassCentre.x) * slope.x + (glassPoints[i + 1]! - glassCentre.y) * slope.y + (glassPoints[i + 2]! - glassCentre.z) * slope.z;
+      low = Math.min(low, t); high = Math.max(high, t);
+    }
+    const length = high - low;
+    let halfTop = 0, halfBottom = 0;
+    for (let i = 0; i < glassPoints.length; i += 3) {
+      const t = ((glassPoints[i]! - glassCentre.x) * slope.x + (glassPoints[i + 1]! - glassCentre.y) * slope.y + (glassPoints[i + 2]! - glassCentre.z) * slope.z - low) / length;
+      if (t < 0.25) halfTop = Math.max(halfTop, Math.abs(glassPoints[i]!));
+      if (t > 0.75) halfBottom = Math.max(halfBottom, Math.abs(glassPoints[i]!));
+    }
+    if (length > 0.15 && halfTop > 0.1 && halfBottom > 0.1) {
+      const top = glassCentre.clone().addScaledVector(slope, low); top.x = 0;
+      shapes.glass = { top, slope, length, halfTop, halfBottom };
+    }
+  }
+  if (roof.length) {
+    // Least squares over the roof patch (the bonnet's emblem lies well below it).
+    const profile: number[] = [];
+    let n = 0, sx = 0, sz = 0, sxx = 0, sxz = 0, szz = 0, su = 0, sxu = 0, szu = 0, sv = 0, sxv = 0, szv = 0, floor = Infinity;
+    for (let i = 0; i < roof.length; i += 5) {
+      const x = roof[i]!, y = roof[i + 1]!, z = roof[i + 2]!, u = roof[i + 3]!, v = roof[i + 4]!;
+      if (y < roofTop - 0.2) continue;
+      n++; sx += x; sz += z; sxx += x * x; sxz += x * z; szz += z * z; su += u; sxu += x * u; szu += z * u; sv += v; sxv += x * v; szv += z * v;
+      floor = Math.min(floor, y);
+      if (Math.abs(x) < 0.08 && profile.length < 192) profile.push(z, y);
+    }
+    const normalEquations = new THREE.Matrix3().set(sxx, sxz, sx, sxz, szz, sz, sx, sz, n);
+    const solvable = Math.abs(normalEquations.determinant()) > 1e-9;
+    if (solvable) normalEquations.invert();
+    const solve = (r0: number, r1: number, r2: number): [number, number, number] | null =>
+      solvable ? new THREE.Vector3(r0, r1, r2).applyMatrix3(normalEquations).toArray() as [number, number, number] : null;
+    const u = n >= 3 ? solve(sxu, szu, su) : null, v = n >= 3 ? solve(sxv, szv, sv) : null;
+    if (u && v) {
+      // Texture uv to the master circle (its radius is 1 - ring of the roundel's; the canvas's y runs down).
+      const k = 1 / (1 - THREE.MathUtils.clamp(ring, 0, 0.5));
+      shapes.emblem = { u: [u[0] * k, u[1] * k, (u[2] - 0.5) * k + 0.5], v: [-v[0] * k, -v[1] * k, (0.5 - v[2]) * k + 0.5], floor: floor - 0.03, top: roofTop, rim: 0.5 * k, profile: Float32Array.from(profile) };
+    }
+  }
+  return shapes;
 }
 
 /**
@@ -1308,7 +2012,8 @@ void main() {
 export function createCarFeatures(movers: MoverSlots) {
   const slots = () => Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4());
   const plateMin = slots(), plateMax = slots(), tailMin = slots(), tailMax = slots(), cabinMin = slots(), cabinMax = slots();
-  const known = new WeakMap<THREE.Object3D, { plate: THREE.Box3 | null; tail: THREE.Box3 | null; cabin: THREE.Box3 | null }>();
+  const known = new WeakMap<THREE.Object3D, { plate: THREE.Box3 | null; tail: THREE.Box3 | null; cabin: THREE.Box3 | null; parts: CarPartShapes }>();
+  const parts: (CarPartShapes | null)[] = new Array(MAX_MOVERS).fill(null);
   const names = ['LicensePlate', 'TailightFrame', 'Windows'];
   const inverse = new THREE.Matrix4(), relative = new THREE.Matrix4(), box = new THREE.Box3();
   const measure = (object: THREE.Object3D) => {
@@ -1326,7 +2031,8 @@ export function createCarFeatures(movers: MoverSlots) {
       box.copy(mesh.geometry.boundingBox!).applyMatrix4(relative.multiplyMatrices(inverse, mesh.matrixWorld));
       (name === 'LicensePlate' ? plate : name === 'Windows' ? cabin : tail).union(box);
     });
-    entry = { plate: plate.isEmpty() ? null : plate, tail: tail.isEmpty() ? null : tail, cabin: cabin.isEmpty() ? null : cabin };
+    entry = { plate: plate.isEmpty() ? null : plate, tail: tail.isEmpty() ? null : tail, cabin: cabin.isEmpty() ? null : cabin,
+      parts: measureCarParts(object, tail.isEmpty() ? null : tail, cabin.isEmpty() ? null : cabin) };
     known.set(object, entry);
     return entry;
   };
@@ -1336,6 +2042,8 @@ export function createCarFeatures(movers: MoverSlots) {
   };
   return {
     plateMin, plateMax, tailMin, tailMax, cabinMin, cabinMax,
+    /** Round 21: each slot's lens, rear glass and roof emblem in the car's own frame (null: inactive slot). */
+    parts: parts as readonly (CarPartShapes | null)[],
     /** After the mover slots updated this frame (matrixWorld current). */
     update() {
       for (let i = 0; i < MAX_MOVERS; i++) {
@@ -1344,6 +2052,7 @@ export function createCarFeatures(movers: MoverSlots) {
         write(plateMin[i]!, plateMax[i]!, entry?.plate ?? null);
         write(tailMin[i]!, tailMax[i]!, entry?.tail ?? null);
         write(cabinMin[i]!, cabinMax[i]!, entry?.cabin ?? null);
+        parts[i] = entry?.parts ?? null;
       }
     },
   };
