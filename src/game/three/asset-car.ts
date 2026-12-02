@@ -3,6 +3,7 @@ import { EMBLEM_ROUGHNESS, EMBLEM_SKY } from './sora-emblem';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { projectCarDecal } from './car-decal';
+import { plateTexture } from './car-plates';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CarModel } from './car';
 import { createDetailedDriver } from './driver';
@@ -370,17 +371,23 @@ const nightPaint = new Set<THREE.MeshStandardMaterial>(), nightEmblems = new Set
  * under the street's lamps, where ours went grey-mauve and the emblem a pink smudge. `night` 0 by day, 1 at night.
  */
 let nightLevel = 0;
+/**
+ * The emblems' own light at full night (round 22: a live switch; 0.35 was refine round 4's). Vinyl has no light of its
+ * own: Codex's round-21 critique saw the roundels' white hold bright where the roof stood in shade. At 0 the white on
+ * a red roof turns salmon under the street's reflected light and the red mark loses its edge; 0.15 keeps it white.
+ */
+export const emblemNightGlow = { value: 0.15 };
 export function setDetailedCarNight(night: number): void {
   const k = THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
   nightLevel = k;
   for (const material of nightPaint) material.envMapIntensity = 1 + 1.2 * k;
-  for (const material of nightEmblems) material.emissiveIntensity = .35 * k;
+  for (const material of nightEmblems) material.emissiveIntensity = emblemNightGlow.value * k;
   for (const material of nightGlows) material.opacity = neonGlowOpacity(k);
 }
 /** Every car's paint, emblems and underglow take the night's street light; the release forgets a car that is replaced. */
 export function carNight(paint: THREE.MeshStandardMaterial[], emblems: THREE.MeshStandardMaterial[], glows: THREE.Material[] = []): () => void {
   for (const material of paint) { nightPaint.add(material); material.envMapIntensity = 1 + 1.2 * nightLevel; }
-  for (const material of emblems) { nightEmblems.add(material); material.emissiveIntensity = .35 * nightLevel; }
+  for (const material of emblems) { nightEmblems.add(material); material.emissiveIntensity = emblemNightGlow.value * nightLevel; }
   for (const material of glows) { nightGlows.add(material); material.opacity = neonGlowOpacity(nightLevel); }
   return () => {
     for (const material of paint) nightPaint.delete(material);
@@ -468,6 +475,15 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
         }
       }
       else if (/^(Interior|SteeringWheel|Seatbelt|Shadow)/.test(material.name)) material.metalness = 0;
+      // Round 22: the source's plate reads 群馬 55 / ね 13954, a five-digit serial no Japanese road car carries, on
+      // every car. Each car takes its slot's four-digit serial (car-plates.ts, as the pixel-art plate draws it) under
+      // the source's own office and kana; the source's normal map embosses the old digits, so it goes. The stock maps
+      // stay on userData (a capture's before | after).
+      if (material.name === 'LicensePlate') {
+        const plate = plateTexture(index, '群馬 55', 'ね');
+        material.userData.stockPlate = { map: material.map, normalMap: material.normalMap };
+        if (plate) { material.map = plate; material.normalMap = null; material.userData.slotPlate = plate; }
+      }
       else if (material.name === 'Reflector') { material.metalness = 0.85; material.roughness = 0.18; }
       else if (material.name === 'RimMaterial') { material.metalness = 0.8; material.roughness = 0.3; }
       if (material.name === 'LampCovers' && material instanceof THREE.MeshPhysicalMaterial) {
