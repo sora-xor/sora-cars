@@ -6851,3 +6851,9 @@ The user pointed at the targets' global illumination and asked to work with Code
 - **Speed:** coupe detail levels halve the triangles, and the painted sky is drawn outside the multisampled pass. Paired in-page measurement against round 22, everything on: Kanda 26.0 → 17.5 ms GPU (−40%), Hakone 46.9 → 22.1 ms (−37%). The GI costs nothing measurable.
 - **Review:** Codex reviewed the merged round and fixed its ten findings; the graphics tests pass (270).
 - **Not done:** replacing the spot lights with bounce light, and halving scene MSAA, which saves another 15–19 ms at Hakone but changes edges (the user's call).
+
+## December 2, 2026 · Round 24 wet asphalt
+
+`wetFine` defaults to 1. The composite uses the raw HDR trace to locate bright features inside the painted reflections. The lamp columns and the separate red streaks on the road beneath the cars use the same target width. `wetFineWidth` defaults to 3 art cells (range 2–4). `wetFineGrain` defaults to 1 (range 0–2) and controls the blue-grey asphalt's aggregate and coloured glints. The grain and short gaps are anchored in world space and filtered by footprint and travel. Setting `wetFine` to 0 selects round 23.
+
+Standalone GLES readback separated two nearby coloured sources into three-cell streaks. All 28 focused road and surface tests passed, as did the project TypeScript check. The four scene comparisons and driven A-B-A measurements remain for capture in the game.
