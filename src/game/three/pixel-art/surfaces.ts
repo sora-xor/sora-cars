@@ -597,7 +597,7 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
   wetPaintPatch: 1, wetPaintGround: 0.8, wetPaintLine: 1.15, wetPaintGlitter: 0.2,
   // Round twenty-two: streaks from the light that stands out; broad mirrors die out near their foot; the blur at speed
   // follows each mirror's own source. wetPaintPeaks 0 with wetPaintSmear 0 is round twenty-one's painted road exactly.
-  wetPaintPeaks: 1, wetPaintPeakStart: 1.3, wetPaintPeakFull: 2.4, wetPaintPeakFloor: 0.15, wetPaintPeakSpan: 12, wetPaintPeakFade: 0.45, wetPaintBroadFade: 1.5,
+  wetPaintPeaks: 1, wetPaintPeakStart: 1.1, wetPaintPeakFull: 2.0, wetPaintPeakFloor: 0.15, wetPaintPeakSpan: 12, wetPaintPeakFade: 0.45, wetPaintBroadFade: 1.5,
   wetPaintBroadKeep: 0.16, wetPaintDuskRun: 1, wetPaintSmear: 2.5,
   wetRipple: 0, wetRippleCells: 4.5, wetRippleRows: 4, wetRippleHoles: 0.42, wetRipplePebbles: 0.05, wetDrizzle: 0, wetReflectionWarmth: 0.9,
   wetRippleCellsFar: 2.5, wetRippleRowsFar: 11, wetRippleFarStart: 12,
