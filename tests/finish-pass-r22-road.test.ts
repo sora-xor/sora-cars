@@ -82,6 +82,10 @@ test('round twenty-two: wetPaintPeaks 0 with wetPaintSmear 0 is round twenty-one
     assert.equal(uniform(trace, 'traceSlide'), 0); assert.equal(uniform(spread, 'paintPeaks').x, 1);
     c.surfaces.configure({ ...SURFACE_DEFAULTS, wetPaintPeaks: 0 });
     assert.equal(uniform(trace, 'traceSlide'), 1); assert.equal(uniform(spread, 'paintPeaks').x, 0); assert.equal(uniform(composite, 'paintPeak').x, 0);
+    // Both live in the painted road's spread pass: without its widening neither is on (the trace's alpha stays +-1).
+    c.surfaces.configure({ ...SURFACE_DEFAULTS, wetPaintSpread: 0 });
+    assert.equal(uniform(trace, 'traceSlide'), 0); assert.equal(uniform(spread, 'paintPeaks').x, 0); assert.equal(uniform(spread, 'paintSmear'), 0);
+    assert.equal(uniform(composite, 'paintPeak').x, 0);
     // Neither applies to the stone field (wetPaint 0).
     c.surfaces.configure({ ...SURFACE_DEFAULTS, wetPaint: 0 });
     assert.equal(uniform(trace, 'traceSlide'), 0); assert.equal(uniform(spread, 'paintPeaks').x, 0); assert.equal(uniform(spread, 'paintSmear'), 0);
@@ -110,24 +114,29 @@ test('round twenty-two: a mirror is measured against its row and blurred by its 
   assert.ok(slideAt > 0 && signAt > slideAt);
   // The row's mean: six cells three apart to each side (18 cells), of the unclipped light's square root, squared, the
   // brighter side counting, with a floor.
-  assert.ok(surfaces.includes('sides += sqrt(vec2(artLuminance(texelFetch(wetTraceRaw, artClamp(cell - ivec2(off, 0)), 0).rgb),'));
+  // Only taps on the image count, and the mean is never zero.
+  assert.ok(surfaces.includes('if (cell.x - off >= 0) { sides.x += sqrt(artLuminance(texelFetch(wetTraceRaw, cell - ivec2(off, 0), 0).rgb)); taps.x += 1.; }'));
   assert.ok(surfaces.includes('int off = int(floor(float(k) * paintPeakStep + .5));'));
-  assert.ok(surfaces.includes('float mean = max(sides.x, sides.y) / 6.;'));
-  assert.ok(surfaces.includes('mean = max(mean * mean, paintPeaks.w * clipLight);'));
+  assert.ok(surfaces.includes('sides /= max(taps, vec2(1.));') && surfaces.includes('float mean = max(sides.x, sides.y);'));
+  assert.ok(surfaces.includes('mean = max(max(mean * mean, paintPeaks.w * clipLight), 1e-6);'));
   // Round twenty-one's dusk level cut is only read with the peaks off.
   assert.ok(surfaces.includes('if (paintPeak.x < .5) level *= 1. - paintCut.z * broad * smoothstep(1., 3., columnDay);'));
   // A moving mirror is spread over its own slide, flat inside it, and keeps smear / (smear + slide) of its light.
   assert.ok(surfaces.includes('float along = smear ? min(t.a - 1., 24.) : slide;'));
   assert.ok(surfaces.includes('float d = max(abs(float(dx)) - along, 0.) / (paintSpread.x + 1.);'));
   assert.ok(surfaces.includes('(smear ? smearKept(along) : 1.)'));
-  assert.ok(surfaces.includes('return paintSmear / (paintSmear + slide) * (1. - smoothstep(3. * paintSmear, 8. * paintSmear, slide));'));
+  assert.ok(surfaces.includes('return paintSmear / (paintSmear + slide) * (1. - smoothstep(min(3. * paintSmear, 12.), min(8. * paintSmear, 24.), slide));'));
   // What comes out says how far the winning mirror stands out (1 + 0..1), only for what may stretch into a column.
   assert.ok(surfaces.includes('if (alpha > 0.) alpha = 1. + (paintPeaks.x > .5 ? smoothstep(paintPeaks.y, paintPeaks.z, source / mean) : 0.);'));
   // The column search fades each candidate by how far it stands out, so the brightest surviving streak wins the cell.
-  assert.ok(surfaces.includes('peak = clamp(trace.a - 1., 0., 1.);'));
+  // Every candidate's measure is decoded (the cell's own mirror too); only the fade is kept to dy > 0.
+  assert.ok(surfaces.includes('float peak = paint && paintPeak.x > .5 ? clamp(trace.a - 1., 0., 1.) : 0.;'));
   assert.ok(surfaces.includes('float lost = mix(broadLost, paintPeak.w, peak) * float(dy) / reach;'));
   assert.ok(surfaces.includes('float broadLost = mix(paintPeak.y, paintPeak.w, paintDuskRun * smoothstep(1., 3., columnDay));'));
   assert.ok(surfaces.includes('value = trace.rgb * pow(max(1. - lost, 0.), 1. / paintLevel.z) * emitter;'));
+  // Off the painted road (water) the slide is taken out of the alpha again, with and without the ripple spread.
+  assert.ok(surfaces.includes('if (paintSmear > 0.) outTrace.a = clamp(own.a, -1., 1.);'));
+  assert.ok(surfaces.includes('outTrace = vec4(best, paintSmear > 0. ? clamp(bestAlpha, -1., 1.) : bestAlpha);'));
   // Only the sign of the trace's alpha is read anywhere else (the column test), so its size is free to carry these.
   assert.ok(surfaces.includes('return trace.a < 0. ? 0. : smoothstep(columnSource.x * columnDay, columnSource.y * columnDay, artLuminance(trace.rgb) * surfaceExposure);'));
 });
