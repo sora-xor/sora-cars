@@ -86,13 +86,15 @@ test('round twenty-one: wetPaint 0 reads none of the painted road’s code, and 
     const composite = c.materials.get('SORA pixel-art wet composite')!, spread = c.materials.get('SORA pixel-art wet ripple spread')!;
     const sparkle = c.materials.get('SORA pixel-art wet sparkles')!;
     assert.equal(uniform(composite, 'paintLevel').x, 0);
-    assert.equal(uniform(spread, 'paintSpread'), 0);
+    assert.equal(uniform(spread, 'paintSpread').x, 0);
     assert.equal(uniform(sparkle, 'paintGlitter'), -1);
     // On: the switch, the widening and the glitter share are set; the spread pass draws for it even with wetSpread 0.
     c.surfaces.configure({ ...SURFACE_DEFAULTS, wetSpread: 0 });
     c.render();
     assert.equal(uniform(composite, 'paintLevel').x, 1);
-    assert.equal(uniform(spread, 'paintSpread'), SURFACE_DEFAULTS.wetPaintSpread);
+    assert.equal(uniform(spread, 'paintSpread').x, SURFACE_DEFAULTS.wetPaintSpread);
+    // A neighbour's mirror is clipped a little over a core's light before the bell (a lamp keeps a core and shoulders).
+    assert.ok(uniform(spread, 'paintSpread').y > SURFACE_DEFAULTS.wetPaintFull && uniform(spread, 'paintSpread').y < 3 * SURFACE_DEFAULTS.wetPaintFull);
     assert.equal(uniform(sparkle, 'paintGlitter'), SURFACE_DEFAULTS.wetPaintGlitter);
     assert.ok(c.draws.includes('SORA pixel-art wet ripple spread'));
     // The composite then stretches the widened trace, not the raw one.
@@ -103,7 +105,7 @@ test('round twenty-one: wetPaint 0 reads none of the painted road’s code, and 
     assert.ok(!c.draws.includes('SORA pixel-art wet ripple spread'));
     // The painted road draws on the waves' screen-row frame: without them it stays off.
     c.surfaces.configure({ ...SURFACE_DEFAULTS, wetWaves: 0 });
-    assert.equal(uniform(composite, 'paintLevel').x, 0); assert.equal(uniform(spread, 'paintSpread'), 0);
+    assert.equal(uniform(composite, 'paintLevel').x, 0); assert.equal(uniform(spread, 'paintSpread').x, 0);
   } finally { c.dispose(); }
   const surfaces = await source('game/three/pixel-art/surfaces.ts');
   // Every painted-road statement sits behind the switch; with it off the stones, the waves, the wet share, the Fresnel
@@ -118,7 +120,7 @@ test('round twenty-one: wetPaint 0 reads none of the painted road’s code, and 
   assert.ok(surfaces.includes('if (paintGlitter >= 0.) {'));
   assert.ok(surfaces.includes('if (lampPaint) {') && surfaces.includes('} else if (lampTones.w > 0.) {') && surfaces.includes('lampPaint = paint;'));
   // Water is not painted: it keeps the ripple spread and the lamp columns' dash rows.
-  assert.ok(surfaces.includes('if (paintSpread >= .5 && artWaterShare(cell) <= .5) {'));
+  assert.ok(surfaces.includes('if (paintSpread.x >= .5 && artWaterShare(cell) <= .5) {'));
   assert.ok(surfaces.includes('int sourceX = paint ? clamp(at.x + jx, 0, int(artSize.x) - 1) : at.x + jx;'));
   // Round nineteen's trough mirror still reads the road-anchored wet weight (the stone path).
   assert.ok(surfaces.includes('vec3 kept = local * fresnel * fields.y * columnParams.z * troughMirror;'));
@@ -135,8 +137,8 @@ test('round twenty-one: the painted road holds still at speed', async () => {
   // A wide lamp column's streaks are laid out about its own centre alone, so a pan never re-rolls them.
   assert.ok(surfaces.includes('float across = (float(cell.x + jx) - lampColumn.x) / paintStreak.x;'));
   // The mirror is smeared over the cell's own sideways slide before it is widened, flat inside the slide.
-  assert.ok(surfaces.includes('float reach = paintSpread + slide;') && surfaces.includes('if (dx == 0 || abs(dx) > span) continue;'));
-  assert.ok(surfaces.includes('float d = max(abs(float(dx)) - slide, 0.) / (paintSpread + 1.);'));
+  assert.ok(surfaces.includes('float reach = paintSpread.x + slide;') && surfaces.includes('if (dx == 0 || abs(dx) > span) continue;'));
+  assert.ok(surfaces.includes('float d = max(abs(float(dx)) - slide, 0.) / (paintSpread.x + 1.);'));
   // Tone thresholds are eased, never hard steps.
   assert.ok(surfaces.includes('float soft = max(paintExtra.w, .01);'));
   // Lane paint is never painted over, and keeps (or lifts) its own light while the asphalt round it darkens.

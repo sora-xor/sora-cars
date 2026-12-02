@@ -71,10 +71,14 @@ export class TailStreaks {
           float gain = roll < .24 ? mix(.1, .28, roll / .24) : mix(.7, 1.3, (roll - .24) / .76);
           if (fract(v) * 2.6 < 1. && roll2 < .4) gain *= .14;
           float level = pow(max(1. - vStreak.y, 0.), 1.15) * exp(-3. * x * x) * (1. - x * x) * gain * 1.2 * smoothstep(0., .04, vStreak.y);
-          vec4 tone = level >= .95 ? vec4(1., .3, .2, 1.8) : level >= .62 ? vec4(1., .14, .07, 1.5) : level >= .34 ? vec4(1., .05, .04, 1.)
-            : level >= .16 ? vec4(.75, .03, .04, .55) : level >= .07 ? vec4(.5, .02, .04, .28) : vec4(0.);
-          diffuseColor.rgb = tone.rgb * tone.a;
-          diffuseColor.a *= step(.07, level);
+          // Eased thresholds: with hard steps the tones blinked as the car's own sub-cell motion moved the bell.
+          vec3 tone = vec3(.5, .02, .04) * .28 * smoothstep(.06, .08, level);
+          tone = mix(tone, vec3(.75, .03, .04) * .55, smoothstep(.14, .18, level));
+          tone = mix(tone, vec3(1., .05, .04), smoothstep(.3, .38, level));
+          tone = mix(tone, vec3(1., .14, .07) * 1.5, smoothstep(.55, .69, level));
+          tone = mix(tone, vec3(1., .3, .2) * 1.8, smoothstep(.86, 1.04, level));
+          diffuseColor.rgb = tone;
+          diffuseColor.a *= step(.06, level);
         } else {
           float row = tailArtCell > 0. ? floor(gl_FragCoord.y / tailArtCell) : floor(vStreak.y * 40.);
           float sway = fract(sin(row * 12.9898) * 43758.5453) - .5, reach = fract(sin(row * 78.233) * 43758.5453);

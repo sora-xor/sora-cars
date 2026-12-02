@@ -1476,14 +1476,15 @@ const SPREAD_FRAGMENT = /* glsl */ `
 uniform sampler2D wetTraceRaw;
 uniform vec2 spreadParams; // x: most cells either side (0 off); y: light lost per cell
 uniform vec4 groundAcross; // xyz: the road's lateral axis (world)
-uniform float paintSpread; // round twenty-one: the painted road's widening, cells either side (0: the ripple spread above)
+uniform vec2 paintSpread;  // round twenty-one, the painted road's widening: x cells either side (0: the ripple spread above); y the light (exposure-scaled) a neighbour's mirror is clipped to before the bell
+uniform float surfaceExposure;
 uniform vec4 surfaceMotion; // xyz: the camera's travel per nominal frame (stepped)
 layout(location = 0) out vec4 outTrace;
 void main() {
   ivec2 cell = artCell();
   vec4 own = texelFetch(wetTraceRaw, cell, 0);
   outTrace = own;
-  if (paintSpread >= .5 && artWaterShare(cell) <= .5) {
+  if (paintSpread.x >= .5 && artWaterShare(cell) <= .5) {
     // The painted wet road (round twenty-one): every wet ground cell also carries its brighter neighbours' mirror,
     // dimmed by a bell over the reach, so a narrow light's mirror has a core and shoulders before the composite
     // stretches it into a column. The same on every row: the ripples are drawn by the composite, on screen rows.
@@ -1497,7 +1498,7 @@ void main() {
     vec3 before = transpose(mat3(artCameraWorld)) * (artWorldPosition(vec2(cell) + .5, data.x) + surfaceMotion.xyz - artCameraWorld[3].xyz);
     vec4 clip = artProjection * vec4(before, 1.);
     float slide = clip.w > 1e-3 ? min(abs(float(cell.x) + .5 - (clip.x / clip.w * .5 + .5) * artSize.x), 24.) : 0.;
-    float reach = paintSpread + slide;
+    float reach = paintSpread.x + slide;
     vec3 widest = own.rgb;
     float most = artLuminance(own.rgb), alpha = own.a;
     // Every cell of the reach: taps spread thinly over a long slide missed narrow lights on some cells and caught them
@@ -1508,8 +1509,11 @@ void main() {
       vec4 t = texelFetch(wetTraceRaw, artClamp(cell + ivec2(dx, 0)), 0);
       // Only what stretches into a column widens (a mirrored canopy or dim sky stays where it is).
       if (t.a <= 0.) continue;
-      float d = max(abs(float(dx)) - slide, 0.) / (paintSpread + 1.);
-      vec3 c = t.rgb * exp(-3.2 * d * d) * (1. - d * d);
+      float d = max(abs(float(dx)) - slide, 0.) / (paintSpread.x + 1.);
+      // Clipped to a little over a core's light first: a lamp a hundred times a core's light otherwise stayed above
+      // the core's level across the whole bell, a cream slab with ruled edges instead of a core and shoulders.
+      float clip = paintSpread.y / max(surfaceExposure, 1e-4);
+      vec3 c = t.rgb * min(1., clip / max(artLuminance(t.rgb), 1e-6)) * exp(-3.2 * d * d) * (1. - d * d);
       float l = artLuminance(c);
       if (l > most) { most = l; widest = c; alpha = t.a; }
     }
@@ -2358,7 +2362,9 @@ void composite() {
       // Toward the camera a streak loses level, so it narrows and reddens as it runs out (its shoulders fall under the
       // lowest tone first).
       float run = lampWon ? 0. : clamp(float(bestDy) / max(columnParams.x, 1.), 0., 1.);
-      level = pow(light / paintLevel.y, paintLevel.z) * breakup * paintGain * (1. - paintExtra.z * run);
+      // The level tops out a little over a core's before the breakup and the fade apply: a shop interior hundreds of
+      // times a core's light kept even the gaps between its streaks gold, a cream slab across the near road.
+      level = min(pow(light / paintLevel.y, paintLevel.z), 1.25) * breakup * paintGain * (1. - paintExtra.z * run);
       // A lamp's own column is many times a core's light all the way across, which drew it as a cream bar with ruled
       // edges: its level is the axis's (a little over a core's at most) times the bell.
       if (lampWon) level = min(pow(light / max(lampBell, .03) / paintLevel.y, paintLevel.z), 1.2) * lampBell * breakup * paintGain;
@@ -2405,7 +2411,12 @@ void composite() {
     // ambient sheen, navy and blue-grey. In place of the stone field's per-stone sheen, which read as a purple-grey haze.
     vec3 between = vec3(0.);
     if (cover < 1.) {
-      vec3 mirror = local * fresnel * wetShare * columnParams.z;
+      // The road's own mirror, averaged over five cells of its row: cell by cell the traced sky boiled through the
+      // patches at speed (the relief bends each cell's ray its own way).
+      vec3 around = local;
+      for (int k = 2; k <= 4; k += 2) around += texelFetch(wetTrace, artClamp(ivec2(sourceX + k, at.y)), 0).rgb
+        + texelFetch(wetTrace, artClamp(ivec2(sourceX - k, at.y)), 0).rgb;
+      vec3 mirror = around * .2 * fresnel * wetShare * columnParams.z;
       float cap = max(groundCaps.z * artLuminance(colour), mirrorFloor / max(surfaceExposure, 1e-4)), ml = artLuminance(mirror);
       if (ml > cap) mirror *= cap / ml;
       mirror *= stoneMirror;
@@ -2993,7 +3004,8 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const roadRelief = { value: SURFACE_DEFAULTS.roadRelief };
   const traceUniforms = { traceParams: { value: new THREE.Vector4() }, surfaceExposure: deps.exposure, roadRelief };
   const spreadUniforms = { wetTraceRaw: { value: traceTarget.texture }, spreadParams: { value: new THREE.Vector2(4, .08) },
-    groundAcross: surfaceUniforms.groundAcross, paintSpread: { value: 0 }, surfaceMotion: surfaceUniforms.surfaceMotion };
+    groundAcross: surfaceUniforms.groundAcross, paintSpread: { value: new THREE.Vector2(0, 10) }, surfaceMotion: surfaceUniforms.surfaceMotion,
+    surfaceExposure: deps.exposure };
   const compositeUniforms = {
     roadRelief,
     roadSpeedSmooth: { value: SURFACE_DEFAULTS.roadSpeedSmooth },
@@ -3182,7 +3194,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       ground.projectEmitters(frame.camera, shared.artSize.value, shared.artCellWorldScale.value, lampGain, columnWidth, weight > 0);
       frame.draw(traceMaterial, traceTarget);
       // Ripple spread (refine round 4), when on: the composite stretches the widened reflections.
-      const spread = spreadUniforms.spreadParams.value.x >= 0.5 || spreadUniforms.paintSpread.value >= 0.5;
+      const spread = spreadUniforms.spreadParams.value.x >= 0.5 || spreadUniforms.paintSpread.value.x >= 0.5;
       if (spread) frame.draw(spreadMaterial, spreadTarget);
       compositeUniforms.wetTrace.value = spread ? spreadTarget.texture : traceTarget.texture;
       // Index long columns when the road has a wet base. On dry ground only isolated water needs the search.
@@ -3296,7 +3308,10 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
         THREE.MathUtils.clamp(o.wetPaintFade, 0, 1), THREE.MathUtils.clamp(o.wetPaintSoft, 0, .6));
       const cut = THREE.MathUtils.clamp(o.wetPaintCut, .3, .85);
       compositeUniforms.paintCut.value.set(cut, cut + .09, THREE.MathUtils.clamp(o.wetPaintDusk, 0, 1));
-      spreadUniforms.paintSpread.value = paint ? THREE.MathUtils.clamp(Math.round(o.wetPaintSpread), 0, 8) : 0;
+      // A neighbour's mirror is clipped where the composite's level tops out (1.25: light = full x 1.25 ^ (1 / gamma)),
+      // before the composite's own gains (Fresnel floor x wet share x mirror strength, about 0.85 at the least).
+      spreadUniforms.paintSpread.value.set(paint ? THREE.MathUtils.clamp(Math.round(o.wetPaintSpread), 0, 8) : 0,
+        Math.max(1e-3, o.wetPaintFull) * 1.25 ** (1 / THREE.MathUtils.clamp(o.wetPaintGamma, .2, 2)) / 0.85);
       sparkleUniforms.paintGlitter.value = paint ? THREE.MathUtils.clamp(o.wetPaintGlitter, 0, 1) : -1;
       compositeUniforms.wetFresnelFloor.value = THREE.MathUtils.clamp(o.wetFresnelFloor, 0, 1);
       spreadUniforms.spreadParams.value.set(THREE.MathUtils.clamp(Math.round(o.wetSpread), 0, 4), THREE.MathUtils.clamp(o.wetSpreadFalloff, 0, 1));
