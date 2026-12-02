@@ -147,11 +147,14 @@ export function stampEmblems(image: Image): StampedMark[] {
   return marks;
 }
 
-interface Cell { readonly width: number; readonly height: number; readonly data: Uint8ClampedArray }
+export interface Cell { readonly width: number; readonly height: number; readonly data: Uint8ClampedArray }
 const blank = (width: number, height: number): Cell => ({ width, height, data: new Uint8ClampedArray(width * height * 4) });
 
-/** A frame's cell at every ladder level, as RGBA with a hard edge. */
-function frameLevels(sheet: Sheet, image: Image, box: { x0: number; y0: number; x1: number; y1: number }, scale: number, wide: boolean, ladder: SpriteLadder): Cell[] {
+/**
+ * A frame's cell at every ladder level, as RGBA with a hard edge. `lines` (round 22; 0 as round 21): how much more a dark
+ * source pixel counts in a reduced texel than a light one, so eyes, brows, lapels and folds survive the smaller levels.
+ */
+function frameLevels(sheet: Sheet, image: Image, box: { x0: number; y0: number; x1: number; y1: number }, scale: number, wide: boolean, ladder: SpriteLadder, lines = 0): Cell[] {
   const reduced = reduce(image, box, scale), figure = sheet.despeck ? despeck(reduced, sheet.despeck) : reduced;
   const cellWidth = SPRITE_CELL.width * (wide ? 2 : 1);
   const left = Math.round(cellWidth / 2 - (sheet.centre === 'box' ? figure.width / 2 : headCentre(figure))), top = SPRITE_BASELINE + 1 - figure.height;
@@ -169,20 +172,21 @@ function frameLevels(sheet: Sheet, image: Image, box: { x0: number; y0: number; 
     for (let j = 0; j < cell.height; j++) for (let i = 0; i < cell.width; i++) {
       // The texel's footprint in the level-0 cell, then in the sheet (or, for a despecked figure, in the cleaned cell).
       const X0 = i / f, X1 = (i + 1) / f, Y0 = j / f, Y1 = (j + 1) / f;
-      let r = 0, g = 0, b = 0, a = 0;
+      let r = 0, g = 0, b = 0, a = 0, weight = 0;
       const gather = (source: Image, sx0: number, sy0: number, sx1: number, sy1: number, bx0: number, by0: number, bx1: number, by1: number): number => {
         const area = (sx1 - sx0) * (sy1 - sy0);
         for (let y = Math.max(by0, Math.floor(sy0)); y < Math.min(by1, Math.ceil(sy1)); y++) for (let x = Math.max(bx0, Math.floor(sx0)); x < Math.min(bx1, Math.ceil(sx1)); x++) {
           const w = (Math.min(x + 1, sx1) - Math.max(x, sx0)) * (Math.min(y + 1, sy1) - Math.max(y, sy0)); if (w <= 0) continue;
           const p = (y * source.width + x) * 4, alpha = source.data[p + 3]! / 255 * w;
-          r += source.data[p]! * alpha; g += source.data[p + 1]! * alpha; b += source.data[p + 2]! * alpha; a += alpha;
+          const dark = lines > 0 ? alpha * (1 + lines * (1 - (.3 * source.data[p]! + .59 * source.data[p + 1]! + .11 * source.data[p + 2]!) / 255) ** 2) : alpha;
+          r += source.data[p]! * dark; g += source.data[p + 1]! * dark; b += source.data[p + 2]! * dark; a += alpha; weight += dark;
         }
         return area;
       };
       const area = sheet.despeck ? gather(base, X0, Y0, X1, Y1, 0, 0, base.width, base.height)
         : gather(image, box.x0 + (X0 - left) / scale, box.y0 + (Y0 - top) / scale, box.x0 + (X1 - left) / scale, box.y0 + (Y1 - top) / scale, box.x0, box.y0, box.x1, box.y1);
       if (area > 0 && a > 0) {
-        const o = (j * cell.width + i) * 4; cell.data[o] = r / a; cell.data[o + 1] = g / a; cell.data[o + 2] = b / a;
+        const o = (j * cell.width + i) * 4; cell.data[o] = r / weight; cell.data[o + 1] = g / weight; cell.data[o + 2] = b / weight;
         cover[j * cell.width + i] = a / area; most = Math.max(most, a / area);
       }
     }
@@ -279,14 +283,18 @@ export function indexCell(cell: Cell, palette: readonly number[][]): Uint8Array 
   return out;
 }
 
-export interface LadderBuild { readonly ladder: SpriteLadder; readonly data: Uint8Array; readonly used: string[]; readonly missing: string[]; readonly palettes: number[][][];
-  /** The SORA marks replaced by the exact artwork, by sheet. */ readonly stamped: Record<string, StampedMark[]> }
-/** `only`: build just these rows (a quick look); `sharp`: the small levels' sharpening. */
-export function buildLadder(only?: ReadonlySet<string>, sharp = .35): LadderBuild {
-  const ladder = spriteLadder(), data = new Uint8Array(ladder.width * ladder.height), used: string[] = [], missing: string[] = [];
-  const stamped: Record<string, StampedMark[]> = {};
-  const rows = new Map<number, { column: number; cells: Cell[] }[]>();
-  for (const sheet of LADDER_SHEETS) {
+/** Every frame of every row at every level as ladder bytes, with the rows' palettes: what a ladder image is packed from. */
+export interface LadderCells {
+  /** By row: its frames (`bytes[k]` is level k's cell, `width[k]` texels wide). */
+  readonly rows: Map<number, { readonly column: number; readonly bytes: Uint8Array[]; readonly width: number[] }[]>;
+  readonly palettes: number[][][]; readonly used: string[]; readonly missing: string[];
+  /** The SORA marks replaced by the exact artwork, by sheet. */ readonly stamped: Record<string, StampedMark[]>;
+}
+/** `sheets`: what to build from; `only`: just these rows (a quick look); `sharp`: the small levels' sharpening; `lines`: see frameLevels. */
+export function ladderCells(sheets: readonly Sheet[] = LADDER_SHEETS, only?: ReadonlySet<string>, sharp = .35, lines = 0): LadderCells {
+  const ladder = spriteLadder(), used: string[] = [], missing: string[] = [], stamped: Record<string, StampedMark[]> = {};
+  const cells = new Map<number, { column: number; cells: Cell[] }[]>();
+  for (const sheet of sheets) {
     if (only && !sheet.frames.some(frame => only.has(frame.row))) continue;
     const file = join(SHEETS, sheet.file);
     if (!existsSync(file)) { missing.push(sheet.file); continue; }
@@ -302,22 +310,33 @@ export function buildLadder(only?: ReadonlySet<string>, sharp = .35): LadderBuil
       if (only && !only.has(frame.row)) continue;
       const box = cellBox(frame.from);
       if (!box) throw new Error(`${sheet.file}: cell ${frame.from} is empty.`);
-      const cells = frameLevels(sheet, image, box, scale, !!frame.wide, ladder);
-      cells.forEach((cell, k) => { if (k > 0) sharpen(cell, sharp); });
+      const levels = frameLevels(sheet, image, box, scale, !!frame.wide, ladder, lines);
+      levels.forEach((cell, k) => { if (k > 0) sharpen(cell, sharp); });
       const row = ladderRow(frame.row);
-      if (!rows.has(row)) rows.set(row, []);
-      rows.get(row)!.push({ column: frame.column, cells });
+      if (!cells.has(row)) cells.set(row, []);
+      cells.get(row)!.push({ column: frame.column, cells: levels });
     }
   }
-  const palettes: number[][][] = [];
-  for (const [row, frames] of rows) {
+  const palettes: number[][][] = [], rows: LadderCells['rows'] = new Map();
+  for (const [row, frames] of cells) {
     // The palette comes from the three largest levels, where the drawing's own colours dominate the blends.
     const palette = rowPalette(frames.flatMap(frame => frame.cells.slice(0, 3)), SPRITE_LADDER_COLOURS - 1);
     palettes[row] = palette;
-    palette.forEach((colour, i) => { for (let k = 0; k < 3; k++) data[(ladder.palette.y + row) * ladder.width + ladder.palette.x + (i + 1) * 3 + k] = colour[k]!; });
-    for (const frame of frames) frame.cells.forEach((cell, k) => {
-      const level = ladder.levels[k]!, bytes = indexCell(cell, palette), x0 = level.x + frame.column * level.cellWidth, y0 = level.y + row * level.cellHeight;
-      for (let y = 0; y < cell.height; y++) data.set(bytes.subarray(y * cell.width, (y + 1) * cell.width), (y0 + y) * ladder.width + x0);
+    rows.set(row, frames.map(frame => ({ column: frame.column, bytes: frame.cells.map(cell => indexCell(cell, palette)), width: frame.cells.map(cell => cell.width) })));
+  }
+  return { rows, palettes, used, missing, stamped };
+}
+
+export interface LadderBuild { readonly ladder: SpriteLadder; readonly data: Uint8Array; readonly used: string[]; readonly missing: string[]; readonly palettes: number[][][];
+  /** The SORA marks replaced by the exact artwork, by sheet. */ readonly stamped: Record<string, StampedMark[]> }
+/** Round 21's ladder image (one texture): `only`: build just these rows (a quick look); `sharp`: the small levels' sharpening. */
+export function buildLadder(only?: ReadonlySet<string>, sharp = .35): LadderBuild {
+  const ladder = spriteLadder(), data = new Uint8Array(ladder.width * ladder.height), { rows, palettes, used, missing, stamped } = ladderCells(LADDER_SHEETS, only, sharp);
+  for (const [row, frames] of rows) {
+    palettes[row]!.forEach((colour, i) => { for (let k = 0; k < 3; k++) data[(ladder.palette.y + row) * ladder.width + ladder.palette.x + (i + 1) * 3 + k] = colour[k]!; });
+    for (const frame of frames) frame.bytes.forEach((bytes, k) => {
+      const level = ladder.levels[k]!, width = frame.width[k]!, x0 = level.x + frame.column * level.cellWidth, y0 = level.y + row * level.cellHeight;
+      for (let y = 0; y < level.cellHeight; y++) data.set(bytes.subarray(y * width, (y + 1) * width), (y0 + y) * ladder.width + x0);
     });
   }
   return { ladder, data, used, missing, palettes, stamped };
@@ -340,7 +359,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const only = arg('--rows') ? new Set(arg('--rows')!.split(',')) : undefined;
   const started = Date.now(), build = buildLadder(only), { ladder } = build;
   if (build.missing.length && !only) { console.error(`Missing sheets in art/street-sprites: ${build.missing.join(', ')}. Not writing the ladder.`); process.exit(1); }
-  const out = arg('--out') ?? (only ? undefined : join(root, LADDER_FILE));
+  // The round-21 image is shipped: it is written only where it is missing, or to --out (round 22 builds its own, build-street-sprites-r22.ts).
+  const out = arg('--out') ?? (only || existsSync(join(root, LADDER_FILE)) ? undefined : join(root, LADDER_FILE));
   if (out) {
     mkdirSync(dirname(out), { recursive: true });
     const grey = { colorType: 0, inputColorType: 0, bitDepth: 8, inputHasAlpha: false } as const;

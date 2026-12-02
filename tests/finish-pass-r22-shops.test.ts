@@ -256,7 +256,7 @@ test('round twenty-two shops: by day the fronts are the daylight painting, by ni
   assert.ok(materials.includes('material.userData.ready = Promise.all([night, dayReady]).then(() => undefined);'));
   assert.ok(index.includes('get shopDay(): THREE.Vector4 { return shopTileDay.value; }'));
   assert.ok(index.includes('const next = shopTilesFailed.value ? 0 : Math.max(0, Math.min(2, Math.round(value)));'));
-  assert.ok(world.includes("asset('r22/shops/shopfronts-v2-night.webp'), asset('r21/people/street-people-ladder-v1.png'), asset('r22/shops/shopfronts-v2-day.webp'));"));
+  assert.ok(world.includes("asset('r22/shops/shopfronts-v2-night.webp'), asset('r21/people/street-people-ladder-v1.png'), asset('r22/shops/shopfronts-v2-day.webp'),"));
   // Both atlases are built in the same tile order, under 4096 texels a side.
   assert.ok(script.includes("for (const [name, list] of [['night', SHOP_TILE_SHEETS], ['day', SHOP_TILE_DAY_SHEETS]] as const) {"));
   assert.ok(columns * (width + pad * 2) <= 4096 && ATLAS_H <= 4096);

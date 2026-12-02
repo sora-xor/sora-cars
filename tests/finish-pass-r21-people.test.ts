@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import pngjs from 'pngjs';
 import { createPeriodCityLayout } from '../src/game/three/period-city/layout';
-import { PEOPLE_LOOK, PEOPLE_LOOK_OFF, PeriodPeople } from '../src/game/three/period-city/people';
-import { SPRITE_ATLAS, SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER_COLOURS, SPRITE_LADDER_EXTRA_ROWS, SPRITE_LADDER_INK, SPRITE_LADDER_ROWS, SPRITE_LADDER_UNITS,
+import { PEOPLE_LOOK, PEOPLE_LOOK_OFF, PEOPLE_LOOK_R21, PeriodPeople } from '../src/game/three/period-city/people';
+import { SPRITE_ATLAS, SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER1_ROW_COUNT, SPRITE_LADDER_COLOURS, SPRITE_LADDER_EXTRA_ROWS, SPRITE_LADDER_INK, SPRITE_LADDER_ROWS, SPRITE_LADDER_UNITS,
   SPRITE_ROWS, ladderRow, spriteLadder, spriteRow } from '../src/game/three/period-city/street-sprites';
 import { EMBLEM_SHEETS, indexCell, LADDER_FILE, LADDER_SHEETS, rowPalette, stampEmblems } from '../scripts/build-street-sprites-r21';
 
@@ -15,7 +15,9 @@ const kanda = createPeriodCityLayout({ length: 1200, circuit: false, poses: stra
 
 test('round twenty-one: the ladder keeps the shipped rows in place, adds its own after them, and its levels step by about 1/sqrt(2)', () => {
   SPRITE_ROWS.forEach((row, i) => { assert.equal(SPRITE_LADDER_ROWS[i], row); assert.equal(ladderRow(row.name), spriteRow(row.name)); });
-  assert.equal(SPRITE_LADDER_ROWS.length, SPRITE_ROWS.length + SPRITE_LADDER_EXTRA_ROWS.length);
+  // Round 22 added rows after these; round 21's image holds the first SPRITE_LADDER1_ROW_COUNT.
+  assert.equal(SPRITE_LADDER1_ROW_COUNT, SPRITE_ROWS.length + SPRITE_LADDER_EXTRA_ROWS.length);
+  assert.equal(SPRITE_LADDER1_ROW_COUNT, 51);
   for (const name of ['umbrella-schoolgirl', 'umbrella-schoolboy', 'umbrella-youth', 'umbrella-housewife', 'shopper', 'obaachan-painted', 'umbrella-obaachan',
     'umbrella-trench', 'umbrella-office-lady', 'umbrella-denim', 'umbrella-old-man'])
     assert.ok(ladderRow(name) >= SPRITE_ROWS.length, `${name} is a ladder-only row`);
@@ -26,11 +28,11 @@ test('round twenty-one: the ladder keeps the shipped rows in place, adds its own
   }
   // Every row's sheet is listed for the builder.
   const built = new Set(LADDER_SHEETS.flatMap(sheet => sheet.frames.map(frame => frame.row)));
-  for (const { name } of SPRITE_LADDER_ROWS) assert.ok(built.has(name), `no sheet builds ${name}`);
+  for (const { name } of SPRITE_LADDER_ROWS.slice(0, SPRITE_LADDER1_ROW_COUNT)) assert.ok(built.has(name), `no sheet builds ${name}`);
 });
 
 test('round twenty-one: the ladder image holds every level and the palettes without overlap', () => {
-  const ladder = spriteLadder(), rows = SPRITE_LADDER_ROWS.length;
+  const ladder = spriteLadder(), rows = SPRITE_LADDER1_ROW_COUNT;
   const boxes = [...ladder.levels.map(level => ({ x0: level.x, y0: level.y, x1: level.x + level.cellWidth * SPRITE_COLUMNS, y1: level.y + level.cellHeight * rows })),
     { x0: ladder.palette.x, y0: ladder.palette.y, x1: ladder.palette.x + SPRITE_LADDER_COLOURS * 3, y1: ladder.palette.y + rows }];
   boxes.forEach((a, i) => {
@@ -53,7 +55,7 @@ test('round twenty-one: the shipped ladder has every frame at every size, in its
     bike: [[0, true], [2, false], [3, false]],
     deer: [[0, true], [2, true], [4, true], [6, true], [8, true], [10, true], [12, false], [13, false], [14, false], [15, false]],
   };
-  SPRITE_LADDER_ROWS.forEach(({ name, layout }, row) => {
+  SPRITE_LADDER_ROWS.slice(0, SPRITE_LADDER1_ROW_COUNT).forEach(({ name, layout }, row) => {
     // The palette: colours 1.. in use, none of them left black-on-black by accident.
     let colours = 0;
     for (let i = 1; i < SPRITE_LADDER_COLOURS; i++) {
@@ -104,10 +106,11 @@ test('round twenty-one: a cell snaps to its palette, and its rim carries the ink
 });
 
 test('round twenty-one: the look defaults, and every field at its off value is the round-20 picture', async () => {
-  assert.deepEqual(PEOPLE_LOOK_OFF, { crisp: 0, levelBias: 0, snap: 0, shape: 0, ink: 0, rim: 0, cap: 0, lift: .1, painted: 0, crowd: 0 });
-  assert.deepEqual(PEOPLE_LOOK, { crisp: 1, levelBias: 0, snap: 1, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 1 });
+  assert.deepEqual(PEOPLE_LOOK_OFF, { crisp: 0, levelBias: 0, snap: 0, shape: 0, ink: 0, rim: 0, cap: 0, lift: .1, painted: 0, crowd: 0, ladder: 1, tint: 0, shopRim: 0 });
+  // Round 21's look, kept as round 22's "before" (tests/finish-pass-r22-people.test.ts has the current defaults).
+  assert.deepEqual(PEOPLE_LOOK_R21, { crisp: 1, levelBias: 0, snap: 1, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 1, ladder: 1, tint: 0, shopRim: 0 });
   // With a ladder the round's look is on; without one the atlas draws the crowd (crisp and painted need the ladder).
-  assert.deepEqual(new PeriodPeople(undefined, 'ladder.png').options(), PEOPLE_LOOK);
+  assert.deepEqual(new PeriodPeople(undefined, 'ladder.png').options(), { ...PEOPLE_LOOK, ladder: 1 });
   const plain = new PeriodPeople();
   assert.equal(plain.options().crisp, 0); assert.equal(plain.options().painted, 0); assert.equal(plain.options().shape, 0);
   await plain.configure({ crowd: 0 });
@@ -166,6 +169,7 @@ const total = (seen: Map<string, number>) => [...seen.values()].reduce((a, b) =>
 
 test('round twenty-one: the new crowd fills the shopping street, opens more umbrellas in the rain, and falls back to shipped rows without the ladder', async () => {
   const ladder = new PeriodPeople(undefined, 'ladder.png');
+  await ladder.configure({ crowd: 1 });   // round 21's crowd
   const dry = rows(ladder, 0), wet = rows(ladder, 1);
   assert.ok(dry.has('shopper'), 'no shoppers in Kanda');
   // The repainted grandmother stands in for the shipped one, wet or dry.
@@ -187,7 +191,7 @@ test('round twenty-one: the new crowd fills the shopping street, opens more umbr
   for (const seen of [rows(ladder, 0), rows(ladder, 1)]) for (const name of seen.keys()) assert.ok(SPRITE_ROWS.some(row => row.name === name), `${name} is not in the shipped atlas`);
   // The shipped crowd is the same crowd from the atlas or from the ladder's shipped rows.
   const off = new PeriodPeople(); await off.configure(PEOPLE_LOOK_OFF);
-  await ladder.configure({ ...PEOPLE_LOOK, crowd: 0, painted: 0 });
+  await ladder.configure({ ...PEOPLE_LOOK_R21, crowd: 0, painted: 0 });
   assert.deepEqual(rows(off, 1), rows(ladder, 1));
   assert.deepEqual(rows(off, 0), rows(ladder, 0));
 });
@@ -195,16 +199,17 @@ test('round twenty-one: the new crowd fills the shopping street, opens more umbr
 test('round twenty-one people: the ladder is warmed before GO, and a failed or oversized ladder keeps the atlas look', async () => {
   const [people, warmup, index, world] = await Promise.all([source('game/three/period-city/people.ts'), source('game/three/shader-warmup.ts'),
     source('game/three/period-city/index.ts'), source('game/three/world.ts')]);
-  // The ladder is bound only through onBeforeCompile, so the material lists it for the warm-up's texture upload.
-  assert.ok(people.includes('material.userData.warmTextures = [ladder];'));
+  // The ladder is bound only through onBeforeCompile, so the material lists its textures for the warm-up's upload.
+  assert.ok(people.includes('this.material.userData.warmTextures = this.look.crisp >= .5 ? [...textures] : [];'));
   assert.ok(warmup.includes('const warm = (surface as THREE.Material).userData?.warmTextures;'));
-  // Taller than MAX_TEXTURE_SIZE, three.js would rescale it and lose the palette indices: draw from the atlas instead.
+  // Larger than MAX_TEXTURE_SIZE, three.js would rescale it and lose the palette indices: it is not drawn.
   assert.ok(people.includes('if (Math.max(image?.width ?? 0, image?.height ?? 0) > this.maxTextureSize)'));
   assert.ok(index.includes('set maxTextureSize(texels: number) { this.people.maxTextureSize = texels; }'));
   assert.ok(world.includes('this.periodCity.maxTextureSize = this.renderer.capabilities.maxTextureSize;'));
-  // Once failed, the look stays on the atlas: a later configure cannot turn an empty ladder back on.
-  const crowd = new PeriodPeople(undefined, undefined);
-  (crowd as unknown as { ladderFailed: boolean }).ladderFailed = true;
+  // Once failed, the look stays on the atlas: a later configure cannot turn a ladder that cannot be drawn back on.
+  const crowd = new PeriodPeople(undefined, 'ladder.png');
+  assert.equal(crowd.options().crisp, 1);
+  (crowd as unknown as { ladders: Record<number, { failed: boolean }> }).ladders[1]!.failed = true;
   await crowd.configure({ ...PEOPLE_LOOK });
   assert.equal(crowd.options().crisp, 0);
   assert.equal(crowd.options().painted, 0);
