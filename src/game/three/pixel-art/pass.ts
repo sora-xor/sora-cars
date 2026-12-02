@@ -148,6 +148,8 @@ export interface PixelArtPass {
   options(): PixelArtOptions;
   /** Live shared asphalt-relief strength, without allocating a settings snapshot each frame. */
   readonly roadReliefStrength: number;
+  /** Whether the wet road is painted (wetPaint with the waves on), for the tail-lamp streak mesh; no snapshot allocated. */
+  readonly wetPaintActive: boolean;
   setDebugView(view: PixelArtDebugView): void;
   debugView(): PixelArtDebugView;
   /** Insert an art-resolution stage after a named stage (resolve, normals, grade, quantize, ...). */
@@ -512,6 +514,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     },
     options: () => ({ ...settings }),
     get roadReliefStrength() { return settings.roadRelief; },
+    get wetPaintActive() { return settings.wetPaint > 0 && settings.wetWaves > 0 && settings.wetGround > 0; },
     setDebugView(view) {
       const index = PIXEL_ART_DEBUG_VIEWS.indexOf(view);
       if (index < 0 || disposed) return;
