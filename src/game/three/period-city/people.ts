@@ -3,7 +3,8 @@ import { ManagedTextureLoader } from '../asset-texture-loader';
 import { hashInts, poseAt, seeded, type PeriodCityLayout, type PeriodDistrict, type PeriodLocals, type PeriodSide } from './layout';
 import { cityNight } from './materials';
 import { streetCrossings } from './street';
-import { SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER_ROWS, SPRITE_LAYOUT, SPRITE_PIXELS_PER_METRE, SPRITE_ROWS, ladderRow, spriteLadder, spriteRow } from './street-sprites';
+import { SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER1_ROW_COUNT, SPRITE_LADDER_ROWS, SPRITE_LADDER_UNITS, SPRITE_LAYOUT, SPRITE_PIXELS_PER_METRE, SPRITE_ROWS, ladderRow, spriteLadderLayout, spriteRow,
+  type SpriteLadderLayout } from './street-sprites';
 
 /**
  * People on the 1986 streets as pixel-art sprites (street-sprites.ts):
@@ -54,11 +55,22 @@ export interface PeopleLook {
   lift: number;
   /** 1: repainted rows stand in for their shipped rows (needs `crisp`: only the ladder holds them). */
   painted: number;
-  /** 1: the round's crowds: more umbrellas on wet nights (standing figures too), shoppers, fuller shopping streets. */
+  /**
+   * 1: round 21's crowd (cast anew: more umbrellas on wet nights, standing figures too; shoppers; fuller shopping streets).
+   * 2: round 22's: the shipped crowd in its places, in street clothes where it was cast as fans or crew, each under an
+   * umbrella of their own that opens at its own wetness, joined by more passers-by on the shopping streets.
+   */
   crowd: number;
+  /**
+   * Which ladder `crisp` draws from. 1: round 21's single image (7344 texels tall: not drawn where textures stop at 4096).
+   * 2: round 22's two images within 4096 a side, its commonest walkers repainted in neutral light.
+   */
+  ladder: number;
 }
-export const PEOPLE_LOOK_OFF: PeopleLook = { crisp: 0, levelBias: 0, snap: 0, shape: 0, ink: 0, rim: 0, cap: 0, lift: .1, painted: 0, crowd: 0 };
-export const PEOPLE_LOOK: PeopleLook = { crisp: 1, levelBias: 0, snap: 1, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 1 };
+export const PEOPLE_LOOK_OFF: PeopleLook = { crisp: 0, levelBias: 0, snap: 0, shape: 0, ink: 0, rim: 0, cap: 0, lift: .1, painted: 0, crowd: 0, ladder: 1 };
+/** Round 21's look: the round-22 picture's "before". */
+export const PEOPLE_LOOK_R21: PeopleLook = { crisp: 1, levelBias: 0, snap: 1, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 1, ladder: 1 };
+export const PEOPLE_LOOK: PeopleLook = { ...PEOPLE_LOOK_R21, snap: 0, crowd: 2, ladder: 2 };
 /** Repainted rows (ladder only) and the shipped rows they stand in for. */
 const PAINTED: Readonly<Record<string, string>> = { obaachan: 'obaachan-painted' };
 
@@ -98,11 +110,27 @@ const UMBRELLA_WETNESS = .7;
 const UMBRELLAS_R21: Readonly<Record<string, string>> = { ...UMBRELLAS, trench: 'umbrella-trench', 'office-lady': 'umbrella-office-lady',
   housewife: 'umbrella-housewife', shopper: 'umbrella-woman', schoolgirl: 'umbrella-schoolgirl', schoolboy: 'umbrella-schoolboy', youth: 'umbrella-youth',
   denim: 'umbrella-denim', obaachan: 'umbrella-obaachan', 'old-man': 'umbrella-old-man' };
-/** The round-21 crowd: shoppers among each shopping street's walkers (their share), and how much fuller its pavements are. */
-const SHOPPING: Partial<Record<PeriodDistrict, { readonly shoppers: number; readonly fuller: number }>> = {
-  kanda: { shoppers: .09, fuller: .8 }, town: { shoppers: .06, fuller: .6 }, onsen: { shoppers: .03, fuller: .6 }, nikko: { shoppers: .03, fuller: .5 },
-  residential: { shoppers: .04, fuller: .15 }, office: { shoppers: 0, fuller: .2 },
+/** Round 22's umbrellas: the onsen town's yukata strollers take the inn's paper umbrellas too (rows of the round-22 ladder only). */
+const UMBRELLAS_R22: Readonly<Record<string, string>> = { ...UMBRELLAS_R21, 'yukata-woman': 'umbrella-yukata-woman', 'yukata-man': 'umbrella-yukata-man' };
+/**
+ * Shopping streets. Round 21 (`crowd` 1): shoppers among the walkers (`shoppers`, their share) and `fuller` pavements.
+ * Round 22 (`crowd` 2): the shipped crowd keeps its places and `busy` x the district's density more walkers join it at
+ * each 6 m station and side, a fifth to a tenth of them shoppers, with pairs stopped before the shop fronts.
+ */
+const SHOPPING: Partial<Record<PeriodDistrict, { readonly shoppers: number; readonly fuller: number; readonly busy: number; readonly bags: number }>> = {
+  kanda: { shoppers: .09, fuller: .8, busy: .8, bags: .2 }, town: { shoppers: .06, fuller: .6, busy: 1.2, bags: .15 },
+  onsen: { shoppers: .03, fuller: .6, busy: .7, bags: .06 }, nikko: { shoppers: .03, fuller: .5, busy: 1.1, bags: .1 },
+  residential: { shoppers: .04, fuller: .15, busy: .15, bags: .1 }, office: { shoppers: 0, fuller: .2, busy: .2, bags: 0 },
 };
+/**
+ * Round 22: SORA's fans and crew belong at the start line and the kerb (cheering at the crossings); a walker cast as
+ * one on an ordinary pavement wears street clothes. No draw is spent on it, so everyone keeps their place.
+ */
+const STREET_CLOTHES: Readonly<Record<string, string>> = { fan: 'youth', crew: 'denim' };
+/** Those who join a shopping street in round 22 are ordinary passers-by. */
+const NOT_JOINING: ReadonlySet<string> = new Set(['fan', 'crew', 'drunk', 'police']);
+/** Round 22: umbrellas open one by one as the road wets, each at its own wetness within this range (the shipped crowd: all at UMBRELLA_WETNESS). */
+const UMBRELLA_RANGE = [.45, .65] as const;
 const GANG = ['bosozoku', 'bosozoku-black'] as const;
 const CYCLED: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'residential', 'office', 'onsen', 'nikko']);
 /** Walker actions (the shader's spriteA.z): standing, walking, a drunk's sway; cats sit, walk or curl up (a monkey eats);
@@ -126,6 +154,7 @@ interface Figure {
   facing: number;
   /** Walkers pace `span` metres at `speed`. */ span: number; speed: number;
   /** The same walker under an open umbrella, for wet roads (-1 none). */ wet: number;
+  /** The road wetness at which the umbrella opens (UMBRELLA_WETNESS unless given). */ wetAt?: number;
   /** Animation cycles per second. */ rate: number;
   /** Ground shadow: half-width and half-length in metres. */ shadow: readonly [number, number];
   /** Metres above the pavement, for a monkey on the guard rail (no shadow). */ lift?: number;
@@ -234,10 +263,16 @@ export class PeriodPeople {
   private readonly bufferSize = new THREE.Vector2();
   private readonly atlas: THREE.Texture;
   private atlasReady: Promise<void> | null = null;
-  private readonly ladder = new THREE.Texture();
-  private ladderReady: Promise<void> | null = null;
-  /** Set when the ladder cannot be drawn (it failed to load, or is taller than the GPU's textures): the look stays on the atlas. */
-  private ladderFailed = false;
+  /** The ladders by version: their image URLs and textures, where everything sits, and whether they can be drawn. */
+  private readonly ladders: Record<1 | 2, { readonly urls: readonly string[]; readonly textures: THREE.Texture[]; readonly layout: SpriteLadderLayout;
+    ready: Promise<void> | null; /** It failed to load, or is larger than the GPU's textures. */ failed: boolean }>;
+  /** The ladder as the shader reads it: its two textures (one image twice for version 1), each level's place and blocks, the palettes' place. */
+  private readonly ladderA = { value: new THREE.Texture() };
+  private readonly ladderB = { value: new THREE.Texture() };
+  private readonly levelPlaces = { value: SPRITE_LADDER_UNITS.map(() => new THREE.Vector4()) };
+  private readonly levelBlocks = { value: SPRITE_LADDER_UNITS.map(() => new THREE.Vector3()) };
+  private readonly palettePlace = { value: new THREE.Vector3() };
+  private readonly material: THREE.MeshStandardMaterial;
   /** The renderer's MAX_TEXTURE_SIZE (world.ts sets it): a taller ladder would be rescaled by three.js and its palette indices lost. */
   maxTextureSize = Infinity;
   private readonly cache = new Map<number, Figure[]>();
@@ -257,54 +292,57 @@ export class PeriodPeople {
   private readonly paintedRows: readonly (number | undefined)[] = SPRITE_LADDER_ROWS.map(row => PAINTED[row.name] === undefined ? undefined : ladderRow(PAINTED[row.name]!));
 
   /**
-   * `atlasUrl`: the street-people sprite atlas (public/assets/sprites/street-people.png); `ladderUrl`: its size ladder
-   * (public/assets/r21/people/street-people-ladder-v1.png, scripts/build-street-sprites-r21.ts). With a ladder the
-   * round's look is on and the atlas loads only if `configure` turns `crisp` off.
+   * `atlasUrl`: the street-people sprite atlas (public/assets/sprites/street-people.png); `ladderUrl`: round 21's size
+   * ladder (public/assets/r21/people/street-people-ladder-v1.png); `ladder2Urls`: round 22's two images
+   * (public/assets/r22/people/street-people-ladder-v2-a.png and -b.png, scripts/build-street-sprites-r22.ts). With a
+   * ladder the round's look is on, and the atlas (or the other ladder) loads only if `configure` asks for it.
    */
-  constructor(private readonly atlasUrl?: string, ladderUrl?: string) {
-    const browser = typeof document !== 'undefined';
-    this.look = ladderUrl ? { ...PEOPLE_LOOK } : { ...PEOPLE_LOOK_OFF, crowd: PEOPLE_LOOK.crowd };
+  constructor(private readonly atlasUrl?: string, ladderUrl?: string, ladder2Urls?: readonly string[]) {
+    this.look = ladder2Urls?.length ? { ...PEOPLE_LOOK } : ladderUrl ? { ...PEOPLE_LOOK, ladder: 1 } : { ...PEOPLE_LOOK_OFF, crowd: PEOPLE_LOOK.crowd };
     this.atlas = new THREE.Texture();
     this.atlas.colorSpace = THREE.SRGBColorSpace; this.atlas.magFilter = THREE.NearestFilter; this.atlas.minFilter = THREE.LinearMipmapLinearFilter;
     this.atlas.name = 'SORA street people';
-    if (!ladderUrl) void this.loadAtlas();
+    if (!ladderUrl && !ladder2Urls?.length) void this.loadAtlas();
     // One byte to a texel: the palette index, with the rim's ink bit (street-sprites.ts).
-    const ladder = this.ladder;
-    ladder.format = THREE.RedFormat; ladder.type = THREE.UnsignedByteType; ladder.colorSpace = THREE.NoColorSpace;
-    ladder.magFilter = ladder.minFilter = THREE.NearestFilter; ladder.generateMipmaps = false; ladder.flipY = false; ladder.unpackAlignment = 1;
-    ladder.name = 'SORA street people (size ladder)';
-    const fail = (why: string, error?: unknown) => {
-      console.error(`The street-people size ladder ${why}; drawing from the atlas.`, error ?? '');
-      this.ladderFailed = true;
-      return this.configure({ crisp: 0, painted: 0 });
+    const texture = (name: string) => {
+      const ladder = new THREE.Texture();
+      ladder.format = THREE.RedFormat; ladder.type = THREE.UnsignedByteType; ladder.colorSpace = THREE.NoColorSpace;
+      ladder.magFilter = ladder.minFilter = THREE.NearestFilter; ladder.generateMipmaps = false; ladder.flipY = false; ladder.unpackAlignment = 1;
+      ladder.name = name;
+      return ladder;
     };
-    if (ladderUrl && browser) this.ladderReady = new Promise(resolve => new ManagedTextureLoader().load(ladderUrl, texture => {
-      const image = texture.image as { width?: number; height?: number } | undefined;
-      if (Math.max(image?.width ?? 0, image?.height ?? 0) > this.maxTextureSize) { void fail(`exceeds this GPU's ${this.maxTextureSize}-texel textures`).then(resolve); return; }
-      ladder.image = texture.image; ladder.needsUpdate = true; resolve();
-    }, undefined, error => { void fail('failed to load', error).then(resolve); }));
+    this.ladders = {
+      1: { urls: ladderUrl ? [ladderUrl] : [], textures: [texture('SORA street people (size ladder)')], layout: spriteLadderLayout(1), ready: null, failed: false },
+      2: { urls: ladder2Urls ?? [], textures: [texture('SORA street people (size ladder 2, level 0)'), texture('SORA street people (size ladder 2, levels 1-8)')],
+        layout: spriteLadderLayout(2), ready: null, failed: false },
+    };
     this.syncLook();
     const quad = new THREE.PlaneGeometry(1, 1); quad.translate(0, .5, 0);
     this.cellA = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4);
     this.cellB = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4);
     for (const attribute of [this.cellA, this.cellB]) attribute.setUsage(THREE.DynamicDrawUsage);
     quad.setAttribute('spriteA', this.cellA); quad.setAttribute('spriteB', this.cellB);
-    const material = new THREE.MeshStandardMaterial({ map: this.atlas, alphaTest: .5, roughness: 1, metalness: 0 });
+    const material = this.material = new THREE.MeshStandardMaterial({ map: this.atlas, alphaTest: .5, roughness: 1, metalness: 0 });
     material.name = 'period-city-street-sprites';
-    // The ladder reaches the shader only as a uniform: list it so the race's warm-up uploads it before GO (shader-warmup.ts).
-    material.userData.warmTextures = [ladder];
-    const L = SPRITE_LAYOUT, levels = spriteLadder(), glsl = (value: number) => Number.isInteger(value) ? `${value}.` : String(value);
+    // The ladder reaches the shader only as uniforms: applyLadder lists its textures in material.userData.warmTextures so
+    // the race's warm-up uploads them before GO (shader-warmup.ts).
+    this.applyLadder();
+    if (this.look.crisp >= .5) void this.loadLadder(this.look.ladder >= 1.5 ? 2 : 1);
+    const L = SPRITE_LAYOUT, LEVELS = SPRITE_LADDER_UNITS.length;
     material.onBeforeCompile = shader => {
       shader.uniforms.spriteTime = this.time; shader.uniforms.spriteNight = cityNight;
-      shader.uniforms.spriteLadder = { value: ladder }; shader.uniforms.spriteLook = this.lookA; shader.uniforms.spriteShade = this.lookB;
+      shader.uniforms.spriteLadderA = this.ladderA; shader.uniforms.spriteLadderB = this.ladderB;
+      shader.uniforms.spriteLevels = this.levelPlaces; shader.uniforms.spriteBlocks = this.levelBlocks; shader.uniforms.spritePalette = this.palettePlace;
+      shader.uniforms.spriteLook = this.lookA; shader.uniforms.spriteShade = this.lookB;
       shader.uniforms.spriteArt = this.art;
       shader.vertexShader = shader.vertexShader
         .replace('void main() {', /* glsl */ `uniform float spriteTime; uniform vec4 spriteLook; uniform vec3 spriteArt;
 attribute vec4 spriteA; attribute vec4 spriteB;
 // The ladder: the frame's cell (texel origin and size) at the level chosen for the figure's size on screen; the row,
 // +1 or -1 for a mirrored profile, the frame's width in cells and the figure's height in art cells; 1 for a person.
-flat out vec4 vSpriteCell; flat out vec4 vSpriteInfo; flat out float vSpritePerson; out vec2 vSpriteUv;
-const vec4 SPRITE_LEVELS[${levels.levels.length}] = vec4[${levels.levels.length}](${levels.levels.map(l => `vec4(${glsl(l.x)}, ${glsl(l.y)}, ${glsl(l.cellWidth)}, ${glsl(l.cellHeight)})`).join(', ')});
+flat out vec4 vSpriteCell; flat out vec4 vSpriteInfo; flat out float vSpritePerson; flat out float vSpriteTexture; out vec2 vSpriteUv;
+// Each level's first cell and cell size; its rows to a block, the blocks' spacing and its texture (street-sprites.ts SpriteLadderPlace).
+uniform vec4 spriteLevels[${LEVELS}]; uniform vec3 spriteBlocks[${LEVELS}];
 vec4 spriteFoot = vec4(0.);
 // Toward the camera across the ground, from the sprite's foot.
 vec2 spriteToCamera() {
@@ -352,12 +390,14 @@ void main() {`)
           vec4 head = projectionMatrix * viewMatrix * (foot + vec4(0., height, 0., 0.));
           float cells = abs(head.y / head.w - spriteFoot.y / spriteFoot.w) * .5 * spriteArt.z / max(spriteArt.x, 1.);
           int level = 0; float least = 1e9;
-          for (int k = 0; k < ${levels.levels.length}; k++) {
-            float miss = abs(log2(SPRITE_LEVELS[k].w / max(cells, .001)) - spriteLook.y);
+          for (int k = 0; k < ${LEVELS}; k++) {
+            float miss = abs(log2(spriteLevels[k].w / max(cells, .001)) - spriteLook.y);
             if (miss < least) { least = miss; level = k; }
           }
-          vec4 at = SPRITE_LEVELS[level];
-          vSpriteCell = vec4(at.x + column * at.z, at.y + spriteA.x * at.w, at.z * wide, at.w);
+          vec4 at = spriteLevels[level]; vec3 blocks = spriteBlocks[level];
+          float block = floor((spriteA.x + .5) / blocks.x);
+          vSpriteCell = vec4(at.x + block * blocks.y + column * at.z, at.y + (spriteA.x - block * blocks.x) * at.w, at.z * wide, at.w);
+          vSpriteTexture = blocks.z;
           vSpriteInfo = vec4(spriteA.x, mirrored > .5 ? -1. : 1., wide, cells * ${(117 / 144).toFixed(4)});
           vSpritePerson = sheet < ${L.cat - .5} || abs(sheet - ${L.rider}.) < .5 ? 1. : 0.;
           vSpriteUv = vec2(u, 1. - uv.y);
@@ -369,10 +409,12 @@ void main() {`)
           gl_Position.xy += (floor(pixel / spriteArt.x + .5) * spriteArt.x - pixel) / (spriteArt.yz * .5) * gl_Position.w;
         }`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('void main() {', /* glsl */ `uniform float spriteNight; uniform sampler2D spriteLadder; uniform vec4 spriteLook; uniform vec4 spriteShade; uniform vec3 spriteArt;
-flat in vec4 vSpriteCell; flat in vec4 vSpriteInfo; flat in float vSpritePerson; in vec2 vSpriteUv;
+        .replace('void main() {', /* glsl */ `uniform float spriteNight; uniform sampler2D spriteLadderA; uniform sampler2D spriteLadderB; uniform vec3 spritePalette;
+uniform vec4 spriteLook; uniform vec4 spriteShade; uniform vec3 spriteArt;
+flat in vec4 vSpriteCell; flat in vec4 vSpriteInfo; flat in float vSpritePerson; flat in float vSpriteTexture; in vec2 vSpriteUv;
 // The ladder texel's byte: the row's palette index (0 clear) and the rim's ink bit.
-int spriteByte(ivec2 texel) { return int(texelFetch(spriteLadder, texel, 0).r * 255. + .5); }
+int spriteByte(ivec2 texel) { return int((vSpriteTexture < .5 ? texelFetch(spriteLadderA, texel, 0).r : texelFetch(spriteLadderB, texel, 0).r) * 255. + .5); }
+float spritePaletteByte(ivec2 texel) { return spritePalette.z < .5 ? texelFetch(spriteLadderA, texel, 0).r : texelFetch(spriteLadderB, texel, 0).r; }
 float spriteClear(ivec2 local, ivec2 size, ivec2 origin) {
   return local.x < 0 || local.y < 0 || local.x >= size.x || local.y >= size.y ? 1. : float((spriteByte(origin + local) & 63) == 0);
 }
@@ -394,9 +436,8 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   ivec2 size = ivec2(vSpriteCell.zw), origin = ivec2(vSpriteCell.xy), local = ivec2(at * vSpriteCell.zw);
   int byte = spriteByte(origin + local), colour = byte & 63;
   if (colour == 0) discard;
-  ivec2 entry = ivec2(${levels.palette.x} + colour * 3, ${levels.palette.y} + int(vSpriteInfo.x + .5));
-  diffuseColor = vec4(diffuse * spriteLinear(vec3(texelFetch(spriteLadder, entry, 0).r, texelFetch(spriteLadder, entry + ivec2(1, 0), 0).r,
-    texelFetch(spriteLadder, entry + ivec2(2, 0), 0).r)), 1.);
+  ivec2 entry = ivec2(int(spritePalette.x) + colour * 3, int(spritePalette.y) + int(vSpriteInfo.x + .5));
+  diffuseColor = vec4(diffuse * spriteLinear(vec3(spritePaletteByte(entry), spritePaletteByte(entry + ivec2(1, 0)), spritePaletteByte(entry + ivec2(2, 0)))), 1.);
   spriteAcross = clamp((at.x - .5) * vSpriteInfo.z * 4.8, -1., 1.) * vSpriteInfo.y;
   if (byte >= 64) {
     spriteRim = 1.;
@@ -433,7 +474,7 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   }
 #include <opaque_fragment>`);
     };
-    material.customProgramCacheKey = () => 'period-city-street-sprites-v3';
+    material.customProgramCacheKey = () => 'period-city-street-sprites-v4';
     this.mesh = new THREE.InstancedMesh(quad, material, CAPACITY);
     this.mesh.name = 'SORA street people (1986 sprites)';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.receiveShadow = true;
@@ -468,30 +509,67 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     this.lookB.value.set(look.ink, look.rim, look.cap, look.lift);
   }
 
+  /** Point the shader at the look's ladder: its textures, each level's place, the palettes. */
+  private applyLadder(): void {
+    const { textures, layout } = this.ladders[this.look.ladder >= 1.5 ? 2 : 1];
+    this.ladderA.value = textures[0]!; this.ladderB.value = textures[1] ?? textures[0]!;
+    layout.levels.forEach((level, k) => {
+      this.levelPlaces.value[k]!.set(level.x, level.y, level.cellWidth, level.cellHeight);
+      this.levelBlocks.value[k]!.set(level.rowsPerBlock, level.blockWidth, level.texture);
+    });
+    this.palettePlace.value.set(layout.palette.x, layout.palette.y, layout.palette.texture);
+    this.material.userData.warmTextures = this.look.crisp >= .5 ? [...textures] : [];
+  }
+
+  /** A ladder's images, fetched the first time it is asked for. Marks it failed if one cannot be loaded or drawn, and the look falls back. */
+  private loadLadder(version: 1 | 2): Promise<void> {
+    const ladder = this.ladders[version];
+    if (!ladder.urls.length) ladder.failed = true;
+    if (ladder.failed || typeof document === 'undefined') return Promise.resolve();
+    return ladder.ready ??= Promise.all(ladder.urls.map((url, i) => new Promise<void>(resolve => new ManagedTextureLoader().load(url, loaded => {
+      const image = loaded.image as { width?: number; height?: number } | undefined;
+      if (Math.max(image?.width ?? 0, image?.height ?? 0) > this.maxTextureSize) {
+        console.error(`The street-people size ladder ${version} exceeds this GPU's ${this.maxTextureSize}-texel textures.`); ladder.failed = true;
+      } else { ladder.textures[i]!.image = loaded.image; ladder.textures[i]!.needsUpdate = true; }
+      resolve();
+    }, undefined, error => { console.error(`The street-people size ladder ${version} failed to load.`, error); ladder.failed = true; resolve(); }))))
+      // A ladder that cannot be drawn: the other one if it can be, else the atlas (configure settles the fallback's own load).
+      .then(() => ladder.failed ? this.configure({}) : undefined);
+  }
+
   /** The look in use. */
   options(): PeopleLook { return { ...this.look }; }
 
   /** Settles once the image the look draws from has loaded or failed (the race waits for it before warming up). */
-  ready(): Promise<void> { return this.look.crisp < .5 ? this.loadAtlas() : this.ladderReady ?? Promise.resolve(); }
+  ready(): Promise<void> { return this.look.crisp < .5 ? this.loadAtlas() : this.loadLadder(this.look.ladder >= 1.5 ? 2 : 1); }
 
-  /** Change the look live; resolves once the image the new look draws from has loaded. PEOPLE_LOOK_OFF is the round-20 picture. */
+  /**
+   * Change the look live; resolves once the image the new look draws from has loaded. PEOPLE_LOOK_OFF is the round-20
+   * picture, PEOPLE_LOOK_R21 round 21's.
+   */
   configure(look: Partial<PeopleLook>): Promise<void> {
     const before = this.look;
     this.look = { ...before, ...look };
-    if (this.ladderFailed) { this.look.crisp = 0; this.look.painted = 0; }
-    this.syncLook();
+    if (this.look.crisp >= .5) {
+      // A ladder that cannot be drawn gives way to the other; with neither, the atlas draws the crowd.
+      const wanted = this.look.ladder >= 1.5 ? 2 : 1, other = wanted === 2 ? 1 : 2, usable = (version: 1 | 2) => this.ladders[version].urls.length > 0 && !this.ladders[version].failed;
+      if (!usable(wanted)) { if (usable(other)) this.look.ladder = other; else { this.look.crisp = 0; this.look.painted = 0; } }
+    }
+    this.syncLook(); this.applyLadder();
     // Rows and umbrellas follow the look: every figure is written again, and a new crowd is cast.
     if (this.look.crowd !== before.crowd) this.cache.clear();
     this.figureCount = 0; this.riderWindowProgress = Infinity;
-    return (this.look.crisp < .5 ? this.loadAtlas() : this.ladderReady ?? Promise.resolve());
+    return this.ready();
   }
 
   /** Scene pixels to an art cell while the pixel-art pass draws the race (0 otherwise): sprites then sample by art cell. */
   setArtCell(pixels: number): void { this.art.value.x = Math.max(0, pixels); }
 
-  /** The row to draw `row` from: its repainted row with the ladder; without it, a ladder-only row falls back to `plain`. */
+  /** The row to draw `row` from: its repainted row with the ladder; a row the image in use does not hold falls back to `plain`. */
   private rowFor(row: number, plain: number): number {
     if (this.look.crisp < .5) return row < SPRITE_ROWS.length ? row : plain < SPRITE_ROWS.length ? plain : spriteRow('housewife');
+    // A row only round 22's ladder holds, drawn from round 21's: the figure as it walks dry.
+    if (this.look.ladder < 1.5 && row >= SPRITE_LADDER1_ROW_COUNT) row = plain;
     return this.look.painted >= .5 ? this.paintedRows[row] ?? row : row;
   }
 
@@ -536,23 +614,35 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
       const p = k * STATION, district = layout.districtAt(p, side), crowd = CROWDS[district], local = layout.localsAt(p);
       if (local) list.push(...animals(local, district, k, side));
       if (!crowd) continue;
-      // The round-21 crowd draws its own choices from a second stream, so the shipped crowd's stream stays as it was.
-      const r21 = this.look.crowd >= .5, shopping = r21 ? SHOPPING[district] : undefined, extra = seeded(hashInts(k, side, 2101));
+      // Round 21 (`crowd` 1) cast its crowd anew; round 22 (2 and up) leaves the shipped crowd's stream alone, so everyone
+      // keeps their place, and draws everything of its own from a second stream.
+      const r21 = this.look.crowd >= .5, legacy = r21 && this.look.crowd < 1.5, r22 = r21 && !legacy;
+      const shopping = r21 ? SHOPPING[district] : undefined, extra = seeded(hashInts(k, side, 2101));
       const locals = local?.kind === 'maiko' ? withShare(crowd.cast, 'maiko', local.density) : crowd.cast;
-      const cast = shopping?.shoppers ? withShare(locals, 'shopper', shopping.shoppers) : locals;
-      const umbrellas = r21 ? UMBRELLAS_R21 : UMBRELLAS;
+      const cast = legacy && shopping?.shoppers ? withShare(locals, 'shopper', shopping.shoppers) : locals;
+      const umbrellas = r22 ? UMBRELLAS_R22 : r21 ? UMBRELLAS_R21 : UMBRELLAS;
+      const wear = (name: string) => r22 ? STREET_CLOTHES[name] ?? name : name;
       const random = seeded(hashInts(k, side, 1986));
+      /** The umbrella row of someone cast as `look` and dressed as `worn` (-1: none, or it stays shut), and when it opens. */
+      const umbrella = (look: string, worn: string): { wet: number; wetAt?: number } => {
+        // The shipped crowd's draw is spent exactly as it was; round 22's own-clothes umbrellas draw from the second stream.
+        const opens = r22 ? UMBRELLAS[look] ? random() < .8 : !!umbrellas[worn] && extra() < .85 : !!umbrellas[look] && random() < .8;
+        if (!opens || !umbrellas[worn]) return { wet: -1 };
+        return r22 ? { wet: ladderRow(umbrellas[worn]!), wetAt: UMBRELLA_RANGE[0] + extra() * (UMBRELLA_RANGE[1] - UMBRELLA_RANGE[0]) } : { wet: ladderRow(umbrellas[worn]!) };
+      };
       /** Facing the road (yaw from the heading) with a little turn of its own. */
       const roadward = (turn: number) => -side * Math.PI / 2 + (random() - .5) * turn;
-      // In the round-21 crowd those who stand about open their umbrellas on a wet road too.
-      const stander = (row: string, at: number, e: number, facing: number, more: Partial<Figure> = {}): Figure => ({ p: at, side, e,
-        row: ladderRow(row), action: ACT.stand, phase: 0, step: random(), scale: .94 + random() * .1, facing, span: 0, speed: 0, rate: 0, shadow: person,
-        wet: r21 && umbrellas[row] && extra() < .85 ? ladderRow(umbrellas[row]!) : -1, ...more });
+      // From round 21 those who stand about open their umbrellas on a wet road too. `draw`: the stream for the figure's own step and size.
+      const stander = (row: string, at: number, e: number, facing: number, more: Partial<Figure> = {}, draw = random): Figure => {
+        const step = draw(), scale = .94 + draw() * .1, wet = r21 && umbrellas[row] && extra() < .85 ? ladderRow(umbrellas[row]!) : -1;
+        return { p: at, side, e, row: ladderRow(row), action: ACT.stand, phase: 0, step, scale, facing, span: 0, speed: 0, rate: 0, shadow: person, wet,
+          ...(r22 && wet >= 0 ? { wetAt: UMBRELLA_RANGE[0] + extra() * (UMBRELLA_RANGE[1] - UMBRELLA_RANGE[0]) } : {}), ...more };
+      };
       if (crossing !== undefined) {
         // A knot of people waiting at the zebra crossing; a fan cheers the race; at some a police officer signals.
         for (let i = 0, n = 3 + Math.floor(random() * 4); i < n; i++) {
           const cheer = random() < .18;
-          list.push(stander(cheer ? 'fan-cheer' : pick(cast, random), crossing - .4 + random() * 4.8, 1 + random() * .55, roadward(.5),
+          list.push(stander(cheer ? 'fan-cheer' : wear(pick(cast, random)), crossing - .4 + random() * 4.8, 1 + random() * .55, roadward(.5),
             cheer ? { rate: 1.6 } : {}));
         }
         if ((hashInts(Math.round(crossing), 9) >>> 0) % 3 === 0 && side === ((hashInts(Math.round(crossing), 10) >>> 0) % 2 ? 1 : -1))
@@ -578,6 +668,32 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
         }
         continue;
       }
+      if (r22 && shopping) {
+        // Round 22's busier shopping street, all from the second stream: passers-by (some with a friend, some with
+        // shopping bags) and, at some stations, one or two stopped before a shop front, half turned to each other:
+        // looking in, or out of the rain under the awning.
+        const joining = locals.filter(([name]) => !NOT_JOINING.has(name)), more = shopping.bags ? withShare(joining, 'shopper', shopping.bags) : joining;
+        const busy = crowd.density * shopping.busy;
+        for (let i = 0, n = Math.floor(busy) + (extra() < busy % 1 ? 1 : 0); i < n; i++) {
+          const look = pick(more, extra), speed = 1.1 + extra() * .5, facing = extra() < .5 ? 1 : -1;
+          const walker: Figure = { p: p + extra() * STATION, side, e: 1 + extra() * .5, row: ladderRow(look), action: ACT.walk, phase: extra() * 2, step: extra(),
+            scale: .94 + extra() * .1, facing, span: 8 + extra() * 16, speed, rate: speed / 1.5, shadow: person, wet: -1 };
+          const cover = (name: string): Partial<Figure> => umbrellas[name] && extra() < .85
+            ? { wet: ladderRow(umbrellas[name]!), wetAt: UMBRELLA_RANGE[0] + extra() * (UMBRELLA_RANGE[1] - UMBRELLA_RANGE[0]) } : { wet: -1 };
+          list.push({ ...walker, ...cover(look) });
+          const friends = COMPANIONS[look];
+          if (friends && extra() < .45) {
+            const friend = wear(friends[Math.floor(extra() * friends.length)]!);
+            list.push({ ...walker, row: ladderRow(friend), e: walker.e < 1.25 ? walker.e + .45 : Math.max(1, walker.e - .45), p: walker.p + (extra() - .5) * .6,
+              step: walker.step + .5, scale: .94 + extra() * .1, ...cover(friend) });
+          }
+        }
+        if (extra() < busy * .45) {
+          const at = p + extra() * (STATION - 1), e = 2.25 + extra() * .5, turn = side * Math.PI / 2;
+          for (let i = 0, n = 1 + (extra() < .6 ? 1 : 0); i < n; i++)
+            list.push(stander(pick(more, extra), at + i * .75, e + i * .12, turn + (i ? .9 : -.5) * (extra() < .5 ? 1 : -1) * (i ? 1 : extra()), {}, extra));
+        }
+      }
       if (random() < crowd.cats) {
         // A stray cat by the shop fronts: sitting, curled up or prowling.
         const roll = random(), prowl = roll > .72;
@@ -586,10 +702,10 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
             : { action: roll < .42 ? ACT.sit : ACT.curl, shadow: [.18, .14] }));
       }
       const shipped = random() < crowd.density ? 1 + (random() < crowd.density * .55 ? 1 : 0) + (random() < crowd.density * .25 ? 1 : 0) : 0;
-      // Fuller shopping streets (round 21): another walker at some stations, and someone where the shipped crowd left a gap.
-      const count = shipped + (shopping && extra() < crowd.density * shopping.fuller ? 1 : 0);
-      if (shopping && extra() < crowd.density * shopping.fuller * .5) {
-        // Two stopped before a shop front, half turned to each other: looking in, or out of the rain under the awning.
+      // Round 21's fuller shopping streets (`crowd` 1): another walker at some stations, and someone where the shipped crowd left a gap.
+      const count = shipped + (legacy && shopping && extra() < crowd.density * shopping.fuller ? 1 : 0);
+      if (legacy && shopping && extra() < crowd.density * shopping.fuller * .5) {
+        // Two stopped before a shop front (their step and size from the shipped stream, as round 21 drew them).
         const at = p + extra() * (STATION - 1), e = 2.25 + extra() * .5, turn = side * Math.PI / 2;
         for (let i = 0, n = 1 + (extra() < .6 ? 1 : 0); i < n; i++)
           list.push(stander(pick(cast, extra), at + i * .75, e + i * .12, turn + (i ? .9 : -.5) * (extra() < .5 ? 1 : -1) * (i ? 1 : extra())));
@@ -597,32 +713,31 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
       if (count > 1 && random() < .3) {
         // Friends stopped to talk before the shops, turned toward each other.
         const at = p + random() * (STATION - 1.5), e = 2 + random() * .5;
-        for (let i = 0; i < count; i++) list.push(stander(pick(cast, random), at + (i % 2) * .8, e + (i > 1 ? .55 : 0),
+        for (let i = 0; i < count; i++) list.push(stander(wear(pick(cast, random)), at + (i % 2) * .8, e + (i > 1 ? .55 : 0),
           i > 1 ? side * Math.PI / 2 + Math.PI : (i % 2 ? -Math.PI / 2 : Math.PI / 2) + (random() - .5) * .4));
         continue;
       }
       for (let i = 0; i < count; i++) {
-        const look = pick(cast, random), walking = random() < .72;
+        const look = pick(cast, random), worn = wear(look), walking = random() < .72;
         if (!walking) {
           // Some stand by the guard rail, others before the shops.
           const kerb = random() < .5;
-          list.push(stander(look, p + random() * STATION, kerb ? 1 + random() * .5 : 2 + random() * .7, kerb ? roadward(1) : side * Math.PI / 2 + (random() - .5)));
+          list.push(stander(worn, p + random() * STATION, kerb ? 1 + random() * .5 : 2 + random() * .7, kerb ? roadward(1) : side * Math.PI / 2 + (random() - .5)));
           continue;
         }
         const drunk = look === 'drunk', speed = drunk ? .6 + random() * .25 : 1.1 + random() * .5, facing = random() < .5 ? 1 : -1;
         // Most of those with an umbrella open it on a wet road; a few hurry on without.
-        const umbrella = umbrellas[look] && random() < .8 ? ladderRow(umbrellas[look]!) : -1;
-        const walker: Figure = { p: p + random() * STATION, side, e: 1 + random() * .5, row: ladderRow(look), action: drunk ? ACT.sway : ACT.walk,
+        const cover = umbrella(look, worn);
+        const walker: Figure = { p: p + random() * STATION, side, e: 1 + random() * .5, row: ladderRow(worn), action: drunk ? ACT.sway : ACT.walk,
           phase: random() * 2, step: random(), scale: .94 + random() * .1, facing, span: 8 + random() * 16, speed, rate: speed / (drunk ? 1.2 : 1.5), shadow: person,
-          wet: umbrella };
+          ...cover };
         list.push(walker);
         const friends = COMPANIONS[look];
         if (friends && random() < .4) {
           // A friend alongside, keeping pace, on the other foot.
           const friend = friends[Math.floor(random() * friends.length)]!;
-          list.push({ ...walker, row: ladderRow(friend), e: walker.e < 1.25 ? walker.e + .45 : Math.max(1, walker.e - .45),
-            p: walker.p + (random() - .5) * .6, step: walker.step + .5, scale: .94 + random() * .1,
-            wet: umbrellas[friend] && random() < .8 ? ladderRow(umbrellas[friend]!) : -1 });
+          const beside = { e: walker.e < 1.25 ? walker.e + .45 : Math.max(1, walker.e - .45), p: walker.p + (random() - .5) * .6, step: walker.step + .5, scale: .94 + random() * .1 };
+          list.push({ ...walker, row: ladderRow(wear(friend)), ...beside, wetAt: undefined, ...umbrella(friend, wear(friend)) });
         }
       }
     }
@@ -647,7 +762,6 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
 
   /** Place everyone near `progress` at render time `time` (seconds); on a road wetter than UMBRELLA_WETNESS umbrellas open. */
   update(layout: PeriodCityLayout | null, progress: number, time: number, wetness = 0): void {
-    const wet = wetness >= UMBRELLA_WETNESS;
     this.time.value = time;
     if (!layout) { this.mesh.count = this.shadows.count = 0; return; }
     if (layout !== this.layout) { this.clear(); this.layout = layout; }
@@ -669,7 +783,8 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
         const forward = travel < 1, along = pacing ? (forward ? travel : 2 - travel) * figure.span * figure.facing : 0;
         const at = poseAt(course, figure.p + (k - station) * STATION + along);
         const yaw = at.heading + (pacing ? (forward === (figure.facing > 0) ? 0 : Math.PI) : figure.facing);
-        this.put(n++, at, figure.side, figure.e, yaw, this.rowFor(wet && figure.wet >= 0 ? figure.wet : figure.row, figure.row), figure.action, figure.step, figure.rate,
+        const open = figure.wet >= 0 && wetness >= (figure.wetAt ?? UMBRELLA_WETNESS);
+        this.put(n++, at, figure.side, figure.e, yaw, this.rowFor(open ? figure.wet : figure.row, figure.row), figure.action, figure.step, figure.rate,
           figure.scale, figure.shadow, figure.lift);
       }
     }

@@ -75,8 +75,14 @@ export const SPRITE_LADDER_EXTRA_ROWS: readonly SpriteRowSpec[] = [
   { name: 'umbrella-trench', layout: 'walker' }, { name: 'umbrella-office-lady', layout: 'walker' }, { name: 'umbrella-denim', layout: 'walker' },
   { name: 'umbrella-old-man', layout: 'walker' },
 ];
-/** Every ladder row: the shipped atlas's rows in their order, then the extra ones. */
-export const SPRITE_LADDER_ROWS: readonly SpriteRowSpec[] = [...SPRITE_ROWS, ...SPRITE_LADDER_EXTRA_ROWS];
+/** Rows only round 22's ladder holds: the onsen town's strollers under the inn's paper umbrellas. */
+export const SPRITE_LADDER2_EXTRA_ROWS: readonly SpriteRowSpec[] = [
+  { name: 'umbrella-yukata-woman', layout: 'walker' }, { name: 'umbrella-yukata-man', layout: 'walker' },
+];
+/** Round 21's ladder holds this many rows: the shipped atlas's and its own (its image's layout depends on the count). */
+export const SPRITE_LADDER1_ROW_COUNT = SPRITE_ROWS.length + SPRITE_LADDER_EXTRA_ROWS.length;
+/** Every ladder row: the shipped atlas's rows in their order, round 21's extra ones, then round 22's. */
+export const SPRITE_LADDER_ROWS: readonly SpriteRowSpec[] = [...SPRITE_ROWS, ...SPRITE_LADDER_EXTRA_ROWS, ...SPRITE_LADDER2_EXTRA_ROWS];
 export function ladderRow(name: string): number {
   const row = SPRITE_LADDER_ROWS.findIndex(entry => entry.name === name);
   if (row < 0) throw new Error(`No ladder sprite row "${name}".`);
@@ -101,7 +107,7 @@ export interface SpriteLadder {
  * Where each level sits in the one-byte-per-texel ladder image: level 0 in the first column, level 1 over the small
  * levels (4 and on, side by side) in the second, level 2 over level 3 in the third with the palettes beside level 3.
  */
-export function spriteLadder(rows = SPRITE_LADDER_ROWS.length): SpriteLadder {
+export function spriteLadder(rows = SPRITE_LADDER1_ROW_COUNT): SpriteLadder {
   const size = (unit: number) => ({ unit, cellWidth: 2 * unit, cellHeight: 3 * unit, width: 2 * unit * SPRITE_COLUMNS, height: 3 * unit * rows });
   const sizes = SPRITE_LADDER_UNITS.map(size), levels: SpriteLadderLevel[] = [];
   const at = (k: number, x: number, y: number) => { const { unit, cellWidth, cellHeight } = sizes[k]!; levels[k] = { unit, x, y, cellWidth, cellHeight }; };
@@ -114,4 +120,48 @@ export function spriteLadder(rows = SPRITE_LADDER_ROWS.length): SpriteLadder {
   const width = columnC + sizes[2]!.width;
   if (palette.x + SPRITE_LADDER_COLOURS * 3 > width) throw new Error('The ladder palettes do not fit beside level 3.');
   return { width, height: Math.max(sizes[0]!.height, sizes[1]!.height + sizes[4]!.height, sizes[2]!.height + sizes[3]!.height), rows, levels, palette };
+}
+
+// --- Round 22: the ladder within 4096 texels a side ---------------------------------------------------------------------
+/** The most rows the round-22 ladder holds: its levels are stacked in blocks of rows, two blocks of 28 for the large ones. */
+export const SPRITE_LADDER2_ROWS = 56;
+/**
+ * A ladder level as the sprite shader reads it, for either image set: where its first cell sits, its cell size, how
+ * many rows a block holds and how far apart the blocks are (row r is in block floor(r / rowsPerBlock), `blockWidth`
+ * texels to the right, at row r % rowsPerBlock), and which texture holds it.
+ */
+export interface SpriteLadderPlace extends SpriteLadderLevel { readonly rowsPerBlock: number; readonly blockWidth: number; readonly texture: number }
+export interface SpriteLadderLayout {
+  readonly rows: number; readonly levels: readonly SpriteLadderPlace[];
+  /** Each texture's size. */ readonly textures: readonly { readonly width: number; readonly height: number }[];
+  readonly palette: { readonly x: number; readonly y: number; readonly texture: number };
+}
+/**
+ * Version 1 (round 21): one image, 3392 x 144 texels per row tall, every level one block (7344 tall at 51 rows: too tall
+ * for GPUs whose textures stop at 4096). Version 2 (round 22): two images of at most 4096 a side for up to 56 rows:
+ * level 0 alone in the first (two blocks of 28 rows side by side), levels 1 and on with the palettes in the second.
+ */
+export function spriteLadderLayout(version: 1 | 2): SpriteLadderLayout {
+  if (version === 1) {
+    const ladder = spriteLadder();
+    return { rows: ladder.rows, levels: ladder.levels.map(level => ({ ...level, rowsPerBlock: ladder.rows, blockWidth: 0, texture: 0 })),
+      textures: [{ width: ladder.width, height: ladder.height }], palette: { ...ladder.palette, texture: 0 } };
+  }
+  const rows = SPRITE_LADDER2_ROWS, half = rows / 2;
+  const place = (k: number, x: number, y: number, rowsPerBlock: number, texture: number): SpriteLadderPlace => {
+    const unit = SPRITE_LADDER_UNITS[k]!;
+    return { unit, x, y, cellWidth: 2 * unit, cellHeight: 3 * unit, rowsPerBlock, blockWidth: 2 * unit * SPRITE_COLUMNS, texture };
+  };
+  const width = (k: number, blocks: number) => 2 * SPRITE_LADDER_UNITS[k]! * SPRITE_COLUMNS * blocks, height = (k: number, n: number) => 3 * SPRITE_LADDER_UNITS[k]! * n;
+  // The second image: levels 1 and 2 side by side in half blocks, level 3 under level 2, levels 4 and 5 in the last
+  // column, levels 6 to 8 and the palettes under level 1.
+  const x2 = width(1, 2), x4 = x2 + width(2, 2), under1 = height(1, half);
+  const levels = [place(0, 0, 0, half, 0), place(1, 0, 0, half, 1), place(2, x2, 0, half, 1), place(3, x2, height(2, half), half, 1),
+    place(4, x4, 0, rows, 1), place(5, x4, height(4, rows), rows, 1), place(6, 0, under1, rows, 1), place(7, width(6, 1), under1, rows, 1),
+    place(8, width(6, 1) + width(7, 1), under1, rows, 1)];
+  const palette = { x: width(6, 1) + width(7, 1) + width(8, 1), y: under1, texture: 1 };
+  const second = { width: x4 + width(4, 1), height: Math.max(under1 + height(6, rows), height(2, half) + height(3, half), height(4, rows) + height(5, rows)) };
+  const layout = { rows, levels, textures: [{ width: width(0, 2), height: height(0, half) }, second], palette };
+  if (layout.textures.some(texture => texture.width > 4096 || texture.height > 4096)) throw new Error('The round-22 ladder exceeds 4096 texels a side.');
+  return layout;
 }

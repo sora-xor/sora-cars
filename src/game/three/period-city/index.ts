@@ -55,13 +55,14 @@ export class PeriodCity {
   /**
    * `emblemUrl`: the exact SORA emblem image for the city's billboards; `spritesUrl`: the street-people sprite atlas;
    * `interiorsUrl`: the rooms seen through lit windows; `shopfrontsUrl`: the painted shop fronts (shop-tiles.ts), without
-   * which the ground floors are built as before round 21; `spriteLadderUrl`: the street people's size ladder (round 21).
+   * which the ground floors are built as before round 21; `spriteLadderUrl`: the street people's size ladder (round 21);
+   * `spriteLadder2Urls`: round 22's ladder, two images within 4096 texels a side.
    */
   constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string, shopfrontsUrl?: string,
-    spriteLadderUrl?: string) {
+    spriteLadderUrl?: string, spriteLadder2Urls?: readonly string[]) {
     this.group.name = 'SORA period city (Tokyo 1986)';
     this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl);
-    this.people = new PeriodPeople(spritesUrl, spriteLadderUrl);
+    this.people = new PeriodPeople(spritesUrl, spriteLadderUrl, spriteLadder2Urls);
     if (!shopfrontsUrl) shopArt.value = 0;
   }
 
