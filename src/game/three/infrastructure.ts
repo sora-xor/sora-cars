@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { decorateKerb } from './paving-joints';
+import { decorateWorldGi } from './world-gi';
 import { scannedSurface } from './surfaces';
 
 type RoadPose = { x: number; y: number; z: number; heading: number; width: number; p: number };
@@ -88,7 +89,10 @@ export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
   const concrete = new THREE.MeshStandardMaterial({ ...scannedSurface('grey_plaster_03'), color: '#aaa9a3', roughness: 0.92, normalScale: new THREE.Vector2(0.3, 0.3) });
   // Kerb stones and walkway slabs with joints (paving-joints.ts); the poles and copings of this material keep plain concrete.
   decorateKerb(concrete);
+  // Round 23: the kerb and walkway before a lit shop take its warm pool, and the night's fill (world-gi.ts).
+  decorateWorldGi(concrete, { fill: 1.2, shops: 1, floor: .06, key: 'kerb-v5' });
   const stone = new THREE.MeshStandardMaterial({ ...scannedSurface('japanese_stone_wall'), color: '#b1ada2', roughness: 0.97, normalScale: new THREE.Vector2(0.7, 0.7) });
+  decorateWorldGi(stone, { fill: 2.2, shops: 1, lamps: 1, floor: .04, key: 'bank-v2' });
   const metal = new THREE.MeshStandardMaterial({ color: '#4d4d45', roughness: 0.68, metalness: 0.42 });
   const ceramic = new THREE.MeshStandardMaterial({ color: '#908e85', roughness: 0.4, metalness: 0.03 });
   const cable = new THREE.MeshStandardMaterial({ color: '#222425', roughness: 0.86 });

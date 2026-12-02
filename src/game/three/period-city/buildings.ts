@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type CityMeshBuilder, type CityMaterialKey, type Vec3, HALL_PLAIN, WALL_PATTERN, WINDOW_KIND } from './geometry';
+import { type CityMeshBuilder, type CityMaterialKey, type Vec3, type WallSpill, HALL_PLAIN, WALL_PATTERN, WINDOW_KIND } from './geometry';
 import { hashInts, seeded, type PeriodDistrict, type PeriodLot, type PeriodTypology } from './layout';
 import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, rooftopNeon, verticalNeon, vneonFor, windowNeon } from './nightlife';
 import { boxIndex, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
@@ -10,6 +10,15 @@ import { LOBBY_LEVEL, LOBBY_WARMTH, SHOP_TILES, shedSignAbove, shopArt, shopBays
 
 /** Round 22's painted additions (shop-tiles.ts shopArt 2): landmark lobbies, flanks, car parks, warehouse doors. */
 const art22 = () => shopArt.value >= 2;
+
+/**
+ * Round 23 (world-gi.ts): how far a lit window's light spills over the wall round it, in metres. The facade round each
+ * window of the frontage and the second row is then built as that window's own faces (windowRows), which carry the
+ * spill out to this reach or half way to the next opening, and its reveals and sill glow with it (the wall shader lights
+ * them while the pane is lit). 0 builds every facade exactly as before the round. A build-time switch: the city
+ * rebuilds its chunks when it changes (index.ts `windowSpill`).
+ */
+export const wallSpillReach = { value: .6 };
 
 /** A shop light the race can assign to one of its spot lights (world space). */
 export interface CityFixture { readonly position: THREE.Vector3; readonly target: THREE.Vector3 }
@@ -65,13 +74,33 @@ function facade(random: Random, wall: THREE.Color, kind: number): Facade {
   return { wall, reveal: shade(wall, .72), trim: shade(wall, .86), flank, frame: colour(random, FRAMES), glass: drift(colour(random, GLASS), random), kind };
 }
 
-/** A window opening: reveals, a recessed pane, mullions and a sill. `seed` decides when it is lit. */
-function opening(x: Context, f: Facade, x0: number, x1: number, y0: number, y1: number, mullions = 1, kind = f.kind, seed = x.random()): void {
+/**
+ * A window opening: reveals, a recessed pane, mullions and a sill. `seed` decides when it is lit. With a `room` (round
+ * 23) it also builds the facade round itself: the room's rectangle less the opening, in up to eight faces whose corners
+ * carry their place in the window's spill (the builder's `spill`), so the wall shader lights them from the opening's
+ * edge out to its reach. The faces lie in the facade plane, in its colour and finish: one layer, as the strips they replace.
+ */
+function opening(x: Context, f: Facade, x0: number, x1: number, y0: number, y1: number, mullions = 1, kind = f.kind, seed = x.random(),
+  room?: SpillRoom): void {
   const { b, detail } = x, recess = detail ? .16 : .02;
+  // Round 23: the reveals and the sill glow with the pane, and so does the wall round it where the caller left it room.
+  const spill = detail && wallSpillReach.value > 0 && kind !== WINDOW_KIND.dark ? wallSpill(seed, kind, x0, x1, y0, y1, room) : null;
+  if (room) {
+    const xs = [room.x0, x0, x1, room.x1], ys = [room.y0, y0, y1, room.y1];
+    b.colour.copy(f.wall); b.spill = spill;
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+      if (i === 1 && j === 1 || xs[i + 1]! - xs[i]! <= 1e-6 || ys[j + 1]! - ys[j]! <= 1e-6) continue;
+      // Beside the opening a ribbon window's metal frame stands in the wall's place.
+      if (j === 1 && (i === 0 ? room.leftFrame : room.rightFrame)) continue;
+      b.front('wall', xs[i]!, xs[i + 1]!, ys[j]!, ys[j + 1]!, 0);
+    }
+    b.spill = null;
+  }
   if (detail) {
-    b.colour.copy(f.reveal);
+    b.colour.copy(f.reveal); b.spill = spill;
     b.side('wall', x0, 0, recess, y0, y1, 1); b.side('wall', x1, 0, recess, y0, y1, -1);
     b.flat('wall', x0, x1, 0, recess, y1, -1); b.flat('wall', x0, x1, 0, recess, y0, 1);
+    b.spill = null;
   }
   b.window = [seed, kind]; b.colour.copy(f.glass);
   b.front('glass', x0, x1, y0, y1, recess);
@@ -82,8 +111,9 @@ function opening(x: Context, f: Facade, x0: number, x1: number, y0: number, y1: 
     b.box('metal', m - .025, m + .025, y0, y1, recess - .05, recess - .005, 'bkt');
   }
   if (detail === 2) b.box('metal', x0, x1, y1 - .05, y1, recess - .05, recess - .005, 'bk');
-  b.colour.copy(f.trim);
+  b.colour.copy(f.trim); b.spill = spill;
   b.box('wall', x0 - .05, x1 + .05, y0 - .06, y0, -.05, 0, 'bk');
+  b.spill = null;
   // A little rain hood (霧除け) over the windows of a third of the homes, as the cutscenes' houses have them (refine
   // round 4); chosen by the lot, so no draw from its streams.
   if (detail === 2 && kind === WINDOW_KIND.home && x.lot.seed % 3 === 0) {
@@ -93,31 +123,58 @@ function opening(x: Context, f: Facade, x0: number, x1: number, y0: number, y1: 
   }
 }
 
+/** The wall a window may light round itself (round 23): the facade rectangle that is its own, half way to its neighbours. */
+interface SpillRoom { readonly x0: number; readonly x1: number; readonly y0: number; readonly y1: number;
+  /** A ribbon window's metal frame fills the gap on that side of the opening (no wall is built there). */
+  readonly leftFrame?: boolean; readonly rightFrame?: boolean }
+/** A window's spill (geometry.ts WallSpill): out to wallSpillReach on each side, or to the edge of its room if nearer. */
+export function wallSpill(seed: number, kind: number, x0: number, x1: number, y0: number, y1: number, room?: SpillRoom): WallSpill {
+  const reach = Math.max(0, wallSpillReach.value), side = (space: number) => room ? Math.max(0, Math.min(reach, space)) : reach;
+  return { seed, kind, x0, x1, y0, y1, left: side(room ? x0 - room.x0 : 0), right: side(room ? room.x1 - x1 : 0),
+    down: side(room ? y0 - room.y0 : 0), up: side(room ? room.y1 - y1 : 0) };
+}
+
 /**
  * Storeys of punched or banded windows on the facade plane (z = 0), wall
  * strips left between the openings. `columns` are window centres and widths;
  * gaps narrower than 0.2 m become metal frames (ribbon windows).
+ *
+ * Round 23: with the windows' spill on (wallSpillReach), the frontage's and the second row's wall is divided among the
+ * windows instead, each building its own room (the cell of a grid whose lines run half way between neighbouring
+ * openings; `opening`), so the wall carries each window's spill in its own corners. The rooms tile exactly what the
+ * strips covered, and the same draws are taken in the same order.
  */
 function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: readonly number[],
   columns: readonly (readonly [number, number])[], sill: number, head: number, mullions = 1,
   skip?: (floor: number, column: number) => boolean): void {
-  const { b, random } = x;
+  const { b, random } = x, top = floors.length - 2;
+  const rooms = x.detail > 0 && wallSpillReach.value > 0 && columns.length > 0;
+  const sillAt = (floor: number) => floors[floor]! + sill, headAt = (floor: number) => Math.min(floors[floor + 1]! - .2, floors[floor]! + head);
+  const left = (column: number) => columns[column]![0] - columns[column]![1] / 2, right = (column: number) => columns[column]![0] + columns[column]![1] / 2;
+  // The grid's lines: the facade's own edges, and half way between one opening and the next.
+  const xEdge = (column: number) => column <= 0 ? x0 : column >= columns.length ? x1 : (right(column - 1) + left(column)) / 2;
+  const yEdge = (floor: number) => floor <= 0 ? floors[0]! : floor > top ? floors[top + 1]! : (headAt(floor - 1) + sillAt(floor)) / 2;
   for (let floor = 0; floor < floors.length - 1; floor++) {
-    const y0 = floors[floor]!, y1 = floors[floor + 1]!, ws = y0 + sill, wh = Math.min(y1 - .2, y0 + head);
+    const y0 = floors[floor]!, y1 = floors[floor + 1]!, ws = sillAt(floor), wh = headAt(floor);
     // Offices work late floor by floor: their panes share most of a floor's seed.
     const floorSeed = random(), shared = f.kind === WINDOW_KIND.office ? .78 : .25;
     b.colour.copy(f.wall);
-    b.front('wall', x0, x1, y0, ws, 0); b.front('wall', x0, x1, wh, y1, 0);
+    if (!rooms) { b.front('wall', x0, x1, y0, ws, 0); b.front('wall', x0, x1, wh, y1, 0); }
     let edge = x0;
-    columns.forEach(([centre, width], column) => {
-      const a = centre - width / 2, c = centre + width / 2;
+    columns.forEach((_, column) => {
+      const a = left(column), c = right(column);
       if (a > edge + .001) {
         if (a - edge < .2) { b.colour.copy(f.frame); b.front('metal', edge, a, ws, wh, -.01); }
-        else { b.colour.copy(f.wall); b.front('wall', edge, a, ws, wh, 0); }
+        else if (!rooms) { b.colour.copy(f.wall); b.front('wall', edge, a, ws, wh, 0); }
       }
-      if (skip?.(floor, column)) { b.colour.copy(f.wall); b.front('wall', a, c, ws, wh, 0); }
-      else {
-        opening(x, f, a, c, ws, wh, mullions, f.kind, floorSeed * shared + random() * (1 - shared));
+      const framed = a > edge + .001 && a - edge < .2, next = column + 1 < columns.length ? left(column + 1) : Infinity;
+      const room: SpillRoom | undefined = rooms ? { x0: xEdge(column), x1: xEdge(column + 1), y0: yEdge(floor), y1: yEdge(floor + 1),
+        leftFrame: framed, rightFrame: next > c + .001 && next - c < .2 } : undefined;
+      if (skip?.(floor, column)) {
+        b.colour.copy(f.wall);
+        if (room) b.front('wall', room.x0, room.x1, room.y0, room.y1, 0); else b.front('wall', a, c, ws, wh, 0);
+      } else {
+        opening(x, f, a, c, ws, wh, mullions, f.kind, floorSeed * shared + random() * (1 - shared), room);
         // An air conditioner under some upper windows of the frontage, as the cutscenes hang them under nearly every
         // flat's window (refine round 4); chosen by a hash of the lot, floor and window, so no draw from its streams.
         if (x.detail === 2 && floor > 0 && c - a > 1 && (hashInts(x.lot.seed, floor, column, 61) >>> 0) % 100 < (f.kind === WINDOW_KIND.office ? 8 : 22))
@@ -131,7 +188,7 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
       }
       edge = c;
     });
-    if (x1 > edge + .001) { b.colour.copy(f.wall); b.front('wall', edge, x1, ws, wh, 0); }
+    if (!rooms && x1 > edge + .001) { b.colour.copy(f.wall); b.front('wall', edge, x1, ws, wh, 0); }
   }
 }
 const evenColumns = (x0: number, x1: number, count: number, width: number) =>
@@ -651,7 +708,10 @@ function shopfront(x: Context, x0: number, x1: number, top: number, open: boolea
     // or of the shutter; paintShop hangs it once the caller has drawn the shop's fascia. The same draws as below.
     if (!open) colour(random, ['#6a6e70', '#5e6264', '#4f5a55', '#6e6a62']);
     b.colour.set('#3a3632');
+    // Round 23: an open shop's reveals glow with it (a shop stays lit: a low seed, as the glass front below).
+    if (open && wallSpillReach.value > 0) b.spill = wallSpill((lot.seed % 997) / 997 * .2, WINDOW_KIND.shop, x0, x1, 0, top);
     b.side('wall', x0, 0, SHOP_ART_Z, 0, top, 1); b.side('wall', x1, 0, SHOP_ART_Z, 0, top, -1); b.flat('wall', x0, x1, 0, SHOP_ART_Z, top, -1);
+    b.spill = null;
     x.shop = { x0, x1, top, open };
     if (open) fixtures.push({ position: x.b.world(new THREE.Vector3((x0 + x1) / 2, top - .3, -.6)), target: x.b.world(new THREE.Vector3((x0 + x1) / 2, .2, -2.4)) });
     return;

@@ -23,6 +23,7 @@ import { soraEmblemTexture, soraStripTexture } from './sora-emblem';
 import { TailStreaks } from './tail-streaks';
 import { loadDetailedScenery } from './asset-scenery';
 import { createRoadsideInfrastructure, guardrailGeometry } from './infrastructure';
+import { clearGiEmitters, decorateWorldGi, GI_EMITTERS, GI_LAMPS, GI_SHOPS, selectGiEmitters, setGiEmitter, worldGi, type GiPick } from './world-gi';
 import { streetPresentation } from '../street/presentation';
 import { createDrivingEffects } from './driving-effects';
 import { createCrashEffects } from './crash-effects';
@@ -334,6 +335,26 @@ const windowLights = (key: keyof typeof WINDOW_LIGHTS.night, dusk: number, morni
 /** The period city's signs are internally lit acrylic, brighter than the
  * classic enamel boards' backlight (WINDOW_LIGHTS signs). */
 const PERIOD_SIGN_GAIN = 2.4;
+/**
+ * Round 23, the bounce light's emitters (world-gi.ts): the lit shop fronts (GI_SHOPS slots) and the lamp heads
+ * (GI_LAMPS), the nearest to a point GI_AHEAD metres before the camera within their ranges. A shop front throws its
+ * light out over its pavement from GI_SHOP_HEIGHT of its opening's height, over GI_SHOP_REACH metres; a lamp head lights
+ * the bank, stone and crowns within GI_LAMP_REACH of it, less above its hood (GI_LAMP_SPREAD). The lights are scene-linear
+ * at the emitter's foot.
+ */
+const GI_AHEAD = 14, GI_SHOP_RANGE = 70, GI_LAMP_RANGE = 80;
+const GI_SHOP_REACH = 7.5, GI_SHOP_HEIGHT = .55, GI_SHOP_LIGHT = new THREE.Color(1, .6, .3), GI_SHOP_GAIN = 5;
+const GI_LAMP_REACH = 11, GI_LAMP_SPREAD = .55, GI_LAMP_GAIN = 3;
+const GI_DOWN = new THREE.Vector3(0, -1, 0);
+/** The city's night (period-city `night`) at which the bounce light starts and at which it is full. */
+const GI_NIGHT = [.3, .65] as const;
+/**
+ * The shop fronts' five spot lights: 1 kept. Without them (0) a Hakone frame's GPU time fell by about 2 ms of 57
+ * (paired per drawn frame, round 23), but they are what lights the gold pool on the pavement before an open shop by
+ * day, most of all in shade, and the warm rims on the rail and kerb beside it at night; the bounce light's soft spill
+ * does not stand in for either, so they stay.
+ */
+const GI_SHOP_SPOTS = 1;
 /**
  * Shop fronts as wet-ground column emitters (pixel art): at most this many of the nearest, their warm light, its gain
  * against a street-lamp lens, the shop front's width (m) and the widest column (art cells).
@@ -746,6 +767,24 @@ export class RaceWorld {
    * the limit caps the lamps' emitter slots (12 before the finish pass). */
   lampsAheadOnly = true;  lampSlotLimit = Infinity;
   shopSlotLimit = Infinity;
+  /**
+   * Round 23, the world's bounce light (world-gi.ts): the night fill on unlit facades, stone and paving, the warm spill
+   * of the lit shop fronts and street lamps near the camera on the world about them, and each lit window's spill on its
+   * own wall. 1 as shipped, 0 the frame before the round (with `giShopSpots` 1); the parts scale it (A/B captures).
+   */
+  giWorld = 1;
+  readonly giParts = { fill: 1, shops: 1, lamps: 1, windows: 1 };
+  /**
+   * Whether the five nearest shop fronts keep their spot lights (1, as before round 23) or go without (0: five of the
+   * frame's thirteen spot lights leave the light layout; GI_SHOP_SPOTS has what that saves and loses). For measurement.
+   */
+  giShopSpots = GI_SHOP_SPOTS;
+  private readonly giFixtures: CityFixture[] = [];
+  private readonly giFixturePoints: THREE.Vector3[] = [];
+  private readonly giPicks: GiPick[] = [];
+  private readonly giReference = new THREE.Vector3();
+  private readonly giAim = new THREE.Vector3();
+  private readonly giAt = new THREE.Vector3();
   private readonly scratchVector = new THREE.Vector3();
   /** The road's wetness last frame (umbrellas open on wet nights). */
   private lastRoadWetness = 0;
@@ -906,6 +945,8 @@ export class RaceWorld {
     this.rails = new THREE.InstancedMesh(guardrailGeometry(), railMaterial, 200);
     // The beam's day finish (rail-finish.ts): its own material while the sun is up, the posts' steel otherwise.
     this.railBeam = new THREE.MeshStandardMaterial({ ...RAIL_STEEL });
+    // Round 23: the rail and its posts before a lit shop take its warm spill (world-gi.ts); the lamps light them already.
+    for (const material of [railMaterial, this.railBeam]) decorateWorldGi(material, { fill: .6, shops: .35, wrap: .55, floor: .1, key: 'rail-v6' });
     this.posts.castShadow = this.rails.castShadow = true;
     this.posts.receiveShadow = this.rails.receiveShadow = true;
     this.posts.frustumCulled = this.rails.frustumCulled = false;
@@ -966,6 +1007,8 @@ export class RaceWorld {
           && !this.foliageMaterials.includes(material)) {
           this.foliageMaterials.push(material);
           capDirectDiffuse(material, this.foliageDirectCap, 'sora-foliage-cap-v2', true);
+          // Round 23: the crowns beside a lamp head or a lit shop take its light all round (world-gi.ts).
+          decorateWorldGi(material, { lamps: .3, wrap: 1, floor: .03, key: 'leaf-v2' });
           material.needsUpdate = true;
         } else if (material instanceof THREE.MeshStandardMaterial && /trunk|branches/i.test(material.name) && !material.userData.soraBarkCap) {
           material.userData.soraBarkCap = true;
@@ -1224,6 +1267,9 @@ export class RaceWorld {
     const paint = new THREE.MeshStandardMaterial({ color: '#d7cebe', roughness: 0.89 });
     const yellow = new THREE.MeshStandardMaterial({ color: '#c2a368', roughness: 0.86 });
     for (const material of [ground, shoulder, paint, yellow]) this.vehicleAmbient.decorate(material);
+    // Round 23: the ground beyond the kerb and the gutter strip take the bounce light (world-gi.ts).
+    decorateWorldGi(ground, { fill: 1.2, shops: 1, floor: .05, key: 'ground-v2' });
+    decorateWorldGi(shoulder, { fill: .8, shops: 1, floor: .05, key: 'shoulder-v5' });
     // The gutter strip takes the road's key-specular ceiling (R3 Nikko glare),
     // and so does the moat: a smooth sheet otherwise mirrors the key as one pink band.
     shareSpecularLimits(shoulder, this.roadFinish, true);
@@ -1675,6 +1721,43 @@ export class RaceWorld {
     this.output.dataset.crashEffects = `${stats.sparks} ${stats.smoke} ${stats.fire} ${stats.debris}`;
   }
 
+  /**
+   * Round 23: this frame's bounce light (world-gi.ts). The levels follow the city's night (none by day), the windows'
+   * gain and the lamps; the emitters are the lit shop fronts and lamp heads nearest a point ahead of the camera, each
+   * fading in from nothing as it enters the set.
+   */
+  private updateWorldGi(mood: RaceMood, lampIntensity: number, windowGain: number): void {
+    const master = this.periodCity.active && Number.isFinite(this.giWorld) ? Math.max(0, this.giWorld) : 0;
+    // The city's night runs from 0 by day through about .67 at dusk to 1 and over at night, and stays a little above 0
+    // through a late-day route's golden hours: the bounce light waits for dusk (GI_NIGHT), so a sunlit street is untouched.
+    const night = THREE.MathUtils.smoothstep(this.periodCity.night, GI_NIGHT[0], GI_NIGHT[1]);
+    const lampShare = this.lampIntensityFull > 0 ? THREE.MathUtils.clamp(lampIntensity / this.lampIntensityFull, 0, 1) : 0;
+    const parts = this.giParts;
+    worldGi.level.value.set(parts.shops * windowGain / WINDOW_LIGHTS.night.gain, parts.fill, parts.windows, parts.lamps * lampShare).multiplyScalar(night * master);
+    if (!(night * master > 0)) { clearGiEmitters(); return; }
+    this.camera.getWorldDirection(this.giAim);
+    const reference = this.giReference.copy(this.camera.position).addScaledVector(this.giAim.setY(0).normalize(), GI_AHEAD);
+    let slot = 0;
+    const fixtures = this.periodCity.fixturesNear(reference, GI_SHOP_RANGE, this.giFixtures), points = this.giFixturePoints;
+    points.length = fixtures.length;
+    for (let i = 0; i < fixtures.length; i++) points[i] = fixtures[i]!.position;
+    for (const pick of selectGiEmitters(points, reference, GI_SHOPS, GI_SHOP_RANGE, this.giPicks)) {
+      const { position, target } = fixtures[pick.index]!;
+      // Out over the pavement from a little before the front, part way up its opening.
+      const aim = this.giAim.set(target.x - position.x, 0, target.z - position.z);
+      if (aim.lengthSq() < 1e-6) aim.set(0, -1, 0); else aim.normalize();
+      const at = this.giAt.set(position.x, target.y + (position.y - target.y) * GI_SHOP_HEIGHT, position.z);
+      setGiEmitter(slot++, at, GI_SHOP_REACH, GI_SHOP_LIGHT, GI_SHOP_GAIN * pick.weight, aim, 1);
+    }
+    clearGiEmitters(slot, GI_SHOPS);
+    slot = GI_SHOPS;
+    points.length = this.closestLamps.length;
+    for (let i = 0; i < this.closestLamps.length; i++) points[i] = this.closestLamps[i]!.head;
+    for (const pick of selectGiEmitters(points, reference, GI_LAMPS, GI_LAMP_RANGE, this.giPicks))
+      setGiEmitter(slot++, points[pick.index]!, GI_LAMP_REACH, mood.lamp, GI_LAMP_GAIN * pick.weight, GI_DOWN, GI_LAMP_SPREAD);
+    clearGiEmitters(slot, GI_EMITTERS);
+  }
+
   private draw(course: Course, cars: VisualCar[], slot: number, view: 'chase' | 'bumper' | 'aerial', hazards: Hazard[], wet: boolean, time: number,
     light: { readonly mood: RaceMood; readonly daylight: number } | null = null, crashes: { events: readonly DriveEvent[]; props: readonly Hazard[] } | null = null): void {
     this.setCourse(course);
@@ -1757,8 +1840,9 @@ export class RaceWorld {
       const shop = closestShops[i];
       // Keep the bounded light layout stable through quiet blocks so crossing
       // a shop threshold does not trigger new shaders throughout the scene.
-      light.visible = true;
-      if (!shop) { light.intensity = 0; return; }
+      // Round 23: with the spots off (giShopSpots 0, for measurement) they leave the light layout.
+      light.visible = this.giShopSpots > 0;
+      if (!shop || !light.visible) { light.intensity = 0; return; }
       // A physical pool of tungsten light connects the illuminated fixture to
       // its doorway and pavement, using the same local mount as the geometry.
       light.position.copy(shop.position); light.target.position.copy(shop.target);
@@ -2064,6 +2148,7 @@ export class RaceWorld {
     // Everything is placed for this frame: the one matrix update every render below uses.
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
+    this.updateWorldGi(mood, lampIntensity, windowGain);
     const pixelFinish = getPixelFinish();
     const groupedVisuals = this.regionRoute && pixelFinish;
     if (groupedVisuals !== this.groupedVisuals) {
