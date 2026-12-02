@@ -3,7 +3,7 @@ import { ManagedTextureLoader } from '../asset-texture-loader';
 import { hashInts, poseAt, seeded, type PeriodCityLayout, type PeriodDistrict, type PeriodLocals, type PeriodSide } from './layout';
 import { cityNight } from './materials';
 import { streetCrossings } from './street';
-import { SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LAYOUT, SPRITE_PIXELS_PER_METRE, SPRITE_ROWS, spriteRow } from './street-sprites';
+import { SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER_ROWS, SPRITE_LAYOUT, SPRITE_PIXELS_PER_METRE, SPRITE_ROWS, ladderRow, spriteLadder, spriteRow } from './street-sprites';
 
 /**
  * People on the 1986 streets as pixel-art sprites (street-sprites.ts):
@@ -18,7 +18,7 @@ import { SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LAYOUT, SPRITE_PIXELS_PER_METRE, SP
  * pedalling on the render clock, with a soft shadow at its feet.
  * Presentation only: deterministic per course position and the clock.
  */
-const CAPACITY = 420;
+const CAPACITY = 640;
 /** Spacing of the candidate spots along each side, and how far around the player they live. */
 const STATION = 6, BEHIND = 40, AHEAD = 230;
 /** One cyclist per this many metres of each pavement, riding either way. */
@@ -30,6 +30,37 @@ const PAVEMENT = { top: .18, edge: 1.67, ground: -.08 } as const;
 const START_CROWD = 130;
 /** A sprite cell's height in the world. */
 const CELL_HEIGHT = SPRITE_CELL.height / SPRITE_PIXELS_PER_METRE;
+
+/**
+ * How the crowd is drawn and cast (round 21). Every field at 0 gives the round-20 picture: the shipped atlas sampled
+ * trilinearly, one camera-facing normal, the shipped rows and crowds.
+ */
+export interface PeopleLook {
+  /** 1: draw from the size ladder, one texel of the level nearest the figure's size to each art cell (needs the ladder image). */
+  crisp: number;
+  /** Ladder levels toward the finer (+) or coarser (-) level than the nearest. */
+  levelBias: number;
+  /** 1: set each figure's foot on the art grid, so its texels keep to the same cells while it stands still on screen. */
+  snap: number;
+  /** 0-1: bend the shading normal across a figure (up to about 32 degrees) so a lamp or shop lights its near side; needs `crisp`. */
+  shape: number;
+  /** 0-1: ink the silhouette's rim in the figure's own darkened colour, where no light catches it. */
+  ink: number;
+  /** Direct light (irradiance, after the cap) at which a rim texel starts to turn from ink to a lit rim (0: never). */
+  rim: number;
+  /** The night's ceiling on a figure's direct light (irradiance; it rolls off toward it; 0: none), so a shop front cannot bleach a face. */
+  cap: number;
+  /** The night's lift of a figure's own colour, toward violet with `crisp` (the round-20 picture has an even 0.1). */
+  lift: number;
+  /** 1: repainted rows stand in for their shipped rows (needs `crisp`: only the ladder holds them). */
+  painted: number;
+  /** 1: the round's crowds: more umbrellas on wet nights (standing figures too), shoppers, fuller shopping streets. */
+  crowd: number;
+}
+export const PEOPLE_LOOK_OFF: PeopleLook = { crisp: 0, levelBias: 0, snap: 0, shape: 0, ink: 0, rim: 0, cap: 0, lift: .1, painted: 0, crowd: 0 };
+export const PEOPLE_LOOK: PeopleLook = { crisp: 1, levelBias: 0, snap: 1, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 1 };
+/** Repainted rows (ladder only) and the shipped rows they stand in for. */
+const PAINTED: Readonly<Record<string, string>> = { obaachan: 'obaachan-painted' };
 
 type Cast = readonly (readonly [string, number])[];
 interface Crowd { readonly density: number; readonly cast: Cast; readonly cats: number; readonly gangs?: boolean }
@@ -56,13 +87,21 @@ const FANS: Cast = [['fan', 5], ['crew', 3], ['youth', 2], ['denim', 2], ['schoo
 const COMPANIONS: Readonly<Record<string, readonly string[]>> = {
   schoolgirl: ['schoolgirl', 'schoolgirl', 'sukeban'], schoolboy: ['schoolboy', 'schoolgirl'], youth: ['denim', 'youth'], denim: ['youth'],
   'yukata-woman': ['yukata-man', 'yukata-woman'], tourist: ['tourist', 'obaachan', 'old-man'], 'office-lady': ['office-lady', 'salaryman'],
-  salaryman: ['salaryman', 'trench', 'office-lady'], maiko: ['maiko'],
+  salaryman: ['salaryman', 'trench', 'office-lady'], maiko: ['maiko'], shopper: ['shopper', 'office-lady', 'housewife'],
 };
 const CATS = ['calico', 'orange-tabby', 'black-cat'] as const;
 /** Walkers who open an umbrella when the road is wet, and how wet (0-1) it must be. */
 const UMBRELLAS: Readonly<Record<string, string>> = { salaryman: 'umbrella-salaryman', trench: 'umbrella-salaryman', 'office-lady': 'umbrella-woman',
   housewife: 'umbrella-woman', maiko: 'umbrella-maiko' };
 const UMBRELLA_WETNESS = .7;
+/** The round-21 crowd's umbrellas (ladder rows): schoolchildren, shoppers and grandmothers open theirs too. */
+const UMBRELLAS_R21: Readonly<Record<string, string>> = { ...UMBRELLAS, housewife: 'umbrella-housewife', schoolgirl: 'umbrella-schoolgirl',
+  schoolboy: 'umbrella-schoolboy', youth: 'umbrella-youth', obaachan: 'umbrella-obaachan' };
+/** The round-21 crowd: shoppers among each shopping street's walkers (their share), and how much fuller its pavements are. */
+const SHOPPING: Partial<Record<PeriodDistrict, { readonly shoppers: number; readonly fuller: number }>> = {
+  kanda: { shoppers: .09, fuller: .8 }, town: { shoppers: .06, fuller: .6 }, onsen: { shoppers: .03, fuller: .6 }, nikko: { shoppers: .03, fuller: .5 },
+  residential: { shoppers: .04, fuller: .15 }, office: { shoppers: 0, fuller: .2 },
+};
 const GANG = ['bosozoku', 'bosozoku-black'] as const;
 const CYCLED: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'residential', 'office', 'onsen', 'nikko']);
 /** Walker actions (the shader's spriteA.z): standing, walking, a drunk's sway; cats sit, walk or curl up (a monkey eats);
@@ -185,6 +224,17 @@ export class PeriodPeople {
   private readonly cellA: THREE.InstancedBufferAttribute;
   private readonly cellB: THREE.InstancedBufferAttribute;
   private readonly time = { value: 0 };
+  /** The look, as the shader reads it: (crisp, level bias, snap, shape) and (ink, rim, cap, lift). */
+  private look: PeopleLook;
+  private readonly lookA = { value: new THREE.Vector4() };
+  private readonly lookB = { value: new THREE.Vector4() };
+  /** Scene pixels to an art cell (0: no art grid), and the render target's size. */
+  private readonly art = { value: new THREE.Vector3(0, 1, 1) };
+  private readonly bufferSize = new THREE.Vector2();
+  private readonly atlas: THREE.Texture;
+  private atlasReady: Promise<void> | null = null;
+  private readonly ladder = new THREE.Texture();
+  private ladderReady: Promise<void> | null = null;
   private readonly cache = new Map<number, Figure[]>();
   private layout: PeriodCityLayout | null = null;
   private firstStation = 0;
@@ -199,25 +249,49 @@ export class PeriodPeople {
   private readonly axis = new THREE.Vector3(0, 1, 0);
   private readonly identity = new THREE.Quaternion();
   private readonly one = new THREE.Vector3(1, 1, 1);
+  private readonly paintedRows: readonly (number | undefined)[] = SPRITE_LADDER_ROWS.map(row => PAINTED[row.name] === undefined ? undefined : ladderRow(PAINTED[row.name]!));
 
-  /** `atlasUrl`: the street-people sprite atlas (public/assets/sprites/street-people.png). */
-  constructor(atlasUrl?: string) {
-    const atlas = atlasUrl && typeof document !== 'undefined' ? new ManagedTextureLoader().load(atlasUrl) : new THREE.Texture();
-    atlas.colorSpace = THREE.SRGBColorSpace; atlas.magFilter = THREE.NearestFilter; atlas.minFilter = THREE.LinearMipmapLinearFilter;
-    atlas.name = 'SORA street people';
+  /**
+   * `atlasUrl`: the street-people sprite atlas (public/assets/sprites/street-people.png); `ladderUrl`: its size ladder
+   * (public/assets/r21/people/street-people-ladder-v1.png, scripts/build-street-sprites-r21.ts). With a ladder the
+   * round's look is on and the atlas loads only if `configure` turns `crisp` off.
+   */
+  constructor(private readonly atlasUrl?: string, ladderUrl?: string) {
+    const browser = typeof document !== 'undefined';
+    this.look = ladderUrl ? { ...PEOPLE_LOOK } : { ...PEOPLE_LOOK_OFF, crowd: PEOPLE_LOOK.crowd };
+    this.atlas = new THREE.Texture();
+    this.atlas.colorSpace = THREE.SRGBColorSpace; this.atlas.magFilter = THREE.NearestFilter; this.atlas.minFilter = THREE.LinearMipmapLinearFilter;
+    this.atlas.name = 'SORA street people';
+    if (!ladderUrl) void this.loadAtlas();
+    // One byte to a texel: the palette index, with the rim's ink bit (street-sprites.ts).
+    const ladder = this.ladder;
+    ladder.format = THREE.RedFormat; ladder.type = THREE.UnsignedByteType; ladder.colorSpace = THREE.NoColorSpace;
+    ladder.magFilter = ladder.minFilter = THREE.NearestFilter; ladder.generateMipmaps = false; ladder.flipY = false; ladder.unpackAlignment = 1;
+    ladder.name = 'SORA street people (size ladder)';
+    if (ladderUrl && browser) this.ladderReady = new Promise(resolve => new ManagedTextureLoader().load(ladderUrl, texture => {
+      ladder.image = texture.image; ladder.needsUpdate = true; resolve();
+    }, undefined, error => { console.error('The street-people size ladder failed to load; drawing from the atlas.', error); void this.configure({ crisp: 0, painted: 0 }).then(resolve); }));
+    this.syncLook();
     const quad = new THREE.PlaneGeometry(1, 1); quad.translate(0, .5, 0);
     this.cellA = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4);
     this.cellB = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4);
     for (const attribute of [this.cellA, this.cellB]) attribute.setUsage(THREE.DynamicDrawUsage);
     quad.setAttribute('spriteA', this.cellA); quad.setAttribute('spriteB', this.cellB);
-    const material = new THREE.MeshStandardMaterial({ map: atlas, alphaTest: .5, roughness: 1, metalness: 0 });
+    const material = new THREE.MeshStandardMaterial({ map: this.atlas, alphaTest: .5, roughness: 1, metalness: 0 });
     material.name = 'period-city-street-sprites';
-    const L = SPRITE_LAYOUT;
+    const L = SPRITE_LAYOUT, levels = spriteLadder(), glsl = (value: number) => Number.isInteger(value) ? `${value}.` : String(value);
     material.onBeforeCompile = shader => {
       shader.uniforms.spriteTime = this.time; shader.uniforms.spriteNight = cityNight;
+      shader.uniforms.spriteLadder = { value: ladder }; shader.uniforms.spriteLook = this.lookA; shader.uniforms.spriteShade = this.lookB;
+      shader.uniforms.spriteArt = this.art;
       shader.vertexShader = shader.vertexShader
-        .replace('void main() {', /* glsl */ `uniform float spriteTime;
+        .replace('void main() {', /* glsl */ `uniform float spriteTime; uniform vec4 spriteLook; uniform vec3 spriteArt;
 attribute vec4 spriteA; attribute vec4 spriteB;
+// The ladder: the frame's cell (texel origin and size) at the level chosen for the figure's size on screen; the row,
+// +1 or -1 for a mirrored profile, the frame's width in cells and the figure's height in art cells; 1 for a person.
+flat out vec4 vSpriteCell; flat out vec4 vSpriteInfo; flat out float vSpritePerson; out vec2 vSpriteUv;
+const vec4 SPRITE_LEVELS[${levels.levels.length}] = vec4[${levels.levels.length}](${levels.levels.map(l => `vec4(${glsl(l.x)}, ${glsl(l.y)}, ${glsl(l.cellWidth)}, ${glsl(l.cellHeight)})`).join(', ')});
+vec4 spriteFoot = vec4(0.);
 // Toward the camera across the ground, from the sprite's foot.
 vec2 spriteToCamera() {
   vec3 origin = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz;
@@ -251,25 +325,111 @@ void main() {`)
             else column = (view < .5 ? 12. : 14.) + (action > .5 ? f2 : 0.);
           }
           // Sprites face right in profile: mirror them for those facing the viewer's left.
-          float u = profile > .5 && across < 0. ? 1. - uv.x : uv.x;
+          float mirrored = profile > .5 && across < 0. ? 1. : 0.;
+          float u = mirrored > .5 ? 1. - uv.x : uv.x;
           float height = spriteB.z, width = height * wide * ${(SPRITE_CELL.width / SPRITE_CELL.height).toFixed(4)};
           vec3 side = vec3(right.x, 0., right.y);
           transformed = side * position.x * width + vec3(0., position.y * height, 0.);
           if (sheet < .5 && action > 1.5) transformed += side * sin(spriteTime * 1.9 + spriteA.w * 6.283) * .08 * position.y * height;
           vMapUv = vec2((column + u * wide) / ${SPRITE_COLUMNS}., 1. - (spriteA.x + 1. - uv.y) / ${SPRITE_ROWS.length}.);
+          // The ladder level whose cell is nearest the figure's height in art cells (scene pixels without an art grid).
+          vec4 foot = modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.);
+          spriteFoot = projectionMatrix * viewMatrix * foot;
+          vec4 head = projectionMatrix * viewMatrix * (foot + vec4(0., height, 0., 0.));
+          float cells = abs(head.y / head.w - spriteFoot.y / spriteFoot.w) * .5 * spriteArt.z / max(spriteArt.x, 1.);
+          int level = 0; float least = 1e9;
+          for (int k = 0; k < ${levels.levels.length}; k++) {
+            float miss = abs(log2(SPRITE_LEVELS[k].w / max(cells, .001)) - spriteLook.y);
+            if (miss < least) { least = miss; level = k; }
+          }
+          vec4 at = SPRITE_LEVELS[level];
+          vSpriteCell = vec4(at.x + column * at.z, at.y + spriteA.x * at.w, at.z * wide, at.w);
+          vSpriteInfo = vec4(spriteA.x, mirrored > .5 ? -1. : 1., wide, cells * ${(117 / 144).toFixed(4)});
+          vSpritePerson = sheet < ${L.cat - .5} || abs(sheet - ${L.rider}.) < .5 ? 1. : 0.;
+          vSpriteUv = vec2(u, 1. - uv.y);
+        }`)
+        // The foot on the art grid: the figure's texels then fall on the same cells from frame to frame.
+        .replace('#include <project_vertex>', /* glsl */ `#include <project_vertex>
+        if (spriteLook.z > .5 && spriteArt.x > 0. && spriteFoot.w > 0.) {
+          vec2 pixel = (spriteFoot.xy / spriteFoot.w * .5 + .5) * spriteArt.yz;
+          gl_Position.xy += (floor(pixel / spriteArt.x + .5) * spriteArt.x - pixel) / (spriteArt.yz * .5) * gl_Position.w;
         }`);
-      // At night the shop fronts and signs light the crowd a little.
       shader.fragmentShader = shader.fragmentShader
-        .replace('void main() {', 'uniform float spriteNight;\nvoid main() {')
-        // A sharper mip on far sprites, so faces and clothes stay clear in the distance (refine round 4).
-        .replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, -1. )'))
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * spriteNight * .1;');
+        .replace('void main() {', /* glsl */ `uniform float spriteNight; uniform sampler2D spriteLadder; uniform vec4 spriteLook; uniform vec4 spriteShade; uniform vec3 spriteArt;
+flat in vec4 vSpriteCell; flat in vec4 vSpriteInfo; flat in float vSpritePerson; in vec2 vSpriteUv;
+// The ladder texel's byte: the row's palette index (0 clear) and the rim's ink bit.
+int spriteByte(ivec2 texel) { return int(texelFetch(spriteLadder, texel, 0).r * 255. + .5); }
+float spriteClear(ivec2 local, ivec2 size, ivec2 origin) {
+  return local.x < 0 || local.y < 0 || local.x >= size.x || local.y >= size.y ? 1. : float((spriteByte(origin + local) & 63) == 0);
+}
+vec3 spriteLinear(vec3 c) { return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(.04045, c)); }
+void main() {
+  // Where the fragment sits across its figure (-1 to 1, the viewer's right positive), 1 on the inked rim, and which way is out of the figure there.
+  float spriteAcross = 0., spriteRim = 0.; vec2 spriteOut = vec2(0.);`)
+        // A sharper mip on far sprites, so faces and clothes stay clear in the distance (refine round 4). From the ladder
+        // (round 21): the one texel under the art cell's centre, for every sample of the cell, in its row's palette.
+        .replace('#include <map_fragment>', /* glsl */ `if (spriteLook.x < .5) {
+${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D( map, vMapUv, -1. )')}
+} else {
+  vec2 at = vSpriteUv;
+  if (spriteArt.x > 0.) {
+    vec2 toCentre = (floor(gl_FragCoord.xy / spriteArt.x) + .5) * spriteArt.x - gl_FragCoord.xy;
+    at += dFdx(vSpriteUv) * toCentre.x + dFdy(vSpriteUv) * toCentre.y;
+  }
+  at = clamp(at, vec2(0.), vec2(.99999));
+  ivec2 size = ivec2(vSpriteCell.zw), origin = ivec2(vSpriteCell.xy), local = ivec2(at * vSpriteCell.zw);
+  int byte = spriteByte(origin + local), colour = byte & 63;
+  if (colour == 0) discard;
+  ivec2 entry = ivec2(${levels.palette.x} + colour * 3, ${levels.palette.y} + int(vSpriteInfo.x + .5));
+  diffuseColor = vec4(diffuse * spriteLinear(vec3(texelFetch(spriteLadder, entry, 0).r, texelFetch(spriteLadder, entry + ivec2(1, 0), 0).r,
+    texelFetch(spriteLadder, entry + ivec2(2, 0), 0).r)), 1.);
+  spriteAcross = clamp((at.x - .5) * vSpriteInfo.z * 4.8, -1., 1.) * vSpriteInfo.y;
+  if (byte >= 64) {
+    spriteRim = 1.;
+    spriteOut = vec2((spriteClear(local + ivec2(1, 0), size, origin) - spriteClear(local - ivec2(1, 0), size, origin)) * vSpriteInfo.y,
+      spriteClear(local - ivec2(0, 1), size, origin) - spriteClear(local + ivec2(0, 1), size, origin));
+  }
+}`)
+        // The shading normal bent across the figure (view space: x to the viewer's right), and turned outward on its rim,
+        // so the street's own lamps and shop fronts light the near sleeve and cheek and catch the edge.
+        .replace('#include <normal_fragment_begin>', /* glsl */ `#include <normal_fragment_begin>
+  float spriteShape = spriteLook.x < .5 ? 0. : spriteLook.w * vSpritePerson * smoothstep(9., 26., vSpriteInfo.w);
+  if (spriteShape > 0.) {
+    normal = normalize(normal + vec3(spriteAcross * .62, 0., 0.) * spriteShape);
+    if (spriteRim > .5 && dot(spriteOut, spriteOut) > 0.) normal = normalize(mix(normal, vec3(normalize(spriteOut), .12), .8 * spriteShape));
+  }`)
+        // At night the shop fronts and signs light the crowd a little.
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * spriteNight * (spriteLook.x < .5 ? vec3(.1) : spriteShade.w * vec3(.92, .86, 1.3));')
+        // Ink on the rim where no light catches it (the figure's own colour, darkened toward plum), a lit rim where a
+        // lamp does; and a limit on the direct light, so a shop front does not bleach a coat.
+        .replace('#include <opaque_fragment>', /* glsl */ `if (spriteLook.x > .5) {
+    const vec3 LUMA = vec3(.2126, .7152, .0722);
+    float albedo = max(dot(diffuseColor.rgb, LUMA), .001), direct = dot(reflectedLight.directDiffuse, LUMA), lit = direct / albedo * 3.14159;
+    // After dark the direct light rolls off toward the cap (by day the sun passes whole): lit sides keep their colour and their shape.
+    float cap = spriteShade.z > 0. ? spriteShade.z / max(spriteNight, .05) : 0., kept = cap > 0. && lit > 0. ? cap * (1. - exp(-lit / cap)) : lit;
+    if (kept < lit) outgoingLight -= reflectedLight.directDiffuse * (1. - kept / lit);
+    if (spriteRim > .5) {
+      float catchLight = spriteShade.y > 0. ? smoothstep(spriteShade.y, spriteShade.y * 2.5, kept) : 0.;
+      float ink = spriteShade.x * vSpritePerson * smoothstep(12., 34., vSpriteInfo.w);
+      outgoingLight = mix(outgoingLight, mix(outgoingLight * vec3(.3, .24, .4), outgoingLight, catchLight), ink);
+    }
+    // No one is a lamp: after dark a figure stays under the glow stage's emitter threshold (a white glove grew a halo).
+    float top = .78 / max(spriteNight, .05), radiance = dot(outgoingLight, LUMA);
+    if (spriteShade.z > 0. && radiance > top) outgoingLight *= top / radiance;
+  }
+#include <opaque_fragment>`);
     };
-    material.customProgramCacheKey = () => 'period-city-street-sprites-v2';
+    material.customProgramCacheKey = () => 'period-city-street-sprites-v3';
     this.mesh = new THREE.InstancedMesh(quad, material, CAPACITY);
     this.mesh.name = 'SORA street people (1986 sprites)';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.receiveShadow = true;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // The size of whatever is being drawn into, for the figure's height in art cells.
+    this.mesh.onBeforeRender = renderer => {
+      const target = renderer.getRenderTarget();
+      if (target) this.art.value.set(this.art.value.x, target.width, target.height);
+      else { renderer.getDrawingBufferSize(this.bufferSize); this.art.value.set(this.art.value.x, this.bufferSize.x, this.bufferSize.y); }
+    };
     const ground = new THREE.PlaneGeometry(2, 2); ground.rotateX(-Math.PI / 2);
     const shade = new THREE.MeshBasicMaterial({ map: shadowTexture(), color: 0x000000, transparent: true, opacity: .38, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
@@ -278,6 +438,43 @@ void main() {`)
     this.shadows.name = 'SORA street people shadows';
     this.shadows.count = 0; this.shadows.frustumCulled = false;
     this.shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  }
+
+  /** The shipped atlas, fetched the first time it is needed (the ladder replaces it while `crisp` is on). */
+  private loadAtlas(): Promise<void> {
+    if (!this.atlasUrl || typeof document === 'undefined') return Promise.resolve();
+    return this.atlasReady ??= new Promise(resolve => new ManagedTextureLoader().load(this.atlasUrl!, texture => {
+      this.atlas.image = texture.image; this.atlas.needsUpdate = true; resolve();
+    }, undefined, () => resolve()));
+  }
+
+  private syncLook(): void {
+    const look = this.look;
+    this.lookA.value.set(look.crisp, look.levelBias, look.snap, look.shape);
+    this.lookB.value.set(look.ink, look.rim, look.cap, look.lift);
+  }
+
+  /** The look in use. */
+  options(): PeopleLook { return { ...this.look }; }
+
+  /** Change the look live; resolves once the image the new look draws from has loaded. PEOPLE_LOOK_OFF is the round-20 picture. */
+  configure(look: Partial<PeopleLook>): Promise<void> {
+    const before = this.look;
+    this.look = { ...before, ...look };
+    this.syncLook();
+    // Rows and umbrellas follow the look: every figure is written again, and a new crowd is cast.
+    if (this.look.crowd !== before.crowd) this.cache.clear();
+    this.figureCount = 0; this.riderWindowProgress = Infinity;
+    return (this.look.crisp < .5 ? this.loadAtlas() : this.ladderReady ?? Promise.resolve());
+  }
+
+  /** Scene pixels to an art cell while the pixel-art pass draws the race (0 otherwise): sprites then sample by art cell. */
+  setArtCell(pixels: number): void { this.art.value.x = Math.max(0, pixels); }
+
+  /** The row to draw `row` from: its repainted row with the ladder; without it, a ladder-only row falls back to `plain`. */
+  private rowFor(row: number, plain: number): number {
+    if (this.look.crisp < .5) return row < SPRITE_ROWS.length ? row : plain < SPRITE_ROWS.length ? plain : spriteRow('housewife');
+    return this.look.painted >= .5 ? this.paintedRows[row] ?? row : row;
   }
 
   clear(): void {
@@ -321,13 +518,18 @@ void main() {`)
       const p = k * STATION, district = layout.districtAt(p, side), crowd = CROWDS[district], local = layout.localsAt(p);
       if (local) list.push(...animals(local, district, k, side));
       if (!crowd) continue;
-      const cast = local?.kind === 'maiko' ? withShare(crowd.cast, 'maiko', local.density) : crowd.cast;
+      // The round-21 crowd draws its own choices from a second stream, so the shipped crowd's stream stays as it was.
+      const r21 = this.look.crowd >= .5, shopping = r21 ? SHOPPING[district] : undefined, extra = seeded(hashInts(k, side, 2101));
+      const locals = local?.kind === 'maiko' ? withShare(crowd.cast, 'maiko', local.density) : crowd.cast;
+      const cast = shopping?.shoppers ? withShare(locals, 'shopper', shopping.shoppers) : locals;
+      const umbrellas = r21 ? UMBRELLAS_R21 : UMBRELLAS;
       const random = seeded(hashInts(k, side, 1986));
       /** Facing the road (yaw from the heading) with a little turn of its own. */
       const roadward = (turn: number) => -side * Math.PI / 2 + (random() - .5) * turn;
-      const stander = (row: string, at: number, e: number, facing: number, extra: Partial<Figure> = {}): Figure => ({ p: at, side, e,
-        row: spriteRow(row), action: ACT.stand, phase: 0, step: random(), scale: .94 + random() * .1, facing, span: 0, speed: 0, rate: 0, shadow: person,
-        wet: -1, ...extra });
+      // In the round-21 crowd those who stand about open their umbrellas on a wet road too.
+      const stander = (row: string, at: number, e: number, facing: number, more: Partial<Figure> = {}): Figure => ({ p: at, side, e,
+        row: ladderRow(row), action: ACT.stand, phase: 0, step: random(), scale: .94 + random() * .1, facing, span: 0, speed: 0, rate: 0, shadow: person,
+        wet: r21 && umbrellas[row] && extra() < .85 ? ladderRow(umbrellas[row]!) : -1, ...more });
       if (crossing !== undefined) {
         // A knot of people waiting at the zebra crossing; a fan cheers the race; at some a police officer signals.
         for (let i = 0, n = 3 + Math.floor(random() * 4); i < n; i++) {
@@ -365,7 +567,15 @@ void main() {`)
           prowl ? random() < .5 ? 1 : -1 : random() * Math.PI * 2, prowl ? { action: ACT.prowl, span: 3 + random() * 3, speed: .45, rate: 1.1, shadow: [.2, .14] }
             : { action: roll < .42 ? ACT.sit : ACT.curl, shadow: [.18, .14] }));
       }
-      const count = random() < crowd.density ? 1 + (random() < crowd.density * .55 ? 1 : 0) + (random() < crowd.density * .25 ? 1 : 0) : 0;
+      const shipped = random() < crowd.density ? 1 + (random() < crowd.density * .55 ? 1 : 0) + (random() < crowd.density * .25 ? 1 : 0) : 0;
+      // Fuller shopping streets (round 21): another walker at some stations, and someone where the shipped crowd left a gap.
+      const count = shipped + (shopping && extra() < crowd.density * shopping.fuller ? 1 : 0);
+      if (shopping && extra() < crowd.density * shopping.fuller * .5) {
+        // Two stopped before a shop front, half turned to each other: looking in, or out of the rain under the awning.
+        const at = p + extra() * (STATION - 1), e = 2.25 + extra() * .5, turn = side * Math.PI / 2;
+        for (let i = 0, n = 1 + (extra() < .6 ? 1 : 0); i < n; i++)
+          list.push(stander(pick(cast, extra), at + i * .75, e + i * .12, turn + (i ? .9 : -.5) * (extra() < .5 ? 1 : -1) * (i ? 1 : extra())));
+      }
       if (count > 1 && random() < .3) {
         // Friends stopped to talk before the shops, turned toward each other.
         const at = p + random() * (STATION - 1.5), e = 2 + random() * .5;
@@ -383,8 +593,8 @@ void main() {`)
         }
         const drunk = look === 'drunk', speed = drunk ? .6 + random() * .25 : 1.1 + random() * .5, facing = random() < .5 ? 1 : -1;
         // Most of those with an umbrella open it on a wet road; a few hurry on without.
-        const umbrella = UMBRELLAS[look] && random() < .8 ? spriteRow(UMBRELLAS[look]!) : -1;
-        const walker: Figure = { p: p + random() * STATION, side, e: 1 + random() * .5, row: spriteRow(look), action: drunk ? ACT.sway : ACT.walk,
+        const umbrella = umbrellas[look] && random() < .8 ? ladderRow(umbrellas[look]!) : -1;
+        const walker: Figure = { p: p + random() * STATION, side, e: 1 + random() * .5, row: ladderRow(look), action: drunk ? ACT.sway : ACT.walk,
           phase: random() * 2, step: random(), scale: .94 + random() * .1, facing, span: 8 + random() * 16, speed, rate: speed / (drunk ? 1.2 : 1.5), shadow: person,
           wet: umbrella };
         list.push(walker);
@@ -392,9 +602,9 @@ void main() {`)
         if (friends && random() < .4) {
           // A friend alongside, keeping pace, on the other foot.
           const friend = friends[Math.floor(random() * friends.length)]!;
-          list.push({ ...walker, row: spriteRow(friend), e: walker.e < 1.25 ? walker.e + .45 : Math.max(1, walker.e - .45),
+          list.push({ ...walker, row: ladderRow(friend), e: walker.e < 1.25 ? walker.e + .45 : Math.max(1, walker.e - .45),
             p: walker.p + (random() - .5) * .6, step: walker.step + .5, scale: .94 + random() * .1,
-            wet: UMBRELLAS[friend] && random() < .8 ? spriteRow(UMBRELLAS[friend]!) : -1 });
+            wet: umbrellas[friend] && random() < .8 ? ladderRow(umbrellas[friend]!) : -1 });
         }
       }
     }
@@ -409,7 +619,7 @@ void main() {`)
     const lateral = side * (at.width + e);
     this.position.set(at.x + Math.cos(at.heading) * lateral, at.y + (e > PAVEMENT.edge ? PAVEMENT.ground : PAVEMENT.top) + lift, at.z - Math.sin(at.heading) * lateral);
     this.mesh.setMatrixAt(n, this.matrix.compose(this.position, this.identity, this.one));
-    this.cellA.setXYZW(n, row, SPRITE_LAYOUT[SPRITE_ROWS[row]!.layout], action, phase);
+    this.cellA.setXYZW(n, row, SPRITE_LAYOUT[SPRITE_LADDER_ROWS[row]!.layout], action, phase);
     this.cellB.setXYZW(n, yaw, rate, CELL_HEIGHT * scale, 0);
     // A monkey on the guard rail casts no shadow there.
     const shade = lift ? 0 : scale;
@@ -441,7 +651,7 @@ void main() {`)
         const forward = travel < 1, along = pacing ? (forward ? travel : 2 - travel) * figure.span * figure.facing : 0;
         const at = poseAt(course, figure.p + (k - station) * STATION + along);
         const yaw = at.heading + (pacing ? (forward === (figure.facing > 0) ? 0 : Math.PI) : figure.facing);
-        this.put(n++, at, figure.side, figure.e, yaw, wet && figure.wet >= 0 ? figure.wet : figure.row, figure.action, figure.step, figure.rate,
+        this.put(n++, at, figure.side, figure.e, yaw, this.rowFor(wet && figure.wet >= 0 ? figure.wet : figure.row, figure.row), figure.action, figure.step, figure.rate,
           figure.scale, figure.shadow, figure.lift);
       }
     }
@@ -455,7 +665,7 @@ void main() {`)
       const ahead = course.circuit ? mod(p - progress + course.length / 2, course.length) - course.length / 2 : p - progress;
       if (ahead < -BEHIND || ahead > AHEAD || !CYCLED.has(layout.districtAt(p, rider.side))) continue;
       const at = poseAt(course, p);
-      this.put(n++, at, rider.side, rider.e, at.heading + (rider.dir > 0 ? 0 : Math.PI), rider.row, 0, rider.phase, rider.speed / 4, rider.scale, [.3, .85]);
+      this.put(n++, at, rider.side, rider.e, at.heading + (rider.dir > 0 ? 0 : Math.PI), this.rowFor(rider.row, rider.row), 0, rider.phase, rider.speed / 4, rider.scale, [.3, .85]);
     }
     this.mesh.count = this.shadows.count = n;
     if (firstChanged < n) {

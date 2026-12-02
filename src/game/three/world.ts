@@ -765,7 +765,8 @@ export class RaceWorld {
     this.crash = createCrashEffects(this.scene);
     const loader = new ManagedTextureLoader();
     this.flag = loader.load(asset('sora-flag.png')); this.flag.colorSpace = THREE.SRGBColorSpace;
-    this.periodCity = new PeriodCity(asset('branding/sora-emblem-source.png'), asset('sprites/street-people.png'), asset('sprites/window-interiors.png'));
+    this.periodCity = new PeriodCity(asset('branding/sora-emblem-source.png'), asset('sprites/street-people.png'), asset('sprites/window-interiors.png'),
+      asset('r21/people/street-people-ladder-v1.png'));
     this.periodCity.chunkBuilt = chunk => this.warmChunk(chunk);
     this.scene.add(this.periodCity.group);
     this.scene.add(this.tailStreaks.mesh, this.lampFarLights.points);
@@ -2127,6 +2128,7 @@ export class RaceWorld {
     this.paintedSky.setArtCell(this.pixelArtActive ? this.artGridSupersample
       : Math.max(1, Math.round(Math.min(this.output.width, this.output.height) / 540)));
     this.tailStreaks.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
+    this.periodCity.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
     this.pass.setPixelation(this.renderingMode === 'cinematic' && pixelFinish);
     // Streamed scenery can add materials after world creation. Install the
     // same analytic light-value shader on each newly visible material.

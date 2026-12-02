@@ -62,3 +62,54 @@ export function spriteRow(name: string): number {
   return row;
 }
 export const SPRITE_ATLAS = { width: SPRITE_COLUMNS * SPRITE_CELL.width, height: SPRITE_ROWS.length * SPRITE_CELL.height } as const;
+
+// --- Round 21: the size ladder ----------------------------------------------------------------------------------------
+/**
+ * Rows only the ladder atlas holds (round 21): more umbrellas for wet nights, a shopper, and repainted rows
+ * (`<name>-painted` stands in for the shipped `<name>` row while PeopleLook.painted is on).
+ */
+export const SPRITE_LADDER_EXTRA_ROWS: readonly SpriteRowSpec[] = [
+  { name: 'umbrella-schoolgirl', layout: 'walker' }, { name: 'umbrella-schoolboy', layout: 'walker' }, { name: 'umbrella-youth', layout: 'walker' },
+  { name: 'umbrella-housewife', layout: 'walker' }, { name: 'shopper', layout: 'walker' },
+  { name: 'obaachan-painted', layout: 'walker' }, { name: 'umbrella-obaachan', layout: 'walker' },
+];
+/** Every ladder row: the shipped atlas's rows in their order, then the extra ones. */
+export const SPRITE_LADDER_ROWS: readonly SpriteRowSpec[] = [...SPRITE_ROWS, ...SPRITE_LADDER_EXTRA_ROWS];
+export function ladderRow(name: string): number {
+  const row = SPRITE_LADDER_ROWS.findIndex(entry => entry.name === name);
+  if (row < 0) throw new Error(`No ladder sprite row "${name}".`);
+  return row;
+}
+/**
+ * The ladder's levels: every sprite drawn again at each size, a level's cell being 2u x 3u texels (u = 48 is the
+ * shipped atlas's 96 x 144 cell, a 117-pixel adult). Steps of about 1/sqrt(2), so a figure on screen always has a
+ * level within 19% of one texel to an art cell, and the race samples that level one texel per cell (people.ts).
+ */
+export const SPRITE_LADDER_UNITS = [48, 34, 24, 17, 12, 8, 6, 4, 3] as const;
+/** Colours to a row's palette (index 0 is clear); a texel's byte is its colour index, plus INK on the silhouette's rim. */
+export const SPRITE_LADDER_COLOURS = 64;
+export const SPRITE_LADDER_INK = 64;
+export interface SpriteLadderLevel { readonly unit: number; readonly x: number; readonly y: number; readonly cellWidth: number; readonly cellHeight: number }
+export interface SpriteLadder {
+  readonly width: number; readonly height: number; readonly rows: number; readonly levels: readonly SpriteLadderLevel[];
+  /** Where the palettes sit: row r's colour i is the three texels (r, g, b) from (x + 3 i, y + r). */
+  readonly palette: { readonly x: number; readonly y: number };
+}
+/**
+ * Where each level sits in the one-byte-per-texel ladder image: level 0 in the first column, level 1 over the small
+ * levels (4 and on, side by side) in the second, level 2 over level 3 in the third with the palettes beside level 3.
+ */
+export function spriteLadder(rows = SPRITE_LADDER_ROWS.length): SpriteLadder {
+  const size = (unit: number) => ({ unit, cellWidth: 2 * unit, cellHeight: 3 * unit, width: 2 * unit * SPRITE_COLUMNS, height: 3 * unit * rows });
+  const sizes = SPRITE_LADDER_UNITS.map(size), levels: SpriteLadderLevel[] = [];
+  const at = (k: number, x: number, y: number) => { const { unit, cellWidth, cellHeight } = sizes[k]!; levels[k] = { unit, x, y, cellWidth, cellHeight }; };
+  const columnB = sizes[0]!.width, columnC = columnB + sizes[1]!.width;
+  at(0, 0, 0); at(1, columnB, 0); at(2, columnC, 0); at(3, columnC, sizes[2]!.height);
+  let x = columnB;
+  for (let k = 4; k < sizes.length; k++) { at(k, x, sizes[1]!.height); x += sizes[k]!.width; }
+  if (x > columnC) throw new Error('The small ladder levels do not fit under level 1.');
+  const palette = { x: columnC + sizes[3]!.width, y: sizes[2]!.height };
+  const width = columnC + sizes[2]!.width;
+  if (palette.x + SPRITE_LADDER_COLOURS * 3 > width) throw new Error('The ladder palettes do not fit beside level 3.');
+  return { width, height: Math.max(sizes[0]!.height, sizes[1]!.height + sizes[4]!.height, sizes[2]!.height + sizes[3]!.height), rows, levels, palette };
+}

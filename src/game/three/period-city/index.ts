@@ -7,7 +7,7 @@ import { cityWires } from './wires';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
 import { cityNight, periodCityMaterials, setPeriodCityTime } from './materials';
-import { PeriodPeople } from './people';
+import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
 import { PeriodSkyline, type PeriodDistant } from './skyline';
@@ -53,15 +53,20 @@ export class PeriodCity {
 
   /**
    * `emblemUrl`: the exact SORA emblem image for the city's billboards; `spritesUrl`: the street-people sprite atlas;
-   * `interiorsUrl`: the rooms seen through lit windows.
+   * `interiorsUrl`: the rooms seen through lit windows; `spriteLadderUrl`: the street people's size ladder (round 21).
    */
-  constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string) {
+  constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string, spriteLadderUrl?: string) {
     this.group.name = 'SORA period city (Tokyo 1986)';
     this.materials = periodCityMaterials(emblemUrl, interiorsUrl);
-    this.people = new PeriodPeople(spritesUrl);
+    this.people = new PeriodPeople(spritesUrl, spriteLadderUrl);
   }
 
   get active(): boolean { return this.layout !== null; }
+  /** The street people's look (people.ts PeopleLook): read it, or change it live (resolves when its image has loaded). */
+  peopleLook(): PeopleLook { return this.people.options(); }
+  configurePeople(look: Partial<PeopleLook>): Promise<void> { return this.people.configure(look); }
+  /** Scene pixels to an art cell while the pixel-art pass draws (0 otherwise), for the sprites' cell-by-cell sampling. */
+  setArtCell(pixels: number): void { this.people.setArtCell(pixels); }
   /** The moat water, so the race can give it the road's specular ceilings. */
   get water(): THREE.MeshStandardMaterial { return this.materials.water as THREE.MeshStandardMaterial; }
 
