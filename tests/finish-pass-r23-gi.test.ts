@@ -35,6 +35,7 @@ function observePass() {
     },
   };
   const pass = createPixelArtPass(renderer as unknown as THREE.WebGLRenderer);
+  pass.setNight(1);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 16 / 9, .1, 600);
   return {
     pass, draws,
@@ -122,41 +123,79 @@ test('setting giBounce to zero restores the original wet HDR and fused grade aft
   assert.ok(!capture.draws.some(d => d.material.name === 'SORA pixel-art grade'));
 });
 
+const radianceLevels = [1, 2, 3, 4, 5] as const;
+
 test('radiance levels cover the last row and column of odd and tiny art grids', () => {
-  const levels = [1, 2, 3, 4] as const;
-  assert.deepEqual(levels.map(level => giRadianceSize(835, 470, level)), [
+  assert.deepEqual(radianceLevels.map(level => giRadianceSize(835, 470, level)), [
     { width: 418, height: 235 }, { width: 209, height: 118 }, { width: 105, height: 59 }, { width: 53, height: 30 },
+    { width: 27, height: 15 },
   ]);
-  assert.deepEqual(giRadianceSize(1, 1, 4), { width: 1, height: 1 });
-  assert.deepEqual(giRadianceSize(1, 17, 4), { width: 1, height: 2 });
-  assert.deepEqual(giRadianceSize(32, 16, 4), { width: 2, height: 1 });
+  assert.deepEqual(giRadianceSize(1, 1, 5), { width: 1, height: 1 });
+  assert.deepEqual(giRadianceSize(1, 33, 5), { width: 1, height: 2 });
+  assert.deepEqual(giRadianceSize(64, 32, 5), { width: 2, height: 1 });
 });
 
-test('GI draws at four shrinking half-float sizes and composites once at art resolution', t => {
+test('GI gathers the quarter and 1/32-resolution radiance into one art-resolution composite', t => {
   const capture = observePass(); t.after(capture.pass.dispose);
   for (const [width, height] of [[1670, 940], [700, 1000], [2, 2]]) {
     capture.render(width, height);
     const { artWidth, artHeight } = capture.pass.grid()!;
     const draws = capture.giDraws();
-    assert.equal(draws.length, 5);
+    assert.equal(draws.length, radianceLevels.length + 1);
     const resolve = capture.draw('cell resolve').target!;
     assert.equal(draws[0].material.uniforms.resolvedColor.value, resolve.textures[0]);
     assert.equal(draws[0].material.uniforms.resolvedData.value, resolve.textures[1]);
     assert.equal(draws[0].material.uniforms.materialCoverage.value, resolve.textures[2]);
-    for (let level = 1; level < 4; level++) {
-      assert.equal(draws[level].previousRadiance, draws[level - 1].target!.texture);
-    }
-    for (const [i, draw] of draws.entries()) {
-      const target = draw.target!;
-      const { width, height } = i === 4 ? { width: artWidth, height: artHeight }
-        : giRadianceSize(artWidth, artHeight, (i + 1) as 1 | 2 | 3 | 4);
+    for (const [i, level] of radianceLevels.entries()) {
+      const target = draws[i].target!;
+      if (i > 0) assert.equal(draws[i].previousRadiance, draws[i - 1].target!.texture);
+      const { width, height } = giRadianceSize(artWidth, artHeight, level);
       assert.equal(target.width, width); assert.equal(target.height, height);
       assert.equal(target.texture.type, THREE.HalfFloatType); assert.equal(target.samples, 0);
       assert.equal(target.texture.generateMipmaps, false);
+      assert.equal(target.texture.minFilter, THREE.NearestFilter);
+      assert.equal(target.texture.magFilter, THREE.NearestFilter);
     }
-    assert.equal(draws[4].material.uniforms.giFineRadiance.value, draws[1].target!.texture);
-    assert.equal(draws[4].material.uniforms.giCoarseRadiance.value, draws[3].target!.texture);
+    const composite = capture.draw('GI composite');
+    assert.equal(draws.at(-1), composite);
+    assert.equal(composite.target!.width, artWidth); assert.equal(composite.target!.height, artHeight);
+    assert.equal(composite.target!.texture.type, THREE.HalfFloatType); assert.equal(composite.target!.samples, 0);
+    assert.equal(composite.target!.texture.generateMipmaps, false);
+    assert.equal(composite.material.uniforms.giFineRadiance.value, draws[1].target!.texture);
+    assert.equal(composite.material.uniforms.giCoarseRadiance.value, draws[4].target!.texture);
+    const coarseCentre = draws[4].target!.textures[1];
+    assert.ok(coarseCentre, 'broad spill must keep a representative emitter position');
+    assert.equal(coarseCentre.type, THREE.HalfFloatType);
+    assert.equal(coarseCentre.format, THREE.RGFormat);
+    assert.equal(coarseCentre.minFilter, THREE.NearestFilter);
+    assert.equal(coarseCentre.magFilter, THREE.NearestFilter);
+    assert.equal(composite.material.uniforms.giCoarseCentre.value, coarseCentre);
   }
+});
+
+test('full daylight skips emitter gathering and a subsequent night rebuilds radiance for the current grid', t => {
+  const capture = observePass(); t.after(capture.pass.dispose);
+  capture.render();
+  const material = capture.draw('GI composite').material;
+  assert.equal(material.uniforms.giNight.value, 1);
+
+  capture.pass.setNight(0);
+  capture.render();
+  assert.deepEqual(capture.giDraws().map(d => d.material.name), ['SORA pixel-art GI composite']);
+  assert.equal(material.uniforms.giNight.value, 0);
+  assert.equal(capture.draw('car paint').graded, capture.draw('GI composite').target!.textures[1]);
+
+  capture.pass.setNight(1);
+  capture.render(700, 1000);
+  const { artWidth, artHeight } = capture.pass.grid()!;
+  const draws = capture.giDraws();
+  assert.equal(draws.length, radianceLevels.length + 1);
+  assert.equal(material.uniforms.giNight.value, 1);
+  assert.equal(draws.at(-1)!.material, material);
+  assert.deepEqual(giRadianceSize(artWidth, artHeight, 5), {
+    width: draws[4].target!.width, height: draws[4].target!.height,
+  });
+  assert.equal(draws[4].previousRadiance, draws[3].target!.texture);
 });
 
 /** Same conservative counting rule as the surface programs: a vector per scalar/vec, a column per matrix. */

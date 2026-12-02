@@ -16,6 +16,7 @@ export function createGiStage(shared: PixelArtSharedUniforms,
   grade: Pick<ReturnType<typeof createGradeStage>, 'uniforms' | 'done'>,
   reflectReady: THREE.IUniform<number>) {
   const bounce = { value: GI_DEFAULTS.giBounce }, ambient = { value: GI_DEFAULTS.giAmbient };
+  const night = { value: 0 };
   const radiance = createGiRadiance(shared, grade.uniforms.toneMappingExposure);
   const output = artTarget(THREE.HalfFloatType, 'SORA pixel-art GI HDR and grade', 2);
   const material = stageMaterial('SORA pixel-art GI composite', shared, /* glsl */ `
@@ -29,7 +30,7 @@ void main() {
   outHdr = vec4(base.rgb + artGiIndirect(cell, base), base.a);
   outGraded = vec4(artGrade(cell, outHdr.rgb), 1.);
 }`, { ...grade.uniforms, ...radiance.uniforms, giExposure: grade.uniforms.toneMappingExposure,
-    giBounce: bounce, giAmbient: ambient, giReflectReady: reflectReady });
+    giBounce: bounce, giNight: night, giAmbient: ambient, giReflectReady: reflectReady });
   // Inspection reads the actual pair of HDR textures used this frame, even if a later stage rebinds a uniform.
   const input = { value: null as THREE.Texture | null };
   const stage: PixelArtStage = {
@@ -41,7 +42,7 @@ void main() {
     beginFrame() { input.value = null; },
     render(frame) {
       input.value = shared.hdr.value;
-      radiance.render(frame);
+      if (night.value > 0) radiance.render(frame);
       frame.draw(material, output);
       shared.hdr.value = output.textures[0]!;
       shared.graded.value = output.textures[1]!;
@@ -55,6 +56,7 @@ void main() {
   };
   return {
     stage, input, output: output.textures[0]!,
+    setNight(value: number) { night.value = value; },
     configure(options: GiOptions) {
       bounce.value = options.giBounce;
       ambient.value = options.giAmbient;
