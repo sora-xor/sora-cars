@@ -6,7 +6,8 @@ import { farLights } from './far-lights';
 import { cityWires } from './wires';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
-import { cityNight, periodCityMaterials, setPeriodCityTime } from './materials';
+import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopTileLight, shopTilesFailed } from './materials';
+import { shopArt } from './shop-tiles';
 import { PeriodPeople } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
@@ -53,12 +54,37 @@ export class PeriodCity {
 
   /**
    * `emblemUrl`: the exact SORA emblem image for the city's billboards; `spritesUrl`: the street-people sprite atlas;
-   * `interiorsUrl`: the rooms seen through lit windows.
+   * `interiorsUrl`: the rooms seen through lit windows; `shopfrontsUrl`: the painted shop fronts (shop-tiles.ts), without
+   * which the ground floors are built as before round 21.
    */
-  constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string) {
+  constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string, shopfrontsUrl?: string) {
     this.group.name = 'SORA period city (Tokyo 1986)';
-    this.materials = periodCityMaterials(emblemUrl, interiorsUrl);
+    this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl);
     this.people = new PeriodPeople(spritesUrl);
+    if (!shopfrontsUrl) shopArt.value = 0;
+  }
+
+  /** The painted shop fronts (graphics round 21): 1 on, 0 the ground floors exactly as before. Setting it rebuilds the chunks. */
+  get shopArt(): number { return shopArt.value; }
+  set shopArt(value: number) {
+    const next = value > 0 && !shopTilesFailed.value ? 1 : 0;
+    if (next === shopArt.value) return;
+    shopArt.value = next;
+    this.rebuild();
+  }
+
+  /** The share of a lit sign's light that enamel and painted wall signs keep (materials.ts enamelSignGlow): 1 as before round 21. */
+  get enamelGlow(): number { return enamelSignGlow.value; }
+  set enamelGlow(value: number) { enamelSignGlow.value = Math.max(0, value); }
+
+  /** The painted shop fronts' light, live (materials.ts shopTileLight): own light, core boost, direct-light cut, mip bias. */
+  get shopLight(): THREE.Vector4 { return shopTileLight.value; }
+
+  /** Drop every built chunk and build the window around the player again at once (a build-time switch changed). */
+  rebuild(): void {
+    for (const chunk of this.chunks.values()) this.dispose(chunk);
+    this.chunks.clear();
+    this.update(this.progress, true);
   }
 
   get active(): boolean { return this.layout !== null; }
@@ -104,6 +130,8 @@ export class PeriodCity {
    */
   update(progress: number, immediate = false, budget = 1): void {
     const layout = this.layout; if (!layout) return;
+    // The shop-front atlas could not be loaded: build without it from here on, and again what was built with it.
+    if (shopTilesFailed.value && shopArt.value > 0) { shopArt.value = 0; for (const chunk of this.chunks.values()) this.dispose(chunk); this.chunks.clear(); immediate = true; }
     this.frame++;
     const wanted = periodCityChunksNear(layout, progress);
     if (wanted.some(key => !this.chunks.has(key))) {
@@ -197,7 +225,8 @@ export class PeriodCity {
     for (const [material, geometry] of builder.finish()) {
       const mesh = new THREE.Mesh(geometry, this.materials[material]);
       mesh.name = `Period city ${key} ${material}`;
-      mesh.castShadow = !SHADOWLESS.has(material); mesh.receiveShadow = material !== 'lamp';
+      // A painted shop front (round 21) is flat in its opening: it casts no shadow.
+      mesh.castShadow = !SHADOWLESS.has(material) && material !== 'shop'; mesh.receiveShadow = material !== 'lamp';
       group.add(mesh);
     }
     // The far street's lamps, lanterns and box signs as glowing points (far-lights.ts).
