@@ -165,7 +165,7 @@ export interface CarOptions {
    * the insert drew its 'lamp on' white: a reversing lamp lit by the brake pedal), and the bulb's cream centre is kept
    * for braking (round 21 drew it on every night lamp, so a braking car was hard to tell at race size; Codex's
    * round-22 review). 0.5 keeps only the reflective insert (the cream centre on every night lamp, as round 21 and the
-   * Kanda repaint have it); 0: as round 21.
+   * Kanda repaint have it; the default since the round-22 merge, chosen against that repaint); 0: as round 21.
    */
   carBrakeLamps: number;
   /**
@@ -209,7 +209,7 @@ export const CAR_DEFAULTS: CarOptions = {
   // Round 21.
   carLampRelief: 1, carLampHalo: 1, carRearGlassDetail: 0.7, carEmblemCrisp: 1, carEmblemTall: 1, carPlateSerial: 1,
   // Round 22.
-  carFarParts: 1, carBrakeLamps: 1, carPanelShade: 0.05, carGlassTint: 0.8, carPlateShade: 1,
+  carFarParts: 1, carBrakeLamps: 0.5, carPanelShade: 0.05, carGlassTint: 0.8, carPlateShade: 1,
 };
 
 /**

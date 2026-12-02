@@ -17,7 +17,7 @@ const R21 = { carFarParts: 0, carBrakeLamps: 0, carPanelShade: 0, carGlassTint: 
 
 test('round twenty-two: the far cars\' parts, the brake lamps and the review\'s shading are on, and off restores round 21', t => {
   assert.equal(CAR_DEFAULTS.carFarParts, 1);
-  assert.equal(CAR_DEFAULTS.carBrakeLamps, 1);
+  assert.equal(CAR_DEFAULTS.carBrakeLamps, 0.5);
   assert.equal(CAR_DEFAULTS.carPlateShade, 1);
   assert.ok(CAR_DEFAULTS.carPanelShade > 0 && CAR_DEFAULTS.carPanelShade <= 0.1);
   assert.ok(CAR_DEFAULTS.carGlassTint > 0 && CAR_DEFAULTS.carGlassTint <= 1);
@@ -37,7 +37,7 @@ test('round twenty-two: the far cars\' parts, the brake lamps and the review\'s 
   cars.stages.mask.render(frame); cars.stages.paint.render(frame); cars.renderLinesWithGlints(frame);
   const lines = draws.get('SORA pixel-art car lines and glints')!, paint = draws.get('SORA pixel-art car paint')!;
   assert.equal((lines.uniforms.carPartScene!.value as THREE.Vector4).w, 1);
-  assert.equal(lines.uniforms.carBrakeLamps!.value, 1);
+  assert.equal(lines.uniforms.carBrakeLamps!.value, 0.5);
   assert.equal(lines.uniforms.carPlateShade!.value, 1);
   assert.equal(paint.uniforms.carPanelShade!.value, CAR_DEFAULTS.carPanelShade);
   assert.equal(paint.uniforms.carGlassTint!.value, CAR_DEFAULTS.carGlassTint);
