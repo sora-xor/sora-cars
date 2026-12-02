@@ -97,8 +97,8 @@ test('round twenty-two: the repainted sheets exist, keep their rows, and every r
 });
 
 test('round twenty-two: the look defaults, round 21\'s look as the before, and a ladder that cannot be drawn gives way', async () => {
-  assert.deepEqual(PEOPLE_LOOK, { crisp: 1, levelBias: 0, snap: 0, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 2, ladder: 2, tint: 1, shopRim: 1 });
-  assert.deepEqual(PEOPLE_LOOK_R21, { ...PEOPLE_LOOK, snap: 1, crowd: 1, ladder: 1, tint: 0, shopRim: 0 });
+  assert.deepEqual(PEOPLE_LOOK, { crisp: 1, levelBias: 0, snap: 0, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 2, ladder: 2, tint: 1, shopRim: 1, canopy: 1 });
+  assert.deepEqual(PEOPLE_LOOK_R21, { ...PEOPLE_LOOK, snap: 1, crowd: 1, ladder: 1, tint: 0, shopRim: 0, canopy: 0 });
   assert.deepEqual(new PeriodPeople(undefined, 'ladder.png', TWO).options(), PEOPLE_LOOK);
   // Without round 22's images round 21's ladder draws the same look; with neither, the atlas does.
   assert.deepEqual(new PeriodPeople(undefined, 'ladder.png').options(), { ...PEOPLE_LOOK, ladder: 1 });
@@ -106,9 +106,14 @@ test('round twenty-two: the look defaults, round 21\'s look as the before, and a
   assert.deepEqual(new PeriodPeople().options(), { ...PEOPLE_LOOK_OFF, crowd: 2 });
   const people = new PeriodPeople(undefined, 'ladder.png', TWO), state = (people as unknown as { ladders: Record<number, { failed: boolean }> }).ladders;
   await people.configure(PEOPLE_LOOK_R21); assert.deepEqual(people.options(), PEOPLE_LOOK_R21);
-  // The round-21 image on a GPU whose textures stop at 4096: round 22's two images draw the look instead.
-  state[1]!.failed = true; await people.configure({}); assert.equal(people.options().ladder, 2); assert.equal(people.options().crisp, 1);
-  state[2]!.failed = true; await people.configure({ ladder: 2 }); assert.equal(people.options().crisp, 0); assert.equal(people.options().painted, 0);
+  // The round-21 image on a GPU whose textures stop at 4096. Asked for by name (the round-21 comparison) it gives way
+  // to the atlas, as it did in round 21; the default look does not need it and draws from round 22's two images.
+  state[1]!.failed = true;
+  await people.configure({}); assert.equal(people.options().crisp, 0); assert.equal(people.options().painted, 0); assert.equal(people.options().ladder, 1);
+  await people.configure(PEOPLE_LOOK); assert.deepEqual(people.options(), PEOPLE_LOOK);
+  // Round 22's images failing: round 21's ladder if it can be drawn, else the atlas.
+  state[2]!.failed = true; await people.configure({}); assert.equal(people.options().crisp, 0); assert.equal(people.options().painted, 0);
+  state[1]!.failed = false; await people.configure(PEOPLE_LOOK); assert.deepEqual(people.options(), { ...PEOPLE_LOOK, ladder: 1 });
   const text = await source('game/three/period-city/people.ts');
   // Each level's place, blocks and texture reach the shader as uniforms; a row's cell is found through its block.
   assert.ok(text.includes('uniform vec4 spriteLevels[${LEVELS}]; uniform vec3 spriteBlocks[${LEVELS}];'));
@@ -202,17 +207,70 @@ test('round twenty-two: suits come in five cloths, neighbours never alike; the s
   const on = dress();
   assert.ok(on.filter(w => w % 8 > 0).length > 5 && on.filter(w => w >= 512 * 3).length > on.length * .9, 'cloths and glow reach the instances');
   await people.configure({ tint: 0 }); assert.ok(dress().every(w => w % 8 === 0));
-  await people.configure({ shopRim: 0 }); assert.ok(dress().every(w => w === 0));
+  await people.configure({ shopRim: 0 }); assert.ok(dress().every(w => w % 2048 === 0));
+  await people.configure({ canopy: 0 }); assert.ok(dress().every(w => w === 0));
   // A government street has no shop fronts to light anyone.
-  await people.configure({ tint: 1, shopRim: 1 });
+  await people.configure({ tint: 1, shopRim: 1, canopy: 1 });
   people.update(street('government'), 900, 3, 1);
   const b = people.mesh.geometry.getAttribute('spriteB');
-  for (let i = 0; i < people.mesh.count; i++) assert.ok(b.getW(i) < 8);
+  for (let i = 0; i < people.mesh.count; i++) assert.ok(b.getW(i) % 2048 < 8);
   const text = await source('game/three/period-city/people.ts');
-  assert.ok(text.includes('vSpriteDress = vec3(mod(dress, 8.), dot(vec2(cos(turn), sin(turn)), right), floor(shops / 64.) / 3.);'));
+  assert.ok(text.includes('vSpriteDress = vec4(mod(dress, 8.), dot(vec2(cos(turn), sin(turn)), right), mod(floor(shops / 64.), 4.) / 3., floor(dress / 2048.));'));
   // The suit's blue is dyed; blue-black hair and outlines (darker) keep their colour.
   assert.ok(text.includes('if (blue > 0. && value > .012) {'));
   assert.ok(text.includes('smoothstep(.2 * cloth.b, .6 * cloth.b, blue) * smoothstep(.012, .02, value)'));
   assert.ok(text.includes('float shop = spriteShop * vSpriteDress.z * spriteNight * vSpritePerson, toShop = spriteAcross * vSpriteDress.y;'));
   assert.ok(text.includes('if (shop > 0.) outgoingLight += diffuseColor.rgb / (1. + 1.5 * albedo) * vec3(1.9, 1.15, .55) * shop * (smoothstep(.1, .8, toShop) * .5 + shopEdge);'));
+});
+
+test('round twenty-two review: every waiter sees a failed ladder\'s fallback, and a look switch frees the images it no longer draws from', async () => {
+  type Ladders = Record<number, { failed: boolean; ready: Promise<void> | null; textures: THREE.Texture[] }>;
+  const inner = (people: PeriodPeople) => people as unknown as { ladders: Ladders; atlas: THREE.Texture; empty: THREE.Texture; material: THREE.MeshStandardMaterial; ladderA: { value: THREE.Texture }; ladderB: { value: THREE.Texture } };
+  // One of a ladder's images has failed while the other is still on its way: `failed` is set, the fallback has not
+  // started. ready() must hand out the load in flight (whose tail is the fallback), not a settled promise.
+  const racing = new PeriodPeople(undefined, 'ladder.png', TWO), inFlight = new Promise<void>(() => {});
+  inner(racing).ladders[2]!.failed = true; inner(racing).ladders[2]!.ready = inFlight;
+  assert.equal(racing.ready(), inFlight);
+  assert.ok((await source('game/three/period-city/people.ts')).includes('if (ladder.ready) return ladder.ready;\n    if (!ladder.urls.length) ladder.failed = true;'));
+
+  // Releasing: only what the look draws from keeps its GPU copy (three.js uploads a texture again when it is next used).
+  const people = new PeriodPeople('atlas.png', 'ladder.png', TWO), { ladders, atlas, empty, material, ladderA, ladderB } = inner(people), freed: string[] = [];
+  const names = new Map<THREE.Texture, string>([[atlas, 'atlas'], [ladders[1]!.textures[0]!, 'v1'], [ladders[2]!.textures[0]!, 'v2a'], [ladders[2]!.textures[1]!, 'v2b']]);
+  for (const [texture, name] of names) texture.addEventListener('dispose', () => freed.push(name));
+  const after = async (look: Parameters<PeriodPeople['configure']>[0]) => { freed.length = 0; await people.configure(look); return [...freed].sort().join(' '); };
+  // Round 22's look draws from its two images; the map is an empty stand-in, so the atlas is never uploaded.
+  assert.equal(material.map, empty); assert.deepEqual(material.userData.warmTextures, ladders[2]!.textures);
+  assert.equal(await after(PEOPLE_LOOK_R21), 'atlas v2a v2b'); assert.equal(material.map, empty); assert.deepEqual(material.userData.warmTextures, ladders[1]!.textures);
+  assert.equal(await after(PEOPLE_LOOK), 'atlas v1'); assert.deepEqual(material.userData.warmTextures, ladders[2]!.textures);
+  assert.equal(await after(PEOPLE_LOOK_OFF), 'v1 v2a v2b'); assert.equal(material.map, atlas); assert.deepEqual(material.userData.warmTextures, []);
+  // No sampler keeps a released ladder: bound, three.js would upload it again at the next draw.
+  assert.equal(ladderA.value, empty); assert.equal(ladderB.value, empty);
+  assert.equal(await after({ crisp: 1, ladder: 2 }), 'atlas v1'); assert.equal(material.map, empty); assert.deepEqual([ladderA.value, ladderB.value], ladders[2]!.textures);
+  // Without a ladder the atlas is the map from the start.
+  const plain = inner(new PeriodPeople('atlas.png')); assert.equal(plain.material.map, plain.atlas);
+});
+
+test('round twenty-two review: an umbrella keeps its own colour over a dyed suit, and clear vinyl shows the night through it', async () => {
+  const people = new PeriodPeople(undefined, 'ladder.png', TWO), kinds = new Map<string, Set<number>>();
+  // Each instance carries its row's canopy: 0 none, 1 an umbrella's cloth, 2 and 3 clear vinyl.
+  for (let p = 600; p < 5400; p += 270) {
+    people.update(street('kanda'), p, 3, 1);
+    const a = people.mesh.geometry.getAttribute('spriteA'), b = people.mesh.geometry.getAttribute('spriteB');
+    for (let i = 0; i < people.mesh.count; i++) {
+      const name = SPRITE_LADDER_ROWS[a.getX(i)]!.name; if (!kinds.has(name)) kinds.set(name, new Set());
+      kinds.get(name)!.add(Math.floor(b.getW(i) / 2048));
+    }
+  }
+  const vinyl: Record<string, number> = { 'umbrella-youth': 2, 'umbrella-denim': 2, 'umbrella-schoolboy': 2, 'umbrella-woman': 3 };
+  for (const [name, seen] of kinds) assert.deepEqual([...seen], [name.startsWith('umbrella-') ? vinyl[name] ?? 1 : 0], name);
+  for (const name of [...Object.keys(vinyl), 'umbrella-salaryman', 'umbrella-office-lady', 'salaryman']) assert.ok(kinds.has(name), `no ${name} in Kanda's rain`);
+  const text = await source('game/three/period-city/people.ts');
+  // The canopy (the top of the cell, by the row's kind) is left out of the suit's dye.
+  assert.ok(text.includes('bool canopy = spriteCanopy > .5 && vSpriteDress.w > .5 && at.y < (vSpriteDress.w > 2.5 ? .31 : vSpriteDress.w > 1.5 ? .27 : .3);'));
+  assert.ok(text.includes('if (vSpriteDress.x > .5 && !canopy) {'));
+  // Clear vinyl: pale, cool texels of the canopy are dimmed after dark (panels more than ribs), the rim texels are not, and it is not inked.
+  assert.ok(text.includes('if (value > .1 && vinyl.b > vinyl.r * .85 && most - min(vinyl.r, min(vinyl.g, vinyl.b)) < most * .5) {'));
+  assert.ok(text.includes('if (byte < 64) diffuseColor.rgb *= value < .66 ? mix(.75, .3, spriteNight) : mix(.9, .55, spriteNight);'));
+  assert.ok(text.includes('smoothstep(12., 34., vSpriteInfo.w) * (1. - spriteVinyl);'));
+  assert.ok(text.includes('this.canopy.value = look.crisp >= .5 ? look.canopy : 0;'));
 });

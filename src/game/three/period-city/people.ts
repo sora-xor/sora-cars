@@ -76,11 +76,17 @@ export interface PeopleLook {
    * of the figure's own colour in amber on that half, more on its rim, by how many lit fronts its street has.
    */
   shopRim: number;
+  /**
+   * Umbrella canopies (round 22 review; 0 as merged). 1: a suit's cloth is not dyed onto its umbrella, and a clear
+   * vinyl canopy shows the night through it: its panels dimmed, its ribs a little, under a light rim that is not inked
+   * (lit by the shop fronts it was a cream blob over the faces beside it).
+   */
+  canopy: number;
 }
-export const PEOPLE_LOOK_OFF: PeopleLook = { crisp: 0, levelBias: 0, snap: 0, shape: 0, ink: 0, rim: 0, cap: 0, lift: .1, painted: 0, crowd: 0, ladder: 1, tint: 0, shopRim: 0 };
+export const PEOPLE_LOOK_OFF: PeopleLook = { crisp: 0, levelBias: 0, snap: 0, shape: 0, ink: 0, rim: 0, cap: 0, lift: .1, painted: 0, crowd: 0, ladder: 1, tint: 0, shopRim: 0, canopy: 0 };
 /** Round 21's look: the round-22 picture's "before". */
-export const PEOPLE_LOOK_R21: PeopleLook = { crisp: 1, levelBias: 0, snap: 1, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 1, ladder: 1, tint: 0, shopRim: 0 };
-export const PEOPLE_LOOK: PeopleLook = { ...PEOPLE_LOOK_R21, snap: 0, crowd: 2, ladder: 2, tint: 1, shopRim: 1 };
+export const PEOPLE_LOOK_R21: PeopleLook = { crisp: 1, levelBias: 0, snap: 1, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 1, ladder: 1, tint: 0, shopRim: 0, canopy: 0 };
+export const PEOPLE_LOOK: PeopleLook = { ...PEOPLE_LOOK_R21, snap: 0, crowd: 2, ladder: 2, tint: 1, shopRim: 1, canopy: 1 };
 /** Repainted rows (ladder only) and the shipped rows they stand in for. */
 const PAINTED: Readonly<Record<string, string>> = { obaachan: 'obaachan-painted' };
 
@@ -145,6 +151,12 @@ const SUITED: readonly string[] = ['salaryman', 'office-lady'];
 const CLOTHS = 5;
 /** How much of the shop fronts' warm light a district's pavements take after dark (0-3: none to a street of lit fronts). */
 const SHOP_GLOW: Partial<Record<PeriodDistrict, number>> = { kanda: 3, town: 3, onsen: 3, nikko: 2, residential: 1, office: 1, harbour: 1 };
+/**
+ * An umbrella row's canopy, for PeopleLook.canopy: 1 opaque cloth; 2 and 3 clear vinyl, whose canopy ends 27% or 31% of
+ * the way down the cell (the tall-haired office worker's sits lower). Anything else in the atlas: 0.
+ */
+const CLEAR_VINYL: Readonly<Record<string, number>> = { 'umbrella-youth': 2, 'umbrella-denim': 2, 'umbrella-schoolboy': 2, 'umbrella-woman': 3 };
+const CANOPIES: readonly number[] = SPRITE_LADDER_ROWS.map(row => row.name.startsWith('umbrella-') ? CLEAR_VINYL[row.name] ?? 1 : 0);
 /** Round 22: umbrellas open one by one as the road wets, each at its own wetness within this range (the shipped crowd: all at UMBRELLA_WETNESS). */
 const UMBRELLA_RANGE = [.45, .65] as const;
 const GANG = ['bosozoku', 'bosozoku-black'] as const;
@@ -277,10 +289,14 @@ export class PeriodPeople {
   private readonly lookB = { value: new THREE.Vector4() };
   /** The shop fronts' warm side light (PeopleLook.shopRim). */
   private readonly shopRim = { value: 0 };
+  /** PeopleLook.canopy, as the shader reads it. */
+  private readonly canopy = { value: 0 };
   /** Scene pixels to an art cell (0: no art grid), and the render target's size. */
   private readonly art = { value: new THREE.Vector3(0, 1, 1) };
   private readonly bufferSize = new THREE.Vector2();
   private readonly atlas: THREE.Texture;
+  /** What stands in for an image the look does not draw from: the map while a ladder draws, the ladder while the atlas does (it has no image and is never uploaded). */
+  private readonly empty = new THREE.Texture();
   private atlasReady: Promise<void> | null = null;
   /** The ladders by version: their image URLs and textures, where everything sits, and whether they can be drawn. */
   private readonly ladders: Record<1 | 2, { readonly urls: readonly string[]; readonly textures: THREE.Texture[]; readonly layout: SpriteLadderLayout;
@@ -346,14 +362,14 @@ export class PeriodPeople {
     material.name = 'period-city-street-sprites';
     // The ladder reaches the shader only as uniforms: applyLadder lists its textures in material.userData.warmTextures so
     // the race's warm-up uploads them before GO (shader-warmup.ts).
-    this.applyLadder();
+    this.applyLadder(); this.releaseUnused();
     if (this.look.crisp >= .5) void this.loadLadder(this.look.ladder >= 1.5 ? 2 : 1);
     const L = SPRITE_LAYOUT, LEVELS = SPRITE_LADDER_UNITS.length;
     material.onBeforeCompile = shader => {
       shader.uniforms.spriteTime = this.time; shader.uniforms.spriteNight = cityNight;
       shader.uniforms.spriteLadderA = this.ladderA; shader.uniforms.spriteLadderB = this.ladderB;
       shader.uniforms.spriteLevels = this.levelPlaces; shader.uniforms.spriteBlocks = this.levelBlocks; shader.uniforms.spritePalette = this.palettePlace;
-      shader.uniforms.spriteLook = this.lookA; shader.uniforms.spriteShade = this.lookB; shader.uniforms.spriteShop = this.shopRim;
+      shader.uniforms.spriteLook = this.lookA; shader.uniforms.spriteShade = this.lookB; shader.uniforms.spriteShop = this.shopRim; shader.uniforms.spriteCanopy = this.canopy;
       shader.uniforms.spriteArt = this.art;
       shader.vertexShader = shader.vertexShader
         .replace('void main() {', /* glsl */ `uniform float spriteTime; uniform vec4 spriteLook; uniform vec3 spriteArt;
@@ -361,8 +377,9 @@ attribute vec4 spriteA; attribute vec4 spriteB;
 // The ladder: the frame's cell (texel origin and size) at the level chosen for the figure's size on screen; the row,
 // +1 or -1 for a mirrored profile, the frame's width in cells and the figure's height in art cells; 1 for a person.
 flat out vec4 vSpriteCell; flat out vec4 vSpriteInfo; flat out float vSpritePerson; flat out float vSpriteTexture; out vec2 vSpriteUv;
-// The round-22 dress (spriteB.w): the suit's cloth; the shop fronts' side across the figure (-1 to 1, the viewer's right positive) and their glow (0-1).
-flat out vec3 vSpriteDress;
+// The round-22 dress (spriteB.w): the suit's cloth; the shop fronts' side across the figure (-1 to 1, the viewer's right
+// positive) and their glow (0-1); the row's canopy (0 none, 1 an umbrella's cloth, 2 and 3 clear vinyl).
+flat out vec4 vSpriteDress;
 // Each level's first cell and cell size; its rows to a block, the blocks' spacing and its texture (street-sprites.ts SpriteLadderPlace).
 uniform vec4 spriteLevels[${LEVELS}]; uniform vec3 spriteBlocks[${LEVELS}];
 vec4 spriteFoot = vec4(0.);
@@ -423,7 +440,7 @@ void main() {`)
           vSpriteInfo = vec4(spriteA.x, mirrored > .5 ? -1. : 1., wide, cells * ${(117 / 144).toFixed(4)});
           vSpritePerson = sheet < ${L.cat - .5} || abs(sheet - ${L.rider}.) < .5 ? 1. : 0.;
           float dress = floor(spriteB.w + .5), shops = floor(dress / 8.), turn = mod(shops, 64.) / 64. * 6.2831853;
-          vSpriteDress = vec3(mod(dress, 8.), dot(vec2(cos(turn), sin(turn)), right), floor(shops / 64.) / 3.);
+          vSpriteDress = vec4(mod(dress, 8.), dot(vec2(cos(turn), sin(turn)), right), mod(floor(shops / 64.), 4.) / 3., floor(dress / 2048.));
           vSpriteUv = vec2(u, 1. - uv.y);
         }`)
         // The foot on the art grid: the figure's texels then fall on the same cells from frame to frame.
@@ -434,8 +451,8 @@ void main() {`)
         }`);
       shader.fragmentShader = shader.fragmentShader
         .replace('void main() {', /* glsl */ `uniform float spriteNight; uniform sampler2D spriteLadderA; uniform sampler2D spriteLadderB; uniform vec3 spritePalette;
-uniform vec4 spriteLook; uniform vec4 spriteShade; uniform vec3 spriteArt; uniform float spriteShop;
-flat in vec3 vSpriteDress;
+uniform vec4 spriteLook; uniform vec4 spriteShade; uniform vec3 spriteArt; uniform float spriteShop; uniform float spriteCanopy;
+flat in vec4 vSpriteDress;
 flat in vec4 vSpriteCell; flat in vec4 vSpriteInfo; flat in float vSpritePerson; flat in float vSpriteTexture; in vec2 vSpriteUv;
 // The ladder texel's byte: the row's palette index (0 clear) and the rim's ink bit.
 int spriteByte(ivec2 texel) { return int((vSpriteTexture < .5 ? texelFetch(spriteLadderA, texel, 0).r : texelFetch(spriteLadderB, texel, 0).r) * 255. + .5); }
@@ -446,7 +463,9 @@ float spriteClear(ivec2 local, ivec2 size, ivec2 origin) {
 vec3 spriteLinear(vec3 c) { return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(.04045, c)); }
 void main() {
   // Where the fragment sits across its figure (-1 to 1, the viewer's right positive), 1 on the inked rim, and which way is out of the figure there.
-  float spriteAcross = 0., spriteRim = 0.; vec2 spriteOut = vec2(0.);`)
+  float spriteAcross = 0., spriteRim = 0.; vec2 spriteOut = vec2(0.);
+  // 1 on a clear vinyl canopy's texels (round 22 review): its rim is left light, not inked.
+  float spriteVinyl = 0.;`)
         // A sharper mip on far sprites, so faces and clothes stay clear in the distance (refine round 4). From the ladder
         // (round 21): the one texel under the art cell's centre, for every sample of the cell, in its row's palette.
         .replace('#include <map_fragment>', /* glsl */ `if (spriteLook.x < .5) {
@@ -463,7 +482,9 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   if (colour == 0) discard;
   ivec2 entry = ivec2(int(spritePalette.x) + colour * 3, int(spritePalette.y) + int(vSpriteInfo.x + .5));
   diffuseColor = vec4(diffuse * spriteLinear(vec3(spritePaletteByte(entry), spritePaletteByte(entry + ivec2(1, 0)), spritePaletteByte(entry + ivec2(2, 0)))), 1.);
-  if (vSpriteDress.x > .5) {
+  // An umbrella's canopy keeps its own colour over a dyed suit (round 22 review).
+  bool canopy = spriteCanopy > .5 && vSpriteDress.w > .5 && at.y < (vSpriteDress.w > 2.5 ? .31 : vSpriteDress.w > 1.5 ? .27 : .3);
+  if (vSpriteDress.x > .5 && !canopy) {
     // Another cloth from the one drawing: the suit's blue and its umbrella's (saturated blues of any lightness, not the
     // blue-black hair and lines, the lavender-white shirt or the skin) turns charcoal, brown, grey or moss.
     vec3 cloth = diffuseColor.rgb; float value = dot(cloth, vec3(.2126, .7152, .0722)), blue = cloth.b - max(cloth.r, cloth.g);
@@ -471,6 +492,15 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
       float tone = (value + blue * .35) * 1.25;   // a navy's lightness is mostly its blue
       vec3 dyed = vSpriteDress.x < 1.5 ? vec3(.95, .97, 1.12) : vSpriteDress.x < 2.5 ? vec3(1.55, 1., .62) : vSpriteDress.x < 3.5 ? vec3(2., 2., 2.2) : vec3(.95, 1.2, .78);
       diffuseColor.rgb = mix(cloth, tone * dyed, smoothstep(.2 * cloth.b, .6 * cloth.b, blue) * smoothstep(.012, .02, value));
+    }
+  }
+  if (canopy && vSpriteDress.w > 1.5) {
+    // Clear vinyl (its pale, cool colours; not the hair and face drawn under it) shows the night through it: the panels
+    // dimmed, the light ribs a little, the rim left as drawn.
+    vec3 vinyl = diffuseColor.rgb; float value = dot(vinyl, vec3(.2126, .7152, .0722)), most = max(vinyl.r, max(vinyl.g, vinyl.b));
+    if (value > .1 && vinyl.b > vinyl.r * .85 && most - min(vinyl.r, min(vinyl.g, vinyl.b)) < most * .5) {
+      spriteVinyl = 1.;
+      if (byte < 64) diffuseColor.rgb *= value < .66 ? mix(.75, .3, spriteNight) : mix(.9, .55, spriteNight);
     }
   }
   spriteAcross = clamp((at.x - .5) * vSpriteInfo.z * 4.8, -1., 1.) * vSpriteInfo.y;
@@ -503,7 +533,7 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     float shopEdge = shop > 0. && spriteRim > .5 && spriteOut.x * vSpriteDress.y > 0. ? 1. : 0.;
     if (spriteRim > .5) {
       float catchLight = max(spriteShade.y > 0. ? smoothstep(spriteShade.y, spriteShade.y * 2.5, kept) : 0., shopEdge * min(shop * 1.5, 1.));
-      float ink = spriteShade.x * vSpritePerson * smoothstep(12., 34., vSpriteInfo.w);
+      float ink = spriteShade.x * vSpritePerson * smoothstep(12., 34., vSpriteInfo.w) * (1. - spriteVinyl);
       outgoingLight = mix(outgoingLight, mix(outgoingLight * vec3(.3, .24, .4), outgoingLight, catchLight), ink);
     }
     // (Less of it on pale skin, shirts and bags, which it bleached to cream.)
@@ -514,7 +544,7 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   }
 #include <opaque_fragment>`);
     };
-    material.customProgramCacheKey = () => 'period-city-street-sprites-v7';
+    material.customProgramCacheKey = () => 'period-city-street-sprites-v9';
     this.mesh = new THREE.InstancedMesh(quad, material, CAPACITY);
     this.mesh.name = 'SORA street people (1986 sprites)';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.receiveShadow = true;
@@ -548,26 +578,44 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     this.lookA.value.set(look.crisp, look.levelBias, look.snap, look.shape);
     this.lookB.value.set(look.ink, look.rim, look.cap, look.lift);
     this.shopRim.value = look.crisp >= .5 ? look.shopRim : 0;
+    this.canopy.value = look.crisp >= .5 ? look.canopy : 0;
   }
 
   /** Point the shader at the look's ladder: its textures, each level's place, the palettes. */
   private applyLadder(): void {
-    const { textures, layout } = this.ladders[this.look.ladder >= 1.5 ? 2 : 1];
-    this.ladderA.value = textures[0]!; this.ladderB.value = textures[1] ?? textures[0]!;
+    const { textures, layout } = this.ladders[this.look.ladder >= 1.5 ? 2 : 1], crisp = this.look.crisp >= .5;
+    // While the atlas draws, the ladder's samplers hold an empty stand-in: bound to a released ladder they would upload it again.
+    this.ladderA.value = crisp ? textures[0]! : this.empty; this.ladderB.value = crisp ? textures[1] ?? textures[0]! : this.empty;
     layout.levels.forEach((level, k) => {
       this.levelPlaces.value[k]!.set(level.x, level.y, level.cellWidth, level.cellHeight);
       this.levelBlocks.value[k]!.set(level.rowsPerBlock, level.blockWidth, level.texture);
     });
     this.palettePlace.value.set(layout.palette.x, layout.palette.y, layout.palette.texture);
-    this.material.userData.warmTextures = this.look.crisp >= .5 ? [...textures] : [];
+    this.material.userData.warmTextures = crisp ? [...textures] : [];
+  }
+
+  /**
+   * Free the GPU copies of the images the look does not draw from: the other ladder (25-28 MB each) or both, and the
+   * atlas (47 MB with its mips) while a ladder draws. The decoded images stay, so three.js uploads one again the first
+   * time a look that draws from it returns.
+   */
+  private releaseUnused(): void {
+    const crisp = this.look.crisp >= .5, drawn = crisp ? this.look.ladder >= 1.5 ? 2 : 1 : 0;
+    for (const version of [1, 2] as const) if (version !== drawn) for (const texture of this.ladders[version].textures) texture.dispose();
+    // The atlas is the material's map: an empty stand-in takes its place while a ladder draws, or three.js would upload it again.
+    if (crisp) this.atlas.dispose();
+    this.material.map = crisp ? this.empty : this.atlas;
   }
 
   /** A ladder's images, fetched the first time it is asked for. Marks it failed if one cannot be loaded or drawn, and the look falls back. */
   private loadLadder(version: 1 | 2): Promise<void> {
     const ladder = this.ladders[version];
+    // A load in flight (or settled) answers first: once one image has failed while another is still pending, `failed` is
+    // already set but the fallback has not started, and every waiter must see that fallback's own load.
+    if (ladder.ready) return ladder.ready;
     if (!ladder.urls.length) ladder.failed = true;
     if (ladder.failed || typeof document === 'undefined') return Promise.resolve();
-    return ladder.ready ??= Promise.all(ladder.urls.map((url, i) => new Promise<void>(resolve => new ManagedTextureLoader().load(url, loaded => {
+    return ladder.ready = Promise.all(ladder.urls.map((url, i) => new Promise<void>(resolve => new ManagedTextureLoader().load(url, loaded => {
       const image = loaded.image as { width?: number; height?: number } | undefined;
       if (Math.max(image?.width ?? 0, image?.height ?? 0) > this.maxTextureSize) {
         console.error(`The street-people size ladder ${version} exceeds this GPU's ${this.maxTextureSize}-texel textures.`); ladder.failed = true;
@@ -592,11 +640,14 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     const before = this.look;
     this.look = { ...before, ...look };
     if (this.look.crisp >= .5) {
-      // A ladder that cannot be drawn gives way to the other; with neither, the atlas draws the crowd.
-      const wanted = this.look.ladder >= 1.5 ? 2 : 1, other = wanted === 2 ? 1 : 2, usable = (version: 1 | 2) => this.ladders[version].urls.length > 0 && !this.ladders[version].failed;
-      if (!usable(wanted)) { if (usable(other)) this.look.ladder = other; else { this.look.crisp = 0; this.look.painted = 0; } }
+      // Round 22's ladder gives way to round 21's when it cannot be drawn, and that one to the atlas. Round 21's, asked
+      // for by name, gives way to the atlas only, as it did in round 21 (46965470): PEOPLE_LOOK_R21 stays that round's
+      // picture on a GPU whose textures stop at 4096 too.
+      const usable = (version: 1 | 2) => this.ladders[version].urls.length > 0 && !this.ladders[version].failed;
+      if (this.look.ladder >= 1.5 && !usable(2)) this.look.ladder = 1;
+      if (this.look.ladder < 1.5 && !usable(1)) { this.look.crisp = 0; this.look.painted = 0; }
     }
-    this.syncLook(); this.applyLadder();
+    this.syncLook(); this.applyLadder(); this.releaseUnused();
     // Rows and umbrellas follow the look: every figure is written again, and a new crowd is cast.
     if (this.look.crowd !== before.crowd) this.cache.clear();
     this.figureCount = 0; this.riderWindowProgress = Infinity;
@@ -824,7 +875,7 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     // The overlapping prefix stays in the same instance slots while the first station is unchanged.
     const retained = first === this.firstStation ? this.figureCount : 0;
     let n = 0, firstChanged = CAPACITY;
-    const tint = this.look.tint >= .5, glow = this.look.shopRim > 0;
+    const tint = this.look.tint >= .5, glow = this.look.shopRim > 0, canopies = this.look.canopy > 0;
     for (let k = first; k * STATION < progress + AHEAD && n < CAPACITY; k++) {
       const station = course.circuit ? mod(k, stations) : k;
       if (!course.circuit && (k * STATION < course.poses[0]!.p || k * STATION > course.poses.at(-1)!.p)) continue;
@@ -840,14 +891,16 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
         const yaw = at.heading + (pacing ? (forward === (figure.facing > 0) ? 0 : Math.PI) : figure.facing);
         const open = figure.wet >= 0 && wetness >= (figure.wetAt ?? UMBRELLA_WETNESS);
         // The round-22 look rides in spriteB.w: the suit's cloth (0-7), then which way the shop fronts are (64ths of a turn
-        // in the ground plane) and how much they glow (0-3). 0 with both switches off, as in rounds 20 and 21.
+        // in the ground plane), how much they glow (0-3) and the row's canopy (0-3). 0 with the switches off, as in rounds
+        // 20 and 21.
         let dress = tint ? figure.tint ?? 0 : 0;
         if (glow && figure.glow) {
           const turn = Math.atan2(-Math.sin(at.heading) * figure.side, Math.cos(at.heading) * figure.side) / (2 * Math.PI);
           dress += 8 * (((Math.round(turn * 64) % 64) + 64) % 64) + 512 * figure.glow;
         }
-        this.put(n++, at, figure.side, figure.e, yaw, this.rowFor(open ? figure.wet : figure.row, figure.row), figure.action, figure.step, figure.rate,
-          figure.scale, figure.shadow, figure.lift, dress);
+        const row = this.rowFor(open ? figure.wet : figure.row, figure.row);
+        if (canopies) dress += 2048 * CANOPIES[row]!;
+        this.put(n++, at, figure.side, figure.e, yaw, row, figure.action, figure.step, figure.rate, figure.scale, figure.shadow, figure.lift, dress);
       }
     }
     this.firstStation = first; this.figureCount = n;
