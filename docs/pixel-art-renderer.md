@@ -2064,3 +2064,34 @@ The user: "finish up the in-game graphics ... the roads in the cutscenes have hd
 **Not changed.** The dry roads (Sanjō in the golden hour, Tokyo's sunrise, Nikkō): `wetPaint` leaves their road cells as they were, and their remaining gap is light, not texture: broad warm patches of low sun between long cool shadows (Codex's item 3), a lighting job of its own. Kerb and guardrail reflections and the lane paint's own faint reflection are not drawn.
 
 Tests: `tests/finish-pass-r21-road.test.ts` (defaults and ranges, the tone table's order and light, the 0 path's uniforms and expressions, the screen-anchored ripples and the smear, the tail streaks' switch), and the spread assertion in `tests/pixel-art-surfaces.test.ts` now sets `wetPaint` 0. The wet composite uses 199 of 224 fragment uniform vectors (194 before).
+
+## Finish pass, twenty-first round, people — December 1, 2026 (street sprites: size ladder, lit shape, repaints, crowd)
+
+The user: the race should be as detailed as the cutscenes, "same with ... people walking around". Two causes of the smeared walkers: the atlas drew an adult 117 px tall while pavement figures are 20-70 art cells, so the cell resolve averaged about 1.6 × 1.6 unaligned texels into each cell (ties, collars and eyes dissolved); and one camera-facing normal with no ceiling bleached anyone near a shop to cream and left anyone in front of one a flat silhouette.
+
+**`PeopleLook`** (`period-city/people.ts`, set live with `world.periodCity.configurePeople({...})`, a promise that resolves when the image it draws from has loaded; `PEOPLE_LOOK_OFF` is round twenty's picture, instance buffers identical, tested):
+- **Size ladder** (`crisp`, `snap`): `scripts/build-street-sprites-r21.ts` reduces every sprite from its generated sheet at nine sizes into a per-row palette image (`public/assets/r21/people/street-people-ladder-v1.png`, 3392 × 7344, lossless: it holds palette indices); the shader samples the nearest level at the cell centre, one texel per art cell.
+- **Lit shape** (`shape` .8, `ink` .7, `rim` .45, `cap` 2, `lift` .3): real lamps and shop lights light the near side and catch the edge; a ceiling keeps faces their colour after dark and stops any figure from raising a glow halo.
+- **Repainted obaachan** (`painted`): adult proportions, neutral light (`art/street-sprites/obaachan-v4.png`, with an umbrella row); the shipped `obaachan.png` is kept.
+- **Crowd** (`crowd`): nine own-clothes umbrella rows, standing people open umbrellas too, shoppers with bags, pairs at shop fronts. Figures in view: Kanda 198 → 316, Shijō 99 → 166, Hakone 135 → 192, Sanjō 75 → 128.
+- **Exact SORA mark**: the builder stamps the approved emblem over the generated roundels (the crew's backs read 未) and the flag's own disc over every fan flag, turned with the cloth; source sheets untouched.
+
+Prompts and sources: `docs/art-prompts/r21-people.json` (16 Codex `image_gen` sheets, 11 in use). Sheets: `output/finish-20261201/people/sheets/` in the people worktree. Flicker (A-B-A, pavements): Kanda no worse; Yokohama's right pavement +0.4 points on the same crowd. Tests: `tests/finish-pass-r21-people.test.ts`.
+
+**Gaps.** Faces at 50-70 cells are still a few texels (only the obaachan is repainted); the shipped sheets still bake an upper-left key, so a mirrored profile flips it; crew chest badges (about 3 texels) keep the generated mark; no umbrellas below wetness 0.7 (Shijō, Hakone); nobody sits or queues inside shops.
+
+## Round twenty-one, all four areas together — December 1, 2026
+
+The four areas were built in parallel worktrees from one base and merged on `claude/r21-integrate` (conflicts only in `period-city/index.ts`, whose constructor now takes `emblemUrl, spritesUrl, interiorsUrl, shopfrontsUrl, spriteLadderUrl`, and in `world.ts`). All 20 standard scenes were captured with the whole round off and on as two variants of one page load each (`tmp/r21-final.sh`: off = the five car options 0, `wetPaint` 0, `periodCity.shopArt` 0, `enamelGlow` 1, `PEOPLE_LOOK_OFF`). Sheets: `output/finish-20261201/final/sheets/1-tokyo-night.png` … `5-nara.png` (OFF | ON | TARGET).
+
+What changed on screen, by scene type:
+- **Wet night streets** (Kanda, the moat, the office street, Hakone, Shijō, Horikawa, Aizu moat): lit shop fronts where there were smears and blank walls, umbrella crowds, dark asphalt between separate streaks with cream cores, red tail-lamp streaks with hot cores, lit lamp bulbs and readable plates.
+- **Day and dusk roads** (Tokyo sunrise, Nikkō, Iroha, Nara): the car parts (lamps, plates, emblem, glass) and, in towns, the painted fronts and sharper people; road cells unchanged.
+
+Flicker, the combined build at 25 m/s (A-B-A share, off → on): Kanda road 3.64 → 2.75%, left pavement 6.65 → 5.56%, right 4.50 → 3.80%; Yokohama road 0.32 → 1.00%, right pavement 0.14 → 0.65% (the painted road's cream bars shift between frames; still the lowest of the night scenes in absolute terms).
+
+Uniform budgets (conservative fragment vectors of 224): wet composite 199, car lines and glints 209; no sampler added to the pixel pass. Tests: the 24 graphics test files, 201 of 201 pass; `npx tsc --noEmit -p .` clean.
+
+Codex (gpt-6.2-astra, ultra) wrote the per-area critique this round started from and generated the shop-front and people art; its final review of the merged code could not run (usage limit until December 8, 2026), so that review was done by Fable 5.2 instead.
+
+**Ranked gaps after the round.** (1) The wet road is still busier and more golden than the repaints, worst at Yokohama; real light peaks inside the painted shop fronts would place streaks better than the noise field. (2) Painted fronts are night-lit, so by day they read as shaded shops with lights on. (3) Mid-distance faces and the baked key light on the older sprite sheets. (4) Landmark lobbies still stretch the old interiors atlas. (5) Dry roads have no change; their gap is broad warm sun patches between long shadows. (6) Mid-distance cars are still two livery tones and a lamp pair; braking lamps are wired but uncaptured.
