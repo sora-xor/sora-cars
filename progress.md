@@ -6838,3 +6838,16 @@ The Irohazaka lamp gather now uses fixed course stations on both sides of the 4,
 Offscreen shader readback measured 50%, 75% and 100% lamp emission at two, three and four covered samples. Sky-owned cells emitted zero. The four screen-space GI programs compile during daytime preparation. Paired MSAA benchmarks can request spare targets with `?pixelBench=msaa`.
 
 The shadow baker received the original source indices and produced identical meshopt output before and after detail preparation in the regression test. All 80 requested graphics tests and 133 additional renderer tests passed, along with `npx tsc --noEmit -p .`.
+
+## December 2, 2026 · Graphics round 23: global illumination and a faster frame
+
+The user pointed at the targets' global illumination and asked to work with Codex in parallel to improve the picture quickly and make it faster.
+
+- **Global illumination:**
+  - World-anchored bounce light: a night fill on facades, window spill on walls, and shop and lamp spill on the street, ground, rails and trees.
+  - Codex's art-resolution screen-space GI: a radiance pyramid, a depth-aware gather and a blue-violet fill.
+  - Together they make night facades read as tile, brick and timber, with warm light around lit openings.
+  - At dusk the fill eases in so unlit walls stay dark under the bright sky, as in the repaints.
+- **Speed:** coupe detail levels halve the triangles, and the painted sky is drawn outside the multisampled pass. Paired in-page measurement against round 22, everything on: Kanda 26.0 → 17.5 ms GPU (−40%), Hakone 46.9 → 22.1 ms (−37%). The GI costs nothing measurable.
+- **Review:** Codex reviewed the merged round and fixed its ten findings; the graphics tests pass (270).
+- **Not done:** replacing the spot lights with bounce light, and halving scene MSAA, which saves another 15–19 ms at Hakone but changes edges (the user's call).

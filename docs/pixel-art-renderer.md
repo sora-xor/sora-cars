@@ -2294,3 +2294,71 @@ Night frames with the whole round off still match round 21's within the run-to-r
 4. Tokyo sunrise's landmark ground floor lacks the repaint's open eatery and kerbside people.
 5. Far cars' paint is two tones, and badges, exhaust and mud flaps are not drawn.
 6. Dry asphalt detail, kerb stones and verges.
+
+## Round twenty-three — December 2, 2026 (global illumination and speed, with Codex)
+
+The user: "see how the target has global illumination? work with codex astra6.2 ultra in parallel to quickly improve the image rendering and make it faster and look more like the cutscenes".
+
+**What the repaints have and our frames lacked** (`output/finish-20261201/gi/now-vs-target-crops.png`):
+- facades that read as tile, brick and timber in a dim blue-violet light instead of black;
+- light from lit windows and shop fronts spilling onto the surrounding wall, the pavement and the guard rail;
+- street lamps lighting the embankment wall and nearby tree crowns;
+- darks lifted to deep blue.
+
+Three workers ran in parallel from `7b75fd5f`:
+- Codex gpt-6.2-astra (ultra): screen-space GI at art resolution.
+- A Fable 5.2 agent: world-anchored bounce light.
+- A Fable 5.2 agent: speed.
+
+Both Fable agents hit the account's Fable limit before committing. Claude reviewed their work, checked that each off switch reproduces round 22, and committed it.
+
+**World-anchored GI** (`world-gi.ts`, `world.giWorld` 1; 0 is round 22, the original facade topology included):
+- **Night fill:** every world material gets a night fill on its own albedo.
+- **Window spill:** each lit window throws spill onto its own wall. It is carried in the period city's wall geometry (`buildings.ts` `wallSpillReach`), so it costs nothing per pixel.
+- **Street spill:** nearby lit shop fronts and lamp heads light the ground, stone, rails and crowns. They are held in a 12-emitter texture, fade in by persistent identity, and use fixed course stations across streaming boundaries.
+- **Stability:** the light is fixed in the world and cannot shimmer.
+
+**Screen-space GI** (`pixel-art/gi*.ts`, between `reflect` and `grade`; `giBounce` .75, `giAmbient` .8; 0 skips every GI draw):
+- **Pyramid:** a five-pass radiance pyramid keeps small lamps alive through the resolve's peak sample luminance. Mixed cells emit in proportion to their lamp coverage.
+- **Gather:** a depth-aware fine and broad gather carries emitter colour onto walls, pavement, rails and foliage. It rejects depth gaps and leaves sky, cars, water and wet reflections alone.
+- **Fill:** a blue-violet ambient fill scales with each receiver's own colour.
+- **Cost:** about 1.4 pyramid taps per art cell, plus 8 radiance and up to 8 depth taps per eligible receiver; no GI draw by day.
+
+**Both together** came closest to the targets in a same-run A/B of world only, screen only and both (`output/finish-20261201/r23-combo/sheet-crops.png`). Kanda's tiled tower reads blue as in its repaint, and Hakone's timber walls glow warm around their windows.
+
+**Dusk** (Claude, `world.giDuskFill` 1): at the full fill, Tokyo dusk's tower turned pale slate where the repaint keeps it near black under the bright sky. Both fills now follow `smoothstep(night, .5, .9)` of the city's night:
+- the dusk scenes (night .61–.63) keep about a fifth;
+- Iimoriyama (.73) keeps .6;
+- full night keeps all of it (Kanda 0.00% of pixels changed).
+
+Sheet: `output/finish-20261201/r23-dusk2/sheet.png`.
+
+**Speed** (paired in-page method, a b b a every drawn frame, median of paired differences, 95% bootstrap):
+- **Coupe detail levels** (`asset-car.ts` `CAR_DETAIL`, `world.carDetail` 1): screen-space index ranges over the same vertices, each within half a scene pixel. Hakone drops from 8.6 M to 4.7 M triangles, saving 11.2 ms [7.0, 14.7] and 12.7 ms [9.0, 15.7]. Crops identical.
+- **Sky ahead of the scene pass** (`painted-sky.ts` `beginArtCells`, `world.skyCells` 2): the painted sky is drawn with its own samples outside the multisampled pass. Kanda is pixel-identical; the saving is 16.4 ms [14.3, 18.6] at Hakone (46%). The depth-tested path is kept for aerial views.
+- **Round 23 against round 22, everything on:**
+  - Kanda: 26.0 → 17.5 ms GPU, saving 10.4 ms [8.7, 12.5] (40%).
+  - Hakone: 46.9 → 22.1 ms, saving 17.4 ms [14.6, 23.8] (37%).
+  - Both GI systems together cost nothing measurable (0.2 ms [−0.2, 1.0] and 0.4 ms [−0.9, 1.7]).
+- **Not taken, user's call** (they change edges): scene MSAA 4 → 2 saves 15–19 ms at Hakone.
+
+**Flicker** (Kanda, `--drive 40 --keep 8`, GI off → on): road 3.46 → 3.39%, left wall 5.67 → 4.61%, right wall 4.31 → 3.79%. Hakone is flat.
+
+**Codex review of the merged round** (`output/finish-20261201/codex-r23/review.md`). Codex fixed the following and Claude committed them after 269 of 269 tests passed:
+- dark facades now take their own colour into the window spill;
+- lamp emitters are stable across switchback streaming;
+- with detail levels off, the rear-glass fit and the shadow baker see the original index range;
+- the reflection probe recaptures when world GI changes;
+- small lamps' screen spill scales with their coverage;
+- the MSAA target is published through the frame;
+- the aerial view keeps the depth-tested sky;
+- `giWorld` 0 builds the original facade topology;
+- emitter data is uploaded once per change;
+- the GI programs compile during daytime warm-up.
+
+Kept on purpose: both GI systems lighting the same receivers, which is the stacked look judged closest.
+
+**Gaps:**
+1. Replacing the 13 spot lights with the bounce light, the bigger speed lever, whitened rails by day in the first try, so the spots stay.
+2. Interiors seen through shop fronts are still painted tiles, not the repaints' lit rooms with people.
+3. Dawn and day are unchanged (the true sun makes no extra light there).
