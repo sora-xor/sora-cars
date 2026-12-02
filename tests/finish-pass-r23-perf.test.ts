@@ -172,6 +172,8 @@ test('round twenty-three: the sky shader measures its filters in scene pixels th
   assert.equal(sky.split('fwidth(').length, 3);
   // Pixel-art frames only, around the scene pass, restored whatever the pass does; both programs are warmed.
   assert.ok(world.includes('readonly skyCells = { value: SKY_CELLS_DEFAULT };'));
+  // Default 2: the sky's own samples (7b75fd5f's picture, 0.00% of Kanda's pixels differ) painted outside the multisampled pass.
+  assert.ok(world.includes('const SKY_CELLS_DEFAULT = 2;'));
   assert.ok(world.includes(`const skyCells = this.pixelArtActive && this.skyCells.value > 0
       && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
         this.skyCells.value >= 2);`));

@@ -574,8 +574,8 @@ function sooty(color: string): string {
   return result;
 }
 
-/** Round 23: whether pixel-art frames paint the sky once per art cell (RaceWorld.skyCells). */
-const SKY_CELLS_DEFAULT = 0;
+/** Round 23: how pixel-art frames paint the sky (RaceWorld.skyCells); 2, the same samples outside the multisampled pass, by default. */
+const SKY_CELLS_DEFAULT = 2;
 
 /** One WebGL scene per shared display canvas; both driving modes use the same real 3D assets. */
 export class RaceWorld {
