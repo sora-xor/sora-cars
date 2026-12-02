@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pngjs from 'pngjs';
 import { drawnRow, drawSprites, DRAWN_CELL, type Pixels, type Prints } from '../src/game/three/period-city/sprites';
-import { SPRITE_ATLAS, SPRITE_BASELINE, SPRITE_CELL, SPRITE_ROWS, SPRITE_SCALE, spriteRow } from '../src/game/three/period-city/street-sprites';
+import { SPRITE_ATLAS, SPRITE_BASELINE, SPRITE_CELL, SPRITE_SCALE, spriteRow } from '../src/game/three/period-city/street-sprites';
 import { EMBLEM_CIRCLE } from '../src/game/three/sora-emblem';
 
 const { PNG } = pngjs;
@@ -23,12 +23,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SHEETS = join(root, 'art/street-sprites');
 const OUT = join(root, 'public/assets/sprites/street-people.png');
 
-interface Image { readonly width: number; readonly height: number; readonly data: Uint8Array | Uint8ClampedArray }
+export interface Image { readonly width: number; readonly height: number; readonly data: Uint8Array | Uint8ClampedArray }
 const read = (file: string): Image => PNG.sync.read(readFileSync(file));
 
 /** A frame: source cell (column, row) of a sheet to atlas row and column; `wide` frames span two atlas cells. */
-interface Frame { readonly row: string; readonly column: number; readonly from: readonly [number, number]; readonly wide?: boolean }
-interface Sheet {
+export interface Frame { readonly row: string; readonly column: number; readonly from: readonly [number, number]; readonly wide?: boolean }
+export interface Sheet {
   readonly file: string; readonly columns: number; readonly rows: number; readonly frames: readonly Frame[];
   /** The cell that sets the scale and its size in atlas pixels (height, or width for a bike's side view). */
   readonly reference: readonly [number, number]; readonly size: number; readonly axis?: 'height' | 'width';
@@ -38,7 +38,7 @@ interface Sheet {
   readonly despeck?: number;
 }
 /** A walk sheet: row 1 front (standing, left foot, passing, right foot), row 2 back, row 3 a side walk cycle. */
-function walker(name: string, size: number): Sheet {
+export function walker(name: string, size: number): Sheet {
   const cycle = [1, 2, 3, 2];
   return { file: `${name}.png`, columns: 4, rows: 3, reference: [0, 0], size, frames: [
     { row: name, column: 0, from: [0, 0] }, ...cycle.map((c, i) => ({ row: name, column: 1 + i, from: [c, 0] as const })),
@@ -135,7 +135,7 @@ export function figures(image: Image, columns: number, rows: number): ({ x0: num
 }
 
 /** The opaque extent of a sheet cell, ignoring the faint halo image models leave round figures. */
-function extent(image: Image, x0: number, y0: number, x1: number, y1: number): { x0: number; y0: number; x1: number; y1: number } | null {
+export function extent(image: Image, x0: number, y0: number, x1: number, y1: number): { x0: number; y0: number; x1: number; y1: number } | null {
   let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (image.data[(y * image.width + x) * 4 + 3]! > 160) {
     if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
@@ -144,7 +144,7 @@ function extent(image: Image, x0: number, y0: number, x1: number, y1: number): {
 }
 
 /** Box-filter a region down by `scale` (atlas pixels per source pixel); pixels under half covered drop out. */
-function reduce(image: Image, box: { x0: number; y0: number; x1: number; y1: number }, scale: number): Image {
+export function reduce(image: Image, box: { x0: number; y0: number; x1: number; y1: number }, scale: number): Image {
   const width = Math.max(1, Math.round((box.x1 - box.x0) * scale)), height = Math.max(1, Math.round((box.y1 - box.y0) * scale));
   const data = new Uint8ClampedArray(width * height * 4), step = 1 / scale;
   for (let ty = 0; ty < height; ty++) for (let tx = 0; tx < width; tx++) {
@@ -163,7 +163,7 @@ function reduce(image: Image, box: { x0: number; y0: number; x1: number; y1: num
 }
 
 /** Clear 8-connected opaque clusters under `share` of the largest, and crop to what is left. */
-function despeck(figure: Image, share: number): Image {
+export function despeck(figure: Image, share: number): Image {
   const { width, height, data } = figure, label = new Int32Array(width * height).fill(-1), sizes: number[] = [];
   for (let start = 0; start < width * height; start++) {
     if (label[start]! >= 0 || !data[start * 4 + 3]) continue;
@@ -194,7 +194,7 @@ function despeck(figure: Image, share: number): Image {
 }
 
 /** The x of a figure's head: the mean column of its top quarter. */
-function headCentre(figure: Image): number {
+export function headCentre(figure: Image): number {
   let sum = 0, count = 0;
   for (let y = 0; y < Math.ceil(figure.height / 4); y++) for (let x = 0; x < figure.width; x++)
     if (figure.data[(y * figure.width + x) * 4 + 3]) { sum += x; count++; }
