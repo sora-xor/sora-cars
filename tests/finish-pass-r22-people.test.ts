@@ -97,8 +97,8 @@ test('round twenty-two: the repainted sheets exist, keep their rows, and every r
 });
 
 test('round twenty-two: the look defaults, round 21\'s look as the before, and a ladder that cannot be drawn gives way', async () => {
-  assert.deepEqual(PEOPLE_LOOK, { crisp: 1, levelBias: 0, snap: 0, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 2, ladder: 2 });
-  assert.deepEqual(PEOPLE_LOOK_R21, { ...PEOPLE_LOOK, snap: 1, crowd: 1, ladder: 1 });
+  assert.deepEqual(PEOPLE_LOOK, { crisp: 1, levelBias: 0, snap: 0, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 2, ladder: 2, tint: 1, shopRim: 1 });
+  assert.deepEqual(PEOPLE_LOOK_R21, { ...PEOPLE_LOOK, snap: 1, crowd: 1, ladder: 1, tint: 0, shopRim: 0 });
   assert.deepEqual(new PeriodPeople(undefined, 'ladder.png', TWO).options(), PEOPLE_LOOK);
   // Without round 22's images round 21's ladder draws the same look; with neither, the atlas does.
   assert.deepEqual(new PeriodPeople(undefined, 'ladder.png').options(), { ...PEOPLE_LOOK, ladder: 1 });
@@ -180,4 +180,39 @@ test('round twenty-two: the shopping streets are busier, most of all the towns',
   const joined = walk(await crowd(2), street('town'), 0).seen;
   assert.ok((joined.get('shopper') ?? 0) > 20);
   for (const name of ['fan', 'crew']) assert.equal(joined.get(name), undefined);
+});
+
+test('round twenty-two: suits come in five cloths, neighbours never alike; the shop fronts light the side that faces them', async () => {
+  const kanda = street('kanda'), people = new PeriodPeople(undefined, 'ladder.png', TWO);
+  const stations = (people as unknown as { station(layout: unknown, k: number): { row: number; side: number; tint?: number; glow?: number }[] });
+  const suited = new Set([ladderRow('salaryman'), ladderRow('office-lady')]), worn = [0, 0, 0, 0, 0];
+  const suits = (k: number, side: number) => stations.station(kanda, k).filter(figure => figure.side === side && suited.has(figure.row));
+  for (let k = 30; k < 330; k++) {
+    for (const side of [-1, 1]) suits(k, side).forEach((figure, i, all) => {
+      assert.ok(Number.isInteger(figure.tint) && figure.tint! >= 0 && figure.tint! < 5); worn[figure.tint!]!++;
+      // Side by side in a station never the same cloth; nor the first suits of five stations running.
+      if (i > 0) assert.notEqual(figure.tint, all[i - 1]!.tint);
+      if (i === 0) for (let ahead = 1; ahead < 5; ahead++) { const next = suits(k + ahead, side)[0]; if (next) assert.notEqual(figure.tint, next.tint, `stations ${k} and ${k + ahead}`); }
+    });
+    for (const figure of stations.station(kanda, k)) { if (!suited.has(figure.row)) assert.equal(figure.tint, undefined); assert.equal(figure.glow, 3); }
+  }
+  assert.ok(Math.min(...worn) > 30 && Math.max(...worn) < Math.min(...worn) * 1.5, `navy, charcoal, brown, grey, moss: ${worn}`);
+  // The dress rides in spriteB.w (cloth, the shop fronts' bearing and glow); with the two switches off it is 0, as before.
+  const dress = () => { people.update(kanda, 900, 3, 1); const b = people.mesh.geometry.getAttribute('spriteB'); return Array.from({ length: people.mesh.count }, (_, i) => b.getW(i)); };
+  const on = dress();
+  assert.ok(on.filter(w => w % 8 > 0).length > 5 && on.filter(w => w >= 512 * 3).length > on.length * .9, 'cloths and glow reach the instances');
+  await people.configure({ tint: 0 }); assert.ok(dress().every(w => w % 8 === 0));
+  await people.configure({ shopRim: 0 }); assert.ok(dress().every(w => w === 0));
+  // A government street has no shop fronts to light anyone.
+  await people.configure({ tint: 1, shopRim: 1 });
+  people.update(street('government'), 900, 3, 1);
+  const b = people.mesh.geometry.getAttribute('spriteB');
+  for (let i = 0; i < people.mesh.count; i++) assert.ok(b.getW(i) < 8);
+  const text = await source('game/three/period-city/people.ts');
+  assert.ok(text.includes('vSpriteDress = vec3(mod(dress, 8.), dot(vec2(cos(turn), sin(turn)), right), floor(shops / 64.) / 3.);'));
+  // The suit's blue is dyed; blue-black hair and outlines (darker) keep their colour.
+  assert.ok(text.includes('if (blue > 0. && value > .012) {'));
+  assert.ok(text.includes('smoothstep(.2 * cloth.b, .6 * cloth.b, blue) * smoothstep(.012, .02, value)'));
+  assert.ok(text.includes('float shop = spriteShop * vSpriteDress.z * spriteNight * vSpritePerson, toShop = spriteAcross * vSpriteDress.y;'));
+  assert.ok(text.includes('if (shop > 0.) outgoingLight += diffuseColor.rgb / (1. + 1.5 * albedo) * vec3(1.9, 1.15, .55) * shop * (smoothstep(.1, .8, toShop) * .5 + shopEdge);'));
 });

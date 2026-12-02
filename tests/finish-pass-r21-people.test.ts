@@ -106,9 +106,9 @@ test('round twenty-one: a cell snaps to its palette, and its rim carries the ink
 });
 
 test('round twenty-one: the look defaults, and every field at its off value is the round-20 picture', async () => {
-  assert.deepEqual(PEOPLE_LOOK_OFF, { crisp: 0, levelBias: 0, snap: 0, shape: 0, ink: 0, rim: 0, cap: 0, lift: .1, painted: 0, crowd: 0, ladder: 1 });
+  assert.deepEqual(PEOPLE_LOOK_OFF, { crisp: 0, levelBias: 0, snap: 0, shape: 0, ink: 0, rim: 0, cap: 0, lift: .1, painted: 0, crowd: 0, ladder: 1, tint: 0, shopRim: 0 });
   // Round 21's look, kept as round 22's "before" (tests/finish-pass-r22-people.test.ts has the current defaults).
-  assert.deepEqual(PEOPLE_LOOK_R21, { crisp: 1, levelBias: 0, snap: 1, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 1, ladder: 1 });
+  assert.deepEqual(PEOPLE_LOOK_R21, { crisp: 1, levelBias: 0, snap: 1, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 1, ladder: 1, tint: 0, shopRim: 0 });
   // With a ladder the round's look is on; without one the atlas draws the crowd (crisp and painted need the ladder).
   assert.deepEqual(new PeriodPeople(undefined, 'ladder.png').options(), { ...PEOPLE_LOOK, ladder: 1 });
   const plain = new PeriodPeople();
