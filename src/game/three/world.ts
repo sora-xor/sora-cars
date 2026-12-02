@@ -2127,6 +2127,7 @@ export class RaceWorld {
     this.paintedSky.setArtCell(this.pixelArtActive ? this.artGridSupersample
       : Math.max(1, Math.round(Math.min(this.output.width, this.output.height) / 540)));
     this.tailStreaks.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
+    this.tailStreaks.setPaint(this.pixelArtActive && this.pixelArt.wetPaintActive);
     this.pass.setPixelation(this.renderingMode === 'cinematic' && pixelFinish);
     // Streamed scenery can add materials after world creation. Install the
     // same analytic light-value shader on each newly visible material.

@@ -68,7 +68,8 @@ test('reflection source rows follow the current trace and skip dry or short gath
   assert.equal(rowDraws, 1);
   surfaces.setWetness(1, 0);
   for (const spread of [0, 2]) {
-    surfaces.configure({ ...SURFACE_DEFAULTS, wetSpread: spread });
+    // Round twenty-one: the painted wet road widens the trace in the spread pass itself; off, wetSpread alone decides.
+    surfaces.configure({ ...SURFACE_DEFAULTS, wetPaint: 0, wetSpread: spread });
     capture.render();
     assert.equal(composite.uniforms.useEmitterRows!.value, true);
     for (const name of ['wetTrace', 'columnSource', 'columnDay', 'surfaceExposure']) {
