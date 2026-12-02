@@ -82,6 +82,9 @@ export class CityMeshBuilder {
    * 3 lit by day too: a stone lantern's firebox, glowing in a late-day route's golden hours as its repaints draw it). */
   animation: [number, number] = [0, 0];
   triangles = 0;
+  /** While set, faces, beacons and plants are dropped: a builder runs for its random draws alone (round 22: modelled
+   * clutter is left out before painted clutter, and the lot's streams stay as they were). */
+  mute = false;
   /** Far lights (far-lights.ts): BEACON_STRIDE floats per light, in the chunk's frame. */
   readonly beacons: number[] = [];
   /** Overhead wires (wires.ts): WIRE_STRIDE floats per segment, in the chunk's frame. */
@@ -104,16 +107,19 @@ export class CityMeshBuilder {
 
   /** A modelled plant (flora.ts) at a local point: its kind, turn, scale, leaf tint (linear) and variant seed. */
   plant(kind: number, x: number, y: number, z: number, yaw: number, scale: number, r: number, g: number, b: number, seed: number): void {
+    if (this.mute) return;
     this.flora.push(kind, this.ox + x * this.c + z * this.s, this.oy + y, this.oz - x * this.s + z * this.c, yaw, scale, r, g, b, seed);
   }
 
   /** A light the far street keeps as a glowing point (far-lights.ts): local point, linear HDR colour, its size in metres. */
   beacon(x: number, y: number, z: number, r: number, g: number, b: number, size: number): void {
+    if (this.mute) return;
     this.beacons.push(this.ox + x * this.c + z * this.s, this.oy + y, this.oz - x * this.s + z * this.c, r, g, b, size);
   }
 
   /** A planar polygon (3 or 4 points), wound to face `normal` (local). */
   face(key: CityMaterialKey, points: readonly Vec3[], normal: Vec3): void {
+    if (this.mute) return;
     let stream = this.streams.get(key);
     if (!stream) { stream = new Stream(); this.streams.set(key, stream); }
     const [a, b, c] = points as [Vec3, Vec3, Vec3];

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { type CityMeshBuilder, type CityMaterialKey, type Vec3, WALL_PATTERN, WINDOW_KIND } from './geometry';
 import { printSlice, signIndex, signPrint } from './signs';
+import { hashInts } from './layout';
+import { LOBBY_LEVEL, LOBBY_WARMTH, shopArt, shopBays, shopBaySlice } from './shop-tiles';
 
 /**
  * Famous buildings standing in 1986 along the routes, simplified to the
@@ -71,15 +73,60 @@ function skirt(b: CityMeshBuilder, colour: string, x: number, z: number, ex: num
   quad(b, 'roof', [p(ex, ez, low, 1), p(ex, ez, low, 2), p(wx, wz, high, 2), p(wx, wz, high, 1)], [1, 1, 0]);
   b.colour.set('#2a2224'); b.flat('roof', x - ex, x + ex, z - ez, z + ez, low - .02, -1);
 }
-/** A grid of flush, lit panes on a face toward the road (z, facing -Z). */
+/** The height of the hall a lobby tile paints (m): a lower pane shows that much of it from the floor up, at true scale. */
+const LOBBY_HALL = 3.9;
+/**
+ * The landmarks whose street-level lobbies are office, bank and hotel halls, which the lobby tiles paint (round 22). A
+ * theatre's foyer, a station's concourse, a museum's or a temple's doorway keep their lit glass: a bank counter or a car
+ * showroom behind them would be wrong.
+ */
+const HALL_LANDMARKS: ReadonlySet<PeriodLandmarkKind> = new Set(['daiichi', 'grand-palace', 'meiji-seimei', 'mitsui-bussan', 'yusen', 'palace-hotel', 'bund-hotel',
+  'new-grand', 'specie-bank', 'daiichi-yokohama', 'kokusai', 'kaijo', 'palace-side', 'silk-center']);
+/** Whether the landmark being built takes painted halls (buildLandmark sets it). */
+let halls = false;
+/**
+ * Round 22: street-level lobby glazing shows a painted hall (shop-tiles.ts `lobby` tiles: a bank's counter, a reception,
+ * a lift hall, a lounge) in place of one office room of the interiors atlas stretched across each pane, metres tall.
+ * `cells` are the panes' x ranges on one face (z, toward the road) between y0 and y1: one row of tiles runs behind them
+ * all, so a colonnade's bays show one hall continuing behind its piers. A pane lower than the hall shows its lower part
+ * at true scale. Returns the height the tiles reach (y0 when the panes keep their glass: a slot under 2.4 m wide or
+ * tall, a pane whose sill is more than 1.6 m above the street, a landmark that is no office, bank or hotel, or round
+ * 22's painting off). Chosen by the panes' place: no draw from the building's stream.
+ */
+function lobbyRun(b: CityMeshBuilder, cells: readonly (readonly [number, number])[], y0: number, y1: number, z: number): number {
+  const height = y1 - y0;
+  if (shopArt.value < 2 || !halls || y0 > 1.6 || height < 2.4 || cells.some(([a, c]) => c - a < 2.4)) return y0;
+  const lo = Math.min(...cells.map(c => c[0])), hi = Math.max(...cells.map(c => c[1])), key = hashInts(Math.round(lo * 16), Math.round(z * 16), Math.round(y0 * 16), 2022);
+  const { bays, tall } = shopBays('', 'lobby', key, hi - lo, Math.max(height, LOBBY_HALL), 1, -1, { least: .3, spread: true }), shown = Math.min(height, tall);
+  for (const [a, c] of cells) bays.forEach((bay, i) => {
+    // For a viewer in the street the run's left is its +X end.
+    const from = Math.max(bay.from, hi - c), to = Math.min(bay.to, hi - a);
+    if (to - from < .05) return;
+    const [u0, v0, u1, v1] = shopBaySlice(bay, from, to);
+    b.print = [u0, v0, u1, v0 + (v1 - v0) * shown / tall];
+    b.colour.setRGB(.05, LOBBY_LEVEL * (.92 + (hashInts(key, i, 5) % 100) / 100 * .16), LOBBY_WARMTH);
+    b.front('shop', hi - to, hi - from, y0, y0 + shown, z);
+  });
+  return y0 + shown;
+}
+/** One lobby pane on a face toward the road: a painted hall (lobbyRun) with any glass left above it, or the lit glass as before. */
+function lobbyPane(b: CityMeshBuilder, seed: number, glass: string, x0: number, x1: number, y0: number, y1: number, z: number): void {
+  const top = lobbyRun(b, [[x0, x1]], y0, y1, z);
+  b.window = [seed, WINDOW_KIND.lobby]; b.colour.set(glass);
+  if (top < y1 - .05) b.front('glass', x0, x1, top, y1, z);
+}
+/** A grid of flush, lit panes on a face toward the road (z, facing -Z); a street-level row of lobby panes shows a painted hall (lobbyRun). */
 function panes(b: CityMeshBuilder, random: Random, x0: number, x1: number, y0: number, y1: number, z: number,
   columns: number, rows: number, w: number, h: number, kind: number = WINDOW_KIND.office, glass = '#323a4a'): void {
   for (let r = 0; r < rows; r++) {
-    const floor = random();
+    const floor = random(), cy = y0 + (y1 - y0) * (r + .5) / rows;
+    const centre = (c: number) => x0 + (x1 - x0) * (c + .5) / columns;
+    const top = kind === WINDOW_KIND.lobby && r === 0
+      ? lobbyRun(b, Array.from({ length: columns }, (_, c) => [centre(c) - w / 2, centre(c) + w / 2] as const), cy - h / 2, cy + h / 2, z - .03) : cy - h / 2;
     for (let c = 0; c < columns; c++) {
-      const cx = x0 + (x1 - x0) * (c + .5) / columns, cy = y0 + (y1 - y0) * (r + .5) / rows;
+      const cx = centre(c);
       b.window = [kind === WINDOW_KIND.office ? floor * .75 + random() * .25 : random(), kind]; b.colour.set(glass);
-      b.front('glass', cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2, z - .03);
+      if (top < cy + h / 2 - .05) b.front('glass', cx - w / 2, cx + w / 2, top, cy + h / 2, z - .03);
     }
   }
 }
@@ -166,7 +213,7 @@ function nationalTheatre(b: CityMeshBuilder, random: Random): void {
   b.colour.set('#5c4838');
   for (let y = 1.6; y < 14.8; y += .75) b.box('wall', -55, 55, y, y + .42, 3.72, 4, 'bk');
   block(b, 'metal', '#3a3a3c', -58, 58, 15, 16.2, 1, 49);
-  b.window = [random() * .4, WINDOW_KIND.lobby]; b.colour.set('#4a4a50'); b.front('glass', -16, 16, 1.2, 4.2, 3.68);
+  lobbyPane(b, random() * .4, '#4a4a50', -16, 16, 1.2, 4.2, 3.68);
 }
 
 /** The Metropolitan Police headquarters (1980) at Sakuradamon: its slab, crown and antenna mast. */
@@ -207,7 +254,7 @@ function daiichi(b: CityMeshBuilder, random: Random): void {
   for (let i = 0; i <= 10; i++) { const x = -35 + i * 7; block(b, 'floodlit', column, x - 1, x + 1, 4.5, 28, 0, 2, 'bk'); }
   block(b, 'floodlit', column, -37, 37, 28, 31, 0, 2, 'k');
   block(b, 'stone', column, -37, 37, -.5, 4.5, 0, 2, 'k');
-  b.window = [random() * .3, WINDOW_KIND.lobby]; b.colour.set('#3a3a40'); b.front('glass', -4, 4, .2, 3.8, -.03);
+  lobbyPane(b, random() * .3, '#3a3a40', -4, 4, .2, 3.8, -.03);
   block(b, 'stone', granite, -30, 30, 31, 36, 8, 34);
   panes(b, random, -28, 28, 31.6, 35.4, 8, 14, 1, 1.4, 2);
 }
@@ -325,7 +372,7 @@ function newGrand(b: CityMeshBuilder, random: Random): void {
   panes(b, random, -29, 29, 5.6, 19, 0, 20, 4, 1.2, 2.2, WINDOW_KIND.home);
   for (let i = 0; i < 10; i++) {
     const x = -27 + i * 6;
-    b.window = [random() * .4, WINDOW_KIND.lobby]; b.colour.set('#4a4038'); b.front('glass', x - .95, x + .95, .6, 3.9, -.23);
+    lobbyPane(b, random() * .4, '#4a4038', x - .95, x + .95, .6, 3.9, -.23);
   }
   block(b, 'stone', '#c8b898', -31, 31, 20, 21, -.6, 22.6);
   block(b, 'wall', tile, -12, 12, 21, 24, 4, 18);
@@ -361,7 +408,7 @@ function nikkoStation(b: CityMeshBuilder, random: Random): void {
   b.colour.setRGB(2, 1.9, 1.6); b.front('lamp', -.7, .7, 8.2, 9.4, 3.97);
   block(b, 'metal', '#3a4a44', -6, 6, 3.4, 3.7, -1.2, 4, 'k');
   b.colour.set('#ffe2b6'); b.soffit(-5.4, 5.4, -1, 3.8, 3.39);
-  b.window = [random() * .3, WINDOW_KIND.lobby]; b.colour.set('#4a4038'); b.front('glass', -3, 3, .2, 3.2, 3.95);
+  lobbyPane(b, random() * .3, '#4a4038', -3, 3, .2, 3.2, 3.95);
 }
 
 /**
@@ -513,7 +560,7 @@ function daibutsuden(b: CityMeshBuilder, random: Random): void {
   skirt(b, tile, 0, z + 26, 29.5, 26.5, 25.6, 22.6, 14.4, 18.6);
   block(b, 'floodlit', plaster, -23, 23, 18.2, 32, z + 6, z + 46);
   for (let i = 0; i <= 8; i++) { const x = -23 + i * 5.75; block(b, 'wall', wood, x - .45, x + .45, 18.2, 32, z + 5.9, z + 6.5, 'bk'); }
-  b.window = [random() * .3, WINDOW_KIND.lobby]; b.colour.set('#3a2c22'); b.front('glass', -3.2, 3.2, 19.5, 24.5, z + 5.8);
+  lobbyPane(b, random() * .3, '#3a2c22', -3.2, 3.2, 19.5, 24.5, z + 5.8);
   b.colour.set(tile); b.face('roof', [[-6, 25, z + 5], [6, 25, z + 5], [0, 28.6, z + 6]], [0, .4, -1]);
   hipRoof(b, tile, -27.5, 27.5, z + 2, z + 50, 31.6, 46.6);
   for (const x of [-19.5, 19.5]) { b.colour.set(gold); b.box('metal', x - .9, x + .9, 46.4, 49.2, z + 25.2, z + 26.8, 'b'); }
@@ -525,7 +572,7 @@ function naraStation(b: CityMeshBuilder, random: Random): void {
   panes(b, random, -19, 19, 1, 6.5, 6, 14, 2, 1.1, 2.2, WINDOW_KIND.home, '#3a4040');
   hipRoof(b, tile, -21, 21, 5, 19, 7, 10);
   block(b, 'floodlit', white, -7, 7, -.3, 12, 4, 18);
-  b.window = [random() * .3, WINDOW_KIND.lobby]; b.colour.set('#4a4038'); b.front('glass', -4.5, 4.5, .3, 6, 3.95);
+  lobbyPane(b, random() * .3, '#4a4038', -4.5, 4.5, .3, 6, 3.95);
   skirt(b, tile, 0, 11, 9.5, 9.5, 7.2, 7.2, 11.6, 13.4);
   hipRoof(b, tile, -7.6, 7.6, 3.4, 18.6, 13.2, 19.6);
   block(b, 'metal', bronze, -.18, .18, 19.4, 24, 10.82, 11.18);
@@ -544,7 +591,7 @@ function honganjiHall(b: CityMeshBuilder, random: Random, width: number, depth: 
   for (let i = 0; i <= bays; i++) { const x = -hw + 2 * s + i * (width - 4 * s) / bays; block(b, 'wall', wood, x - .45 * s, x + .45 * s, 1.5 * s, 13 * s, z0 + 1.2 * s, z0 + 2.1 * s, 'bk'); }
   for (let i = 0; i < bays; i++) {
     const x = -hw + 4 * s + (i + .5) * (width - 8 * s) / bays;
-    b.window = [random() * .4, WINDOW_KIND.lobby]; b.colour.set('#3a2c22'); b.front('glass', x - 1.6 * s, x + 1.6 * s, 2.4 * s, 9.5 * s, z0 + 3.95 * s);
+    lobbyPane(b, random() * .4, '#3a2c22', x - 1.6 * s, x + 1.6 * s, 2.4 * s, 9.5 * s, z0 + 3.95 * s);
   }
   skirt(b, tile, 0, zm, hw + 3 * s, depth / 2 + 3 * s, hw - 5 * s, depth / 2 - 5 * s, 12.6 * s, 17 * s);
   block(b, 'wall', wood, -hw + 6 * s, hw - 6 * s, 16.6 * s, 21 * s, z0 + 6 * s, z1 - 6 * s);
@@ -630,7 +677,7 @@ function kyotoMuseum(b: CityMeshBuilder, random: Random): void {
     hipRoof(b, tile, x0 - 1, x1 + 1, 3, 71, 14, 17.5);
   }
   block(b, 'floodlit', tan, -12, 12, -.3, 20, 0, 34);
-  b.window = [random() * .3, WINDOW_KIND.lobby]; b.colour.set('#3a3430'); b.front('glass', -4, 4, .3, 8, -.03);
+  lobbyPane(b, random() * .3, '#3a3430', -4, 4, .3, 8, -.03);
   hipRoof(b, tile, -15.5, 15.5, -3, 37, 20, 30);
 }
 /** Kyoto Station's third building (1952), opposite the tower: a long, low concrete block with a
@@ -643,7 +690,7 @@ function kyotoStation1952(b: CityMeshBuilder, random: Random): void {
   panes(b, random, 18, 78, 1, 8.4, z, 20, 2, 2.2, 2.4, WINDOW_KIND.lobby, '#3a4048');
   block(b, 'floodlit', concrete, -16, 16, -.3, 30, z + 2, z + 26);
   panes(b, random, -14, 14, 9.6, 29, z + 2, 8, 6, 2.2, 2.2, WINDOW_KIND.office, '#3a4048');
-  b.window = [random() * .3, WINDOW_KIND.lobby]; b.colour.set('#3a3a40'); b.front('glass', -12, 12, .3, 7.6, z - .03);
+  lobbyPane(b, random() * .3, '#3a3a40', -12, 12, .3, 7.6, z - .03);
 }
 /** Heian Jingū's Ōtenmon (1895): a vermilion two-storey gate under green-glazed tiles. */
 function otenmon(b: CityMeshBuilder, random: Random): void {
@@ -905,7 +952,7 @@ function meijiSeimei(b: CityMeshBuilder, random: Random): void {
   const granite = '#c9c1b0', column = '#d6cfbf';
   block(b, 'floodlit', granite, -35, 35, -.5, 31, 2.4, 40);
   block(b, 'stone', granite, -35.4, 35.4, -.5, 6.2, 0, 2.4, 'k');
-  for (let i = 0; i < 5; i++) { const x = -28 + i * 14; b.window = [random() * .4, WINDOW_KIND.lobby]; b.colour.set('#3a3a40'); b.front('glass', x - 2.2, x + 2.2, .6, 5.2, -.03); }
+  for (let i = 0; i < 5; i++) { const x = -28 + i * 14; lobbyPane(b, random() * .4, '#3a3a40', x - 2.2, x + 2.2, .6, 5.2, -.03); }
   panes(b, random, -33, 33, 7.4, 23.6, 2.4, 11, 5, 1.7, 2.4);
   for (let i = 0; i <= 11; i++) { const x = -33 + i * 6; b.colour.set(column); b.cylinder('floodlit', x, 6.2, 1.2, .95, 17.6, 12); block(b, 'stone', column, x - 1.2, x + 1.2, 23.8, 24.6, .1, 2.3, 'k'); }
   block(b, 'floodlit', column, -35.4, 35.4, 24.6, 27, 0, 2.4, 'k');
@@ -934,7 +981,7 @@ function yusen(b: CityMeshBuilder, random: Random): void {
   block(b, 'wall', stone, -22, 22, -.5, 70, 2, 40);
   b.colour.set(pier); for (let x = -22; x <= 22.1; x += 4.4) b.box('wall', x - .55, x + .55, -.5, 70, 1.2, 2, 'bk');
   panes(b, random, -19.8, 19.8, 5.2, 69, 2, 10, 15, 2.4, 2.7);
-  for (let i = 0; i < 5; i++) { const x = -17.6 + i * 8.8; b.window = [random() * .5, WINDOW_KIND.lobby]; b.colour.set('#3a3a40'); b.front('glass', x - 3, x + 3, .4, 4.4, 1.97); }
+  for (let i = 0; i < 5; i++) { const x = -17.6 + i * 8.8; lobbyPane(b, random() * .5, '#3a3a40', x - 3, x + 3, .4, 4.4, 1.97); }
   sidePanes(b, random, -22, -1, 3, 39, 5.2, 69, 9, 15, 2.4, 2.7);
   sidePanes(b, random, 22, 1, 3, 39, 5.2, 69, 9, 15, 2.4, 2.7);
   block(b, 'wall', '#bdb6a6', -16, 16, 70, 74, 8, 34);
@@ -967,7 +1014,7 @@ function palaceHotel(b: CityMeshBuilder, random: Random): void {
     panes(b, random, -48, 48, y + .35, y + 2.5, 2, 24, 1, 3.2, 1.9, WINDOW_KIND.home, '#3a3430');
   }
   // The lobby floor behind its glass, the porte-cochère and a penthouse on the roof.
-  b.window = [.6 + random() * .4, WINDOW_KIND.lobby]; b.colour.set('#4a4038'); b.front('glass', -30, 30, .3, 3, 1.97);
+  lobbyPane(b, .6 + random() * .4, '#4a4038', -30, 30, .3, 3, 1.97);
   block(b, 'metal', '#3a3a3e', -12, 12, 3.2, 3.6, -5, 2, 'k');
   b.colour.set('#ffe2b6'); b.soffit(-11.4, 11.4, -4.8, 1.8, 3.19);
   block(b, 'wall', '#6e5240', -14, 14, 31, 35, 12, 30);
@@ -1039,7 +1086,7 @@ function osanbashi(b: CityMeshBuilder, random: Random): void {
     b.side('glass', side * 10.03, z, z + 4.6, y, y + 2.6, side);
   }
   b.colour.set('#9a958c'); b.flat('roof', -10.4, 10.4, 59.6, 360.4, 9.52);
-  b.window = [.6, WINDOW_KIND.lobby]; b.colour.set('#3a4050'); b.front('glass', -8, 8, 1, 8, 59.97);
+  lobbyPane(b, .6, '#3a4050', -8, 8, 1, 8, 59.97);
   // Lamp posts and a rail along both edges.
   for (const side of [-1, 1]) {
     b.colour.set('#2e3032'); b.box('metal', side * (half - .3) - .04, side * (half - .3) + .04, .9, 1, 2, length, 'b');
@@ -1057,7 +1104,7 @@ function bundHotel(b: CityMeshBuilder, random: Random): void {
   const stucco = '#d8cfbc';
   block(b, 'wall', stucco, -20, 6, -.5, 17, 0, 22);
   panes(b, random, -18.6, 4.6, 3.6, 16, 0, 9, 4, 1.5, 2.2, WINDOW_KIND.home);
-  b.window = [.5 + random() * .5, WINDOW_KIND.lobby]; b.colour.set('#4a4038'); b.front('glass', -14, -2, .3, 3, -.03);
+  lobbyPane(b, .5 + random() * .5, '#4a4038', -14, -2, .3, 3, -.03);
   block(b, 'stone', '#c2b8a3', -20.3, 6.3, 17, 17.8, -.3, 22.3);
   // The 1959 annex, taller and plainer.
   block(b, 'wall', '#cfcac0', 6, 22, -.5, 22, 2, 22);
@@ -1141,7 +1188,7 @@ function specieBank(b: CityMeshBuilder, random: Random): void {
   revolve(b, 'metal', bronze, [[5.6, 23.4], [5.4, 26], [4.4, 29.2], [2.6, 31.6], [.8, 32.8], [.2, 33.4]], 16, 21, 6);
   b.colour.set(bronze); b.cylinder('metal', 21, 33.4, 6, .5, 1.6, 8);
   for (let k = 0; k < 4; k++) { const a = Math.PI / 8 + k * Math.PI / 2, x = 21 + Math.cos(a) * 6.05, z = 6 + Math.sin(a) * 6.05;
-    b.window = [random() * .6, WINDOW_KIND.lobby]; b.colour.set('#3a3a40'); b.front('glass', x - .9, x + .9, 8, 14, z - .05); }
+    lobbyPane(b, random() * .6, '#3a3a40', x - .9, x + .9, 8, 14, z - .05); }
 }
 
 /** The Silk Conditioning House (横浜生糸検査所, 1926; demolished 1990), "Kiiken": four storeys lining the road for
@@ -1198,5 +1245,7 @@ const BUILDERS: Readonly<Record<PeriodLandmarkKind, (b: CityMeshBuilder, random:
 export function isBuildingLandmark(kind: string): kind is PeriodLandmarkKind { return kind in BUILDERS; }
 /** Build a landmark in the current frame (the reserved footprint's front-centre, facing the road). */
 export function buildLandmark(b: CityMeshBuilder, kind: PeriodLandmarkKind, random: Random): void {
+  halls = HALL_LANDMARKS.has(kind);
   BUILDERS[kind](b, random);
+  halls = false;
 }

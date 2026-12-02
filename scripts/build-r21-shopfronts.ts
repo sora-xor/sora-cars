@@ -1,23 +1,25 @@
-// Build public/assets/r21/shops/shopfronts-v1.webp, the painted street-level shop fronts of the period city
-// (src/game/three/period-city/shop-tiles.ts, materials.ts shopTileMaterial), from the generated sheets
-// art/shopfronts/r21-shops-{a,b,c,d}-v1.png (prompts and sources: docs/art-prompts/r21-shops.json). Each sheet is a
+// Build the painted street-level shop fronts of the period city (src/game/three/period-city/shop-tiles.ts, materials.ts
+// shopTileMaterial): public/assets/r22/shops/shopfronts-v2-night.webp from the generated night sheets
+// (SHOP_TILE_SHEETS, art/shopfronts) and shopfronts-v2-day.webp from the same sheets repainted in daylight
+// (SHOP_TILE_DAY_SHEETS), tile for tile in the same order. Prompts and sources: docs/art-prompts/r21-shops.json and
+// r22-shops.json. Round 21's public/assets/r21/shops/shopfronts-v1.webp (the first five night sheets) is kept as it was. Each sheet is a
 // 3 x 4 grid of front-on shop fronts between white gutters; image models keep only roughly to a grid, so every tile
 // is found between the gutters themselves (rows, then columns within each row), cut a few pixels inside them, reduced
 // with a box filter to SHOP_TILE_GRID's tile size and packed in sheet order, with its own edge pixels repeated
 // around it so neither the mip chain nor anisotropic filtering bleeds a neighbour in.
 //
-// usage: npx tsx scripts/build-r21-shopfronts.ts [lossless.png]   (needs cwebp on the PATH)
+// usage: npx tsx scripts/build-r21-shopfronts.ts [directory for the lossless PNGs]   (needs cwebp on the PATH)
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pngjs from 'pngjs';
-import { SHOP_TILE_GRID, SHOP_TILE_SHEETS } from '../src/game/three/period-city/shop-tiles';
+import { SHOP_TILE_DAY_SHEETS, SHOP_TILE_GRID, SHOP_TILE_SHEETS } from '../src/game/three/period-city/shop-tiles';
 
 const { PNG } = pngjs;
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = join(root, 'public/assets/r21/shops/shopfronts-v1.webp');
+const OUT = join(root, 'public/assets/r22/shops');
 
 interface Image { readonly width: number; readonly height: number; readonly data: Uint8Array | Uint8ClampedArray }
 
@@ -87,13 +89,18 @@ export function buildShopfronts(sheets: readonly Image[]): { width: number; heig
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const sheets = SHOP_TILE_SHEETS.map(name => PNG.sync.read(readFileSync(join(root, 'art/shopfronts', name))));
-  const atlas = buildShopfronts(sheets), png = new PNG({ width: atlas.width, height: atlas.height });
-  png.data.set(atlas.data);
-  mkdirSync(dirname(OUT), { recursive: true });
-  // The lossless atlas goes to a scratch file (or to the path given as an argument, for inspection); the game loads the WebP.
-  const lossless = process.argv[2] ?? join(mkdtempSync(join(tmpdir(), 'sora-shopfronts-')), 'shopfronts-v1.png');
-  writeFileSync(lossless, PNG.sync.write(png));
-  execFileSync('cwebp', ['-quiet', '-q', '92', '-m', '6', '-sharp_yuv', lossless, '-o', OUT]);
-  console.log(`${OUT} ${atlas.width}x${atlas.height}, ${sheets.length} sheets (lossless: ${lossless})`);
+  mkdirSync(OUT, { recursive: true });
+  // The lossless atlases go to a scratch directory (or to the one given as an argument, for inspection); the game loads the WebPs.
+  const scratch = process.argv[2] ?? mkdtempSync(join(tmpdir(), 'sora-shopfronts-'));
+  for (const [name, list] of [['night', SHOP_TILE_SHEETS], ['day', SHOP_TILE_DAY_SHEETS]] as const) {
+    // A daylight sheet not painted yet falls back to its night sheet, so the two atlases always hold the same tiles.
+    const sheets = list.map((sheet, i) => PNG.sync.read(readFileSync(existsSync(join(root, 'art/shopfronts', sheet)) ? join(root, 'art/shopfronts', sheet)
+      : join(root, 'art/shopfronts', SHOP_TILE_SHEETS[i]!))));
+    const atlas = buildShopfronts(sheets), png = new PNG({ width: atlas.width, height: atlas.height });
+    png.data.set(atlas.data);
+    const lossless = join(scratch, `shopfronts-v2-${name}.png`), out = join(OUT, `shopfronts-v2-${name}.webp`);
+    writeFileSync(lossless, PNG.sync.write(png));
+    execFileSync('cwebp', ['-quiet', '-q', '92', '-m', '6', '-sharp_yuv', lossless, '-o', out]);
+    console.log(`${out} ${atlas.width}x${atlas.height}, ${sheets.length} sheets (lossless: ${lossless})`);
+  }
 }
