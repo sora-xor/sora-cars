@@ -48,6 +48,7 @@ import { installSpotlightEarlyOut, prepareSpotlightEarlyOut } from './spotlight-
 import { ArchitectureAmbient } from './architecture-ambient';
 import { CityGardenBatch, createCityGardens, type CityGardenLayout } from './city-gardens';
 import { decorateRoadFinish, shareSpecularLimits, type RoadFinish } from './road-finish';
+import { RAIL_STEEL, railDayShare, setRailBeam } from './rail-finish';
 import { attachShopfront, setShopfrontGlow, shopfrontReady } from './shopfronts';
 import { createLocalCarReflections } from './reflections';
 import { createPaintedSky, type RacingSkyMood } from '../../poc/painted-sky';
@@ -723,6 +724,9 @@ export class RaceWorld {
   private lampIntensityFull = 1;
   /** The period city's lamps in a late-day route's golden hours (GOLDEN_LAMPS; 0 for A/B captures). */
   goldenLamps = GOLDEN_LAMPS;
+  /** Round twenty-two: the guard rail's beam takes its galvanized day finish (rail-finish.ts); 0 keeps the steel (A/B captures). */
+  railDay = 1;
+  private readonly railBeam: THREE.MeshStandardMaterial;
   private readonly windowHead = new THREE.Vector3();
   /** The nearest lamp heads, whose spill washes the period city's facades (period-city/materials.ts). */
   private readonly washHeads: THREE.Vector3[] = [];
@@ -887,6 +891,8 @@ export class RaceWorld {
     const railMaterial = new THREE.MeshStandardMaterial({ color: '#727b80', roughness: 0.55, metalness: 0.65 });
     this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.85, 0.13), railMaterial, 200);
     this.rails = new THREE.InstancedMesh(guardrailGeometry(), railMaterial, 200);
+    // The beam's day finish (rail-finish.ts): its own material while the sun is up, the posts' steel otherwise.
+    this.railBeam = new THREE.MeshStandardMaterial({ ...RAIL_STEEL });
     this.posts.castShadow = this.rails.castShadow = true;
     this.posts.receiveShadow = this.rails.receiveShadow = true;
     this.posts.frustumCulled = this.rails.frustumCulled = false;
@@ -1893,6 +1899,7 @@ export class RaceWorld {
     // Not where the route's own hills hide the sun (its sunHeight): there the low sun lights only the far slopes.
     this.keyLight.intensity = 0.6 + 0.9 * dusk + 0.3 * morning + GOLDEN_KEY * golden * (mood.lowSunElevation === undefined ? 1 : 0);
     setPeriodCityGolden(golden);
+    setRailBeam(this.rails, this.posts.material as THREE.Material, this.railBeam, this.railDay * railDayShare(golden, sunrise));
     // The banks' leaf carpet takes gold leaves in the golden hours only (lamp-lit, they speckled the night verges).
     terrainAutumnGolden.value = golden;
     this.keyLight.color.lerpColors(MOOD.keyMoon, MOOD.keyDusk, dusk).lerp(MOOD.keySunrise, morning)
