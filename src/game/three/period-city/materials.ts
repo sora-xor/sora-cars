@@ -843,12 +843,15 @@ uniform vec3 cityShopWall;\nvoid main() {`)
       diffuseColor.rgb = shopPaint.rgb * mix(1., mix(.25, .45, shopLit), shopGlow);
       // Round 22: by day the front is the same tile painted in daylight, lit by the scene's own sun and sky; it gives way
       // to the night painting as the city's lights come on (at night the weight is 0 and the frame is round 21's).
-      float shopDayness = cityShopDay.x * cityShopDayLoaded * (1. - clamp(cityNight, 0., 1.));
+      float shopDayWeight = cityShopDay.x * cityShopDayLoaded * (1. - clamp(cityNight, 0., 1.));
       // An office hall lies behind its glass, out of the sun, lit by its own lamps at every hour: it keeps its night
       // painting by day (cityShopHall 0; a hall is marked by the vertex colour's blue, which warms its light). In the
       // daylight painting its pale stone stood lilac-white in a shaded wall at sunrise, where the repaints' halls glow warm.
-      shopDayness *= mix(1., cityShopHall, clamp(vColor.b * 1.4286, 0., 1.));
-      diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb * cityShopDay.z, shopDayness);`)
+      float shopDayness = shopDayWeight * mix(1., cityShopHall, clamp(vColor.b * 1.4286, 0., 1.));
+      // The daylight atlas is read only while its weight is above 0: the weight comes from uniforms alone, so the branch
+      // is the same for every fragment of the frame, and at full night no fragment samples the second atlas (review of
+      // round 22: every shop fragment read it at zero weight).
+      if (shopDayWeight > 0.) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb * cityShopDay.z, shopDayness);`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
       // The vertex colour's blue warms the light toward the street's amber (an office hall's white stone and ceiling panels).
       // cityShopDay.y: the share of the lit room's light kept in daylight; the lamps' own cores keep all of theirs.
@@ -868,7 +871,7 @@ uniform vec3 cityShopWall;\nvoid main() {`)
 reflectedLight.directDiffuse *= (1. - clamp(cityNight, 0., 1.) * cityShopLight.z) * (1. - cityWallGoldenCut * cityShopDay.w * shopDayness);
 reflectedLight.indirectDiffuse *= 1. - clamp(cityNight, 0., 1.) * .7;`);
   };
-  material.customProgramCacheKey = () => 'period-city-shop-fronts-v9';
+  material.customProgramCacheKey = () => 'period-city-shop-fronts-v10';
   return material;
 }
 

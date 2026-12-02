@@ -6,7 +6,7 @@ import { boxIndex, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint,
   vneonIndex, type PrintRect, type SignPools } from './signs';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
-import { LOBBY_LEVEL, LOBBY_WARMTH, SHOP_TILES, shopArt, shopBays, shopTileIndex, type ShopTileSet } from './shop-tiles';
+import { LOBBY_LEVEL, LOBBY_WARMTH, SHOP_TILES, shedSignAbove, shopArt, shopBays, shopTileIndex, type ShopTileSet } from './shop-tiles';
 
 /** Round 22's painted additions (shop-tiles.ts shopArt 2): landmark lobbies, flanks, car parks, warehouse doors. */
 const art22 = () => shopArt.value >= 2;
@@ -601,6 +601,8 @@ function flankReturn(x: Context, w: number, d: number, h: number): void {
   }
   if (art22()) flankWall(x, w, d, from);
 }
+/** The lowest a corrugated shed's name board may hang when it sits above the dock canopy (whose top is at 5.45 m). */
+const SHED_CANOPY_TOP = 5.6;
 /** Buildings whose flank toward approaching drivers is dressed as a lived-in side wall (round 22). */
 const SIDE_WALLS: ReadonlySet<PeriodTypology> = new Set(['shophouse', 'zakkyo', 'mansion', 'office', 'machiya', 'ryokan', 'warehouse', 'pachinko']);
 /**
@@ -1854,7 +1856,13 @@ function warehouse(x: Context): void {
     }
     b.colour.set('#4a4c50'); b.box('metal', -w / 2, w / 2, 5.2, 5.45, -2.4, 0, 'k');
     b.print = signPrint('board', random() < .3 ? signIndex('board', '海運 KAIUN') : signIndex('board', random() < .5 ? '三栄海運' : '北辰物産'));
-    b.colour.set('#d8d2c8'); b.front('sign', -Math.min(w * .35, 7), Math.min(w * .35, 7), h - .4 - Math.min(w * .35, 7), h - .4, -.1);
+    // The operator's name was painted across the shed's front, doors and all. Over painted doors (round 22, in the same
+    // plane) it fought them for every pixel, so there it sits above the canopy, as large as the wall up to the eave
+    // allows at its own proportions (review of round 22). `shedSignAbove` 0 keeps it across the doors.
+    const across = Math.min(w * .35, 7), above = Math.min(across, h - .3 - SHED_CANOPY_TOP);
+    b.colour.set('#d8d2c8');
+    if (art22() && detail && shedSignAbove.value > 0 && above > .6) b.front('sign', -above, above, h - .3 - above, h - .3, -.1);
+    else b.front('sign', -across, across, h - .4 - across, h - .4, -.1);
     b.colour.copy(shade(sheet, .85)); b.gableRoof('roof', -w / 2, w / 2, 0, d, h, 1.6, .3);
     b.colour.copy(sheet); b.gableEnds('wall', -w / 2, w / 2, 0, d, h, 1.6);
   } else {

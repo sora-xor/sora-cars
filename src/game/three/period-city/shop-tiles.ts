@@ -11,14 +11,14 @@ import { hashInts } from './layout';
  * This file is pure: the atlas layout, each tile's trade, and how a shop picks and lays out its tiles.
  */
 export const SHOP_TILE_SHEETS = ['r21-shops-a-v1.png', 'r21-shops-b-v1.png', 'r21-shops-c-v1.png', 'r21-shops-d-v1.png', 'r21-shops-e-v1.png',
-  'r22-shops-f-v1.png', 'r22-shops-g-v1.png', 'r22-shops-h-v1.png'] as const;
+  'r22-shops-f-v1.png', 'r22-shops-g-v1.png', 'r22-shops-h-v2.png'] as const;
 /**
  * The same sheets repainted in daylight, tile for tile (round 22): the same shops, open, their lamps off, in neutral
  * daylight. The material shows them as the fronts' albedo by day and fades to the night painting as the city's lights
  * come on (materials.ts shopTileMaterial).
  */
 export const SHOP_TILE_DAY_SHEETS = ['r22-shops-a-day-v1.png', 'r22-shops-b-day-v1.png', 'r22-shops-c-day-v1.png', 'r22-shops-d-day-v1.png', 'r22-shops-e-day-v1.png',
-  'r22-shops-f-day-v1.png', 'r22-shops-g-day-v1.png', 'r22-shops-h-day-v1.png'] as const;
+  'r22-shops-f-day-v1.png', 'r22-shops-g-day-v1.png', 'r22-shops-h-day-v2.png'] as const;
 /** The atlas: `columns` x `rows` tiles of `width` x `height` texels, each inside `pad` texels of its own repeated edge. */
 export const SHOP_TILE_GRID = { columns: 6, rows: 16, width: 320, height: 160, pad: 8, sheetColumns: 3, sheetRows: 4 } as const;
 /** The shop front one tile paints (m); a `lobby` or `dock` tile paints an office block's or a warehouse's bay at a smaller scale, 8 m by 4 m. */
@@ -37,6 +37,12 @@ export const LOBBY_LEVEL = .42, LOBBY_WARMTH = .7;
  * `PeriodCity.shopArt` sets it and rebuilds the chunks.
  */
 export const shopArt = { value: 2 };
+/**
+ * Where a corrugated shed's name board hangs once its doors are painted (round 22's review), read when a chunk is
+ * built: 1 above the dock canopy, clear of the painted doors; 0 across the doors in their own plane, as round 22 first
+ * built it (the two fought for every pixel). `PeriodCity.shedSign` sets it and rebuilds the chunks.
+ */
+export const shedSignAbove = { value: 1 };
 
 /**
  * Showa shopping-street fronts, timber townhouse fronts, an office block's glazed bays, a harbour shed's bays (round

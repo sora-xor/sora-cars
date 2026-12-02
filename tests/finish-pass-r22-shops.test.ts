@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import pngjs from 'pngjs';
+import { sheetTiles } from '../scripts/build-r21-shopfronts';
+import { bezelLike } from '../scripts/patch-r22-arcade-screen';
 import type * as THREE from 'three';
 import { buildLot, SHOP_BOARD_WORDS } from '../src/game/three/period-city/buildings';
 import { signIndex } from '../src/game/three/period-city/signs';
@@ -8,9 +12,10 @@ import { CityMeshBuilder, type CityMaterialKey } from '../src/game/three/period-
 import { buildLandmark } from '../src/game/three/period-city/landmarks';
 import { seeded, type PeriodDistrict, type PeriodLot, type PeriodTypology } from '../src/game/three/period-city/layout';
 import { shopHallDay, shopTileDay, shopWallLight } from '../src/game/three/period-city/materials';
-import { LOBBY_TILE_TALLEST, SHOP_TILE_DAY_SHEETS, SHOP_TILE_GRID, SHOP_TILE_SHEETS, SHOP_TILES, shopArt, shopBays, shopBaySlice, shopTileFor, shopTileIndex,
+import { LOBBY_TILE_TALLEST, SHOP_TILE_DAY_SHEETS, SHOP_TILE_GRID, SHOP_TILE_SHEETS, SHOP_TILES, shedSignAbove, shopArt, shopBays, shopBaySlice, shopTileFor, shopTileIndex,
   shopTileLayout, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
 
+const { PNG } = pngjs;
 const source = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
 const { columns, rows, width, height, pad } = SHOP_TILE_GRID, ATLAS_H = rows * (height + pad * 2);
 /** The atlas tile a print's v range lies in (its row) and u range (its column). */
@@ -228,17 +233,76 @@ test('round twenty-two shops: a landmark\'s street-level lobby panes show one pa
   }
 });
 
+test('round twenty-two review: a shed\'s name board hangs above the canopy, clear of its painted doors', () => {
+  // Corrugated sheds (the lot's first draw between .25 and .75), 16 to 30 m wide.
+  const sheds = Array.from({ length: 400 }, (_, k) => lot('warehouse', 'harbour', 9000 + k * 7, 16 + (k % 8) * 2, 2, 16))
+    .filter(item => { const kind = seeded(item.seed ^ 0x9e3779b9)(); return kind >= .25 && kind < .75; }).slice(0, 40);
+  assert.equal(sheds.length, 40);
+  const was = shedSignAbove.value;
+  try {
+    for (const item of sheds) {
+      const extents = (level: number, above: number) => {
+        shedSignAbove.value = above;
+        const built = build([item], level), sign = built.get('sign')!.getAttribute('position'), shop = built.get('shop')?.getAttribute('position');
+        // The name board is the sign face on the shed's front (the facade plane's -0.1 m), the doors the shop faces there.
+        let low = Infinity, high = -Infinity, wide = 0, doorTop = -Infinity;
+        for (let i = 0; i < sign.count; i++) if (Math.abs(sign.getZ(i) + .1) < 1e-6) { low = Math.min(low, sign.getY(i)); high = Math.max(high, sign.getY(i)); wide = Math.max(wide, Math.abs(sign.getX(i))); }
+        if (shop) for (let i = 0; i < shop.count; i++) if (Math.abs(shop.getZ(i) + .1) < 1e-6) doorTop = Math.max(doorTop, shop.getY(i));
+        for (const geometry of built.values()) geometry.dispose();
+        return { low, high, wide, doorTop };
+      };
+      const across = extents(2, 0), above = extents(2, 1), round21 = extents(1, 1);
+      // As round 22 first built it: the board across the doors, in their plane, below their tops.
+      assert.ok(across.low < across.doorTop - 1 && Math.abs(across.doorTop - (4.4 + .1)) < 1e-6, `${item.id}: ${JSON.stringify(across)}`);
+      // Now: wholly above the canopy (its top at 5.45 m), under the eave, at the board's own two-to-one proportions.
+      assert.ok(above.low >= 5.6 - 1e-6 && above.low > above.doorTop + 1, `${item.id}: ${JSON.stringify(above)}`);
+      assert.ok(Math.abs(above.high - above.low - above.wide) < 1e-6 && above.wide > .6);
+      // Round 21's sheds (no painted doors) keep the board where it was, whatever the switch says.
+      assert.deepEqual([round21.low, round21.high, round21.wide], [across.low, across.high, across.wide]);
+      assert.equal(round21.doorTop, -Infinity);
+    }
+  } finally { shedSignAbove.value = was; }
+  assert.equal(shedSignAbove.value, 1);
+});
+
+test('round twenty-two review: the game centre\'s left screen is patched inside its glass alone', () => {
+  const sheet = (name: string) => PNG.sync.read(readFileSync(new URL(`../art/shopfronts/${name}`, import.meta.url)));
+  for (const [from, to] of [['r22-shops-h-v1.png', 'r22-shops-h-v2.png'], ['r22-shops-h-day-v1.png', 'r22-shops-h-day-v2.png']] as const) {
+    const a = sheet(from), b = sheet(to), [tx0, ty0, tx1, ty1] = sheetTiles(a, 3, 4)[8]!;
+    assert.equal(a.width, b.width); assert.equal(a.height, b.height);
+    let changed = 0, x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1, bezel = 0;
+    for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) {
+      const i = (y * a.width + x) * 4;
+      if (a.data[i] === b.data[i] && a.data[i + 1] === b.data[i + 1] && a.data[i + 2] === b.data[i + 2]) continue;
+      changed++; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+      // No changed pixel was the bezel's cream plastic.
+      if (bezelLike(a, x, y) && !(x > x0 + 4 && x < x1 - 4)) bezel++;
+    }
+    // A few thousand pixels, all inside the left cabinet's screen: the left eighth to quarter of the tile, its middle rows.
+    assert.ok(changed > 2500 && changed < 4200, `${to}: ${changed} pixels`);
+    assert.ok(x0 >= tx0 + (tx1 - tx0) * .12 && x1 <= tx0 + (tx1 - tx0) * .26 && y0 >= ty0 + (ty1 - ty0) * .36 && y1 <= ty0 + (ty1 - ty0) * .66, `${to}: ${[x0, y0, x1, y1]}`);
+    assert.ok(bezel < 12, `${to}: ${bezel} bezel pixels changed`);
+    // The old picture's cyan block is gone from the glass.
+    const cyan = (image: typeof a) => { let n = 0; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i = (y * image.width + x) * 4; if (image.data[i]! < 110 && image.data[i + 1]! > 170 && image.data[i + 2]! > 200) n++; } return n; };
+    assert.ok(cyan(a) > 150 && cyan(b) < 12, `${to}: cyan ${cyan(a)} -> ${cyan(b)}`);
+  }
+});
+
 test('round twenty-two shops: by day the fronts are the daylight painting, by night round 21\'s frame', async () => {
   assert.deepEqual(shopTileDay.value.toArray(), [1, .5, 1, 0]);
   assert.equal(shopArt.value, 2);
   const [materials, index, world, script] = await Promise.all([source('game/three/period-city/materials.ts'), source('game/three/period-city/index.ts'),
     source('game/three/world.ts'), readFile(new URL('../scripts/build-r21-shopfronts.ts', import.meta.url), 'utf8')]);
   // The weight is 0 when the daylight painting is off, not loaded, or the city's night factor is 1: mix(a, b, 0.) is a.
-  assert.ok(materials.includes('float shopDayness = cityShopDay.x * cityShopDayLoaded * (1. - clamp(cityNight, 0., 1.));'));
-  assert.ok(materials.includes('diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb * cityShopDay.z, shopDayness);'));
+  assert.ok(materials.includes('float shopDayWeight = cityShopDay.x * cityShopDayLoaded * (1. - clamp(cityNight, 0., 1.));'));
+  // The daylight atlas is read only under a branch on that weight, which uniforms alone decide: at full night no shop
+  // fragment samples it (review of round 22), and the result is what mix(a, b, 0.) gave.
+  assert.ok(materials.includes('if (shopDayWeight > 0.) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb * cityShopDay.z, shopDayness);'));
+  assert.equal(materials.split('texture2D(cityShopDayMap').length - 1, 1, 'the daylight atlas is sampled in one place');
+  assert.ok(!/shopDayWeight\s*=[^;]*(vColor|vMapUv|shopPaint|shopLum)/.test(materials), 'the weight depends on uniforms only');
   // A hall (marked by the lobby's warmth in the vertex colour's blue, .7) keeps its night painting by day.
   assert.equal(shopHallDay.value, 0);
-  assert.ok(materials.includes('shopDayness *= mix(1., cityShopHall, clamp(vColor.b * 1.4286, 0., 1.));'));
+  assert.ok(materials.includes('float shopDayness = shopDayWeight * mix(1., cityShopHall, clamp(vColor.b * 1.4286, 0., 1.));'));
   // By day the lit room keeps cityShopDay.y of its light; the lamps' cores keep all of theirs. By night (weight 0) and off a
   // side wall the room's light is cityShopLight.x, as in round 21.
   assert.ok(materials.includes('float shopRoom = cityShopLight.x * mix(1., cityShopDay.y, shopDayness) * mix(1., mix(1., shopEdge, cityShopWall.x), shopWall);'));
@@ -256,7 +320,10 @@ test('round twenty-two shops: by day the fronts are the daylight painting, by ni
   assert.ok(materials.includes('material.userData.ready = Promise.all([night, dayReady]).then(() => undefined);'));
   assert.ok(index.includes('get shopDay(): THREE.Vector4 { return shopTileDay.value; }'));
   assert.ok(index.includes('const next = shopTilesFailed.value ? 0 : Math.max(0, Math.min(2, Math.round(value)));'));
-  assert.ok(world.includes("asset('r22/shops/shopfronts-v2-night.webp'), asset('r21/people/street-people-ladder-v1.png'), asset('r22/shops/shopfronts-v2-day.webp'),"));
+  // The third pair: the second showed a 1988 game on the game centre's left screen (review of round 22).
+  assert.ok(world.includes("asset('r22/shops/shopfronts-v3-night.webp'), asset('r21/people/street-people-ladder-v1.png'), asset('r22/shops/shopfronts-v3-day.webp'),"));
+  assert.ok(script.includes('const lossless = join(scratch, `shopfronts-v3-${name}.png`), out = join(OUT, `shopfronts-v3-${name}.webp`);'));
+  assert.equal(SHOP_TILE_SHEETS.at(-1), 'r22-shops-h-v2.png'); assert.equal(SHOP_TILE_DAY_SHEETS.at(-1), 'r22-shops-h-day-v2.png');
   // Both atlases are built in the same tile order, under 4096 texels a side.
   assert.ok(script.includes("for (const [name, list] of [['night', SHOP_TILE_SHEETS], ['day', SHOP_TILE_DAY_SHEETS]] as const) {"));
   assert.ok(columns * (width + pad * 2) <= 4096 && ATLAS_H <= 4096);
