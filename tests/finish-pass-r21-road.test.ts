@@ -48,6 +48,8 @@ test('round twenty-one: the wet road is painted by default, within the ranges th
   assert.ok(d.wetPaintSoft > 0 && d.wetPaintSoft <= .4 && d.wetPaintFade > 0 && d.wetPaintFade < 1);
   // A broad source's streaks stand well apart, with nearly dark road between them (the old streaks stood 3.5 cells apart).
   assert.ok(d.wetPaintStreak >= 7 && d.wetPaintStreak > d.wetWaveStreak && d.wetPaintGap < .2);
+  // A broad reflection never reaches the cream core's level (the top tone starts at 1.02): that belongs to lamps and signs.
+  assert.ok(d.wetPaintBroad < WET_PAINT_TONES[5].level && d.wetPaintBroad > WET_PAINT_TONES[4].level);
   // Ripple bands grow toward the camera; cracks and crosswise breaks cut a minority of them.
   assert.ok(d.wetPaintRowsNear > d.wetPaintRowsFar && d.wetPaintRowsFar >= 1);
   assert.ok(d.wetPaintCrack > 0 && d.wetPaintCrack < .8 && d.wetPaintBreak > 0 && d.wetPaintBreak < .4 && d.wetPaintWobble <= 4);
@@ -117,7 +119,7 @@ test('round twenty-one: wetPaint 0 reads none of the painted road’s code, and 
   assert.ok(surfaces.includes('if (paint) cosine = abs(dot(ray, texelFetch(normals, cell, 0).xyz));'));
   assert.ok(surfaces.includes('if (!paint && (reflectionKnee.x > 0. || reflectionKnee.y != 1.)) {'));
   assert.ok(surfaces.includes('  } else if (waveParams.x > .5) {\n    float light = artLuminance(reflection) * surfaceExposure;\n    ivec2 sourceCell = artClamp(at + ivec2(jx, bestDy));'));
-  assert.ok(surfaces.includes('if (paintGlitter >= 0.) {'));
+  assert.ok(surfaces.includes('if (paintGlitter >= 0. && artWaterShare(cell) <= .5) {'));
   assert.ok(surfaces.includes('if (lampPaint) {') && surfaces.includes('} else if (lampTones.w > 0.) {') && surfaces.includes('lampPaint = paint;'));
   // Water is not painted: it keeps the ripple spread and the lamp columns' dash rows.
   assert.ok(surfaces.includes('if (paintSpread.x >= .5 && artWaterShare(cell) <= .5) {'));
@@ -141,6 +143,8 @@ test('round twenty-one: the painted road holds still at speed', async () => {
   assert.ok(surfaces.includes('float d = max(abs(float(dx)) - slide, 0.) / (paintSpread.x + 1.);'));
   // Tone thresholds are eased, never hard steps.
   assert.ok(surfaces.includes('float soft = max(paintExtra.w, .01);'));
+  // A dash that sits a tone lower does so continuously in the level.
+  assert.ok(surfaces.includes('if (fine > .88) rungs -= clamp(rungs - 3., 0., 1.);'));
   // Lane paint is never painted over, and keeps (or lifts) its own light while the asphalt round it darkens.
   assert.ok(surfaces.includes('reflection *= 1. - marking;'));
   assert.ok(surfaces.includes('if (marking < .5) colour *= mix(1., paintRipple.w, smoothstep(0., .3, fields.y));'));
