@@ -6818,3 +6818,15 @@ The user asked to finish the in-game graphics so the race reads as high-quality 
 - **Cars** (`pixel-art/cars.ts`): rear lamps read as lit bulbs, each car gets its own four-digit plate, the roof roundel is drawn crisply from the master emblem, and the rear glass shows seats, wiper and passing lamps.
 
 Every change sits behind a live switch whose off value reproduces the base, so all 20 scenes were captured off and on in one page load each (`output/finish-20261201/final/sheets/`). Kanda's flicker fell on the road (3.64 → 2.75%) and both pavements; Yokohama's road rose from 0.32 to 1.00%. The 24 graphics test files pass (201 tests) and TypeScript is clean. Codex hit its usage limit (until December 8) before the final code review, which Fable 5.2 did instead. Remaining gaps are ranked at the end of `docs/pixel-art-renderer.md`.
+
+## December 1, 2026 · Graphics round 22: peaks on the wet road, daylight shop fronts, repainted walkers, far car parts
+
+After round 21 the user said "keep going". Five Fable 5.2 agents, working with Codex (gpt-6.2-astra, ultra) for art and reviews, continued from the merged round 21.
+
+- **Road:** wet streaks now come only from lights that stand out, so Yokohama and Hakone lose their gold carpet. Yokohama's road flicker fell from 1.00 to 0.30%. Claude tuned the peak test so that Kanda and the moat keep more streaks.
+- **Shops:** a daylight painting of every shop front, painted halls in 34 landmark lobby panes, lit side walls and harbour shed bays, and more trades. Shed boards now sit above the doors, and an arcade screen that showed a 1988 game is now a generic shooter.
+- **People:** 13 rows repainted in neutral light, five suit cloths, and warm light from the shop side. The fan walking in the rain is gone. Umbrellas open on damp streets, and the ladder fits within 4096-texel textures.
+- **Cars:** mid-distance cars get plates, lamp cores and roof roundels drawn from the master emblem. The brake lamp and brake streak were checked under braking. The clean-picture plates are fixed, and glass now covers a rival seen through it.
+- **Daylight:** the dry roads' missing sun patches turned out to be light the true sun does not make. Only a galvanized day finish on the guard rails was kept.
+
+A Codex review of the merged diff found a period error (the 1988 game), the shed board overlap, NaN and race risks, and texture waste; all were fixed. The 237 graphics tests pass. The ranked gaps are at the end of `docs/pixel-art-renderer.md`.

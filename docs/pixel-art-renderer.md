@@ -2257,3 +2257,38 @@ Codex's review of the merged round (`96018a3b`) named three faults in the car st
 **Motion** (Nikkō, `--drive 40 --keep 8`, A-B-A share, before → after): the blue car 0.02% → 0.01%, its rear glass 0.01% → 0.00%, the far cars 0.08% → 0.06%.
 
 **Cost.** Car lines-and-glints stays at 211 conservative fragment uniform vectors of 224 (the table is a shader constant, not a uniform); the car mask 129 → 130. The mask now tests every car cell for glazing in front (eight box tests, the enclosure search only where another car's box is crossed). No pass, target, sampler or draw added.
+
+## Round twenty-two, all five areas together — December 1, 2026
+
+The user said "keep going". The four round-21 agents continued in their worktrees, fast-forwarded to the merged round, and a fifth agent took the day and golden-hour scenes. All five were merged on `claude/r21-integrate`, with conflicts only in this document, `period-city/index.ts` and `world.ts`. The `PeriodCity` constructor now takes `emblemUrl, spritesUrl, interiorsUrl, shopfrontsUrl, spriteLadderUrl, shopfrontsDayUrl, spriteLadder2Urls`.
+
+**Decided at the merge** (same-run A/B):
+- `carBrakeLamps` 0.5, not 1. Cruising night lamps keep their cream centre, as the Kanda repaint has them, and the reverse-insert fix stays.
+- `wetPaintPeakStart` 1.1 and `wetPaintPeakFull` 2.0, instead of 1.3 and 2.4. The peak test let too few lights through, which left Kanda and the moat emptier than their repaints. With more peaks they carry more streaks with dark asphalt kept between them; Yokohama is unchanged. Kanda's road flicker rose from 3.10 to 3.45%, against round 20's stones at 3.64%.
+
+**Codex review** (`output/finish-20261201/codex-r22/review.md`, gpt-6.2-astra ultra, of the merged diff). Fixed by the owning agents and merged:
+- The arcade tile showed a falling-block game, which reached Japanese arcades in December 1988. Its screen became a generic vertical shooter in both atlases: `public/assets/r22/shops/shopfronts-v3-*.webp`, with v2 kept.
+- Harbour shed boards no longer cover the painted doors (`periodCity.shedSign`).
+- The daylight atlas is fetched only by day, under a uniform branch.
+- The far roof roundel is integrated from a 32 × 32 coverage table of the master emblem (`scripts/build-emblem-mask.mjs`); tone errors over 5,828 far cells fell from 21.7% to 2.5%.
+- Glass over another car takes the glass tint (`carGlassOver`). A sun glare seven or more cells wide inside a rear pane is drawn as glass, so the cream wedge on Nikkō's blue car is gone.
+- `atan(0, 0)` is guarded in the car programs.
+- In the people code: the ladder `ready()` race is fixed; ladders a look does not draw from are released; round 21's ladder falls back to the atlas as it did; and umbrellas no longer take their owner's suit dye. After dark the vinyl panels dim under a light rim (`canopy`), which removed the cream blob over Kanda's left pavement.
+
+Tried and dropped: a wet smear that follows camera rotation and rival motion. It made no flicker difference within a tenth of a point on a driven turn clip, and it dimmed every streak in turns.
+
+**Known gaps in the round-21 | round-22 comparison** (they do not affect the game):
+- `shopArt` 1 samples the re-encoded v3 night atlas rather than round 21's `shopfronts-v1.webp`, so its 60 tiles differ in their pixels.
+- The new plate textures (`car-plates.ts`) are always on.
+- With braking, the tail streaks' `tailBrake` scale stays on.
+Night frames with the whole round off still match round 21's within the run-to-run noise (Kanda 0.42% of pixels).
+
+**Checks:** the 29 graphics test files, 237 of 237 pass, and `npx tsc --noEmit -p .` is clean. Final sheets are `output/finish-20261201/r22-final2/sheets/*.png` (ROUND 21 | ROUND 22 | TARGET).
+
+**Ranked gaps after the round:**
+1. Dusk roads (Shijō, Aizu castle) are far less golden than their repaints. Codex puts this on lighting: Aizu's repaint lights street-lamp heads that are dark in our frame.
+2. Dawn roads stay one even shade. The true sun at 11° cannot make the repaints' sun patches there, so adding them would be an art-direction call.
+3. Faces of the older sprite rows and the nearest figures; walking pairs' umbrellas still overlap.
+4. Tokyo sunrise's landmark ground floor lacks the repaint's open eatery and kerbside people.
+5. Far cars' paint is two tones, and badges, exhaust and mud flaps are not drawn.
+6. Dry asphalt detail, kerb stones and verges.
