@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { plateTexture } from '../car-plates';
 import { BUILD_KEYS, isFactoryHachiroku, type CarBuild } from '../../car-builds';
 import { addDissolve, carNight, loadDetailedCar } from '../asset-car';
 import type { CarModel } from '../car';
@@ -60,7 +61,8 @@ export class CarFleet {
       const driver = this.drivers.pop();
       this.topUp();
       if (!driver && !this.driversFailed) return null;
-      return createPeriodCar(build.body, build, this.decals, HOOKS, driver);
+      // Round 22: each slot's own plate (its serial matches the pixel-art plate's).
+      return createPeriodCar(build.body, build, { ...this.decals, plate: plateTexture(slot) ?? this.decals.plate }, HOOKS, driver);
     }
     const job = `${slot}|${key}`, done = this.finished.get(job);
     if (done) { this.finished.delete(job); return done; }
@@ -83,21 +85,7 @@ export class CarFleet {
   }
 }
 
-/** A Japanese private-car plate (white, green lettering) for the period cars. */
-export function plateTexture(): THREE.CanvasTexture | undefined {
-  if (typeof document === 'undefined') return undefined;
-  const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return undefined;
-  ctx.fillStyle = '#f4f1e6'; ctx.fillRect(0, 0, 512, 256);
-  ctx.strokeStyle = '#2e5a47'; ctx.lineWidth = 8; ctx.strokeRect(10, 10, 492, 236);
-  ctx.fillStyle = '#2e5a47'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = '700 46px sans-serif'; ctx.fillText('品川 58', 256, 60);
-  ctx.font = '700 128px monospace'; ctx.fillText('19-86', 280, 170);
-  ctx.font = '700 54px sans-serif'; ctx.fillText('そ', 70, 172);
-  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
-  return texture;
-}
+export { plateSerialText, plateTexture } from '../car-plates';
 
 const numberTextures = new Map<number, THREE.CanvasTexture>();
 /** A racing number (1 to 99): black on a white roundel, as the period's club racers wore them. Shared per number. */

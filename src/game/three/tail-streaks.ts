@@ -19,6 +19,11 @@ const LAMP = { x: .55, z: -2.02 } as const, WIDTH = .4;
  * under the bumper as the concept's do.
  */
 const UNDER = .9, LENGTH = 7 + UNDER;
+/**
+ * Round 22 (cars): a braking car's streaks run this much longer and wider (the car model's `userData.tailLamp`, as the
+ * pixel-art lamp drawing reads it); 1, 1 draws every streak alike, as before.
+ */
+export const tailBrake = { length: 1.3, width: 1.2 };
 
 export class TailStreaks {
   readonly mesh: THREE.InstancedMesh;
@@ -28,6 +33,7 @@ export class TailStreaks {
   private readonly turn = new THREE.Quaternion();
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly one = new THREE.Vector3(1, 1, 1);
+  private readonly reach = new THREE.Vector3(1, 1, 1);
   /** Scene pixels per art cell while the pixel-art renderer draws (0 otherwise): the streak breaks on art-pixel rows. */
   private readonly artCell = { value: 0 };
   /** 1 while the pixel-art renderer paints the wet road (round twenty-one, wetPaint): the streak is drawn in its tones. */
@@ -118,7 +124,8 @@ export class TailStreaks {
         this.lamp.set(side * LAMP.x, .02, LAMP.z + UNDER).applyMatrix4(car.group.matrix);
         // The streak's length runs along its local -Z: turn that toward the camera across the ground.
         this.turn.setFromAxisAngle(this.up, Math.atan2(this.lamp.x - camera.x, this.lamp.z - camera.z));
-        this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, this.one));
+        const braking = (car.group.userData.tailLamp as { braking?: boolean } | undefined)?.braking === true;
+        this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, braking ? this.reach.set(tailBrake.width, 1, tailBrake.length) : this.one));
       }
     }
     this.mesh.count = n;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CLUB_ITEMS } from '../../catalog';
 import { LIVERIES } from '../../rules';
+import { PLATE_SERIALS } from '../car-plates';
 import type { PixelArtGrid } from './grid';
 import { GLINTS_GLSL, LINE_COLOURS, LINEWORK_COMMON, nearestPaletteIndex } from './linework';
 import { oklabFromHex, type PixelPalette } from './palette';
@@ -141,7 +142,8 @@ export interface CarOptions {
   /**
    * 1: the roof's SORA emblem is drawn on the art grid from the master artwork's own geometry (EMBLEM_MARK, checked
    * against branding/sora-emblem-source.png in tests): where a bar or the gap between the bars is thinner than a
-   * cell it is drawn exactly one cell thick, so the emblem stays the emblem instead of a smear.
+   * cell it is drawn exactly one cell thick, so the emblem stays the emblem instead of a smear. 2 (round 22, for
+   * comparison): no whole-cell strokes; every emblem is area-sampled in three flat tones, as the far ones are.
    */
   carEmblemCrisp: number;
   /**
@@ -150,6 +152,39 @@ export interface CarOptions {
    * it exactly as it projects.
    */
   carEmblemTall: number;
+  /**
+   * Round 22: 1 gives the cars beyond the near ones their parts at their own scale: a bulb in a lens down to 2.5 x 1.2
+   * cells, a white plate with strokes for its serial where the full lettering does not fit, the rear glass's panes and
+   * catches at any distance, and the roof roundel area-sampled in three flat tones where its strokes are thinner than
+   * a cell (down to EMBLEM_FAR_LIMIT). 0: round 21's near-only parts.
+   */
+  carFarParts: number;
+  /**
+   * Round 22: 1 makes the brake lamp read as one. The pale reverse insert stays reflective while the red lamps burn
+   * (the model lights its whole lens texture, so under braking, and wherever the exposure makes the lens an emitter,
+   * the insert drew its 'lamp on' white: a reversing lamp lit by the brake pedal), and the bulb's cream centre is kept
+   * for braking (round 21 drew it on every night lamp, so a braking car was hard to tell at race size; Codex's
+   * round-22 review). 0.5 keeps only the reflective insert (the cream centre on every night lamp, as round 21 and the
+   * Kanda repaint have it); 0: as round 21.
+   */
+  carBrakeLamps: number;
+  /**
+   * Round 22 (Codex's review: the red car's hatch read as one flat scarlet slab where the repaint has a bright upper
+   * lip over a deeper rear face): OKLab L taken off paint on upright panels (the rear face, the doors), eased in
+   * between surface normals 0.6 and 0.3 up, so decks and roofs stand a step lighter than the faces under them. 0 off.
+   */
+  carPanelShade: number;
+  /**
+   * Round 22 (Codex's review: a white car seen through a rival's rear glass merged with the pane as a cream patch):
+   * how far the scene seen through a car's glazing is taken toward glass (darker, a little toward the cabin's navy),
+   * 0-1. Lamps seen through it keep their light. 0 off.
+   */
+  carGlassTint: number;
+  /**
+   * Round 22 (Codex's review: the lettered plates looked self-lit against the bumpers): 1 lets a plate in shade fall
+   * to 0.74 by day, dusk and sunrise; at night its own lamp keeps round 21's 0.86 floor. 0: 0.86 always.
+   */
+  carPlateShade: number;
   /** 1: a near car's rear plate carries drawn lettering (a class line and a four-digit serial per car) on its held rectangle. */
   carPlateSerial: number;
 }
@@ -173,6 +208,8 @@ export const CAR_DEFAULTS: CarOptions = {
   carPlateHold: 1, carPlateStepHold: 0.03, carLampFlat: 1, carEdgeSteady: 1,
   // Round 21.
   carLampRelief: 1, carLampHalo: 1, carRearGlassDetail: 0.7, carEmblemCrisp: 1, carEmblemTall: 1, carPlateSerial: 1,
+  // Round 22.
+  carFarParts: 1, carBrakeLamps: 1, carPanelShade: 0.05, carGlassTint: 0.8, carPlateShade: 1,
 };
 
 /**
@@ -280,13 +317,49 @@ export function emblemMarkAt(x: number, y: number, hx = 0, hy = 0): boolean {
   return a >= inner && a <= outer;
 }
 
-/** Round 21: the four-digit serials drawn on the rear plates, by mover slot (a Japanese plate's two pairs, as 13-54). */
-export const PLATE_SERIALS = [1354, 1724, 8619, 2468, 5586, 3192, 7045, 9361] as const;
+/** Round 21: the four-digit serials drawn on the rear plates, by mover slot (car-plates.ts; the cars' plate textures read the same). */
+export { PLATE_SERIALS };
+/**
+ * Round 22: a plate too small for its lettering, cell (x, y from the bottom) of a held rectangle w x h cells (the
+ * shader's plateCompact, kept in step by tests). 0: the full lettering fits (not such a plate); 1: its dark frame (from
+ * 11 x 6 cells); 2: its white face; 3: a stroke. From 9 x 3 cells of face: four upright strokes in two pairs with the
+ * serial's dash between them, each varied by its digit, and from 5 rows a class line of dots above; from 5 x 2: two
+ * short dashes.
+ */
+export function plateCompactAt(w: number, h: number, x: number, y: number, serial = 1111): 0 | 1 | 2 | 3 {
+  if (Math.min(Math.trunc((w - 2) / 23), Math.trunc((h - 2) / 9)) >= 1) return 0;
+  const frame = w >= 11 && h >= 6 ? 1 : 0;
+  if (frame === 1 && (x === 0 || x === w - 1 || y === 0 || y === h - 1)) return 1;
+  const faceW = w - 2 * frame, faceH = h - 2 * frame, fx = x - frame, fy = y - frame;
+  if (faceW >= 9 && faceH >= 3) {
+    const at = fx - Math.trunc((faceW - 9) / 2);
+    const classRow = faceH >= 6 ? faceH - 2 : faceH - 1;
+    const low = faceH >= 6 ? 1 : 0, high = faceH >= 5 ? classRow - 2 : faceH - 1;
+    // Each digit is a stroke and the cell beside it (the pairs mirror about the dash): the stroke loses its bottom or
+    // top row and the cell beside it sits low, high or stays empty by the digit, so no two cars' plates read alike.
+    const digit = Math.trunc(at <= 1 ? serial / 1000 : at <= 3 ? serial / 100 : at <= 6 ? serial / 10 : serial) % 10;
+    const row = fy - low, rows = high - low + 1, beside = at === 1 || at === 3 || at === 5 || at === 7;
+    if (at >= 0 && at <= 8 && at !== 4 && row >= 0 && row < rows) {
+      if (beside ? (digit >= 5 ? row === rows - 1 : digit >= 2 ? row === 0 : false)
+        : !((digit % 3 === 1 && row === 0) || (digit % 3 === 2 && row === rows - 1))) return 3;
+    }
+    if (at === 4 && fy === Math.trunc((low + high) / 2)) return 3;
+    if (faceH >= 5 && fy === classRow && (at === 1 || at === 3 || at === 5 || at === 7)) return 3;
+    return 2;
+  }
+  if (faceW >= 5 && faceH >= 2) {
+    const at = fx - Math.trunc((faceW - 5) / 2);
+    return fy === Math.trunc(faceH / 2) && (at === 0 || at === 1 || at === 3 || at === 4) ? 3 : 2;
+  }
+  return 2;
+}
 /** 3 x 5 digits for the plate, rows from the top, three bits a row. */
 export const PLATE_DIGITS = ['111101101101111', '010110010010111', '111001111100111', '111001111001111', '101101111001001',
   '111100111001111', '111100111101111', '111001010010010', '111101111101111', '111101111001111'].map(bits => parseInt(bits, 2));
 /** Round 21: the largest half cell (master-circle units) at which the roof emblem is still drawn: about four rows of disc. */
 export const EMBLEM_HINT_LIMIT = 0.125;
+/** Round 22: the largest half cell at which a far car's roundel is still drawn, area-sampled (about two and a half rows of roundel). */
+export const EMBLEM_FAR_LIMIT = 0.3;
 /** Rows of red disc the drawn roof emblem keeps (a row of disc, bar, gap, bar and two of legs). */
 export const EMBLEM_ROWS = 6;
 /** The most the roundel is drawn taller than it projects to reach those rows (the chase camera sees the roof at a grazing angle). */
@@ -507,6 +580,8 @@ uniform vec3 carLobe;         // x: highlight knee (OKLab L); y: kept fraction a
 uniform float carCrimson;
 uniform vec4 carGlass;        // x: lightness floor; y: kept fraction of the interior's lightness; z: chroma floor; w: darkest-cell limit
 uniform float carGlassDepth;  // round 21: the cabin's own contrast kept about its midpoint (0: the flat remap)
+uniform float carPanelShade;  // round 22: OKLab L taken off paint on upright panels (0 off)
+uniform float carGlassTint;   // round 22: how far the scene seen through the glazing is taken toward glass (0 off)
 uniform sampler2D carTone;    // per mover slot: r the distant car's tone pair (lower step, 1-4)
 uniform vec4 moverMin[MAX_CARS];
 uniform vec4 moverMax[MAX_CARS];
@@ -560,6 +635,15 @@ void main() {
     // Round 21: seats and the parcel shelf keep their depth: the cabin's lightness spread about its midpoint.
     if (carGlassDepth > 0.) glassL = clamp(glassL + carGlassDepth * .9 * (source.x - .15), .045, carGlass.x + carGlass.w * carGlass.y + .04);
     outGraded = vec4(glassL, chroma * cos(hue), chroma * sin(hue), 0.);
+    return;
+  }
+  // Round 22: the scene seen through the glazing (the cell is glass, its surface something beyond the car) is seen
+  // through glass: darker and a little toward the cabin's navy, so a pale car behind does not merge with the pane.
+  if (carGlassTint > 0. && artCarKind(cell) == 2 && !emitterAt(cell)) {
+    float chroma = length(source.yz), hue = atan(source.z, source.y);
+    float turn = mod(radians(285.) - hue + 3.14159265, 6.28318531) - 3.14159265;
+    hue += turn * .25 * carGlassTint;
+    outGraded = vec4(mix(source.x, min(source.x, .1 + .55 * source.x), carGlassTint), chroma * cos(hue), chroma * sin(hue), 0.);
     return;
   }
   if (!paintAt(cell, id)) return;
@@ -622,6 +706,11 @@ void main() {
     }
     glint = count >= 5. && lab.x - around / count > carLobe.z && lab.x - row > .5 * carLobe.z ? 1. : 0.;
   }
+  // Round 22: upright panels stand a step under the decks above them (the rear face under the boot lid's lip).
+  if (carPanelShade > 0.) {
+    float upright = 1. - smoothstep(.3, .6, texelFetch(normals, cell, 0).y);
+    paint.x -= carPanelShade * upright * smoothstep(.25, .4, paint.x);
+  }
   float red = redness(paint) * carCrimson;
   if (red > 0.) paint = mix(paint, crimsonRamp(paint), red);
   // Livery hue lock: lit paint stays near its livery's hue (a teal car under
@@ -665,7 +754,7 @@ const PARTS_GLSL = /* glsl */ `
 const int STREET_LAMPS = ${CAR_STREET_LAMPS};
 const int EMBLEM_ROWS = ${EMBLEM_ROWS};
 uniform vec4 carParts;                  // x: lamp relief (0-1); y: rear-glass detail (0-1); z: 1 crisp roof emblem; w: lamp bloom reach scale (0 off)
-uniform vec4 carPartScene;              // x: rain on the glass (0-1); y: night (0-1); z: 1 plate lettering
+uniform vec4 carPartScene;              // x: rain on the glass (0-1); y: night (0-1); z: 1 plate lettering; w: 1 parts on the cars beyond the near ones (round 22)
 uniform vec4 carLens[MAX_CARS];         // one side's rear lens in the car's frame: inner |x|, outer |x|, bottom y, top y (outer <= inner: unknown)
 uniform vec4 carGlassTop[MAX_CARS];     // world: top centre of the rear glass; w: its length down the slope (0: none)
 uniform vec4 carGlassSlope[MAX_CARS];   // world: unit vector down the slope; w: half width at the top
@@ -698,8 +787,9 @@ vec3 lampRelief(ivec2 cell, int id, float depth, vec3 plain) {
   if (artSurfaceReady < .5 || lens.y <= lens.x || abs(anchor.w - float(id)) > .5) return plain;
   vec2 uv = vec2((abs(anchor.x) - lens.x) / (lens.y - lens.x), (anchor.y - lens.z) / (lens.w - lens.z));
   vec2 cells = vec2(lens.y - lens.x, lens.w - lens.z) / max(artCellWorldSize(depth), 1e-4);
-  // Too small to hold a bulb: the flat lens (and, farther, the distant pair).
-  if (cells.x < 5. || cells.y < 2.5) return plain;
+  // Too small to hold a bulb: the flat lens (and, farther, the distant pair). Round 22 (carFarParts): a lens down to
+  // 2.5 x 1.2 cells still holds one (a cell or two of warm centre in a short red bar).
+  if (carPartScene.w > .5 ? cells.x < 2.5 || cells.y < 1.2 : cells.x < 5. || cells.y < 2.5) return plain;
   vec2 state = lampState(id);
   float glow = lampLevel(id), wide = smoothstep(.3, 1., glow);
   bool two = cells.x >= 18.;
@@ -714,9 +804,13 @@ vec3 lampRelief(ivec2 cell, int id, float depth, vec3 plain) {
   }
   // Housing, lens, the lit shoulder, the bulb and its centre: dark red to warm amber, each a flat step.
   vec3 colour = uv.y < .34 ? vec3(.431, .047, .071) : vec3(.722, .078, .11);
+  // Round 22: a lens too small for a housing row (a far car's) is one bright-red bar round its warm centre; drawn
+  // with the near lens's dark housing it read dimmer than the flat lamp it replaced.
+  if (carPartScene.w > .5 && (cells.x < 5. || cells.y < 3.)) colour = mix(vec3(.87, .12, .125), vec3(1., .173, .133), glow);
   if (lit < 1.) colour = mix(vec3(.87, .12, .125), vec3(1., .173, .133), glow);
   if (core < (state.x > .5 ? 1.5 : 1.)) colour = mix(vec3(1., .416, .235), vec3(1., .635, .306), glow);
-  if (core < (state.x > .5 ? .8 : .5) && glow > .6) colour = vec3(1., .847, .565);
+  // The cream centre: round 22 keeps it for braking (carBrakeLamps), so a braking car stands out at night too.
+  if (core < (state.x > .5 ? .8 : .5) && (carBrakeLamps > .75 ? state.x > .5 : glow > .6)) colour = vec3(1., .847, .565);
   return state.y > .5 ? colour * .62 : colour;
 }
 /**
@@ -873,8 +967,10 @@ float emblemDown(ivec2 c, float projected, vec4 shape, vec3 frame) {
  */
 bool drawRoofEmblem(ivec2 cell, int id, vec4 data, vec4 current, vec4 prior) {
   vec4 up = carEmblemY[id - 1], shape = carEmblemRim[id - 1];
-  // One hint per car (the emblem's centre on screen), so every cell agrees on where the strokes fall.
-  vec2 h = shape.yz;
+  // One hint per car (the emblem's centre on screen), so every cell agrees on where the strokes fall. A negative x
+  // half cell (round 22): too small for whole-cell strokes, so the mark is area-sampled instead.
+  bool sampled = shape.y < 0.;
+  vec2 h = vec2(abs(shape.y), shape.z);
   if (carParts.z < .5 || carExact < .5 || dot(up.xyz, up.xyz) < .5 || h.y <= 0.) return false;
   bool ok;
   vec2 p = emblemAt(cell, id, ok);
@@ -908,6 +1004,18 @@ bool drawRoofEmblem(ivec2 cell, int id, vec4 data, vec4 current, vec4 prior) {
   // the rim until the white ring is one row.
   float row = 2. * h.y, disc = max(.5, min(.5 * float(EMBLEM_ROWS) * row, rim - row));
   bool white = r > disc || emblemMark(.5 + q * (.5 / disc), h * (.5 / disc));
+  // Round 22: a far roundel's cell is the share of it the ring and the mark cover (3 x 4 samples of the master's own
+  // geometry): white, a pale red where the strokes cross it, or the disc's red.
+  float cover = white ? 1. : 0.;
+  if (sampled) {
+    cover = 0.;
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 3; i++) {
+      vec2 at = q + ((vec2(float(i), float(j)) + .5) / vec2(1.5, 2.) - 1.) * h;
+      cover += length(at) > disc || emblemMark(.5 + at * (.5 / disc), vec2(0.)) ? 1. : 0.;
+    }
+    cover /= 12.;
+    white = cover > .6;
+  }
   // The roof's light: the palest cell round this one that is not red (the ring, the mark, white paint).
   float light = 0.;
   vec2 tint = vec2(0.);
@@ -921,8 +1029,9 @@ bool drawRoofEmblem(ivec2 cell, int id, vec4 data, vec4 current, vec4 prior) {
   if (light <= 0.) light = max(texelFetch(graded, cell, 0).x, .6);
   // Warm light tints the white; a cool glare does not (it read as a grey cell).
   if (tint.y < 0.) tint = vec2(0.);
-  vec3 lab = white ? vec3(clamp(light, .6, .97), tint * .6)
-    : vec3(clamp(light * .62, .34, .6), vec2(.168, .089) * clamp(light * 1.15, .7, 1.05));
+  vec3 whiteLab = vec3(clamp(light, .6, .97), tint * .6);
+  vec3 redLab = vec3(clamp(light * .62, .34, .6), vec2(.168, .089) * clamp(light * 1.15, .7, 1.05));
+  vec3 lab = white ? whiteLab : sampled && cover > .28 ? mix(redLab, whiteLab, .5) : redLab;
   outImage = vec4(displayOfLab(lab), float(snapToPalette(lab)) / 255.);
   outMarks = vec4(0., .6, prior.b, 1.);
   return true;
@@ -934,6 +1043,42 @@ bool drawRoofEmblem(ivec2 cell, int id, vec4 data, vec4 current, vec4 prior) {
 const int PLATE_DIGITS[10] = int[10](${PLATE_DIGITS.join(', ')});
 const int PLATE_SERIALS[MAX_CARS] = int[MAX_CARS](${Array.from({ length: MAX_MOVERS }, (_, i) => PLATE_SERIALS[i % PLATE_SERIALS.length]).join(', ')});
 bool glyph3(int bits, int x, int y, int rows) { return x >= 0 && x < 3 && y >= 0 && y < rows && ((bits >> (rows * 3 - 1 - (y * 3 + x))) & 1) == 1; }
+/**
+ * Round 22: a plate too small for its lettering (plateLettering's 23 x 9 units do not fit). 0: not such a plate; 1: its
+ * dark frame (from 11 x 6 cells); 2: its white face; 3: a stroke. From 9 x 3 cells of face: four upright strokes in two
+ * pairs with the serial's dash between them, and from 5 rows a class line of dots above; from 5 x 2: two short dashes.
+ */
+int plateDigitInk(int digit, int row, int rows, bool beside) {
+  if (row < 0 || row >= rows) return 0;
+  if (beside) return (digit >= 5 ? row == rows - 1 : digit >= 2 ? row == 0 : false) ? 1 : 0;
+  return (digit % 3 == 1 && row == 0) || (digit % 3 == 2 && row == rows - 1) ? 0 : 1;
+}
+int plateCompact(ivec2 cell, vec4 rect, int serial) {
+  int w = int(rect.z) - int(rect.x), h = int(rect.w) - int(rect.y);
+  if (min((w - 2) / 23, (h - 2) / 9) >= 1) return 0;
+  int x = cell.x - int(rect.x), y = cell.y - int(rect.y);
+  int frame = w >= 11 && h >= 6 ? 1 : 0;
+  if (frame == 1 && (x == 0 || x == w - 1 || y == 0 || y == h - 1)) return 1;
+  int faceW = w - 2 * frame, faceH = h - 2 * frame, fx = x - frame, fy = y - frame;
+  if (faceW >= 9 && faceH >= 3) {
+    int at = fx - (faceW - 9) / 2;
+    int classRow = faceH >= 6 ? faceH - 2 : faceH - 1;
+    int low = faceH >= 6 ? 1 : 0, high = faceH >= 5 ? classRow - 2 : faceH - 1;
+    // Each digit is a stroke and the cell beside it (the pairs mirror about the dash): the stroke loses its bottom or
+    // top row and the cell beside it sits low, high or stays empty by the digit, so no two cars' plates read alike.
+    int digit = at <= 1 ? (serial / 1000) % 10 : at <= 3 ? (serial / 100) % 10 : at <= 6 ? (serial / 10) % 10 : serial % 10;
+    bool beside = at == 1 || at == 3 || at == 5 || at == 7;
+    if (at >= 0 && at <= 8 && at != 4 && plateDigitInk(digit, fy - low, high - low + 1, beside) == 1) return 3;
+    if (at == 4 && fy == (low + high) / 2) return 3;
+    if (faceH >= 5 && fy == classRow && (at == 1 || at == 3 || at == 5 || at == 7)) return 3;
+    return 2;
+  }
+  if (faceW >= 5 && faceH >= 2) {
+    int at = fx - (faceW - 5) / 2;
+    return fy == faceH / 2 && (at == 0 || at == 1 || at == 3 || at == 4) ? 3 : 2;
+  }
+  return 2;
+}
 bool plateLettering(ivec2 cell, vec4 rect, int id, out bool ink) {
   ink = false;
   int width = int(rect.z) - int(rect.x) - 2, height = int(rect.w) - int(rect.y) - 2;
@@ -983,6 +1128,8 @@ uniform vec4 carTailMax[MAX_CARS];
 uniform int carLampTones[9];         // refine round 3: red, amber, pale lens: shade, lit, lamp on
 uniform vec3 carLampGlow[9];         // refine round 4: the same tones' own display colours (CAR_COLOURS.lampGlow)
 uniform float carLampFlat;           // 1: flat lamp tones (refine round 3)
+uniform float carBrakeLamps;         // round 22: above 0.25 the pale reverse insert never takes its lamp-on tone; above 0.75 the bulb's cream centre is kept for braking
+uniform float carPlateShade;         // 1: by day a lettered plate in shade falls to 0.74; 0: the 0.86 floor always (round 22)
 uniform float carExact;              // refine round 4: 1 full colour (the plate's lettering and the lamps' lens ridges drawn), 0 palette lock
 uniform vec4 carPlateRect[MAX_CARS]; // held plate rectangle in cells (x0, y0, x1, y1)
 uniform vec4 carPlateState[MAX_CARS];// x: view depth of the plate; y: 1 held
@@ -1082,9 +1229,19 @@ void drawCarCells() {
   // Distant cars keep a lamp-red taillight pair however small they get: the
   // car's own TailightFrame halves projected into cells.
   vec4 tail = carTail[id - 1], tailState = carTailState[id - 1];
-  if (far > .5 && tailState.y > .5 && abs(data.x - tailState.x) < 1. + .04 * tailState.x
+  // Round 22 (carFarParts): while the lens still holds a bulb (lampRelief, down to 2.5 x 1.2 cells) the lamp draws
+  // itself; smaller, the pair's cell is the lit bulb (warm, never the flat lamp red) with the bloom round it.
+  vec4 farLens = carLens[id - 1];
+  vec2 farLensCells = vec2(farLens.y - farLens.x, farLens.w - farLens.z) / max(artCellWorldSize(data.x), 1e-4);
+  bool farBulb = carPartScene.w > .5 && carParts.x > 0. && carExact > .5;
+  bool lensDraws = farBulb && farLens.y > farLens.x && farLensCells.x >= 2.5 && farLensCells.y >= 1.2;
+  if (far > .5 && !lensDraws && tailState.y > .5 && abs(data.x - tailState.x) < 1. + .04 * tailState.x
     && (all(equal(cell, ivec2(floor(tail.xy)))) || all(equal(cell, ivec2(floor(tail.zw)))))) {
     outImage = entryTexel(emitter ? index : carLampRed);
+    if (farBulb) {
+      carOwnLight = carParts.w > 0.;
+      outImage.rgb = mix(outImage.rgb, mix(vec3(1., .3, .2), vec3(1., .52, .27), lampLevel(id)) * (lampState(id).y > .5 ? .62 : 1.), carParts.x);
+    }
     outMarks = vec4(0., 0., prior.b, 1.);
     return;
   }
@@ -1147,9 +1304,9 @@ void drawCarCells() {
   }
 
   // Round 21: the rear glass and the roof emblem, each drawn in its own frame.
-  if (feature == 3 && far < .5 && !emitter && (artCarKind(cell) == 2 || sourceLab(cell).x < carGlassMax)
+  if (feature == 3 && (far < .5 || carPartScene.w > .5) && !emitter && (artCarKind(cell) == 2 || sourceLab(cell).x < carGlassMax)
     && drawRearGlass(cell, id, data, current, prior)) return;
-  if (feature == 0 && far <= 0. && drawRoofEmblem(cell, id, data, current, prior)) return;
+  if (feature == 0 && (far <= 0. || carPartScene.w > .5) && drawRoofEmblem(cell, id, data, current, prior)) return;
 
   // The rear plate: a flat pale rectangle (its lettering dropped) with a dark
   // border where the plate is big enough to carry one. Refine round 3: the
@@ -1189,12 +1346,19 @@ void drawCarCells() {
     bool border = (wide && (cell.x == int(rect.x) || cell.x == int(rect.z) - 1)) || (tall && (cell.y == int(rect.y) || cell.y == int(rect.w) - 1));
     bool lettered = false, ink = false;
     carOwnLight = carParts.w > 0.;
-    if (border) {
+    // Round 22: a plate too small for its lettering is still a white plate with strokes for its serial (plateCompact).
+    int compact = carPartScene.w > .5 && carPartScene.z > .5 && carExact > .5 && heldPalest > 0. ? plateCompact(cell, rect, PLATE_SERIALS[id - 1]) : 0;
+    if (compact > 1) {
+      float plateWhite = max(heldPlateL, mix(.86, mix(.74, .86, carPartScene.y), carPlateShade));
+      vec3 face = compact == 3 ? vec3(plateWhite * .36, -.05, .014) : vec3(plateWhite, -.002, .014);
+      outImage = vec4(displayOfLab(face), entryTexel(plateEntry).a);
+      outMarks = vec4(0., compact == 3 ? .6 : 0., prior.b, 1.);
+    } else if (border || compact == 1) {
       outImage = entryTexel(drawnIndex(carDark(lchOf(entryLab(plateEntry)), haze), plateEntry, false));
       outMarks = vec4(1., 0., prior.b, 1.);
     } else if (carExact > .5 && heldPalest > 0. && wide && tall && plateLettering(cell, rect, id, ink)) {
       // Round 21: drawn lettering, dark green on the plate's white (its own lamp keeps it white at night).
-      float plateWhite = max(heldPlateL, .86);
+      float plateWhite = max(heldPlateL, mix(.86, mix(.74, .86, carPartScene.y), carPlateShade));
       vec3 face = ink ? vec3(plateWhite * .36, -.05, .014) : vec3(plateWhite, -.002, .014);
       outImage = vec4(displayOfLab(face), entryTexel(plateEntry).a);
       outMarks = vec4(0., ink ? .6 : 0., prior.b, 1.);
@@ -1264,7 +1428,8 @@ void drawCarCells() {
       vec4 lo = carTailMin[id - 1], hi = carTailMax[id - 1];
       bool upper = artSurfaceReady > .5 && abs(anchor.w - float(id)) < .5 && lo.w > .5
         ? anchor.y >= mix(lo.y, hi.y, .5) : own.x >= mean.x - .015;
-      int tone = family * 3 + (upper ? 1 : 0) + (emitter ? 1 : 0);
+      // Round 22 (carBrakeLamps): the reverse insert is no brake lamp; it stays its reflective tones.
+      int tone = family * 3 + (upper ? 1 : 0) + (emitter && !(family == 2 && carBrakeLamps > .25) ? 1 : 0);
       // In full colour the lens keeps its ridges (refine round 4): the tone scaled by the cell's light against its
       // section's, as the model's lamp texture moulds it.
       float ridge = carExact > .5 ? clamp(.5 + .5 * own.x / max(mean.x, 1e-3), .78, 1.18) : 1.;
@@ -1448,7 +1613,7 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
   const paintUniforms = {
     carGradedIn: { value: null as THREE.Texture | null }, carExposure: deps.exposure, carEmitter: { value: 0.9 },
     carSmooth: { value: new THREE.Vector2() }, carLobe: { value: new THREE.Vector3() }, carCrimson: { value: 1 },
-    carGlass: { value: new THREE.Vector4() }, carGlassDepth: { value: 0 },
+    carGlass: { value: new THREE.Vector4() }, carGlassDepth: { value: 0 }, carPanelShade: { value: 0 }, carGlassTint: { value: 0 },
     carLivery: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
     carRamp: { value: new Array<number>(MAX_MOVERS * CAR_RAMP_STEPS).fill(0) },
     carFar, carHueLock: { value: 0 },
@@ -1501,7 +1666,7 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
     carLampTones: { value: [...CAR_COLOURS.lampTones.red, ...CAR_COLOURS.lampTones.amber, ...CAR_COLOURS.lampTones.pale].map(entry) },
     carLampGlow: { value: [...CAR_COLOURS.lampGlow.red, ...CAR_COLOURS.lampGlow.amber, ...CAR_COLOURS.lampGlow.pale]
       .map(hex => { const c = new THREE.Color(hex).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace); return new THREE.Vector3(c.r, c.g, c.b); }) },
-    carLampFlat: { value: 1 }, carExact: deps.band.paletteFull ?? { value: 1 }, carPlateRect: plateRect, carPlateState: plateState,
+    carLampFlat: { value: 1 }, carBrakeLamps: { value: 0 }, carPlateShade: { value: 0 }, carExact: deps.band.paletteFull ?? { value: 1 }, carPlateRect: plateRect, carPlateState: plateState,
     carTone: { value: toneTargets[0].texture as THREE.Texture }, carToneReady: { value: 0 }, carEdgeSteady: { value: 1 },
     // Round 21: car parts.
     carParts: { value: new THREE.Vector4() }, carPartScene: { value: new THREE.Vector4(0, 0, 0, 0) },
@@ -1516,7 +1681,7 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
     carEmblemFrame: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
     carStreetLamp: { value: Array.from({ length: CAR_STREET_LAMPS }, () => new THREE.Vector4()) },
   };
-  let partsOn = false, glassOn = false, emblemOn = false, emblemRows = 1, rain = 0;
+  let partsOn = false, glassOn = false, emblemOn = false, emblemRows = 1, rain = 0, farParts = false, emblemSampleAll = false;
   const partPoint = new THREE.Vector3(), partAxis = new THREE.Vector3(), lampPicked = new Float32Array(CAR_STREET_LAMPS);
   /**
    * Round 21: each car's rear glass (world frame) and roof emblem (as functions of a world point), and the lamp
@@ -1575,9 +1740,12 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
             const j = ax * by - bx * ay;
             if (Math.abs(j) > 1e-6) {
               const hx = 0.5 * Math.max(Math.abs(by / j), Math.abs(bx / j)), hy = 0.5 * Math.max(Math.abs(ay / j), Math.abs(ax / j));
-              // Under about four rows of disc the strokes cannot be told apart: the rendered decal stays.
-              if (hx <= EMBLEM_HINT_LIMIT && hy <= EMBLEM_HINT_LIMIT) {
-                rim.set(rimRadius, hx, hy, 0);
+              // Under about four rows of disc the strokes cannot be told apart: the rendered decal stays, or (round 22,
+              // carFarParts) the roundel is area-sampled in three flat tones (a negative x half cell tells the shader).
+              const hinted = hx <= EMBLEM_HINT_LIMIT && hy <= EMBLEM_HINT_LIMIT;
+              const sampled = (emblemSampleAll || !hinted && farParts) && hx <= EMBLEM_FAR_LIMIT && hy <= EMBLEM_FAR_LIMIT;
+              if (hinted || sampled) {
+                rim.set(rimRadius, sampled ? -hx : hx, hy, 0);
                 // From behind and above (the master's lower half nearer, its y down the screen): the roof's own
                 // profile along the centre line gives the rows that show the roundel, its top under the crown's
                 // horizon (whose own row is the roof's lit edge line).
@@ -1596,7 +1764,7 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
                   }
                   if (Math.abs(topZ - farZ) > 0.03) top -= 1;
                   const rows = top - bottom;
-                  if (rows >= 3 && rows < 3 * (EMBLEM_ROWS + 2)) {
+                  if (rows >= (sampled ? 2 : 3) && rows < 3 * (EMBLEM_ROWS + 2)) {
                     const drawn = THREE.MathUtils.clamp(EMBLEM_ROWS + 2, rows, rows * EMBLEM_TALLEST);
                     rim.w = 2 * rimRadius / drawn;
                     linesUniforms.carEmblemFrame.value[i]!.set(top, emblemCentre.x, ay / ax, 0);
@@ -1843,13 +2011,19 @@ void main() {
       platesOn = o.carPlateHold > 0;
       toneUniforms.carPlateStepHold.value = platesOn ? Math.max(0, o.carPlateStepHold) : -1;
       linesUniforms.carLampFlat.value = o.carLampFlat > 0 ? 1 : 0;
+      linesUniforms.carBrakeLamps.value = THREE.MathUtils.clamp(o.carBrakeLamps, 0, 1);
+      linesUniforms.carPlateShade.value = o.carPlateShade > 0 ? 1 : 0;
+      paintUniforms.carPanelShade.value = Math.max(0, o.carPanelShade);
+      paintUniforms.carGlassTint.value = THREE.MathUtils.clamp(o.carGlassTint, 0, 1);
       linesUniforms.carEdgeSteady.value = o.carEdgeSteady > 0 ? 1 : 0;
       // Round 21.
       const relief = THREE.MathUtils.clamp(o.carLampRelief, 0, 1), glass = THREE.MathUtils.clamp(o.carRearGlassDetail, 0, 1);
-      glassOn = glass > 0; emblemOn = o.carEmblemCrisp > 0; emblemRows = o.carEmblemTall > 0 ? 1 : 0;
+      glassOn = glass > 0; emblemOn = o.carEmblemCrisp > 0; emblemRows = o.carEmblemTall > 0 ? 1 : 0; emblemSampleAll = o.carEmblemCrisp >= 2;
       partsOn = relief > 0 || o.carLampHalo > 0 || glassOn || emblemOn;
       linesUniforms.carParts.value.set(relief, glass, emblemOn ? 1 : 0, Math.max(0, o.carLampHalo));
       linesUniforms.carPartScene.value.z = o.carPlateSerial > 0 ? 1 : 0;
+      linesUniforms.carPartScene.value.w = o.carFarParts > 0 ? 1 : 0;
+      farParts = o.carFarParts > 0;
       paintUniforms.carGlassDepth.value = glass;
       (deps.band.carFarBand!.value as THREE.Vector2).set(o.carFarStart, Math.max(o.carFarStart + 1, o.carFarFull));
     },
