@@ -1,8 +1,9 @@
 // Build the painted street-level shop fronts of the period city (src/game/three/period-city/shop-tiles.ts, materials.ts
-// shopTileMaterial): public/assets/r22/shops/shopfronts-v2-night.webp from the generated night sheets
-// (SHOP_TILE_SHEETS, art/shopfronts) and shopfronts-v2-day.webp from the same sheets repainted in daylight
+// shopTileMaterial): public/assets/r22/shops/shopfronts-v3-night.webp from the generated night sheets
+// (SHOP_TILE_SHEETS, art/shopfronts) and shopfronts-v3-day.webp from the same sheets repainted in daylight
 // (SHOP_TILE_DAY_SHEETS), tile for tile in the same order. Prompts and sources: docs/art-prompts/r21-shops.json and
-// r22-shops.json. Round 21's public/assets/r21/shops/shopfronts-v1.webp (the first five night sheets) is kept as it was. Each sheet is a
+// r22-shops.json. Earlier atlases are kept as they were: round 21's public/assets/r21/shops/shopfronts-v1.webp (the first five night
+// sheets) and round 22's first pair, shopfronts-v2-{night,day}.webp (whose game-centre tile showed a 1988 game). Each sheet is a
 // 3 x 4 grid of front-on shop fronts between white gutters; image models keep only roughly to a grid, so every tile
 // is found between the gutters themselves (rows, then columns within each row), cut a few pixels inside them, reduced
 // with a box filter to SHOP_TILE_GRID's tile size and packed in sheet order, with its own edge pixels repeated
@@ -98,7 +99,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       : join(root, 'art/shopfronts', SHOP_TILE_SHEETS[i]!))));
     const atlas = buildShopfronts(sheets), png = new PNG({ width: atlas.width, height: atlas.height });
     png.data.set(atlas.data);
-    const lossless = join(scratch, `shopfronts-v2-${name}.png`), out = join(OUT, `shopfronts-v2-${name}.webp`);
+    const lossless = join(scratch, `shopfronts-v3-${name}.png`), out = join(OUT, `shopfronts-v3-${name}.webp`);
     writeFileSync(lossless, PNG.sync.write(png));
     execFileSync('cwebp', ['-quiet', '-q', '92', '-m', '6', '-sharp_yuv', lossless, '-o', out]);
     console.log(`${out} ${atlas.width}x${atlas.height}, ${sheets.length} sheets (lossless: ${lossless})`);

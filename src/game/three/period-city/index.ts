@@ -7,7 +7,7 @@ import { cityWires } from './wires';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
 import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight } from './materials';
-import { shopArt } from './shop-tiles';
+import { shedSignAbove, shopArt } from './shop-tiles';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
@@ -76,6 +76,16 @@ export class PeriodCity {
     const next = shopTilesFailed.value ? 0 : Math.max(0, Math.min(2, Math.round(value)));
     if (next === shopArt.value) return;
     shopArt.value = next;
+    this.rebuild();
+  }
+
+  /** A corrugated shed's name board over painted doors (shop-tiles.ts shedSignAbove): 1 above the canopy, 0 across the doors as round 22
+   * first built it. Setting it rebuilds the chunks. */
+  get shedSign(): number { return shedSignAbove.value; }
+  set shedSign(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === shedSignAbove.value) return;
+    shedSignAbove.value = next;
     this.rebuild();
   }
 

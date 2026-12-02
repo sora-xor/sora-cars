@@ -166,7 +166,7 @@ test('round twenty-one shops: the material lights the painting by its own light 
   assert.ok(index.includes('if (!shopfrontsUrl) shopArt.value = 0;'));
   assert.ok(geometry.includes("key === 'awning' || key === 'shop'"));
   // Round 22's atlas holds round 21's tiles first, in the same order, and more after them.
-  assert.ok(world.includes("asset('r22/shops/shopfronts-v2-night.webp')"));
+  assert.ok(world.includes("asset('r22/shops/shopfronts-v3-night.webp')"));
 });
 
 test('round twenty-one shops: enamel and painted wall signs are marked, and keep a quarter of a lit box\'s own light', async () => {
