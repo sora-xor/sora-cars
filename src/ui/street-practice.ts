@@ -64,6 +64,9 @@ export class StreetPractice {
   #phase: Phase = 'loading'; #resume: 'countdown' | 'driving' = 'driving';
   #camera: Camera = 'chase'; #routeId = 'tokyo-1986'; #skin = 0;
   #open = false; #generation = 0; #accumulator = 0; #countdown = 3; #input = 0;
+  // Each simulation step publishes one snapshot for interpolation, sound and the HUD.
+  #current: StreetRaceState | null = null;
+  #rivals: { name: string; build: CarBuild }[] = [];
   #previous?: StreetRaceState; #impact?: DriveDetail['impact'];
   #progress = 0; #error = ''; #playing = false; #musicBlocked = false; #lastMusic = false;
   #sceneMessage = ''; #visualError = false; #resolveOpen?: () => void;
@@ -75,18 +78,19 @@ export class StreetPractice {
   #story?: StreetStory;
   constructor(options: Options) { this.#options = options; this.#renderer = new StreetRaceRenderer(options.canvas); }
   get activeInput(): boolean { return this.#open && !this.#playback && ['countdown', 'driving'].includes(this.#phase); }
+  get phase(): Phase { return this.#phase; }
   get state() {
+    const native = this.#playback?.state ?? this.#session?.state ?? null;
     return { routeId: this.#routeId, playerSlot: this.#record?.playerSlot ?? 0, names: this.#record?.names ?? this.#names, phase: this.#phase, replay: !!this.#playback, camera: this.#camera,
       story: this.#story ? { chapter: this.#story.chapter } : null,
-      fullStreetState: this.#native, nativeValues: this.#playback?.values ?? this.#session?.values ?? null,
+      fullStreetState: native, nativeValues: this.#playback?.values ?? this.#session?.values ?? null,
       countdown: Math.max(0, this.#countdown), controls: this.#input, progress: this.#progress,
       musicPlaying: !!this.#song && !this.#song.paused, error: this.#error || null,
       soundtrackSeconds: this.#song?.currentTime ?? null, soundtrackTarget: this.#song ? this.#musicTarget : null,
-      presentation: this.#loaded && this.#native ? streetPresentation(this.#loaded.bundle.track, this.#native.tick) : null,
+      presentation: this.#loaded && native ? streetPresentation(this.#loaded.bundle.track, native.tick) : null,
       verification: this.#playback ? 'local-reexecution' : null, proofQualified: false,
       replayLength: this.#playback?.length ?? null };
   }
-  get #native(): StreetRaceState | null { return this.#playback?.state ?? this.#session?.state ?? null; }
   /** The grid's names: a story chapter's, or the crew's practice grid. */
   get #names(): readonly string[] { return this.#story?.names ?? crew; }
   #completeOpen(): void { const resolve = this.#resolveOpen; this.#resolveOpen = undefined; resolve?.(); }
@@ -124,6 +128,7 @@ export class StreetPractice {
           this.#session = new DriveStreetSession(loaded.bundle.track, loaded.bundle.objects, loaded.bundle.roster, skins);
           this.#ai = new DriveAI(STREET_FIELD);
         } else this.#session = new StreetRaceSession(loaded.bundle);
+        this.#current = this.#playback?.state ?? this.#session!.state;
         this.#renderer.resize(); this.render();
       } catch (error) {
         if (!this.#open || generation !== this.#generation) return;
@@ -138,7 +143,7 @@ export class StreetPractice {
     this.#pauseMusic(); if (this.#song) this.#song.removeAttribute('src'); this.#song = undefined;
     this.#options.audio.stopDrive(); this.#options.audio.setExternalMusic(false);
     this.#loaded = undefined; this.#session = undefined; this.#playback = undefined; this.#record = undefined; this.#ai = undefined;
-    this.#previous = undefined; this.#impact = undefined; this.#playing = false; this.#musicBlocked = false; this.#camera = 'chase'; this.#events = [];
+    this.#current = null; this.#previous = undefined; this.#rivals = []; this.#impact = undefined; this.#playing = false; this.#musicBlocked = false; this.#camera = 'chase'; this.#events = [];
     this.#resyncMusic = true; this.#story = undefined;
     this.#musicSkip = 0; this.#musicAfter = 0; this.#musicPass = 0; this.#musicTarget = 0;
   }
@@ -182,7 +187,7 @@ export class StreetPractice {
   }
   seek(tick: number): void {
     if (!this.#playback || !Number.isInteger(tick) || tick < 0 || tick > this.#playback.length) return;
-    this.#playback.seek(tick); this.#previous = undefined; this.#impact = undefined;
+    this.#current = this.#playback.seek(tick); this.#previous = undefined; this.#impact = undefined;
     this.#resyncMusic = true; this.#musicAfter = 0;
     this.#resume = 'driving'; this.#setPhase(tick === this.#playback.length ? 'results' : 'paused');
   }
@@ -199,7 +204,10 @@ export class StreetPractice {
       const drive = this.#session instanceof DriveStreetSession && !this.#playback ? this.#session : null, wreck = drive?.race.cars[0];
       if (this.#phase === 'driving' && drive && wreck && wreck.wreckTick >= 0 && drive.race.tick - wreck.wreckTick >= 90) {
         const from = drive.race.tick;
-        for (let n = 0; n < 450 && !drive.race.done; n++) { const state = drive.state; drive.step(state.cars.map((_, slot) => slot === 0 ? 0 : this.#bot(state, slot))); }
+        for (let n = 0; n < 450 && !drive.race.done; n++) {
+          const state = this.#current!;
+          this.#current = drive.step(state.cars.map((_, slot) => slot === 0 ? 0 : this.#bot(state, slot)));
+        }
         // The music keeps presentation time through the fast-forward, so the coda plays out.
         this.#musicSkip += drive.race.tick - from - dt * 30;
         this.#previous = undefined; this.#accumulator = 0;
@@ -207,8 +215,9 @@ export class StreetPractice {
       } else if (this.#phase === 'driving') {
         this.#input = this.#playback ? 0 : input; this.#accumulator += dt;
         while (this.#accumulator >= 1 / 30 && this.#phase === 'driving') {
-          this.#accumulator -= 1 / 30; this.#previous = this.#native!;
+          this.#accumulator -= 1 / 30; this.#previous = this.#current!;
           const state = this.#playback ? this.#playback.step() : this.#session!.step(this.#previous.cars.map((_, slot) => slot === 0 ? input : this.#bot(this.#previous!, slot)));
+          this.#current = state;
           const struck = this.#loaded!.bundle.objects.find((object, index) => object.kind !== 'oil' && Math.floor(state.cars[0]!.propHitMask / 2 ** index) % 2 === 1);
           if (struck) this.#impact = { tick: state.tick, kind: struck.kind === 'tree_planter' ? 'tree' : 'sign' };
           // Driving-model contacts: a heavy thud for a big hit or a planter, a clang for a knock.
@@ -220,8 +229,8 @@ export class StreetPractice {
           if (race && this.#events.length < 400) this.#events.push(...race.events);
           if (state.done) this.#finish();
         }
-        const slider = this.#options.screen.querySelector<HTMLInputElement>('#street-seek'); if (slider) slider.value = String(this.#native!.tick);
-        const counter = this.#options.screen.querySelector('#street-time'); if (counter) counter.textContent = seconds(this.#native!.tick);
+        const slider = this.#options.screen.querySelector<HTMLInputElement>('#street-seek'); if (slider) slider.value = String(this.#current!.tick);
+        const counter = this.#options.screen.querySelector('#street-time'); if (counter) counter.textContent = seconds(this.#current!.tick);
       }
       if (this.#phase === 'results') this.#musicAfter += dt;
       this.#syncAudio();
@@ -238,7 +247,7 @@ export class StreetPractice {
       this.#record = exportStreetReplay(this.#session!, this.#loaded!, { playerSlot: 0, names,
         skins: names.map((_, slot) => slot === 0 ? this.#skin : slot % 6), savedAt: new Date().toISOString() });
       this.#options.onSaved(this.#record); this.#options.audio.cue('finish'); this.render();
-      const state = this.#session!.state, story = this.#story, skins = this.#record.skins;
+      const state = this.#current!, story = this.#story, skins = this.#record.skins;
       if (story) {
         const result: StreetStoryResult = { chapter: story.chapter, place: state.cars[0]!.rank,
           ranking: state.cars.map((car, slot) => ({ name: names[slot]!, rank: car.rank, player: slot === 0, skin: skins[slot] ?? 0,
@@ -264,7 +273,7 @@ export class StreetPractice {
     this.#song?.pause();
   }
   #syncAudio(): void {
-    const audio = this.#options.audio, state = this.#native;
+    const audio = this.#options.audio, state = this.#current;
     const active = this.#open && this.#phase === 'driving';
     if (active && state && !this.#playback && state.cars[0]!.status === 0 && !state.done) {
       const car = state.cars[0]!;
@@ -312,7 +321,7 @@ export class StreetPractice {
   }
   draw(time: number): void {
     if (!this.#open || this.#phase === 'error') return;
-    const state = this.#native;
+    const state = this.#current;
     if (!state || !this.#loaded) {
       updateSceneDownloadProgress(this.#options.screen, { status: 'loading', message: '' });
       const ctx = this.#options.canvas.getContext('2d')!; ctx.fillStyle = '#160f24'; ctx.fillRect(0, 0, this.#options.canvas.width, this.#options.canvas.height); return;
@@ -320,7 +329,14 @@ export class StreetPractice {
     const names = this.#record?.names ?? this.#names, skins = this.#record?.skins ?? names.map((_, slot) => slot === 0 ? this.#skin : slot % 6);
     const playerSlot = this.#record?.playerSlot ?? 0, player = this.#options.build?.();
     // Each driver's car: the player's build, the story's drivers' own, and period cars for the host clubs.
-    const builds = player ? names.map((name, slot) => slot === playerSlot ? player : storyCar(name) ?? rivalCar(slot * 7919 + 17, 0.4)) : undefined;
+    const builds = player ? names.map((name, slot) => {
+      if (slot === playerSlot) return player;
+      const rival = this.#rivals[slot];
+      if (rival?.name === name) return rival.build;
+      const build = storyCar(name) ?? rivalCar(slot * 7919 + 17, 0.4);
+      this.#rivals[slot] = { name, build };
+      return build;
+    }) : undefined;
     const alpha = this.#phase === 'driving' ? Math.min(1, this.#accumulator * 30) : 1;
     const cars = state.cars.map((car, slot) => {
       const before = this.#previous?.cars[slot]; const mix = (a: number, b: number) => a + (b - a) * alpha;
@@ -330,7 +346,7 @@ export class StreetPractice {
     });
     try {
       this.#renderer.draw(this.#loaded.bundle.track, { ...state, cars }, { playerSlot, builds,
-      names: [...names], controls: this.#input, paused: this.#phase !== 'driving' && this.#phase !== 'countdown', bottomInset: matchMedia('(pointer: coarse)').matches && !this.#playback ? 110 : this.#playback ? 75 : 0, hud: ['driving', 'countdown'].includes(this.#phase), camera: this.#camera,
+      names, controls: this.#input, paused: this.#phase !== 'driving' && this.#phase !== 'countdown', bottomInset: matchMedia('(pointer: coarse)').matches && !this.#playback ? 110 : this.#playback ? 75 : 0, hud: ['driving', 'countdown'].includes(this.#phase), camera: this.#camera,
       presentationTitles: ['driving', 'countdown'].includes(this.#phase) || !!this.#playback && this.#phase === 'paused',
       presentationTopInset: this.#presentationTopInset,
       rain: state.rain, objects: this.#loaded.bundle.objects, events: this.#events, raceMode: this.#playback ? '再生 / REPLAY' : this.#story ? '物語 / STORY' : '練習 / PRACTICE' }, time);
@@ -349,7 +365,7 @@ export class StreetPractice {
   }
   render(): void {
     if (!this.#open) return;
-    const { screen } = this.#options, state = this.#native;
+    const { screen } = this.#options, state = this.#current;
     const style = streetRouteStyle(this.#routeId), place = style.place;
     const heading = `<p class="eyebrow">SORA MOTOR CLUB · ${esc(place.en)} 1986</p>`;
     const descriptor = STREET_ROUTES.find(route => route.id === this.#routeId);
@@ -379,9 +395,10 @@ export class StreetPractice {
   async finishPractice(): Promise<void> {
     if (!this.#session || this.#playback || !this.#loaded || !this.#open) return;
     const generation = this.#generation; this.#setPhase('paused');
-    while (!this.#session.state.done) {
-      const state = this.#session.state; this.#session.step(state.cars.map((_, slot) => this.#bot(state, slot)));
-      if (this.#session.state.tick % 30 === 0) { await new Promise(resolve => setTimeout(resolve, 0)); if (generation !== this.#generation) return; }
+    while (!this.#current!.done) {
+      const state = this.#current!;
+      this.#current = this.#session.step(state.cars.map((_, slot) => this.#bot(state, slot)));
+      if (this.#current.tick % 30 === 0) { await new Promise(resolve => setTimeout(resolve, 0)); if (generation !== this.#generation) return; }
     }
     this.#previous = undefined; this.#finish();
   }

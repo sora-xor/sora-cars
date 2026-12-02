@@ -123,3 +123,18 @@ test('shader preparation waits for every program variant, not only a material cu
   assert.ok(earlierChecks >= 2);
   assert.equal(currentChecks, 1, 'completed variants do not keep querying the driver');
 });
+
+test('a program released during compilation is never queried through its deleted GL handle', async () => {
+  let checks = 0;
+  const program = { usedTimes: 1, isReady() {
+    assert.ok(this.usedTimes > 0, 'GL program has already been deleted');
+    checks++;
+    return false;
+  } };
+  const released = { usedTimes: 0, isReady() { throw new Error('already released'); } };
+  const preparation = waitForShaderPrograms([program, released]);
+  assert.equal(checks, 1);
+  program.usedTimes = 0;
+  await preparation;
+  assert.equal(checks, 1);
+});

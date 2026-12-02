@@ -113,6 +113,9 @@ test('production bake decodes every mesh with its recorded source bounds and sur
     assert.deepEqual(geometry.boundingBox!.max.toArray(), source.bounds.max);
     assert.ok(Math.abs(surfaceArea(geometry) - source.sourceSurfaceArea) <= Math.max(1e-5, source.sourceSurfaceArea * 3e-6));
     assert.ok(geometry.boundingSphere && Number.isFinite(geometry.boundingSphere.radius));
+    const decodedSphere = geometry.boundingSphere.clone();
+    geometry.computeBoundingSphere();
+    assert.deepEqual(decodedSphere, geometry.boundingSphere);
     if (record.baked) { baked++; if (Array.from(geometry.getAttribute('architectureVisibility').array).some(v => v < .8)) occluded++; }
     geometry.dispose();
   }

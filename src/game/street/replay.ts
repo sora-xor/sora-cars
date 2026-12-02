@@ -1,7 +1,7 @@
 import { assertLoadedStreetRoute, STREET_ROUTES, type LoadedStreetRoute } from './assets';
-import { createStreetGraphExecutor, type StreetGraphExecutor } from './graph';
+import type { StreetGraphExecutor } from './graph';
 import { streetObjectArray, streetObjectRecord } from './objects';
-import { STREET_CAR_FIELDS, StreetRaceSession, type StreetCarState, type StreetRaceBundle, type StreetRaceState } from './session';
+import { prepareStreetRace, STREET_CAR_FIELDS, StreetRaceSession, type StreetCarState, type StreetRaceBundle, type StreetRaceState } from './session';
 import { DriveStreetSession, driveOutcome, driveStreetState } from '../drive/street';
 import type { DriveSnapshot } from '../drive/race';
 
@@ -197,7 +197,7 @@ export async function verifyStreetReplay(raw: StreetReplay, loaded: LoadedStreet
   options.onProgress?.(0, replay.controls.length);
   await yieldToUI();
   aborted(options.signal);
-  const execute = createStreetGraphExecutor(bundle.graph, bundle.track), ports = Object.freeze(bundle.graph.inputs.map(port => port.name));
+  const { execute, ports } = prepareStreetRace(bundle);
   let values = bundle.initialOutputs, lastYield = performance.now();
   const checkpoints = new Map<number, Readonly<Record<string, number>>>([[0, values]]);
   for (let tick = 0; tick < replay.controls.length; tick++) {
@@ -297,8 +297,11 @@ export class StreetReplayPlayback {
       this.#values = this.#drive.session.values;
       return this.state;
     }
-    let values = this.#data!.checkpoints.get(checkpoint)!;
-    for (let at = checkpoint; at < tick; at++) values = advance(this.#data!.execute, this.#data!.ports, values, this.replay.controls[at]!);
+    // The current native output is immutable. When it is closer than the
+    // checkpoint, forward scrubbing only needs the newly requested controls.
+    const current = this.#values.tick!;
+    let values = current >= checkpoint && current <= tick ? this.#values : this.#data!.checkpoints.get(checkpoint)!;
+    for (let at = values.tick!; at < tick; at++) values = advance(this.#data!.execute, this.#data!.ports, values, this.replay.controls[at]!);
     this.#values = values;
     return this.state;
   }

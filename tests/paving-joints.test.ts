@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { runnerImport } from 'vite';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import test from 'node:test';
 import * as THREE from 'three';
 import { KERB_STONE, KERB_STONE_END, PAVING_JOINTS_GLSL, WALK_SLAB, decorateKerb, pavingUniforms } from '../src/game/three/paving-joints';
@@ -45,4 +48,36 @@ test('the roadside kerb carries its distance beyond the road edge; the urban fro
   assert.ok(paving.includes('soraUrbanWorld = (modelMatrix * vec4(position, 1.0)).xz;'));
   // The world feeds the travel per tick each frame.
   assert.ok(world.includes('pavingUniforms.soraPavingTravel.value.set(Math.sin(at.heading), Math.cos(at.heading)).multiplyScalar(player.speed / 30);'));
+});
+
+test('roadside poles and sagging conductors retain their transformed vertex data on a graded bend', async t => {
+  const { module: { createRoadsideInfrastructure } } = await runnerImport<typeof import('../src/game/three/infrastructure')>(
+    fileURLToPath(new URL('../src/game/three/infrastructure.ts', import.meta.url)));
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const poses = [
+    { p: 0, x: -24, y: 1.5, z: 152, heading: -.45, width: 4 },
+    { p: 48, x: -38, y: 4.1, z: 197, heading: -.11, width: 5.2 },
+    { p: 98, x: -32, y: 9.1, z: 245, heading: .38, width: 4.5 },
+  ];
+  const group = createRoadsideInfrastructure(poses, true, false);
+  const foot = (p: typeof poses[number], arm: number, up: number) => {
+    const lateral = -(p.width + 2.4) + arm;
+    return new THREE.Vector3(p.x + Math.cos(p.heading) * lateral, p.y + up, p.z - Math.sin(p.heading) * lateral);
+  };
+  const poles = poses.map(p => new THREE.CylinderGeometry(.095, .19, 9.2, 10).applyMatrix4(new THREE.Matrix4().compose(
+    foot(p, 0, 4.6), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.heading), new THREE.Vector3(1, 1, 1))));
+  const wires = [];
+  for (let i = 1; i < poses.length; i++) for (const arm of [-.6, 0, .6]) {
+    const a = foot(poses[i - 1]!, arm, 8.8), b = foot(poses[i]!, arm, 8.8);
+    const mid = a.clone().lerp(b, .5); mid.y -= .9;
+    wires.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([a, mid, b]), 12, .012, 5, false));
+  }
+  const fittings = group.children.filter(object => !object.name) as THREE.Mesh[];
+  assert.equal(fittings.length, 4);
+  for (const [actual, expected] of [[fittings[0]!.geometry, mergeGeometries(poles)], [fittings[3]!.geometry, mergeGeometries(wires)]] as const) {
+    assert.deepEqual(actual.index!.array, expected.index!.array);
+    for (const attribute of ['position', 'normal', 'uv']) {
+      assert.deepEqual(actual.getAttribute(attribute).array, expected.getAttribute(attribute).array);
+    }
+  }
 });

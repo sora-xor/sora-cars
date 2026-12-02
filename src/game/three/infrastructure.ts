@@ -9,6 +9,77 @@ const position = (p: RoadPose, side: number, height: number) => new THREE.Vector
   p.x + Math.cos(p.heading) * side, p.y + height, p.z - Math.sin(p.heading) * side,
 );
 
+/** Cubic Hermite coefficients of a centripetal Catmull–Rom segment from b to c.
+ * The tube asks for hundreds of arc-length and tangent samples of the same two segments. */
+function wireSegment(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3) {
+  const interval = (p: THREE.Vector3, q: THREE.Vector3) => p.distanceToSquared(q) ** .25;
+  const middle = interval(b, c), dt1 = middle < 1e-4 ? 1 : middle;
+  const left = interval(a, b), right = interval(c, d);
+  const dt0 = left < 1e-4 ? dt1 : left, dt2 = right < 1e-4 ? dt1 : right;
+  function coordinate(axis: 'x' | 'y' | 'z') {
+    const p = a[axis], q = b[axis], r = c[axis], s = d[axis];
+    const start = ((q - p) / dt0 - (r - p) / (dt0 + dt1) + (r - q) / dt1) * dt1;
+    const end = ((r - q) / dt1 - (s - q) / (dt1 + dt2) + (s - r) / dt2) * dt1;
+    const quadratic = -3 * q + 3 * r - 2 * start - end, cubic = 2 * q - 2 * r + start + end;
+    return (t: number, t2: number, t3: number) => q + start * t + quadratic * t2 + cubic * t3;
+  }
+  const x = coordinate('x'), y = coordinate('y'), z = coordinate('z');
+  return (t: number, target: THREE.Vector3) => {
+    const t2 = t * t, t3 = t2 * t;
+    return target.set(x(t, t2, t3), y(t, t2, t3), z(t, t2, t3));
+  };
+}
+
+class WireCurve extends THREE.Curve<THREE.Vector3> {
+  private readonly first: ReturnType<typeof wireSegment>;
+  private readonly second: ReturnType<typeof wireSegment>;
+
+  constructor(start: THREE.Vector3, middle: THREE.Vector3, end: THREE.Vector3) {
+    super();
+    const before = start.clone().sub(middle).add(start), after = end.clone().sub(middle).add(end);
+    this.first = wireSegment(before, start, middle, end);
+    this.second = wireSegment(start, middle, end, after);
+  }
+
+  override getPoint(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+    return t < .5 ? this.first(2 * t, target) : this.second(2 * t - 1, target);
+  }
+}
+
+type Fitting = { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 };
+
+/** Transform the repeated pole fittings straight into the route's indexed mesh. */
+function mergeFittings(parts: readonly Fitting[]): THREE.BufferGeometry {
+  let vertexCount = 0, indexCount = 0;
+  for (const { geometry } of parts) {
+    vertexCount += geometry.getAttribute('position').count;
+    indexCount += geometry.index!.count;
+  }
+  const positions = new THREE.Float32BufferAttribute(vertexCount * 3, 3), normals = new THREE.Float32BufferAttribute(vertexCount * 3, 3);
+  const uvs = new THREE.Float32BufferAttribute(vertexCount * 2, 2);
+  const indices = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
+  const v = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
+  let offset = 0, at = 0;
+  for (const { geometry, matrix } of parts) {
+    const position = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
+    normalMatrix.getNormalMatrix(matrix);
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i).applyMatrix4(matrix);
+      positions.setXYZ(offset + i, v.x, v.y, v.z);
+      v.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix);
+      normals.setXYZ(offset + i, v.x, v.y, v.z);
+    }
+    uvs.array.set(geometry.getAttribute('uv').array, offset * 2);
+    const index = geometry.index!;
+    for (let i = 0; i < index.count; i++) indices[at++] = offset + index.getX(i);
+    offset += position.count;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', positions); geometry.setAttribute('normal', normals); geometry.setAttribute('uv', uvs);
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  return geometry;
+}
+
 /** Roadside civil work uses the same route samples as the tarmac. */
 /** `boundaryWalls` (default on) may choose per progress and side, so a town can drop the walls its lots replace. */
 export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
@@ -21,36 +92,42 @@ export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
   const metal = new THREE.MeshStandardMaterial({ color: '#4d4d45', roughness: 0.68, metalness: 0.42 });
   const ceramic = new THREE.MeshStandardMaterial({ color: '#908e85', roughness: 0.4, metalness: 0.03 });
   const cable = new THREE.MeshStandardMaterial({ color: '#222425', roughness: 0.86 });
-  const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  const add = (geometry: THREE.BufferGeometry, material: THREE.Material, matrix?: THREE.Matrix4) => {
-    if (matrix) geometry.applyMatrix4(matrix);
-    const parts = batches.get(material) ?? []; parts.push(geometry); batches.set(material, parts);
+  const batches = new Map<THREE.Material, Fitting[]>();
+  const add = (geometry: THREE.BufferGeometry, material: THREE.Material, matrix: THREE.Matrix4) => {
+    const parts = batches.get(material) ?? []; parts.push({ geometry, matrix }); batches.set(material, parts);
   };
   const transform = (p: RoadPose, lateral: number, up: number) => new THREE.Matrix4().compose(position(p, lateral, up),
     new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.heading), new THREE.Vector3(1, 1, 1));
-  const tube = (points: THREE.Vector3[], radius: number, segments: number, material: THREE.Material) =>
-    add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), segments, radius, 5, false), material);
 
   // Continuous curb cross-sections with a beveled upper edge. The walkable
   // shoulder lies outside the native road edge and never changes its width.
   const section = (material: THREE.Material, profile: number[][], side: number, name: string,
     include: (p: RoadPose) => boolean = () => true) => {
-    const vertices: number[] = [], uvs: number[] = [], edges: number[] = [];
-    for (let i = 0; i < poses.length - 1; i++) {
-      const a = poses[i]!, b = poses[i + 1]!; if (!include(a)) continue;
+    const segments: number[] = [];
+    for (let i = 0; i + 1 < poses.length; i++) if (include(poses[i]!)) segments.push(i);
+    if (!segments.length) return;
+    const count = segments.length * (profile.length - 1) * 6;
+    const vertices = new THREE.Float32BufferAttribute(count * 3, 3);
+    const uvs = new THREE.Float32BufferAttribute(count * 2, 2), edges = new Float32Array(count);
+    const order = side > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+    // The two road cross-sections share their heading across every face of this segment.
+    let vertex = 0;
+    for (const i of segments) {
+      const a = poses[i]!, b = poses[i + 1]!;
+      const cosA = Math.cos(a.heading), sinA = Math.sin(a.heading), cosB = Math.cos(b.heading), sinB = Math.sin(b.heading);
       for (let j = 0; j < profile.length - 1; j++) {
         const edge = profile[j]!, next = profile[j + 1]!;
-        const corners = [position(a, side * (a.width + edge[0]!), edge[1]!), position(b, side * (b.width + edge[0]!), edge[1]!),
-          position(b, side * (b.width + next[0]!), next[1]!), position(a, side * (a.width + next[0]!), next[1]!)];
-        const uv = [[a.p / 2.4, edge[1]! / 2.4], [b.p / 2.4, edge[1]! / 2.4], [b.p / 2.4, (next[1]! + next[0]! - edge[0]!) / 2.4], [a.p / 2.4, (next[1]! + next[0]! - edge[0]!) / 2.4]];
-        // Metres beyond the road edge, for the kerb's stones and slabs (paving-joints.ts).
-        const beyond = [edge[0]!, edge[0]!, next[0]!, next[0]!];
-        for (const k of side > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) { vertices.push(...corners[k]!.toArray()); uvs.push(...uv[k]!); edges.push(beyond[k]!); }
+        const v0 = edge[1]! / 2.4, v1 = (next[1]! + next[0]! - edge[0]!) / 2.4;
+        for (const corner of order) {
+          const atB = corner === 1 || corner === 2, pose = atB ? b : a, lip = corner >= 2 ? next : edge;
+          const lateral = side * (pose.width + lip[0]!);
+          vertices.setXYZ(vertex, pose.x + (atB ? cosB : cosA) * lateral, pose.y + lip[1]!, pose.z - (atB ? sinB : sinA) * lateral);
+          uvs.setXY(vertex, pose.p / 2.4, corner >= 2 ? v1 : v0); edges[vertex++] = lip[0]!;
+        }
       }
     }
-    if (!vertices.length) return;
-    const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); geometry.computeVertexNormals();
+    const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', vertices);
+    geometry.setAttribute('uv', uvs); geometry.computeVertexNormals();
     geometry.setAttribute('roadEdge', new THREE.Float32BufferAttribute(edges, 1));
     const mesh = new THREE.Mesh(geometry, material); mesh.name = name; mesh.castShadow = mesh.receiveShadow = true; group.add(mesh);
   };
@@ -66,31 +143,35 @@ export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
   // Cast-concrete utility poles, crossarms, ceramic insulators and gravity-sagged
   // service conductors put ordinary, human-scale detail against the sky.
   const poles: RoadPose[] = [];
+  const pole = new THREE.CylinderGeometry(0.095, 0.19, 9.2, 10), ringShape = new THREE.CylinderGeometry(0.07, 0.095, 0.04, 8);
+  const crossarm = new THREE.BoxGeometry(1.5, 0.12, 0.15), bracket = new THREE.BoxGeometry(0.15, 1.15, 0.1);
+  const footrest = new THREE.BoxGeometry(0.36, 0.025, 0.035);
   let last = -Infinity;
   for (const p of poses) {
     if (p.p - last < 46) continue; last = p.p; poles.push(p);
     const lateral = -(p.width + 2.4);
-    add(new THREE.CylinderGeometry(0.095, 0.19, 9.2, 10), concrete, transform(p, lateral, 4.6));
-    add(new THREE.BoxGeometry(1.5, 0.12, 0.15), metal, transform(p, lateral, 8.5));
-    add(new THREE.BoxGeometry(0.15, 1.15, 0.1), metal, transform(p, lateral, 8.05));
+    add(pole, concrete, transform(p, lateral, 4.6));
+    add(crossarm, metal, transform(p, lateral, 8.5));
+    add(bracket, metal, transform(p, lateral, 8.05));
     for (const arm of [-0.6, 0, 0.6]) {
-      for (let ring = 0; ring < 3; ring++) add(new THREE.CylinderGeometry(0.07, 0.095, 0.04, 8), ceramic, transform(p, lateral + arm, 8.64 + ring * 0.055));
+      for (let ring = 0; ring < 3; ring++) add(ringShape, ceramic, transform(p, lateral + arm, 8.64 + ring * 0.055));
     }
-    for (const y of [3.7, 4.0, 4.3, 4.6]) add(new THREE.BoxGeometry(0.36, 0.025, 0.035), metal, transform(p, lateral, y));
+    for (const y of [3.7, 4.0, 4.3, 4.6]) add(footrest, metal, transform(p, lateral, y));
   }
+  const appendMesh = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
+    const mesh = new THREE.Mesh(geometry, material); mesh.castShadow = mesh.receiveShadow = true; group.add(mesh);
+  };
+  for (const [material, parts] of batches) appendMesh(mergeFittings(parts), material);
+  const wires: THREE.BufferGeometry[] = [];
   for (let i = 0; i < poles.length - 1; i++) {
     const a = poles[i]!, b = poles[i + 1]!;
     for (const arm of [-0.6, 0, 0.6]) {
       const start = position(a, -(a.width + 2.4) + arm, 8.8), end = position(b, -(b.width + 2.4) + arm, 8.8);
       const middle = start.clone().lerp(end, 0.5); middle.y -= 0.9;
-      tube([start, middle, end], 0.012, 12, cable);
+      wires.push(new THREE.TubeGeometry(new WireCurve(start, middle, end), 12, 0.012, 5, false));
     }
   }
-  for (const [material, parts] of batches) {
-    const geometry = mergeGeometries(parts); parts.forEach(part => part.dispose());
-    if (!geometry) continue;
-    const mesh = new THREE.Mesh(geometry, material); mesh.castShadow = mesh.receiveShadow = true; group.add(mesh);
-  }
+  if (wires.length) appendMesh(mergeGeometries(wires)!, cable);
   return group;
 }
 

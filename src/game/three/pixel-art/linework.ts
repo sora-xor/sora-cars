@@ -628,8 +628,7 @@ void main() {
   }
 }`;
 
-const GLINTS_FRAGMENT = /* glsl */ `
-${LINEWORK_COMMON}
+export const GLINTS_GLSL = /* glsl */ `
 uniform vec4 glintParams;   // x: min peak; y: contrast vs neighbours; z: horizontal allowance; w: max depth (m)
 uniform float glintEmitter; // emitter threshold: lamps glow instead
 uniform ivec4 glintEntries; // cream, pale gold, gold, peach
@@ -637,8 +636,6 @@ uniform float glintHold;    // threshold factor for a surface that carried a gli
 uniform float glintCarFar;  // no glints on cars beyond this depth (m)
 uniform float lineSkipCars; // 1: the car stage (cars.ts) draws car glints at its paint's highlight peaks
 uniform vec3 glintConfirm;  // x: 1 two-frame confirmation; y: ridge rings (0 off); z: ridge keep (fraction of the peak)
-layout(location = 0) out vec4 outImage;
-layout(location = 1) out vec4 outMarks;
 /** The temporal history's glint bit: this cell's surface carried a glint (or a candidate) last frame. */
 bool carriedGlint(ivec2 c) { return (int(texelFetch(history, artClamp(c), 0).a * 255. + .5) & 64) != 0; }
 float peakAt(ivec2 c) { return texelFetch(resolvedColor, artClamp(c), 0).a * lineExposure; }
@@ -662,7 +659,7 @@ bool litRidge(ivec2 cell, float peak) {
   }
   return true;
 }
-void main() {
+void drawStreetGlints() {
   ivec2 cell = artCell();
   vec4 current = texelFetch(image, cell, 0);
   vec4 prior = texelFetch(marks, cell, 0);
@@ -722,6 +719,13 @@ void main() {
   outImage = entryTexel(entry);
   outMarks = vec4(prior.r, .6, prior.b, 1.);
 }`;
+
+const GLINTS_FRAGMENT = /* glsl */ `
+${LINEWORK_COMMON}
+layout(location = 0) out vec4 outImage;
+layout(location = 1) out vec4 outMarks;
+${GLINTS_GLSL}
+void main() { drawStreetGlints(); }`;
 
 /**
  * Analytic lamp heads (glow seed and visibility passes): each head is held on
@@ -966,37 +970,17 @@ void main() {
     (interior ? 1. : 0.) + (neon ? 2. : 0.) + (near <= 2. ? 4. : 0.) + (panel ? 8. : 0.) + pending);
 }`;
 
-/**
- * The halo field carries its winning emitter's radius, hue and halo shape in
- * one float (refine round 2, a 32-bit target): 8 x round(radius x 64), + 1
- * for a squashed halo, + 2 x the ring style (0 the warm ramp, 1 a collapsed
- * mid-distance lamp head, 2 a far lamp dot; refine round 3), plus hue / 2 pi.
- */
-const GLOW_PACK = /* glsl */ `
-float packHalo(float radius, float hue, bool squashed, int style) {
-  return floor(radius * 64. + .5) * 8. + (squashed ? 1. : 0.) + float(2 * style) + fract(hue / 6.28318531) * .999;
-}
-void unpackHalo(float packed, out float radius, out float hue, out bool squashed, out int style) {
-  float whole = floor(packed);
-  hue = (packed - whole) / .999 * 6.28318531;
-  squashed = mod(whole, 2.) > .5;
-  style = int(mod(floor(whole * .5), 4.));
-  radius = floor(whole / 8.) / 64.;
-}
-`;
-
 const GLOW_SPREAD_FRAGMENT = /* glsl */ `
 ${LINEWORK_COMMON}
-${GLOW_PACK}
 uniform sampler2D glowSeed;
 uniform float glowSquash;   // width over height of a lamp head's halo
-layout(location = 0) out vec4 outSpread;
-// Separable halo field, pass 1: max over the row of radius^2 - dx^2 (x; a
-// lamp head's halo is squashed, wider than tall), with the winning emitter's
-// packed radius, hue and shape, its depth and its column.
+layout(location = 0) out float outScore;
+layout(location = 1) out float outSourceOffset;
+// The column search needs only the maximum score from each row. Keep the source offset in a separate byte.
 void main() {
   ivec2 cell = artCell();
-  vec4 best = vec4(-1., 0., 0., 0.);
+  float best = -1.;
+  int offset = 0;
   for (int dx = -${GLOW_REACH}; dx <= ${GLOW_REACH}; dx++) {
     int x = cell.x + dx;
     if (x < 0 || x >= int(artSize.x)) continue;
@@ -1007,17 +991,17 @@ void main() {
     if (seed.x <= 0. || (flags & (8 | 64)) != 0) continue;
     bool squashed = (flags & 32) != 0;
     float value = seed.x * seed.x - float(dx * dx) / (squashed ? glowSquash * glowSquash : 1.);
-    int style = (flags & 512) != 0 ? 2 : (flags & 256) != 0 ? 1 : 0;
-    if (value > best.x) best = vec4(value, packHalo(seed.x, seed.y, squashed, style), seed.z, float(x));
+    if (value > best) { best = value; offset = dx; }
   }
-  outSpread = best;
+  outScore = best;
+  outSourceOffset = float(offset + ${GLOW_REACH}) / 255.;
 }`;
 
 const GLOW_FRAGMENT = /* glsl */ `
 ${LINEWORK_COMMON}
-${GLOW_PACK}
 uniform sampler2D glowSeed;
 uniform sampler2D glowSpread;
+uniform sampler2D glowSourceOffset;
 uniform ivec4 glowEntries;  // lamp core, lamp rim, small lamp core, analytic lamp-head core (cream)
 uniform ivec3 glowRings;    // far lamp ring, mid lamp ring, mid lamp outer ring (refine round 3)
 uniform vec4 glowShape;     // x: speckle fraction; y, z: innermost ring L and C; w: ramp cells (0: rings by radius, round 2)
@@ -1047,27 +1031,31 @@ void main() {
     return;
   }
   // Separable halo field, pass 2: max over the column of spread - dy^2.
-  vec4 best = vec4(-1., 0., 0., 0.);
+  float best = -1.;
   int sourceY = cell.y;
   for (int dy = -${GLOW_REACH}; dy <= ${GLOW_REACH}; dy++) {
     int y = cell.y + dy;
     if (y < 0 || y >= int(artSize.y)) continue;
-    vec4 spread = texelFetch(glowSpread, ivec2(cell.x, y), 0);
-    if (spread.x < 0.) continue;
-    float value = spread.x - float(dy * dy);
-    if (value > best.x) { best = vec4(value, spread.yzw); sourceY = y; }
+    float spread = texelFetch(glowSpread, ivec2(cell.x, y), 0).r;
+    if (spread < 0.) continue;
+    float value = spread - float(dy * dy);
+    if (value > best) { best = value; sourceY = y; }
   }
-  if (best.x <= 0.) return;
+  if (best <= 0.) return;
+  int dx = int(texelFetch(glowSourceOffset, ivec2(cell.x, sourceY), 0).r * 255. + .5) - ${GLOW_REACH};
+  ivec2 source = ivec2(cell.x + dx, sourceY);
+  vec4 winner = texelFetch(glowSeed, source, 0);
   vec4 data = texelFetch(resolvedData, cell, 0);
   // A halo sits behind its lamp: nearer occluders keep their own colour.
-  if (data.w < .5 && data.x < best.z * .9 - .5) return;
-  float radius, hue;
-  bool squashed;
-  int style;
-  unpackHalo(best.y, radius, hue, squashed, style);
-  ivec2 source = ivec2(int(best.w), sourceY);
+  if (data.w < .5 && data.x < winner.z * .9 - .5) return;
+  int flags = int(winner.w + .5);
+  int style = (flags & 512) != 0 ? 2 : (flags & 256) != 0 ? 1 : 0;
+  float steps = floor(winner.x * 64. + .5), radius = steps / 64.;
+  // Keep the hue precision of the original float-packed halo ramp at this radius and shape.
+  float packed = steps * 8. + ((flags & 32) != 0 ? 1. : 0.) + float(2 * style) + fract(winner.y / 6.28318531) * .999;
+  float hue = fract(packed) / .999 * 6.28318531;
   // The cell's distance from its emitter (in squashed cells for lamp heads).
-  float distance = sqrt(max(radius * radius - best.x, 0.));
+  float distance = sqrt(max(radius * radius - best, 0.));
   // Collapsed far lamp heads (refine round 3): a far dot takes one tan cell
   // (#ae8773) either side, a 2 x 1 mid-distance head an amber-tan cell either
   // side and dim brown ends and caps: squashed like the near heads' halos, so
@@ -1707,6 +1695,7 @@ export interface Linework {
   /** lines, glints, glow, cleanup, foliage: insert after quantize, in this order. */
   readonly stages: readonly PixelArtStage[];
   configure(options: LineworkOptions): void;
+  readonly glintUniforms: Record<string, THREE.IUniform>;
   /**
    * For the car stages (cars.ts): the key light uniforms the lines stage
    * refreshes every frame, and the switch that hands car cells over to them.
@@ -1740,8 +1729,10 @@ export function createLinework(shared: PixelArtSharedUniforms, palette: PixelPal
   const glowSeeds = [artTarget(THREE.HalfFloatType, 'SORA pixel-art glow emitters A'),
     artTarget(THREE.HalfFloatType, 'SORA pixel-art glow emitters B')] as const;
   let seedIndex = 0, seedFrame = -2;
-  // 32-bit: the packed halo (radius, hue, shape) and the source column (refine round 2).
-  const glowSpread = artTarget(THREE.FloatType, 'SORA pixel-art glow rows');
+  const glowSpread = artTarget(THREE.FloatType, 'SORA pixel-art glow rows', 2);
+  glowSpread.textures[0]!.format = THREE.RedFormat;
+  glowSpread.textures[1]!.format = THREE.RedFormat;
+  glowSpread.textures[1]!.type = THREE.UnsignedByteType;
   // One texel per lamp-head slot, ping-ponged: the visibility decision with hysteresis.
   const lampVisibility = [artTarget(THREE.UnsignedByteType, 'SORA pixel-art lamp visibility A'),
     artTarget(THREE.UnsignedByteType, 'SORA pixel-art lamp visibility B')] as const;
@@ -1769,6 +1760,7 @@ export function createLinework(shared: PixelArtSharedUniforms, palette: PixelPal
     glowExact: paletteFull,
     lineExposure: exposure, glowParams: { value: new THREE.Vector4() }, glowLimits: { value: new THREE.Vector3(GLOW_REACH, 12, 2) }, glowDark: { value: 0.3 },
     glowSeed: { value: glowSeeds[0].texture as THREE.Texture }, glowSpread: { value: glowSpread.texture },
+    glowSourceOffset: { value: glowSpread.textures[1]! },
     glowSeedPrevious: { value: glowSeeds[1].texture as THREE.Texture }, glowSeedValid: { value: 0 },
     glowEntries: { value: new THREE.Vector4(entry(c.lampCore), entry(c.lampRim), entry(c.lampSmall), entry(LAMP_HEAD_CORE)) },
     glowRings: { value: new THREE.Vector3(entry(LAMP_RING_COLOURS.farRing), entry(LAMP_RING_COLOURS.midRing), entry(LAMP_RING_COLOURS.midOuter)) },
@@ -1958,7 +1950,7 @@ export function createLinework(shared: PixelArtSharedUniforms, palette: PixelPal
   };
 
   return {
-    stages: [lines, glints, glow, cleanup, foliage],
+    stages: [lines, glints, glow, cleanup, foliage], glintUniforms,
     carHandoff: {
       keyLightDirection: lineUniforms.keyLightDirection, keyLight: lineUniforms.keyLight,
       keyLightScreen: lineUniforms.keyLightScreen, lineSkipCars: lineUniforms.lineSkipCars,

@@ -36,6 +36,7 @@ try {
     window.soraCars.startPractice();
     window.advanceTime(3400);
     const arcadeState = window.soraCars.state(), arcadeText = JSON.parse(window.render_game_to_text());
+    // Immediately switch while Arcade preparation may still have program polls or idle first-use work queued.
     await window.soraCars.startStreet();
     window.advanceTime(0);
     // The local preparation gate resolves after a complete current-course
@@ -73,13 +74,49 @@ try {
       if (before !== JSON.stringify(state) || geometryBefore !== null && geometryBefore !== JSON.stringify(track)) {
         throw new Error(`${mode}/${camera} changed native input`);
       }
+      // Compare the rendered transforms before the reference traversal refreshes every descendant.
+      const scenery = [];
+      if (canvas.dataset.shaderAsset === 'detailed') {
+        const lamps = world.lamps.filter(lamp => lamp.visible);
+        for (const lamp of lamps) {
+          const head = lamp.localToWorld(lamp.position.clone().set(0, 6.58, -1.28));
+          const lens = lamp.localToWorld(lamp.position.clone().set(0, 6.6, -1.28));
+          if (!head.equals(lamp.head) || !lens.equals(lamp.lens)) throw new Error('Stale street-lamp lighting position');
+        }
+        if (world.lampMeshes.length !== 2) throw new Error('Missing lamp housing or light face');
+        for (const mesh of world.lampMeshes) {
+          if (mesh.count !== lamps.length || !mesh.castShadow || !mesh.receiveShadow) throw new Error('Incomplete street-lamp batch');
+          for (const [i, lamp] of lamps.entries()) {
+            if (!lamp.matrix.elements.every((value, j) => Math.fround(value) === mesh.instanceMatrix.array[16 * i + j])) {
+              throw new Error(`${mode}/${camera} street-lamp geometry no longer matches its light`);
+            }
+          }
+        }
+        for (const pool of [world.buildings, world.apartments, world.trees, world.forest, world.woodland, world.sakura, world.lamps]) {
+          for (const root of pool) root.traverse(object => scenery.push([object, object.matrixWorld.clone()]));
+        }
+      }
       world.scene.updateMatrixWorld(true);
+      for (const [object, matrix] of scenery) {
+        // Unplaced hillside trees can have a NaN elevation while hidden.
+        if (!matrix.elements.every((value, i) => Object.is(value, object.matrixWorld.elements[i]))) throw new Error(`${mode}/${camera} stale scenery transform on ${object.name}`);
+      }
       return state;
     };
+    fixture.prepare = async (...args) => {
+      const deadline = performance.now() + 120000;
+      for (;;) {
+        fixture.draw(...args);
+        if (canvas.dataset.shaderAsset === 'detailed') return;
+        if (canvas.dataset.shaderAsset === 'failed' || performance.now() >= deadline) throw new Error('Course shader preparation failed');
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    };
     window.__renderer3d = fixture;
-    return { gpu, worldUrl, arcadeCars: arcadeState.cars.length, streetCars: fixture.streetState.cars.length,
+    return { gpu, glError: gl.getError(), worldUrl, arcadeCars: arcadeState.cars.length, streetCars: fixture.streetState.cars.length,
       dimensions: [canvas.width, canvas.height] };
   });
+  assert.equal(report.setup.glError, 0, 'switching courses during shader preparation keeps GL programs valid');
   if (process.platform === 'darwin' && !process.env.RENDERER_BROWSER_ARGS) {
     assert.match(report.setup.gpu, /Metal/i, 'macOS hardware check must use Metal, not SwiftShader');
   }
@@ -94,6 +131,7 @@ try {
   }, null, { polling: 100, timeout: 60000 });
 
   for (const mode of ['arcade', 'street']) for (const camera of ['chase', 'bumper', 'aerial']) {
+    if (camera === 'chase') await page.evaluate(mode => window.__renderer3d.prepare(mode, 'chase'), mode);
     const frame = await page.evaluate(({ mode, camera }) => {
       const f = window.__renderer3d, { world, canvas } = f, ctx = canvas.getContext('2d');
       const labels = [], fillText = ctx.fillText;
@@ -255,6 +293,11 @@ try {
     const dnfSlot = (arcadeSlot + 1) % arcade.cars.length;
     arcade.cars[dnfSlot].progress = arcade.cars[arcadeSlot].progress + 5000;
     arcade.cars[dnfSlot].dnf = true; arcade.cars[dnfSlot].dnfTick = arcade.tick;
+    // A physical wreck stays visible until the tow. Check it before and after retirement.
+    arcade.cars[dnfSlot].solid = true;
+    await f.prepare('arcade', 'chase', arcade);
+    const wreckVisible = world.cars[dnfSlot].group.visible;
+    arcade.cars[dnfSlot].solid = false;
     f.draw('arcade', 'chase', arcade);
     const dnfOpponentHidden = !world.cars[dnfSlot].group.visible;
     const dnfAmbientCleared = world.vehicleAmbient.cars[dnfSlot].w === 0;
@@ -273,6 +316,7 @@ try {
     const sprint = { ...track, id: 'renderer-endpoint-fixture', topology: 'sprint', samples, lengthMm: endpoint,
       gates: track.gates.filter(gate => gate.sample < samples.length) };
     car.progressMm = endpoint; car.lateralMm = 0; state.worldBrokenMask = 0;
+    await f.prepare('street', 'chase', state, sprint);
     const terminalCameras = [];
     for (const camera of ['chase', 'bumper', 'aerial']) {
       f.draw('street', camera, state, sprint);
@@ -281,7 +325,7 @@ try {
     }
     return { signedLateralError, bumperAnchorError, circuitPositionError, twentyMetreBoundary: stable(a, b),
       lapBoundary: stable(c, d), oil: { vertices: vertices.count, missedRoad, minimumClearance, maximumClearance, footprintEdgeError },
-      intactSign, brokenSignHidden, finishedOpponentHidden, followedFinisherVisible, dnfOpponentHidden,
+      intactSign, brokenSignHidden, finishedOpponentHidden, followedFinisherVisible, wreckVisible, dnfOpponentHidden,
       ambientLifecycle: { finishedAmbientCleared, followedFinisherAmbientRetained, dnfAmbientCleared, corridorAmbientCleared, distantAmbientCleared },
       terminalCameras, endpointPosition: [-samples.at(-1).eastMm / 1000,
         samples.at(-1).elevationMm / 1000 + 0.003, samples.at(-1).northMm / 1000] };
@@ -296,6 +340,7 @@ try {
   assert.ok(geometry.oil.minimumClearance > 0 && geometry.oil.maximumClearance < 0.06, 'entire oil footprint sits just above actual road triangles');
   assert.ok(geometry.oil.footprintEdgeError < 0.02, 'oil visibly covers all four native footprint extents');
   assert.ok(geometry.intactSign && geometry.brokenSignHidden, 'native broken mask removes only the broken prop');
+  assert.ok(geometry.wreckVisible, 'a solid, untowed wreck remains on the road');
   assert.ok(geometry.finishedOpponentHidden && geometry.followedFinisherVisible && geometry.dnfOpponentHidden,
     'retired opponents leave the road while a followed finisher remains visible');
   for (const [key, value] of Object.entries(geometry.ambientLifecycle)) assert.equal(value, true, key);
@@ -304,15 +349,37 @@ try {
     assert.ok(terminal.carPosition.every((value, i) => Math.abs(value - geometry.endpointPosition[i]) < 0.0001), 'sprint endpoint never wraps');
   }
 
-  report.resources = await page.evaluate(() => {
+  report.obsoleteTextureUploads = await page.evaluate(async () => {
+    const f = window.__renderer3d, { world } = f;
+    const oldPrint = world.groundTextures[0].clone();
+    const initTexture = world.renderer.initTexture;
+    let uploads = 0;
+    world.renderer.initTexture = texture => {
+      if (texture === oldPrint) uploads++;
+      return initTexture.call(world.renderer, texture);
+    };
+    try {
+      const pending = world.readyForDrawing([oldPrint], world.warmGeneration);
+      f.draw('arcade', 'chase');
+      oldPrint.dispose();
+      await pending;
+      return uploads;
+    } finally {
+      world.renderer.initTexture = initTexture;
+      oldPrint.dispose();
+    }
+  });
+  assert.equal(report.obsoleteTextureUploads, 0, 'a pending upload cannot recreate a disposed course texture');
+
+  report.resources = await page.evaluate(async () => {
     const f = window.__renderer3d, samples = [];
     for (let cycle = 0; cycle < 4; cycle++) {
       const street = structuredClone(f.streetState);
       street.cars[f.streetOptions.playerSlot].progressMm = 244958;
-      f.draw('street', 'chase', street);
+      await f.prepare('street', 'chase', street);
       for (const trackId of [1, 2, 0]) {
         const arcade = structuredClone(f.arcadeState); arcade.trackId = trackId;
-        f.draw('arcade', 'chase', arcade);
+        await f.prepare('arcade', 'chase', arcade);
       }
       samples.push({ geometries: f.world.renderer.info.memory.geometries, textures: f.world.renderer.info.memory.textures,
         programs: f.world.renderer.info.programs.length });

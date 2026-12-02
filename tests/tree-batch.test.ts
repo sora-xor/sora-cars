@@ -38,6 +38,25 @@ function count(batch: TreeBatch, shadow = false): number {
   return instances(batch, shadow).reduce((sum, mesh) => sum + mesh.count, 0);
 }
 
+test('tree uploads keep pending edits and skip matrices that round to the same Float32 values', () => {
+  const f = fixture(), trees = [f.tree(-2, -10), f.tree(0, -10), f.tree(2, -10)];
+  const batch = new TreeBatch(trees.map(tree => tree.group)); f.scene.add(batch.group);
+  f.update(batch);
+  const attributes = [false, true].map(shadow => instances(batch, shadow)[0]!.instanceMatrix);
+  const versions = attributes.map(attribute => attribute.version);
+  for (const attribute of attributes) attribute.clearUpdateRanges();
+  trees[2]!.group.position.x += 1e-9;
+  f.update(batch);
+  assert.deepEqual(attributes.map(attribute => attribute.version), versions);
+  trees[2]!.group.position.x += 1;
+  f.update(batch);
+  for (const attribute of attributes) assert.deepEqual(attribute.updateRanges, [{ start: 32, count: 16 }]);
+  trees[0]!.group.position.x += 0.5;
+  f.update(batch);
+  for (const attribute of attributes) assert.deepEqual(attribute.updateRanges, [{ start: 0, count: 48 }]);
+  batch.dispose();
+});
+
 function assertMatrix(actual: THREE.Matrix4, expected: THREE.Matrix4): void {
   actual.elements.forEach((value, index) => assert.ok(Math.abs(value - expected.elements[index]!) < 1e-5,
     `instance matrix element ${index}: ${value} differs from source ${expected.elements[index]}`));
@@ -117,6 +136,40 @@ test('off-camera trees remain shadow casters and camera turns replace the beauty
   assert.equal(count(batch, true), 0); assert.equal(shadow.visible, false);
   f.light.position.x = f.light.target.position.x = 0; f.update(batch);
   assert.equal(count(batch, true), 2); assert.equal(shadow.visible, true);
+  batch.dispose();
+});
+
+test('a reflection face trims off-camera suffixes and leaves the race and shadow lists intact', () => {
+  const f = fixture(), a = f.tree(-10, -30), b = f.tree(-4, -30), c = f.tree(7, -30);
+  const batch = new TreeBatch([a.group, b.group, c.group]);
+  f.scene.add(batch.group); f.update(batch);
+  const beauty = instances(batch, false)[0]!, shadow = instances(batch, true)[0]!;
+  const matrixVersion = beauty.instanceMatrix.version, original = beauty.instanceMatrix.array.slice();
+  const face = new THREE.PerspectiveCamera(90, 1, .1, 160);
+  face.position.set(0, 0, -30); face.lookAt(-10, 0, -30); face.updateMatrixWorld();
+  assert.equal(beauty.count, 3);
+  batch.renderReflectionFace(face, () => {
+    assert.equal(beauty.count, 2); assert.ok(beauty.visible); assert.equal(shadow.visible, false);
+  });
+  face.lookAt(0, 0, -40); face.updateMatrixWorld();
+  assert.throws(() => batch.renderReflectionFace(face, () => {
+    assert.equal(beauty.count, 0); assert.equal(beauty.visible, false); throw new Error('capture interrupted');
+  }), /capture interrupted/);
+  assert.equal(beauty.count, 3); assert.ok(beauty.visible && shadow.visible);
+  assert.equal(beauty.instanceMatrix.version, matrixVersion); assert.deepEqual(beauty.instanceMatrix.array, original);
+  b.mesh.frustumCulled = false; f.update(batch);
+  batch.renderReflectionFace(face, () => assert.equal(beauty.count, 2));
+  batch.dispose();
+});
+
+test('the reflection frustum keeps an intersecting sheared instance', () => {
+  const f = fixture(), tree = f.tree(0, -14);
+  const batch = new TreeBatch([tree.group]);
+  f.scene.add(batch.group); f.update(batch);
+  const mesh = instances(batch, false)[0]!;
+  // Its centre is behind the camera. The corner at (-.5, -1, -.5) reaches 1.5 m in front of it.
+  mesh.setMatrixAt(0, new THREE.Matrix4().set(.001, 0, 0, 0, 0, .001, 0, 0, 4, 4, 4, 6.5, 0, 0, 0, 1));
+  batch.renderReflectionFace(f.camera, () => assert.equal(mesh.count, 1));
   batch.dispose();
 });
 

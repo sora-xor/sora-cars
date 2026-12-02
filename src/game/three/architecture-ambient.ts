@@ -15,11 +15,16 @@ async function sourceHash(geometry: THREE.BufferGeometry): Promise<string> {
   let pending = hashCache.get(geometry);
   if (!pending) {
     pending = (async () => {
-      const attributes = ['position', 'normal', 'uv'].map(name => new Float32Array(geometry.getAttribute(name).array));
-      const index = new Uint32Array(geometry.index?.array ?? Array.from({ length: geometry.getAttribute('position').count }, (_, i) => i));
-      const arrays = [...attributes, index], bytes = new Uint8Array(arrays.reduce((size, array) => size + array.byteLength, 0));
+      const attributes = ['position', 'normal', 'uv'].map(name => geometry.getAttribute(name).array);
+      const attributeSize = attributes.reduce((sum, array) => sum + array.length, 0);
+      const indexCount = geometry.index?.array.length ?? geometry.getAttribute('position').count;
+      const bytes = new ArrayBuffer((attributeSize + indexCount) * 4);
+      const floats = new Float32Array(bytes, 0, attributeSize);
       let offset = 0;
-      for (const array of arrays) { bytes.set(new Uint8Array(array.buffer), offset); offset += array.byteLength; }
+      for (const array of attributes) { floats.set(array, offset); offset += array.length; }
+      const indices = new Uint32Array(bytes, floats.byteLength, indexCount);
+      if (geometry.index) indices.set(geometry.index.array);
+      else for (let i = 0; i < indexCount; i++) indices[i] = i;
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
     })();
@@ -48,13 +53,27 @@ export function decodeArchitectureGeometry(record: MeshRecord, bytes: ArrayBuffe
     const recordAttribute = record.attributes[name];
     if (recordAttribute.count !== record.vertexCount) throw new Error('Architectural visibility vertex mismatch');
     const values = read(recordAttribute, size);
-    if (values.some(value => !Number.isFinite(value) || name === 'visibility' && (value < 0 || value > 1))) throw new Error('Invalid architectural visibility value');
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i]!;
+      if (!Number.isFinite(value) || name === 'visibility' && (value < 0 || value > 1)) throw new Error('Invalid architectural visibility value');
+    }
     geometry.setAttribute(name === 'visibility' ? 'architectureVisibility' : name, new THREE.BufferAttribute(values, size));
   }
   const index = read(record.index, 1, true);
-  if (index.length !== record.triangleCount * 3 || index.some(value => value >= record.vertexCount)) throw new Error('Invalid architectural visibility index');
+  if (index.length !== record.triangleCount * 3) throw new Error('Invalid architectural visibility index');
+  for (let i = 0; i < index.length; i++) if (index[i]! >= record.vertexCount) throw new Error('Invalid architectural visibility index');
   geometry.setIndex(new THREE.BufferAttribute(index, 1));
-  geometry.computeBoundingBox(); geometry.computeBoundingSphere();
+  geometry.computeBoundingBox();
+  // The bake's positions have no morph targets. Three centres its sphere at the box midpoint.
+  const sphere = geometry.boundingSphere = new THREE.Sphere();
+  geometry.boundingBox!.getCenter(sphere.center);
+  const positions = geometry.getAttribute('position'), point = new THREE.Vector3();
+  let radiusSquared = 0;
+  for (let i = 0; i < positions.count; i++) {
+    point.fromBufferAttribute(positions, i);
+    radiusSquared = Math.max(radiusSquared, sphere.center.distanceToSquared(point));
+  }
+  sphere.radius = Math.sqrt(radiusSquared);
   return geometry;
 }
 

@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 
 /** Three r186 exposes completion per program, including multiple variants of one material. */
-export interface ReadyShaderProgram { isReady(): boolean }
+export interface ReadyShaderProgram { readonly usedTimes?: number; isReady(): boolean }
 
 /** Do not query link logs/uniforms until every compiled variant reports completion. */
 export async function waitForShaderPrograms(programs: readonly ReadyShaderProgram[]): Promise<void> {
   const pending = new Set(programs);
   while (pending.size) {
-    for (const program of pending) if (program.isReady()) pending.delete(program);
+    // Releasing the final material deletes the GL program, even while a previous course is warming.
+    for (const program of pending) if (program.usedTimes === 0 || program.isReady()) pending.delete(program);
     if (pending.size) await new Promise(resolve => setTimeout(resolve, 10));
   }
 }

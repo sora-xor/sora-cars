@@ -1,5 +1,5 @@
 import { CONTROL } from '../rules';
-import { courseGap, courseHeading, sampleCourse, type DriveCourse } from './course';
+import { courseCurvature, courseGap, courseHeading, mayReachRail, railClearance, sampleCourse, type DriveCourse } from './course';
 import { DAMAGE_LIMIT, RAIL_DAMAGE_FROM, addDamage, breakParts, damageEffects, emptyDamage, impactPoints, type CarDamage } from './damage';
 import { atan, atan2, clamp, cos, sin, wrapAngle } from './dmath';
 import type { VehicleSpec } from './vehicle';
@@ -25,6 +25,13 @@ const DT = 1 / (DRIVE_HZ * SUBSTEPS);
 const G = 9.81;
 /** Tyre curve: peak near 9° of slip, about 80% of the peak when sliding. */
 const TYRE_B = 11, TYRE_C = 1.4;
+const MAX_TYRE_DEMAND = 0.98;
+/** Front slip needed for this share of the tyre's peak lateral force. */
+function corneringSlip(demand: number): number {
+  const lean = atan2(demand, Math.sqrt(1 - demand * demand)) / TYRE_C;
+  return sin(lean) / cos(lean) / TYRE_B;
+}
+const MAX_CORNERING_SLIP = corneringSlip(MAX_TYRE_DEMAND);
 /** What traction control and ABS always leave the pedals, as a share of an axle's grip, however hard the car is
  * cornering, and the braking (m/s²) cornering brake control always allows: a car past the limit must still slow down. */
 const TRACTION_FLOOR = 0.15, BRAKE_FLOOR = 0.25, STABLE_BRAKING = 3;
@@ -36,6 +43,12 @@ const WRECK_SOLID_TICKS = 90;
 /** Brake held at a standstill this long selects reverse. */
 const REVERSE_DELAY_TICKS = 8;
 const REVERSE_SPEED = 9;
+/** Recheck individual props if an impact or high speed carries the car outside its tick's tested window. */
+const PROP_WINDOW_RADIUS = 8;
+/** Distance a car's centre may move before its tick's guard-rail bound expires. */
+const RAIL_WINDOW_RADIUS = 4;
+/** Along-road range admitted by the breakaway-prop contact test. */
+const BREAKAWAY_REACH = 4;
 /** A car that gains no ground for this long (stuck, spun round or driving the
  * wrong way) is put back on the road by the marshals. */
 export const RECOVERY_TICKS = 150;
@@ -57,9 +70,12 @@ const ROAD_WHEEL_AHEAD = [0.25, 0.5] as const;
  * at speed, the tyres' dry cornering limit with a little to spare, so a held key
  * corners as hard as the car can and a tap at 250 km/h is a gentle correction. */
 export function steeringCurvature(spec: VehicleSpec, forward: number, speed: number): number {
-  const lock = sin(spec.steerLock) / cos(spec.steerLock) / (spec.cgToFront + spec.cgToRear);
+  const length = spec.cgToFront + spec.cgToRear;
   const limit = spec.grip * G * (1 + spec.downforce * speed * speed / 5184) * 1.15 / Math.max(1, forward * forward);
-  return Math.min(lock, limit);
+  // On [0, 1] rad, sin(x) >= 0.84 x and cos(x) <= 1. The looser half-angle
+  // bound also covers polynomial rounding. At speed the tyres set the limit.
+  if (spec.steerLock >= 0 && spec.steerLock <= 1 && length > 0 && limit * length < 0.5 * spec.steerLock) return limit;
+  return Math.min(sin(spec.steerLock) / cos(spec.steerLock) / length, limit);
 }
 
 /** The steering position after one substep towards `target` (−1, 0 or 1).
@@ -95,11 +111,11 @@ export function steerSubstep(steer: number, target: number, forward: number, ben
 }
 /** The wheel position that follows the road where a held key is turning: its
  * sharpest curve that way from here to half a second ahead. */
-export function roadWheel(course: DriveCourse, spec: VehicleSpec, car: DriveCar, target: number, speed: number): number {
+export function roadWheel(course: DriveCourse, spec: VehicleSpec, car: DriveCar, target: number, speed: number, currentKappa?: number, fullLock?: number): number {
   if (target === 0 || car.u < 5) return 0;
-  let kappa = sampleCourse(course, car.s).kappa * target;
-  for (const ahead of ROAD_WHEEL_AHEAD) kappa = Math.max(kappa, sampleCourse(course, car.s + car.u * ahead).kappa * target);
-  return kappa <= 0 ? 0 : target * Math.min(1, kappa / steeringCurvature(spec, car.u, speed));
+  let kappa = (currentKappa ?? courseCurvature(course, car.s)) * target;
+  for (const ahead of ROAD_WHEEL_AHEAD) kappa = Math.max(kappa, courseCurvature(course, car.s + car.u * ahead) * target);
+  return kappa <= 0 ? 0 : target * Math.min(1, kappa / (fullLock ?? steeringCurvature(spec, car.u, speed)));
 }
 /** The steering position after a whole tick with `target` held. Pass roadWheel's
  * position for that key as `bend` to predict the wheel as the race moves it:
@@ -197,6 +213,7 @@ export class DriveRace {
   readonly course: DriveCourse;
   readonly specs: readonly VehicleSpec[];
   readonly props: readonly DriveProp[];
+  readonly #oilPatches: readonly DriveProp[];
   /** Deterministic weather by tick. */
   readonly weather: (tick: number) => DriveWeather;
   tick = 0;
@@ -213,6 +230,7 @@ export class DriveRace {
     if (count < 2 || count > 8 || setup.grid.length !== count) throw new RangeError('Drive race needs 2–8 cars with grid places.');
     if (setup.props.length > 30) throw new RangeError('Too many props for the broken-prop mask.');
     this.course = setup.course; this.specs = setup.specs; this.props = setup.props; this.weather = setup.weather;
+    this.#oilPatches = setup.props.filter(prop => prop.kind === 'oil');
     this.cars = setup.grid.map((place, slot) => newCar(slot, place.s, place.d));
     this.propVelocity = setup.props.map(() => [0, 0]);
   }
@@ -238,6 +256,14 @@ export class DriveRace {
     if (this.done) return;
     const weather = this.weather(this.tick);
     const before = this.cars.map(car => car.s);
+    const propClearance = this.cars.map(car => this.#propsNear(car) ? 0 : PROP_WINDOW_RADIUS);
+    const railRoom = this.cars.map(car => {
+      const { halfLength, halfWidth } = this.specs[car.slot]!;
+      // Rotation preserves the circumscribed radius. Pad for the deterministic
+      // trigonometric polynomial and rounding at the rail boundary.
+      const radius = Math.sqrt(halfLength * halfLength + halfWidth * halfWidth) * (1 + 1e-10);
+      return railClearance(this.course, car.s - RAIL_WINDOW_RADIUS, car.s + RAIL_WINDOW_RADIUS, radius);
+    });
     const wake = this.cars.map(car => this.#inWake(car));
     for (const car of this.cars) {
       car.wall = car.contact = car.oil = car.offroad = false;
@@ -255,22 +281,40 @@ export class DriveRace {
       } else car.reverse = false;
     }
     for (let sub = 0; sub < SUBSTEPS; sub++) {
-      for (const car of this.cars) this.#drive(car, car.status === DriveStatus.Racing ? controls[car.slot]! : 0, weather, wake[car.slot]!);
-      for (const car of this.cars) if (this.solid(car)) this.#walls(car);
-      for (let i = 0; i < this.cars.length; i++) for (let j = i + 1; j < this.cars.length; j++) {
-        const a = this.cars[i]!, b = this.cars[j]!;
-        if (this.solid(a) && this.solid(b)) this.#cars(a, b);
+      for (const car of this.cars) {
+        const nearProps = Math.abs(car.s - before[car.slot]!) >= propClearance[car.slot]!;
+        this.#drive(car, car.status === DriveStatus.Racing ? controls[car.slot]! : 0, weather, wake[car.slot]!, nearProps);
       }
-      for (const car of this.cars) if (this.solid(car)) this.#props(car);
+      for (const car of this.cars) if (this.solid(car)) {
+        const origin = before[car.slot]!;
+        if (car.s >= origin - RAIL_WINDOW_RADIUS && car.s <= origin + RAIL_WINDOW_RADIUS
+          && Math.abs(car.psi) <= Math.PI && Math.abs(car.d) < railRoom[car.slot]!) continue;
+        this.#walls(car);
+      }
+      for (let i = 0; i < this.cars.length; i++) {
+        const a = this.cars[i]!;
+        if (!this.solid(a)) continue;
+        for (let j = i + 1; j < this.cars.length; j++) {
+          const b = this.cars[j]!, gap = courseGap(this.course, a.s, b.s);
+          if (Math.abs(gap) > 6 || Math.abs(b.d - a.d) > 5 || !this.solid(b)) continue;
+          this.#cars(a, b, gap);
+        }
+      }
+      for (const car of this.cars) {
+        if (this.solid(car) && Math.abs(car.s - before[car.slot]!) >= propClearance[car.slot]!) this.#props(car);
+      }
     }
     for (const car of this.cars) {
       const spec = this.specs[car.slot]!;
       if (car.status !== DriveStatus.Racing) continue;
       if (car.boosting) car.energy = Math.max(0, car.energy - spec.boostCost);
       else car.energy = Math.min(1000, car.energy + spec.boostRecharge);
-      const kappa = sampleCourse(this.course, car.s).kappa;
-      if (car.drifting && spec.driftCharge > 0 && car.u > 25 && Math.abs(kappa) >= DRIFT_BEND && car.slide > 0.9 && Math.abs(car.slipRear) > 0.02
-        && Math.sign(car.steer) === Math.sign(kappa)) car.energy = Math.min(1000, car.energy + spec.driftCharge * Math.min(2, Math.abs(kappa) / TIGHT_CORNER));
+      if (car.drifting && spec.driftCharge > 0 && car.u > 25 && car.slide > 0.9 && Math.abs(car.slipRear) > 0.02) {
+        const kappa = courseCurvature(this.course, car.s);
+        if (Math.abs(kappa) >= DRIFT_BEND && Math.sign(car.steer) === Math.sign(kappa)) {
+          car.energy = Math.min(1000, car.energy + spec.driftCharge * Math.min(2, Math.abs(kappa) / TIGHT_CORNER));
+        }
+      }
     }
     this.tick++;
     for (const car of this.cars) {
@@ -336,7 +380,7 @@ export class DriveRace {
   }
 
   /** One substep of tyre, engine, brake, aero and gravity forces. */
-  #drive(car: DriveCar, control: number, weather: DriveWeather, wake: boolean): void {
+  #drive(car: DriveCar, control: number, weather: DriveWeather, wake: boolean, nearProps: boolean): void {
     const spec = this.specs[car.slot]!, road = sampleCourse(this.course, car.s);
     const racing = car.status === DriveStatus.Racing, wrecked = car.status === DriveStatus.Wrecked;
     const effects = damageEffects(car.damage, car.detached);
@@ -345,7 +389,8 @@ export class DriveRace {
     const drift = car.drifting;
     const target = racing ? Number((control & CONTROL.right) !== 0) - Number((control & CONTROL.left) !== 0) : 0;
     const speed = Math.sqrt(car.u * car.u + car.v * car.v);
-    car.steer = steerSubstep(car.steer, target, car.u, roadWheel(this.course, spec, car, target, speed));
+    const fullLockCurvature = steeringCurvature(spec, car.u, speed);
+    car.steer = steerSubstep(car.steer, target, car.u, roadWheel(this.course, spec, car, target, speed, road.kappa, fullLockCurvature));
     const a = spec.cgToFront, b = spec.cgToRear, length = a + b;
     // Normal loads: weight with downforce, moved front-to-back by acceleration.
     const aero = 1 + spec.downforce * speed * speed / 5184;
@@ -355,7 +400,7 @@ export class DriveRace {
     const rear = Math.max(0.15 * weight, weight * a / length + transfer);
     // Surface: rain, oil under each axle, and the verge beyond the road edge.
     const c = cos(car.psi), s = sin(car.psi);
-    const oilFront = this.#onOil(car, a, c, s), oilRear = this.#onOil(car, -b, c, s);
+    const oilFront = nearProps && this.#onOil(car, a, c, s), oilRear = nearProps && this.#onOil(car, -b, c, s);
     car.oil = car.oil || oilFront || oilRear;
     const offroad = Math.abs(car.d) > road.halfWidth;
     car.offroad = car.offroad || offroad;
@@ -369,13 +414,15 @@ export class DriveRace {
     // therefore countersteered automatically, and the yaw-rate part of the front
     // tyre's slip (its natural damping) is left alone. At walking pace the
     // wheels simply turn to the kinematic angle.
-    const curvature = car.steer * steeringCurvature(spec, car.u, speed);
+    const curvature = car.steer * fullLockCurvature;
     const moving = car.u > 0 ? clamp((car.u - 3) / 5, 0, 1) : 0;
-    const sideslip = clamp(atan2(car.v, Math.max(Math.abs(car.u), 0.5)), -0.6, 0.6);
-    const demand = Math.min(0.98, car.u * car.u * Math.abs(curvature) / Math.max(1e-6, muFront * G * aero));
-    const lean = atan2(demand, Math.sqrt(1 - demand * demand)) / TYRE_C;
-    const tyreSlip = (curvature < 0 ? -1 : 1) * sin(lean) / cos(lean) / TYRE_B;
-    const wheel = clamp(moving * (sideslip + a * curvature) + (1 - moving) * atan(curvature * length) + tyreSlip, -0.6, 0.6) + effects.pull;
+    const sideslip = atan2(car.v, Math.max(Math.abs(car.u), 0.5));
+    const demand = car.u * car.u * Math.abs(curvature) / Math.max(1e-6, muFront * G * aero);
+    const slip = demand >= MAX_TYRE_DEMAND ? MAX_CORNERING_SLIP : demand === 0 ? 0 : corneringSlip(demand);
+    const tyreSlip = curvature < 0 ? -slip : slip;
+    // Above 8 m/s the kinematic steering term has zero weight. Keep its signed zero.
+    const kinematic = (1 - moving) * (moving === 1 ? curvature : atan(curvature * length));
+    const wheel = clamp(moving * (clamp(sideslip, -0.6, 0.6) + a * curvature) + kinematic + tyreSlip, -0.6, 0.6) + effects.pull;
     car.wheel = wheel;
     // Slightly wider rear tyres: the car understeers gently at the limit.
     // Holding drift lets the rear go; releasing it lets the tyres bite again.
@@ -462,19 +509,19 @@ export class DriveRace {
     // slide the steering asks for and damps its swing instead, so a held drift
     // settles into a controllable slide and letting go straightens the car.
     if (Math.abs(car.u) > 5) {
-      const beta = atan2(car.v, Math.abs(car.u)), cap = 0.35 * spec.mass * G * length;
+      const cap = 0.35 * spec.mass * G * length;
       if (!drift && car.slide === 0) {
-        const yawCap = muFront * G * (1 + spec.downforce * speed * speed / 5184) / Math.abs(car.u);
-        const request = clamp(car.u * car.steer * steeringCurvature(spec, car.u, speed), -yawCap, yawCap);
+        const yawCap = muFront * G * aero / Math.abs(car.u);
+        const request = clamp(car.u * car.steer * fullLockCurvature, -yawCap, yawCap);
         const error = car.r - request;
         const gain = Math.sign(error) === Math.sign(car.r) && Math.abs(car.r) > Math.abs(request) ? 7 : 2;
         let correction = -error * gain * spec.inertia;
-        if (Math.abs(beta) > 0.1) correction += (beta - Math.sign(beta) * 0.1) * 10 * spec.inertia;
+        if (Math.abs(sideslip) > 0.1) correction += (sideslip - Math.sign(sideslip) * 0.1) * 10 * spec.inertia;
         moment += clamp(correction, -cap, cap);
       } else {
         const want = drift ? -car.steer * DRIFT_ANGLE : 0;
         const swing = (car.u * fy - car.v * fx) / (spec.mass * (car.u * car.u + car.v * car.v)) - car.r;
-        moment += clamp(((beta - want) * 25 + swing * 10) * spec.inertia, -3 * cap, 3 * cap);
+        moment += clamp(((sideslip - want) * 25 + swing * 10) * spec.inertia, -3 * cap, 3 * cap);
       }
     }
     // The body turns under its velocity: rotate (u, v) exactly, which keeps
@@ -496,11 +543,36 @@ export class DriveRace {
     car.psi = wrapAngle(car.psi + (car.r - kappa * along) * DT);
   }
 
-  #onOil(car: DriveCar, offset: number, c: number, s: number): boolean {
+  /** Whether any axle can reach oil, or the chassis a breakaway prop, anywhere in this window.
+   * Subtract the endpoints in the same order as the contact checks. Where a range spans two nearest
+   * lap images, let the individual contact checks resolve the wrap. */
+  #propsNear(car: DriveCar): boolean {
+    const from = car.s - PROP_WINDOW_RADIUS, to = car.s + PROP_WINDOW_RADIUS;
+    const spec = this.specs[car.slot]!, axle = Math.max(Math.abs(spec.cgToFront), Math.abs(spec.cgToRear));
+    const rear = from - axle, front = to + axle;
+    for (const prop of this.#oilPatches) {
+      if (this.#propInRange(rear - prop.s, front - prop.s, prop.halfLength)) return true;
+    }
     for (const prop of this.props) {
-      if (prop.kind !== 'oil') continue;
-      const gap = courseGap(this.course, prop.s, car.s + offset * c);
-      if (Math.abs(gap) <= prop.halfLength && Math.abs(car.d + offset * s - prop.d) <= prop.halfWidth) return true;
+      if (prop.kind !== 'oil' && this.#propInRange(prop.s - to, prop.s - from, BREAKAWAY_REACH)) return true;
+    }
+    return false;
+  }
+
+  #propInRange(low: number, high: number, reach: number): boolean {
+    if (this.course.wraps) {
+      const lap = this.course.lapLength, image = Math.round(low / lap);
+      if (image !== Math.round(high / lap)) return true;
+      low -= image * lap; high -= image * lap;
+    }
+    return low <= reach && high >= -reach;
+  }
+
+  #onOil(car: DriveCar, offset: number, c: number, s: number): boolean {
+    const progress = car.s + offset * c, lateral = car.d + offset * s;
+    for (const prop of this.#oilPatches) {
+      const gap = courseGap(this.course, prop.s, progress);
+      if (Math.abs(gap) <= prop.halfLength && Math.abs(lateral - prop.d) <= prop.halfWidth) return true;
     }
     return false;
   }
@@ -530,28 +602,29 @@ export class DriveRace {
   #walls(car: DriveCar): void {
     const spec = this.specs[car.slot]!;
     const hl = spec.halfLength, hw = spec.halfWidth;
-    const points: readonly (readonly [number, number])[] = [[hl, -hw], [hl, hw], [-hl, -hw], [-hl, hw], [0, -hw], [0, hw]];
+    const c = cos(car.psi), s = sin(car.psi);
     for (let pass = 0; pass < 2; pass++) {
-      const c = cos(car.psi), s = sin(car.psi);
-      const kappa = sampleCourse(this.course, car.s).kappa, stretch = Math.max(0.2, 1 - kappa * car.d);
-      let deepest = 0, hit: { x: number; y: number; nx: number; ny: number; side: number } | null = null;
+      const kappa = courseCurvature(this.course, car.s), stretch = Math.max(0.2, 1 - kappa * car.d);
+      // Bound the rotated chassis and the road's curvature correction before testing all six contact points.
+      const extentX = hl * Math.abs(c) + hw * Math.abs(s), extentY = hl * Math.abs(s) + hw * Math.abs(c);
+      const lateralReach = Math.abs(car.d) + extentY + Math.abs(kappa) * extentX * extentX / 2;
+      const span = extentX / stretch;
+      if (!mayReachRail(this.course, car.s - span, car.s + span, lateralReach)) return;
+      const points: readonly (readonly [number, number])[] = [[hl, -hw], [hl, hw], [-hl, -hw], [-hl, hw], [0, -hw], [0, hw]];
+      let deepest = 0, hitX = 0, hitY = 0, hitSide = 0;
       for (const [px, py] of points) {
         const x = px * c - py * s, y = px * s + py * c;
         const lateral = car.d + y - kappa * x * x / 2;
         const rail = sampleCourse(this.course, car.s + x / stretch).halfWidth + this.course.railOffset;
-        for (const side of [-1, 1]) {
-          const depth = side * lateral - rail;
-          if (depth > deepest) {
-            const turn = kappa * x;
-            deepest = depth; hit = { x, y, nx: side * sin(turn), ny: -side * cos(turn), side };
-          }
-        }
+        const side = lateral > 0 ? 1 : -1, depth = side * lateral - rail;
+        if (depth > deepest) { deepest = depth; hitX = x; hitY = y; hitSide = side; }
       }
-      if (!hit) return;
+      if (deepest === 0) return;
       car.wall = true;
       // Push out along the wall normal, then resolve velocity at the contact point.
-      car.d += hit.ny * deepest; car.s += hit.nx * deepest / stretch;
-      this.#resolveStatic(car, hit.x, hit.y, hit.nx, hit.ny, WALL_RESTITUTION, WALL_FRICTION * spec.railFriction, 'wall', -1);
+      const turn = kappa * hitX, nx = hitSide * sin(turn), ny = -hitSide * cos(turn);
+      car.d += ny * deepest; car.s += nx * deepest / stretch;
+      this.#resolveStatic(car, hitX, hitY, nx, ny, WALL_RESTITUTION, WALL_FRICTION * spec.railFriction, 'wall', -1);
     }
   }
 
@@ -587,11 +660,9 @@ export class DriveRace {
   }
 
   /** Both cars as rigid bodies in `a`'s road frame (x along the road, y right). */
-  #pair(a: DriveCar, b: DriveCar): { A: Body; B: Body; turn: number; gap: number } | null {
-    const gap = courseGap(this.course, a.s, b.s);
-    if (Math.abs(gap) > 6 || Math.abs(b.d - a.d) > 5) return null;
+  #pair(a: DriveCar, b: DriveCar, gap: number): { A: Body; B: Body; turn: number } {
     const turn = courseHeading(this.course, a.s + gap) - courseHeading(this.course, a.s);
-    const kappa = Math.abs(gap) > 1e-6 ? turn / gap : sampleCourse(this.course, a.s).kappa;
+    const kappa = Math.abs(gap) > 1e-6 ? turn / gap : courseCurvature(this.course, a.s);
     // The centre line between them is an arc: chord, then B's offset along its own normal.
     const half = turn / 2, chord = Math.abs(kappa) > 1e-6 ? 2 * sin(half) / kappa : gap;
     const cx = chord * cos(half), cy = chord * sin(half);
@@ -603,17 +674,16 @@ export class DriveRace {
       return { x, y, heading: car.psi + rotate, vx: vx * rc - vy * rs, vy: vx * rs + vy * rc, w: car.r,
         m: spec.mass, inertia: spec.inertia, hl: spec.halfLength, hw: spec.halfWidth };
     };
-    return { A: body(a, 0, a.d, 0, 1, 0), B: body(b, cx - b.d * st, cy + b.d * ct, turn, ct, st), turn, gap };
+    return { A: body(a, 0, a.d, 0, 1, 0), B: body(b, cx - b.d * st, cy + b.d * ct, turn, ct, st), turn };
   }
 
-  #cars(a: DriveCar, b: DriveCar): void {
-    const pair = this.#pair(a, b);
-    if (!pair) return;
-    const { A, B, turn } = pair;
+  #cars(a: DriveCar, b: DriveCar, gap: number): void {
+    const { A, B, turn } = this.#pair(a, b, gap);
     const contact = collideBoxes(A, B);
     if (!contact) return;
     a.contact = b.contact = true;
     const { nx, ny, depth, px, py } = contact;
+    const ax0 = A.x, ay0 = A.y, bx0 = B.x, by0 = B.y;
     // Separate the boxes in proportion to their inverse masses.
     const share = 1 / A.m / (1 / A.m + 1 / B.m), push = Math.max(0, depth - 0.005) * 0.85;
     A.x -= nx * push * share; A.y -= ny * push * share;
@@ -644,13 +714,11 @@ export class DriveRace {
       car.u = vx * c + vy * s; car.v = -vx * s + vy * c; car.r = body.w;
       const dx = body.x - x0, dy = body.y - y0;
       const along = dx * rc - dy * rs, across = dx * rs + dy * rc;
-      const kappa = sampleCourse(this.course, car.s).kappa;
+      const kappa = courseCurvature(this.course, car.s);
       car.s += along / Math.max(0.2, 1 - kappa * car.d); car.d += across;
     };
-    const ax0 = 0, ay0 = a.d;
-    const original = this.#pair(a, b)!;
     store(a, A, 0, ax0, ay0);
-    store(b, B, turn, original.B.x, original.B.y);
+    store(b, B, turn, bx0, by0);
     const impulse = Math.sqrt(j * j + jt * jt);
     if (impulse <= 0) return;
     const local = (body: Body, car: DriveCar, rotate: number) => {
@@ -669,9 +737,9 @@ export class DriveRace {
   #props(car: DriveCar): void {
     for (let index = 0; index < this.props.length; index++) {
       const prop = this.props[index]!;
-      if (prop.kind === 'oil' || Math.floor(this.broken / 2 ** index) % 2 === 1) continue;
+      if (prop.kind === 'oil' || (this.broken & (1 << index)) !== 0) continue;
       const gap = courseGap(this.course, car.s, prop.s);
-      if (Math.abs(gap) > 4 || Math.abs(prop.d - car.d) > 4) continue;
+      if (Math.abs(gap) > BREAKAWAY_REACH || Math.abs(prop.d - car.d) > 4) continue;
       const spec = this.specs[car.slot]!, mounting = PROP_BODY[prop.kind];
       const c = cos(car.psi), s = sin(car.psi);
       const A: Body = { x: 0, y: car.d, heading: car.psi, vx: car.u * c - car.v * s, vy: car.u * s + car.v * c, w: car.r,
@@ -710,17 +778,25 @@ function apply(body: Body, jx: number, jy: number, rx: number, ry: number): void
 /** Separating-axis test for two boxes. Returns the normal from A to B, the depth and a contact point. */
 export function collideBoxes(A: Body, B: Body): { nx: number; ny: number; depth: number; px: number; py: number } | null {
   const ca = cos(A.heading), sa = sin(A.heading), cb = cos(B.heading), sb = sin(B.heading);
-  const axes: readonly (readonly [number, number, number])[] = [[ca, sa, 0], [-sa, ca, 0], [cb, sb, 1], [-sb, cb, 1]];
   const dx = B.x - A.x, dy = B.y - A.y;
   let best = Infinity, nx = 0, ny = 0, owner = 0;
-  for (const [x, y, who] of axes) {
-    const ra = A.hl * Math.abs(ca * x + sa * y) + A.hw * Math.abs(-sa * x + ca * y);
-    const rb = B.hl * Math.abs(cb * x + sb * y) + B.hw * Math.abs(-sb * x + cb * y);
+  const axis = (x: number, y: number, radiusA: number, radiusB: number, who: number): boolean => {
     const distance = dx * x + dy * y;
-    const overlap = ra + rb - Math.abs(distance);
-    if (overlap <= 0) return null;
+    const overlap = radiusA + radiusB - Math.abs(distance);
+    if (overlap <= 0) return false;
     if (overlap < best) { best = overlap; owner = who; nx = distance < 0 ? -x : x; ny = distance < 0 ? -y : y; }
-  }
+    return true;
+  };
+  // The two longitudinal axes have dot product 'along', and either longitudinal axis
+  // dotted with the other transverse one has magnitude 'across'. The polynomial
+  // sine and cosine need not have exact unit norm, so retain the self projections.
+  const along = Math.abs(ca * cb + sa * sb), across = Math.abs(ca * sb - sa * cb);
+  const normA = ca * ca + sa * sa;
+  if (!axis(ca, sa, A.hl * normA, B.hl * along + B.hw * across, 0)
+    || !axis(-sa, ca, A.hw * normA, B.hl * across + B.hw * along, 0)) return null;
+  const normB = cb * cb + sb * sb;
+  if (!axis(cb, sb, A.hl * along + A.hw * across, B.hl * normB, 1)
+    || !axis(-sb, cb, A.hl * across + A.hw * along, B.hw * normB, 1)) return null;
   // The contact is the incident box's deepest corner (or the middle of its deepest edge).
   const incident = owner === 0 ? B : A, direction = owner === 0 ? -1 : 1;
   const ci = owner === 0 ? cb : ca, si = owner === 0 ? sb : sa;

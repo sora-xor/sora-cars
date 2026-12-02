@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { TreeBatch } from './tree-batch';
 
 export interface LocalReflectionOptions {
   /** 128 resolves nearby architecture at the cars' authored paint/glass roughness. */
@@ -25,7 +26,7 @@ export interface LocalCarReflections {
    * Position is the centre of the followed car, at its glazing height (about 1.1 m).
    * Each call renders at most ONE cubemap face, or filters an already complete cube.
    */
-  update(scene: THREE.Scene, cars: readonly THREE.Object3D[], position: THREE.Vector3, time: number): LocalReflectionUpdate;
+  update(scene: THREE.Scene, cars: readonly THREE.Object3D[], position: THREE.Vector3, time: number, trees?: TreeBatch): LocalReflectionUpdate;
   /** Discard the old location after changing courses, without reallocating targets. */
   invalidate(): void;
   /**
@@ -186,7 +187,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
       });
       await Promise.all(pending);
     },
-    update(scene, cars, position, time) {
+    update(scene, cars, position, time, trees) {
       const result = (stage: LocalReflectionUpdate['stage'], renderedFace = -1): LocalReflectionUpdate =>
         ({ stage, face: renderedFace, ready: Number.isFinite(publishedPosition.x), generations });
       if (disposed || !Number.isFinite(position.lengthSq()) || !Number.isFinite(time)) return result('idle');
@@ -213,7 +214,9 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
       withCaptureState(scene, cars, () => {
         renderer.setRenderTarget(cube, renderedFace, 0);
         renderer.setViewport(0, 0, resolution, resolution);
-        renderer.render(scene, camera.children[renderedFace] as THREE.PerspectiveCamera);
+        const faceCamera = camera.children[renderedFace] as THREE.PerspectiveCamera;
+        const draw = () => renderer.render(scene, faceCamera);
+        if (trees) trees.renderReflectionFace(faceCamera, draw); else draw();
       }, captureLods);
       face++;
       return result('capture', renderedFace);

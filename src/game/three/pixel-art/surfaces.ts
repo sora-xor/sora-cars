@@ -547,6 +547,9 @@ export const MAX_POOL_LIGHTS = 16;
 /** Emitters (lamp heads, bright windows) that cast analytic reflection columns on wet ground. 28 since the finish pass
  * (16 before): twenty street lamps ahead, ten a side at 22 m, reach the columns' 220 m, and eight lit shop fronts. */
 export const MAX_GROUND_EMITTERS = 28;
+// Each vertical strip of the art grid stores one bit per projected emitter.
+const LAMP_COLUMN_BINS = 32;
+const LAMP_COLUMN_MARGIN = 6;
 
 /** A light seen in wet ground: world position of the emitter, the ground under it, its radiance and width. */
 export interface GroundEmitter {
@@ -631,24 +634,6 @@ const int MAX_MOVERS = ${MAX_MOVERS};
 int anchorKind(float w) { return int(floor(w + .5)); }
 `;
 
-/**
- * Water (refine round 4): the period city's water material writes alpha .5 into the scene target (opaque, so nothing
- * blends it; the cell resolve reads colour only). The share of a cell's scene samples it drew: water mirrors in full at
- * any road wetness, without the road's stones, flecks or damp-patch cap.
- */
-const WATER_GLSL = /* glsl */ `
-float artWaterShare(ivec2 cell) {
-  ivec2 origin = cell * artSupersample;
-  int s = artSupersample, n = s * s;
-  float water = 0.;
-  for (int i = 0; i < 9; i++) {
-    if (i >= n) break;
-    water += step(texelFetch(sceneColor, origin + ivec2(i % s, i / s), 0).a, .75);
-  }
-  return water / float(n);
-}
-`;
-
 /** The opaque asphalt writes .875 alpha; water writes .5 and other surfaces normally write 1.
  * Keep the depth-derived normals for silhouettes and wet-ground classification. Only shading and reflection rays
  * take relief, filtered over the projected art cell so distant aggregate does not turn into sparkling noise. */
@@ -726,7 +711,6 @@ float footprint(vec3 axis, vec3 footX, vec3 footY) {
 const SURFACE_FRAGMENT = /* glsl */ `
 ${SURFACE_COMMON}
 ${SURFACE_NOISE}
-${WATER_GLSL}
 uniform vec4 moverMin[MAX_MOVERS];     // xyz local box min; w 1 when last frame's transform is known
 uniform vec4 moverMax[MAX_MOVERS];     // xyz local box max; w 1 when the slot is active
 uniform mat4 moverToLocal[MAX_MOVERS];
@@ -1430,7 +1414,6 @@ void main() {
 }`;
 
 const TRACE_FRAGMENT = /* glsl */ `
-${WATER_GLSL}
 ${ROAD_NORMAL_GLSL}
 uniform vec4 traceParams;  // x: max ray length (m); y: sky reflection factor; z: screen-edge fade (cells); w: sky luminance (exposure-scaled) that stretches
 uniform float surfaceExposure;
@@ -1522,11 +1505,36 @@ void main() {
   if (artLuminance(sky) * surfaceExposure < traceParams.w) outTrace.a = -outTrace.a;
 }`;
 
+// A set bit means that row can stretch into a reflection column. The local mirror is always sampled.
+const COLUMN_SOURCE_GLSL = /* glsl */ `
+uniform sampler2D wetTrace;
+uniform vec2 columnSource; // exposure-scaled luminance where a panel starts and fully stretches
+uniform float columnDay;   // daytime multiplier for both thresholds
+uniform float surfaceExposure;
+float columnEmitter(vec4 trace) {
+  return trace.a < 0. ? 0. : smoothstep(columnSource.x * columnDay, columnSource.y * columnDay, artLuminance(trace.rgb) * surfaceExposure);
+}
+`;
+
+const EMITTER_ROWS_FRAGMENT = /* glsl */ `
+${COLUMN_SOURCE_GLSL}
+layout(location = 0) out highp uint outRows;
+void main() {
+  ivec2 first = artCell() * ivec2(1, 32);
+  uint rows = 0u;
+  int count = min(32, int(artSize.y) - first.y);
+  for (int i = 0; i < count; i++) {
+    if (columnEmitter(texelFetch(wetTrace, first + ivec2(0, i), 0)) > 0.) rows |= 1u << uint(i);
+  }
+  outRows = rows;
+}`;
+
 const COMPOSITE_FRAGMENT = /* glsl */ `
-${WATER_GLSL}
 ${ROAD_NORMAL_GLSL}
 uniform float roadSpeedSmooth;
-uniform sampler2D wetTrace;
+${COLUMN_SOURCE_GLSL}
+uniform highp usampler2D wetEmitterRows;
+uniform bool useEmitterRows;
 uniform vec4 columnParams;  // x: cells down (toward the camera), y: cells up, z: reflection strength, w: dash gap
 uniform float wetFresnelFloor; // the least share of the mirror wet ground keeps where the view looks steeply down
 uniform vec4 rippleParams;    // refine round 4: x 1 organic ripples on light columns; y blob width (cells); z blob height (rows); w hole threshold
@@ -1552,12 +1560,9 @@ uniform float stoneJitter;      // how far stones' tones vary one from the next 
 uniform float stoneCool;        // how far an unlit stone's own mirror turns navy (0-1)
 uniform vec3 stoneRamp;         // finish pass: x 1 on; y a core stone's light (exposure-scaled); z stone-to-stone spread
 uniform vec3 sheenParams;   // x: brightness swing; y, z: exposure-scaled luminance where the swing starts / is full
-uniform vec2 columnSource;  // exposure-scaled reflected luminance where a reflection starts / fully stretches into a column
-uniform float columnDay;    // this frame's multiplier on columnSource (wetColumnDay by day .. 1 at night)
 uniform vec2 reflectionKnee; // x: exposure-scaled luminance above which a reflection keeps a third of the excess (0 off); y: chroma scale
 uniform float columnFade;    // a column's fade toward the camera: 1 - (rows / reach)^columnFade
 uniform float troughMirror;  // round nineteen: the share of its own mirror an unlit stone inside a light's column keeps
-uniform float surfaceExposure;
 uniform vec4 fleckParams;      // x: density in full lamp light (0: off); y: lit light kept between flecks; z: brightest fleck; w: tint
 uniform vec3 fleckShape;       // x: contrast kept at speed; y, z: marking albedo ratio start / full
 uniform vec2 fleckLit;         // exposure-scaled lamp-lit luminance where flecks start / reach full density
@@ -1580,6 +1585,7 @@ uniform sampler2D scrollRows;   // the ground's per-row scroll registers (x: scr
 uniform vec4 scrollParams;      // x: registers on; z: wrap (cells); w: dash lengthening by the sideways slide
 const int MAX_EMITTERS = ${MAX_GROUND_EMITTERS};
 uniform int emitterCount;
+uniform uvec4 lampColumnBins[${LAMP_COLUMN_BINS / 4}];
 uniform vec4 emitterScreen[MAX_EMITTERS]; // x: column centre (cells); y: the ground under the light (cells, the column's far end); z: depth there; w: width (cells)
 uniform vec4 emitterWorld[MAX_EMITTERS];  // xyz: emitter position; w: seed
 uniform vec3 emitterColour[MAX_EMITTERS]; // radiance x gain
@@ -1668,15 +1674,21 @@ vec3 lampColumns(ivec2 cell, vec3 world, out vec2 column) {
   vec3 best = vec3(0.);
   float strongest = 0.;
   column = vec2(0.);
+  int bin = cell.x * ${LAMP_COLUMN_BINS} / int(artSize.x);
+  uint candidates = lampColumnBins[bin / 4][bin % 4];
+  if (candidates == 0u) return best;
   vec3 eye = artCameraWorld[3].xyz - world;
   float eyeElevation = atan(eye.y, length(eye.xz));
   vec3 geometric = texelFetch(normals, cell, 0).xyz;
   vec3 relief = artRoadNormal(cell, texelFetch(resolvedData, cell, 0).x, geometric);
-  for (int i = 0; i < MAX_EMITTERS; i++) {
-    if (i >= emitterCount) break;
+  while (candidates != 0u) {
+    // The lowest set bit is an exact power of two. Its float exponent gives the original emitter index.
+    uint bit = candidates & (0u - candidates);
+    int i = int(floatBitsToUint(float(bit)) >> 23u) - 127;
+    candidates ^= bit;
     vec4 s = emitterScreen[i];
     int dx = cell.x - int(floor(s.x));
-    if (float(abs(dx)) > s.w + 6. || float(cell.y) > s.y + .5) continue;
+    if (float(abs(dx)) > s.w + ${LAMP_COLUMN_MARGIN}. || float(cell.y) > s.y + .5) continue;
     float far = 1. - smoothstep(.4 * lampColumnParams.w, lampColumnParams.w, s.z);
     if (far <= 0.) continue;
     vec3 light = emitterWorld[i].xyz - world;
@@ -1973,20 +1985,33 @@ void composite() {
   vec3 local = vec3(0.);
   // Past 32 cells every other row, past 96 every fourth (refine round 4): the far street's lights mirror near the
   // horizon, and the cutscene-style repaints run every light's streak to the bottom of the frame (up to 224 cells).
-  for (int k = -8; k <= 96; k++) {
-    int dy = k <= 32 ? k : k <= 64 ? 32 + (k - 32) * 2 : 96 + (k - 64) * 4;
-    if (dy < -up || dy > down) continue;
-    ivec2 source = at + ivec2(jx, dy);
-    if (source.y < 0 || source.y >= int(artSize.y)) continue;
-    vec4 trace = texelFetch(wetTrace, source, 0);
-    float reach = float(dy >= 0 ? down : up) + 1.;
-    if (dy == 0) local = trace.rgb;
-    // Only lights and lit panels stretch into columns; dimmer reflections
-    // (poles, walls, sky) stay in their own cell instead of becoming streaks.
-    float emitter = trace.a < 0. ? 0. : smoothstep(columnSource.x * columnDay, columnSource.y * columnDay, artLuminance(trace.rgb) * surfaceExposure);
-    vec3 value = trace.rgb * (1. - pow(abs(float(dy)) / reach, columnFade)) * (dy == 0 ? 1. : emitter);
-    float luminance = artLuminance(value);
-    if (luminance > strongest) { strongest = luminance; column = value; bestDy = dy; stretched = emitter > .5; }
+  // Traverse source rows in the same bottom-to-top order, so equal brightness keeps its first source.
+  int bottom = max(0, at.y - up), top = min(int(artSize.y) - 1, at.y + down);
+  int first = bottom >> 5, last = top >> 5;
+  int sourceX = at.x + jx;
+  for (int word = first; word <= last; word++) {
+    uint rows = 0xffffffffu;
+    if (useEmitterRows && sourceX >= 0 && sourceX < int(artSize.x)) {
+      rows = texelFetch(wetEmitterRows, ivec2(sourceX, word), 0).r;
+      if (word == (at.y >> 5)) rows |= 1u << uint(at.y & 31);
+    }
+    if (word == first) rows &= 0xffffffffu << uint(bottom & 31);
+    if (word == last) rows &= 0xffffffffu >> uint(31 - (top & 31));
+    while (rows != 0u) {
+      uint bit = rows & (0u - rows);
+      rows ^= bit;
+      // An isolated power of two is exactly representable, so its binary exponent is its row index.
+      int y = word * 32 + int(floatBitsToUint(float(bit)) >> 23u) - 127;
+      int dy = y - at.y;
+      if (dy > 32 && (dy & (dy <= 96 ? 1 : 3)) != 0) continue;
+      vec4 trace = texelFetch(wetTrace, ivec2(sourceX, y), 0);
+      float reach = float(dy >= 0 ? down : up) + 1.;
+      if (dy == 0) local = trace.rgb;
+      float emitter = columnEmitter(trace);
+      vec3 value = trace.rgb * (1. - pow(abs(float(dy)) / reach, columnFade)) * (dy == 0 ? 1. : emitter);
+      float luminance = artLuminance(value);
+      if (luminance > strongest) { strongest = luminance; column = value; bestDy = dy; stretched = emitter > .5; }
+    }
   }
   vec3 ray = artWorldRay(vec2(cell) + .5);
   float cosine = abs(dot(ray, artRoadNormal(cell, depth, texelFetch(normals, cell, 0).xyz)));
@@ -2622,6 +2647,9 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   let surfaceIndex = 0, surfaceFrame = -2;
   const traceTarget = artTarget(THREE.HalfFloatType, 'SORA pixel-art wet reflection trace');
   const spreadTarget = artTarget(THREE.HalfFloatType, 'SORA pixel-art wet reflection ripple spread');
+  // One bit for each of 32 consecutive rows in the widened reflection trace.
+  const emitterRowsTarget = artTarget(THREE.UnsignedIntType, 'SORA pixel-art reflection source rows');
+  emitterRowsTarget.texture.format = THREE.RedIntegerFormat;
   // HDR with the reflections (0; alpha: reflection share + 1 on road paint) and, when deps.grade is given, its graded OKLab (1).
   const wetTarget = artTarget(THREE.HalfFloatType, 'SORA pixel-art wet HDR', 2);
   // Image + history pairs that alternate: one is written, the other's history is read.
@@ -2664,6 +2692,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const compositeUniforms = {
     roadRelief,
     roadSpeedSmooth: { value: SURFACE_DEFAULTS.roadSpeedSmooth },
+    wetEmitterRows: { value: emitterRowsTarget.texture }, useEmitterRows: { value: false },
     wetTrace: { value: traceTarget.texture }, columnParams: { value: new THREE.Vector4() },
     sheenParams: { value: new THREE.Vector3() }, columnSource: { value: new THREE.Vector2(0.5, 1) }, columnDay: { value: 1 }, reflectionKnee: { value: new THREE.Vector2(0, 1) }, columnFade: { value: 1 }, troughMirror: { value: 0 }, wetFresnelFloor: { value: 0 },
     rippleParams: { value: new THREE.Vector4(1, 4.5, 4, .42) }, ripplePebbles: { value: .05 }, rippleFar: { value: new THREE.Vector3(2.5, 11, 12) },
@@ -2673,6 +2702,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     fleckParams: { value: new THREE.Vector4() },
     fleckShape: { value: new THREE.Vector3() }, groundAmbientTint: { value: new THREE.Vector3(1, 1, 1) }, groundAmbientLevel: { value: .3 },
     emitterCount: { value: 0 },
+    lampColumnBins: { value: new Uint32Array(LAMP_COLUMN_BINS) },
     emitterScreen: { value: Array.from({ length: MAX_GROUND_EMITTERS }, () => new THREE.Vector4()) },
     emitterWorld: { value: Array.from({ length: MAX_GROUND_EMITTERS }, () => new THREE.Vector4()) },
     emitterColour: { value: Array.from({ length: MAX_GROUND_EMITTERS }, () => new THREE.Vector3()) },
@@ -2713,6 +2743,10 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const surfaceMaterial = stageMaterial('SORA pixel-art surfaces', shared, SURFACE_FRAGMENT, surfaceUniforms);
   const traceMaterial = stageMaterial('SORA pixel-art wet trace', shared, TRACE_FRAGMENT, traceUniforms);
   const spreadMaterial = stageMaterial('SORA pixel-art wet ripple spread', shared, SPREAD_FRAGMENT, spreadUniforms);
+  const emitterRowsMaterial = stageMaterial('SORA pixel-art reflection source rows', shared, EMITTER_ROWS_FRAGMENT, {
+    wetTrace: compositeUniforms.wetTrace, columnSource: compositeUniforms.columnSource, columnDay: compositeUniforms.columnDay,
+    surfaceExposure: deps.exposure,
+  });
   const compositeMaterial = stageMaterial('SORA pixel-art wet composite', shared, COMPOSITE_FRAGMENT, compositeUniforms);
   // The temporal match distance uses the band offset exactly as quantize did.
   const temporalMaterial = stageMaterial('SORA pixel-art temporal', shared,
@@ -2720,6 +2754,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const sparkleMaterial = stageMaterial('SORA pixel-art wet sparkles', shared, SPARKLE_FRAGMENT, sparkleUniforms);
   const scrollMaterial = stageMaterial('SORA pixel-art ground scroll', shared, SCROLL_FRAGMENT, scrollUniforms);
 
+  let emitterRowsInitialized = false;
   let wetness = 0.6, rain = 0, wetOn = true, dampBase = SURFACE_DEFAULTS.wetDampBase, nightLevel = 1, columnDay = SURFACE_DEFAULTS.wetColumnDay;
   let fleckDensity = SURFACE_DEFAULTS.fleckDensity, fleckWetCut = SURFACE_DEFAULTS.fleckWetCut;
   const cameraTravel = createCameraTravel();
@@ -2739,6 +2774,8 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     setSize(grid: PixelArtGrid) {
       for (const target of [...surfaceTargets, traceTarget, spreadTarget, wetTarget, ...historyTargets]) target.setSize(grid.artWidth, grid.artHeight);
       for (const target of scrollTargets) target.setSize(1, grid.artHeight);
+      emitterRowsTarget.setSize(grid.artWidth, Math.ceil(grid.artHeight / 32));
+      emitterRowsInitialized = false;
       historyReset = true;
       scrollReset = true;
     },
@@ -2839,6 +2876,14 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       // Ripple spread (refine round 4), when on: the composite stretches the widened reflections.
       if (spreadUniforms.spreadParams.value.x >= 0.5) frame.draw(spreadMaterial, spreadTarget);
       compositeUniforms.wetTrace.value = spreadUniforms.spreadParams.value.x >= 0.5 ? spreadTarget.texture : traceTarget.texture;
+      // Index long columns when the road has a wet base. On dry ground only isolated water needs the search.
+      const indexRows = wetOn && surfaceUniforms.wetParams.value.z > 0 && compositeUniforms.columnParams.value.x >= 32;
+      compositeUniforms.useEmitterRows.value = indexRows;
+      // Initialize the integer attachment even on a dry start, so its sampler has a matching format.
+      if (indexRows || !emitterRowsInitialized) {
+        frame.draw(emitterRowsMaterial, emitterRowsTarget);
+        emitterRowsInitialized = true;
+      }
       frame.draw(compositeMaterial, wetTarget);
       shared.hdr.value = wetTarget.textures[0]!;
       reflectReady.value = 1;
@@ -2847,7 +2892,10 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
         deps.grade.done.value = true;
       }
     },
-    dispose() { traceMaterial.dispose(); spreadMaterial.dispose(); compositeMaterial.dispose(); traceTarget.dispose(); spreadTarget.dispose(); wetTarget.dispose(); },
+    dispose() {
+      traceMaterial.dispose(); spreadMaterial.dispose(); emitterRowsMaterial.dispose(); compositeMaterial.dispose();
+      traceTarget.dispose(); spreadTarget.dispose(); emitterRowsTarget.dispose(); wetTarget.dispose();
+    },
   };
 
   const temporal: PixelArtStage = {
@@ -3061,12 +3109,22 @@ export function lampColumnScreen(viewProjection: THREE.Matrix4, x: number, y: nu
   const depth = clip.w;
   const column = (clip.x / clip.w * 0.5 + 0.5) * size.x, mirror = (clip.y / clip.w * 0.5 + 0.5) * size.y;
   const width = THREE.MathUtils.clamp(widthMetres / Math.max(cellScale * depth, 1e-6), 1, Math.max(1, maxWidth));
-  if (column < -width - 6 || column > size.x + width + 6) return false;
+  if (column < -width - LAMP_COLUMN_MARGIN || column > size.x + width + LAMP_COLUMN_MARGIN) return false;
   clip.set(x, groundY, z, 1).applyMatrix4(viewProjection);
   const top = clip.w > 0.2 ? Math.min((clip.y / clip.w * 0.5 + 0.5) * size.y, size.y + 64) : size.y + 64;
   if (top < 0 || top < mirror - 1) return false;
   out.set(column, top, depth, width);
   return true;
+}
+
+/** Index every strip that contains a cell inside the shader's horizontal column test. */
+export function addLampColumnToBins(bins: Uint32Array, index: number, screenX: number, halfWidth: number, artWidth: number): void {
+  // Projection is in doubles. Match the floats uploaded to WebGL before taking the integer limits.
+  const centre = Math.floor(Math.fround(screenX));
+  const reach = Math.floor(Math.fround(Math.fround(halfWidth) + LAMP_COLUMN_MARGIN));
+  const first = Math.max(0, Math.floor((centre - reach) * bins.length / artWidth));
+  const last = Math.min(bins.length - 1, Math.floor((centre + reach) * bins.length / artWidth));
+  for (let bin = first; bin <= last; bin++) bins[bin] = bins[bin]! | (1 << index);
 }
 
 /**
@@ -3081,6 +3139,7 @@ function createGroundLights(
   surface: { poolPosition: THREE.IUniform<THREE.Vector4[]>; poolDirection: THREE.IUniform<THREE.Vector4[]>;
     poolShape: THREE.IUniform<THREE.Vector4[]>; groundAmbient: THREE.IUniform<number> },
   composite: { groundAmbientTint: THREE.IUniform<THREE.Vector3>; groundAmbientLevel: THREE.IUniform<number>; emitterCount: THREE.IUniform<number>;
+    lampColumnBins: THREE.IUniform<Uint32Array>;
     emitterScreen: THREE.IUniform<THREE.Vector4[]>; emitterWorld: THREE.IUniform<THREE.Vector4[]>;
     emitterColour: THREE.IUniform<THREE.Vector3[]> },
 ) {
@@ -3144,12 +3203,15 @@ function createGroundLights(
      */
     projectEmitters(camera: THREE.Camera, size: THREE.Vector2, cellScale: number, gain: number, maxWidth: number, on: boolean) {
       let count = 0;
+      const bins = composite.lampColumnBins.value;
+      bins.fill(0);
       if (on) {
         viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
         for (let i = 0; i < emitters; i++) {
           const e = emitterPosition[i]!, r = emitterRadiance[i]!;
-          if (!lampColumnScreen(viewProjection, e.x, e.y, e.z, e.w, r.w, size, cellScale, emitterCells[i]! > 0 ? emitterCells[i]! : maxWidth,
-            composite.emitterScreen.value[count]!)) continue;
+          const screen = composite.emitterScreen.value[count]!;
+          if (!lampColumnScreen(viewProjection, e.x, e.y, e.z, e.w, r.w, size, cellScale, emitterCells[i]! > 0 ? emitterCells[i]! : maxWidth, screen)) continue;
+          addLampColumnToBins(bins, count, screen.x, screen.w, size.x);
           // A stable seed per emitter (its world position), so rows keep their dashes.
           const seed = Math.abs(Math.sin(e.x * 12.9898 + e.z * 78.233) * 43758.5453) % 1;
           composite.emitterWorld.value[count]!.set(e.x, e.y, e.z, seed);

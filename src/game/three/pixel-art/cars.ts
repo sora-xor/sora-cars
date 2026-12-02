@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CLUB_ITEMS } from '../../catalog';
 import { LIVERIES } from '../../rules';
 import type { PixelArtGrid } from './grid';
-import { LINE_COLOURS, LINEWORK_COMMON, nearestPaletteIndex } from './linework';
+import { GLINTS_GLSL, LINE_COLOURS, LINEWORK_COMMON, nearestPaletteIndex } from './linework';
 import { oklabFromHex, type PixelPalette } from './palette';
 import {
   artTarget, stageMaterial,
@@ -670,7 +670,7 @@ bool litPanelEdge(ivec2 c, int id) {
   return L >= max(carRim.y, carEdgeLit) && L - edgeLab(c + ivec2(0, 1)).x >= carEdge.y && L >= edgeLab(c - ivec2(0, 1)).x - .04;
 }
 bool heldGlint(ivec2 c) { return artHistoryReady > .5 && (int(texelFetch(history, artClamp(c), 0).a * 255. + .5) & 64) != 0; }
-void main() {
+void drawCarLines() {
   ivec2 cell = artCell();
   vec4 current = texelFetch(image, cell, 0);
   vec4 prior = texelFetch(marks, cell, 0);
@@ -965,6 +965,8 @@ void main() {
 export interface Cars {
   /** carMask (after normals), carPaint (after grade), carLines (after lines). */
   readonly stages: { readonly mask: PixelArtStage; readonly paint: PixelArtStage; readonly lines: PixelArtStage };
+  /** Draws car lines and street glints together if the car mask is ready. */
+  renderLinesWithGlints(frame: PixelArtFrame): boolean;
   /** Car options plus the linework emitter threshold (lamps are never inked or smoothed). */
   configure(options: CarOptions & { emitterThreshold: number }): void;
   /** Livery colour (sRGB hex) of a mover slot; cached, so calling it every frame costs a string compare. */
@@ -983,6 +985,8 @@ export interface CarDependencies {
     keyLightScreen: THREE.IUniform<THREE.Vector3>;
     lineSkipCars: THREE.IUniform<number>;
   };
+  /** Live street glint thresholds when the linework stage is present. */
+  glints?: Record<string, THREE.IUniform>;
   /** The quantize stage's band uniforms (carBandStreaks). */
   band: Record<string, THREE.IUniform>;
 }
@@ -1158,7 +1162,17 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
   const maskMaterial = stageMaterial('SORA pixel-art car mask', shared, MASK_FRAGMENT, maskUniforms);
   const paintMaterial = stageMaterial('SORA pixel-art car paint', shared, PAINT_FRAGMENT, paintUniforms);
   const toneMaterial = stageMaterial('SORA pixel-art car tone', shared, TONE_FRAGMENT, toneUniforms);
-  const linesMaterial = stageMaterial('SORA pixel-art car lines', shared, LINES_FRAGMENT, linesUniforms);
+  const linesMaterial = stageMaterial('SORA pixel-art car lines', shared,
+    `${LINES_FRAGMENT}
+void main() { drawCarLines(); }`, linesUniforms);
+  // The car mask partitions these adjacent passes: each shader writes exclusively on its side.
+  const combinedMaterial = deps.glints && stageMaterial('SORA pixel-art car lines and glints', shared, /* glsl */ `
+${LINES_FRAGMENT}
+${GLINTS_GLSL}
+void main() {
+  if (artCarId(artCell()) > 0) drawCarLines();
+  else drawStreetGlints();
+}`, { ...linesUniforms, ...deps.glints });
   let glassReach = CAR_DEFAULTS.carGlassReach;
   let paintRan = false;
 
@@ -1205,28 +1219,36 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
     },
     dispose() { paintMaterial.dispose(); toneMaterial.dispose(); for (const target of toneTargets) target.dispose(); },
   };
+  function renderLines(frame: PixelArtFrame, material: THREE.RawShaderMaterial) {
+    projectTaillights(frame);
+    // Material edges are judged on the grade before carPaint flattened it;
+    // carPaint's glint flags (graded alpha) exist only when it ran.
+    linesUniforms.carGradedSource.value = paintRan ? paintUniforms.carGradedIn.value : frame.uniforms.graded.value;
+    linesUniforms.carPaintOn.value = paintRan ? 1 : 0;
+    // The tone pass (carPaint) wrote this frame's held plate steps.
+    linesUniforms.carTone.value = paintUniforms.carTone.value;
+    linesUniforms.carToneReady.value = paintRan ? 1 : 0;
+    frame.draw(material, linesTarget);
+    frame.uniforms.image.value = linesTarget.textures[0]!;
+    frame.uniforms.marks.value = linesTarget.textures[1]!;
+  }
   const lines: PixelArtStage = {
     name: 'carLines', enabled: true,
     setSize() { /* sized by the mask stage */ },
     render(frame) {
       if (shared.artCarsReady.value < 0.5) return;
-      projectTaillights(frame);
-      // Material edges are judged on the grade before carPaint flattened it;
-      // carPaint's glint flags (graded alpha) exist only when it ran.
-      linesUniforms.carGradedSource.value = paintRan ? paintUniforms.carGradedIn.value : frame.uniforms.graded.value;
-      linesUniforms.carPaintOn.value = paintRan ? 1 : 0;
-      // The tone pass (carPaint) wrote this frame's held plate steps.
-      linesUniforms.carTone.value = paintUniforms.carTone.value;
-      linesUniforms.carToneReady.value = paintRan ? 1 : 0;
-      frame.draw(linesMaterial, linesTarget);
-      frame.uniforms.image.value = linesTarget.textures[0]!;
-      frame.uniforms.marks.value = linesTarget.textures[1]!;
+      renderLines(frame, linesMaterial);
     },
-    dispose() { linesMaterial.dispose(); },
+    dispose() { linesMaterial.dispose(); combinedMaterial?.dispose(); },
   };
 
   return {
     stages: { mask, paint, lines },
+    renderLinesWithGlints(frame) {
+      if (!combinedMaterial || shared.artCarsReady.value < 0.5 || deps.key.lineSkipCars.value <= 0.5) return false;
+      renderLines(frame, combinedMaterial);
+      return true;
+    },
     configure(o) {
       mask.enabled = o.carMask > 0;
       paint.enabled = mask.enabled && o.carPaint > 0;

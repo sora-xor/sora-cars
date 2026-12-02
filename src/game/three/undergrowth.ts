@@ -29,8 +29,20 @@ export interface UnderstoryField {
   dispose(): void;
 }
 
+/** Start a planting pass on the same ground. Clipping earlier plants can shift the later
+ * seeded positions, so only a matching pair of coordinates reuses its previous elevation. */
+export function retainedPlantHeights(samples: number[], ground: (x: number, z: number) => number): (x: number, z: number) => number {
+  let offset = 0;
+  return (x, z) => {
+    const i = offset; offset += 3;
+    if (samples[i] === x && samples[i + 1] === z) return samples[i + 2]!;
+    const height = ground(x, z);
+    samples[i] = x; samples[i + 1] = z; samples[i + 2] = height;
+    return height;
+  };
+}
+
 interface Plant { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial }
-const ROOT = `${import.meta.env.BASE_URL}assets/models/understory/`;
 let templates: Promise<Plant[]> | undefined;
 
 function random(seed: number): () => number {
@@ -40,12 +52,13 @@ function random(seed: number): () => number {
 }
 
 async function loadPlants(): Promise<Plant[]> {
+  const root = `${import.meta.env.BASE_URL}assets/models/understory/`;
   const loader = new GLTFLoader(), textureLoader = new ManagedTextureLoader();
   const ids = ['fern_02', 'grass_medium_01'];
   const sources = await Promise.all(ids.map(async id => {
     const [gltf, alpha] = await Promise.all([
-      loader.loadAsync(`${ROOT}${id}/${id}_2k.gltf`),
-      textureLoader.loadAsync(`${ROOT}${id}/textures/${id}_alpha_2k.png`),
+      loader.loadAsync(`${root}${id}/${id}_2k.gltf`),
+      textureLoader.loadAsync(`${root}${id}/textures/${id}_alpha_2k.png`),
     ]);
     alpha.flipY = false; alpha.colorSpace = THREE.NoColorSpace; alpha.anisotropy = 4;
     const first = gltf.scene.children.find(object => object instanceof THREE.Mesh) as THREE.Mesh;

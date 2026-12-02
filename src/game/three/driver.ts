@@ -42,15 +42,22 @@ async function source(): Promise<THREE.Group> {
     // extra skinned shadow draws for a figure fully enclosed by that shell.
     object.castShadow = false;
     object.receiveShadow = true;
-    if (object instanceof THREE.SkinnedMesh) {
-      object.computeBoundingBox();
-      object.computeBoundingSphere();
-    }
+    if (object instanceof THREE.SkinnedMesh) setPosedBounds(object);
     object.frustumCulled = true;
   });
   await Promise.all(simplified);
   scene.name = 'DetailedSeatedDriver';
   return scene;
+}
+
+/** Box and sphere use the same posed vertices, including morph and skin influences. */
+function setPosedBounds(mesh: THREE.SkinnedMesh): void {
+  const box = mesh.boundingBox = new THREE.Box3(), sphere = mesh.boundingSphere = new THREE.Sphere();
+  const point = new THREE.Vector3(), count = mesh.geometry.getAttribute('position').count;
+  for (let i = 0; i < count; i++) {
+    mesh.getVertexPosition(i, point);
+    box.expandByPoint(point); sphere.expandByPoint(point);
+  }
 }
 
 export interface DetailedDriver {
@@ -65,8 +72,18 @@ export async function createDetailedDriver(): Promise<DetailedDriver> {
   const group = clone(await sourcePromise) as THREE.Group;
   const bones = new Map<string, THREE.Bone>();
   const rest = new Map<THREE.Bone, THREE.Quaternion>();
+  const rigs = new Map<THREE.Matrix4[], THREE.Skeleton>();
   group.traverse(object => {
     if (object instanceof THREE.Mesh && detailLevels(object.geometry)) selectDetailByScreen(object);
+    if (object instanceof THREE.SkinnedMesh) {
+      // SkeletonUtils clones a palette per mesh, including the driver's clothes and hair on the same bones.
+      const rig = object.skeleton, existing = rigs.get(rig.boneInverses);
+      if (existing && existing.bones.length === rig.bones.length && existing.bones.every((bone, i) => bone === rig.bones[i])) {
+        object.skeleton = existing;
+      } else {
+        rigs.set(rig.boneInverses, rig);
+      }
+    }
     if (!(object instanceof THREE.Bone)) return;
     bones.set(object.name, object);
     rest.set(object, object.quaternion.clone());

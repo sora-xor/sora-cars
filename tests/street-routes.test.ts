@@ -218,14 +218,14 @@ test('the autumn wood, fallen leaves and shrubs lie only along a route\u2019s au
   const build = (l: ReturnType<typeof layout>, from: number, to: number) => {
     const b = new CityMeshBuilder(0, 0); buildStreet(b, l, from, to);
     // Shrubs lie in the ground's mesh; the fallen leaves in their own (finish pass, round nine).
-    const meshes = b.finish(), ground = meshes.get('ground'), leaves = meshes.get('leaf');
+    const meshes = b.finish(), ground = meshes.get('ground')?.toNonIndexed(), leaves = meshes.get('leaf')?.toNonIndexed();
     const positions = [ground, leaves].flatMap(mesh => mesh ? [mesh.getAttribute('position')] : []);
     const position = positions.length ? { count: positions.reduce((sum, a) => sum + a.count, 0),
       getY: (i: number) => { for (const a of positions) { if (i < a.count) return a.getY(i); i -= a.count; } return 0; } } : undefined;
     const plants = Array.from({ length: b.flora.length / FLORA_STRIDE }, (_, i) => ({ kind: b.flora[i * FLORA_STRIDE]!, x: b.flora[i * FLORA_STRIDE + 1]!,
       y: b.flora[i * FLORA_STRIDE + 2]!, z: b.flora[i * FLORA_STRIDE + 3]! }));
     return { triangles: (position?.count ?? 0) / 3, low: position ? Math.min(...Array.from({ length: position.count }, (_, i) => position.getY(i))) : 0, plants,
-      stone: (meshes.get('stone')?.getAttribute('position').count ?? 0) / 3, leaves };
+      stone: (meshes.get('stone')?.index?.count ?? 0) / 3, leaves };
   };
   const autumn = { litter: [[start, start + 600]] }, littered = layout(autumn), bare = layout({});
   const before = build(littered, start - 160, start - 80);
@@ -465,7 +465,7 @@ test('Kyoto draws the Biwa canal at Okazaki on its real course: water under Keir
     buildOpenGround(b, layout, p, p + layout.chunkLength); buildStreet(b, layout, p, p + layout.chunkLength);
     for (let i = 0; i < b.flora.length; i += FLORA_STRIDE)
       if (canalDistance(canals, b.flora[i + 1]!, b.flora[i + 3]!) < CANAL_COPING) plantsIn++;
-    const meshes = b.finish(), w = meshes.get('water'), stone = meshes.get('stone');
+    const meshes = b.finish(), w = meshes.get('water')?.toNonIndexed(), stone = meshes.get('stone')?.toNonIndexed();
     if (w) for (let i = 0; i < w.getAttribute('position').count; i++) {
       const at = w.getAttribute('position');
       if (canalDistance(canals, at.getX(i), at.getZ(i)) < .01) water++;

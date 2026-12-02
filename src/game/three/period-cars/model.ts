@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import { projectCarDecal } from '../car-decal';
 import { TINT_HEX, buildColours, resolvedBuild, type CarBuild, type Tint } from '../../car-builds';
 import type { CarModel } from '../car';
 import { BODY_SPECS, type ProceduralBody } from './bodies';
@@ -287,8 +287,7 @@ function bodyDecals(template: ReturnType<typeof bodyTemplate>, frame: BodyFrame,
     const project = (targets: readonly { geometry: THREE.BufferGeometry; part: number }[], at: THREE.Vector3, rotation: THREE.Euler, size: THREE.Vector3) => {
       const out: { geometry: THREE.BufferGeometry; part: number }[] = [];
       for (const target of targets) {
-        const mesh = new THREE.Mesh(target.geometry); mesh.updateMatrixWorld(true);
-        const decal = new DecalGeometry(mesh, at, rotation, size);
+        const decal = projectCarDecal(target.geometry, at, rotation, size);
         if (decal.getAttribute('position').count) out.push({ geometry: decal, part: target.part }); else decal.dispose();
       }
       return out;

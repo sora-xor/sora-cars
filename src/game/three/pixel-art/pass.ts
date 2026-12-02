@@ -249,6 +249,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   shared.sceneDepth.value = targets.scene.depthTexture;
   shared.resolvedColor.value = targets.resolved.textures[0]!;
   shared.resolvedData.value = targets.resolved.textures[1]!;
+  shared.materialCoverage.value = targets.resolved.textures[2]!;
   shared.normals.value = targets.normals.texture;
 
   const lut = createLutBuilder(shared);
@@ -264,12 +265,12 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   const { surface, reflect, temporal, sparkle } = surfaces.stages;
   linework.setLampHeads(surfaces.lampHeads);
   const cars = createCars(shared, PIXEL_PALETTE, { movers: surfaces.movers, exposure: grade.uniforms.toneMappingExposure,
-    key: linework.carHandoff, band: quantize.uniforms });
+    key: linework.carHandoff, band: quantize.uniforms, glints: linework.glintUniforms });
   const accumulate = createAccumulate(shared, { movers: surfaces.movers, speedParams: surfaces.speedParams, reflectReady: surfaces.reflectReady,
     scrollRows: surfaces.scrollRows, scrollParams: surfaces.scrollParams, band: quantize.uniforms });
-  const [lines, ...afterLines] = linework.stages;
+  const [lines, glints, ...afterGlints] = linework.stages;
   const stages: PixelArtStage[] = [resolve.stage, createNormalStage(shared), cars.stages.mask, surface, reflect, grade.stage,
-    cars.stages.paint, accumulate.stage, quantize.stage, temporal, lines!, cars.stages.lines, ...afterLines, sparkle];
+    cars.stages.paint, accumulate.stage, quantize.stage, temporal, lines!, cars.stages.lines, glints!, ...afterGlints, sparkle];
   const quad = new FullScreenQuad();
   const compileGeometry = new THREE.PlaneGeometry(2, 2), compileCamera = new THREE.Camera();
   let compiling: Promise<unknown>[] | null = null;
@@ -303,6 +304,20 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     beginImageWrite: () => targets.images[1 - imageIndex]!,
     endImageWrite: () => { imageIndex = 1 - imageIndex; shared.image.value = targets.images[imageIndex]!.texture; },
   };
+
+  function renderStages(list: readonly PixelArtStage[], count: number) {
+    for (let i = 0; i < count; i++) {
+      const stage = list[i]!;
+      if (!stage.enabled) continue;
+      // An inserted stage between the two must see the ordinary car output.
+      if (stage === cars.stages.lines && i + 1 < count && list[i + 1] === glints && glints?.enabled
+        && cars.renderLinesWithGlints(frame)) {
+        i++;
+      } else {
+        stage.render(frame);
+      }
+    }
+  }
 
   let night = 0;
   let roadWetness = 1;
@@ -460,7 +475,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
         shared.hdr.value = shared.resolvedColor.value;
         shared.image.value = targets.images[imageIndex]!.texture;
         for (const stage of stages) stage.beginFrame?.(frame);
-        for (const stage of stages) if (stage.enabled) stage.render(frame);
+        renderStages(stages, stages.length);
         if (debug.stage.enabled) debug.stage.render(frame);
 
         renderer.setRenderTarget(null);
@@ -559,7 +574,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
         shared.hdr.value = shared.resolvedColor.value;
         shared.image.value = targets.images[imageIndex]!.texture;
         for (const stage of stages) stage.beginFrame?.(frame);
-        for (let i = 0; i < count; i++) active[i]!.render(frame);
+        renderStages(active, count);
         renderer.setRenderTarget(null);
         renderer.setViewport(0, 0, grid!.outputWidth, grid!.outputHeight);
         draw(upscale.material, null);

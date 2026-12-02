@@ -190,7 +190,7 @@ function getStreetHistory(): StreetReplay[] {
 }
 function syncStreetTools(): void {
   if (view !== 'street') return;
-  document.querySelector<HTMLElement>('#race-tools')!.hidden = !['countdown', 'driving', 'paused'].includes(street.state.phase);
+  document.querySelector<HTMLElement>('#race-tools')!.hidden = !['countdown', 'driving', 'paused'].includes(street.phase);
   document.querySelector<HTMLElement>('#touch-controls')!.hidden = !street.activeInput;
   if (street.activeInput) return;
   touch.clear(); document.querySelectorAll('[data-control].pressed').forEach(button => button.classList.remove('pressed'));
@@ -494,7 +494,7 @@ function draw(): void {
   }
   if (view === 'street') {
     street.draw(elapsed);
-    const state = readSceneReadiness(canvas), phase = street.state.phase;
+    const state = readSceneReadiness(canvas), phase = street.phase;
     sceneCover.update(phase === 'loading' || phase === 'error' ? { ...state, status: phase === 'error' ? 'failed' : 'loading' } : state.status === 'ready' ? null : state);
     return;
   }
@@ -860,6 +860,30 @@ declare global {
     soraCars: { startStreet: () => Promise<void>; finishStreetPractice: () => Promise<void>; state: () => RaceState; startPractice: () => void; setTrack: (id: number) => void; finishPractice: () => void; };
   }
 }
-window.render_game_to_text = () => JSON.stringify({ mode: view, graphics: { ...readSceneReadiness(canvas), downloads: assetDownloadProgress(), preparing: localScenePreparing || view === 'street' && street.state.phase === 'loading' }, nativeProof: view === 'prove' ? nativeProof.state : null, proofWorkshop: view === 'proofs' ? proofWorkshop.state : null, garage: garage.state, garageTech: { ...tuning.state, raceTuned: raceTunes !== null, raceField, award: lastAward }, soundtrack: records.state, story: { unlockedChapter, activeChapter: storyRun, resultChapter: storyResult, cutscene: view === 'cutscene' ? cutscene.state : null }, paused, replay: !!replay, replayCamera: replay ? replayCameras[replayCamera] : null, spectating: !!spectator, track: TRACKS[trackId]!.name, tick: currentRace.tick, countdown: Math.max(0, countdown), coordinates: 'progress:mm along track; x:mm rightward from road center; speed:mm/tick;30Hz', names: raceNames, playerSlot, player: currentRace.cars[playerSlot], cars: currentRace.cars, position: raceResultPlaces(currentRace).get(playerSlot), controls, gamepadActive, music: audio.musicEnabled, musicState: audio.musicState, drivingSound: audio.driveState, environment: { rain: arcadeEnvironmentAt(currentRace.trackId, currentRace.tick).rain, wind: arcadeEnvironmentAt(currentRace.trackId, currentRace.tick).wind, contacts: environmentContacts(currentRace), nearby: arcadeEnvironmentAt(currentRace.trackId, currentRace.tick).objects.filter(object => Math.abs(object.progress - currentRace.cars[playerSlot]!.progress) < 100000) }, network: chain.state.phase, stakeEnabled: chain.canStake, previousView, street: view === 'street' ? street.state : null, ...(view === 'street' ? { tick: street.state.fullStreetState?.tick ?? 0, track: STREET_ROUTES.find(route => route.id === streetRoute)?.name ?? streetRoute, replay: street.state.replay, replayCamera: street.state.replay ? street.state.camera : null, playerSlot: street.state.playerSlot, names: street.state.names, coordinates: 'progressMm/lateralMm:mm; speedMmPerTick:mm/tick at30Hz; body/velocity yaw:microturn', position: street.state.fullStreetState?.cars[street.state.playerSlot]?.rank ?? null, player: street.state.fullStreetState?.cars[street.state.playerSlot] ?? null, cars: street.state.fullStreetState?.cars ?? [], paused: street.state.phase === 'paused', countdown: street.state.countdown, environment: null, stakeEnabled: false } : {}) });
+window.render_game_to_text = () => {
+  const streetState = view === 'street' ? street.state : null;
+  const environment = arcadeEnvironmentAt(currentRace.trackId, currentRace.tick);
+  return JSON.stringify({
+    mode: view, graphics: { ...readSceneReadiness(canvas), downloads: assetDownloadProgress(), preparing: localScenePreparing || streetState?.phase === 'loading' },
+    nativeProof: view === 'prove' ? nativeProof.state : null, proofWorkshop: view === 'proofs' ? proofWorkshop.state : null,
+    garage: garage.state, garageTech: { ...tuning.state, raceTuned: raceTunes !== null, raceField, award: lastAward },
+    soundtrack: records.state, story: { unlockedChapter, activeChapter: storyRun, resultChapter: storyResult, cutscene: view === 'cutscene' ? cutscene.state : null },
+    paused, replay: !!replay, replayCamera: replay ? replayCameras[replayCamera] : null, spectating: !!spectator,
+    track: TRACKS[trackId]!.name, tick: currentRace.tick, countdown: Math.max(0, countdown),
+    coordinates: 'progress:mm along track; x:mm rightward from road center; speed:mm/tick;30Hz',
+    names: raceNames, playerSlot, player: currentRace.cars[playerSlot], cars: currentRace.cars, position: raceResultPlaces(currentRace).get(playerSlot),
+    controls, gamepadActive, music: audio.musicEnabled, musicState: audio.musicState, drivingSound: audio.driveState,
+    environment: { rain: environment.rain, wind: environment.wind, contacts: environmentContacts(currentRace),
+      nearby: environment.objects.filter(object => Math.abs(object.progress - currentRace.cars[playerSlot]!.progress) < 100000) },
+    network: chain.state.phase, stakeEnabled: chain.canStake, previousView, street: streetState,
+    ...(streetState ? {
+      tick: streetState.fullStreetState?.tick ?? 0, track: STREET_ROUTES.find(route => route.id === streetRoute)?.name ?? streetRoute,
+      replay: streetState.replay, replayCamera: streetState.replay ? streetState.camera : null, playerSlot: streetState.playerSlot, names: streetState.names,
+      coordinates: 'progressMm/lateralMm:mm; speedMmPerTick:mm/tick at30Hz; body/velocity yaw:microturn',
+      position: streetState.fullStreetState?.cars[streetState.playerSlot]?.rank ?? null, player: streetState.fullStreetState?.cars[streetState.playerSlot] ?? null,
+      cars: streetState.fullStreetState?.cars ?? [], paused: streetState.phase === 'paused', countdown: streetState.countdown, environment: null, stakeEnabled: false,
+    } : {}),
+  });
+};
 window.advanceTime = ms => { manualClock = true; const steps = Math.max(1, Math.ceil(ms / (1000 / 60))); for (let i = 0; i < steps; i++) update(ms / 1000 / steps); draw(); };
 window.soraCars = { startStreet: () => startStreet(), finishStreetPractice: () => street.finishPractice(), state: () => copyRace(currentRace), startPractice: () => startPractice(), setTrack: chooseTrack, finishPractice: () => { if (view !== 'race' || replay || networkRace || spectator) return; countdown = -1; while (!raceOver()) { const row = currentRace.cars.map(c => c.slot === playerSlot && !driveAI ? botControl(currentRace, c.slot) : aiControl(c.slot)); inputs.push(row); advanceRace(row); } finishSession(); } };

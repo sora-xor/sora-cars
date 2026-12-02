@@ -75,6 +75,28 @@ test('session detaches and freezes all public metadata as well as simulation inp
   assert.equal(session.step([1, 0]).cars[0]!.speedMmPerTick, 28);
 });
 
+test('sessions reuse only their own frozen bundle and keep actions and resets independent', () => {
+  const source = bundle(), first = new StreetRaceSession(source);
+  const second = new StreetRaceSession(first.bundle), separate = new StreetRaceSession(structuredClone(first.bundle));
+  assert.equal(second.bundle, first.bundle);
+  assert.notEqual(separate.bundle, first.bundle);
+  const start = second.values;
+  first.step([1, 0]);
+  assert.equal(second.values, start);
+  assert.deepEqual(second.actions, []);
+  second.step([0, 1]);
+  assert.notDeepEqual(second.values, first.values);
+  first.reset();
+  assert.equal(first.state.tick, 0);
+  assert.equal(second.state.tick, 1);
+  assert.deepEqual(second.actions, [[0, 1, 0, 0]]);
+
+  // Editing a caller's source or a shallow copy must still trigger a fresh validation.
+  source.initialOutputs = { ...source.initialOutputs, tick: 1 };
+  assert.throws(() => new StreetRaceSession(source), /genesis metadata/);
+  assert.throws(() => new StreetRaceSession({ ...first.bundle, initialOutputs: source.initialOutputs }), /genesis metadata/);
+});
+
 test('one captured action row drives both simulation and exact replay', () => {
   const session = new StreetRaceSession(bundle()), controls = [1, 0], forfeits = [0, 0];
   session.step(controls, forfeits); controls[0] = 0; forfeits[0] = 1;

@@ -33,6 +33,8 @@ export function installSpotlightEarlyOut(renderer: THREE.WebGLRenderer): void {
   const spots = guardLoop(source, '#if ( NUM_SPOT_LIGHTS > 0 )', directCall, 'directLight.visible');
   if (spots === null) return;
   const guarded = guardLoop(spots, '#if ( NUM_RECT_AREA_LIGHTS > 0 )', rectAreaCall, 'rectAreaLight.color != vec3( 0.0 )') ?? spots;
+  const shadowChunk = THREE.ShaderChunk.shadowmap_vertex;
+  const singleShadow = shadowChunk.replace('directionalShadowMatrix[ i ]', 'soraDirectionalShadow');
   installed.add(renderer);
 
   const materials = new WeakSet<THREE.Material>();
@@ -47,6 +49,23 @@ export function installSpotlightEarlyOut(renderer: THREE.WebGLRenderer): void {
       compile.call(this, shader, activeRenderer);
       if (activeRenderer === renderer) {
         shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', guarded);
+        // Three uploads a mat4 array on every material refresh. Its single-matrix path skips
+        // an unchanged value, as on the race courses sharing one directional shadow map.
+        const shadows = shader.uniforms.directionalShadowMatrix;
+        if (shadows && singleShadow !== shadowChunk && shader.vertexShader.includes('#include <shadowmap_pars_vertex>')
+          && shader.vertexShader.includes('#include <shadowmap_vertex>')) {
+          shader.uniforms.soraDirectionalShadow = { get value() { return shadows.value[0]; } };
+          shader.vertexShader = shader.vertexShader
+            .replace('#include <shadowmap_pars_vertex>', `#include <shadowmap_pars_vertex>
+              #if NUM_DIR_LIGHT_SHADOWS == 1
+                uniform mat4 soraDirectionalShadow;
+              #endif`)
+            .replace('#include <shadowmap_vertex>', `#if NUM_DIR_LIGHT_SHADOWS == 1
+              ${singleShadow}
+              #else
+                #include <shadowmap_vertex>
+              #endif`);
+        }
       }
     };
     material.customProgramCacheKey = function () {

@@ -39,6 +39,7 @@ export class PeriodCity {
   private readonly materials: Record<CityMaterialKey, THREE.Material>;
   private layout: PeriodCityLayout | null = null;
   private readonly chunks = new Map<number, Chunk>();
+  private readonly fixtureDistances: number[] = [];
   private readonly people: PeriodPeople;
   private skyline: PeriodSkyline | null = null;
   private sky: PeriodSky | null = null;
@@ -104,13 +105,16 @@ export class PeriodCity {
   update(progress: number, immediate = false, budget = 1): void {
     const layout = this.layout; if (!layout) return;
     this.frame++;
-    const { course } = layout;
-    const distance = (key: number) => {
-      let delta = (key + .5) * layout.chunkLength - progress;
-      if (course.circuit) delta = ((delta + course.length / 2) % course.length + course.length) % course.length - course.length / 2;
-      return delta < 0 ? -delta * 2 : delta;
-    };
-    const wanted = periodCityChunksNear(layout, progress).sort((a, b) => distance(a) - distance(b));
+    const wanted = periodCityChunksNear(layout, progress);
+    if (wanted.some(key => !this.chunks.has(key))) {
+      const { course } = layout;
+      const distance = (key: number) => {
+        let delta = (key + .5) * layout.chunkLength - progress;
+        if (course.circuit) delta = ((delta + course.length / 2) % course.length + course.length) % course.length - course.length / 2;
+        return delta < 0 ? -delta * 2 : delta;
+      };
+      wanted.sort((a, b) => distance(a) - distance(b));
+    }
     let built = 0;
     for (const key of wanted) {
       let chunk = this.chunks.get(key);
@@ -121,10 +125,18 @@ export class PeriodCity {
       }
       chunk.used = this.frame; chunk.group.visible = true;
     }
-    const stale = [...this.chunks].filter(([key]) => !wanted.includes(key)).sort((a, b) => a[1].used - b[1].used);
-    for (const [, chunk] of stale) chunk.group.visible = false;
-    while (stale.length && this.chunks.size > wanted.length + RETAINED_CHUNKS) {
-      const [key, chunk] = stale.shift()!; this.dispose(chunk); this.chunks.delete(key);
+    const limit = wanted.length + RETAINED_CHUNKS;
+    const evict: [number, Chunk][] | null = this.chunks.size > limit ? [] : null;
+    for (const [key, chunk] of this.chunks) if (!wanted.includes(key)) {
+      chunk.group.visible = false;
+      evict?.push([key, chunk]);
+    }
+    if (evict) {
+      evict.sort((a, b) => a[1].used - b[1].used);
+      for (const [key, chunk] of evict) {
+        if (this.chunks.size <= limit) break;
+        this.dispose(chunk); this.chunks.delete(key);
+      }
     }
     let triangles = 0, visible = 0;
     for (const chunk of this.chunks.values()) if (chunk.group.visible) { triangles += chunk.triangles; visible++; }
@@ -140,9 +152,25 @@ export class PeriodCity {
   /** Shop lights of the visible chunks, nearest first. */
   nearestFixtures(position: THREE.Vector3, count: number, out: CityFixture[] = []): CityFixture[] {
     out.length = 0;
-    for (const chunk of this.chunks.values()) if (chunk.group.visible) for (const fixture of chunk.fixtures)
-      if (fixture.position.distanceToSquared(position) < 70 ** 2) out.push(fixture);
-    out.sort((a, b) => a.position.distanceToSquared(position) - b.position.distanceToSquared(position));
+    if (count === 0) return out;
+    const distances = this.fixtureDistances;
+    for (const chunk of this.chunks.values()) if (chunk.group.visible) for (const fixture of chunk.fixtures) {
+      const distance = fixture.position.distanceToSquared(position);
+      if (!(distance < 70 ** 2)) continue;
+      // Insert into the nearest prefix. Equal distances retain chunk and fixture order.
+      let i = out.length;
+      if (i === count) {
+        if (distance >= distances[i - 1]!) continue;
+        i--;
+      }
+      while (i > 0 && distances[i - 1]! > distance) {
+        distances[i] = distances[i - 1]!;
+        out[i] = out[i - 1]!;
+        i--;
+      }
+      distances[i] = distance;
+      out[i] = fixture;
+    }
     out.length = Math.min(out.length, count);
     return out;
   }

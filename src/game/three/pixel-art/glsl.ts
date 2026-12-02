@@ -31,6 +31,7 @@ uniform mat4 artPreviousViewProjection;
 uniform float artHasPrevious;
 uniform float artTime;
 uniform sampler2D sceneColor;
+uniform sampler2D materialCoverage;
 uniform sampler2D sceneDepth;
 uniform sampler2D resolvedColor;
 uniform sampler2D resolvedData;
@@ -64,17 +65,15 @@ int artCarKind(ivec2 cell) { return artCarsReady > .5 ? int(texelFetch(cars, art
 /** Car feature under a cell, from the car's own lamp and plate boxes: 0 none, 1 taillight frame, 2 rear plate. */
 int artCarFeature(ivec2 cell) { return artCarsReady > .5 ? int(texelFetch(cars, artClamp(cell), 0).b * 255. + .5) : 0; }
 
-/** Opaque asphalt writes alpha .875; pure water (.5) and other opaque materials (1) are excluded. */
+/** Two exact sample counts in the resolve's R8 attachment, each between zero and nine. */
+int artMaterialCounts(ivec2 cell) {
+  return int(texelFetch(materialCoverage, cell, 0).r * 255. + .5);
+}
 float artRoadShare(ivec2 cell) {
-  ivec2 origin = cell * artSupersample;
-  int s = artSupersample, count = s * s;
-  float road = 0.;
-  for (int i = 0; i < 9; i++) {
-    if (i >= count) break;
-    float a = texelFetch(sceneColor, origin + ivec2(i % s, i / s), 0).a;
-    road += step(.84, a) * step(a, .91);
-  }
-  return road / float(count);
+  return float(artMaterialCounts(cell) & 15) / float(artSupersample * artSupersample);
+}
+float artWaterShare(ivec2 cell) {
+  return float(artMaterialCounts(cell) >> 4) / float(artSupersample * artSupersample);
 }
 
 /** Positive view distance along the camera axis from a [0, 1] depth sample. */

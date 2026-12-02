@@ -35,9 +35,15 @@ const fail = (message: string): never => { throw new RangeError(`Street graph: $
 function record(value: unknown, keys: readonly string[], label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) return fail(`${label} must be a JSON object`);
-  const descriptors = Object.getOwnPropertyDescriptors(value);
-  if (Reflect.ownKeys(value).length !== keys.length || keys.some(key => !Object.hasOwn(descriptors, key))
-    || Object.values(descriptors).some(d => !d.enumerable || !Object.hasOwn(d, 'value'))) return fail(`${label} has invalid fields`);
+  let matched = 0, valid = true;
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || typeof key !== 'string') continue;
+    if (keys.includes(key)) matched++;
+    if (!descriptor.enumerable || !Object.hasOwn(descriptor, 'value')) valid = false;
+  }
+  // Recheck the key count after reading descriptors, which can invoke a proxy trap.
+  if (Reflect.ownKeys(value).length !== keys.length || matched !== keys.length || !valid) return fail(`${label} has invalid fields`);
   return value as Record<string, unknown>;
 }
 
@@ -50,8 +56,11 @@ function array(value: unknown, maximum: number, label: string): readonly unknown
   return value;
 }
 
-function integer(value: unknown, low: number, high: number, label: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < low || value > high) return fail(`${label} is outside integer bounds`);
+function integer(value: unknown, low: number, high: number, label: string | number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < low || value > high) {
+    const location = typeof label === 'number' ? `node ${label}` : label;
+    return fail(`${location} is outside integer bounds`);
+  }
   return value === 0 ? 0 : value;
 }
 
@@ -125,47 +134,51 @@ function snapshotGraph(graph: StreetGraph): StreetGraph {
   const rawOutputs = array(source.outputs, MAX_PORTS, 'outputs');
   const nodes: StreetGraphNode[] = [];
   const ref = (value: unknown, index: number) => integer(value, 0, index - 1, 'backward node reference');
+  const common = ['op', 'low', 'high'];
+  const fields = {
+    input: [...common, 'input'], constant: [...common, 'value'], binary: [...common, 'a', 'b'],
+    remainder: [...common, 'a', 'divisor'], select: [...common, 'condition', 'yes', 'no'], geometry: [...common, 'field', 'progress'],
+  };
   for (let index = 0; index < rawNodes.length; index++) {
     const raw = rawNodes[index];
     if (!raw || typeof raw !== 'object' || !Object.hasOwn(raw, 'op')) return fail('node must declare an op');
     const descriptor = Object.getOwnPropertyDescriptor(raw, 'op');
     if (!descriptor || !Object.hasOwn(descriptor, 'value')) return fail('node op must be data');
     const op: unknown = descriptor.value;
-    const common = ['op', 'low', 'high'];
     let node: StreetGraphNode;
     switch (op) {
       case 'input': {
-        const value = record(raw, [...common, 'input'], `node ${index}`);
+        const value = record(raw, fields.input, `node ${index}`);
         node = { op, ...bounds(value, `node ${index}`), input: integer(value.input, 0, rawInputs.length - 1, 'input index') };
         break;
       }
       case 'constant': {
-        const value = record(raw, [...common, 'value'], `node ${index}`), range = bounds(value, `node ${index}`);
+        const value = record(raw, fields.constant, `node ${index}`), range = bounds(value, `node ${index}`);
         if (range.low !== range.high || range.low !== value.value) return fail('constant requires canonical singleton bounds');
         node = { op, ...range, value: integer(value.value, range.low, range.high, 'constant') };
         break;
       }
       case 'add': case 'subtract': case 'multiply': case 'divide': case 'less': case 'equal': {
-        const value = record(raw, [...common, 'a', 'b'], `node ${index}`), a = ref(value.a, index), b = ref(value.b, index);
+        const value = record(raw, fields.binary, `node ${index}`), a = ref(value.a, index), b = ref(value.b, index);
         if (op === 'divide' && nodes[b]!.low <= 0) return fail('division requires a strictly positive denominator range');
         node = { op, ...bounds(value, `node ${index}`), a, b };
         break;
       }
       case 'remainder': {
-        const value = record(raw, [...common, 'a', 'divisor'], `node ${index}`), a = ref(value.a, index);
+        const value = record(raw, fields.remainder, `node ${index}`), a = ref(value.a, index);
         if (nodes[a]!.low < 0) return fail('remainder requires a nonnegative operand range');
         node = { op, ...bounds(value, `node ${index}`), a, divisor: integer(value.divisor, 1, LIMIT - 1, 'remainder divisor') };
         break;
       }
       case 'select': {
-        const value = record(raw, [...common, 'condition', 'yes', 'no'], `node ${index}`);
+        const value = record(raw, fields.select, `node ${index}`);
         const condition = ref(value.condition, index), yes = ref(value.yes, index), no = ref(value.no, index);
         if (nodes[condition]!.low < 0 || nodes[condition]!.high > 1) return fail('select requires a Boolean condition range');
         node = { op, ...bounds(value, `node ${index}`), condition, yes, no };
         break;
       }
       case 'geometry': {
-        const value = record(raw, [...common, 'field', 'progress'], `node ${index}`), progress = ref(value.progress, index);
+        const value = record(raw, fields.geometry, `node ${index}`), progress = ref(value.progress, index);
         if (typeof value.field !== 'string' || !Object.hasOwn(geometryBounds, value.field)) return fail('unknown geometry field');
         if (nodes[progress]!.low < -100_000_000 || nodes[progress]!.high > 100_000_000) return fail('geometry progress range exceeds shared bounds');
         const field = value.field as StreetGraphGeometryField;
@@ -199,62 +212,197 @@ function snapshotGraph(graph: StreetGraph): StreetGraph {
   return Object.freeze({ version: 1, domain: STREET_GRAPH_DOMAIN, geometryLookup: 'unqualified', inputs, nodes: Object.freeze(nodes), outputs });
 }
 
-/** Validate and capture a graph/geometry pair once, then evaluate every node in
- * declared order. A rejected call produces no partial result or retained state.
- * Branches are dataflow operands: even unselected and unused nodes must pass.
- */
-export function createStreetGraphExecutor(graph: StreetGraph, track: CompiledStreetTrack): StreetGraphExecutor {
-  const captured = snapshotGraph(graph), geometry = snapshotTrack(track);
-  return (inputs: readonly number[]) => {
-    const rawInputs = array(inputs, MAX_PORTS, 'execution inputs');
-    if (rawInputs.length !== captured.inputs.length) return fail('execution input count mismatch');
-    const checkedInputs = rawInputs.map((value, i) => {
-      const node = captured.nodes[captured.inputs[i]!.node]!;
-      return integer(value, node.low, node.high, `input ${i}`);
-    });
-    const values: number[] = [];
-    for (let i = 0; i < captured.nodes.length; i++) {
-      const node = captured.nodes[i]!;
+const opcode = {
+  input: 0, constant: 1, add: 2, subtract: 3, multiply: 4, divide: 5,
+  less: 6, equal: 7, remainder: 8, select: 9, geometry: 10,
+} as const satisfies Record<StreetGraphNode['op'], number>;
+const geometryFields = ['heading', 'half_width', 'interval_turn', 'interval_span'] as const;
+
+/** Allocate value slots by walking the dataflow backwards. Outputs stay live through the
+ * end. At a node's definition its slot becomes available to its operands, since forward
+ * evaluation reads every operand before writing the result. */
+function compileNodes(nodes: readonly StreetGraphNode[], outputs: readonly StreetGraphPort[]) {
+  const count = nodes.length, slots = new Int32Array(count).fill(-1), free: number[] = [];
+  const command = new Uint32Array(count), a = new Uint32Array(count), b = new Uint32Array(count), c = new Uint32Array(count);
+  const low = new Float64Array(count), high = new Float64Array(count), divisors: number[] = [];
+  let slotCount = 0;
+  const slotFor = (source: number): number => {
+    if (slots[source]! < 0) slots[source] = free.pop() ?? slotCount++;
+    return slots[source]!;
+  };
+  const outputSlots = outputs.map(output => slotFor(output.node));
+  for (let i = count - 1; i >= 0; i--) {
+    const node = nodes[i]!, destination = slotFor(i);
+    free.push(destination);
+    command[i] = destination * 16 + opcode[node.op];
+    low[i] = node.low; high[i] = node.high;
+    switch (node.op) {
+      case 'constant': break; // Its validated singleton bound is the value.
+      case 'input': a[i] = node.input; break;
+      case 'remainder': a[i] = slotFor(node.a); b[i] = divisors.length; divisors.push(node.divisor); break;
+      case 'select': a[i] = slotFor(node.condition); b[i] = slotFor(node.yes); c[i] = slotFor(node.no); break;
+      case 'geometry': a[i] = slotFor(node.progress); b[i] = geometryFields.indexOf(node.field); break;
+      default: a[i] = slotFor(node.a); b[i] = slotFor(node.b); break;
+    }
+  }
+  // Four bits of the command hold the opcode. Keep wide columns when a slot or literal
+  // reference would exceed a 16-bit word. Remainder literal values retain their full precision.
+  const narrow = slotCount <= 4096 && divisors.length <= 65536;
+  const pack = (column: Uint32Array) => narrow ? new Uint16Array(column) : column;
+  return { command: pack(command), a: pack(a), b: pack(b), c: pack(c), outputSlots, slotCount, low, high, divisors };
+}
+
+type Program = ReturnType<typeof compileNodes>;
+function compileEvaluator(tape: Pick<Program, 'command' | 'a' | 'b' | 'c' | 'low' | 'high'>, geometry: CompiledStreetTrack, divisors: readonly number[], start: number) {
+  const { command, a, b, c, low, high } = tape;
+  return (checkedInputs: readonly number[], values: Float64Array) => {
+    for (let i = 0; i < command.length; i++) {
+      const instruction = command[i]!, left = a[i]!, right = b[i]!;
       let value: number;
-      switch (node.op) {
-        case 'input': value = checkedInputs[node.input]!; break;
-        case 'constant': value = node.value; break;
-        case 'add': value = values[node.a]! + values[node.b]!; break;
-        case 'subtract': value = values[node.a]! - values[node.b]!; break;
-        case 'multiply': value = values[node.a]! * values[node.b]!; break;
-        case 'divide': {
-          const denominator = values[node.b]!;
-          if (denominator <= 0) return fail('division denominator must be positive');
-          value = Math.trunc(values[node.a]! / denominator); break;
+      // The schema constrains divide, remainder and select operands. Each referenced
+      // node has already passed its declared bounds before this instruction runs.
+      switch (instruction & 15) {
+        case opcode.input: value = integer(checkedInputs[left], low[i]!, high[i]!, start + i); break;
+        case opcode.constant: value = low[i]!; break;
+        case opcode.add: value = values[left]! + values[right]!; break;
+        case opcode.subtract: value = values[left]! - values[right]!; break;
+        // Multiplication and truncating division can produce negative zero.
+        case opcode.multiply: value = values[left]! * values[right]! + 0; break;
+        case opcode.divide: {
+          const denominator = values[right]!;
+          value = Math.trunc(values[left]! / denominator) + 0; break;
         }
-        case 'less': value = Number(values[node.a]! < values[node.b]!); break;
-        case 'equal': value = Number(values[node.a]! === values[node.b]!); break;
-        case 'remainder': {
-          const operand = values[node.a]!;
-          if (operand < 0) return fail('remainder operand must be nonnegative');
-          value = operand % node.divisor; break;
+        case opcode.less: value = Number(values[left]! < values[right]!); break;
+        case opcode.equal: value = Number(values[left]! === values[right]!); break;
+        case opcode.remainder: {
+          const operand = values[left]!;
+          value = operand % divisors[right]!; break;
         }
-        case 'select': {
-          const condition = values[node.condition]!;
-          if (condition !== 0 && condition !== 1) return fail('select condition must be Boolean');
-          value = values[condition === 1 ? node.yes : node.no]!; break;
+        case opcode.select: {
+          const condition = values[left]!;
+          value = values[condition === 1 ? right : c[i]!]!; break;
         }
-        case 'geometry': {
-          const progress = values[node.progress]!;
-          if (node.field === 'heading') value = streetHeadingAt(geometry, progress);
-          else if (node.field === 'half_width') value = streetSampleAt(geometry, progress).halfWidthMm;
+        case opcode.geometry: {
+          const progress = values[left]!, field = geometryFields[right]!;
+          if (field === 'heading') value = streetHeadingAt(geometry, progress);
+          else if (field === 'half_width') value = streetSampleAt(geometry, progress).halfWidthMm;
           else {
-            const [a, b] = streetIntervalAt(geometry, progress);
-            value = node.field === 'interval_turn' ? b.headingMicroturn - a.headingMicroturn : b.progressMm - a.progressMm;
+            const [start, end] = streetIntervalAt(geometry, progress);
+            value = field === 'interval_turn' ? end.headingMicroturn - start.headingMicroturn : end.progressMm - start.progressMm;
           }
-          const [low, high] = geometryBounds[node.field];
-          integer(value, low, high, `geometry ${node.field}`);
+          const [min, max] = geometryBounds[field];
+          value = integer(value, min, max, `geometry ${field}`);
           break;
         }
+        default: return fail('unknown node operation');
       }
-      values.push(integer(value, node.low, node.high, `node ${i}`));
+      // Validated operands are integers. Division truncates and its divisor is positive.
+      // Every allowed interval fits strictly inside ±2^50, so any product that exceeds
+      // exact integer precision is also outside the declared interval.
+      if (!(value >= low[i]! && value <= high[i]!)) return fail(`node ${start + i} is outside integer bounds`);
+      values[instruction >>> 4] = value;
     }
-    // fromEntries preserves even __proto__ as an own data property.
-    return Object.freeze(Object.fromEntries(captured.outputs.map(output => [output.name, values[output.node]!]))) as Readonly<Record<string, number>>;
+  };
+}
+
+const BLOCK_NODES = 512;
+
+/** An input-free block is a pure function of the slots it reads before writing them.
+ * Keep only those inputs and the writes read by later blocks or graph outputs. */
+function compileBlocks(program: Program, geometry: CompiledStreetTrack) {
+  const { command, a, b, c, slotCount, outputSlots } = program;
+  const blocks = Array.from({ length: Math.ceil(command.length / BLOCK_NODES) }, () => ({
+    inputs: new Set<number>(), outputs: new Set<number>(), readsPort: false,
+  }));
+  const writer = new Int32Array(slotCount).fill(-1);
+  for (let block = 0; block < blocks.length; block++) {
+    const info = blocks[block]!;
+    const read = (slot: number) => {
+      const from = writer[slot]!;
+      if (from !== block) { info.inputs.add(slot); blocks[from]!.outputs.add(slot); }
+    };
+    const end = Math.min((block + 1) * BLOCK_NODES, command.length);
+    for (let i = block * BLOCK_NODES; i < end; i++) {
+      const instruction = command[i]!;
+      switch (instruction & 15) {
+        case opcode.input: info.readsPort = true; break;
+        case opcode.constant: break;
+        case opcode.remainder: case opcode.geometry: read(a[i]!); break;
+        case opcode.select: read(a[i]!); read(b[i]!); read(c[i]!); break;
+        default: read(a[i]!); read(b[i]!); break;
+      }
+      writer[instruction >>> 4] = block;
+    }
+  }
+  for (const slot of outputSlots) blocks[writer[slot]!]!.outputs.add(slot);
+  return blocks.map((info, index) => {
+    const start = index * BLOCK_NODES, end = start + BLOCK_NODES;
+    const slice = {
+      command: command.subarray(start, end), a: a.subarray(start, end), b: b.subarray(start, end), c: c.subarray(start, end),
+      low: program.low.subarray(start, end), high: program.high.subarray(start, end),
+    };
+    const evaluate = compileEvaluator(slice, geometry, program.divisors, start);
+    // A checked input array can have observable reads, including nested executions.
+    if (info.readsPort) return evaluate;
+    const inputs = Uint32Array.from(info.inputs), outputs = Uint32Array.from(info.outputs);
+    const previous = new Float64Array(inputs.length), saved = new Float64Array(outputs.length);
+    let valid = false;
+    return (checkedInputs: readonly number[], values: Float64Array) => {
+      if (valid) {
+        let j = 0;
+        while (j < inputs.length && values[inputs[j]!] === previous[j]) j++;
+        if (j === inputs.length) {
+          for (let k = 0; k < outputs.length; k++) values[outputs[k]!] = saved[k]!;
+          return;
+        }
+      }
+      valid = false;
+      for (let j = 0; j < inputs.length; j++) previous[j] = values[inputs[j]!]!;
+      evaluate(checkedInputs, values);
+      for (let j = 0; j < outputs.length; j++) saved[j] = values[outputs[j]!]!;
+      valid = true;
+    };
+  });
+}
+
+/** Validate and capture a graph/geometry pair once. Every node must pass its range
+ * in declaration order, including unused and unselected operands. An input-free block
+ * can reuse its checked results when all of its incoming slot values match exactly.
+ */
+export function createStreetGraphExecutor(graph: StreetGraph, track: CompiledStreetTrack): StreetGraphExecutor {
+  const { nodes, inputs: ports, outputs } = snapshotGraph(graph);
+  const geometry = snapshotTrack(track);
+  const program = compileNodes(nodes, outputs);
+  const { command, outputSlots, slotCount, low, high, divisors } = program;
+  const evaluate = compileEvaluator(program, geometry, divisors, 0);
+  // A large race graph often changes only its clock as the field settles. Compare
+  // block operands only on quiet frames. These thresholds affect scheduling alone.
+  const previousInputs = command.length >= 8192 ? new Float64Array(ports.length).fill(NaN) : null;
+  let blocks: ReturnType<typeof compileBlocks> | undefined;
+  // Reuse one value buffer. Nested calls borrow their own active buffer, and every
+  // backward reference reads a value the current call has already checked and written.
+  let spare: Float64Array | undefined;
+  return (inputs: readonly number[]) => {
+    const rawInputs = array(inputs, MAX_PORTS, 'execution inputs');
+    if (rawInputs.length !== ports.length) return fail('execution input count mismatch');
+    let changes = 0;
+    const checkedInputs = rawInputs.map((value, i) => {
+      const node = ports[i]!.node;
+      const input = integer(value, low[node]!, high[node]!, `input ${i}`);
+      if (previousInputs && previousInputs[i] !== input) { previousInputs[i] = input; changes++; }
+      return input;
+    });
+    const values = spare ?? new Float64Array(slotCount);
+    spare = undefined;
+    try {
+      if (previousInputs && changes <= 2) {
+        blocks ??= compileBlocks(program, geometry);
+        for (const block of blocks) block(checkedInputs, values);
+      } else evaluate(checkedInputs, values);
+      // fromEntries preserves even __proto__ as an own data property.
+      return Object.freeze(Object.fromEntries(outputs.map((output, i) => [output.name, values[outputSlots[i]!]!]))) as Readonly<Record<string, number>>;
+    } finally {
+      spare = values;
+    }
   };
 }

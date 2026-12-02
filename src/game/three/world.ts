@@ -29,7 +29,7 @@ import { createCrashEffects } from './crash-effects';
 import type { DriveEvent } from '../drive/race';
 import { courseDrawing, type DriveCourse } from '../drive/course';
 import { arcadeCourse as arcadeDriveCourse } from '../drive/setup';
-import { createUnderstory, type UnderstoryField, type UnderstoryPatch } from './undergrowth';
+import { createUnderstory, retainedPlantHeights, type UnderstoryField, type UnderstoryPatch } from './undergrowth';
 import { createSlopeTerrain, createTerrain, setTerrainRelief, terrainAutumnGolden, terrainGroundMaterial, terrainHeightAt, type SlopeTerrain } from './terrain';
 import { createUrbanGround } from './urban-ground';
 import { createArcadeGround, createArcadeGroundField } from './arcade-ground';
@@ -307,6 +307,7 @@ const LAMP_POOL_HARBOR = { angle: 1.1, penumbra: 0.7, distance: 32 } as const;
  * for the pixel-art lamp columns (the 0.45 m lens spread by the road's
  * roughness: narrower columns read as stacked glyphs rather than reflections). */
 const LAMP_LENS = { radiance: 5, intensity: 620, position: new THREE.Vector3(0, 6.6, -1.28), width: 1.2 } as const;
+type StreetLamp = THREE.Group & { head: THREE.Vector3; lens: THREE.Vector3; distanceSq: number };
 /** Environment irradiance on upward ground per unit environmentIntensity (the
  * dusk HDR; an estimate, checked by comparing the pixel-art lit fraction with
  * a render whose pool lights are off), for the pixel-art lamp-pool reference. */
@@ -630,7 +631,8 @@ export class RaceWorld {
   private groundTextures: THREE.Texture[] = [];
   lightingTarget?: THREE.WebGLRenderTarget;
   readonly apartments: THREE.Group[] = [];
-  readonly lamps: THREE.Group[] = [];
+  readonly lamps: StreetLamp[] = [];
+  private readonly lampMeshes: THREE.InstancedMesh[] = [];
   private readonly lightPools: THREE.SpotLight[] = [];
   private readonly shopLights: THREE.SpotLight[] = [];
   private readonly shopAreaLights: THREE.RectAreaLight[] = [];
@@ -667,11 +669,15 @@ export class RaceWorld {
   private periodDistrictAt: ((p: number, side: -1 | 1) => PeriodDistrict) | null = null;
   /** Whether every pooled material (trees, understory, cars) has been compiled for this course. */
   private shadersWarmed = false;
-  /** Counts course warm-ups, so one that finishes after a newer one began cannot report the newer one done. */
+  /** Invalidates queued preparation when the course or fleet changes. */
   private warmGeneration = 0;
   /** Compilation is distinct from a successfully rendered first frame. */
   private compiledWarmGeneration = -1;
   private sceneryCell = NaN;
+  private readonly rigidScenery = new WeakMap<THREE.Object3D, THREE.Matrix4>();
+  private understoryStart = NaN;
+  /** Only the current window's seeds keep their sampled roots. */
+  private plantHeights = new Map<number, number[]>();
   private lastTime = 0;
   private lastProgress = NaN;
   private speedEnvelope = 0;
@@ -712,15 +718,14 @@ export class RaceWorld {
   /** Its reach in window radii (LAMP_WINDOW_GLOW), for A/B captures. */
   set lampWindowGlowReach(radii: number) { lampWindowReach.value = radii; }
   /** This frame's lamp windows, and whether the lamps are lit (set where the lighting is). */
-  private windowLamps: readonly THREE.Group[] = [];
+  private readonly closestLamps: StreetLamp[] = [];
   private lampIntensityNow = 0;
   private lampIntensityFull = 1;
   /** The period city's lamps in a late-day route's golden hours (GOLDEN_LAMPS; 0 for A/B captures). */
   goldenLamps = GOLDEN_LAMPS;
-  private readonly lampHead = new THREE.Vector3();
   private readonly windowHead = new THREE.Vector3();
   /** The nearest lamp heads, whose spill washes the period city's facades (period-city/materials.ts). */
-  private readonly washHeads = Array.from({ length: 6 }, () => new THREE.Vector3());
+  private readonly washHeads: THREE.Vector3[] = [];
   private readonly cameraAhead = new THREE.Vector3();
   /** Inspection (A/B captures): false restores the nearest-first lamp reflections, lamps behind the camera included;
    * the limit caps the lamps' emitter slots (12 before the finish pass). */
@@ -793,8 +798,7 @@ export class RaceWorld {
       output.dataset.lightingAsset = 'detailed';
     }, undefined, error => { output.dataset.lightingAsset = 'failed'; console.error('Dusk lighting failed to load.', error); });
     this.scene.fog = this.fog;
-    // draw() updates the scene's ~12,000 matrices once per frame; the frame's renders (shadow map, reflection face,
-    // pixel-art pass) reuse them instead of each walking the scene again (about a fifth of the frame's CPU time).
+    // The shadow map, reflection face and pixel-art pass share the world matrices placed by draw().
     this.scene.matrixWorldAutoUpdate = false;
     this.scene.add(this.fill, this.keyLight, this.keyLight.target, this.road);
     // The procedural cloud field is a visible, direction-anchored sky only.
@@ -862,7 +866,21 @@ export class RaceWorld {
     // Refine round 4: street lamps every 22 m (they stood 43 m apart, then 26), as the cutscene-style repaints of every
     // course line their roads; 20 a side keeps the row's reach. Against seven repaints 22 m scored best (mean gap 0.259,
     // 26 m 0.275, 18 m 0.271); scene by scene it swings either way with where the lamps fall.
-    for (let i = 0; i < this.lampPool; i++) { const lamp = createStreetLamp(); this.lamps.push(lamp); this.scene.add(lamp); }
+    const lampTemplate = createStreetLamp();
+    for (let i = 0; i < this.lampPool; i++) {
+      const anchor = Object.assign(lampTemplate.clone(false), { head: new THREE.Vector3(), lens: new THREE.Vector3(), distanceSq: 0 });
+      this.lamps.push(anchor); this.scene.add(anchor);
+    }
+    // The housing and luminous face are each baked in lamp-local coordinates.
+    // Keep one transform per light for the pools and reflections, and draw each material once.
+    for (const part of lampTemplate.children) {
+      if (!(part instanceof THREE.Mesh)) continue;
+      const mesh = new THREE.InstancedMesh(part.geometry, part.material, this.lampPool);
+      mesh.name = 'Instanced street lamps';
+      mesh.castShadow = part.castShadow; mesh.receiveShadow = part.receiveShadow;
+      mesh.count = 0; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.lampMeshes.push(mesh); this.scene.add(mesh);
+    }
     const railMaterial = new THREE.MeshStandardMaterial({ color: '#727b80', roughness: 0.55, metalness: 0.65 });
     this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.85, 0.13), railMaterial, 200);
     this.rails = new THREE.InstancedMesh(guardrailGeometry(), railMaterial, 200);
@@ -956,6 +974,12 @@ export class RaceWorld {
       await shopfrontReady();
       this.cityBatch = new CityBlockBatch({ buildings: this.buildings.slice(0, 4), apartments: this.apartments.slice(0, 2) });
       this.scene.add(this.cityBatch.group);
+      // Once the props are attached, placement moves each complete model as one rigid body.
+      // Include every LOD and hidden part when taking its initial world transform.
+      for (const group of [...this.buildings, ...this.apartments, ...this.trees, ...this.forest, ...this.woodland, ...this.sakura, ...this.lamps]) {
+        group.updateMatrixWorld(true);
+        this.rigidScenery.set(group, group.matrixWorld.clone());
+      }
       this.prepareCityBlocks();
       this.sceneryCell = NaN;
       output.dataset.sceneryAsset = 'detailed';
@@ -994,13 +1018,14 @@ export class RaceWorld {
    * so `compile` runs with one bound: screen-target programs never match.
    */
   private async warmShaders(compile: (warming: Promise<unknown>[]) => void, textures: () => readonly THREE.Texture[] = () => []): Promise<void> {
+    const generation = this.warmGeneration;
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }), previous = this.renderer.getRenderTarget();
     const warming: Promise<unknown>[] = [];
     try {
       this.renderer.setRenderTarget(target);
       try { compile(warming); } finally { this.renderer.setRenderTarget(previous); }
       await Promise.all(warming);
-      await this.readyForDrawing(textures());
+      if (generation === this.warmGeneration) await this.readyForDrawing(textures(), generation);
     } finally { target.dispose(); }
   }
 
@@ -1013,16 +1038,21 @@ export class RaceWorld {
    * A course's warm-up does this before the scene preparation ends (`shaderAsset`). Used programs and uploaded
    * textures cost nothing again.
    */
-  private async readyForDrawing(textures: readonly THREE.Texture[]): Promise<void> {
+  private async readyForDrawing(textures: readonly THREE.Texture[], generation: number): Promise<void> {
     const programs = [...(this.renderer.info.programs ?? [])];
     // compileAsync tracks material.currentProgram. A later reflection/shadow
     // variant can replace that pointer while an earlier variant still links.
     // Wait on every actual program before a first-use info-log query can block.
     await waitForShaderPrograms(programs as unknown as ReadyShaderProgram[]);
-    const tasks: (() => void)[] = [...programs.map(program => () => { program.getUniforms(); }),
+    const tasks: (() => void)[] = [...programs.map(program => () => {
+      // This idle slice can run after the owning course and its last material have been disposed.
+      if (program.usedTimes > 0) program.getUniforms();
+    }),
       ...textures.map(texture => () => this.renderer.initTexture(texture))];
     return new Promise((resolve, reject) => {
       const step = () => {
+        // A course switch may dispose the textures left over from the previous idle slice.
+        if (generation !== this.warmGeneration) { resolve(); return; }
         try {
           const until = performance.now() + 6;
           while (tasks.length && performance.now() < until) tasks.pop()!();
@@ -1098,6 +1128,7 @@ export class RaceWorld {
 
   private setCourse(course: Course): void {
     if (this.course === course) return;
+    this.warmGeneration++;
     this.localCarReflections.invalidate();
     this.effects.reset();
     this.crash.reset();
@@ -1299,7 +1330,9 @@ export class RaceWorld {
   }
 
   private placeScenery(course: Course, progress: number): void {
-    const cell = Math.floor(progress / 20); if (cell === this.sceneryCell) return; this.sceneryCell = cell;
+    const cell = Math.floor(progress / 20); if (cell === this.sceneryCell) return;
+    const refresh = Number.isNaN(this.sceneryCell);
+    this.sceneryCell = cell;
     const place = (group: THREE.Object3D, p: number, side: number, clearance: number, facing = true) => {
       const at = poseAt(course, p); group.position.copy(point(at, side * (at.width + clearance)));
       group.rotation.y = at.heading + (facing ? side === -1 ? -Math.PI / 2 : Math.PI / 2 : 0);
@@ -1326,7 +1359,11 @@ export class RaceWorld {
           else { group.visible = false; available.push(group); }
         }
         for (const station of stations) {
-          const group = retained.get(station) ?? available.pop()!;
+          const existing = retained.get(station);
+          // A station's transform and planting clearance are fixed for the course. The street-tree
+          // models may be replaced asynchronously while their detailed assets load.
+          if (existing && !refresh && groups !== this.trees) continue;
+          const group = existing ?? available.pop()!;
           group.userData.raceSceneryStation = station;
           update(group, station, station * step + (sideIndex ? phase : 0), sideIndex ? 1 : -1);
         }
@@ -1457,21 +1494,23 @@ export class RaceWorld {
         && this.periodCity.plantingClear(tree.position.x, tree.position.z, 3.6 * tree.scale.x);
       tree.visible = tree.visible && streetscapePlantingClear(layout, p, side as -1 | 1, offset, 5.1 * tree.scale.x);
     });
-    if (this.understory) {
+    const patchSpacing = 24, patchCount = Math.max(1, Math.ceil(course.length / patchSpacing));
+    const patchStep = course.circuit ? course.length / patchCount : patchSpacing;
+    const patchStart = Math.floor((progress - 48) / patchStep);
+    if (this.understory && (refresh || this.understoryStart !== patchStart)) {
       const patches: UnderstoryPatch[] = [];
-      const spacing = 24, stationCount = Math.max(1, Math.ceil(course.length / spacing));
-      const step = course.circuit ? course.length / stationCount : spacing;
-      const start = Math.floor((progress - 48) / step);
+      if (refresh) this.plantHeights.clear();
+      const nextHeights = new Map<number, number[]>();
       for (let i = 0; i < 15; i++) for (const side of [-1, 1]) {
-        const station = course.circuit ? modulo(start + i, stationCount) : start + i, p = station * step;
+        const station = course.circuit ? modulo(patchStart + i, patchCount) : patchStart + i, p = station * patchStep;
         if (!course.circuit && (p < course.poses[0]!.p || p > course.poses.at(-1)!.p)) continue;
         if (course.style === 3 && modulo(station, 3) !== 0) continue;
         const at = poseAt(course, p), offset = course.style === 3 ? 18 : 31;
         if (!streetscapePlantingClear(layout, p, side as -1 | 1, offset, course.style === 3 ? 5 : 11)) continue;
         const center = point(at, side * (at.width + offset));
         if (this.cityLayout && !cityBlocksPlantingClear(this.cityLayout, center.x, center.z, 5)) continue;
-        if (this.cityPlotLayout && !cityPlotsPlantingClear(this.cityPlotLayout, center.x, center.z, Math.hypot(2.5, step / 2))) continue;
-        if (!this.periodCity.plantingClear(center.x, center.z, Math.hypot(2.5, step / 2)) || !wooded(p, side)
+        if (this.cityPlotLayout && !cityPlotsPlantingClear(this.cityPlotLayout, center.x, center.z, Math.hypot(2.5, patchStep / 2))) continue;
+        if (!this.periodCity.plantingClear(center.x, center.z, Math.hypot(2.5, patchStep / 2)) || !wooded(p, side)
           || this.periodCity.openAt(p, side as -1 | 1)?.district === 'moat') continue;
         const bankHeight = (distance: number, stationP: number) => {
           return course.style === 3 ? 0 : terrainHeightAt(distance, stationP, side);
@@ -1481,17 +1520,36 @@ export class RaceWorld {
           center.y = slope.heightAt(center.x, center.z);
           if (!Number.isFinite(center.y) || !slope.clearOfOtherLegs(center.x, center.z, p, 9)) continue;
         } else center.y += bankHeight(offset, p);
-        patches.push({ seed: station * 31 + side * 197, x: center.x, y: center.y, z: center.z,
-          heading: at.heading, width: course.style === 3 ? 5 : 16, depth: step,
+        const seed = station * 31 + side * 197;
+        const heights = this.plantHeights.get(seed) ?? [];
+        nextHeights.set(seed, heights);
+        patches.push({ seed, x: center.x, y: center.y, z: center.z,
+          heading: at.heading, width: course.style === 3 ? 5 : 16, depth: patchStep,
           density: course.style === 3 ? 0.45 : 0.85, detail: 'far', castShadow: i < 5,
-          heightAt: slope ? (x, z) => {
+          heightAt: retainedPlantHeights(heights, slope ? (x, z) => {
             const there = point(poseAt(course, p + z), side * (at.width + offset + side * x)), h = slope.heightAt(there.x, there.z);
             return Number.isFinite(h) ? h - center.y : 0;
-          } : (x, z) => bankHeight(offset + side * x, p + z) - bankHeight(offset, p) + poseAt(course, p + z).y - at.y });
+          } : (x, z) => bankHeight(offset + side * x, p + z) - bankHeight(offset, p) + poseAt(course, p + z).y - at.y) });
       }
       this.understory.setPatches(patches);
+      this.plantHeights = nextHeights;
+      this.understoryStart = patchStart;
     }
     populate(this.lamps, this.lampSpacing, 50, 0, (lamp, _station, p, side) => place(lamp, p, side, 1.8));
+    this.closestLamps.length = 0;
+    for (const lamp of this.lamps) {
+      if (!lamp.visible) continue;
+      lamp.updateWorldMatrix(true, false);
+      lamp.head.set(0, 6.58, -1.28).applyMatrix4(lamp.matrixWorld);
+      lamp.lens.copy(LAMP_LENS.position).applyMatrix4(lamp.matrixWorld);
+      for (const mesh of this.lampMeshes) mesh.setMatrixAt(this.closestLamps.length, lamp.matrix);
+      this.closestLamps.push(lamp);
+    }
+    for (const mesh of this.lampMeshes) {
+      mesh.count = this.closestLamps.length; mesh.visible = mesh.count > 0;
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
     let index = 0;
     const railCount = Math.max(1, Math.ceil(course.length / 5));
     const railStep = course.circuit ? course.length / railCount : 5;
@@ -1510,6 +1568,22 @@ export class RaceWorld {
     this.posts.count = this.rails.count = index; this.posts.instanceMatrix.needsUpdate = this.rails.instanceMatrix.needsUpdate = true;
   }
 
+  private updateSceneMatrices(): void {
+    this.scene.matrixWorldNeedsUpdate = true;
+    this.scene.updateWorldMatrix(false, false);
+    for (const root of this.scene.children) {
+      const previous = this.rigidScenery.get(root);
+      if (!previous) { root.updateMatrixWorld(true); continue; }
+      root.matrixWorldNeedsUpdate = true;
+      root.updateWorldMatrix(false, false);
+      // Every descendant is parentWorld × its fixed local transform. Identical
+      // root matrices preserve the whole subtree, including the tree batch's source meshes.
+      if (previous.equals(root.matrixWorld)) continue;
+      for (const child of root.children) child.updateMatrixWorld(true);
+      previous.copy(root.matrixWorld);
+    }
+  }
+
   /**
    * The lamp windows (LAMP_WINDOWS) for this render of the race camera: lit lamps nearer than LAMP_WINDOW_NEAR or off
    * screen take none; returns how many there are.
@@ -1518,10 +1592,9 @@ export class RaceWorld {
     let windows = 0;
     if (this.lampWindowsOn && this.lampIntensityNow > 0) {
       const camera = this.camera, tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), minimum = LAMP_WINDOW_CELLS * 2 / ART_SHORT_SIDE;
-      for (const lamp of this.windowLamps) {
+      for (const lamp of this.closestLamps) {
         if (windows >= LAMP_WINDOWS) break;
-        if (!lamp.visible) continue;
-        const head = lamp.localToWorld(this.windowHead.set(0, 6.58, -1.28));
+        const head = this.windowHead.copy(lamp.head);
         const depth = -head.applyMatrix4(camera.matrixWorldInverse).z;
         if (depth <= LAMP_WINDOW_NEAR) continue;
         head.applyMatrix4(camera.projectionMatrix);
@@ -1599,30 +1672,28 @@ export class RaceWorld {
     this.periodCity.update(player.p, reset);
     this.periodCity.animate(player.p, this.reduced.matches ? 0 : time, this.lastRoadWetness);
     const playerPosition = point(at, player.lateral);
-    const closestLamps = this.lamps.filter(lamp => lamp.visible).sort((a, b) => a.position.distanceToSquared(playerPosition) - b.position.distanceToSquared(playerPosition));
+    const closestLamps = this.closestLamps;
+    for (const lamp of closestLamps) lamp.distanceSq = lamp.position.distanceToSquared(playerPosition);
+    // Use the original pool order when lamps are equidistant, including after reversing through the course.
+    closestLamps.sort((a, b) => a.distanceSq - b.distanceSq || a.id - b.id);
     this.lightPools.forEach((light, i) => {
       // Keep every bounded light slot in Three's shader layout. Unassigned
       // slots receive zero intensity below, without compiling a new program
       // for every material as street lamps enter or leave range.
       const lamp = closestLamps[i];
       if (lamp) {
-        light.position.copy(lamp.localToWorld(new THREE.Vector3(0, 6.58, -1.28)));
+        light.position.copy(lamp.head);
         light.target.position.copy(light.position); light.target.position.y -= 7;
       }
     });
     // The nearest heads wash the facades beside them; every visible lamp's head also stays a glowing point down
     // the street (the user's rain-night concept).
-    const washed = closestLamps.slice(0, this.washHeads.length).map((lamp, i) => lamp.localToWorld(this.washHeads[i]!.set(0, 6.58, -1.28)));
-    setPeriodCityLampHeads(washed);
-    let farLamps = 0;
-    for (const lamp of closestLamps) {
-      if (farLamps >= 40) break;
-      lamp.updateMatrixWorld();
-      this.lampFarLights.set(farLamps++, lamp.localToWorld(this.lampHead.set(0, 6.58, -1.28)), LAMP_FAR_LIGHT, LAMP_FAR_LIGHT_SIZE);
-    }
-    this.lampFarLights.commit(farLamps);
-    // Lamp windows through the roadside crowns (LAMP_WINDOWS): placed when the race camera renders (placeLampWindows).
-    this.windowLamps = closestLamps;
+    this.washHeads.length = Math.min(6, closestLamps.length);
+    for (let i = 0; i < this.washHeads.length; i++) this.washHeads[i] = closestLamps[i]!.head;
+    setPeriodCityLampHeads(this.washHeads);
+    for (let i = 0; i < closestLamps.length; i++)
+      this.lampFarLights.set(i, closestLamps[i]!.head, LAMP_FAR_LIGHT, LAMP_FAR_LIGHT_SIZE);
+    this.lampFarLights.commit(closestLamps.length);
     // The period city's shop fronts, or the classic frontage's bays and fixtures.
     const shopSources = this.periodCity.active
       ? this.periodCity.nearestFixtures(playerPosition, 12, this.cityFixtures).map((fixture, i) => ({
@@ -1861,6 +1932,7 @@ export class RaceWorld {
     // A spring dawn paints its own sky.
     this.paintedSky.setRacingDawn(dawn);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
+      this.warmGeneration++;
       this.pixelArt.setMovers(this.cars.map(model => model.group));
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.shadersWarmed = false; this.output.dataset.shaderAsset = 'loading';
@@ -1967,7 +2039,7 @@ export class RaceWorld {
     this.camera.updateProjectionMatrix();
     this.periodCity.placeSkyline(this.camera.position, daylight);
     // Everything is placed for this frame: the one matrix update every render below uses.
-    this.scene.updateMatrixWorld(true);
+    this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
     const pixelFinish = getPixelFinish();
     const groupedVisuals = this.regionRoute && pixelFinish;
@@ -2002,7 +2074,7 @@ export class RaceWorld {
         // crowns at the frame's edges.
         if (this.lampsAheadOnly && this.scratchVector.subVectors(lamp.position, this.camera.position).dot(this.cameraAhead) < -LAMP_BEHIND) continue;
         const emitter = this.groundEmitters[emitters++]!;
-        lamp.localToWorld(emitter.position.copy(LAMP_LENS.position));
+        emitter.position.copy(lamp.lens);
         emitter.groundY = lamp.position.y;
         emitter.color.copy(mood.lamp);
         emitter.intensity = LAMP_LENS.radiance * lampIntensity / LAMP_LENS.intensity;
@@ -2071,7 +2143,7 @@ export class RaceWorld {
     if (!assetsReady) return;
     if (!this.shadersWarmed) {
       this.shadersWarmed = true;
-      const generation = ++this.warmGeneration;
+      const generation = this.warmGeneration;
       this.output.dataset.shaderAsset = 'loading';
       prepareSpotlightEarlyOut(this.renderer, this.scene);
       const carGroups = this.cars.map(model => model.group);
@@ -2108,7 +2180,7 @@ export class RaceWorld {
       const probePosition = playerPosition.clone();
       probePosition.y += 1.1;
       const reflection = this.localCarReflections.update(this.scene,
-        this.cars.map(model => model.group), probePosition, time);
+        this.cars.map(model => model.group), probePosition, time, this.treeBatch);
       this.output.dataset.localReflectionReady = String(reflection.ready);
       this.output.dataset.localReflectionGenerations = String(reflection.generations);
     }

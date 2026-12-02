@@ -23,6 +23,7 @@ const CAPACITY = 420;
 const STATION = 6, BEHIND = 40, AHEAD = 230;
 /** One cyclist per this many metres of each pavement, riding either way. */
 const RIDE = 55;
+const RIDER_BASE_SPEED = 3.4, RIDER_SPEED_RANGE = 1.8;
 /** The pavement (infrastructure.ts): its top from 0.31 m to 1.6 m beyond the road edge, the guard rail at 0.6 m. */
 const PAVEMENT = { top: .18, edge: 1.67, ground: -.08 } as const;
 /** Fans gather this far either side of the start line. */
@@ -101,11 +102,14 @@ function ridersOf(layout: PeriodCityLayout): readonly Rider[] {
   for (const side of [-1, 1] as PeriodSide[]) for (let i = 0; start + i * RIDE < end; i++) {
     const random = seeded(hashInts(i, side, 4242));
     if (random() < .25) continue;
-    list.push({ p: start + (i + random() * .8) * RIDE, side, e: 1.05 + random() * .3, dir: random() < .5 ? 1 : -1, speed: 3.4 + random() * 1.8,
+    list.push({ p: start + (i + random() * .8) * RIDE, side, e: 1.05 + random() * .3, dir: random() < .5 ? 1 : -1, speed: RIDER_BASE_SPEED + random() * RIDER_SPEED_RANGE,
       phase: random(), row: spriteRow(random() < .55 ? 'rider-housewife' : 'rider-schoolboy'), scale: .95 + random() * .08 });
   }
   riderCache.set(layout, list);
   return list;
+}
+function riderProgress(rider: Rider, start: number, length: number, time: number): number {
+  return start + mod(rider.p - start + rider.dir * rider.speed * time, length);
 }
 /** Bosozoku gather at least 150 m apart, chunk-independent like the street banners. */
 const gangDraw = (k: number) => seeded(hashInts(k, 77))();
@@ -162,6 +166,18 @@ function shadowTexture(): THREE.DataTexture {
   return texture;
 }
 
+/** Keep a single pending GPU upload, including any changes made since the last draw. */
+function uploadInstances(attribute: THREE.InstancedBufferAttribute, first: number, end: number): void {
+  const start = first * attribute.itemSize, limit = end * attribute.itemSize;
+  const pending = attribute.updateRanges[0];
+  if (pending) {
+    const pastEnd = Math.max(pending.start + pending.count, limit);
+    pending.start = Math.min(pending.start, start);
+    pending.count = pastEnd - pending.start;
+  } else attribute.addUpdateRange(start, limit - start);
+  attribute.needsUpdate = true;
+}
+
 /** The sprite crowd for a course; `update` re-places it around the player each frame. */
 export class PeriodPeople {
   readonly mesh: THREE.InstancedMesh;
@@ -170,6 +186,12 @@ export class PeriodPeople {
   private readonly cellB: THREE.InstancedBufferAttribute;
   private readonly time = { value: 0 };
   private readonly cache = new Map<number, Figure[]>();
+  private layout: PeriodCityLayout | null = null;
+  private firstStation = 0;
+  private figureCount = 0;
+  private readonly nearbyRiders: Rider[] = [];
+  private riderWindowProgress = Infinity;
+  private riderWindowTime = 0;
   private readonly matrix = new THREE.Matrix4();
   private readonly position = new THREE.Vector3();
   private readonly rotation = new THREE.Quaternion();
@@ -258,7 +280,26 @@ void main() {`)
     this.shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   }
 
-  clear(): void { this.cache.clear(); this.mesh.count = this.shadows.count = 0; }
+  clear(): void {
+    this.cache.clear(); this.layout = null; this.figureCount = 0;
+    this.nearbyRiders.length = 0; this.riderWindowProgress = Infinity;
+    this.mesh.count = this.shadows.count = 0;
+  }
+
+  /** A rider outside the padded window cannot reach the view until car and rider combined have covered the padding. */
+  private ridersNear(layout: PeriodCityLayout, progress: number, time: number, start: number, length: number): readonly Rider[] {
+    const travel = Math.abs(progress - this.riderWindowProgress) + Math.abs(time - this.riderWindowTime) * (RIDER_BASE_SPEED + RIDER_SPEED_RANGE);
+    if (travel < RIDE) return this.nearbyRiders;
+    this.riderWindowProgress = progress; this.riderWindowTime = time;
+    this.nearbyRiders.length = 0;
+    // Cyclists wrap at both circuit and sprint endpoints. Measure from the padded rear edge on that circle.
+    const width = BEHIND + AHEAD + 2 * RIDE;
+    for (const rider of ridersOf(layout)) {
+      const p = riderProgress(rider, start, length, time);
+      if (mod(p - progress + BEHIND + RIDE, length) <= width) this.nearbyRiders.push(rider);
+    }
+    return this.nearbyRiders;
+  }
 
   /** Progress distance on the course (wrapping on circuits). */
   private static apart(layout: PeriodCityLayout, a: number, b: number): number {
@@ -381,13 +422,20 @@ void main() {`)
     const wet = wetness >= UMBRELLA_WETNESS;
     this.time.value = time;
     if (!layout) { this.mesh.count = this.shadows.count = 0; return; }
+    if (layout !== this.layout) { this.clear(); this.layout = layout; }
     const { course } = layout, stations = Math.ceil(course.length / STATION);
-    let n = 0;
-    for (let k = Math.floor((progress - BEHIND) / STATION); k * STATION < progress + AHEAD && n < CAPACITY; k++) {
+    const first = Math.floor((progress - BEHIND) / STATION);
+    // The overlapping prefix stays in the same instance slots while the first station is unchanged.
+    const retained = first === this.firstStation ? this.figureCount : 0;
+    let n = 0, firstChanged = CAPACITY;
+    for (let k = first; k * STATION < progress + AHEAD && n < CAPACITY; k++) {
       const station = course.circuit ? mod(k, stations) : k;
       if (!course.circuit && (k * STATION < course.poses[0]!.p || k * STATION > course.poses.at(-1)!.p)) continue;
       for (const figure of this.station(layout, station)) {
         if (n >= CAPACITY) break;
+        // Stationary figures animate on the GPU. Their world pose and atlas row stay fixed.
+        if (n < retained && figure.span === 0 && figure.wet < 0) { n++; continue; }
+        firstChanged = Math.min(firstChanged, n);
         // Walkers pace a stretch of pavement and turn back; everyone else keeps their spot.
         const pacing = figure.span > 0, travel = pacing ? (time * figure.speed / figure.span + figure.phase) % 2 : 0;
         const forward = travel < 1, along = pacing ? (forward ? travel : 2 - travel) * figure.span * figure.facing : 0;
@@ -397,18 +445,24 @@ void main() {`)
           figure.scale, figure.shadow, figure.lift);
       }
     }
+    this.firstStation = first; this.figureCount = n;
+    firstChanged = Math.min(firstChanged, n);
     // Cyclists ride on through the town streets, either way along the pavement.
     const start = course.circuit ? 0 : course.poses[0]!.p, end = course.circuit ? course.length : course.poses.at(-1)!.p;
-    for (const rider of ridersOf(layout)) {
+    for (const rider of this.ridersNear(layout, progress, time, start, end - start)) {
       if (n >= CAPACITY) break;
-      const p = start + mod(rider.p - start + rider.dir * rider.speed * time, end - start);
+      const p = riderProgress(rider, start, end - start, time);
       const ahead = course.circuit ? mod(p - progress + course.length / 2, course.length) - course.length / 2 : p - progress;
       if (ahead < -BEHIND || ahead > AHEAD || !CYCLED.has(layout.districtAt(p, rider.side))) continue;
       const at = poseAt(course, p);
       this.put(n++, at, rider.side, rider.e, at.heading + (rider.dir > 0 ? 0 : Math.PI), rider.row, 0, rider.phase, rider.speed / 4, rider.scale, [.3, .85]);
     }
     this.mesh.count = this.shadows.count = n;
-    this.mesh.instanceMatrix.needsUpdate = this.shadows.instanceMatrix.needsUpdate = true;
-    this.cellA.needsUpdate = this.cellB.needsUpdate = true;
+    if (firstChanged < n) {
+      uploadInstances(this.mesh.instanceMatrix, firstChanged, n);
+      uploadInstances(this.shadows.instanceMatrix, firstChanged, n);
+      uploadInstances(this.cellA, firstChanged, n);
+      uploadInstances(this.cellB, firstChanged, n);
+    }
   }
 }

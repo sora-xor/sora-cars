@@ -96,6 +96,44 @@ test('safe arithmetic rejects overflow before later cancellation could hide it',
   }
 });
 
+test('multiplication canonicalizes zero and catches a rounded product before later nodes', () => {
+  const limit = 2 ** 50 - 1;
+  const execute = createStreetGraphExecutor(graph([
+    { op: 'input', input: 0, low: -limit, high: limit },
+    { op: 'input', input: 1, low: 0, high: limit },
+    { op: 'multiply', a: 0, b: 1, low: -limit, high: limit },
+    { op: 'subtract', a: 2, b: 2, low: 0, high: 0 },
+  ], ['left', 'right'], [2, 3]), track());
+  assert.deepEqual(execute([-limit, 0]), { value2: 0, value3: 0 });
+  assert.throws(() => execute([limit, limit]), /node 2 is outside integer bounds/);
+  assert.deepEqual(execute([limit, 1]), { value2: limit, value3: 0 });
+});
+
+test('wide graphs retain simultaneously needed operands and early outputs', () => {
+  const count = 4100;
+  const nodes: StreetGraphNode[] = Array.from({ length: count }, (_, i) => ({ op: 'constant', value: i, low: i, high: i }));
+  let sum = 0, sumNode = 0;
+  for (let i = 1; i < count; i++) {
+    sum += i;
+    nodes.push({ op: 'add', a: sumNode, b: i, low: sum, high: sum });
+    sumNode = nodes.length - 1;
+  }
+  const evaluate = createStreetGraphExecutor(graph(nodes, [], [0, count - 1, sumNode]), track());
+  assert.deepEqual(evaluate([]), { value0: 0, [`value${count - 1}`]: count - 1, [`value${sumNode}`]: sum });
+});
+
+test('remainder keeps full-width integer literals for each node', () => {
+  const max = 2 ** 50 - 1, divisor = 2 ** 40 + 17;
+  const execute = createStreetGraphExecutor(graph([
+    { op: 'input', input: 0, low: 0, high: max },
+    { op: 'remainder', a: 0, divisor, low: 0, high: divisor - 1 },
+    { op: 'remainder', a: 0, divisor: max, low: 0, high: max - 1 },
+  ], ['value'], [1, 2]), track());
+  for (const value of [divisor - 1, divisor, divisor + 1, max]) {
+    assert.deepEqual(execute([value]), { value1: Number(BigInt(value) % BigInt(divisor)), value2: value % max });
+  }
+});
+
 test('all geometry fields share frozen interval and sprint endpoint semantics', () => {
   const road = track();
   road.samples[1]!.headingMicroturn = 249_000;
@@ -188,6 +226,49 @@ test('malformed execution inputs reject atomically and cannot change captured gr
   (source.nodes[6] as { high: number }).high = 0;
   assert.equal(execute(values).value11, 10);
   assert.deepEqual(values, [5, 2, 1]);
+});
+
+test('a nested evaluation during an input read preserves the outer node values', () => {
+  const execute = createStreetGraphExecutor(arithmetic(), track());
+  class NestedInputs extends Array<number> {
+    override map<U>(callback: (value: number, index: number, array: number[]) => U, context?: unknown): U[] {
+      const checked = super.map(callback, context), second = checked[1];
+      Object.defineProperty(checked, 1, { get() { execute([2, 3, 0]); return second; } });
+      return checked;
+    }
+  }
+  assert.deepEqual(execute(new NestedInputs(5, 2, 1)), execute([5, 2, 1]));
+});
+
+test('quiet frames preserve late input reads, cross-block results and unused bounds', () => {
+  const zero: StreetGraphNode = { op: 'constant', value: 0, low: 0, high: 0 };
+  const nodes: StreetGraphNode[] = Array(8200).fill(zero);
+  nodes[0] = { op: 'input', input: 0, low: 0, high: 10 };
+  nodes[512] = { op: 'add', a: 0, b: 0, low: 0, high: 20 };
+  nodes[648] = { op: 'add', a: 512, b: 0, low: 0, high: 9 }; // Unused, still checked.
+  nodes[7703] = { op: 'input', input: 1, low: 0, high: 10 };
+  nodes[8199] = { op: 'add', a: 512, b: 7703, low: 0, high: 30 };
+  const evaluate = createStreetGraphExecutor(graph(nodes, ['first', 'last'], [512, 8199]), track());
+  const expected = { value512: 4, value8199: 11 };
+  assert.deepEqual(evaluate([2, 7]), expected);
+  assert.deepEqual(evaluate([2, 7]), expected);
+  assert.throws(() => evaluate([4, 7]), /node 648 is outside integer bounds/);
+  assert.throws(() => evaluate([4, 7]), /node 648 is outside integer bounds/);
+  assert.deepEqual(evaluate([2, 7]), expected);
+  let reads = 0;
+  class NestedInputs extends Array<number> {
+    override map<U>(callback: (value: number, index: number, array: number[]) => U, context?: unknown): U[] {
+      const checked = super.map(callback, context), last = checked[1];
+      Object.defineProperty(checked, 1, { get() {
+        reads++;
+        assert.deepEqual(evaluate([1, 5]), { value512: 2, value8199: 7 });
+        return last;
+      } });
+      return checked;
+    }
+  }
+  assert.deepEqual(evaluate(new NestedInputs(2, 7)), expected);
+  assert.equal(reads, 1);
 });
 
 test('port names preserve Unicode, quoting and prototype-like keys with byte-length limits', () => {

@@ -9,6 +9,21 @@ export interface DrivingEffectCar {
   visible: boolean;
 }
 
+/** Retain the written ring interval until Three uploads it. A wrap can touch both ends of the buffer. */
+function uploadWritten(attribute: THREE.BufferAttribute, first: number, written: number): void {
+  const wraps = first + written > attribute.count;
+  const start = wraps ? 0 : first * attribute.itemSize, end = wraps ? attribute.array.length : (first + written) * attribute.itemSize;
+  const pending = attribute.updateRanges[0];
+  if (pending) {
+    const limit = Math.max(pending.start + pending.count, end);
+    pending.start = Math.min(pending.start, start);
+    pending.count = limit - pending.start;
+  } else {
+    attribute.addUpdateRange(start, end - start);
+  }
+  attribute.needsUpdate = true;
+}
+
 /** World-space tyre evidence. These meshes only observe the native driving state. */
 export function createDrivingEffects(scene: THREE.Scene) {
   const capacity = 2400, vertices = capacity * 6;
@@ -84,8 +99,10 @@ export function createDrivingEffects(scene: THREE.Scene) {
   const right = new THREE.Vector3(), corners = Array.from({ length: 4 }, () => new THREE.Vector3());
   const reset = () => {
     markCount = nextMark = nextPuff = 0; previous.length = lastEmission.length = 0;
-    births.fill(-100); particleBirths.fill(-100); birth.needsUpdate = true;
-    puffGeometry.attributes.particleBirth!.needsUpdate = true; geometry.setDrawRange(0, 0);
+    births.fill(-100); particleBirths.fill(-100);
+    uploadWritten(birth, 0, vertices);
+    uploadWritten(puffGeometry.getAttribute('particleBirth') as THREE.InstancedBufferAttribute, 0, count);
+    geometry.setDrawRange(0, 0);
     lastTime = -Infinity;
   };
   return {
@@ -98,7 +115,8 @@ export function createDrivingEffects(scene: THREE.Scene) {
       puffMaterial.uniforms.tint!.value.set(wet ? '#8e9aaa' : '#9b9ba7');
       if (time === lastTime) return;
       lastTime = time;
-      let dirtyMarks = false, dirtyPuffs = false;
+      const firstMark = nextMark, firstPuff = nextPuff;
+      let writtenMarks = 0, writtenPuffs = 0;
       cars.forEach((car, index) => {
         let emitted = false;
         const sliding = car.visible && car.speed > 12 && (Math.abs(car.slip) > 0.09 || car.braking && car.speed > 24);
@@ -115,19 +133,36 @@ export function createDrivingEffects(scene: THREE.Scene) {
               const point = corners[corner]!; positions[offset * 3] = point.x; positions[offset * 3 + 1] = point.y + 0.006;
               positions[offset * 3 + 2] = point.z; births[offset++] = time;
             }
-            nextMark = (nextMark + 1) % capacity; markCount = Math.min(capacity, markCount + 1); dirtyMarks = true;
+            nextMark = (nextMark + 1) % capacity; markCount = Math.min(capacity, markCount + 1); writtenMarks++;
           }
           if (!reduced && time - (lastEmission[index] ?? -Infinity) > 0.07) {
             origins.set([tyre.x, tyre.y + 0.11, tyre.z], nextPuff * 3);
             motion.set([-Math.sin(car.heading) * 0.4, 0.22, -Math.cos(car.heading) * 0.4, nextPuff * 2.39996], nextPuff * 4);
-            particleBirths[nextPuff] = time; nextPuff = (nextPuff + 1) % count; dirtyPuffs = emitted = true;
+            particleBirths[nextPuff] = time; nextPuff = (nextPuff + 1) % count; writtenPuffs++; emitted = true;
           }
         });
         if (emitted) lastEmission[index] = time;
         previous[index] = car.rearTyres.map(p => p.clone());
       });
-      if (dirtyMarks) { position.needsUpdate = birth.needsUpdate = true; geometry.setDrawRange(0, markCount * 6); }
-      if (dirtyPuffs) for (const name of ['origin', 'motion', 'particleBirth']) puffGeometry.attributes[name]!.needsUpdate = true;
+      if (writtenMarks) {
+        uploadWritten(position, firstMark * 6, writtenMarks * 6);
+        uploadWritten(birth, firstMark * 6, writtenMarks * 6);
+      }
+      if (markCount) {
+        // Births are in time order around the ring. At nine seconds the fragment shader discards the whole mark.
+        const shaderTime = Math.fround(time);
+        let first = (nextMark + capacity - markCount) % capacity;
+        while (markCount && shaderTime - births[first * 6]! >= 9) {
+          first = (first + 1) % capacity;
+          markCount--;
+        }
+        // A wrapped live interval uses one draw, including the expired vertices between its two ends.
+        if (first + markCount > capacity) geometry.setDrawRange(0, vertices);
+        else geometry.setDrawRange(first * 6, markCount * 6);
+      }
+      if (writtenPuffs) for (const name of ['origin', 'motion', 'particleBirth']) {
+        uploadWritten(puffGeometry.getAttribute(name) as THREE.InstancedBufferAttribute, firstPuff, writtenPuffs);
+      }
     },
     dispose() { scene.remove(marks, puffs); geometry.dispose(); material.dispose(); puffGeometry.dispose(); quad.dispose(); puffMaterial.dispose(); },
   };

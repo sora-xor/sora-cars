@@ -83,7 +83,11 @@ export function breakParts(damage: CarDamage, detached: number, side: number): n
 export function partDetached(mask: number, bit: number): boolean { return Math.floor(mask / 2 ** bit) % 2 === 1; }
 export function countParts(mask: number): number {
   let count = 0;
-  for (let bit = 0; bit < CAR_PARTS.length; bit++) if (partDetached(mask, bit)) count++;
+  let remaining = Math.floor(mask);
+  for (let bit = 0; bit < CAR_PARTS.length && remaining > 0; bit++) {
+    if (remaining % 2 === 1) count++;
+    remaining = Math.floor(remaining / 2);
+  }
   return count;
 }
 

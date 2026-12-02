@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CONTROL } from '../src/game/rules';
 import { STOCK_TUNE } from '../src/game/tuned-engine';
-import { atan2, cos, sin } from '../src/game/drive/dmath';
-import { sampleCourse, type DriveCourse } from '../src/game/drive/course';
+import { atan2, cos, sin, wrapAngle } from '../src/game/drive/dmath';
+import { courseCurvature, courseElevation, courseHeading, sampleCourse, type DriveCourse } from '../src/game/drive/course';
 import { DriveRace, DriveStatus, RECOVERY_TICKS, collideBoxes, roadWheel, steerSubstep, steerTick, type DriveCar, type DriveProp } from '../src/game/drive/race';
 import { DAMAGE_LIMIT, RAIL_DAMAGE_FROM, impactPoints } from '../src/game/drive/damage';
 import { vehicleSpec } from '../src/game/drive/vehicle';
-import { DRIVER_SKILLS, DriveAI, cornerSpeed, reachSpeed } from '../src/game/drive/ai';
+import { DRIVER_SKILLS, DriveAI, racingLine, cornerSpeed, lineIndex, reachSpeed, steeringInput } from '../src/game/drive/ai';
 import { arcadeDriveRace } from '../src/game/drive/setup';
 import { driveReplayRace, validateDriveReplay } from '../src/game/drive/arcade';
 import { DRIVE_RULES } from '../src/game/drive/race';
@@ -31,12 +31,85 @@ function launch(r: DriveRace, slot: number, speed: number, psi = 0): void {
   const car = r.cars[slot]!; car.psi = psi; car.u = speed; car.v = 0; car.r = 0;
 }
 
+test('overlapping AI braking horizons track changes to the racing line, grip and vehicle', () => {
+  const course = { ...straight(), stations: Float64Array.from({ length: 401 }, (_, i) => i / 2), lapLength: 200, finish: 200 };
+  const spec = { ...vehicleSpec(STOCK_TUNE) }, skill = { ...DRIVER_SKILLS.pro, brake: 0.84 };
+  let rain = false;
+  const r = new DriveRace({ course, specs: [spec, spec], props: [], grid: [{ s: 10, d: 0 }, { s: -100, d: 0 }], weather: () => ({ rain, wind: 0 }) });
+  const line = racingLine(course), driver = new DriveAI([skill]), car = r.cars[0]!;
+  line.curvature.fill(0.008); car.u = 75;
+  const check = () => {
+    const grip = spec.grip * (rain ? spec.rainGrip : 1) * skill.corner;
+    const expected = reachSpeed(spec, grip / skill.corner, skill.corner, skill.brake, car.u, line.step,
+      ahead => line.curvature[lineIndex(line, course, car.s + ahead)]!);
+    driver.control(r, 0);
+    assert.equal(driver.targets.get(0), expected);
+  };
+  check(); check();
+  line.curvature[33] = 0.07; check();
+  car.s += line.step; check();
+  rain = true; check();
+  spec.downforce *= 0.5; skill.brake *= 0.8; check();
+});
+
 test('deterministic math tracks the platform functions closely', () => {
   for (let x = -12; x <= 12; x += 0.0137) {
     assert.ok(Math.abs(sin(x) - Math.sin(x)) < 1e-10, `sin ${x}`);
     assert.ok(Math.abs(cos(x) - Math.cos(x)) < 1e-10, `cos ${x}`);
   }
   for (let y = -3; y <= 3; y += 0.173) for (let x = -3; x <= 3; x += 0.191) assert.ok(Math.abs(atan2(y, x) - Math.atan2(y, x)) < 1e-10, `atan2 ${y} ${x}`);
+  for (const angle of [-0, 0, -Number.MIN_VALUE, Math.PI - 2 * Number.EPSILON, -Math.PI, Math.PI]) {
+    assert.equal(wrapAngle(angle), angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI)));
+  }
+  // Saved replays depend on the exact polynomial result on both sides of range reduction.
+  assert.equal(atan2(1, 9), 0.11065722117389563);
+  assert.equal(atan2(-1, 1), -0.7853981633974484);
+  assert.equal(atan2(2.7, 1), 1.2160906747839562);
+});
+
+test('course sampling selects the exact interval on unevenly spaced roads', () => {
+  const course: DriveCourse = { ...straight(), stations: Float64Array.of(-10, -9, 0, 90, 91),
+    heading: Float64Array.of(0, 2, 11, 56, 55), elevation: Float64Array.of(4, 5, 8, 38, 36),
+    halfWidth: Float64Array.of(5, 7, 9, 6, 4) };
+  // Both short end segments are adjacent to long ones. At a station the new segment owns the curvature.
+  for (const [s, kappa] of [[-11, 0], [-10, 2], [-9.001, 2], [-9, 1], [-.001, 1], [0, .5],
+    [89.999, .5], [90, -1], [91, -1], [92, 0]] as const) {
+    assert.equal(sampleCourse(course, s).kappa, kappa);
+    assert.equal(courseCurvature(course, s), kappa);
+  }
+  assert.equal(courseHeading(course, 45), 33.5);
+  assert.equal(courseElevation(course, 45), 23);
+  assert.equal(sampleCourse(course, 45).halfWidth, 7.5);
+});
+
+test('the racing-line sweeps wrap strides larger than a short circuit', () => {
+  const course: DriveCourse = { ...straight(), topology: 'circuit', wraps: true, lapLength: 35,
+    stations: Float64Array.of(0, 4, 10, 16, 21, 27, 31, 35), heading: Float64Array.of(0, .03, .04, .08, -.01, .1, .04, 0),
+    halfWidth: Float64Array.of(3, 3.3, 3.7, 3, 2.9, 3.1, 3.6, 3), elevation: new Float64Array(8) };
+  const { offset } = racingLine(course);
+  assert.deepEqual([...offset], [-1.8651041666666666, -1.7489583333333332, -1.7473958333333333,
+    -1.8499999999999999, -1.8499999999999999, -1.8791666666666667, -1.95]);
+});
+
+test('a front corner hits a short narrowing even when the centre of the car is on wide road', () => {
+  const spec = vehicleSpec(STOCK_TUNE), centre = 30, nose = centre + spec.halfLength;
+  const stations = Float64Array.of(0, centre, nose - .01, nose, nose + .01, 80);
+  const course: DriveCourse = { ...straight(), stations, heading: new Float64Array(stations.length),
+    halfWidth: Float64Array.of(8, 8, 8, .25, 8, 8), elevation: new Float64Array(stations.length) };
+  const r = new DriveRace({ course, specs: [spec, spec], grid: [{ s: centre, d: .5 }, { s: 55, d: 0 }],
+    weather: () => ({ rain: false, wind: 0 }), props: [] });
+  r.step([0, 0]);
+  assert.equal(r.cars[0]!.wall, true);
+  assert.equal(r.cars[1]!.wall, false);
+});
+
+test('a fast car reaches a narrowing beyond the rail window in one tick', () => {
+  const r = race([{ s: 30, d: 3 }, { s: 100, d: 0 }]);
+  r.course.halfWidth[10] = r.course.halfWidth[11] = 1;
+  launch(r, 0, 720);
+  r.step([0, 0]);
+  assert.ok(r.cars[0]!.s > 45);
+  assert.equal(r.cars[0]!.wall, true);
 });
 
 test('identical controls replay to identical states', () => {
@@ -90,17 +163,37 @@ test('a head-on rail impact wrecks the car and breaks panels; nudges leave no ma
   assert.ok(r.events.length >= 0);
 });
 
+test('oil and breakaway contacts survive a lap seam or a high-speed exit from the tested window', () => {
+  for (const circuit of [false, true]) {
+    const course: DriveCourse = { ...straight(), topology: circuit ? 'circuit' : 'sprint', wraps: circuit };
+    const start = circuit ? course.lapLength - 3 : 100, spec = vehicleSpec(STOCK_TUNE);
+    const r = new DriveRace({ course, specs: [spec, spec], grid: [{ s: start, d: 0 }, { s: start - 80, d: 0 }],
+      props: [{ kind: 'sign', s: circuit ? 1 : 119, d: 0, halfLength: .4, halfWidth: 1 },
+        { kind: 'oil', s: circuit ? 1 : 120, d: 0, halfLength: 2, halfWidth: 3 }], weather: () => ({ rain: false, wind: 0 }) });
+    launch(r, 0, circuit ? 75 : 720);
+    r.step([0, 0]);
+    assert.equal(r.cars[0]!.oil, true);
+    assert.equal(r.broken, 1);
+  }
+});
+
 test('breakaway props snap off and keep the car moving', () => {
   const sign: DriveProp = { kind: 'sign', s: 60, d: 0, halfLength: 0.4, halfWidth: 0.9 };
   const planter: DriveProp = { kind: 'planter', s: 160, d: 0, halfLength: 0.6, halfWidth: 0.6 };
-  const r = race([{ s: 30, d: 0 }, { s: -500, d: 0 }], [sign, planter]);
+  const oil: DriveProp = { kind: 'oil', s: 45, d: 0, halfLength: 3, halfWidth: 2 };
+  const props = [sign, oil, ...Array<DriveProp>(27).fill({ ...oil, d: 10 }), planter];
+  const r = race([{ s: 30, d: 0 }, { s: -500, d: 0 }], props);
+  const broken = 1 + 2 ** 29;
   launch(r, 0, 30);
   const speeds: number[] = [];
-  for (let t = 0; t < 200 && r.broken !== 3; t++) {
+  let crossedOil = false;
+  for (let t = 0; t < 200 && r.broken !== broken; t++) {
     const before = r.cars[0]!.u; r.step([CONTROL.throttle, 0]);
+    crossedOil ||= r.cars[0]!.oil;
     if (r.events.some(event => event.kind === 'prop')) speeds.push(r.cars[0]!.u / before);
   }
-  assert.equal(r.broken, 3, 'both props were knocked down');
+  assert.ok(crossedOil);
+  assert.equal(r.broken, broken, 'the first and last prop retain their catalog bits');
   assert.ok(speeds[0]! > 0.9, `a sign costs little (${speeds[0]})`);
   assert.ok(speeds[1]! > 0.6 && speeds[1]! < speeds[0]!, `a planter costs more (${speeds[1]})`);
 });
@@ -204,6 +297,28 @@ test('box contact reports the deepest corner along the separating normal', () =>
   const contact = collideBoxes(box(0, 0, 0), box(3.9, 0.5, 0))!;
   assert.ok(contact.nx > 0.99 && Math.abs(contact.depth - 0.1) < 1e-9);
   assert.equal(collideBoxes(box(0, 0, 0), box(4.1, 0, 0)), null);
+  // Polynomial sine and cosine give the two boxes a combined extent just under 4 m.
+  assert.equal(collideBoxes(box(0, 0, 0), box(4 - 1e-12, 0, 0)), null);
+  assert.ok(collideBoxes(box(0, 0, 0), box(4 - 1e-10, 0, 0)));
+});
+
+test('AI keeps left, neutral, right preference at steering prediction ties', () => {
+  const r = arcadeDriveRace(0, [STOCK_TUNE, STOCK_TUNE]), car = r.cars[0]!, spec = r.specs[0]!;
+  for (const progress of [0, 150, 530]) for (const forward of [-7, 0, 5, 35]) for (const steer of [-.95, -.01, 0, .01, .95]) {
+    car.s = progress; car.u = forward; car.v = 2; car.steer = steer;
+    const moving = Math.sqrt(car.u * car.u + car.v * car.v);
+    const predictions = [-1, 0, 1].map(aim => steerTick(steer, aim, forward, roadWheel(r.course, spec, car, aim, moving)));
+    // Two candidates exchange preference half a tolerance away from their midpoint.
+    for (const a of predictions) for (const b of predictions) for (const delta of [-5.001e-10, -5e-10, 0, 5e-10, 5.001e-10]) {
+      const desired = (a + b) / 2 + delta;
+      let bestError = Infinity, expected = 0;
+      predictions.forEach((position, i) => {
+        const error = Math.abs(position - desired);
+        if (error < bestError - 1e-9) { bestError = error; expected = [CONTROL.left, 0, CONTROL.right][i]!; }
+      });
+      assert.equal(steeringInput(r.course, spec, car, desired), expected);
+    }
+  }
 });
 
 test('arcade drive replays validate by re-execution on the real road', () => {

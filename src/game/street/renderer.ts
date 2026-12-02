@@ -1,4 +1,4 @@
-import type { CompiledStreetTrack } from './track';
+import { streetSampleIndexAtPosition, type CompiledStreetTrack } from './track';
 import type { StreetObject } from './objects';
 import type { DriveEvent } from '../drive/race';
 import { WRONG_WAY, drawDamageGauge, drawRecoveryBanner, drawWreckBanner } from '../drive/hud';
@@ -95,11 +95,15 @@ const ATMOSPHERES: readonly Atmosphere[] = [
   { sky: ['#686788', '#bd959e', '#f4d4ad'], ground: '#756877', skyline: ['#867587', '#9a8390'], windows: '#f7e5bb', road: ['#5e5867', '#565363'], reflection: '#d5b8ae' },
 ];
 function mixColor(from: string, to: string, amount: number): string {
-  const channels = [1, 3, 5].map(start => {
-    const a = Number.parseInt(from.slice(start, start + 2), 16), b = Number.parseInt(to.slice(start, start + 2), 16);
-    return Math.round(a + (b - a) * amount).toString(16).padStart(2, '0');
-  });
-  return `#${channels.join('')}`;
+  if (amount === 0) return from;
+  if (amount === 1) return to;
+  const a = Number.parseInt(from.slice(1), 16), b = Number.parseInt(to.slice(1), 16);
+  const channel = (shift: number) => {
+    const start = (a >> shift) & 255, end = (b >> shift) & 255;
+    return Math.round(start + (end - start) * amount);
+  };
+  const rgb = (channel(16) << 16) | (channel(8) << 8) | channel(0);
+  return `#${rgb.toString(16).padStart(6, '0')}`;
 }
 function atmosphere(presentation: StreetPresentation): Atmosphere {
   const current = ATMOSPHERES[presentation.index] ?? ATMOSPHERES[0]!;
@@ -117,12 +121,8 @@ function atmosphere(presentation: StreetPresentation): Atmosphere {
 /** Interpolates the frozen Cartesian table for drawing only, without integrating curvature. */
 function poseAt(track: CompiledStreetTrack, progress: number): RoadPose {
   const p = track.topology === 'circuit' ? mod(progress, track.lengthMm) : clamp(progress, 0, track.lengthMm);
-  let lo = 0, hi = track.samples.length - 1;
-  while (lo + 1 < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (track.samples[mid]!.progressMm <= p) lo = mid; else hi = mid;
-  }
-  const a = track.samples[lo]!, b = track.samples[hi]!;
+  const lo = Math.min(streetSampleIndexAtPosition(track, p), track.samples.length - 2);
+  const a = track.samples[lo]!, b = track.samples[lo + 1]!;
   const t = (p - a.progressMm) / (b.progressMm - a.progressMm);
   return {
     x: a.eastMm + (b.eastMm - a.eastMm) * t,
@@ -138,22 +138,27 @@ function offset(p: RoadPose, lateral: number, up = 0, forward = 0, heading = p.h
     y: p.y + up, z: p.z - Math.sin(heading) * lateral + Math.cos(heading) * forward };
 }
 
-/** Cinematic rear-following renderer. Drawing units stay independent of device pixels. */
-/** Petal density (0-1) along Chidorigafuchi, the route's sector 2, easing in and out over 120 m. */
-/** Particle density for a route's atmosphere: everywhere, or fading in and out
- * over the span of its listed sectors (Tokyo's petals fall at Chidorigafuchi). */
-function atmosphereZone(track: CompiledStreetTrack, progressMm: number, sectors: readonly number[] | undefined): number {
-  if (!sectors) return 1;
-  const p = mod(progressMm, track.lengthMm);
+function atmosphereSpan(track: CompiledStreetTrack, sectors?: readonly number[]): readonly [number, number] | undefined {
+  if (!sectors) return undefined;
   let start = -1, end = -1;
   for (const sample of track.samples) {
-    if (sectors.includes(sample.sector) && start < 0) start = sample.progressMm;
-    if (sectors.includes(sample.sector)) end = sample.progressMm;
+    if (!sectors.includes(sample.sector)) continue;
+    if (start < 0) start = sample.progressMm;
+    end = sample.progressMm;
   }
+  return [start, end];
+}
+
+/** Particle density fades over 120 m at either end of the route's authored span. */
+function atmosphereZone(track: CompiledStreetTrack, progressMm: number, span?: readonly [number, number]): number {
+  if (!span) return 1;
+  const [start, end] = span;
   if (start < 0) return 0;
+  const p = mod(progressMm, track.lengthMm);
   return Math.max(0, Math.min(1, (p - start + 60000) / 120000, (end - p + 60000) / 120000));
 }
 
+/** Cinematic rear-following renderer. Drawing units stay independent of device pixels. */
 export class StreetRaceRenderer {
   readonly #canvas: HTMLCanvasElement;
   #ctx: CanvasRenderingContext2D;
@@ -183,7 +188,8 @@ export class StreetRaceRenderer {
   #lastTick = -1;
   #trails: Trail[] = [];
   #previousTyres: (Vec[] | undefined)[] = [];
-  #mapPath: readonly Vec[] = [];
+  #mapProjection: { path: Path2D; centreX: number; centreZ: number; scale: number } | null = null;
+  #atmosphereSpan?: readonly [number, number];
   #lastObjects: readonly StreetObject[] = NO_OBJECTS;
   #lastBrokenMask = 0;
   // Presentation timing of observed native mask transitions, never collision state.
@@ -201,6 +207,7 @@ export class StreetRaceRenderer {
   resize(): void {
     const rect = this.#canvas.getBoundingClientRect();
     this.#width = Math.max(200, 540 * Math.max(1, rect.width) / Math.max(1, rect.height));
+    this.#mapProjection = null;
     // A bounded native-resolution surface keeps mobile fill cost predictable.
     // All projection, input and HUD dimensions remain in the original 540-unit space.
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -222,16 +229,12 @@ export class StreetRaceRenderer {
     const camera = options.camera ?? 'chase';
     const chapter = streetPresentation(track, state.tick), sceneTime = Math.max(0, state.tick) / 30;
     const style = streetRouteStyle(track.id), titled = chapter.english !== 'ON THE ROAD';
-    const palette = titled && style.dawnArc ? atmosphere(chapter) : null;
-    this.#fogColor = palette ? mixColor(palette.sky[2], palette.skyline[1], 0.38) : '#8f7c98';
-    this.#wet = (options.rain ?? 0) > 0;
     const chapterTitle = titled && options.presentationTitles !== false && chapter.transition > 0;
     const reset = track !== this.#lastTrack || state.tick < this.#lastTick || camera !== this.#lastCamera;
     if (reset) {
       this.#trails = []; this.#previousTyres = []; this.#lastTime = null;
-      const stride = Math.max(1, Math.floor(track.samples.length / 220));
-      this.#mapPath = track.samples.filter((_, i) => i % stride === 0 || i === track.samples.length - 1)
-        .map(s => ({ x: s.eastMm, y: s.elevationMm, z: s.northMm }));
+      this.#mapProjection = null;
+      this.#atmosphereSpan = atmosphereSpan(track, style.atmosphereSectors);
     }
     const objects = options.objects ?? NO_OBJECTS, brokenMask = state.worldBrokenMask ?? 0;
     if (reset || objects !== this.#lastObjects) {
@@ -300,12 +303,15 @@ export class StreetRaceRenderer {
       // Chidorigafuchi's cherry trees shed petals along the moat; other routes
       // carry their own snow or leaves.
       else if (style.id === track.id && style.atmosphere) drawAtmosphere(ctx, this.#canvas, w, h, style.atmosphere,
-        reduced || still ? 0 : sceneTime, 1, atmosphereZone(track, player.progressMm, style.atmosphereSectors));
+        reduced || still ? 0 : sceneTime, 1, atmosphereZone(track, player.progressMm, this.#atmosphereSpan));
       if (chapterTitle) this.#chapterTitle(chapter, reduced, options.hud !== false, options.presentationTopInset ?? 0);
       if (options.hud !== false) this.#hud(track, state, options, player, centre, kmh, chapterTitle);
       this.#lastTrack = track; this.#lastTick = state.tick; this.#lastCamera = camera;
       return;
     }
+    const palette = titled && style.dawnArc ? atmosphere(chapter) : null;
+    this.#fogColor = palette ? mixColor(palette.sky[2], palette.skyline[1], 0.38) : '#8f7c98';
+    this.#wet = (options.rain ?? 0) > 0;
     if (camera === 'aerial') { ctx.fillStyle = palette?.ground ?? '#3b3444'; ctx.fillRect(0, 0, w, h); }
     else this.#sky(centre, sceneTime, reduced, chapter, palette);
     const queue: DrawItem[] = [], roadQueue: DrawItem[] = [];
@@ -315,16 +321,16 @@ export class StreetRaceRenderer {
     };
     const roadStart = Math.floor((player.progressMm - (camera === 'aerial' ? 120000 : 10000)) / 5000) * 5000;
     const roadEnd = Math.min(player.progressMm + 350000, track.topology === 'sprint' ? track.lengthMm : Infinity);
+    const wet = this.#wet;
+    const asphalt = wet ? palette?.road[0] ?? '#394656' : palette ? mixColor(palette.road[0], '#514a52', 0.3) : '#464550';
     for (let p = roadStart; p < roadEnd; p += 5000) {
       if (track.topology === 'sprint' && p < 0) continue;
       const a = poseAt(track, p), b = poseAt(track, Math.min(p + 5000, roadEnd)), cell = Math.floor(p / 5000);
-      const wet = (options.rain ?? 0) > 0;
       const roadDepth = this.#view({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 }).z;
       if (roadDepth > -5000) roadQueue.push({ depth: roadDepth, draw: () => {
         const strip = (l: number, r: number, color: string, seal = false) => this.#poly([
           offset(a, a.width * l), offset(a, a.width * r), offset(b, b.width * r), offset(b, b.width * l),
         ], color, seal ? 0.6 : 0);
-        const asphalt = wet ? palette?.road[0] ?? '#394656' : palette ? mixColor(palette.road[0], '#514a52', 0.3) : '#464550';
         // Seal subpixel raster coverage where consecutive ground polygons
         // meet. Their projected positions and native road geometry stay exact.
         strip(-1.55, 1.55, palette?.ground ?? '#655b67', true);
@@ -546,13 +552,14 @@ export class StreetRaceRenderer {
     for (let layer = 0; layer < 2; layer++) {
       const spacing = layer ? 45 : 34, baseline = edge + layer * 5;
       const base = palette?.skyline[layer] ?? (layer ? '#696278' : '#858099');
+      const facade = mixColor(base, colors[2], layer ? 0.10 : 0.28), side = mixColor(base, '#272d47', 0.1);
       for (let i = -3; i < Math.ceil(w / spacing) + 3; i++) {
         const seed = mod(i * i * 17 + i * 13 + layer * 29, 71);
         const x = i * spacing - mod(centre.heading * (20 + layer * 8), spacing);
         const height = 12 + seed * (layer ? 0.43 : 0.7), width = spacing - 3 - seed % 9;
         const roof = baseline - height;
-        ctx.fillStyle = mixColor(base, colors[2], layer ? 0.10 : 0.28); ctx.fillRect(x, roof, width, height);
-        ctx.fillStyle = mixColor(base, '#272d47', 0.1); ctx.fillRect(x + width - 4, roof + 2, 4, height - 2);
+        ctx.fillStyle = facade; ctx.fillRect(x, roof, width, height);
+        ctx.fillStyle = side; ctx.fillRect(x + width - 4, roof + 2, 4, height - 2);
         if (seed % 3 === 0) ctx.fillRect(x + width * 0.25, roof - 3, width * 0.35, 3);
         if (seed % 7 === 0) { ctx.fillRect(x + width * 0.6, roof - 11, 0.8, 11); }
         ctx.fillStyle = palette?.windows ?? '#dcc4b4';
@@ -1018,7 +1025,7 @@ export class StreetRaceRenderer {
       ctx.font = '9px SoraJP, LabJP, sans-serif'; ctx.fillStyle = '#e5d3bc';
       ctx.fillText(`完走 ${finished} / ${state.cars.length} · FINISHED`, middle, mobile ? 60 : 57);
     }
-    if (!mobile) this.#map(track, state, options.playerSlot, w - 120, 9, 93, 90);
+    if (!mobile) this.#map(track, state, options.playerSlot);
     const next = track.gates.map(g => ({ gate: g, distance: track.topology === 'circuit' ? mod(track.samples[g.sample]!.progressMm - car.progressMm, track.lengthMm) : track.samples[g.sample]!.progressMm - car.progressMm }))
       .filter(g => g.distance > 0).sort((a, b) => a.distance - b.distance)[0];
     // During the brief mobile film cue, navigation retains a separate right
@@ -1073,17 +1080,32 @@ export class StreetRaceRenderer {
     }
   }
 
-  #map(track: CompiledStreetTrack, state: StreetRenderState, playerSlot: number, x: number, y: number, width: number, height: number): void {
-    if (!this.#mapPath.length) return;
-    const minX = Math.min(...this.#mapPath.map(p => p.x)), maxX = Math.max(...this.#mapPath.map(p => p.x));
-    const minZ = Math.min(...this.#mapPath.map(p => p.z)), maxZ = Math.max(...this.#mapPath.map(p => p.z));
-    const scale = Math.min(width / Math.max(1, maxX - minX), height / Math.max(1, maxZ - minZ));
-    const xy = (p: Vec) => ({ x: x + width / 2 + (p.x - (minX + maxX) / 2) * scale, y: y + height / 2 - (p.z - (minZ + maxZ) / 2) * scale });
-    const ctx = this.#ctx; ctx.strokeStyle = '#ab90b4'; ctx.lineWidth = 2; ctx.beginPath();
-    this.#mapPath.forEach((p, i) => { const s = xy(p); if (i === 0) ctx.moveTo(s.x, s.y); else ctx.lineTo(s.x, s.y); }); ctx.stroke();
+  #map(track: CompiledStreetTrack, state: StreetRenderState, playerSlot: number): void {
+    const width = 93, height = 90, originX = this.#width - 120 + width / 2, originY = 9 + height / 2;
+    if (!this.#mapProjection) {
+      const stride = Math.max(1, Math.floor(track.samples.length / 220));
+      const samples = track.samples.filter((_, i) => i % stride === 0 || i === track.samples.length - 1);
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const p of samples) {
+        minX = Math.min(minX, p.eastMm); maxX = Math.max(maxX, p.eastMm);
+        minZ = Math.min(minZ, p.northMm); maxZ = Math.max(maxZ, p.northMm);
+      }
+      const centreX = (minX + maxX) / 2, centreZ = (minZ + maxZ) / 2;
+      const scale = Math.min(width / Math.max(1, maxX - minX), height / Math.max(1, maxZ - minZ));
+      const path = new Path2D();
+      samples.forEach((p, i) => {
+        const x = originX + (p.eastMm - centreX) * scale, y = originY - (p.northMm - centreZ) * scale;
+        if (i === 0) path.moveTo(x, y); else path.lineTo(x, y);
+      });
+      this.#mapProjection = { path, centreX, centreZ, scale };
+    }
+    const { path, centreX, centreZ, scale } = this.#mapProjection;
+    const ctx = this.#ctx; ctx.strokeStyle = '#ab90b4'; ctx.lineWidth = 2; ctx.stroke(path);
     state.cars.forEach((car, slot) => {
-      const p = xy(poseAt(track, car.progressMm)); ctx.fillStyle = slot === playerSlot ? '#fff0cb' : LIVERIES[mod(car.skin, 6)]!;
-      const size = slot === playerSlot ? 5 : 3; ctx.fillRect(Math.round(p.x - size / 2), Math.round(p.y - size / 2), size, size);
+      const p = poseAt(track, car.progressMm), size = slot === playerSlot ? 5 : 3;
+      const x = originX + (p.x - centreX) * scale, y = originY - (p.z - centreZ) * scale;
+      ctx.fillStyle = slot === playerSlot ? '#fff0cb' : LIVERIES[mod(car.skin, 6)]!;
+      ctx.fillRect(Math.round(x - size / 2), Math.round(y - size / 2), size, size);
     });
   }
 }

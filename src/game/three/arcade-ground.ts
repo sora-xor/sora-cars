@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { terrainBankAt, terrainBankFactor } from './terrain';
-import { SpatialIndex, area2, roadCut, subtract, type Cut, type Point } from './urban-ground';
+import { SpatialIndex, area2, clipGroundTile, roadCut, type Cut, type Point } from './urban-ground';
 
 export interface ArcadeGroundPose { x: number; y: number; z: number; heading: number; width: number; p: number }
 /** How the land stands on one side of one road station: the ground ends `edge` metres past the road's edge (at a quay,
@@ -20,6 +20,7 @@ export interface ArcadeGroundField {
 }
 
 interface Station {
+  readonly index: number;
   readonly x: number; readonly y: number; readonly z: number; readonly cos: number; readonly sin: number;
   readonly width: number; readonly p: number; readonly left: ArcadeGroundSide; readonly right: ArcadeGroundSide;
   /** `terrainBankFactor` either side, found once. */
@@ -30,7 +31,76 @@ interface Station {
 /** Stations used for the field, how far it reaches past the centre line, its index cells, and how much farther than
  * the nearest station the blend looks (a station that much farther counts under a twentieth as much). */
 const STATION_STEP = 5, REACH = 150, CELL = 25, BLEND = 45;
+// The squared comparison is a broad phase for the rounded Euclidean distance.
+// Leave room for rounding in both squared products and their sum at the largest search radius.
+const DISTANCE_PAD = 16 * Number.EPSILON * (REACH + BLEND) ** 2;
 const cellKey = (ix: number, iz: number) => (ix + 32768) * 65536 + iz + 32768;
+
+type RoadCell = { ix: number; iz: number; stations: Station[] };
+
+function indexGroundStations(roadCells: Iterable<RoadCell>, stationCount: number) {
+  // Invert the finite support of the field. Each query cell can then visit only occupied road cells,
+  // in the original x-cell, z-cell and station order for the floating-point blend.
+  const roadColumns = new Map<number, Map<number, RoadCell[]>>();
+  const span = Math.ceil((REACH + BLEND) / CELL);
+  for (const road of [...roadCells].sort((a, b) => a.ix - b.ix || a.iz - b.iz)) {
+    for (let ix = road.ix - span; ix <= road.ix + span; ix++) {
+      let column = roadColumns.get(ix);
+      if (!column) { column = new Map(); roadColumns.set(ix, column); }
+      for (let iz = road.iz - span; iz <= road.iz + span; iz++) {
+        const cells = column.get(iz);
+        if (cells) cells.push(road); else column.set(iz, [road]);
+      }
+    }
+  }
+  // Each query cell owns two contiguous ranges in the same station table.
+  type Candidates = { nearestStart: number; blendStart: number; end: number };
+  const ids: number[] = [];
+  const nearestSites: Station[] = [], blendSites: Station[] = [];
+  const sampleColumns = new Map<number, Map<number, Candidates>>();
+  for (const [ix, roadsAtX] of roadColumns) {
+    const column = new Map<number, Candidates>();
+    const cx = (ix + 0.5) * CELL;
+    for (const [iz, roads] of roadsAtX) {
+      const cz = (iz + 0.5) * CELL;
+      let anchor = roads[0]!.stations[0]!, best2 = Infinity;
+      for (const road of roads) for (const s of road.stations) {
+        const dx = s.x - cx, dz = s.z - cz, d2 = dx * dx + dz * dz;
+        if (d2 < best2) { best2 = d2; anchor = s; }
+      }
+      const pad = DISTANCE_PAD + 64 * Number.EPSILON * Math.max(Math.abs(cx), Math.abs(cz)) * (REACH + BLEND);
+      // Distance to the anchor increases by at most half the cell diagonal.
+      // The distance from a station to the square bounds it below everywhere.
+      const radius = Math.min(REACH, Math.sqrt(best2) + CELL * Math.SQRT1_2) + BLEND;
+      nearestSites.length = 0; blendSites.length = 0;
+      for (const road of roads) for (const s of road.stations) {
+        const dx = s.x - cx, dz = s.z - cz;
+        const gapX = Math.max(0, Math.abs(dx) - CELL / 2), gapZ = Math.max(0, Math.abs(dz) - CELL / 2);
+        const lower2 = gapX * gapX + gapZ * gapZ;
+        if (lower2 > radius * radius + pad) continue;
+        // Squared distances to two point sites differ by an affine function. Its
+        // minimum over the query square is at a corner. A site that loses to the
+        // centre's nearest station even there cannot own any part of this cell.
+        const excursion = CELL * (Math.abs(s.x - anchor.x) + Math.abs(s.z - anchor.z));
+        const possible = lower2 <= REACH * REACH + pad && dx * dx + dz * dz - best2 <= excursion + pad;
+        if (possible) nearestSites.push(s);
+        if (s.blends || possible) blendSites.push(s);
+      }
+      if (!nearestSites.length) continue;
+      // Break ties by the original ring traversal, then the existing x/z and station order.
+      const ring = (s: Station) => Math.max(Math.abs(Math.floor(s.x / CELL) - ix), Math.abs(Math.floor(s.z / CELL) - iz));
+      nearestSites.sort((a, b) => ring(a) - ring(b));
+      const nearestStart = ids.length;
+      for (const s of nearestSites) ids.push(s.index);
+      const blendStart = ids.length;
+      for (const s of blendSites) ids.push(s.index);
+      column.set(iz, { nearestStart, blendStart, end: ids.length });
+    }
+    if (column.size) sampleColumns.set(ix, column);
+  }
+  const candidates = stationCount <= 65536 ? new Uint16Array(ids) : new Uint32Array(ids);
+  return { sampleColumns, candidates };
+}
 
 /**
  * The land round an Arcade course on its real road. On RaceV1's gentle bends the ground was a ribbon either side of
@@ -42,43 +112,21 @@ const cellKey = (ix: number, iz: number) => (ix + 32768) * 65536 + iz + 32768;
  * metres of a road's edge the ground is that road's own level.
  */
 export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shape: ArcadeGroundShape): ArcadeGroundField {
-  const grid = new Map<number, Station[]>();
-  let last = -Infinity, count = 0;
+  const grid = new Map<number, RoadCell>();
+  const stations: Station[] = [];
+  let last = -Infinity;
   for (const pose of poses) if (pose.p - last >= STATION_STEP - 1e-6) {
     last = pose.p;
-    const station = { x: pose.x, y: pose.y, z: pose.z, cos: Math.cos(pose.heading), sin: Math.sin(pose.heading), width: pose.width, p: pose.p,
+    const station = { index: stations.length, x: pose.x, y: pose.y, z: pose.z, cos: Math.cos(pose.heading), sin: Math.sin(pose.heading), width: pose.width, p: pose.p,
       left: shape(pose.p, 1), right: shape(pose.p, -1), leftBank: terrainBankFactor(pose.p, 1), rightBank: terrainBankFactor(pose.p, -1),
-      blends: count++ % 2 === 0 };
-    const key = cellKey(Math.floor(pose.x / CELL), Math.floor(pose.z / CELL));
-    (grid.get(key) ?? grid.set(key, []).get(key)!).push(station);
+      blends: stations.length % 2 === 0 };
+    stations.push(station);
+    const ix = Math.floor(pose.x / CELL), iz = Math.floor(pose.z / CELL), key = cellKey(ix, iz);
+    const cell = grid.get(key);
+    if (cell) cell.stations.push(station);
+    else grid.set(key, { ix, iz, stations: [station] });
   }
-  const near = (x: number, z: number, radius: number, visit: (station: Station, distance: number) => void) => {
-    const span = Math.ceil(radius / CELL), ix = Math.floor(x / CELL), iz = Math.floor(z / CELL);
-    for (let dx = -span; dx <= span; dx++) for (let dz = -span; dz <= span; dz++) {
-      const stations = grid.get(cellKey(ix + dx, iz + dz)); if (!stations) continue;
-      for (const station of stations) {
-        const distance = Math.hypot(x - station.x, z - station.z);
-        if (distance <= radius) visit(station, distance);
-      }
-    }
-  };
-  /** The nearest station, searching ring by ring out from the point's cell. */
-  const closest = (x: number, z: number): { station: Station; distance: number } | null => {
-    const ix = Math.floor(x / CELL), iz = Math.floor(z / CELL), rings = Math.ceil((REACH + 20) / CELL);
-    let best: Station | null = null, distance = Infinity;
-    for (let ring = 0; ring <= rings; ring++) {
-      if (best && (ring - 1) * CELL > distance) break;
-      for (let dx = -ring; dx <= ring; dx++) for (let dz = -ring; dz <= ring; dz++) {
-        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-        const stations = grid.get(cellKey(ix + dx, iz + dz)); if (!stations) continue;
-        for (const station of stations) {
-          const d = Math.hypot(x - station.x, z - station.z);
-          if (d < distance) { distance = d; best = station; }
-        }
-      }
-    }
-    return best ? { station: best, distance } : null;
-  };
+  const { sampleColumns, candidates } = indexGroundStations(grid.values(), stations.length);
   // The road's own heading at a station, as world.ts draws `point(p, lateral)`: lateral runs to the driver's left.
   const lateral = (station: Station, x: number, z: number) => (x - station.x) * station.cos - (z - station.z) * station.sin;
   /** What a station says of a point: metres above its asphalt, or null where it has no ground there. */
@@ -88,19 +136,40 @@ export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shap
     return beyond < 18 || side.flat ? -0.08 : terrainBankAt(beyond, station.p, across < 0 ? -1 : 1, across < 0 ? station.rightBank : station.leftBank);
   };
   const sample = (x: number, z: number): { height: number | null; strip: boolean } => {
-    const found = closest(x, z);
-    if (!found || found.distance > REACH) return { height: null, strip: true };
-    const station = found.station, across = lateral(station, x, z), own = rise(station, across);
+    const ix = Math.floor(x / CELL), iz = Math.floor(z / CELL), range = sampleColumns.get(ix)?.get(iz);
+    if (!range) return { height: null, strip: true };
+    let station: Station | undefined, nearest = REACH;
+    let nearest2 = nearest * nearest + DISTANCE_PAD;
+    for (let i = range.nearestStart; i < range.blendStart; i++) {
+      const other = stations[candidates[i]!]!;
+      const dx = x - other.x, dz = z - other.z;
+      if (dx * dx + dz * dz > nearest2) continue;
+      const distance = Math.hypot(dx, dz);
+      if (distance < nearest || (!station && distance === nearest)) {
+        nearest = distance; nearest2 = distance * distance + DISTANCE_PAD; station = other;
+      }
+    }
+    if (!station) return { height: null, strip: true };
+    const across = lateral(station, x, z), own = rise(station, across);
     const beyond = Math.max(0, Math.abs(across) - station.width), strip = beyond < 18 || (across < 0 ? station.right : station.left).flat;
     if (own === null) return { height: null, strip };
+    // Smoothstep is zero through one metre beyond the road. The nearest station is
+    // in its own blend with positive weight, so this interval takes its grade exactly.
+    if (beyond <= 1) return { height: station.y + Math.min(own, -0.08), strip };
     let sum = 0, weight = 0;
-    near(x, z, found.distance + BLEND, (other, distance) => {
-      if (!other.blends && other !== station) return;
+    const radius = nearest + BLEND, radius2 = radius * radius + DISTANCE_PAD;
+    for (let i = range.blendStart; i < range.end; i++) {
+      const other = stations[candidates[i]!]!;
+      if (!other.blends && other !== station) continue;
+      const dx = x - other.x, dz = z - other.z;
+      if (dx * dx + dz * dz > radius2) continue;
+      const distance = Math.hypot(dx, dz);
+      if (distance > radius) continue;
       const value = rise(other, lateral(other, x, z));
-      if (value === null) return;
+      if (value === null) continue;
       const w = 1 / (distance * distance + 16) ** 1.5;
       sum += w * (other.y + value); weight += w;
-    });
+    }
     if (!weight) return { height: null, strip };
     // Beside the road the ground keeps to its own level, then the blend of the land round it takes over.
     const away = THREE.MathUtils.smoothstep(beyond, 1, 9);
@@ -108,9 +177,18 @@ export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shap
   };
   const heightAt = (x: number, z: number): number | null => sample(x, z).height;
   const clearOfOtherLegs = (x: number, z: number, p: number, margin: number) => {
-    let clear = true;
-    near(x, z, 20 + margin, (station, distance) => { if (Math.abs(station.p - p) > 30 && distance < station.width + margin) clear = false; });
-    return clear;
+    const radius = 20 + margin, span = Math.ceil(radius / CELL), ix = Math.floor(x / CELL), iz = Math.floor(z / CELL);
+    for (let dx = -span; dx <= span; dx++) for (let dz = -span; dz <= span; dz++) {
+      const road = grid.get(cellKey(ix + dx, iz + dz));
+      if (!road) continue;
+      for (const station of road.stations) {
+        if (Math.abs(station.p - p) > 30) {
+          const distance = Math.hypot(x - station.x, z - station.z);
+          if (distance <= radius && distance < station.width + margin) return false;
+        }
+      }
+    }
+    return true;
   };
   return { heightAt, sample, clearOfOtherLegs };
 }
@@ -146,19 +224,45 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
   // The cells within the field's reach of the road: discs round every fourth station, so the open land beyond is
   // never visited.
   const cells = new Set<number>(), span = Math.ceil((REACH + GRID) / GRID);
+  const radii = Array.from({ length: 2 * span + 1 }, (_, i) => Math.floor(Math.sqrt(span * span - (i - span) ** 2)));
+  let previousX = Infinity, previousZ = Infinity;
   for (let i = 0; i < poses.length; i += 4) {
     const pose = poses[i]!, cx = Math.floor(pose.x / GRID), cz = Math.floor(pose.z / GRID);
-    for (let dx = -span; dx <= span; dx++) for (let dz = -span; dz <= span; dz++)
-      if (dx * dx + dz * dz <= span * span) cells.add(cellKey(cx + dx, cz + dz));
+    if (cx === previousX && cz === previousZ) continue;
+    const priorCenter = previousZ - cz;
+    for (let dx = -span; dx <= span; dx++) {
+      const x = cx + dx, radius = radii[dx + span]!, prior = radii[x - previousX + span];
+      // On this scanline the preceding disc already inserted its whole interval.
+      // Visit the two exposed ends in order; the set handles older overlaps.
+      const before = prior === undefined ? radius : Math.min(radius, priorCenter - prior - 1);
+      for (let dz = -radius; dz <= before; dz++) cells.add(cellKey(x, cz + dz));
+      if (prior !== undefined) {
+        const after = Math.max(-radius, priorCenter + prior + 1);
+        for (let dz = after; dz <= radius; dz++) cells.add(cellKey(x, cz + dz));
+      }
+    }
+    previousX = cx; previousZ = cz;
   }
-  const samples = new Map<string, { height: number | null; strip: boolean }>();
-  const at = (p: Point) => {
-    const key = `${p.x.toFixed(4)}:${p.z.toFixed(4)}`;
-    let value = samples.get(key);
-    if (!value) samples.set(key, value = field.sample(p.x, p.z));
-    return value;
+  type Site = { sample: ReturnType<ArcadeGroundField['sample']> };
+  type MeshPoint = Point & { site?: Site };
+  const samples = new Map<string, Site>();
+  const corners = new Map<number, Map<number, MeshPoint>>();
+  const corner = (x: number, z: number): MeshPoint => {
+    let column = corners.get(x);
+    if (!column) { column = new Map(); corners.set(x, column); }
+    let point = column.get(z);
+    if (!point) { point = { x, z }; column.set(z, point); }
+    return point;
   };
-  const height = (p: Point): number | null => at(p).height;
+  const at = (p: MeshPoint): Site => {
+    if (p.site) return p.site;
+    const key = `${p.x.toFixed(4)}:${p.z.toFixed(4)}`;
+    let site = samples.get(key);
+    if (!site) { site = { sample: field.sample(p.x, p.z) }; samples.set(key, site); }
+    p.site = site;
+    return site;
+  };
+  const height = (p: Point): number | null => at(p).sample.height;
   // Where the ground ends along a side from a point with ground to one without: halved seven times (8 m / 128). A side
   // shared by two triangles gives both the same point, so the clipped edge has no cracks.
   const edges = new Map<string, { p: Point; y: number }>();
@@ -172,16 +276,16 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
     }
     const edge = { p: lo, y }; edges.set(key, edge); return edge;
   };
-  // Triangles per chunk and material: [x, y, z] × 3 each.
-  const batches = new Map<string, number[]>();
+  // The four-decimal sample site also identifies the vertex within a chunk.
+  // Use the first emitted coordinates and height for that chunk, including clipped edges.
+  type Batch = { local: Map<Site, number>; positions: number[]; indices: number[] };
+  const batches = new Map<string, Batch>();
   for (const cell of cells) {
     const x = (Math.floor(cell / 65536) - 32768) * GRID, z = (cell % 65536 - 32768) * GRID;
-    let fragments: Point[][] = [[{ x, z }, { x: x + GRID, z }, { x: x + GRID, z: z + GRID }, { x, z: z + GRID }]];
-    for (const cut of cuts.box(x, x + GRID, z, z + GRID)) {
-      if (cut.minX > x + GRID || cut.maxX < x || cut.minZ > z + GRID || cut.maxZ < z) continue;
-      fragments = fragments.flatMap(polygon => subtract(polygon, cut));
-      if (!fragments.length) break;
-    }
+    const tile = [corner(x, z), corner(x + GRID, z), corner(x + GRID, z + GRID), corner(x, z + GRID)];
+    // The cuts were indexed with an extra margin. Even a cut that only touches
+    // the far edge of this 8 m tile is present in its starting 32 m bucket.
+    const fragments = clipGroundTile(tile, cuts.at(x, z));
     for (const polygon of fragments) for (let i = 1; i < polygon.length - 1; i++) {
       const triangle = [polygon[0]!, polygon[i + 1]!, polygon[i]!]; // +Y winding
       if (Math.abs(area2(triangle)) < 1e-8) continue;
@@ -198,30 +302,34 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
         const piece = [kept[0]!, kept[k]!, kept[k + 1]!];
         if (Math.abs(area2(piece.map(v => v.p))) < 1e-8) continue;
         // The strip's material where most of the piece's corners lie on the strip.
-        const strips = piece.filter(v => at(v.p).strip).length;
+        const strips = piece.filter(v => at(v.p).sample.strip).length;
         const key = `${strips >= 2 ? 'strip' : 'bank'}:${Math.floor(x / CHUNK)}:${Math.floor(z / CHUNK)}`;
-        const batch = batches.get(key) ?? batches.set(key, []).get(key)!;
-        for (const v of piece) batch.push(v.p.x, v.y, v.p.z);
+        let batch = batches.get(key);
+        if (!batch) { batch = { local: new Map(), positions: [], indices: [] }; batches.set(key, batch); }
+        for (const v of piece) {
+          const site = at(v.p);
+          let index = batch.local.get(site);
+          if (index === undefined) {
+            index = batch.local.size;
+            batch.local.set(site, index);
+            batch.positions.push(v.p.x, v.y, v.p.z);
+          }
+          batch.indices.push(index);
+        }
       }
     }
   }
-  for (const [key, triangles] of batches) {
-    const strip = key.startsWith('strip:'), vertices = new Map<string, number>();
-    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], colors: number[] = [], blends: number[] = [], indices: number[] = [];
-    for (let i = 0; i < triangles.length; i += 3) {
-      const vx = triangles[i]!, vy = triangles[i + 1]!, vz = triangles[i + 2]!, id = `${vx.toFixed(4)}:${vz.toFixed(4)}`;
-      let index = vertices.get(id);
-      if (index === undefined) {
-        index = positions.length / 3; vertices.set(id, index);
-        positions.push(vx, vy, vz); normals.push(0, 0, 0);
-        // The strip keeps the ribbon's 6 m scan; the banks their rotated 15 m one (terrain.ts).
-        if (strip) uvs.push(vx / 6, vz / 6);
-        else uvs.push((vx * .9323 + vz * .3616) / 15, (-vx * .3616 + vz * .9323) / 15);
-        const shade = .8 + noise(vx * .055, vz * .055) * .14 + noise(vx * .19 + 63, vz * .19 - 19) * .08;
-        colors.push(shade * 1.015, shade, shade * .97);
-        blends.push(.25 + noise(vx * .12 - 83, vz * .12 + 27) * .35, .12 + noise(vx * .25 + 17, vz * .25 - 91) * .76);
-      }
-      indices.push(index);
+  for (const [key, { positions, indices }] of batches) {
+    const strip = key.startsWith('strip:');
+    const normals = new Array<number>(positions.length).fill(0), uvs: number[] = [], colors: number[] = [], blends: number[] = [];
+    for (let i = 0; i < positions.length; i += 3) {
+      const vx = positions[i]!, vz = positions[i + 2]!;
+      // The strip keeps the ribbon's 6 m scan; the banks their rotated 15 m one (terrain.ts).
+      if (strip) uvs.push(vx / 6, vz / 6);
+      else uvs.push((vx * .9323 + vz * .3616) / 15, (-vx * .3616 + vz * .9323) / 15);
+      const shade = .8 + noise(vx * .055, vz * .055) * .14 + noise(vx * .19 + 63, vz * .19 - 19) * .08;
+      colors.push(shade * 1.015, shade, shade * .97);
+      blends.push(.25 + noise(vx * .12 - 83, vz * .12 + 27) * .35, .12 + noise(vx * .25 + 17, vz * .25 - 91) * .76);
     }
     for (let i = 0; i < indices.length; i += 3) {
       const [a, b, c] = [indices[i]! * 3, indices[i + 1]! * 3, indices[i + 2]! * 3];

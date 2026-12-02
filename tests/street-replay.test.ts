@@ -128,7 +128,7 @@ test('full reexecution permits only private verified checkpoints and reproduces 
   assert.ok(progress.length >= 301 && progress[0] === 0 && progress.at(-1) === 9000);
   assert.ok(Object.isFrozen(verified));
   const playback = new StreetReplayPlayback(verified);
-  for (const tick of [9000, 0, 31, 8999, 300, 1, 700, 29, 301, 30, 699, 701, 299]) {
+  for (const tick of [9000, 0, 31, 8999, 300, 1, 700, 29, 301, 30, 699, 700, 701, 701, 299]) {
     const state = playback.seek(tick);
     assert.deepEqual(playback.values, snapshots.get(tick));
     assert.equal(state.worldBrokenMask, snapshots.get(tick)!.worldBrokenMask);

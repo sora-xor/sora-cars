@@ -62,6 +62,15 @@ function separated(a: PeriodFootprint, b: PeriodFootprint): boolean {
   }));
 }
 
+test('the nearest route frame keeps the first leg at a crossing and interpolates its road width', () => {
+  const points = [[0, 0, -20, 4], [40, 0, 20, 8], [60, -20, 0, 2], [100, 20, 0, 2]] as const;
+  const poses = points.map(([p, x, z, width]) => ({ p, x, z, width, y: 0, heading: 0 }));
+  const frame = periodCityRouteFrame({ length: 100, circuit: false, poses }, 40);
+  assert.deepEqual(frame(0, 0), { p: 20, side: 1, beyond: -6 });
+  assert.deepEqual(frame(-2, -10), { p: 10, side: -1, beyond: -3 });
+  assert.equal(frame(-200, -200), null);
+});
+
 test('the period city lays out the same Tokyo every time', () => {
   const again = createPeriodCityLayout(course, options);
   assert.equal(again.lots.length, layout.lots.length);
@@ -126,6 +135,48 @@ test('the expressway crossing keeps its river corridor clear', () => {
     const x = at.x + Math.cos(at.heading) * side * (at.width + e), z = at.z - Math.sin(at.heading) * side * (at.width + e);
     assert.equal(periodCityPlantingClear(layout, x, z, 1), false, 'the corridor is reserved');
     assert.equal(cut(x, z), true, 'the river replaces the ground');
+  }
+});
+
+test('city quads share corners within a face and retain both windings and hard normals', () => {
+  const builder = new CityMeshBuilder(0, 0);
+  const quad = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] as const;
+  builder.face('wall', quad, [0, 0, 1]);
+  builder.face('wall', quad, [0, 0, -1]);
+  builder.face('wall', quad.slice(0, 3), [0, 0, -1]);
+  const geometry = builder.finish().get('wall')!;
+  assert.deepEqual(Array.from(geometry.index!.array), [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 8, 10, 9]);
+  for (const attribute of Object.values(geometry.attributes)) assert.equal(attribute.count, 11);
+  assert.equal(geometry.getAttribute('normal').getZ(0), 1);
+  assert.equal(geometry.getAttribute('normal').getZ(4), -1);
+  assert.equal(builder.triangles, geometry.index!.count / 3);
+  geometry.dispose();
+});
+
+test('city mesh indices change width when a material first needs vertex 65535', () => {
+  const builder = new CityMeshBuilder(0, 0);
+  const quad = [[-2, .3, 0], [3, .3, 0], [3, 2, 0], [-2, 2, 0]] as const;
+  for (let i = 0; i < 16_383; i++) {
+    builder.face('glass', quad, [0, 0, 1]);
+    builder.face('wall', quad, [0, 0, 1]);
+  }
+  builder.pattern = 3.25;
+  builder.face('wall', quad.slice(0, 3), [0, 0, -1]);
+  builder.window = [.125, 2];
+  builder.face('glass', quad, [0, 0, -1]);
+  const meshes = builder.finish(), wall = meshes.get('wall')!, glass = meshes.get('glass')!;
+  assert.ok(wall.index!.array instanceof Uint16Array);
+  assert.ok(glass.index!.array instanceof Uint32Array);
+  assert.deepEqual(Array.from(wall.index!.array.slice(-3)), [65532, 65534, 65533]);
+  assert.deepEqual(Array.from(glass.index!.array.slice(-6)), [65532, 65534, 65533, 65532, 65535, 65534]);
+  assert.equal(wall.getAttribute('cityPattern').getX(65534), 3.25);
+  assert.equal(glass.getAttribute('cityWindow').getX(65535), .125);
+  assert.equal(glass.getAttribute('cityWindow').getY(65535), 2);
+  for (const mesh of meshes.values()) {
+    const sphere = mesh.boundingSphere!.clone();
+    mesh.computeBoundingSphere();
+    assert.deepEqual(mesh.boundingSphere, sphere);
+    mesh.dispose();
   }
 });
 
@@ -360,6 +411,33 @@ test('crowds keep to the pavements, throng Kanda and walk with the clock', () =>
   assert.equal(people.mesh.count, 0);
 });
 
+test('pending crowd uploads match fresh poses across station changes, sprint endpoints and clock jumps', () => {
+  // Racers stop at the sprint endpoints, but cyclists loop back to the other end.
+  const straight = [36, 1039].map(p => ({ p, x: 0, y: 0, z: p, heading: 0, width: 6 }));
+  const sprint = createPeriodCityLayout({ length: 1003, circuit: false, poses: straight }, { groundHeightAt: () => null });
+  const active = new PeriodPeople(), reference = new PeriodPeople();
+  const attributes = (people: PeriodPeople) => [people.mesh.instanceMatrix, people.shadows.instanceMatrix,
+    people.mesh.geometry.getAttribute('spriteA') as THREE.InstancedBufferAttribute,
+    people.mesh.geometry.getAttribute('spriteB') as THREE.InstancedBufferAttribute];
+  const buffers = attributes(active), drawn = buffers.map(attribute => new Float32Array(attribute.array.length));
+  const frames = [[36, 0], [36, 4], [37, 8], [40, 9], [42, 10], [90, 12],
+    [1039, 200], [1039, 204], [1038, 208], [1035, 5], [36, 0], [37, 2]] as const;
+  for (const [i, [p, t]] of frames.entries()) {
+    active.update(sprint, p, t, i % 2);
+    if (i % 3 !== 2) continue; // Several updates can precede one draw.
+    reference.clear(); reference.update(sprint, p, t, i % 2);
+    assert.equal(active.mesh.count, reference.mesh.count);
+    const expected = attributes(reference);
+    buffers.forEach((attribute, index) => {
+      const buffer = drawn[index]!, source = attribute.array;
+      for (const { start, count } of attribute.updateRanges) buffer.set(source.subarray(start, start + count), start);
+      attribute.clearUpdateRanges();
+      const end = active.mesh.count * attribute.itemSize;
+      assert.deepEqual(buffer.subarray(0, end), expected[index]!.array.subarray(0, end));
+    });
+  }
+});
+
 test('people wait at every zebra crossing in town', () => {
   const crossings = streetCrossings(street);
   assert.ok(crossings.length >= 6, `${crossings.length} crossings`);
@@ -461,7 +539,7 @@ test('neon spells itself out: Kanda hangs tall vertical neon, and many signs lig
   for (let key = Math.floor(kanda / street.chunkLength); key < Math.floor(kanda / street.chunkLength) + 4; key++) {
     const lots = street.chunks.get(key) ?? [], builder = new CityMeshBuilder(lots[0]?.x ?? 0, lots[0]?.z ?? 0);
     for (const lot of lots) buildLot(builder, lot, []);
-    const neon = builder.finish().get('neon');
+    const neon = builder.finish().get('neon')?.toNonIndexed();
     if (!neon) continue;
     const uv = neon.getAttribute('uv'), colour = neon.getAttribute('color');
     for (let i = 0; i < colour.count; i += 6) {
@@ -537,7 +615,7 @@ test('an advertised flank carries its windows round its board, not over it', () 
     if (lot.row !== 1 || lot.storeys < 4) continue;
     const b = new CityMeshBuilder(lot.x, lot.z);
     buildLot(b, lot, []);
-    const meshes = b.finish(), sign = meshes.get('sign'), glass = meshes.get('glass');
+    const meshes = b.finish(), sign = meshes.get('sign')?.toNonIndexed(), glass = meshes.get('glass')?.toNonIndexed();
     const c = Math.cos(lot.yaw), s = Math.sin(lot.yaw);
     // Quads (two triangles, six vertices) in the lot's own frame: x across the frontage, z into the lot.
     const quads = (geometry: THREE.BufferGeometry | undefined) => {
@@ -576,7 +654,7 @@ test('a low block of rooms carries its windows floor by floor on both flanks, in
     if (lot.row !== 1 || !['mansion', 'zakkyo', 'office'].includes(lot.typology)) continue;
     const b = new CityMeshBuilder(lot.x, lot.z);
     buildLot(b, lot, []);
-    const meshes = b.finish(), glass = meshes.get('glass'), walls = meshes.get('wall');
+    const meshes = b.finish(), glass = meshes.get('glass')?.toNonIndexed(), walls = meshes.get('wall')?.toNonIndexed();
     const c = Math.cos(lot.yaw), s = Math.sin(lot.yaw), local = (at: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number) => {
       const px = at.getX(i), pz = at.getZ(i);
       return { x: px * c - pz * s, y: at.getY(i) - lot.base - (lot.typology === 'parking' ? 0 : lot.rise + .1), z: px * s + pz * c };

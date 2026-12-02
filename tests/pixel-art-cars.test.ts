@@ -1,14 +1,45 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { CAR_COLOURS, CAR_DEFAULTS, carOptionsFromQuery, createCarFeatures, liveryRampFor } from '../src/game/three/pixel-art/cars';
+import { CAR_COLOURS, CAR_DEFAULTS, carOptionsFromQuery, createCars, createCarFeatures, liveryRampFor } from '../src/game/three/pixel-art/cars';
 import { CLUB_ITEMS } from '../src/game/catalog';
 import { LIVERIES } from '../src/game/rules';
-import { nearestPaletteIndex } from '../src/game/three/pixel-art/linework';
+import { createLinework, LINEWORK_DEFAULTS, nearestPaletteIndex } from '../src/game/three/pixel-art/linework';
+import { pixelArtGrid } from '../src/game/three/pixel-art/grid';
+import { createQuantizeStage, createSharedUniforms, type PixelArtFrame } from '../src/game/three/pixel-art/stages';
 import { hueDistance, oklabFromHex, oklch, PIXEL_PALETTE } from '../src/game/three/pixel-art/palette';
 import { createMovers, MAX_MOVERS } from '../src/game/three/pixel-art/surfaces';
 
 const lchOf = (index: number) => oklch(Array.from(PIXEL_PALETTE.oklab.subarray(index * 4, index * 4 + 3)));
+
+test('car linework and street glints share a draw only when the car stage owns its mask', t => {
+  const shared = createSharedUniforms();
+  const band = createQuantizeStage(shared); t.after(() => band.stage.dispose());
+  const exposure = { value: 1 };
+  const linework = createLinework(shared, PIXEL_PALETTE, exposure, { value: 1 });
+  const cars = createCars(shared, PIXEL_PALETTE, {
+    movers: createMovers(), exposure, key: linework.carHandoff, band: band.uniforms, glints: linework.glintUniforms,
+  });
+  t.after(() => { for (const stage of [...linework.stages, ...Object.values(cars.stages)]) stage.dispose(); });
+  const draws: THREE.RawShaderMaterial[] = [];
+  const frame: PixelArtFrame = {
+    renderer: {} as THREE.WebGLRenderer, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), time: 0,
+    uniforms: shared, grid: pixelArtGrid(1280, 720), targets: {} as PixelArtFrame['targets'],
+    draw(material) { draws.push(material); }, beginImageWrite() { throw Error('unused'); }, endImageWrite() {},
+  };
+  const settings = { ...CAR_DEFAULTS, emitterThreshold: LINEWORK_DEFAULTS.emitterThreshold };
+  cars.configure(settings);
+  assert.equal(cars.renderLinesWithGlints(frame), false);
+  shared.artCarsReady.value = 1;
+  assert.equal(cars.renderLinesWithGlints(frame), true);
+  assert.equal(draws.length, 1);
+  assert.equal(draws[0]!.name, 'SORA pixel-art car lines and glints');
+  assert.equal(draws[0]!.uniforms.glintParams, linework.glintUniforms.glintParams);
+  assert.ok(shared.image.value && shared.marks.value && shared.image.value !== shared.marks.value);
+  cars.configure({ ...settings, carLines: 0 });
+  assert.equal(cars.renderLinesWithGlints(frame), false);
+  assert.equal(draws.length, 1);
+});
 
 test('?pixelCars selects the car stages for A/B captures', () => {
   assert.deepEqual(carOptionsFromQuery(''), {});

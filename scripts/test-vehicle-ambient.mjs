@@ -105,7 +105,7 @@ try {
       return shader.uniforms.soraAssetOpacity;
     };
     const driverUniforms = driverMaterials.map(list => list.map(opacityUniform));
-    const bodyUniforms = fleet.map(car => opacityUniform(car.group.children.find(child => child.isMesh && child.material.name === 'Primary').material));
+    const bodyUniforms = fleet.map(car => opacityUniform(car.group.getObjectByName('Detailed coupe Primary').material));
     const fadeSharesCar = driverUniforms.every((list, index) => list.every(uniform => uniform === bodyUniforms[index]));
     const independentMaterials = new Set(driverMaterials.flat()).size === driverMaterials.reduce((total, list) => total + list.length, 0);
     const sharedGeometryAndTextures = driverMeshes.slice(1).every(list => list.every((mesh, index) => {
@@ -119,11 +119,12 @@ try {
     const headBefore = head1.quaternion.clone(); head0.rotateY(.13);
     const independentBones = head0 !== head1 && headBefore.equals(head1.quaternion)
       && driverMeshes[0].filter(mesh => mesh.isSkinnedMesh).every(mesh => !driverMeshes[1].some(other => other.skeleton === mesh.skeleton));
+    const sharedDriverPalette = driverMeshes.every(meshes => new Set(meshes.filter(mesh => mesh.isSkinnedMesh).map(mesh => mesh.skeleton)).size === 1);
     const noDriverShadow = driverMeshes.flat().every(mesh => !mesh.castShadow);
     renderer.dispose(); ambient.texture.dispose();
     return { texture: { flipY: ambient.texture.flipY, colorSpace: ambient.texture.colorSpace }, decoratedOnce, mapping,
       heightRejected, directUnchanged, oilComposition, drivers: { count: drivers.length, meshes: driverMeshes[0].length,
-        fadeSharesCar, independentMaterials, sharedGeometryAndTextures, independentOpacity, independentBones, noDriverShadow } };
+        fadeSharesCar, independentMaterials, sharedGeometryAndTextures, independentOpacity, independentBones, sharedDriverPalette, noDriverShadow } };
   }, { contacts });
   await writeFile(`${output}/report.json`, JSON.stringify({ ...report, errors }, null, 2));
   assert.deepEqual(errors, []);
