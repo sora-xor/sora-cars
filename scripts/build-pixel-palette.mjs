@@ -19,7 +19,7 @@
  *     plate greys, the oil gloss sets, the lamp-head core, the foliage clump
  *     ramps and the car lamp tones, read from cars.ts, surfaces.ts and
  *     linework.ts) are kept verbatim.
- *     Its measured glint, lamp and sparkle colours and the style spec's named
+ *     Its measured glint, lamp, ring and sparkle colours and the style spec's named
  *     cutscene colours (ink, night sky, dusk violet, plum, neon, car red,
  *     vermilion, amber, cream, sage) each need an entry within 0.015. A
  *     missing one replaces the nearest core entry within 0.03 (the centroid
@@ -227,6 +227,9 @@ const RENDERER_ENTRY_SOURCES = [
   ['src/game/three/pixel-art/linework.ts', /export const FOLIAGE_TONES = \{([\s\S]*?)\} as const;/, 'FOLIAGE_TONES', true],
   ['src/game/three/pixel-art/cars.ts', /export const CAR_COLOURS = \{([\s\S]*?)\} as const;/, 'CAR_COLOURS', false],
   ['src/game/three/pixel-art/linework.ts', /export const LINEWORK_COLOURS = \{([\s\S]*?)\} as const;/, 'LINEWORK_COLOURS', false],
+  // Distant lamps collapse to a single tan ring. Without this anchor a new
+  // illustration can move the nearest palette entry from tan to rose.
+  ['src/game/three/pixel-art/linework.ts', /export const LAMP_RING_COLOURS = \{([\s\S]*?)\} as const;/, 'LAMP_RING_COLOURS', false],
   ['src/game/three/pixel-art/linework.ts', /export const FOLIAGE_GLINTS = \{([\s\S]*?)\} as const;/, 'FOLIAGE_GLINTS', false],
   ['src/game/three/pixel-art/surfaces.ts', /export const SPARKLE_COLOURS = \{([\s\S]*?)\} as const;/, 'SPARKLE_COLOURS', false],
 ];
