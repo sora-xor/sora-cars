@@ -111,7 +111,10 @@ test('dry cells, water, markings and non-road surfaces bypass the fine asphalt b
   assert.match(shader, /bool paint\s*=[^;]*&& !water;/);
   const dryReturn = shader.indexOf('if (fields.y <= 0.) return;');
   assert.ok(dryReturn >= 0 && dryReturn < gate.index, 'dry samples leave before the fine-road branch');
-  assert.match(shader, /if \(paint && !fineRoad\) paintBand\(/);
+  // Both widths need row displacement and brightness breaks, even when fineRoadBreak
+  // filters to a constant on distant or fast-moving asphalt.
+  assert.match(shader, /if \(paint\) paintBand\(cell, paintV, jx, paintGain,/);
+  assert.match(shader, /\* profile \* paintGain \* fineRoadBreak\(world\.xz, footprint, travel\)/);
   assert.match(shader, /}\s*else if \(paint\) \{\s*float light = artLuminance\(reflection\)/);
 });
 

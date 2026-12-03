@@ -2384,7 +2384,8 @@ void composite() {
   float waveV = 0., wave = waveParams.x > .5 && !paint ? waveBand(at, waveV) : 1.;
   int jx = waveParams.x > .5 && !paint ? int(floor((artValueNoise(vec3(float(at.y) * .45, 2., 0.), 857) - .5) * 2. * waveJitter + .5)) : 0;
   float paintV = 0., paintGain = 1., paintEdge = 0., paintCrack = 0.;
-  if (paint && !fineRoad) paintBand(cell, paintV, jx, paintGain, paintEdge, paintCrack);
+  // Keep the row ripples when distance or speed filters out the finer asphalt grain.
+  if (paint) paintBand(cell, paintV, jx, paintGain, paintEdge, paintCrack);
   lampPaint = paint;
   vec3 column = vec3(0.);
   float strongest = 0.;
@@ -2574,7 +2575,7 @@ void composite() {
     if (light > 1e-5 && (stretched || lampWon)) {
       // Clip the axis before applying its shoulder, even for an HDR lamp many times above white.
       float axis = lampWon ? light / max(profile, .01) : light / max(pow(profile, 1. / paintLevel.z), .001);
-      level = min(pow(axis / paintLevel.y, paintLevel.z), 1.25) * profile * fineRoadBreak(world.xz, footprint, travel);
+      level = min(pow(axis / paintLevel.y, paintLevel.z), 1.25) * profile * paintGain * fineRoadBreak(world.xz, footprint, travel);
     }
     float cover = smoothstep(.035, .14, level);
     vec3 streak = vec3(0.);
