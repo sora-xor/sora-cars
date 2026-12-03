@@ -34,6 +34,10 @@ After the transcript fixes the challenge, the prover forms a polynomial `G(X) = 
 
 For each of the four Goldilocks coordinates, the accumulator represents an exact integer dot product as `L + C·2¹²⁸`. Since `p = 2⁶⁴ − 2³² + 1`, squaring `2⁶⁴ ≡ 2³² − 1` gives `2¹²⁸ ≡ −2³² (mod p)`. Reducing the low word and carry correction after the dot product gives the canonical coordinate `(L mod p) − (C·2³² mod p)` in the field. The number of carries is bounded by the number of terms, a slice length. The scalar and tiled paths share this accumulator. The prover uses the original opening claims, synthetic division and FRI inputs.
 
+## Iroha integration, December 3, 2026
+
+The Iroha `optimizations` branch integrates all seven patches at `de9ae2fce1`, retaining its per-call timing API and Windows process clock. On that revision, the two- and eight-driver moving proofs matched the archived BLAKE3 digests and lengths. The retained checkpoint proof matched all 1,775,284 archived bytes. The measurements above were taken on the December 2 study builds. Stock deployment still requires qualification of the source-bound ledger profile. [Iroha integration commit](https://github.com/hyperledger-iroha/iroha/commit/de9ae2fce1a75f4b8c59f15b752c1afa5eb6b80e)
+
 ## Verification and reproduction
 
 The native release suite passed 90 unit tests and 20 integration tests. The x86-64 macOS release binary passed 8 focused tests under Rosetta. The x86-64 Linux release library type-checked and five SORA Cars source-catalog tests passed. The focused checks cover signed integer boundaries, zero-containing inversion batches, ordered trace errors, full lookup columns, cyclic closure, quotient-row rotations, and partial coefficient tiles against termwise arithmetic.
