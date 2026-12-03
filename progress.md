@@ -6883,3 +6883,9 @@ The local course finishes at 7,000 m. Native races and earlier recordings retain
 Garage cards use the times measured on the shorter course. The intake and boost controller each cost ¥6,900, and the cage costs ¥5,100. The opening ¥12,000 still buys sport tyres or the cage with either power part. The full balance study covered 512 seeded campaigns. After repricing, all 384 campaigns that bought parts were simulated again. All 37 garage and story-pit checks passed, including saved balances and the value of each upgrade tier. [Balance report](tests/fixtures/garage-balance.json) · [Garage guide](docs/garage-tech-tree.md)
 
 The production build passed. The browser traversal checked introductions and aftermaths across 18 chapters, including 33 scenes at desktop, 390 px and 320 px. The compiled game also loaded both opening chapters with reduced motion, and the shipped Nikkō painting matched the reviewed image byte for byte.
+
+## December 2, 2026 · Round 24 wet asphalt
+
+`wetFine` defaults to 1. The composite uses the raw HDR trace to locate bright features inside the painted reflections. The lamp columns and the separate red streaks on the road beneath the cars use the same target width. `wetFineWidth` defaults to 3 art cells (range 2–4). `wetFineGrain` defaults to 1 (range 0–2) and controls the blue-grey asphalt's aggregate and coloured glints. The grain and short gaps are anchored in world space and filtered by footprint and travel. Setting `wetFine` to 0 selects round 23.
+
+Standalone GLES readback separated two nearby coloured sources into three-cell streaks. All 28 focused road and surface tests passed, as did the project TypeScript check. The four scene comparisons and driven A-B-A measurements remain for capture in the game.

@@ -6,7 +6,7 @@ import { createGiStage, GI_DEFAULTS, type GiOptions } from './gi';
 import { pixelArtGrid, sameGrid, type PixelArtGrid } from './grid';
 import { createLinework, LINEWORK_DEFAULTS, lineworkOptionsFromQuery, type LineworkOptions } from './linework';
 import { PIXEL_PALETTE } from './palette';
-import { createSurfaces, SURFACE_DEFAULTS, surfaceOptionsFromQuery, type GroundEmitter, type GroundHazard, type SurfaceOptions } from './surfaces';
+import { createSurfaces, resolveWetFineWidth, SURFACE_DEFAULTS, surfaceOptionsFromQuery, type GroundEmitter, type GroundHazard, type SurfaceOptions } from './surfaces';
 import {
   createDebugStage, createGradeStage, createLutBuilder, createNormalStage, createPaletteTextures,
   createQuantizeStage, createResolveStage, createSceneTarget, createSharedUniforms, createTargets, createUpscale,
@@ -151,6 +151,8 @@ export interface PixelArtPass {
   readonly roadReliefStrength: number;
   /** Whether the wet road is painted (wetPaint with the waves on), for the tail-lamp streak mesh; no snapshot allocated. */
   readonly wetPaintActive: boolean;
+  /** Width of a fine wet-road reflection in art cells. Zero selects the earlier tail-lamp streak. */
+  readonly wetFineWidth: number;
   setDebugView(view: PixelArtDebugView): void;
   debugView(): PixelArtDebugView;
   /** Insert an art-resolution stage after a named stage (resolve, normals, grade, quantize, ...). */
@@ -524,6 +526,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     configure(options) {
       if (disposed) return;
       const oldBounce = settings.giBounce, oldAmbient = settings.giAmbient;
+      const oldFineWidth = resolveWetFineWidth(settings), oldGrain = settings.wetFineGrain;
       for (const key of Object.keys(options) as (keyof PixelArtOptions)[]) {
         const value = options[key];
         if (key === 'toneMapping') {
@@ -536,7 +539,9 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
         }
       }
       applySettings();
-      if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient)) {
+      const fineWidth = resolveWetFineWidth(settings);
+      if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient)
+          || fineWidth !== oldFineWidth || (fineWidth > 0 && oldGrain !== settings.wetFineGrain)) {
         surfaces.resetColourHistory();
         accumulate.reset();
       }
@@ -544,6 +549,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     options: () => ({ ...settings }),
     get roadReliefStrength() { return settings.roadRelief; },
     get wetPaintActive() { return settings.wetPaint > 0 && settings.wetWaves > 0 && settings.wetGround > 0; },
+    get wetFineWidth() { return resolveWetFineWidth(settings); },
     setDebugView(view) {
       const index = PIXEL_ART_DEBUG_VIEWS.indexOf(view);
       if (index < 0 || disposed) return;
