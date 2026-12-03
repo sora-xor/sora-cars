@@ -1,0 +1,1144 @@
+diff --git a/crates/iroha_execution_stark/src/air.rs b/crates/iroha_execution_stark/src/air.rs
+--- a/crates/iroha_execution_stark/src/air.rs
++++ b/crates/iroha_execution_stark/src/air.rs
+@@ -413,13 +413,68 @@
+     leading_derivative: Fp4,
+ }
+ 
++/// A dense layout of the current/next columns used by the high quotient alone.
++/// Variables have identical cyclic row offsets in the dense and full layouts.
++pub(crate) struct CompactHelperRows {
++    pub(crate) columns: Vec<usize>,
++    pub(crate) public_used: Vec<bool>,
++    lookups: Vec<CLin>,
++}
++
+ impl BaseHelperPlan<'_> {
++    pub(crate) fn compact_rows(&self) -> CompactHelperRows {
++        let layout = self.air.layout;
++        let width = layout.row();
++        let mut used = vec![false; width];
++        for lookup in &self.air.lookups {
++            for &(slot, _, _) in &lookup.terms {
++                used[slot as usize % width] = true;
++            }
++        }
++        let columns: Vec<_> = (0..width).filter(|&c| used[c]).collect();
++        let mut remap = vec![0; width];
++        for (index, &column) in columns.iter().enumerate() {
++            remap[column] = index;
++        }
++        let mut lookups = self.air.lookups.clone();
++        for lookup in &mut lookups {
++            for (slot, _, _) in &mut lookup.terms {
++                let old = *slot as usize;
++                let base = remap[old % width];
++                let shifted = if old >= width {
++                    base + columns.len()
++                } else {
++                    base
++                };
++                *slot = u32::try_from(shifted).expect("compact layout fits original slots");
++            }
++        }
++        CompactHelperRows {
++            columns,
++            public_used: used[layout.main..].to_vec(),
++            lookups,
++        }
++    }
++
+     /// Sum all weighted helper identities at one base-field quotient point.
+     pub(crate) fn evaluate(&self, row: &[Fp], aux: &[Fp4]) -> Fp4 {
++        self.evaluate_lookups(&self.air.lookups, row, aux)
++    }
++
++    pub(crate) fn evaluate_compact(
++        &self,
++        compact: &CompactHelperRows,
++        row: &[Fp],
++        aux: &[Fp4],
++    ) -> Fp4 {
++        self.evaluate_lookups(&compact.lookups, row, aux)
++    }
++
++    fn evaluate_lookups(&self, lookups: &[CLin], row: &[Fp], aux: &[Fp4]) -> Fp4 {
+         let mut total = self.leading_derivative;
+         let mut values = [Fp::ZERO; 4];
+         for (h, &(start, end)) in self.air.helpers.iter().enumerate() {
+-            for (out, lookup) in values.iter_mut().zip(&self.air.lookups[start..end]) {
++            for (out, lookup) in values.iter_mut().zip(&lookups[start..end]) {
+                 *out = lookup.eval(row);
+             }
+             total += self.weights[h].evaluate(aux[h], &values[..end - start]);
+@@ -862,6 +917,45 @@
+     }
+ 
+     #[test]
++    fn lookup_only_rows_preserve_rotations_public_and_constants() {
++        use crate::games::race_v1::{Track, circuit};
++        let mut stock = circuit(Track::NeonTokyo, 2);
++        stock.table_lookups.clear();
++        let tested = [
++            Lin {
++                constant: -7,
++                terms: vec![(Var::Next(16), 2), (Var::Main(16), -1), (Var::Public(1), 3)],
++            },
++            Lin {
++                constant: 11,
++                terms: vec![],
++            },
++        ];
++        let initial = vec![0; stock.registers.len()];
++        for lookups in [tested.to_vec(), vec![tested[1].clone()], vec![]] {
++            stock.lookups = lookups;
++            let air = CompiledAir::new(&stock, &initial, &initial, &initial);
++            let alphas = vec![Fp4::ONE; air.total_constraints];
++            let beta = BetaPowers::new(Fp4([1, 3, 5, 7].map(Fp::new)));
++            let plan = air.base_helper_plan(&beta, &beta, &alphas);
++            let compact = plan.compact_rows();
++            let row: Vec<_> = (0..air.layout.width())
++                .map(|i| Fp::new(5 + 11 * i as u64))
++                .collect();
++            let width = air.layout.row();
++            let mut dense = Vec::new();
++            for start in [0, width] {
++                dense.extend(compact.columns.iter().map(|&slot| row[start + slot]));
++            }
++            let aux = vec![Fp4::ONE; air.aux_columns()];
++            assert_eq!(
++                plan.evaluate(&row, &aux),
++                plan.evaluate_compact(&compact, &dense, &aux)
++            );
++        }
++    }
++
++    #[test]
+     fn symmetric_helper_identity_matches_the_generic_form() {
+         let beta = Fp4([Fp::new(11), Fp::new(22), Fp::new(33), Fp::new(44)]);
+         let powers = BetaPowers::new(beta);
+diff --git a/crates/iroha_execution_stark/src/field.rs b/crates/iroha_execution_stark/src/field.rs
+--- a/crates/iroha_execution_stark/src/field.rs
++++ b/crates/iroha_execution_stark/src/field.rs
+@@ -110,9 +110,11 @@
+ 
+     /// Embeds a signed 128-bit integer reduced modulo `p`.
+     pub fn from_i128(value: i128) -> Self {
+-        let modulus = i128::from(MODULUS);
+-        let reduced = value.rem_euclid(modulus);
+-        Self(reduced as u64)
++        if let Ok(small) = i64::try_from(value) {
++            return Self::from_i64(small);
++        }
++        let magnitude = Self(reduce128(value.unsigned_abs()));
++        if value < 0 { -magnitude } else { magnitude }
+     }
+ 
+     /// The canonical representative in `[0, p)`.
+@@ -312,25 +314,62 @@
+     quadrupled + quadrupled - x
+ }
+ 
++#[derive(Clone, Copy, Default)]
++struct WeightedSum {
++    low: [u128; 4],
++    carries: [u64; 4],
++}
++
++impl WeightedSum {
++    #[inline]
++    fn add(&mut self, scalar: Fp, weight: Fp4) {
++        for i in 0..4 {
++            let product = u128::from(scalar.0) * u128::from(weight.0[i].0);
++            let (sum, carry) = self.low[i].overflowing_add(product);
++            self.low[i] = sum;
++            self.carries[i] += u64::from(carry);
++        }
++    }
++
++    #[inline]
++    fn finish(self) -> Fp4 {
++        // 2^128 is congruent to −2^32 modulo the Goldilocks prime.
++        Fp4(std::array::from_fn(|i| {
++            Fp(reduce128(self.low[i])) - Fp(reduce128(u128::from(self.carries[i]) << 32))
++        }))
++    }
++}
++
+ impl Fp4 {
+     /// Dot product of base-field scalars and extension weights. Each coordinate accumulates the
+     /// integer products first. An iterator with a `usize` length adds at most `u64::MAX` carries.
+     #[inline]
+     pub(crate) fn weighted_sum(terms: impl ExactSizeIterator<Item = (Fp, Fp4)>) -> Self {
+-        let mut low = [0u128; 4];
+-        let mut carries = [0u64; 4];
++        let mut sum = WeightedSum::default();
+         for (scalar, weight) in terms {
+-            for i in 0..4 {
+-                let product = u128::from(scalar.0) * u128::from(weight.0[i].0);
+-                let (sum, carry) = low[i].overflowing_add(product);
+-                low[i] = sum;
+-                carries[i] += u64::from(carry);
+-            }
+-        }
+-        // In Goldilocks, 2^128 ≡ (2^32 − 1)^2 ≡ −2^32.
+-        Self(std::array::from_fn(|i| {
+-            Fp(reduce128(low[i])) - Fp(reduce128(u128::from(carries[i]) << 32))
+-        }))
++            sum.add(scalar, weight);
++        }
++        sum.finish()
++    }
++
++    /// Combine neighboring polynomial coefficients with identical extension weights.
++    #[inline]
++    pub(crate) fn weighted_column_tile<const T: usize>(
++        terms: &[(&[Fp], Self)],
++        start: usize,
++        output: &mut [Self],
++    ) {
++        assert!(output.len() <= T);
++        let mut tile = [WeightedSum::default(); T];
++        for &(column, weight) in terms {
++            let coefficients = &column[start..start + output.len()];
++            for (sum, &scalar) in tile.iter_mut().zip(coefficients) {
++                sum.add(scalar, weight);
++            }
++        }
++        for (dest, sum) in output.iter_mut().zip(tile) {
++            *dest = sum.finish();
++        }
+     }
+ 
+     /// Additive identity.
+@@ -637,6 +676,33 @@
+     }
+ 
+     #[test]
++    fn signed_reduction_matches_euclidean_remainder() {
++        let p = i128::from(MODULUS);
++        let check = |v: i128| assert_eq!(Fp::from_i128(v).as_u64(), v.rem_euclid(p) as u64);
++        for v in [
++            i128::MIN,
++            i128::MAX,
++            -(1i128 << 96),
++            -p,
++            i128::from(i64::MIN),
++            0,
++            i128::from(i64::MAX),
++            p,
++            1i128 << 96,
++        ] {
++            for offset in -1..=1 {
++                if let Some(x) = v.checked_add(offset) {
++                    check(x);
++                }
++            }
++        }
++        let mut state = 31;
++        for _ in 0..4096 {
++            check(((i128::from(lcg(&mut state))) << 64) | i128::from(lcg(&mut state)));
++        }
++    }
++
++    #[test]
+     fn inverse_and_signed_embedding() {
+         let mut state = 11;
+         for _ in 0..200 {
+diff --git a/crates/iroha_execution_stark/src/prover.rs b/crates/iroha_execution_stark/src/prover.rs
+--- a/crates/iroha_execution_stark/src/prover.rs
++++ b/crates/iroha_execution_stark/src/prover.rs
+@@ -3,7 +3,7 @@
+ use rayon::prelude::*;
+ 
+ use crate::air::{BetaPowers, CompiledAir, quotient_log_blowup};
+-use crate::circuit::Circuit;
++use crate::circuit::{Circuit, Lin, Var};
+ use crate::field::{Fp, Fp4, GENERATOR, batch_inverse_ext};
+ use crate::fri::FriCommitment;
+ use crate::hash::{DIGEST_BYTES, FramedHash, hash};
+@@ -272,6 +272,33 @@
+         .collect()
+ }
+ 
++/// Combines polynomials in coefficient form after the transcript fixes their weights.
++fn combine_coefficients(n: usize, mut terms: Vec<(&[Fp], Fp4)>) -> Vec<Fp4> {
++    let mut constant = Fp4::ZERO;
++    terms.retain(|&(coefficients, weight)| {
++        if weight.is_zero() {
++            return false;
++        }
++        if coefficients[1..].iter().all(|v| v.is_zero()) {
++            constant += weight.mul_base(coefficients[0]);
++            return false;
++        }
++        true
++    });
++    const TILE: usize = 128;
++    let mut result = vec![Fp4::ZERO; n];
++    if !terms.is_empty() {
++        result
++            .par_chunks_mut(TILE)
++            .enumerate()
++            .for_each(|(i, chunk)| {
++                Fp4::weighted_column_tile::<TILE>(&terms, i * TILE, chunk);
++            });
++    }
++    result[0] += constant;
++    result
++}
++
+ /// Divides a coefficient polynomial by `X - point` in place, returning its remainder.
+ /// The top coefficient of the result is zero, retaining the trace-domain length for the LDE.
+ fn divide_by_linear(coefficients: &mut [Fp4], point: Fp4) -> Fp4 {
+@@ -364,6 +391,148 @@
+         .zip(inverses)
+         .map(|(m, inv)| inv.mul_base(Fp::new(*m)))
+         .reduce(|| Fp4::ZERO, |a, b| a + b)
++}
++
++/// Linear lookup bound to its original trace columns for a contiguous walk down the rows.
++struct WitnessLookup<'a> {
++    constant: Fp,
++    terms: Vec<(&'a [Fp], Fp)>,
++}
++
++impl<'a> WitnessLookup<'a> {
++    fn bind(lin: &Lin, main: &'a [Vec<Fp>], public: &'a [Vec<Fp>]) -> Self {
++        let terms = lin
++            .terms
++            .iter()
++            .filter_map(|&(var, weight)| {
++                let column = match var {
++                    Var::Main(i) => main[i as usize].as_slice(),
++                    Var::Public(i) => public[i as usize].as_slice(),
++                    // Honest lookups only read the current row. The old witness row buffer
++                    // assigned zero to every next-row slot.
++                    Var::Next(_) => return None,
++                };
++                Some((column, Fp::from_i64(weight)))
++            })
++            .collect();
++        Self {
++            constant: Fp::from_i64(lin.constant),
++            terms,
++        }
++    }
++
++    fn values<'b>(&'b self, start: usize, scratch: &'b mut [Fp]) -> &'b [Fp] {
++        let end = start + scratch.len();
++        if let [(column, weight)] = self.terms.as_slice()
++            && self.constant.is_zero()
++            && *weight == Fp::ONE
++        {
++            return &column[start..end];
++        }
++        scratch.fill(self.constant);
++        for &(column, weight) in &self.terms {
++            let items = scratch.iter_mut().zip(&column[start..end]);
++            if weight == Fp::ONE {
++                for (value, x) in items {
++                    *value += *x;
++                }
++            } else if weight == -Fp::ONE {
++                for (value, x) in items {
++                    *value -= *x;
++                }
++            } else {
++                for (value, x) in items {
++                    *value += *x * weight;
++                }
++            }
++        }
++        scratch
++    }
++}
++
++/// Computes each helper down its own four columns, then sums their row deltas and scans each
++/// coordinate of the cyclic accumulator. Range and fixed-table helper groups remain independent.
++fn lookup_witness_columns(
++    circuit: &Circuit,
++    main: &[Vec<Fp>],
++    public: &[Vec<Fp>],
++    table_inverses: &[Fp4],
++    table_per_row: Fp4,
++) -> Result<Vec<Vec<Fp>>, ProveError> {
++    if !circuit.has_lookups() {
++        return Ok(Vec::new());
++    }
++    let bind = |lookups: &[Lin]| {
++        lookups
++            .iter()
++            .map(|lin| WitnessLookup::bind(lin, main, public))
++            .collect::<Vec<_>>()
++    };
++    let range = bind(&circuit.lookups);
++    let fixed = bind(&circuit.table_lookups);
++    let per = circuit.lookups_per_helper;
++    let groups = range
++        .par_chunks(per)
++        .map(|forms| (forms, false))
++        .chain(fixed.par_chunks(per).map(|forms| (forms, true)));
++    let helpers = groups.len();
++    let n = circuit.rows();
++    let range_size = 1usize << circuit.range_bits;
++    let mut columns = vec![vec![Fp::ZERO; n]; 4 * (helpers + 1)];
++    let (helper_columns, accumulator) = columns.split_at_mut(4 * helpers);
++    helper_columns
++        .par_chunks_exact_mut(4)
++        .zip(groups)
++        .for_each(|(outputs, (forms, is_fixed))| {
++            let mut sums = [Fp4::ZERO; ROW_BLOCK];
++            let mut values = [Fp::ZERO; ROW_BLOCK];
++            for start in (0..n).step_by(ROW_BLOCK) {
++                let count = ROW_BLOCK.min(n - start);
++                let sums = &mut sums[..count];
++                sums.fill(Fp4::ZERO);
++                for form in forms {
++                    let values = form.values(start, &mut values[..count]);
++                    if is_fixed {
++                        for (sum, value) in sums.iter_mut().zip(values) {
++                            let index = circuit
++                                .fixed_row_index(value.as_u64())
++                                .expect("table lookup in table");
++                            *sum += table_inverses[range_size + index];
++                        }
++                    } else {
++                        for (sum, value) in sums.iter_mut().zip(values) {
++                            let index =
++                                usize::try_from(value.as_u64()).expect("range lookup in table");
++                            *sum += table_inverses[index];
++                        }
++                    }
++                }
++                for (c, output) in outputs.iter_mut().enumerate() {
++                    for (out, value) in output[start..start + count].iter_mut().zip(sums.iter()) {
++                        *out = value.0[c];
++                    }
++                }
++            }
++        });
++    let closed = accumulator.par_iter_mut().enumerate().all(|(c, output)| {
++        output.fill(-table_per_row.0[c]);
++        for helper in helper_columns.chunks_exact(4) {
++            for (delta, value) in output.iter_mut().zip(&helper[c]) {
++                *delta += *value;
++            }
++        }
++        let mut running = Fp::ZERO;
++        for cell in output {
++            let delta = *cell;
++            *cell = running;
++            running += delta;
++        }
++        running.is_zero()
++    });
++    if !closed {
++        return Err(ProveError::Unsatisfied);
++    }
++    Ok(columns)
+ }
+ 
+ /// Digest of the public columns, bound into the transcript.
+@@ -531,7 +700,6 @@
+             &encode_multiplicities(&main_trace.multiplicities),
+         );
+     }
+-    let width = air.layout().width();
+     let mut public_columns: Vec<Vec<Fp>> = public
+         .into_iter()
+         .map(|column| column.into_iter().map(Fp::from_i64).collect())
+@@ -544,60 +712,13 @@
+         let table_inverses = all_table_inverses(beta, beta_tables, circuit);
+         let table_per_row =
+             table_sum(&main_trace.multiplicities, &table_inverses).mul_base(n_inverse);
+-        let helper_count = aux_width - 1;
+-        let (range_lookups, range_table) = (air.range_lookups(), 1usize << circuit.range_bits);
+-        let rows: Vec<Vec<Fp4>> = (0..n)
+-            .into_par_iter()
+-            .map(|k| {
+-                let mut row = vec![Fp::ZERO; width];
+-                for (c, column) in main_trace.columns.iter().enumerate() {
+-                    row[c] = column[k];
+-                }
+-                for (p, column) in public_columns.iter().enumerate() {
+-                    row[air.layout().main + p] = column[k];
+-                }
+-                let mut values = Vec::new();
+-                air.lookup_values(&row, &mut values);
+-                let inverses: Vec<Fp4> = values
+-                    .iter()
+-                    .enumerate()
+-                    .map(|(i, v)| {
+-                        let position = if i < range_lookups {
+-                            usize::try_from(v.as_u64()).expect("range lookup in table")
+-                        } else {
+-                            range_table
+-                                + circuit
+-                                    .fixed_row_index(v.as_u64())
+-                                    .expect("table lookup in table")
+-                        };
+-                        table_inverses[position]
+-                    })
+-                    .collect();
+-                let mut helpers = Vec::with_capacity(helper_count);
+-                air.helper_values(&inverses, &mut helpers);
+-                helpers
+-            })
+-            .collect();
+-        // Accumulator: S_0 = 0, S_{k+1} = S_k + sum(helpers_k) - table/n, returning to 0 after n rows.
+-        // Write the four coordinates straight into the columns that will be interpolated.
+-        let mut columns = vec![vec![Fp::ZERO; n]; 4 * aux_width];
+-        let mut running = Fp4::ZERO;
+-        for (k, row) in rows.into_iter().enumerate() {
+-            debug_assert_eq!(row.len(), helper_count);
+-            let delta = row.iter().fold(-table_per_row, |sum, value| sum + *value);
+-            for (coords, value) in columns
+-                .chunks_exact_mut(4)
+-                .zip(row.into_iter().chain([running]))
+-            {
+-                for (column, coord) in coords.iter_mut().zip(value.0) {
+-                    column[k] = coord;
+-                }
+-            }
+-            running += delta;
+-        }
+-        if !running.is_zero() {
+-            return Err(ProveError::Unsatisfied);
+-        }
++        let columns = lookup_witness_columns(
++            circuit,
++            &main_trace.columns,
++            &public_columns,
++            &table_inverses,
++            table_per_row,
++        )?;
+         (beta, beta_tables, table_per_row, columns)
+     } else {
+         (Fp4::ZERO, Fp4::ZERO, Fp4::ZERO, Vec::new())
+@@ -633,6 +754,7 @@
+         0
+     };
+     let q_max_log = q_low_log.max(q_high_log);
++    let compact_rows = (q_high_log > q_low_log).then(|| helper_plan.compact_rows());
+     debug_assert!(1usize << q_max_log <= blowup, "checked by Params::check");
+     let v = Fp::two_adic_generator(log_n + params.log_blowup);
+     interpolate_columns(&mut public_columns, &domain);
+@@ -646,10 +768,15 @@
+         let j = u * (blowup >> q_max_log);
+         let in_low = j % low_stride == 0;
+         let in_high = high_chunks > 0 && j % high_stride == 0;
++        let compact = compact_rows.as_ref().filter(|_| !in_low);
+         let coset_shift = shift * v.pow(j as u64);
+         let public_coset: Vec<Vec<Fp>> = public_coefficients
+             .par_iter()
+-            .map(|coeffs| {
++            .enumerate()
++            .map(|(index, coeffs)| {
++                if compact.is_some_and(|plan| !plan.public_used[index]) {
++                    return Vec::new();
++                }
+                 let mut values = vec![Fp::ZERO; n];
+                 cosets.evaluate_coset_into(j, coeffs, &mut values);
+                 values
+@@ -659,14 +786,18 @@
+         let zerofier_inverse = (coset_shift.pow(n as u64) - Fp::ONE)
+             .inverse()
+             .ok_or(ProveError::BadSample)?;
+-        let layout = air.layout();
+-        let row_width = layout.row();
+-        let columns: Vec<&[Fp]> = main
++        let full_columns: Vec<&[Fp]> = main
+             .column_indices
+             .iter()
+             .map(|&index| &main.lde[index][j * n..(j + 1) * n])
+             .chain(public_coset.iter().map(Vec::as_slice))
+             .collect();
++        let columns = if let Some(plan) = compact {
++            plan.columns.iter().map(|&c| full_columns[c]).collect()
++        } else {
++            full_columns
++        };
++        let row_width = columns.len();
+         let block_values: Vec<(usize, Vec<Fp4>, Vec<Fp4>)> = (0..n)
+             .step_by(EVAL_BLOCK)
+             .collect::<Vec<_>>()
+@@ -706,11 +837,12 @@
+                         low.push(numerator.mul_base(zerofier_inverse));
+                     }
+                     if in_high {
+-                        high.push(
+-                            helper_plan
+-                                .evaluate(row, aux_row)
+-                                .mul_base(zerofier_inverse),
+-                        );
++                        let value = if let Some(plan) = compact {
++                            helper_plan.evaluate_compact(plan, row, aux_row)
++                        } else {
++                            helper_plan.evaluate(row, aux_row)
++                        };
++                        high.push(value.mul_base(zerofier_inverse));
+                     }
+                 }
+                 (k0, low, high)
+@@ -824,11 +956,18 @@
+         next_aux: has_lookups,
+     };
+     let (gamma_z, gamma_wz) = deep.coefficients(gamma);
+-    // (base polynomial, multiplier) pairs.
+-    let mut z_terms: Vec<(&[Fp], Fp4)> = Vec::new();
+-    for (c, coeffs) in main_coefficients.iter().enumerate() {
+-        z_terms.push((coeffs, gamma_z[c]));
+-    }
++    // The commitment established exact equality of columns with the same index. Combine
++    // their assigned powers of gamma before reading their coefficients.
++    let mut main_terms = vec![None; main.lde.len()];
++    for ((column, &index), &weight) in main_coefficients
++        .iter()
++        .zip(&main.column_indices)
++        .zip(&gamma_z)
++    {
++        let (_, total) = main_terms[index].get_or_insert((column.as_slice(), Fp4::ZERO));
++        *total += weight;
++    }
++    let mut z_terms: Vec<_> = main_terms.into_iter().flatten().collect();
+     for a in 0..aux_width {
+         for c in 0..4 {
+             z_terms.push((
+@@ -858,15 +997,8 @@
+             ));
+         }
+     }
+-    let combine_coefficients = |terms: &[(&[Fp], Fp4)]| -> Vec<Fp4> {
+-        (0..n)
+-            .into_par_iter()
+-            .with_min_len(256)
+-            .map(|k| Fp4::weighted_sum(terms.iter().map(|(coeffs, weight)| (coeffs[k], *weight))))
+-            .collect()
+-    };
+-    let mut g_z = combine_coefficients(&z_terms);
+-    let mut g_wz = combine_coefficients(&wz_terms);
++    let mut g_z = combine_coefficients(n, z_terms);
++    let mut g_wz = combine_coefficients(n, wz_terms);
+     drop((main_coefficients, aux_coefficients, quotient_polys));
+     let claim_z = ood_main
+         .iter()
+@@ -1017,6 +1149,117 @@
+     use super::*;
+ 
+     #[test]
++    fn column_lookup_witness_matches_row_helpers_and_cyclic_accumulator() {
++        use crate::circuit::{Builder, Lin, Var};
++
++        let mut builder = Builder::new("lookup witness", 8);
++        builder.set_range_bits(8);
++        let register = builder.register("witness", 0, 7);
++        builder.set_next(&register, &register);
++        builder.fixed_table("first", &[5, 7]);
++        builder.fixed_table("second", &[-12, -3]);
++        let mut circuit = builder.finish();
++        let rows = circuit.rows();
++        let main = vec![
++            (0..rows)
++                .map(|k| Fp::new((k % 8) as u64))
++                .collect::<Vec<_>>(),
++        ];
++        let mut public = vec![vec![Fp::ZERO; rows]; circuit.public.len()];
++        for (row, x) in public[0].iter_mut().enumerate() {
++            *x = Fp::new((row % 2) as u64);
++        }
++
++        let range = vec![
++            Lin::var(Var::Main(0)),
++            Lin::constant(34),
++            Lin {
++                constant: 9,
++                terms: vec![(Var::Main(0), -1), (Var::Public(0), 3)],
++            },
++            Lin::var(Var::Public(0)),
++            Lin::var(Var::Main(0)),
++        ];
++        let fixed = (0..2)
++            .map(|idx| {
++                let a = i64::try_from(circuit.fixed_table_entry(idx, 0)).unwrap();
++                let b = i64::try_from(circuit.fixed_table_entry(idx, 1)).unwrap();
++                Lin {
++                    constant: a,
++                    terms: vec![(Var::Public(0), b - a)],
++                }
++            })
++            .collect::<Vec<_>>();
++        for (use_range, use_fixed) in [(false, false), (true, false), (false, true), (true, true)] {
++            circuit.lookups = if use_range { range.clone() } else { Vec::new() };
++            circuit.table_lookups = if use_fixed { fixed.clone() } else { Vec::new() };
++            if !circuit.has_lookups() {
++                assert!(
++                    lookup_witness_columns(&circuit, &main, &public, &[], Fp4::ZERO)
++                        .unwrap()
++                        .is_empty()
++                );
++                continue;
++            }
++            let inverses = all_table_inverses(
++                Fp4([3, 5, 7, 11].map(Fp::new)),
++                Fp4([17, 19, 23, 29].map(Fp::new)),
++                &circuit,
++            );
++            for per in 1..=4 {
++                circuit.lookups_per_helper = per;
++                let air = CompiledAir::new(&circuit, &[0], &[0], &[0]);
++                let mut counts = vec![0; inverses.len()];
++                let mut helper_rows = Vec::new();
++                for k in 0..rows {
++                    let mut row = vec![Fp::ZERO; air.layout().width()];
++                    row[0] = main[0][k];
++                    row[air.layout().main] = public[0][k];
++                    let mut values = Vec::new();
++                    air.lookup_values(&row, &mut values);
++                    let terms = values
++                        .iter()
++                        .enumerate()
++                        .map(|(i, x)| {
++                            let index = if i < air.range_lookups() {
++                                x.as_u64() as usize
++                            } else {
++                                (1 << circuit.range_bits)
++                                    + circuit.fixed_row_index(x.as_u64()).unwrap()
++                            };
++                            counts[index] += 1;
++                            inverses[index]
++                        })
++                        .collect::<Vec<_>>();
++                    let mut sums = Vec::new();
++                    air.helper_values(&terms, &mut sums);
++                    helper_rows.push(sums);
++                }
++                let per_row =
++                    table_sum(&counts, &inverses).mul_base(Fp::new(rows as u64).inverse().unwrap());
++                let witness =
++                    lookup_witness_columns(&circuit, &main, &public, &inverses, per_row).unwrap();
++                let mut running = Fp4::ZERO;
++                for (k, sums) in helper_rows.iter().enumerate() {
++                    for (coords, value) in
++                        witness.chunks_exact(4).zip(sums.iter().chain([&running]))
++                    {
++                        for (column, expected) in coords.iter().zip(value.0) {
++                            assert_eq!(column[k], expected);
++                        }
++                    }
++                    running += sums.iter().fold(-per_row, |s, value| s + *value);
++                }
++                assert_eq!(running, Fp4::ZERO);
++                assert_eq!(
++                    lookup_witness_columns(&circuit, &main, &public, &inverses, per_row + Fp4::ONE),
++                    Err(ProveError::Unsatisfied)
++                );
++            }
++        }
++    }
++
++    #[test]
+     fn quotient_tiles_include_the_successor_at_the_domain_boundary() {
+         for n in [4, 64] {
+             for width in [0, 2, 8, 19] {
+@@ -1105,6 +1348,35 @@
+         assert_eq!(standard.tree.root(), optimized.tree.root());
+         assert_eq!(standard.column_indices, optimized.column_indices);
+         assert_eq!(standard.lde, optimized.lde);
++    }
++
++    #[test]
++    fn deep_combinations_match_termwise_sums_across_tile_boundaries() {
++        for n in [1, 17, 128, 129, 257] {
++            let dense: Vec<_> = (0..n).map(|i| -Fp::new((i * i + 23) as u64)).collect();
++            let mut constant = vec![Fp::ZERO; n];
++            constant[0] = -Fp::ONE;
++            let zeros = vec![Fp::ZERO; n];
++            let weight = Fp4([Fp::ONE, -Fp::ONE, Fp::TWO, -Fp::new(17)]);
++            let terms = vec![
++                (dense.as_slice(), weight),
++                (constant.as_slice(), weight),
++                (dense.as_slice(), Fp4::ONE),
++                (zeros.as_slice(), Fp4::ONE),
++                (dense.as_slice(), Fp4::ZERO),
++            ];
++            for count in 0..=terms.len() {
++                let chosen = &terms[..count];
++                let expected: Vec<_> = (0..n)
++                    .map(|i| {
++                        chosen
++                            .iter()
++                            .fold(Fp4::ZERO, |s, (c, w)| s + w.mul_base(c[i]))
++                    })
++                    .collect();
++                assert_eq!(combine_coefficients(n, chosen.to_vec()), expected);
++            }
++        }
+     }
+ 
+     #[test]
+diff --git a/crates/iroha_execution_stark/src/trace.rs b/crates/iroha_execution_stark/src/trace.rs
+--- a/crates/iroha_execution_stark/src/trace.rs
++++ b/crates/iroha_execution_stark/src/trace.rs
+@@ -200,7 +200,9 @@
+             ),
+             Hint::Inverse(q) => {
+                 let v = Fp::from_i128(q.eval_i(|x| lookup(values, x)));
+-                (0, Some(v.inverse().unwrap_or(Fp::ZERO)))
++                // Later integer hints read zero here. Invert field denominators together
++                // once the complete witness column has been assembled.
++                (0, Some(v))
+             }
+             // A key outside the table reads zero; its packed row then fails the table lookup below.
+             Hint::Table { table, key } => (
+@@ -214,6 +216,98 @@
+         values[index] = value;
+         field[index] = field_value.unwrap_or_else(|| Fp::from_i128(value));
+     }
++}
++
++/// Montgomery's trick applied only to the nonzero entries of an inverse-hint column.
++fn invert_nonzero(column: &mut [Fp]) {
++    let mut product = Fp::ONE;
++    let mut prefix = Vec::new();
++    for (index, &value) in column.iter().enumerate() {
++        if value != Fp::ZERO && value != Fp::ONE {
++            prefix.push((index, product));
++            product *= value;
++        }
++    }
++    if prefix.is_empty() {
++        return;
++    }
++    let mut inverse = product.inverse().expect("nonzero product");
++    for (index, before) in prefix.into_iter().rev() {
++        let value = column[index];
++        column[index] = inverse * before;
++        inverse *= value;
++    }
++}
++
++/// Validate the integer witness and add this row's lookup multiplicities to its group's histogram.
++fn check_row(
++    circuit: &Circuit,
++    row: usize,
++    public: &[Vec<i64>],
++    values: &[i128],
++    active: bool,
++    next_state: Option<&[i64]>,
++    counts: &mut [u64],
++) -> Result<(), TraceError> {
++    let lookup = |var| match var {
++        Var::Main(i) => values[i as usize],
++        Var::Public(i) => i128::from(public[i as usize][row]),
++        Var::Next(_) => unreachable!("row checks read the current row"),
++    };
++    if let Some(next_state) = next_state {
++        for (register, spec) in circuit.registers.iter().enumerate() {
++            let expected = i128::from(next_state[register]);
++            let computed = if active {
++                spec.next.eval_i(lookup)
++            } else {
++                values[spec.column as usize]
++            };
++            if computed != expected {
++                return Err(TraceError::Divergence {
++                    row,
++                    register,
++                    circuit: i64::try_from(computed).unwrap_or(i64::MAX),
++                    native: next_state[register],
++                });
++            }
++        }
++    }
++    for (index, fact) in circuit.assumptions.iter().enumerate() {
++        let v = fact.value.eval_i(lookup);
++        if v < fact.lo || v > fact.hi {
++            return Err(TraceError::Assumption {
++                row,
++                assumption: index,
++            });
++        }
++    }
++    // Multiplicity positions: range values first, then fixed-table rows.
++    for (index, lin) in circuit.lookups.iter().enumerate() {
++        let v = lin.eval_i(lookup);
++        if v < 0 || v >= 1i128 << circuit.range_bits {
++            return Err(TraceError::LookupOutOfRange {
++                row,
++                lookup: index,
++                value: v,
++            });
++        }
++        counts[v as usize] += 1;
++    }
++    for (index, lin) in circuit.table_lookups.iter().enumerate() {
++        let v = lin.eval_i(lookup);
++        let Some(position) = u64::try_from(v)
++            .ok()
++            .and_then(|packed| circuit.fixed_row_index(packed))
++        else {
++            return Err(TraceError::LookupOutOfRange {
++                row,
++                lookup: circuit.lookups.len() + index,
++                value: v,
++            });
++        };
++        counts[position + (1usize << circuit.range_bits)] += 1;
++    }
++    Ok(())
+ }
+ 
+ /// Generates the main trace.
+@@ -258,104 +352,162 @@
+         }
+     }
+     let width = circuit.columns.len();
+-    let limb_limit = 1i128 << circuit.range_bits;
+-    let has_lookups = circuit.has_lookups();
+-    let rows: Vec<Result<(Vec<Fp>, Vec<usize>), TraceError>> = (0..n)
++    // Each group owns one histogram and reuses its integer scratch across rows.
++    // Bound the number of histograms even when a table is as tall as the trace.
++    let table_len = circuit.table_len();
++    let max_groups = (n.saturating_mul(width) / table_len.max(1)).max(1);
++    let groups_wanted = (4 * rayon::current_num_threads().clamp(1, 16)).min(max_groups);
++    let group_rows = n.div_ceil(groups_wanted);
++    let groups: Vec<_> = (0..n.div_ceil(group_rows))
+         .into_par_iter()
+-        .map(|row| {
+-            let state = &states[if per_row { row } else { row.min(steps) }];
++        .map(|group| {
++            let first = group * group_rows;
++            let height = group_rows.min(n - first);
++            let mut fields = vec![Fp::ZERO; height * width];
++            let mut counts = vec![0u64; table_len];
+             let mut values = vec![0i128; width];
+-            let mut field = vec![Fp::ZERO; width];
+-            eval_row(circuit, row, public, state, &mut values, &mut field);
+-            // Next-state consistency (rows past the end are frozen).
+-            let next_state = &states[(row + 1).min(states.len() - 1)];
+-            if check_transitions && row + 1 < n {
+-                for (register, spec) in circuit.registers.iter().enumerate() {
+-                    let expected = i128::from(next_state[register]);
+-                    let computed = if row < steps {
+-                        spec.next.eval_i(|v| match v {
+-                            Var::Main(i) => values[i as usize],
+-                            Var::Public(i) => i128::from(public[i as usize][row]),
+-                            Var::Next(_) => unreachable!(),
+-                        })
+-                    } else {
+-                        values[spec.column as usize]
+-                    };
+-                    if computed != expected {
+-                        return Err(TraceError::Divergence {
+-                            row,
+-                            register,
+-                            circuit: i64::try_from(computed).unwrap_or(i64::MAX),
+-                            native: next_state[register],
+-                        });
++            for offset in 0..height {
++                let row = first + offset;
++                let state = &states[if per_row { row } else { row.min(steps) }];
++                values.fill(0);
++                eval_row(
++                    circuit,
++                    row,
++                    public,
++                    state,
++                    &mut values,
++                    &mut fields[offset * width..(offset + 1) * width],
++                );
++                let next = (check_transitions && row + 1 < n)
++                    .then(|| states[(row + 1).min(states.len() - 1)].as_slice());
++                check_row(
++                    circuit,
++                    row,
++                    public,
++                    &values,
++                    row < steps,
++                    next,
++                    &mut counts,
++                )?;
++            }
++            Ok((fields, counts))
++        })
++        .collect();
++    // Consume errors in row order, as the scalar row loop does.
++    let mut counts = vec![0u64; table_len];
++    let mut row_groups = Vec::with_capacity(groups.len());
++    for group in groups {
++        let (fields, local) = group?;
++        for (total, count) in counts.iter_mut().zip(local) {
++            *total += count;
++        }
++        row_groups.push(fields);
++    }
++
++    let mut columns = vec![vec![Fp::ZERO; n]; width];
++    const TILE: usize = 16;
++    columns
++        .par_chunks_mut(TILE)
++        .enumerate()
++        .for_each(|(tile, outputs)| {
++            let first_column = tile * TILE;
++            for (group, fields) in row_groups.iter().enumerate() {
++                for (offset, row) in fields.chunks_exact(width).enumerate() {
++                    for (column, &value) in outputs.iter_mut().zip(&row[first_column..]) {
++                        column[group * group_rows + offset] = value;
+                     }
+                 }
+             }
+-            for (index, fact) in circuit.assumptions.iter().enumerate() {
+-                let v = fact.value.eval_i(|var| match var {
+-                    Var::Main(i) => values[i as usize],
+-                    Var::Public(i) => i128::from(public[i as usize][row]),
+-                    Var::Next(_) => unreachable!(),
+-                });
+-                if v < fact.lo || v > fact.hi {
+-                    return Err(TraceError::Assumption {
+-                        row,
+-                        assumption: index,
+-                    });
++            for (column, spec) in outputs.iter_mut().zip(&circuit.columns[first_column..]) {
++                if matches!(spec.hint, Hint::Inverse(_)) {
++                    for batch in column.chunks_mut(4096) {
++                        invert_nonzero(batch);
++                    }
+                 }
+             }
+-            // Multiplicity positions: range values first, then fixed-table rows.
+-            let mut lookups = Vec::new();
+-            if has_lookups {
+-                let eval = |lin: &crate::circuit::Lin| {
+-                    lin.eval_i(|var| match var {
+-                        Var::Main(i) => values[i as usize],
+-                        Var::Public(i) => i128::from(public[i as usize][row]),
+-                        Var::Next(_) => unreachable!(),
+-                    })
+-                };
+-                for (index, lin) in circuit.lookups.iter().enumerate() {
+-                    let v = eval(lin);
+-                    if v < 0 || v >= limb_limit {
+-                        return Err(TraceError::LookupOutOfRange {
+-                            row,
+-                            lookup: index,
+-                            value: v,
+-                        });
+-                    }
+-                    lookups.push(v as usize);
+-                }
+-                for (index, lin) in circuit.table_lookups.iter().enumerate() {
+-                    let v = eval(lin);
+-                    let Some(position) = u64::try_from(v)
+-                        .ok()
+-                        .and_then(|packed| circuit.fixed_row_index(packed))
+-                    else {
+-                        return Err(TraceError::LookupOutOfRange {
+-                            row,
+-                            lookup: circuit.lookups.len() + index,
+-                            value: v,
+-                        });
+-                    };
+-                    lookups.push(position + (1usize << circuit.range_bits));
+-                }
+-            }
+-            Ok((field, lookups))
+-        })
+-        .collect();
+-    let mut columns = vec![vec![Fp::ZERO; n]; width];
+-    let mut counts = vec![0u64; circuit.table_len()];
+-    for (row, result) in rows.into_iter().enumerate() {
+-        let (field, lookups) = result?;
+-        for (column, value) in columns.iter_mut().zip(field) {
+-            column[row] = value;
+-        }
+-        for position in lookups {
+-            counts[position] += 1;
+-        }
+-    }
++        });
+     Ok(MainTrace {
+         columns,
+         multiplicities: counts,
+     })
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn grouped_trace_preserves_columns_counts_and_first_error() {
++        use crate::circuit::{Builder, Column, Lin, Quad};
++        let mut builder = Builder::new("grouped witness", 8);
++        builder.set_range_bits(8);
++        let mut circuit = builder.finish();
++        let input = Lin::var(Var::Public(PUBLIC_ROW));
++        for column in 0..19 {
++            let value = Quad {
++                lin: input.clone(),
++                products: vec![],
++            };
++            let hint = if column == 16 {
++                Hint::Inverse(value)
++            } else {
++                Hint::Limb {
++                    value,
++                    shift: 0,
++                    bits: 4,
++                }
++            };
++            circuit.columns.push(Column {
++                label: column.to_string(),
++                hint,
++            });
++        }
++        circuit.lookups = vec![Lin::var(Var::Main(0)), Lin::var(Var::Main(18))];
++        let public = public_columns(&circuit, 0, None, &[]).unwrap();
++        let states = vec![vec![]];
++        let trace = generate(&circuit, &public, 0, &states).unwrap();
++        let mut counts = vec![0; 256];
++        counts[..16].fill(32);
++        assert_eq!(trace.multiplicities, counts);
++        for (index, column) in trace.columns.iter().enumerate() {
++            for (row, &cell) in column.iter().enumerate() {
++                let value = if index == 16 {
++                    Fp::new(row as u64).inverse().unwrap_or(Fp::ZERO)
++                } else {
++                    Fp::new((row % 16) as u64)
++                };
++                assert_eq!(cell, value);
++            }
++        }
++        circuit.lookups.push(Lin {
++            constant: 240,
++            ..input
++        });
++        assert_eq!(
++            generate(&circuit, &public, 0, &states).unwrap_err(),
++            TraceError::LookupOutOfRange {
++                row: 16,
++                lookup: 2,
++                value: 256
++            }
++        );
++    }
++
++    #[test]
++    fn inverse_hint_columns_match_scalar_including_zeros() {
++        for input in [
++            vec![],
++            vec![Fp::ZERO; 32],
++            vec![Fp::ONE; 15],
++            vec![Fp::TWO, Fp::ZERO, Fp::ONE, -Fp::TWO, Fp::TWO, -Fp::ONE],
++        ] {
++            let expected: Vec<_> = input
++                .iter()
++                .map(|v| v.inverse().unwrap_or(Fp::ZERO))
++                .collect();
++            let mut actual = input;
++            invert_nonzero(&mut actual);
++            assert_eq!(actual, expected);
++        }
++    }
++}

@@ -1,0 +1,189 @@
+{
+  "track": "NeonTokyo",
+  "players": 8,
+  "ticks": 8100,
+  "checkpoints": 1350,
+  "controls": "all zero",
+  "rayon_threads": 4,
+  "rustc": "1.93.1",
+  "hardware": "Apple M4 Max",
+  "profile": "release",
+  "proof_bytes": 1775284,
+  "proof_sha256": "4b3ffcf0cce84abfa45292b3b3665869ffb4d79a042cff2c85e8ebad1d5d566f",
+  "comparison": "Each build regenerated the proof under the retained statement binding, compared the encoded bytes directly with inner.stark, decoded it, and verified it.",
+  "inputs_sha256": {
+    "binding.bin": "cfc6d1158acba613fcf56e1968635c29dddd85f630df396792ee88f9476744e4",
+    "public.bin": "9eeb8694ecc926a8674dded2737afb95a88ce0f845c309a27bf4d0faf80051c1",
+    "checkpoint_circuit.rs": "3b8a0a8290c1e6a9864777aef4650c1d4e1435b68d955d451c5723a94814b349"
+  },
+  "medians": {
+    "baseline": {
+      "prove_phase_cpu_s": 10.72,
+      "prove_wall_s": 50.942311
+    },
+    "candidate": {
+      "prove_phase_cpu_s": 7.6415,
+      "prove_wall_s": 45.921421
+    }
+  },
+  "runs": [
+    {
+      "variant": "baseline",
+      "prove_wall_s": 39.603634,
+      "decode_encode_verify_s": 0.348342,
+      "prove_phase_cpu_s": 10.536,
+      "instructions": 80939091862,
+      "phase_cpu_s": {
+        "witness": 0.615,
+        "main commit (LDE+Merkle)": 3.616,
+        "logup columns": 0.374,
+        "logup commit (LDE+Merkle)": 1.618,
+        "constraint evaluation": 2.974,
+        "quotient commit": 0.104,
+        "out-of-domain evaluations": 0.158,
+        "DEEP composition": 0.589,
+        "FRI commit": 0.049,
+        "grinding": 0.436,
+        "openings": 0.003
+      }
+    },
+    {
+      "variant": "candidate",
+      "prove_wall_s": 47.207605,
+      "decode_encode_verify_s": 6.504009,
+      "prove_phase_cpu_s": 7.612,
+      "instructions": 49940211556,
+      "phase_cpu_s": {
+        "witness": 0.58,
+        "main commit (LDE+Merkle)": 1.829,
+        "logup columns": 0.297,
+        "logup commit (LDE+Merkle)": 0.897,
+        "constraint evaluation": 2.435,
+        "quotient commit": 0.086,
+        "out-of-domain evaluations": 0.204,
+        "DEEP composition": 0.758,
+        "FRI commit": 0.06,
+        "grinding": 0.454,
+        "openings": 0.012
+      }
+    },
+    {
+      "variant": "candidate",
+      "prove_wall_s": 44.635237,
+      "decode_encode_verify_s": 1.250341,
+      "prove_phase_cpu_s": 7.671,
+      "instructions": 49823567285,
+      "phase_cpu_s": {
+        "witness": 0.634,
+        "main commit (LDE+Merkle)": 2.006,
+        "logup columns": 0.285,
+        "logup commit (LDE+Merkle)": 0.907,
+        "constraint evaluation": 2.499,
+        "quotient commit": 0.086,
+        "out-of-domain evaluations": 0.162,
+        "DEEP composition": 0.573,
+        "FRI commit": 0.058,
+        "grinding": 0.433,
+        "openings": 0.028
+      }
+    },
+    {
+      "variant": "baseline",
+      "prove_wall_s": 62.280988,
+      "decode_encode_verify_s": 1.044724,
+      "prove_phase_cpu_s": 10.904,
+      "instructions": 80970544403,
+      "phase_cpu_s": {
+        "witness": 0.597,
+        "main commit (LDE+Merkle)": 3.767,
+        "logup columns": 0.409,
+        "logup commit (LDE+Merkle)": 1.692,
+        "constraint evaluation": 3.059,
+        "quotient commit": 0.102,
+        "out-of-domain evaluations": 0.16,
+        "DEEP composition": 0.615,
+        "FRI commit": 0.057,
+        "grinding": 0.432,
+        "openings": 0.014
+      }
+    }
+  ],
+  "verification_only": {
+    "checks_per_build": 32,
+    "method": "Four sequential sets of 16 checks (baseline, candidate, candidate, baseline), one successful untimed warm-up per set. Each check uses the same decoded proof and public inputs.",
+    "samples_cpu_ms": {
+      "baseline": [
+        44.705,
+        46.123,
+        43.645,
+        44.287,
+        45.08,
+        46.21,
+        45.067,
+        45.609,
+        43.672,
+        45.071,
+        46.571,
+        43.901,
+        43.976,
+        45.218,
+        44.907,
+        44.25,
+        46.132,
+        46.53,
+        47.205,
+        44.414,
+        47.244,
+        44.888,
+        48.438,
+        46.157,
+        48.338,
+        46.093,
+        44.334,
+        45.347,
+        46.951,
+        46.0,
+        46.793,
+        46.512
+      ],
+      "candidate": [
+        45.427,
+        45.984,
+        45.818,
+        44.539,
+        44.746,
+        44.852,
+        44.111,
+        43.388,
+        44.15,
+        43.511,
+        43.963,
+        44.862,
+        46.308,
+        47.312,
+        46.644,
+        45.167,
+        47.18,
+        47.261,
+        44.123,
+        43.43,
+        45.952,
+        44.071,
+        46.413,
+        46.053,
+        45.488,
+        45.468,
+        43.918,
+        45.817,
+        46.608,
+        46.087,
+        45.092,
+        46.444
+      ]
+    },
+    "median_cpu_ms": {
+      "baseline": 45.478,
+      "candidate": 45.447500000000005
+    }
+  }
+}

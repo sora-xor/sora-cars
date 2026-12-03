@@ -1,0 +1,2654 @@
+{
+  "iroha_revision": "7667e62b72bb48d3891269d39e69fc4437f43439",
+  "platform": {
+    "hardware": "Apple M4 Max",
+    "compiler": "rustc 1.93.1",
+    "profile": "release",
+    "rayon_threads": 4,
+    "host_target": "aarch64-apple-darwin",
+    "fast_path": "AArch64 NEON"
+  },
+  "baseline_patches": [
+    "native.patch",
+    "december.patch",
+    "commitments.patch",
+    "air.patch"
+  ],
+  "candidate_addition": "grinding.patch",
+  "patch_sha256": {
+    "native.patch": "045b465fc88db7a613e2709903930aefd5630a93e665f4ad2a66dda74f106fd9",
+    "december.patch": "2082983d966b50c223e664ef7d10f760733bb20628cdf15e75ed2fa46c605a87",
+    "commitments.patch": "8adba4f971c8ca796041978265dc61f729542bb59fef06c6a3fc30ae3d64c0f7",
+    "air.patch": "1adf883c4ec44c5c88f1051350afcbc87ab1b9a535b962999f4d807fb540cc3c",
+    "grinding.patch": "b4bfe6691b6471275d63c99dfd84b20e4c578f591e16f8bd366a0be9d4d61c0b"
+  },
+  "workloads": {
+    "2": {
+      "binary_sha256": {
+        "baseline": "72aea96e737e934bb349bcb5964d30e75485d260288e3b9ef01b73714d685c91",
+        "candidate": "18e4da393570dc15d86374d5376e4a52475e6bdfa2d09c3aa482dd8ed773add2"
+      },
+      "fixture": {
+        "args": "track=NeonTokyo players=2 throttle=55 seed=42 lookups_per_helper=4",
+        "rayon threads": "4",
+        "circuit id": "b2b48812daeb3367f5f2b6a0fb4a4c986063f8187696ee403faa5a92b40d173d59251cbd41933c4d6ac036b5e83b94ea",
+        "replay": "ticks=8100 removals=[] finishers=0 digest=13d5da596f42781a45bc03a3d98eb71bfebf157b56a1f0cd9160006370e1d4b9dc8f6214a7f462a53f77cf8e35811d29",
+        "params": "Params { log_blowup: 3, queries: 87, fri_log_arity: 3, fri_log_final_degree: 4, grinding_bits: 20 } reported soundness budget 129.0 bits (rounds sized for 129), hash-capped 129.0, size bound 881244 bytes",
+        "proof_bytes": 562236,
+        "proof_blake3": "63f426e378cf96fc81e3fd9f6b905826663196ae1edbe2660387e63812b81b9b"
+      },
+      "archived_proof": {
+        "length": 562236,
+        "sha256": "00dd893477eb04d9f3bbb163deabae6cb41b3c61567ab8c84b712a84273e1321",
+        "blake3": "63f426e378cf96fc81e3fd9f6b905826663196ae1edbe2660387e63812b81b9b",
+        "nonce_offset": 176020,
+        "nonce": 2511983
+      },
+      "args": [
+        "NeonTokyo",
+        "2",
+        "55",
+        "42"
+      ],
+      "threads": 4,
+      "method": "Alternating pairs in fresh processes. Eleven prover phase process CPU counters include grinding. wait4 user, kernel, and maximum RSS cover the full child process. RSS is in bytes (null when unavailable).",
+      "medians": {
+        "baseline": {
+          "prove_phase_cpu_s": 2.776,
+          "prove_wall_s": 13.395,
+          "grinding_cpu_s": 1.207,
+          "grinding_wall_s": 6.433,
+          "process_cpu_s": 2.814698,
+          "process_wall_s": 13.487810375,
+          "process_max_rss_bytes": 254394368
+        },
+        "candidate": {
+          "prove_phase_cpu_s": 2.06,
+          "prove_wall_s": 9.19,
+          "grinding_cpu_s": 0.545,
+          "grinding_wall_s": 2.722,
+          "process_cpu_s": 2.100321,
+          "process_wall_s": 9.259846875,
+          "process_max_rss_bytes": 253001728
+        }
+      },
+      "runs": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "process_user_s": 2.515278,
+          "process_kernel_s": 0.19150199999999998,
+          "process_cpu_s": 2.7067799999999997,
+          "process_wall_s": 11.062154708,
+          "process_max_rss_bytes": 250642432,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.135,
+              "wall_s": 0.483
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 0.631,
+              "wall_s": 2.097
+            },
+            "logup columns": {
+              "cpu_s": 0.068,
+              "wall_s": 0.189
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.34,
+              "wall_s": 1.108
+            },
+            "constraint evaluation": {
+              "cpu_s": 0.208,
+              "wall_s": 0.853
+            },
+            "quotient commit": {
+              "cpu_s": 0.1,
+              "wall_s": 0.491
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.009,
+              "wall_s": 0.027
+            },
+            "DEEP composition": {
+              "cpu_s": 0.029,
+              "wall_s": 0.171
+            },
+            "FRI commit": {
+              "cpu_s": 0.013,
+              "wall_s": 0.06
+            },
+            "grinding": {
+              "cpu_s": 1.131,
+              "wall_s": 5.436
+            },
+            "openings": {
+              "cpu_s": 0.002,
+              "wall_s": 0.004
+            }
+          },
+          "prove_phase_cpu_s": 2.666,
+          "prove_wall_s": 10.92,
+          "verify_wall_ms": 46.2,
+          "grinding_cpu_s": 1.131,
+          "grinding_wall_s": 5.436
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "process_user_s": 1.911169,
+          "process_kernel_s": 0.177477,
+          "process_cpu_s": 2.088646,
+          "process_wall_s": 9.259846875,
+          "process_max_rss_bytes": 248561664,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.111,
+              "wall_s": 0.414
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 0.635,
+              "wall_s": 2.411
+            },
+            "logup columns": {
+              "cpu_s": 0.076,
+              "wall_s": 0.237
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.336,
+              "wall_s": 1.249
+            },
+            "constraint evaluation": {
+              "cpu_s": 0.201,
+              "wall_s": 0.838
+            },
+            "quotient commit": {
+              "cpu_s": 0.095,
+              "wall_s": 0.495
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.011,
+              "wall_s": 0.018
+            },
+            "DEEP composition": {
+              "cpu_s": 0.037,
+              "wall_s": 0.152
+            },
+            "FRI commit": {
+              "cpu_s": 0.018,
+              "wall_s": 0.136
+            },
+            "grinding": {
+              "cpu_s": 0.529,
+              "wall_s": 3.227
+            },
+            "openings": {
+              "cpu_s": 0.001,
+              "wall_s": 0.004
+            }
+          },
+          "prove_phase_cpu_s": 2.05,
+          "prove_wall_s": 9.19,
+          "verify_wall_ms": 26.7,
+          "grinding_cpu_s": 0.529,
+          "grinding_wall_s": 3.227
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "process_user_s": 1.904609,
+          "process_kernel_s": 0.17770899999999998,
+          "process_cpu_s": 2.082318,
+          "process_wall_s": 10.590038167,
+          "process_max_rss_bytes": 253001728,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.112,
+              "wall_s": 0.604
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 0.598,
+              "wall_s": 2.561
+            },
+            "logup columns": {
+              "cpu_s": 0.08,
+              "wall_s": 0.421
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.341,
+              "wall_s": 1.521
+            },
+            "constraint evaluation": {
+              "cpu_s": 0.203,
+              "wall_s": 0.948
+            },
+            "quotient commit": {
+              "cpu_s": 0.107,
+              "wall_s": 0.838
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.009,
+              "wall_s": 0.004
+            },
+            "DEEP composition": {
+              "cpu_s": 0.033,
+              "wall_s": 0.227
+            },
+            "FRI commit": {
+              "cpu_s": 0.015,
+              "wall_s": 0.056
+            },
+            "grinding": {
+              "cpu_s": 0.545,
+              "wall_s": 3.308
+            },
+            "openings": {
+              "cpu_s": 0.003,
+              "wall_s": 0.004
+            }
+          },
+          "prove_phase_cpu_s": 2.046,
+          "prove_wall_s": 10.497,
+          "verify_wall_ms": 27.0,
+          "grinding_cpu_s": 0.545,
+          "grinding_wall_s": 3.308
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "process_user_s": 2.52329,
+          "process_kernel_s": 0.22469,
+          "process_cpu_s": 2.7479799999999996,
+          "process_wall_s": 13.487810375,
+          "process_max_rss_bytes": 257884160,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.116,
+              "wall_s": 0.693
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 0.615,
+              "wall_s": 2.47
+            },
+            "logup columns": {
+              "cpu_s": 0.078,
+              "wall_s": 0.303
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.35,
+              "wall_s": 1.496
+            },
+            "constraint evaluation": {
+              "cpu_s": 0.204,
+              "wall_s": 0.877
+            },
+            "quotient commit": {
+              "cpu_s": 0.103,
+              "wall_s": 0.761
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.01,
+              "wall_s": 0.041
+            },
+            "DEEP composition": {
+              "cpu_s": 0.039,
+              "wall_s": 0.168
+            },
+            "FRI commit": {
+              "cpu_s": 0.016,
+              "wall_s": 0.147
+            },
+            "grinding": {
+              "cpu_s": 1.174,
+              "wall_s": 6.433
+            },
+            "openings": {
+              "cpu_s": 0.005,
+              "wall_s": 0.005
+            }
+          },
+          "prove_phase_cpu_s": 2.71,
+          "prove_wall_s": 13.395,
+          "verify_wall_ms": 14.7,
+          "grinding_cpu_s": 1.174,
+          "grinding_wall_s": 6.433
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "process_user_s": 2.536318,
+          "process_kernel_s": 0.27837999999999996,
+          "process_cpu_s": 2.814698,
+          "process_wall_s": 11.580312333,
+          "process_max_rss_bytes": 246906880,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.124,
+              "wall_s": 0.304
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 0.626,
+              "wall_s": 2.62
+            },
+            "logup columns": {
+              "cpu_s": 0.077,
+              "wall_s": 0.343
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.351,
+              "wall_s": 1.313
+            },
+            "constraint evaluation": {
+              "cpu_s": 0.216,
+              "wall_s": 0.912
+            },
+            "quotient commit": {
+              "cpu_s": 0.107,
+              "wall_s": 0.361
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.013,
+              "wall_s": 0.032
+            },
+            "DEEP composition": {
+              "cpu_s": 0.034,
+              "wall_s": 0.111
+            },
+            "FRI commit": {
+              "cpu_s": 0.017,
+              "wall_s": 0.118
+            },
+            "grinding": {
+              "cpu_s": 1.208,
+              "wall_s": 5.417
+            },
+            "openings": {
+              "cpu_s": 0.003,
+              "wall_s": 0.004
+            }
+          },
+          "prove_phase_cpu_s": 2.776,
+          "prove_wall_s": 11.539,
+          "verify_wall_ms": 13.4,
+          "grinding_cpu_s": 1.208,
+          "grinding_wall_s": 5.417
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "process_user_s": 1.944043,
+          "process_kernel_s": 0.19913999999999998,
+          "process_cpu_s": 2.143183,
+          "process_wall_s": 8.782113375,
+          "process_max_rss_bytes": 258506752,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.123,
+              "wall_s": 0.318
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 0.634,
+              "wall_s": 1.75
+            },
+            "logup columns": {
+              "cpu_s": 0.074,
+              "wall_s": 0.558
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.352,
+              "wall_s": 1.508
+            },
+            "constraint evaluation": {
+              "cpu_s": 0.215,
+              "wall_s": 0.975
+            },
+            "quotient commit": {
+              "cpu_s": 0.099,
+              "wall_s": 0.613
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.01,
+              "wall_s": 0.021
+            },
+            "DEEP composition": {
+              "cpu_s": 0.037,
+              "wall_s": 0.168
+            },
+            "FRI commit": {
+              "cpu_s": 0.017,
+              "wall_s": 0.054
+            },
+            "grinding": {
+              "cpu_s": 0.54,
+              "wall_s": 2.722
+            },
+            "openings": {
+              "cpu_s": 0.001,
+              "wall_s": 0.001
+            }
+          },
+          "prove_phase_cpu_s": 2.102,
+          "prove_wall_s": 8.688,
+          "verify_wall_ms": 26.0,
+          "grinding_cpu_s": 0.54,
+          "grinding_wall_s": 2.722
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "process_user_s": 1.917437,
+          "process_kernel_s": 0.182884,
+          "process_cpu_s": 2.100321,
+          "process_wall_s": 7.035619708,
+          "process_max_rss_bytes": 279216128,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.12,
+              "wall_s": 0.376
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 0.647,
+              "wall_s": 2.038
+            },
+            "logup columns": {
+              "cpu_s": 0.069,
+              "wall_s": 0.226
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.335,
+              "wall_s": 0.919
+            },
+            "constraint evaluation": {
+              "cpu_s": 0.195,
+              "wall_s": 0.484
+            },
+            "quotient commit": {
+              "cpu_s": 0.096,
+              "wall_s": 0.331
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.009,
+              "wall_s": 0.011
+            },
+            "DEEP composition": {
+              "cpu_s": 0.027,
+              "wall_s": 0.108
+            },
+            "FRI commit": {
+              "cpu_s": 0.015,
+              "wall_s": 0.058
+            },
+            "grinding": {
+              "cpu_s": 0.546,
+              "wall_s": 2.381
+            },
+            "openings": {
+              "cpu_s": 0.001,
+              "wall_s": 0.004
+            }
+          },
+          "prove_phase_cpu_s": 2.06,
+          "prove_wall_s": 6.937,
+          "verify_wall_ms": 18.3,
+          "grinding_cpu_s": 0.546,
+          "grinding_wall_s": 2.381
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "process_user_s": 2.557992,
+          "process_kernel_s": 0.383179,
+          "process_cpu_s": 2.941171,
+          "process_wall_s": 15.165031083,
+          "process_max_rss_bytes": 254394368,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.132,
+              "wall_s": 0.479
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 0.636,
+              "wall_s": 1.902
+            },
+            "logup columns": {
+              "cpu_s": 0.087,
+              "wall_s": 0.485
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.38,
+              "wall_s": 1.898
+            },
+            "constraint evaluation": {
+              "cpu_s": 0.236,
+              "wall_s": 1.104
+            },
+            "quotient commit": {
+              "cpu_s": 0.112,
+              "wall_s": 0.594
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.021,
+              "wall_s": 0.341
+            },
+            "DEEP composition": {
+              "cpu_s": 0.042,
+              "wall_s": 0.113
+            },
+            "FRI commit": {
+              "cpu_s": 0.017,
+              "wall_s": 0.212
+            },
+            "grinding": {
+              "cpu_s": 1.232,
+              "wall_s": 7.856
+            },
+            "openings": {
+              "cpu_s": 0.003,
+              "wall_s": 0.031
+            }
+          },
+          "prove_phase_cpu_s": 2.898,
+          "prove_wall_s": 15.046,
+          "verify_wall_ms": 67.4,
+          "grinding_cpu_s": 1.232,
+          "grinding_wall_s": 7.856
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "process_user_s": 2.546182,
+          "process_kernel_s": 0.330991,
+          "process_cpu_s": 2.877173,
+          "process_wall_s": 17.023532625,
+          "process_max_rss_bytes": 257605632,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.136,
+              "wall_s": 0.542
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 0.646,
+              "wall_s": 3.0
+            },
+            "logup columns": {
+              "cpu_s": 0.075,
+              "wall_s": 0.453
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.38,
+              "wall_s": 2.017
+            },
+            "constraint evaluation": {
+              "cpu_s": 0.222,
+              "wall_s": 1.288
+            },
+            "quotient commit": {
+              "cpu_s": 0.106,
+              "wall_s": 0.899
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.011,
+              "wall_s": 0.046
+            },
+            "DEEP composition": {
+              "cpu_s": 0.038,
+              "wall_s": 0.483
+            },
+            "FRI commit": {
+              "cpu_s": 0.016,
+              "wall_s": 0.128
+            },
+            "grinding": {
+              "cpu_s": 1.207,
+              "wall_s": 7.991
+            },
+            "openings": {
+              "cpu_s": 0.001,
+              "wall_s": 0.003
+            }
+          },
+          "prove_phase_cpu_s": 2.838,
+          "prove_wall_s": 16.854,
+          "verify_wall_ms": 68.6,
+          "grinding_cpu_s": 1.207,
+          "grinding_wall_s": 7.991
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "process_user_s": 1.934018,
+          "process_kernel_s": 0.250362,
+          "process_cpu_s": 2.18438,
+          "process_wall_s": 10.007354708,
+          "process_max_rss_bytes": 249102336,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.122,
+              "wall_s": 0.415
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 0.639,
+              "wall_s": 3.066
+            },
+            "logup columns": {
+              "cpu_s": 0.079,
+              "wall_s": 0.517
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.371,
+              "wall_s": 1.913
+            },
+            "constraint evaluation": {
+              "cpu_s": 0.204,
+              "wall_s": 0.622
+            },
+            "quotient commit": {
+              "cpu_s": 0.104,
+              "wall_s": 0.567
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.01,
+              "wall_s": 0.06
+            },
+            "DEEP composition": {
+              "cpu_s": 0.035,
+              "wall_s": 0.091
+            },
+            "FRI commit": {
+              "cpu_s": 0.018,
+              "wall_s": 0.081
+            },
+            "grinding": {
+              "cpu_s": 0.553,
+              "wall_s": 2.427
+            },
+            "openings": {
+              "cpu_s": 0.002,
+              "wall_s": 0.005
+            }
+          },
+          "prove_phase_cpu_s": 2.137,
+          "prove_wall_s": 9.849,
+          "verify_wall_ms": 38.5,
+          "grinding_cpu_s": 0.553,
+          "grinding_wall_s": 2.427
+        }
+      ],
+      "within_pair_percent_change": {
+        "grinding_cpu_s": {
+          "candidate_vs_baseline": [
+            -53.227232537577365,
+            -53.57751277683134,
+            -55.298013245033104,
+            -55.68181818181818,
+            -54.18392709196355
+          ],
+          "median": -54.18392709196355,
+          "lower_cpu_pairs": 5
+        },
+        "prove_phase_cpu_s": {
+          "candidate_vs_baseline": [
+            -23.105776444111036,
+            -24.501845018450187,
+            -24.279538904899134,
+            -28.91649413388544,
+            -24.700493305144466
+          ],
+          "median": -24.501845018450187,
+          "lower_cpu_pairs": 5
+        }
+      }
+    },
+    "8": {
+      "binary_sha256": {
+        "baseline": "72aea96e737e934bb349bcb5964d30e75485d260288e3b9ef01b73714d685c91",
+        "candidate": "18e4da393570dc15d86374d5376e4a52475e6bdfa2d09c3aa482dd8ed773add2"
+      },
+      "fixture": {
+        "args": "track=NeonTokyo players=8 throttle=55 seed=42 lookups_per_helper=4",
+        "rayon threads": "4",
+        "circuit id": "d5ca3f6e18f4a01d5de4f14bc016c50119ee3a8b0b5aa343cd2fef28a969e79898d94f989ee50028f9c9eb7bdd89725f",
+        "replay": "ticks=8100 removals=[] finishers=0 digest=3ecb37893c6f1260fbc2e5d24a7f9939db1eee537518bc65e15660220f0738810ca2692282273013c6273f2e7f1999fc",
+        "params": "Params { log_blowup: 3, queries: 87, fri_log_arity: 3, fri_log_final_degree: 4, grinding_bits: 20 } reported soundness budget 129.0 bits (rounds sized for 129), hash-capped 129.0, size bound 2157873 bytes",
+        "proof_bytes": 1778491,
+        "proof_blake3": "04a04a47e63707fd51558f4e2f877fd2bbe8a80f4e5fb25af01dd15c0fafa3a1"
+      },
+      "archived_proof": {
+        "length": 1778491,
+        "sha256": "55f3a423e1b9e89b75c673bf306747e1ba1ffca776baee92389f08026ff457eb",
+        "blake3": "04a04a47e63707fd51558f4e2f877fd2bbe8a80f4e5fb25af01dd15c0fafa3a1",
+        "nonce_offset": 223379,
+        "nonce": 132306
+      },
+      "args": [
+        "NeonTokyo",
+        "8",
+        "55",
+        "42"
+      ],
+      "threads": 4,
+      "method": "Alternating pairs in fresh processes. Eleven prover phase process CPU counters include grinding. wait4 user, kernel, and maximum RSS cover the full child process. RSS is in bytes (null when unavailable).",
+      "medians": {
+        "baseline": {
+          "prove_phase_cpu_s": 8.146,
+          "prove_wall_s": 32.154,
+          "grinding_cpu_s": 0.063,
+          "grinding_wall_s": 0.285,
+          "process_cpu_s": 8.258933,
+          "process_wall_s": 32.651533708,
+          "process_max_rss_bytes": 1197817856
+        },
+        "candidate": {
+          "prove_phase_cpu_s": 7.766,
+          "prove_wall_s": 31.435,
+          "grinding_cpu_s": 0.029,
+          "grinding_wall_s": 0.064,
+          "process_cpu_s": 7.861542,
+          "process_wall_s": 31.885615958,
+          "process_max_rss_bytes": 1245724672
+        }
+      },
+      "runs": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "process_user_s": 6.870744,
+          "process_kernel_s": 0.851355,
+          "process_cpu_s": 7.722099,
+          "process_wall_s": 21.966851833,
+          "process_max_rss_bytes": 1340145664,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.721,
+              "wall_s": 3.681
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 3.551,
+              "wall_s": 12.998
+            },
+            "logup columns": {
+              "cpu_s": 0.357,
+              "wall_s": 0.875
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 1.479,
+              "wall_s": 1.747
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.056,
+              "wall_s": 1.392
+            },
+            "quotient commit": {
+              "cpu_s": 0.098,
+              "wall_s": 0.355
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.065,
+              "wall_s": 0.139
+            },
+            "DEEP composition": {
+              "cpu_s": 0.225,
+              "wall_s": 0.284
+            },
+            "FRI commit": {
+              "cpu_s": 0.015,
+              "wall_s": 0.212
+            },
+            "grinding": {
+              "cpu_s": 0.061,
+              "wall_s": 0.128
+            },
+            "openings": {
+              "cpu_s": 0.002,
+              "wall_s": 0.002
+            }
+          },
+          "prove_phase_cpu_s": 7.63,
+          "prove_wall_s": 21.813,
+          "verify_wall_ms": 25.4,
+          "grinding_cpu_s": 0.061,
+          "grinding_wall_s": 0.128
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "process_user_s": 6.988659,
+          "process_kernel_s": 0.6071529999999999,
+          "process_cpu_s": 7.5958120000000005,
+          "process_wall_s": 19.371083459,
+          "process_max_rss_bytes": 1293041664,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.58,
+              "wall_s": 1.801
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 3.195,
+              "wall_s": 7.693
+            },
+            "logup columns": {
+              "cpu_s": 0.373,
+              "wall_s": 0.698
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 1.685,
+              "wall_s": 3.828
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.191,
+              "wall_s": 3.41
+            },
+            "quotient commit": {
+              "cpu_s": 0.092,
+              "wall_s": 0.147
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.068,
+              "wall_s": 0.246
+            },
+            "DEEP composition": {
+              "cpu_s": 0.253,
+              "wall_s": 0.792
+            },
+            "FRI commit": {
+              "cpu_s": 0.019,
+              "wall_s": 0.042
+            },
+            "grinding": {
+              "cpu_s": 0.029,
+              "wall_s": 0.226
+            },
+            "openings": {
+              "cpu_s": 0.016,
+              "wall_s": 0.025
+            }
+          },
+          "prove_phase_cpu_s": 7.501,
+          "prove_wall_s": 18.913,
+          "verify_wall_ms": 288.7,
+          "grinding_cpu_s": 0.029,
+          "grinding_wall_s": 0.226
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "process_user_s": 7.077375,
+          "process_kernel_s": 0.784167,
+          "process_cpu_s": 7.861542,
+          "process_wall_s": 20.778254041,
+          "process_max_rss_bytes": 1245724672,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.593,
+              "wall_s": 3.172
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 3.404,
+              "wall_s": 7.605
+            },
+            "logup columns": {
+              "cpu_s": 0.373,
+              "wall_s": 0.675
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 1.692,
+              "wall_s": 4.392
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.193,
+              "wall_s": 2.947
+            },
+            "quotient commit": {
+              "cpu_s": 0.099,
+              "wall_s": 0.478
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.064,
+              "wall_s": 0.064
+            },
+            "DEEP composition": {
+              "cpu_s": 0.297,
+              "wall_s": 1.122
+            },
+            "FRI commit": {
+              "cpu_s": 0.016,
+              "wall_s": 0.097
+            },
+            "grinding": {
+              "cpu_s": 0.031,
+              "wall_s": 0.052
+            },
+            "openings": {
+              "cpu_s": 0.004,
+              "wall_s": 0.003
+            }
+          },
+          "prove_phase_cpu_s": 7.766,
+          "prove_wall_s": 20.612,
+          "verify_wall_ms": 28.4,
+          "grinding_cpu_s": 0.031,
+          "grinding_wall_s": 0.052
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "process_user_s": 6.826984,
+          "process_kernel_s": 0.642354,
+          "process_cpu_s": 7.4693380000000005,
+          "process_wall_s": 17.503080958,
+          "process_max_rss_bytes": 1250181120,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.582,
+              "wall_s": 1.825
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 3.401,
+              "wall_s": 9.64
+            },
+            "logup columns": {
+              "cpu_s": 0.371,
+              "wall_s": 0.723
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 1.508,
+              "wall_s": 1.978
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.066,
+              "wall_s": 1.736
+            },
+            "quotient commit": {
+              "cpu_s": 0.1,
+              "wall_s": 0.415
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.041,
+              "wall_s": 0.09
+            },
+            "DEEP composition": {
+              "cpu_s": 0.23,
+              "wall_s": 0.54
+            },
+            "FRI commit": {
+              "cpu_s": 0.016,
+              "wall_s": 0.099
+            },
+            "grinding": {
+              "cpu_s": 0.063,
+              "wall_s": 0.285
+            },
+            "openings": {
+              "cpu_s": 0.002,
+              "wall_s": 0.003
+            }
+          },
+          "prove_phase_cpu_s": 7.38,
+          "prove_wall_s": 17.335,
+          "verify_wall_ms": 94.0,
+          "grinding_cpu_s": 0.063,
+          "grinding_wall_s": 0.285
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "process_user_s": 7.175627,
+          "process_kernel_s": 1.083306,
+          "process_cpu_s": 8.258933,
+          "process_wall_s": 32.651533708,
+          "process_max_rss_bytes": 1197817856,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.609,
+              "wall_s": 2.724
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 3.554,
+              "wall_s": 11.639
+            },
+            "logup columns": {
+              "cpu_s": 0.412,
+              "wall_s": 2.077
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 1.715,
+              "wall_s": 6.388
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.21,
+              "wall_s": 5.632
+            },
+            "quotient commit": {
+              "cpu_s": 0.102,
+              "wall_s": 0.74
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.073,
+              "wall_s": 0.315
+            },
+            "DEEP composition": {
+              "cpu_s": 0.283,
+              "wall_s": 1.355
+            },
+            "FRI commit": {
+              "cpu_s": 0.017,
+              "wall_s": 0.095
+            },
+            "grinding": {
+              "cpu_s": 0.066,
+              "wall_s": 0.344
+            },
+            "openings": {
+              "cpu_s": 0.112,
+              "wall_s": 0.825
+            }
+          },
+          "prove_phase_cpu_s": 8.153,
+          "prove_wall_s": 32.154,
+          "verify_wall_ms": 127.0,
+          "grinding_cpu_s": 0.066,
+          "grinding_wall_s": 0.344
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "process_user_s": 7.20465,
+          "process_kernel_s": 1.37678,
+          "process_cpu_s": 8.58143,
+          "process_wall_s": 42.006491916,
+          "process_max_rss_bytes": 1142538240,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.589,
+              "wall_s": 2.986
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 3.467,
+              "wall_s": 13.376
+            },
+            "logup columns": {
+              "cpu_s": 0.395,
+              "wall_s": 2.174
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 1.875,
+              "wall_s": 8.7
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.449,
+              "wall_s": 9.138
+            },
+            "quotient commit": {
+              "cpu_s": 0.104,
+              "wall_s": 0.765
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.084,
+              "wall_s": 0.341
+            },
+            "DEEP composition": {
+              "cpu_s": 0.282,
+              "wall_s": 1.16
+            },
+            "FRI commit": {
+              "cpu_s": 0.018,
+              "wall_s": 0.061
+            },
+            "grinding": {
+              "cpu_s": 0.031,
+              "wall_s": 0.117
+            },
+            "openings": {
+              "cpu_s": 0.166,
+              "wall_s": 2.156
+            }
+          },
+          "prove_phase_cpu_s": 8.46,
+          "prove_wall_s": 41.124,
+          "verify_wall_ms": 534.6,
+          "grinding_cpu_s": 0.031,
+          "grinding_wall_s": 0.117
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "process_user_s": 7.264036,
+          "process_kernel_s": 1.2808869999999999,
+          "process_cpu_s": 8.544923,
+          "process_wall_s": 48.640886166,
+          "process_max_rss_bytes": 1168244736,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.782,
+              "wall_s": 6.048
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 3.534,
+              "wall_s": 18.61
+            },
+            "logup columns": {
+              "cpu_s": 0.438,
+              "wall_s": 3.139
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 1.813,
+              "wall_s": 9.724
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.315,
+              "wall_s": 7.814
+            },
+            "quotient commit": {
+              "cpu_s": 0.099,
+              "wall_s": 0.398
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.072,
+              "wall_s": 0.205
+            },
+            "DEEP composition": {
+              "cpu_s": 0.276,
+              "wall_s": 1.247
+            },
+            "FRI commit": {
+              "cpu_s": 0.014,
+              "wall_s": 0.062
+            },
+            "grinding": {
+              "cpu_s": 0.029,
+              "wall_s": 0.06
+            },
+            "openings": {
+              "cpu_s": 0.078,
+              "wall_s": 0.768
+            }
+          },
+          "prove_phase_cpu_s": 8.45,
+          "prove_wall_s": 48.078,
+          "verify_wall_ms": 254.7,
+          "grinding_cpu_s": 0.029,
+          "grinding_wall_s": 0.06
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "process_user_s": 7.178652,
+          "process_kernel_s": 1.084038,
+          "process_cpu_s": 8.26269,
+          "process_wall_s": 37.189958917,
+          "process_max_rss_bytes": 1192148992,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.582,
+              "wall_s": 3.921
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 3.328,
+              "wall_s": 12.768
+            },
+            "logup columns": {
+              "cpu_s": 0.434,
+              "wall_s": 1.949
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 1.753,
+              "wall_s": 7.509
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.233,
+              "wall_s": 5.377
+            },
+            "quotient commit": {
+              "cpu_s": 0.102,
+              "wall_s": 0.594
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.089,
+              "wall_s": 0.245
+            },
+            "DEEP composition": {
+              "cpu_s": 0.317,
+              "wall_s": 1.639
+            },
+            "FRI commit": {
+              "cpu_s": 0.018,
+              "wall_s": 0.252
+            },
+            "grinding": {
+              "cpu_s": 0.07,
+              "wall_s": 0.288
+            },
+            "openings": {
+              "cpu_s": 0.22,
+              "wall_s": 2.442
+            }
+          },
+          "prove_phase_cpu_s": 8.146,
+          "prove_wall_s": 36.989,
+          "verify_wall_ms": 37.3,
+          "grinding_cpu_s": 0.07,
+          "grinding_wall_s": 0.288
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "process_user_s": 7.286142,
+          "process_kernel_s": 1.354245,
+          "process_cpu_s": 8.640387,
+          "process_wall_s": 51.644711041,
+          "process_max_rss_bytes": 1166540800,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.744,
+              "wall_s": 5.706
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 3.659,
+              "wall_s": 22.69
+            },
+            "logup columns": {
+              "cpu_s": 0.413,
+              "wall_s": 2.657
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 1.715,
+              "wall_s": 7.407
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.24,
+              "wall_s": 7.184
+            },
+            "quotient commit": {
+              "cpu_s": 0.099,
+              "wall_s": 0.622
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.112,
+              "wall_s": 0.334
+            },
+            "DEEP composition": {
+              "cpu_s": 0.296,
+              "wall_s": 1.892
+            },
+            "FRI commit": {
+              "cpu_s": 0.016,
+              "wall_s": 0.125
+            },
+            "grinding": {
+              "cpu_s": 0.062,
+              "wall_s": 0.213
+            },
+            "openings": {
+              "cpu_s": 0.179,
+              "wall_s": 1.937
+            }
+          },
+          "prove_phase_cpu_s": 8.535,
+          "prove_wall_s": 50.776,
+          "verify_wall_ms": 481.0,
+          "grinding_cpu_s": 0.062,
+          "grinding_wall_s": 0.213
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "process_user_s": 7.091974,
+          "process_kernel_s": 0.659733,
+          "process_cpu_s": 7.751707,
+          "process_wall_s": 31.885615958,
+          "process_max_rss_bytes": 1265680384,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.621,
+              "wall_s": 4.366
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 3.201,
+              "wall_s": 12.241
+            },
+            "logup columns": {
+              "cpu_s": 0.38,
+              "wall_s": 2.154
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 1.669,
+              "wall_s": 5.409
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.22,
+              "wall_s": 4.971
+            },
+            "quotient commit": {
+              "cpu_s": 0.098,
+              "wall_s": 0.503
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.08,
+              "wall_s": 0.342
+            },
+            "DEEP composition": {
+              "cpu_s": 0.302,
+              "wall_s": 1.287
+            },
+            "FRI commit": {
+              "cpu_s": 0.018,
+              "wall_s": 0.029
+            },
+            "grinding": {
+              "cpu_s": 0.028,
+              "wall_s": 0.064
+            },
+            "openings": {
+              "cpu_s": 0.032,
+              "wall_s": 0.062
+            }
+          },
+          "prove_phase_cpu_s": 7.649,
+          "prove_wall_s": 31.435,
+          "verify_wall_ms": 44.4,
+          "grinding_cpu_s": 0.028,
+          "grinding_wall_s": 0.064
+        }
+      ],
+      "within_pair_percent_change": {
+        "grinding_cpu_s": {
+          "candidate_vs_baseline": [
+            -52.45901639344262,
+            -50.79365079365079,
+            -53.03030303030303,
+            -58.57142857142858,
+            -54.83870967741935
+          ],
+          "median": -53.03030303030303,
+          "lower_cpu_pairs": 5
+        },
+        "prove_phase_cpu_s": {
+          "candidate_vs_baseline": [
+            -1.6906946264744427,
+            5.230352303523045,
+            3.765485097510113,
+            3.731892953596838,
+            -10.380785002929116
+          ],
+          "median": 3.731892953596838,
+          "lower_cpu_pairs": 2
+        }
+      }
+    },
+    "retained": {
+      "binary_sha256": {
+        "baseline": "9d804df10034a1a91cbd7b9ac748501afdc9c1da3e9e585fc2028023ec73b698",
+        "candidate": "c97303db4c5ff9f729de02d6510d8125e7e73d8975cf739ee50de64af7692567"
+      },
+      "fixture": {
+        "inner.stark": "4b3ffcf0cce84abfa45292b3b3665869ffb4d79a042cff2c85e8ebad1d5d566f",
+        "binding.bin": "cfc6d1158acba613fcf56e1968635c29dddd85f630df396792ee88f9476744e4",
+        "public.bin": "9eeb8694ecc926a8674dded2737afb95a88ce0f845c309a27bf4d0faf80051c1",
+        "checkpoint_circuit.rs": "3b8a0a8290c1e6a9864777aef4650c1d4e1435b68d955d451c5723a94814b349"
+      },
+      "archived_proof": {
+        "length": 1775284,
+        "sha256": "4b3ffcf0cce84abfa45292b3b3665869ffb4d79a042cff2c85e8ebad1d5d566f",
+        "blake3": "1e8a7c4854307d9fe42de74905f4fff07519a2efda4cc676bef3de843de648f3",
+        "nonce_offset": 218732,
+        "nonce": 953530
+      },
+      "args": [
+        "prove",
+        "<archived fixture directory>"
+      ],
+      "threads": 4,
+      "method": "Alternating pairs in fresh processes. Eleven prover phase process CPU counters include grinding. wait4 user, kernel, and maximum RSS cover the full child process. RSS is in bytes (null when unavailable).",
+      "medians": {
+        "baseline": {
+          "prove_phase_cpu_s": 4.737,
+          "prove_wall_s": 19.313104375,
+          "grinding_cpu_s": 0.44,
+          "grinding_wall_s": 2.073,
+          "process_cpu_s": 4.8156989999999995,
+          "process_wall_s": 19.893182791,
+          "process_max_rss_bytes": 479559680,
+          "prove_cpu_s": 4.737319
+        },
+        "candidate": {
+          "prove_phase_cpu_s": 4.546,
+          "prove_wall_s": 20.91667775,
+          "grinding_cpu_s": 0.197,
+          "grinding_wall_s": 0.905,
+          "process_cpu_s": 4.633679,
+          "process_wall_s": 21.345831792,
+          "process_max_rss_bytes": 457457664,
+          "prove_cpu_s": 4.546684
+        }
+      },
+      "runs": [
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "process_user_s": 4.34045,
+          "process_kernel_s": 0.357543,
+          "process_cpu_s": 4.697992999999999,
+          "process_wall_s": 25.297080625,
+          "process_max_rss_bytes": 457457664,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.606,
+              "wall_s": 4.409
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 1.26,
+              "wall_s": 6.682
+            },
+            "logup columns": {
+              "cpu_s": 0.278,
+              "wall_s": 1.919
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.65,
+              "wall_s": 2.742
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.169,
+              "wall_s": 5.863
+            },
+            "quotient commit": {
+              "cpu_s": 0.084,
+              "wall_s": 0.351
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.048,
+              "wall_s": 0.418
+            },
+            "DEEP composition": {
+              "cpu_s": 0.302,
+              "wall_s": 1.591
+            },
+            "FRI commit": {
+              "cpu_s": 0.016,
+              "wall_s": 0.023
+            },
+            "grinding": {
+              "cpu_s": 0.196,
+              "wall_s": 0.912
+            },
+            "openings": {
+              "cpu_s": 0.002,
+              "wall_s": 0.003
+            }
+          },
+          "prove_phase_cpu_s": 4.611,
+          "prove_cpu_s": 4.609725,
+          "prove_wall_s": 24.918677917,
+          "grinding_cpu_s": 0.196,
+          "grinding_wall_s": 0.912
+        },
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "process_user_s": 4.493768,
+          "process_kernel_s": 0.35364999999999996,
+          "process_cpu_s": 4.847418,
+          "process_wall_s": 23.028443708,
+          "process_max_rss_bytes": 487817216,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.599,
+              "wall_s": 3.824
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 1.262,
+              "wall_s": 7.291
+            },
+            "logup columns": {
+              "cpu_s": 0.271,
+              "wall_s": 1.6
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.646,
+              "wall_s": 1.872
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.108,
+              "wall_s": 4.179
+            },
+            "quotient commit": {
+              "cpu_s": 0.078,
+              "wall_s": 0.362
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.053,
+              "wall_s": 0.22
+            },
+            "DEEP composition": {
+              "cpu_s": 0.274,
+              "wall_s": 1.276
+            },
+            "FRI commit": {
+              "cpu_s": 0.017,
+              "wall_s": 0.045
+            },
+            "grinding": {
+              "cpu_s": 0.435,
+              "wall_s": 1.782
+            },
+            "openings": {
+              "cpu_s": 0.013,
+              "wall_s": 0.035
+            }
+          },
+          "prove_phase_cpu_s": 4.756,
+          "prove_cpu_s": 4.759138,
+          "prove_wall_s": 22.488467417,
+          "grinding_cpu_s": 0.435,
+          "grinding_wall_s": 1.782
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "process_user_s": 4.459959,
+          "process_kernel_s": 0.35574,
+          "process_cpu_s": 4.8156989999999995,
+          "process_wall_s": 19.893182791,
+          "process_max_rss_bytes": 455884800,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.608,
+              "wall_s": 3.284
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 1.222,
+              "wall_s": 4.795
+            },
+            "logup columns": {
+              "cpu_s": 0.262,
+              "wall_s": 1.203
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.69,
+              "wall_s": 2.667
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.081,
+              "wall_s": 3.708
+            },
+            "quotient commit": {
+              "cpu_s": 0.078,
+              "wall_s": 0.277
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.06,
+              "wall_s": 0.086
+            },
+            "DEEP composition": {
+              "cpu_s": 0.271,
+              "wall_s": 1.053
+            },
+            "FRI commit": {
+              "cpu_s": 0.016,
+              "wall_s": 0.16
+            },
+            "grinding": {
+              "cpu_s": 0.446,
+              "wall_s": 2.073
+            },
+            "openings": {
+              "cpu_s": 0.003,
+              "wall_s": 0.005
+            }
+          },
+          "prove_phase_cpu_s": 4.737,
+          "prove_cpu_s": 4.737319,
+          "prove_wall_s": 19.313104375,
+          "grinding_cpu_s": 0.446,
+          "grinding_wall_s": 2.073
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "process_user_s": 4.253126,
+          "process_kernel_s": 0.380553,
+          "process_cpu_s": 4.633679,
+          "process_wall_s": 21.345831792,
+          "process_max_rss_bytes": 479117312,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.619,
+              "wall_s": 3.241
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 1.277,
+              "wall_s": 5.709
+            },
+            "logup columns": {
+              "cpu_s": 0.287,
+              "wall_s": 1.959
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.664,
+              "wall_s": 3.295
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.094,
+              "wall_s": 4.278
+            },
+            "quotient commit": {
+              "cpu_s": 0.081,
+              "wall_s": 0.351
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.046,
+              "wall_s": 0.144
+            },
+            "DEEP composition": {
+              "cpu_s": 0.26,
+              "wall_s": 0.956
+            },
+            "FRI commit": {
+              "cpu_s": 0.014,
+              "wall_s": 0.141
+            },
+            "grinding": {
+              "cpu_s": 0.197,
+              "wall_s": 0.821
+            },
+            "openings": {
+              "cpu_s": 0.002,
+              "wall_s": 0.004
+            }
+          },
+          "prove_phase_cpu_s": 4.541,
+          "prove_cpu_s": 4.543488,
+          "prove_wall_s": 20.91667775,
+          "grinding_cpu_s": 0.197,
+          "grinding_wall_s": 0.821
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "process_user_s": 4.292125,
+          "process_kernel_s": 0.33968,
+          "process_cpu_s": 4.631805,
+          "process_wall_s": 20.325707084,
+          "process_max_rss_bytes": 449265664,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.636,
+              "wall_s": 3.487
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 1.251,
+              "wall_s": 6.085
+            },
+            "logup columns": {
+              "cpu_s": 0.277,
+              "wall_s": 1.471
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.658,
+              "wall_s": 2.144
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.09,
+              "wall_s": 4.136
+            },
+            "quotient commit": {
+              "cpu_s": 0.081,
+              "wall_s": 0.366
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.055,
+              "wall_s": 0.143
+            },
+            "DEEP composition": {
+              "cpu_s": 0.278,
+              "wall_s": 1.173
+            },
+            "FRI commit": {
+              "cpu_s": 0.015,
+              "wall_s": 0.239
+            },
+            "grinding": {
+              "cpu_s": 0.2,
+              "wall_s": 0.905
+            },
+            "openings": {
+              "cpu_s": 0.005,
+              "wall_s": 0.005
+            }
+          },
+          "prove_phase_cpu_s": 4.546,
+          "prove_cpu_s": 4.546684,
+          "prove_wall_s": 20.154202542,
+          "grinding_cpu_s": 0.2,
+          "grinding_wall_s": 0.905
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "process_user_s": 4.495615,
+          "process_kernel_s": 0.306098,
+          "process_cpu_s": 4.8017129999999995,
+          "process_wall_s": 19.061809959,
+          "process_max_rss_bytes": 479559680,
+          "phase": {
+            "witness": {
+              "cpu_s": 0.598,
+              "wall_s": 3.243
+            },
+            "main commit (LDE+Merkle)": {
+              "cpu_s": 1.237,
+              "wall_s": 4.17
+            },
+            "logup columns": {
+              "cpu_s": 0.271,
+              "wall_s": 1.012
+            },
+            "logup commit (LDE+Merkle)": {
+              "cpu_s": 0.642,
+              "wall_s": 1.904
+            },
+            "constraint evaluation": {
+              "cpu_s": 1.106,
+              "wall_s": 3.902
+            },
+            "quotient commit": {
+              "cpu_s": 0.08,
+              "wall_s": 0.395
+            },
+            "out-of-domain evaluations": {
+              "cpu_s": 0.046,
+              "wall_s": 0.186
+            },
+            "DEEP composition": {
+              "cpu_s": 0.276,
+              "wall_s": 1.382
+            },
+            "FRI commit": {
+              "cpu_s": 0.014,
+              "wall_s": 0.056
+            },
+            "grinding": {
+              "cpu_s": 0.44,
+              "wall_s": 2.521
+            },
+            "openings": {
+              "cpu_s": 0.001,
+              "wall_s": 0.002
+            }
+          },
+          "prove_phase_cpu_s": 4.711,
+          "prove_cpu_s": 4.713232,
+          "prove_wall_s": 18.776184333,
+          "grinding_cpu_s": 0.44,
+          "grinding_wall_s": 2.521
+        }
+      ],
+      "within_pair_percent_change": {
+        "grinding_cpu_s": {
+          "candidate_vs_baseline": [
+            -54.94252873563219,
+            -55.82959641255605,
+            -54.54545454545454
+          ],
+          "median": -54.94252873563219,
+          "lower_cpu_pairs": 3
+        },
+        "prove_phase_cpu_s": {
+          "candidate_vs_baseline": [
+            -3.048780487804892,
+            -4.137639856449226,
+            -3.5024410953088503
+          ],
+          "median": -3.5024410953088503,
+          "lower_cpu_pairs": 3
+        }
+      }
+    }
+  },
+  "distribution": {
+    "rayon_threads": 4,
+    "binaries_sha256": {
+      "baseline": "e73155739903cfa687221fe28adc54aa2b236ba425476d91030a708323ed9068",
+      "candidate": "55c6ba6de262f2c1b7bbcedf46069292a7e716f210b2e1e28500df2dab9504cd"
+    },
+    "reference_sha256": "b0657b30c6e58c551a09cf48e5c4d0c1f009984a6986e9e1165773711d6dc9e5",
+    "required_nonce_count": 33725756,
+    "reference_states": 32,
+    "grinding_bits": 20,
+    "runs": [
+      {
+        "pair": 1,
+        "variant": "baseline",
+        "samples": [
+          {
+            "case": 0,
+            "nonce": 310520,
+            "cpu_ns": 120939000,
+            "wall_ns": 240886500
+          },
+          {
+            "case": 1,
+            "nonce": 1669589,
+            "cpu_ns": 640353000,
+            "wall_ns": 2795404500
+          },
+          {
+            "case": 2,
+            "nonce": 1729949,
+            "cpu_ns": 670538000,
+            "wall_ns": 3153293458
+          },
+          {
+            "case": 3,
+            "nonce": 769001,
+            "cpu_ns": 305441000,
+            "wall_ns": 1342694416
+          },
+          {
+            "case": 4,
+            "nonce": 1397366,
+            "cpu_ns": 548884000,
+            "wall_ns": 2281035875
+          },
+          {
+            "case": 5,
+            "nonce": 1528802,
+            "cpu_ns": 595095000,
+            "wall_ns": 3166456542
+          },
+          {
+            "case": 6,
+            "nonce": 4049468,
+            "cpu_ns": 1580234000,
+            "wall_ns": 7523310458
+          },
+          {
+            "case": 7,
+            "nonce": 520769,
+            "cpu_ns": 205092000,
+            "wall_ns": 879174750
+          },
+          {
+            "case": 8,
+            "nonce": 132029,
+            "cpu_ns": 50694000,
+            "wall_ns": 248816125
+          },
+          {
+            "case": 9,
+            "nonce": 417911,
+            "cpu_ns": 161023000,
+            "wall_ns": 723948375
+          },
+          {
+            "case": 10,
+            "nonce": 847634,
+            "cpu_ns": 327510000,
+            "wall_ns": 1375235750
+          },
+          {
+            "case": 11,
+            "nonce": 733817,
+            "cpu_ns": 285060000,
+            "wall_ns": 1437900584
+          },
+          {
+            "case": 12,
+            "nonce": 854208,
+            "cpu_ns": 335395000,
+            "wall_ns": 1727162042
+          },
+          {
+            "case": 13,
+            "nonce": 2530132,
+            "cpu_ns": 995597000,
+            "wall_ns": 4642260750
+          },
+          {
+            "case": 14,
+            "nonce": 165715,
+            "cpu_ns": 66261000,
+            "wall_ns": 324011291
+          },
+          {
+            "case": 15,
+            "nonce": 2005832,
+            "cpu_ns": 788088000,
+            "wall_ns": 3898583875
+          },
+          {
+            "case": 16,
+            "nonce": 1855969,
+            "cpu_ns": 734454000,
+            "wall_ns": 4074971500
+          },
+          {
+            "case": 17,
+            "nonce": 19315,
+            "cpu_ns": 8209000,
+            "wall_ns": 60165625
+          },
+          {
+            "case": 18,
+            "nonce": 64022,
+            "cpu_ns": 24376000,
+            "wall_ns": 22751917
+          },
+          {
+            "case": 19,
+            "nonce": 1044366,
+            "cpu_ns": 410761000,
+            "wall_ns": 1897816166
+          },
+          {
+            "case": 20,
+            "nonce": 252411,
+            "cpu_ns": 103414000,
+            "wall_ns": 465153083
+          },
+          {
+            "case": 21,
+            "nonce": 225231,
+            "cpu_ns": 89483000,
+            "wall_ns": 385573791
+          },
+          {
+            "case": 22,
+            "nonce": 2299130,
+            "cpu_ns": 901820000,
+            "wall_ns": 4142926875
+          },
+          {
+            "case": 23,
+            "nonce": 3089900,
+            "cpu_ns": 1219359000,
+            "wall_ns": 6205591916
+          },
+          {
+            "case": 24,
+            "nonce": 247942,
+            "cpu_ns": 103706000,
+            "wall_ns": 584573375
+          },
+          {
+            "case": 25,
+            "nonce": 442956,
+            "cpu_ns": 172145000,
+            "wall_ns": 821789208
+          },
+          {
+            "case": 26,
+            "nonce": 1005210,
+            "cpu_ns": 402331000,
+            "wall_ns": 2016424292
+          },
+          {
+            "case": 27,
+            "nonce": 448560,
+            "cpu_ns": 177077000,
+            "wall_ns": 865696000
+          },
+          {
+            "case": 28,
+            "nonce": 255235,
+            "cpu_ns": 100744000,
+            "wall_ns": 402042875
+          },
+          {
+            "case": 29,
+            "nonce": 106837,
+            "cpu_ns": 44156000,
+            "wall_ns": 308500250
+          },
+          {
+            "case": 30,
+            "nonce": 1679805,
+            "cpu_ns": 656726000,
+            "wall_ns": 2843268583
+          },
+          {
+            "case": 31,
+            "nonce": 1026093,
+            "cpu_ns": 406638000,
+            "wall_ns": 2128478917
+          }
+        ],
+        "total_grinding_cpu_ns": 13231603000,
+        "total_grinding_wall_ns": 62985899664,
+        "cpu_ns_per_required_nonce": 392.3293224323867
+      },
+      {
+        "pair": 1,
+        "variant": "candidate",
+        "samples": [
+          {
+            "case": 0,
+            "nonce": 310520,
+            "cpu_ns": 64927000,
+            "wall_ns": 283512458
+          },
+          {
+            "case": 1,
+            "nonce": 1669589,
+            "cpu_ns": 356533000,
+            "wall_ns": 1169050375
+          },
+          {
+            "case": 2,
+            "nonce": 1729949,
+            "cpu_ns": 363660000,
+            "wall_ns": 1333210000
+          },
+          {
+            "case": 3,
+            "nonce": 769001,
+            "cpu_ns": 159613000,
+            "wall_ns": 475300417
+          },
+          {
+            "case": 4,
+            "nonce": 1397366,
+            "cpu_ns": 295078000,
+            "wall_ns": 1338301792
+          },
+          {
+            "case": 5,
+            "nonce": 1528802,
+            "cpu_ns": 322856000,
+            "wall_ns": 1441347208
+          },
+          {
+            "case": 6,
+            "nonce": 4049468,
+            "cpu_ns": 847759000,
+            "wall_ns": 4809413458
+          },
+          {
+            "case": 7,
+            "nonce": 520769,
+            "cpu_ns": 111423000,
+            "wall_ns": 544887833
+          },
+          {
+            "case": 8,
+            "nonce": 132029,
+            "cpu_ns": 29508000,
+            "wall_ns": 117262333
+          },
+          {
+            "case": 9,
+            "nonce": 417911,
+            "cpu_ns": 87477000,
+            "wall_ns": 495531916
+          },
+          {
+            "case": 10,
+            "nonce": 847634,
+            "cpu_ns": 168745000,
+            "wall_ns": 829061125
+          },
+          {
+            "case": 11,
+            "nonce": 733817,
+            "cpu_ns": 153944000,
+            "wall_ns": 679921000
+          },
+          {
+            "case": 12,
+            "nonce": 854208,
+            "cpu_ns": 177144000,
+            "wall_ns": 1068433250
+          },
+          {
+            "case": 13,
+            "nonce": 2530132,
+            "cpu_ns": 532051000,
+            "wall_ns": 2540864000
+          },
+          {
+            "case": 14,
+            "nonce": 165715,
+            "cpu_ns": 34151000,
+            "wall_ns": 199953250
+          },
+          {
+            "case": 15,
+            "nonce": 2005832,
+            "cpu_ns": 422237000,
+            "wall_ns": 1965722500
+          },
+          {
+            "case": 16,
+            "nonce": 1855969,
+            "cpu_ns": 394582000,
+            "wall_ns": 1797473625
+          },
+          {
+            "case": 17,
+            "nonce": 19315,
+            "cpu_ns": 6358000,
+            "wall_ns": 61981000
+          },
+          {
+            "case": 18,
+            "nonce": 64022,
+            "cpu_ns": 13468000,
+            "wall_ns": 148148000
+          },
+          {
+            "case": 19,
+            "nonce": 1044366,
+            "cpu_ns": 221745000,
+            "wall_ns": 1203756417
+          },
+          {
+            "case": 20,
+            "nonce": 252411,
+            "cpu_ns": 54408000,
+            "wall_ns": 381251541
+          },
+          {
+            "case": 21,
+            "nonce": 225231,
+            "cpu_ns": 47826000,
+            "wall_ns": 166414625
+          },
+          {
+            "case": 22,
+            "nonce": 2299130,
+            "cpu_ns": 504284000,
+            "wall_ns": 2265864791
+          },
+          {
+            "case": 23,
+            "nonce": 3089900,
+            "cpu_ns": 681957000,
+            "wall_ns": 3100312750
+          },
+          {
+            "case": 24,
+            "nonce": 247942,
+            "cpu_ns": 56517000,
+            "wall_ns": 152903041
+          },
+          {
+            "case": 25,
+            "nonce": 442956,
+            "cpu_ns": 99917000,
+            "wall_ns": 506793708
+          },
+          {
+            "case": 26,
+            "nonce": 1005210,
+            "cpu_ns": 221570000,
+            "wall_ns": 855397334
+          },
+          {
+            "case": 27,
+            "nonce": 448560,
+            "cpu_ns": 97751000,
+            "wall_ns": 633407084
+          },
+          {
+            "case": 28,
+            "nonce": 255235,
+            "cpu_ns": 60469000,
+            "wall_ns": 559126000
+          },
+          {
+            "case": 29,
+            "nonce": 106837,
+            "cpu_ns": 23625000,
+            "wall_ns": 50141000
+          },
+          {
+            "case": 30,
+            "nonce": 1679805,
+            "cpu_ns": 387325000,
+            "wall_ns": 3309088166
+          },
+          {
+            "case": 31,
+            "nonce": 1026093,
+            "cpu_ns": 226662000,
+            "wall_ns": 2340664458
+          }
+        ],
+        "total_grinding_cpu_ns": 7225570000,
+        "total_grinding_wall_ns": 36824496455,
+        "cpu_ns_per_required_nonce": 214.24486377710852
+      },
+      {
+        "pair": 2,
+        "variant": "candidate",
+        "samples": [
+          {
+            "case": 0,
+            "nonce": 310520,
+            "cpu_ns": 68216000,
+            "wall_ns": 174219167
+          },
+          {
+            "case": 1,
+            "nonce": 1669589,
+            "cpu_ns": 371531000,
+            "wall_ns": 4214250125
+          },
+          {
+            "case": 2,
+            "nonce": 1729949,
+            "cpu_ns": 383807000,
+            "wall_ns": 3033955500
+          },
+          {
+            "case": 3,
+            "nonce": 769001,
+            "cpu_ns": 169619000,
+            "wall_ns": 745108833
+          },
+          {
+            "case": 4,
+            "nonce": 1397366,
+            "cpu_ns": 310649000,
+            "wall_ns": 2641199333
+          },
+          {
+            "case": 5,
+            "nonce": 1528802,
+            "cpu_ns": 333244000,
+            "wall_ns": 2828692458
+          },
+          {
+            "case": 6,
+            "nonce": 4049468,
+            "cpu_ns": 898078000,
+            "wall_ns": 8425742542
+          },
+          {
+            "case": 7,
+            "nonce": 520769,
+            "cpu_ns": 110119000,
+            "wall_ns": 1438213125
+          },
+          {
+            "case": 8,
+            "nonce": 132029,
+            "cpu_ns": 31988000,
+            "wall_ns": 209853958
+          },
+          {
+            "case": 9,
+            "nonce": 417911,
+            "cpu_ns": 91284000,
+            "wall_ns": 740802417
+          },
+          {
+            "case": 10,
+            "nonce": 847634,
+            "cpu_ns": 186592000,
+            "wall_ns": 1634111750
+          },
+          {
+            "case": 11,
+            "nonce": 733817,
+            "cpu_ns": 168369000,
+            "wall_ns": 1859631458
+          },
+          {
+            "case": 12,
+            "nonce": 854208,
+            "cpu_ns": 190734000,
+            "wall_ns": 2425702958
+          },
+          {
+            "case": 13,
+            "nonce": 2530132,
+            "cpu_ns": 559703000,
+            "wall_ns": 6385248708
+          },
+          {
+            "case": 14,
+            "nonce": 165715,
+            "cpu_ns": 38462000,
+            "wall_ns": 337324291
+          },
+          {
+            "case": 15,
+            "nonce": 2005832,
+            "cpu_ns": 445724000,
+            "wall_ns": 4100818083
+          },
+          {
+            "case": 16,
+            "nonce": 1855969,
+            "cpu_ns": 425313000,
+            "wall_ns": 5544055375
+          },
+          {
+            "case": 17,
+            "nonce": 19315,
+            "cpu_ns": 4060000,
+            "wall_ns": 2577916
+          },
+          {
+            "case": 18,
+            "nonce": 64022,
+            "cpu_ns": 14374000,
+            "wall_ns": 221393333
+          },
+          {
+            "case": 19,
+            "nonce": 1044366,
+            "cpu_ns": 238719000,
+            "wall_ns": 3176058208
+          },
+          {
+            "case": 20,
+            "nonce": 252411,
+            "cpu_ns": 57050000,
+            "wall_ns": 743128833
+          },
+          {
+            "case": 21,
+            "nonce": 225231,
+            "cpu_ns": 49337000,
+            "wall_ns": 732281833
+          },
+          {
+            "case": 22,
+            "nonce": 2299130,
+            "cpu_ns": 518054000,
+            "wall_ns": 6502262084
+          },
+          {
+            "case": 23,
+            "nonce": 3089900,
+            "cpu_ns": 673508000,
+            "wall_ns": 6005504084
+          },
+          {
+            "case": 24,
+            "nonce": 247942,
+            "cpu_ns": 53072000,
+            "wall_ns": 362735000
+          },
+          {
+            "case": 25,
+            "nonce": 442956,
+            "cpu_ns": 97439000,
+            "wall_ns": 763230792
+          },
+          {
+            "case": 26,
+            "nonce": 1005210,
+            "cpu_ns": 228129000,
+            "wall_ns": 2357978375
+          },
+          {
+            "case": 27,
+            "nonce": 448560,
+            "cpu_ns": 97588000,
+            "wall_ns": 1010849208
+          },
+          {
+            "case": 28,
+            "nonce": 255235,
+            "cpu_ns": 58230000,
+            "wall_ns": 783152708
+          },
+          {
+            "case": 29,
+            "nonce": 106837,
+            "cpu_ns": 27688000,
+            "wall_ns": 437182292
+          },
+          {
+            "case": 30,
+            "nonce": 1679805,
+            "cpu_ns": 366115000,
+            "wall_ns": 3906396834
+          },
+          {
+            "case": 31,
+            "nonce": 1026093,
+            "cpu_ns": 224922000,
+            "wall_ns": 2728378958
+          }
+        ],
+        "total_grinding_cpu_ns": 7491717000,
+        "total_grinding_wall_ns": 76472040539,
+        "cpu_ns_per_required_nonce": 222.136369604287
+      },
+      {
+        "pair": 2,
+        "variant": "baseline",
+        "samples": [
+          {
+            "case": 0,
+            "nonce": 310520,
+            "cpu_ns": 123891000,
+            "wall_ns": 751429000
+          },
+          {
+            "case": 1,
+            "nonce": 1669589,
+            "cpu_ns": 667924000,
+            "wall_ns": 4424577916
+          },
+          {
+            "case": 2,
+            "nonce": 1729949,
+            "cpu_ns": 719619000,
+            "wall_ns": 8552284125
+          },
+          {
+            "case": 3,
+            "nonce": 769001,
+            "cpu_ns": 312808000,
+            "wall_ns": 3260303625
+          },
+          {
+            "case": 4,
+            "nonce": 1397366,
+            "cpu_ns": 572967000,
+            "wall_ns": 4667462917
+          },
+          {
+            "case": 5,
+            "nonce": 1528802,
+            "cpu_ns": 616835000,
+            "wall_ns": 3852903583
+          },
+          {
+            "case": 6,
+            "nonce": 4049468,
+            "cpu_ns": 1643605000,
+            "wall_ns": 12950026208
+          },
+          {
+            "case": 7,
+            "nonce": 520769,
+            "cpu_ns": 208137000,
+            "wall_ns": 1433497500
+          },
+          {
+            "case": 8,
+            "nonce": 132029,
+            "cpu_ns": 54953000,
+            "wall_ns": 277126459
+          },
+          {
+            "case": 9,
+            "nonce": 417911,
+            "cpu_ns": 173362000,
+            "wall_ns": 1893298791
+          },
+          {
+            "case": 10,
+            "nonce": 847634,
+            "cpu_ns": 345319000,
+            "wall_ns": 2425365291
+          },
+          {
+            "case": 11,
+            "nonce": 733817,
+            "cpu_ns": 293326000,
+            "wall_ns": 2134625667
+          },
+          {
+            "case": 12,
+            "nonce": 854208,
+            "cpu_ns": 339293000,
+            "wall_ns": 2533102042
+          },
+          {
+            "case": 13,
+            "nonce": 2530132,
+            "cpu_ns": 1008306000,
+            "wall_ns": 6976528083
+          },
+          {
+            "case": 14,
+            "nonce": 165715,
+            "cpu_ns": 71312000,
+            "wall_ns": 562523125
+          },
+          {
+            "case": 15,
+            "nonce": 2005832,
+            "cpu_ns": 795986000,
+            "wall_ns": 5308054750
+          },
+          {
+            "case": 16,
+            "nonce": 1855969,
+            "cpu_ns": 750762000,
+            "wall_ns": 4680173458
+          },
+          {
+            "case": 17,
+            "nonce": 19315,
+            "cpu_ns": 12676000,
+            "wall_ns": 107509083
+          },
+          {
+            "case": 18,
+            "nonce": 64022,
+            "cpu_ns": 25509000,
+            "wall_ns": 339190125
+          },
+          {
+            "case": 19,
+            "nonce": 1044366,
+            "cpu_ns": 422379000,
+            "wall_ns": 3689850500
+          },
+          {
+            "case": 20,
+            "nonce": 252411,
+            "cpu_ns": 102279000,
+            "wall_ns": 1105675625
+          },
+          {
+            "case": 21,
+            "nonce": 225231,
+            "cpu_ns": 88165000,
+            "wall_ns": 726558750
+          },
+          {
+            "case": 22,
+            "nonce": 2299130,
+            "cpu_ns": 911656000,
+            "wall_ns": 6253744584
+          },
+          {
+            "case": 23,
+            "nonce": 3089900,
+            "cpu_ns": 1252024000,
+            "wall_ns": 9344367209
+          },
+          {
+            "case": 24,
+            "nonce": 247942,
+            "cpu_ns": 104794000,
+            "wall_ns": 487668208
+          },
+          {
+            "case": 25,
+            "nonce": 442956,
+            "cpu_ns": 175519000,
+            "wall_ns": 907664459
+          },
+          {
+            "case": 26,
+            "nonce": 1005210,
+            "cpu_ns": 407173000,
+            "wall_ns": 2350962208
+          },
+          {
+            "case": 27,
+            "nonce": 448560,
+            "cpu_ns": 176156000,
+            "wall_ns": 876188625
+          },
+          {
+            "case": 28,
+            "nonce": 255235,
+            "cpu_ns": 100198000,
+            "wall_ns": 757460041
+          },
+          {
+            "case": 29,
+            "nonce": 106837,
+            "cpu_ns": 43479000,
+            "wall_ns": 321972375
+          },
+          {
+            "case": 30,
+            "nonce": 1679805,
+            "cpu_ns": 671542000,
+            "wall_ns": 4586161416
+          },
+          {
+            "case": 31,
+            "nonce": 1026093,
+            "cpu_ns": 411003000,
+            "wall_ns": 2367555708
+          }
+        ],
+        "total_grinding_cpu_ns": 13602957000,
+        "total_grinding_wall_ns": 100905811456,
+        "cpu_ns_per_required_nonce": 403.3403135573892
+      }
+    ],
+    "method": "Each sample times grind() alone in a fresh transcript. The pool starts before the first case. Each reported rate divides by the logical count of all candidates through the minimum, inclusive. Parallel implementations can evaluate additional nonces.",
+    "medians": {
+      "baseline": {
+        "total_grinding_cpu_ns": 13417280000.0,
+        "total_grinding_wall_ns": 81945855560.0,
+        "cpu_ns_per_required_nonce": 397.83481799488794
+      },
+      "candidate": {
+        "total_grinding_cpu_ns": 7358643500.0,
+        "total_grinding_wall_ns": 56648268497.0,
+        "cpu_ns_per_required_nonce": 218.19061669069777
+      }
+    }
+  },
+  "validation": {
+    "aarch64_native_release": {
+      "unit_tests": 80,
+      "integration_tests": 20
+    },
+    "x86_64_apple_darwin_release_via_rosetta": {
+      "filtered_grinding_tests": 3
+    },
+    "x86_64_unknown_linux_gnu": "cargo check --release --lib",
+    "application_source_catalog_tests": 5
+  },
+  "study_files_sha256": {
+    "grinding_distribution.py": "07e7bd745d6aca1aca95e9a655746852f9b9cb291cc9abcdb62d5e409cf85336",
+    "grinding_distribution.rs": "9fd49a1db8f6618b99356ff6b7a0325ffca3e483ac9749eb83c11ac7bb9e9e96",
+    "grinding-vectors.json": "b0657b30c6e58c551a09cf48e5c4d0c1f009984a6986e9e1165773711d6dc9e5"
+  }
+}

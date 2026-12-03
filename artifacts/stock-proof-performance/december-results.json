@@ -1,0 +1,1318 @@
+{
+  "platform": {
+    "hardware": "Apple M4 Max",
+    "rustc": "1.93.1",
+    "profile": "release",
+    "rayon_threads": 4,
+    "prover_cpu": "Sum of the eleven measured process CPU phases, reported to the nearest millisecond per phase."
+  },
+  "builds": {
+    "iroha_revision": "7667e62b72bb48d3891269d39e69fc4437f43439",
+    "baseline": "previous optimization (native.patch)",
+    "candidate": "December optimization (native.patch followed by december.patch)",
+    "patch_sha256": {
+      "native.patch": "045b465fc88db7a613e2709903930aefd5630a93e665f4ad2a66dda74f106fd9",
+      "december.patch": "2082983d966b50c223e664ef7d10f760733bb20628cdf15e75ed2fa46c605a87"
+    },
+    "race_bench_sha256": {
+      "baseline": "a66b124c68d77a1201f80f5134020a80999e00e0cbdcad89856e228dffdb427e",
+      "candidate": "37ad05eefcedec7a6e42cf24263f8615a3940bbf004af648c769bed112f28d4b"
+    }
+  },
+  "generated_controls": {
+    "2_drivers": {
+      "fixture": {
+        "args": "track=NeonTokyo players=2 throttle=55 seed=42 lookups_per_helper=4",
+        "rayon threads": "4",
+        "circuit id": "b2b48812daeb3367f5f2b6a0fb4a4c986063f8187696ee403faa5a92b40d173d59251cbd41933c4d6ac036b5e83b94ea",
+        "replay": "ticks=8100 removals=[] finishers=0 digest=13d5da596f42781a45bc03a3d98eb71bfebf157b56a1f0cd9160006370e1d4b9dc8f6214a7f462a53f77cf8e35811d29",
+        "params": "Params { log_blowup: 3, queries: 87, fri_log_arity: 3, fri_log_final_degree: 4, grinding_bits: 20 } reported soundness budget 129.0 bits (rounds sized for 129), hash-capped 129.0, size bound 881244 bytes",
+        "proof_bytes": 562236,
+        "proof_blake3": "63f426e378cf96fc81e3fd9f6b905826663196ae1edbe2660387e63812b81b9b"
+      },
+      "medians": {
+        "baseline": {
+          "prove_wall_s": 16.488,
+          "prove_phase_cpu_s": 3.126,
+          "verify_wall_ms": 127.9
+        },
+        "candidate": {
+          "prove_wall_s": 16.165,
+          "prove_phase_cpu_s": 2.932,
+          "verify_wall_ms": 162.5
+        }
+      },
+      "runs": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "prove_wall_s": 16.488,
+          "verify_wall_ms": 202.8,
+          "prove_phase_cpu_s": 3.151,
+          "phase_cpu_s": {
+            "witness": 0.111,
+            "main commit (LDE+Merkle)": 0.71,
+            "logup columns": 0.09,
+            "logup commit (LDE+Merkle)": 0.382,
+            "constraint evaluation": 0.451,
+            "quotient commit": 0.104,
+            "out-of-domain evaluations": 0.039,
+            "DEEP composition": 0.086,
+            "FRI commit": 0.059,
+            "grinding": 1.11,
+            "openings": 0.009
+          }
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "prove_wall_s": 16.059,
+          "verify_wall_ms": 162.5,
+          "prove_phase_cpu_s": 2.944,
+          "phase_cpu_s": {
+            "witness": 0.121,
+            "main commit (LDE+Merkle)": 0.708,
+            "logup columns": 0.077,
+            "logup commit (LDE+Merkle)": 0.351,
+            "constraint evaluation": 0.418,
+            "quotient commit": 0.098,
+            "out-of-domain evaluations": 0.01,
+            "DEEP composition": 0.044,
+            "FRI commit": 0.015,
+            "grinding": 1.099,
+            "openings": 0.003
+          }
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "prove_wall_s": 17.665,
+          "verify_wall_ms": 111.4,
+          "prove_phase_cpu_s": 2.957,
+          "phase_cpu_s": {
+            "witness": 0.116,
+            "main commit (LDE+Merkle)": 0.689,
+            "logup columns": 0.074,
+            "logup commit (LDE+Merkle)": 0.372,
+            "constraint evaluation": 0.399,
+            "quotient commit": 0.102,
+            "out-of-domain evaluations": 0.011,
+            "DEEP composition": 0.053,
+            "FRI commit": 0.016,
+            "grinding": 1.116,
+            "openings": 0.009
+          }
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "prove_wall_s": 11.17,
+          "verify_wall_ms": 46.0,
+          "prove_phase_cpu_s": 3.218,
+          "phase_cpu_s": {
+            "witness": 0.129,
+            "main commit (LDE+Merkle)": 0.78,
+            "logup columns": 0.084,
+            "logup commit (LDE+Merkle)": 0.363,
+            "constraint evaluation": 0.426,
+            "quotient commit": 0.101,
+            "out-of-domain evaluations": 0.033,
+            "DEEP composition": 0.077,
+            "FRI commit": 0.058,
+            "grinding": 1.165,
+            "openings": 0.002
+          }
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "prove_wall_s": 6.357,
+          "verify_wall_ms": 100.9,
+          "prove_phase_cpu_s": 3.026,
+          "phase_cpu_s": {
+            "witness": 0.113,
+            "main commit (LDE+Merkle)": 0.645,
+            "logup columns": 0.083,
+            "logup commit (LDE+Merkle)": 0.342,
+            "constraint evaluation": 0.404,
+            "quotient commit": 0.096,
+            "out-of-domain evaluations": 0.033,
+            "DEEP composition": 0.081,
+            "FRI commit": 0.058,
+            "grinding": 1.168,
+            "openings": 0.003
+          }
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "prove_wall_s": 8.938,
+          "verify_wall_ms": 129.1,
+          "prove_phase_cpu_s": 2.881,
+          "phase_cpu_s": {
+            "witness": 0.116,
+            "main commit (LDE+Merkle)": 0.659,
+            "logup columns": 0.068,
+            "logup commit (LDE+Merkle)": 0.338,
+            "constraint evaluation": 0.389,
+            "quotient commit": 0.099,
+            "out-of-domain evaluations": 0.011,
+            "DEEP composition": 0.034,
+            "FRI commit": 0.015,
+            "grinding": 1.149,
+            "openings": 0.003
+          }
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "prove_wall_s": 19.201,
+          "verify_wall_ms": 335.5,
+          "prove_phase_cpu_s": 2.9,
+          "phase_cpu_s": {
+            "witness": 0.113,
+            "main commit (LDE+Merkle)": 0.701,
+            "logup columns": 0.074,
+            "logup commit (LDE+Merkle)": 0.36,
+            "constraint evaluation": 0.363,
+            "quotient commit": 0.102,
+            "out-of-domain evaluations": 0.011,
+            "DEEP composition": 0.041,
+            "FRI commit": 0.016,
+            "grinding": 1.111,
+            "openings": 0.008
+          }
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "prove_wall_s": 24.484,
+          "verify_wall_ms": 127.9,
+          "prove_phase_cpu_s": 3.126,
+          "phase_cpu_s": {
+            "witness": 0.124,
+            "main commit (LDE+Merkle)": 0.719,
+            "logup columns": 0.082,
+            "logup commit (LDE+Merkle)": 0.376,
+            "constraint evaluation": 0.448,
+            "quotient commit": 0.098,
+            "out-of-domain evaluations": 0.039,
+            "DEEP composition": 0.079,
+            "FRI commit": 0.056,
+            "grinding": 1.104,
+            "openings": 0.001
+          }
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "prove_wall_s": 19.283,
+          "verify_wall_ms": 166.5,
+          "prove_phase_cpu_s": 3.098,
+          "phase_cpu_s": {
+            "witness": 0.118,
+            "main commit (LDE+Merkle)": 0.715,
+            "logup columns": 0.075,
+            "logup commit (LDE+Merkle)": 0.35,
+            "constraint evaluation": 0.472,
+            "quotient commit": 0.101,
+            "out-of-domain evaluations": 0.038,
+            "DEEP composition": 0.078,
+            "FRI commit": 0.056,
+            "grinding": 1.094,
+            "openings": 0.001
+          }
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "prove_wall_s": 16.165,
+          "verify_wall_ms": 197.7,
+          "prove_phase_cpu_s": 2.932,
+          "phase_cpu_s": {
+            "witness": 0.117,
+            "main commit (LDE+Merkle)": 0.686,
+            "logup columns": 0.087,
+            "logup commit (LDE+Merkle)": 0.372,
+            "constraint evaluation": 0.412,
+            "quotient commit": 0.1,
+            "out-of-domain evaluations": 0.011,
+            "DEEP composition": 0.038,
+            "FRI commit": 0.015,
+            "grinding": 1.093,
+            "openings": 0.001
+          }
+        }
+      ]
+    },
+    "8_drivers": {
+      "fixture": {
+        "args": "track=NeonTokyo players=8 throttle=55 seed=42 lookups_per_helper=4",
+        "rayon threads": "4",
+        "circuit id": "d5ca3f6e18f4a01d5de4f14bc016c50119ee3a8b0b5aa343cd2fef28a969e79898d94f989ee50028f9c9eb7bdd89725f",
+        "replay": "ticks=8100 removals=[] finishers=0 digest=3ecb37893c6f1260fbc2e5d24a7f9939db1eee537518bc65e15660220f0738810ca2692282273013c6273f2e7f1999fc",
+        "params": "Params { log_blowup: 3, queries: 87, fri_log_arity: 3, fri_log_final_degree: 4, grinding_bits: 20 } reported soundness budget 129.0 bits (rounds sized for 129), hash-capped 129.0, size bound 2157873 bytes",
+        "proof_bytes": 1778491,
+        "proof_blake3": "04a04a47e63707fd51558f4e2f877fd2bbe8a80f4e5fb25af01dd15c0fafa3a1"
+      },
+      "medians": {
+        "baseline": {
+          "prove_wall_s": 43.398,
+          "prove_phase_cpu_s": 9.847,
+          "verify_wall_ms": 205.9
+        },
+        "candidate": {
+          "prove_wall_s": 39.263,
+          "prove_phase_cpu_s": 8.944,
+          "verify_wall_ms": 214.9
+        }
+      },
+      "runs": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "prove_wall_s": 11.383,
+          "verify_wall_ms": 58.5,
+          "prove_phase_cpu_s": 9.187,
+          "phase_cpu_s": {
+            "witness": 0.692,
+            "main commit (LDE+Merkle)": 3.608,
+            "logup columns": 0.375,
+            "logup commit (LDE+Merkle)": 1.58,
+            "constraint evaluation": 2.055,
+            "quotient commit": 0.095,
+            "out-of-domain evaluations": 0.151,
+            "DEEP composition": 0.509,
+            "FRI commit": 0.057,
+            "grinding": 0.062,
+            "openings": 0.003
+          }
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "prove_wall_s": 39.263,
+          "verify_wall_ms": 883.8,
+          "prove_phase_cpu_s": 8.879,
+          "phase_cpu_s": {
+            "witness": 0.568,
+            "main commit (LDE+Merkle)": 3.324,
+            "logup columns": 0.376,
+            "logup commit (LDE+Merkle)": 1.777,
+            "constraint evaluation": 2.226,
+            "quotient commit": 0.1,
+            "out-of-domain evaluations": 0.059,
+            "DEEP composition": 0.356,
+            "FRI commit": 0.015,
+            "grinding": 0.059,
+            "openings": 0.019
+          }
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "prove_wall_s": 35.578,
+          "verify_wall_ms": 214.9,
+          "prove_phase_cpu_s": 9.578,
+          "phase_cpu_s": {
+            "witness": 0.618,
+            "main commit (LDE+Merkle)": 3.823,
+            "logup columns": 0.405,
+            "logup commit (LDE+Merkle)": 1.838,
+            "constraint evaluation": 2.215,
+            "quotient commit": 0.099,
+            "out-of-domain evaluations": 0.062,
+            "DEEP composition": 0.424,
+            "FRI commit": 0.015,
+            "grinding": 0.058,
+            "openings": 0.021
+          }
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "prove_wall_s": 23.321,
+          "verify_wall_ms": 148.6,
+          "prove_phase_cpu_s": 9.726,
+          "phase_cpu_s": {
+            "witness": 0.653,
+            "main commit (LDE+Merkle)": 3.496,
+            "logup columns": 0.408,
+            "logup commit (LDE+Merkle)": 1.733,
+            "constraint evaluation": 2.427,
+            "quotient commit": 0.102,
+            "out-of-domain evaluations": 0.203,
+            "DEEP composition": 0.585,
+            "FRI commit": 0.055,
+            "grinding": 0.06,
+            "openings": 0.004
+          }
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "prove_wall_s": 43.398,
+          "verify_wall_ms": 828.1,
+          "prove_phase_cpu_s": 9.847,
+          "phase_cpu_s": {
+            "witness": 0.583,
+            "main commit (LDE+Merkle)": 3.59,
+            "logup columns": 0.389,
+            "logup commit (LDE+Merkle)": 1.763,
+            "constraint evaluation": 2.488,
+            "quotient commit": 0.104,
+            "out-of-domain evaluations": 0.184,
+            "DEEP composition": 0.601,
+            "FRI commit": 0.056,
+            "grinding": 0.063,
+            "openings": 0.026
+          }
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "prove_wall_s": 57.229,
+          "verify_wall_ms": 46.6,
+          "prove_phase_cpu_s": 8.944,
+          "phase_cpu_s": {
+            "witness": 0.645,
+            "main commit (LDE+Merkle)": 3.872,
+            "logup columns": 0.468,
+            "logup commit (LDE+Merkle)": 1.703,
+            "constraint evaluation": 1.782,
+            "quotient commit": 0.094,
+            "out-of-domain evaluations": 0.04,
+            "DEEP composition": 0.254,
+            "FRI commit": 0.015,
+            "grinding": 0.068,
+            "openings": 0.003
+          }
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "prove_wall_s": 8.837,
+          "verify_wall_ms": 154.4,
+          "prove_phase_cpu_s": 8.159,
+          "phase_cpu_s": {
+            "witness": 0.582,
+            "main commit (LDE+Merkle)": 3.418,
+            "logup columns": 0.364,
+            "logup commit (LDE+Merkle)": 1.578,
+            "constraint evaluation": 1.76,
+            "quotient commit": 0.101,
+            "out-of-domain evaluations": 0.039,
+            "DEEP composition": 0.232,
+            "FRI commit": 0.015,
+            "grinding": 0.061,
+            "openings": 0.009
+          }
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "prove_wall_s": 50.688,
+          "verify_wall_ms": 788.1,
+          "prove_phase_cpu_s": 10.256,
+          "phase_cpu_s": {
+            "witness": 0.567,
+            "main commit (LDE+Merkle)": 3.772,
+            "logup columns": 0.429,
+            "logup commit (LDE+Merkle)": 1.801,
+            "constraint evaluation": 2.616,
+            "quotient commit": 0.102,
+            "out-of-domain evaluations": 0.189,
+            "DEEP composition": 0.641,
+            "FRI commit": 0.057,
+            "grinding": 0.058,
+            "openings": 0.024
+          }
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "prove_wall_s": 63.281,
+          "verify_wall_ms": 205.9,
+          "prove_phase_cpu_s": 10.103,
+          "phase_cpu_s": {
+            "witness": 0.613,
+            "main commit (LDE+Merkle)": 3.928,
+            "logup columns": 0.472,
+            "logup commit (LDE+Merkle)": 1.826,
+            "constraint evaluation": 2.157,
+            "quotient commit": 0.102,
+            "out-of-domain evaluations": 0.18,
+            "DEEP composition": 0.683,
+            "FRI commit": 0.057,
+            "grinding": 0.061,
+            "openings": 0.024
+          }
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "prove_wall_s": 77.186,
+          "verify_wall_ms": 805.4,
+          "prove_phase_cpu_s": 9.259,
+          "phase_cpu_s": {
+            "witness": 0.582,
+            "main commit (LDE+Merkle)": 3.538,
+            "logup columns": 0.372,
+            "logup commit (LDE+Merkle)": 1.856,
+            "constraint evaluation": 2.277,
+            "quotient commit": 0.099,
+            "out-of-domain evaluations": 0.076,
+            "DEEP composition": 0.328,
+            "FRI commit": 0.015,
+            "grinding": 0.059,
+            "openings": 0.057
+          }
+        }
+      ]
+    }
+  },
+  "retained_checkpoints": {
+    "method": {
+      "order": [
+        "december",
+        "previous",
+        "previous",
+        "december"
+      ],
+      "threads": 4,
+      "params": "Params::standard()",
+      "fixture": "NeonTokyo eight drivers, 8100 ticks, 1350 retained checkpoints, idle controls",
+      "proof_cpu": "Sum of all eleven prover phase process CPU times, including grinding, rounded to ms per phase",
+      "verification_cpu": "One successful unmeasured warmup then 16 in-memory verify() calls per process; ProcessCPUTime",
+      "runs_sequential": true
+    },
+    "source": {
+      "public.bin": {
+        "bytes": 6620888,
+        "sha256": "9eeb8694ecc926a8674dded2737afb95a88ce0f845c309a27bf4d0faf80051c1"
+      },
+      "binding.bin": {
+        "bytes": 944425,
+        "sha256": "cfc6d1158acba613fcf56e1968635c29dddd85f630df396792ee88f9476744e4"
+      },
+      "inner.stark": {
+        "bytes": 1775284,
+        "sha256": "4b3ffcf0cce84abfa45292b3b3665869ffb4d79a042cff2c85e8ebad1d5d566f"
+      }
+    },
+    "december_build": {
+      "rlib_sha256": "443db15ea2bbf687e19b4c687bc71ccfe262a9ceba792fc06058ac4e3789aef1",
+      "binaries": {
+        "checkpoint": "2d37a1d86c169d38f0448d67968c892cdf840eb8f1ef4aec0e8fc19240e13378",
+        "verify": "1f5166966d5ca566dcdb1e1a979cb3ceb034fd649c50967ba218f0bb8940354c"
+      }
+    },
+    "prover": [
+      {
+        "variant": "december",
+        "phase_cpu_s": {
+          "witness": 0.568,
+          "main commit (LDE+Merkle)": 1.752,
+          "logup columns": 0.271,
+          "logup commit (LDE+Merkle)": 0.901,
+          "constraint evaluation": 1.96,
+          "quotient commit": 0.084,
+          "out-of-domain evaluations": 0.045,
+          "DEEP composition": 0.255,
+          "FRI commit": 0.015,
+          "grinding": 0.45,
+          "openings": 0.003
+        },
+        "cpu_s": 6.304,
+        "wall_s": 18.712823,
+        "process_instructions": 44738433080,
+        "matches_reference": true,
+        "verified": true
+      },
+      {
+        "variant": "previous",
+        "phase_cpu_s": {
+          "witness": 0.679,
+          "main commit (LDE+Merkle)": 1.975,
+          "logup columns": 0.284,
+          "logup commit (LDE+Merkle)": 1.0,
+          "constraint evaluation": 2.751,
+          "quotient commit": 0.084,
+          "out-of-domain evaluations": 0.188,
+          "DEEP composition": 0.636,
+          "FRI commit": 0.056,
+          "grinding": 0.419,
+          "openings": 0.004
+        },
+        "cpu_s": 8.076,
+        "wall_s": 56.425221,
+        "process_instructions": 49637014922,
+        "matches_reference": true,
+        "verified": true
+      },
+      {
+        "variant": "previous",
+        "phase_cpu_s": {
+          "witness": 0.623,
+          "main commit (LDE+Merkle)": 1.972,
+          "logup columns": 0.279,
+          "logup commit (LDE+Merkle)": 0.999,
+          "constraint evaluation": 2.901,
+          "quotient commit": 0.081,
+          "out-of-domain evaluations": 0.177,
+          "DEEP composition": 0.529,
+          "FRI commit": 0.056,
+          "grinding": 0.424,
+          "openings": 0.002
+        },
+        "cpu_s": 8.043,
+        "wall_s": 29.221828,
+        "process_instructions": 49500425457,
+        "matches_reference": true,
+        "verified": true
+      },
+      {
+        "variant": "december",
+        "phase_cpu_s": {
+          "witness": 0.587,
+          "main commit (LDE+Merkle)": 1.718,
+          "logup columns": 0.276,
+          "logup commit (LDE+Merkle)": 0.947,
+          "constraint evaluation": 2.217,
+          "quotient commit": 0.082,
+          "out-of-domain evaluations": 0.042,
+          "DEEP composition": 0.256,
+          "FRI commit": 0.015,
+          "grinding": 0.434,
+          "openings": 0.002
+        },
+        "cpu_s": 6.576,
+        "wall_s": 18.229567,
+        "process_instructions": 44630806710,
+        "matches_reference": true,
+        "verified": true
+      }
+    ],
+    "verifier": [
+      {
+        "variant": "december",
+        "accepted": 16,
+        "cpu_ms": [
+          33.989,
+          35.188,
+          34.742,
+          35.009,
+          34.521,
+          35.956,
+          34.934,
+          35.092,
+          35.067,
+          35.515,
+          35.218,
+          35.821,
+          34.805,
+          33.716,
+          34.097,
+          33.689
+        ],
+        "wall_ms": [
+          111.18625,
+          181.654667,
+          159.918333,
+          520.990583,
+          230.836667,
+          145.995833,
+          129.237,
+          148.291542,
+          152.926084,
+          72.768208,
+          128.479083,
+          141.183375,
+          159.3145,
+          152.086166,
+          35.984667,
+          233.525208
+        ]
+      },
+      {
+        "variant": "previous",
+        "accepted": 16,
+        "cpu_ms": [
+          44.523,
+          43.133,
+          43.549,
+          42.774,
+          42.496,
+          43.478,
+          42.683,
+          43.357,
+          42.178,
+          44.005,
+          42.887,
+          42.668,
+          45.045,
+          43.911,
+          42.709,
+          43.938
+        ],
+        "wall_ms": [
+          69.562458,
+          109.571292,
+          212.729875,
+          166.27175,
+          225.767583,
+          188.322666,
+          129.415333,
+          151.622125,
+          56.1435,
+          153.068167,
+          75.386625,
+          81.093541,
+          216.482084,
+          126.130083,
+          106.084375,
+          91.392375
+        ]
+      },
+      {
+        "variant": "previous",
+        "accepted": 16,
+        "cpu_ms": [
+          43.813,
+          43.537,
+          43.252,
+          43.56,
+          45.343,
+          42.357,
+          45.516,
+          44.415,
+          42.426,
+          44.559,
+          42.318,
+          43.714,
+          43.018,
+          43.144,
+          45.499,
+          42.475
+        ],
+        "wall_ms": [
+          120.650166,
+          103.968542,
+          54.825875,
+          55.190833,
+          82.814125,
+          69.31925,
+          135.745084,
+          76.36125,
+          91.49925,
+          94.699334,
+          75.20725,
+          124.298625,
+          70.939791,
+          85.164458,
+          102.265875,
+          71.766333
+        ]
+      },
+      {
+        "variant": "december",
+        "accepted": 16,
+        "cpu_ms": [
+          35.59,
+          35.002,
+          34.23,
+          34.312,
+          34.456,
+          34.421,
+          35.815,
+          34.205,
+          34.208,
+          34.187,
+          34.173,
+          35.505,
+          33.869,
+          34.09,
+          33.968,
+          34.531
+        ],
+        "wall_ms": [
+          62.288875,
+          67.616916,
+          65.680417,
+          114.585708,
+          73.925,
+          76.594125,
+          91.4065,
+          46.653792,
+          35.668208,
+          34.189584,
+          98.25275,
+          72.156792,
+          47.1345,
+          80.616292,
+          70.11875,
+          51.146375
+        ]
+      }
+    ],
+    "median": {
+      "previous": {
+        "prove_cpu_s": 8.0595,
+        "prove_wall_s": 42.8235245,
+        "verify_cpu_ms": 43.417500000000004,
+        "verification_count": 32
+      },
+      "december": {
+        "prove_cpu_s": 6.4399999999999995,
+        "prove_wall_s": 18.471195,
+        "verify_cpu_ms": 34.525999999999996,
+        "verification_count": 32
+      }
+    },
+    "inputs_sha256": {
+      "checkpoint-controls.bin": "d043a2d604f110e5746b2875778ccc2f90f76c0e8056aa8d5dd0cca27501ed2c",
+      "checkpoint_circuit.rs": "3b8a0a8290c1e6a9864777aef4650c1d4e1435b68d955d451c5723a94814b349"
+    },
+    "previous_binaries_sha256": {
+      "checkpoint-candidate": "7a2d0bd8d6c79164bf51f3a2342bb29e366fb911bf6c3c0b43fbf69a41bb9cb7",
+      "verify-candidate": "12d6298c6c02e6ef37582a0d6c022271cd25592a6e8c0d2dfdc482a912b25151"
+    }
+  },
+  "quartic_kernel": {
+    "method": "Single-thread CPU nanoseconds per operation. Nine rotated method-order trials, 4,096 operand pairs repeated 512 times per trial, after warmup. Batch measures independent products, chain measures a dependent multiply and add.",
+    "methods": {
+      "schoolbook": "previous quartic product",
+      "weighted": "rotated coefficients with delayed reduction (December)",
+      "dot4": "four manually grouped delayed reductions",
+      "karatsuba": "tower with nine variable-variable products",
+      "tower12": "tower with twelve variable-variable products"
+    },
+    "ns_per_operation": {
+      "batch": {
+        "schoolbook": [
+          43.374,
+          47.807,
+          45.511,
+          48.173,
+          44.988,
+          42.23,
+          44.02,
+          49.351,
+          52.303
+        ],
+        "weighted": [
+          19.084,
+          19.455,
+          19.123,
+          22.212,
+          18.952,
+          21.071,
+          19.028,
+          21.458,
+          23.134
+        ],
+        "dot4": [
+          19.449,
+          24.23,
+          23.559,
+          26.63,
+          20.635,
+          23.828,
+          19.476,
+          20.887,
+          22.9
+        ],
+        "karatsuba": [
+          36.348,
+          41.756,
+          39.896,
+          42.801,
+          39.782,
+          45.077,
+          38.444,
+          42.501,
+          44.157
+        ],
+        "tower12": [
+          34.937,
+          41.278,
+          38.204,
+          41.816,
+          38.55,
+          43.397,
+          35.523,
+          44.267,
+          42.917
+        ]
+      },
+      "chain": {
+        "weighted": [
+          31.815,
+          32.24,
+          31.69,
+          32.252,
+          32.062,
+          32.688,
+          32.098,
+          32.204,
+          31.6
+        ],
+        "dot4": [
+          33.451,
+          33.669,
+          33.72,
+          33.918,
+          33.236,
+          33.479,
+          33.472,
+          33.651,
+          33.941
+        ],
+        "karatsuba": [
+          55.835,
+          56.847,
+          54.946,
+          57.358,
+          56.553,
+          56.176,
+          56.015,
+          57.388,
+          58.049
+        ],
+        "tower12": [
+          54.488,
+          56.644,
+          54.715,
+          55.712,
+          54.474,
+          54.789,
+          55.37,
+          56.054,
+          56.241
+        ],
+        "schoolbook": [
+          60.49,
+          63.787,
+          62.28,
+          64.136,
+          61.872,
+          61.255,
+          61.44,
+          64.115,
+          66.405
+        ]
+      }
+    }
+  },
+  "generated_verification": {
+    "order": [
+      "previous",
+      "december",
+      "december",
+      "previous"
+    ],
+    "threads": 4,
+    "method": "One proof generated per race using the final build and digest checked. Both builds rederive the circuit, replay and statement, canonically decode and warm up once. Sixteen in-memory verify() calls per process are measured with ProcessCPUTime and Instant. Setup, proof generation, decode, warmup, and printing are excluded.",
+    "source_base_commit": "7667e62b72bb48d3891269d39e69fc4437f43439",
+    "harness_sha256": "709e7a3d82d174c4634906723300c680486cdbf044649166ac061348cf00bfb8",
+    "builds": {
+      "previous": {
+        "rlib_sha256": "000aa1bdbb3be035f40537fa3ff82c2132c6cabf3262078f79237f05abb98cd6",
+        "executable_sha256": "10aa266a038f447d4960e41a0f20ebaafada7404183134bb54b1eb50686f6b92",
+        "build_jsonl_sha256": "945cd323734fd83a57ce34e70e1ba7e1db9f716583cd8cd254880b0a97481d98",
+        "example": {
+          "rebuilt_sha256": "e7f5722c9dabf979c1163c10bbaa9ae06a657bd79a66b1005b3b5ec56139d7f6",
+          "frozen_sha256": "a66b124c68d77a1201f80f5134020a80999e00e0cbdcad89856e228dffdb427e"
+        },
+        "checkpoint_verifier": {
+          "rebuilt_sha256": "94a6ee8e94369f2ff72b346618ee04f6bea3469d31dc0e2565a39d04a02c40f8",
+          "frozen_sha256": "12d6298c6c02e6ef37582a0d6c022271cd25592a6e8c0d2dfdc482a912b25151"
+        },
+        "native_patch_sha256": "045b465fc88db7a613e2709903930aefd5630a93e665f4ad2a66dda74f106fd9"
+      },
+      "december": {
+        "rlib_sha256": "443db15ea2bbf687e19b4c687bc71ccfe262a9ceba792fc06058ac4e3789aef1",
+        "executable_sha256": "e5c9aa91f104b54030f7620b3e6d5c62d310802a5ee1849d324ba6adcd67995d",
+        "build_jsonl_sha256": "5047b0eb443b3a369f2f03ee10876d7ae2ec2bb9ee3092df43a975f1819d1f98"
+      }
+    },
+    "workloads": [
+      {
+        "players": 2,
+        "fixture": {
+          "args": "track=NeonTokyo players=2 throttle=55 seed=42 lookups_per_helper=4",
+          "rayon threads": "4",
+          "circuit id": "b2b48812daeb3367f5f2b6a0fb4a4c986063f8187696ee403faa5a92b40d173d59251cbd41933c4d6ac036b5e83b94ea",
+          "replay": "ticks=8100 removals=[] finishers=0 digest=13d5da596f42781a45bc03a3d98eb71bfebf157b56a1f0cd9160006370e1d4b9dc8f6214a7f462a53f77cf8e35811d29",
+          "params": "Params { log_blowup: 3, queries: 87, fri_log_arity: 3, fri_log_final_degree: 4, grinding_bits: 20 } reported soundness budget 129.0 bits (rounds sized for 129), hash-capped 129.0, size bound 881244 bytes",
+          "proof_bytes": 562236,
+          "proof_blake3": "63f426e378cf96fc81e3fd9f6b905826663196ae1edbe2660387e63812b81b9b"
+        },
+        "proof_sha256": "00dd893477eb04d9f3bbb163deabae6cb41b3c61567ab8c84b712a84273e1321",
+        "runs": [
+          {
+            "variant": "previous",
+            "cpu_ns": [
+              22946000,
+              23729000,
+              21436000,
+              21768000,
+              22012000,
+              22578000,
+              23047000,
+              22387000,
+              22957000,
+              21418000,
+              22326000,
+              21913000,
+              21756000,
+              21798000,
+              22155000,
+              21857000
+            ],
+            "wall_ns": [
+              67865917,
+              541797292,
+              504315875,
+              42393750,
+              385050334,
+              354040125,
+              509051000,
+              166924917,
+              470498542,
+              299125459,
+              482159708,
+              361128208,
+              524995875,
+              381559125,
+              538396333,
+              411971250
+            ],
+            "accepted": 16
+          },
+          {
+            "variant": "december",
+            "cpu_ns": [
+              13253000,
+              14303000,
+              14201000,
+              14207000,
+              13236000,
+              14002000,
+              14058000,
+              14504000,
+              13300000,
+              13809000,
+              14124000,
+              13886000,
+              14023000,
+              14088000,
+              13549000,
+              13767000
+            ],
+            "wall_ns": [
+              47518500,
+              135406708,
+              344146417,
+              207187125,
+              195500125,
+              254919083,
+              224749417,
+              441035000,
+              39775750,
+              41533334,
+              328858500,
+              274541500,
+              240351541,
+              139263708,
+              48124458,
+              307507417
+            ],
+            "accepted": 16
+          },
+          {
+            "variant": "december",
+            "cpu_ns": [
+              13290000,
+              13619000,
+              13264000,
+              13410000,
+              14670000,
+              13827000,
+              13688000,
+              13671000,
+              14779000,
+              14219000,
+              13679000,
+              14430000,
+              13361000,
+              13867000,
+              13859000,
+              13304000
+            ],
+            "wall_ns": [
+              430316792,
+              320394792,
+              52782125,
+              35520375,
+              226938250,
+              219351959,
+              24038916,
+              33215542,
+              371605875,
+              216005000,
+              173636500,
+              312070459,
+              168103708,
+              113984167,
+              246342541,
+              349926459
+            ],
+            "accepted": 16
+          },
+          {
+            "variant": "previous",
+            "cpu_ns": [
+              23251000,
+              23265000,
+              23616000,
+              22390000,
+              22889000,
+              23332000,
+              22011000,
+              22585000,
+              23706000,
+              22357000,
+              24203000,
+              21828000,
+              22574000,
+              23243000,
+              22848000,
+              22933000
+            ],
+            "wall_ns": [
+              689206500,
+              210087542,
+              433855875,
+              471760750,
+              385609791,
+              397784291,
+              593135334,
+              295642125,
+              469630542,
+              420181208,
+              333297000,
+              411504292,
+              515295000,
+              480936084,
+              350184542,
+              429642833
+            ],
+            "accepted": 16
+          }
+        ],
+        "medians": {
+          "december": {
+            "cpu_ms": 13.843,
+            "wall_ms": 217.6784795,
+            "accepted": 32
+          },
+          "previous": {
+            "cpu_ms": 22.576,
+            "wall_ms": 416.076229,
+            "accepted": 32
+          }
+        }
+      },
+      {
+        "players": 8,
+        "fixture": {
+          "args": "track=NeonTokyo players=8 throttle=55 seed=42 lookups_per_helper=4",
+          "rayon threads": "4",
+          "circuit id": "d5ca3f6e18f4a01d5de4f14bc016c50119ee3a8b0b5aa343cd2fef28a969e79898d94f989ee50028f9c9eb7bdd89725f",
+          "replay": "ticks=8100 removals=[] finishers=0 digest=3ecb37893c6f1260fbc2e5d24a7f9939db1eee537518bc65e15660220f0738810ca2692282273013c6273f2e7f1999fc",
+          "params": "Params { log_blowup: 3, queries: 87, fri_log_arity: 3, fri_log_final_degree: 4, grinding_bits: 20 } reported soundness budget 129.0 bits (rounds sized for 129), hash-capped 129.0, size bound 2157873 bytes",
+          "proof_bytes": 1778491,
+          "proof_blake3": "04a04a47e63707fd51558f4e2f877fd2bbe8a80f4e5fb25af01dd15c0fafa3a1"
+        },
+        "proof_sha256": "55f3a423e1b9e89b75c673bf306747e1ba1ffca776baee92389f08026ff457eb",
+        "runs": [
+          {
+            "variant": "previous",
+            "cpu_ns": [
+              34427000,
+              34512000,
+              35613000,
+              34629000,
+              34750000,
+              36982000,
+              34536000,
+              36208000,
+              34932000,
+              35857000,
+              37735000,
+              40064000,
+              40127000,
+              40320000,
+              39335000,
+              40592000
+            ],
+            "wall_ns": [
+              73889583,
+              90592333,
+              160286375,
+              109164666,
+              116176375,
+              49421625,
+              162314250,
+              225132875,
+              147430459,
+              87293000,
+              741233209,
+              909440125,
+              1207928833,
+              654863750,
+              564441792,
+              1145162708
+            ],
+            "accepted": 16
+          },
+          {
+            "variant": "december",
+            "cpu_ns": [
+              27181000,
+              27778000,
+              28641000,
+              27085000,
+              27202000,
+              27276000,
+              27329000,
+              27054000,
+              26410000,
+              27919000,
+              26845000,
+              26863000,
+              25649000,
+              25628000,
+              25086000,
+              25902000
+            ],
+            "wall_ns": [
+              913611000,
+              528804375,
+              890052333,
+              440345959,
+              348815667,
+              472294708,
+              318921875,
+              202291375,
+              379203750,
+              390704083,
+              87712583,
+              45171667,
+              277738334,
+              55087916,
+              22873250,
+              256979375
+            ],
+            "accepted": 16
+          },
+          {
+            "variant": "december",
+            "cpu_ns": [
+              26777000,
+              24582000,
+              21576000,
+              23542000,
+              21720000,
+              23426000,
+              25509000,
+              22861000,
+              23274000,
+              24171000,
+              23678000,
+              22043000,
+              24125000,
+              22919000,
+              24470000,
+              24454000
+            ],
+            "wall_ns": [
+              151436708,
+              188803542,
+              37456666,
+              189258209,
+              35905292,
+              107147750,
+              133011875,
+              25220917,
+              95650000,
+              75680291,
+              26599250,
+              19521917,
+              318822541,
+              49950000,
+              70255084,
+              138896875
+            ],
+            "accepted": 16
+          },
+          {
+            "variant": "previous",
+            "cpu_ns": [
+              31978000,
+              31694000,
+              32066000,
+              33921000,
+              34823000,
+              33161000,
+              35244000,
+              33441000,
+              33892000,
+              35380000,
+              32723000,
+              33279000,
+              30910000,
+              32653000,
+              31673000,
+              35348000
+            ],
+            "wall_ns": [
+              57305042,
+              51375875,
+              124313583,
+              146937208,
+              112905250,
+              77033042,
+              99034542,
+              192784625,
+              147739375,
+              32509209,
+              109210875,
+              110479750,
+              116789083,
+              130748000,
+              142138958,
+              192955709
+            ],
+            "accepted": 16
+          }
+        ],
+        "medians": {
+          "december": {
+            "cpu_ms": 25.5685,
+            "wall_ms": 145.1667915,
+            "accepted": 32
+          },
+          "previous": {
+            "cpu_ms": 34.6895,
+            "wall_ms": 127.5307915,
+            "accepted": 32
+          }
+        }
+      }
+    ],
+    "portable_runner_sha256": "39d0122926794c058e6427996e188b62053a606d1e9ae1c2994b938aee5be0bb",
+    "previous_engine_check": "All 22 tracked crate files matched the pinned revision with native.patch applied. Rebuilding the frozen checkpoint verifier against this library reproduced the executable text section SHA-256 5b0b2552e53509d732ee9112aec07d55588c7200c844058849176e3776d6b0f8."
+  }
+}

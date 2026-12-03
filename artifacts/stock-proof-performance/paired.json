@@ -1,0 +1,225 @@
+{
+  "fixture": {
+    "args": "track=NeonTokyo players=2 throttle=55 seed=42 lookups_per_helper=4",
+    "rayon threads": "4",
+    "circuit id": "b2b48812daeb3367f5f2b6a0fb4a4c986063f8187696ee403faa5a92b40d173d59251cbd41933c4d6ac036b5e83b94ea",
+    "replay": "ticks=8100 removals=[] finishers=0 digest=13d5da596f42781a45bc03a3d98eb71bfebf157b56a1f0cd9160006370e1d4b9dc8f6214a7f462a53f77cf8e35811d29",
+    "params": "Params { log_blowup: 3, queries: 87, fri_log_arity: 3, fri_log_final_degree: 4, grinding_bits: 20 } reported soundness budget 129.0 bits (rounds sized for 129), hash-capped 129.0, size bound 881244 bytes",
+    "proof_bytes": 562236,
+    "proof_blake3": "63f426e378cf96fc81e3fd9f6b905826663196ae1edbe2660387e63812b81b9b"
+  },
+  "medians": {
+    "baseline": {
+      "prove_wall_s": 36.293,
+      "prove_phase_cpu_s": 3.407,
+      "verify_wall_ms": 123.9
+    },
+    "candidate": {
+      "prove_wall_s": 25.598,
+      "prove_phase_cpu_s": 3.132,
+      "verify_wall_ms": 388.7
+    }
+  },
+  "runs": [
+    {
+      "pair": 1,
+      "variant": "baseline",
+      "prove_wall_s": 47.559,
+      "verify_wall_ms": 1119.6,
+      "prove_phase_cpu_s": 3.407,
+      "phase_cpu_s": {
+        "witness": 0.117,
+        "main commit (LDE+Merkle)": 0.771,
+        "logup columns": 0.087,
+        "logup commit (LDE+Merkle)": 0.366,
+        "constraint evaluation": 0.545,
+        "quotient commit": 0.109,
+        "out-of-domain evaluations": 0.034,
+        "DEEP composition": 0.113,
+        "FRI commit": 0.061,
+        "grinding": 1.202,
+        "openings": 0.002
+      }
+    },
+    {
+      "pair": 1,
+      "variant": "candidate",
+      "prove_wall_s": 36.982,
+      "verify_wall_ms": 2233.7,
+      "prove_phase_cpu_s": 3.232,
+      "phase_cpu_s": {
+        "witness": 0.138,
+        "main commit (LDE+Merkle)": 0.737,
+        "logup columns": 0.08,
+        "logup commit (LDE+Merkle)": 0.382,
+        "constraint evaluation": 0.455,
+        "quotient commit": 0.104,
+        "out-of-domain evaluations": 0.036,
+        "DEEP composition": 0.067,
+        "FRI commit": 0.059,
+        "grinding": 1.17,
+        "openings": 0.004
+      }
+    },
+    {
+      "pair": 2,
+      "variant": "candidate",
+      "prove_wall_s": 34.197,
+      "verify_wall_ms": 388.7,
+      "prove_phase_cpu_s": 3.23,
+      "phase_cpu_s": {
+        "witness": 0.129,
+        "main commit (LDE+Merkle)": 0.72,
+        "logup columns": 0.077,
+        "logup commit (LDE+Merkle)": 0.352,
+        "constraint evaluation": 0.435,
+        "quotient commit": 0.104,
+        "out-of-domain evaluations": 0.038,
+        "DEEP composition": 0.088,
+        "FRI commit": 0.061,
+        "grinding": 1.214,
+        "openings": 0.012
+      }
+    },
+    {
+      "pair": 2,
+      "variant": "baseline",
+      "prove_wall_s": 36.032,
+      "verify_wall_ms": 245.7,
+      "prove_phase_cpu_s": 3.47,
+      "phase_cpu_s": {
+        "witness": 0.125,
+        "main commit (LDE+Merkle)": 0.771,
+        "logup columns": 0.087,
+        "logup commit (LDE+Merkle)": 0.375,
+        "constraint evaluation": 0.583,
+        "quotient commit": 0.115,
+        "out-of-domain evaluations": 0.039,
+        "DEEP composition": 0.131,
+        "FRI commit": 0.063,
+        "grinding": 1.173,
+        "openings": 0.008
+      }
+    },
+    {
+      "pair": 3,
+      "variant": "baseline",
+      "prove_wall_s": 40.005,
+      "verify_wall_ms": 123.9,
+      "prove_phase_cpu_s": 3.322,
+      "phase_cpu_s": {
+        "witness": 0.12,
+        "main commit (LDE+Merkle)": 0.72,
+        "logup columns": 0.076,
+        "logup commit (LDE+Merkle)": 0.348,
+        "constraint evaluation": 0.574,
+        "quotient commit": 0.109,
+        "out-of-domain evaluations": 0.039,
+        "DEEP composition": 0.124,
+        "FRI commit": 0.057,
+        "grinding": 1.149,
+        "openings": 0.006
+      }
+    },
+    {
+      "pair": 3,
+      "variant": "candidate",
+      "prove_wall_s": 25.598,
+      "verify_wall_ms": 177.6,
+      "prove_phase_cpu_s": 3.132,
+      "phase_cpu_s": {
+        "witness": 0.116,
+        "main commit (LDE+Merkle)": 0.665,
+        "logup columns": 0.079,
+        "logup commit (LDE+Merkle)": 0.369,
+        "constraint evaluation": 0.453,
+        "quotient commit": 0.101,
+        "out-of-domain evaluations": 0.039,
+        "DEEP composition": 0.07,
+        "FRI commit": 0.058,
+        "grinding": 1.181,
+        "openings": 0.001
+      }
+    },
+    {
+      "pair": 4,
+      "variant": "candidate",
+      "prove_wall_s": 19.933,
+      "verify_wall_ms": 412.3,
+      "prove_phase_cpu_s": 3.101,
+      "phase_cpu_s": {
+        "witness": 0.11,
+        "main commit (LDE+Merkle)": 0.697,
+        "logup columns": 0.077,
+        "logup commit (LDE+Merkle)": 0.347,
+        "constraint evaluation": 0.408,
+        "quotient commit": 0.102,
+        "out-of-domain evaluations": 0.036,
+        "DEEP composition": 0.07,
+        "FRI commit": 0.058,
+        "grinding": 1.188,
+        "openings": 0.008
+      }
+    },
+    {
+      "pair": 4,
+      "variant": "baseline",
+      "prove_wall_s": 24.837,
+      "verify_wall_ms": 41.3,
+      "prove_phase_cpu_s": 3.239,
+      "phase_cpu_s": {
+        "witness": 0.096,
+        "main commit (LDE+Merkle)": 0.675,
+        "logup columns": 0.074,
+        "logup commit (LDE+Merkle)": 0.364,
+        "constraint evaluation": 0.524,
+        "quotient commit": 0.107,
+        "out-of-domain evaluations": 0.034,
+        "DEEP composition": 0.111,
+        "FRI commit": 0.057,
+        "grinding": 1.194,
+        "openings": 0.003
+      }
+    },
+    {
+      "pair": 5,
+      "variant": "baseline",
+      "prove_wall_s": 36.293,
+      "verify_wall_ms": 48.3,
+      "prove_phase_cpu_s": 3.431,
+      "phase_cpu_s": {
+        "witness": 0.119,
+        "main commit (LDE+Merkle)": 0.746,
+        "logup columns": 0.086,
+        "logup commit (LDE+Merkle)": 0.383,
+        "constraint evaluation": 0.614,
+        "quotient commit": 0.109,
+        "out-of-domain evaluations": 0.037,
+        "DEEP composition": 0.119,
+        "FRI commit": 0.059,
+        "grinding": 1.157,
+        "openings": 0.002
+      }
+    },
+    {
+      "pair": 5,
+      "variant": "candidate",
+      "prove_wall_s": 11.949,
+      "verify_wall_ms": 89.6,
+      "prove_phase_cpu_s": 2.888,
+      "phase_cpu_s": {
+        "witness": 0.115,
+        "main commit (LDE+Merkle)": 0.632,
+        "logup columns": 0.071,
+        "logup commit (LDE+Merkle)": 0.311,
+        "constraint evaluation": 0.376,
+        "quotient commit": 0.088,
+        "out-of-domain evaluations": 0.033,
+        "DEEP composition": 0.07,
+        "FRI commit": 0.059,
+        "grinding": 1.13,
+        "openings": 0.003
+      }
+    }
+  ]
+}

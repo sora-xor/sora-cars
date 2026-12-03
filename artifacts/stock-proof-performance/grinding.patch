@@ -1,0 +1,423 @@
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -5146,6 +5146,7 @@
+  "rayon",
+  "rustix 1.1.4",
+  "thiserror 2.0.18",
++ "wide",
+ ]
+ 
+ [[package]]
+@@ -9454,6 +9455,15 @@
+ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+ 
+ [[package]]
++name = "safe_arch"
++version = "0.7.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "96b02de82ddbe1b636e6170c21be622223aea188ef2e139be0a5b219ec215323"
++dependencies = [
++ "bytemuck",
++]
++
++[[package]]
+ name = "salsa20"
+ version = "0.10.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -12440,6 +12450,16 @@
+  "log",
+  "thiserror 2.0.18",
+  "web-sys",
++]
++
++[[package]]
++name = "wide"
++version = "0.7.33"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0ce5da8ecb62bcd8ec8b7ea19f69a51275e91299be594ea5cc6ef7819e16cd03"
++dependencies = [
++ "bytemuck",
++ "safe_arch",
+ ]
+ 
+ [[package]]
+diff --git a/crates/iroha_execution_stark/Cargo.toml b/crates/iroha_execution_stark/Cargo.toml
+--- a/crates/iroha_execution_stark/Cargo.toml
++++ b/crates/iroha_execution_stark/Cargo.toml
+@@ -25,6 +25,12 @@
+ # Process CPU time for the optional per-phase timing report, without `unsafe`.
+ rustix = { version = "1.1.4", features = ["time"] }
+ 
++# Independent nonce pairs use 128-bit SIMD on AArch64 NEON.
++[target.'cfg(all(target_arch = "aarch64", target_feature = "neon"))'.dependencies]
++wide = { version = "0.7.33", default-features = false }
++
+ [dev-dependencies]
++# Cross-check the same packed kernel on every test target.
++wide = { version = "0.7.33", default-features = false }
+ # Benchmark artifact checksums only; never used by the proof protocol.
+ blake3 = { workspace = true }
+diff --git a/crates/iroha_execution_stark/src/hash.rs b/crates/iroha_execution_stark/src/hash.rs
+--- a/crates/iroha_execution_stark/src/hash.rs
++++ b/crates/iroha_execution_stark/src/hash.rs
+@@ -31,8 +31,12 @@
+ 
+     /// Absorbs one complete item, prefixed with its byte length as a little-endian `u64`.
+     pub fn update(&mut self, item: &[u8]) {
+-        self.0.update((item.len() as u64).to_le_bytes());
++        self.begin_item(item.len());
+         self.0.update(item);
++    }
++
++    fn begin_item(&mut self, len: usize) {
++        self.0.update((len as u64).to_le_bytes());
+     }
+ 
+     /// Finishes the native 48-byte hash.
+@@ -118,3 +122,227 @@
+         assert_ne!(hash(b"domain a", &[b"b"]), hash(b"domain", &[b"ab"]));
+     }
+ }
++
++#[cfg(any(test, all(target_arch = "aarch64", target_feature = "neon")))]
++pub(crate) use grinding::GrindingPairs;
++
++#[cfg(any(test, all(target_arch = "aarch64", target_feature = "neon")))]
++mod grinding {
++    use super::{DIGEST_BYTES, Digest, FramedHash};
++    use crate::transcript::GRIND_CONTEXT;
++    use wide::u64x2 as Pair;
++
++    // The initial schedule depends on the nonce starting two bytes into message word 15.
++    const BLOCK_BYTES: usize = 128;
++    const PREFIX_BYTES: usize =
++        super::SUITE_PREFIX.len() + 3 * size_of::<u64>() + GRIND_CONTEXT.len() + DIGEST_BYTES;
++    const _: () = assert!(PREFIX_BYTES == 15 * 8 + 2);
++
++    // RFC 7693 §2.6 and §2.7. Each vector lane is a complete, independent BLAKE2b message.
++    const IV: [u64; 8] = [
++        0x6a09e667f3bcc908,
++        0xbb67ae8584caa73b,
++        0x3c6ef372fe94f82b,
++        0xa54ff53a5f1d36f1,
++        0x510e527fade682d1,
++        0x9b05688c2b3e6c1f,
++        0x1f83d9abfb41bd6b,
++        0x5be0cd19137e2179,
++    ];
++    const SIGMA: [[usize; 16]; 10] = [
++        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
++        [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
++        [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
++        [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
++        [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
++        [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
++        [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
++        [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
++        [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
++        [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
++    ];
++
++    fn initial_hash() -> [Pair; 8] {
++        let mut h = IV;
++        // Sequential, unkeyed BLAKE2b with the native digest length in bytes (RFC 7693 §2.5).
++        h[0] ^= 0x0101_0000 | DIGEST_BYTES as u64;
++        h.map(Pair::splat)
++    }
++
++    #[inline(always)]
++    fn initialize(h: [Pair; 8], bytes: u64, last: bool) -> [Pair; 16] {
++        let mut v = [Pair::ZERO; 16];
++        v[..8].copy_from_slice(&h);
++        v[8..].copy_from_slice(&IV.map(Pair::splat));
++        v[12] ^= Pair::splat(bytes);
++        if last {
++            v[14] = !v[14];
++        }
++        v
++    }
++
++    #[inline(always)]
++    fn rotr<const N: u32>(word: Pair) -> Pair {
++        (word >> N) | (word << (64 - N))
++    }
++
++    #[inline(always)]
++    fn half_g<const R: u32, const S: u32>(
++        v: &mut [Pair; 16],
++        [a, b, c, d]: [usize; 4],
++        word: Pair,
++    ) {
++        v[a] = v[a] + v[b] + word;
++        v[d] = rotr::<R>(v[d] ^ v[a]);
++        v[c] += v[d];
++        v[b] = rotr::<S>(v[b] ^ v[c]);
++    }
++
++    #[inline(always)]
++    fn g(v: &mut [Pair; 16], indices: [usize; 4], x: Pair, y: Pair) {
++        half_g::<32, 24>(v, indices, x);
++        half_g::<16, 63>(v, indices, y);
++    }
++
++    #[inline(always)]
++    fn first_seven(v: &mut [Pair; 16], m: &[Pair; 16], s: &[usize; 16]) {
++        g(v, [0, 4, 8, 12], m[s[0]], m[s[1]]);
++        g(v, [1, 5, 9, 13], m[s[2]], m[s[3]]);
++        g(v, [2, 6, 10, 14], m[s[4]], m[s[5]]);
++        g(v, [3, 7, 11, 15], m[s[6]], m[s[7]]);
++        g(v, [0, 5, 10, 15], m[s[8]], m[s[9]]);
++        g(v, [1, 6, 11, 12], m[s[10]], m[s[11]]);
++        g(v, [2, 7, 8, 13], m[s[12]], m[s[13]]);
++    }
++
++    const LAST_G: [usize; 4] = [3, 4, 9, 14];
++
++    #[inline(always)]
++    fn round(v: &mut [Pair; 16], m: &[Pair; 16], s: &[usize; 16]) {
++        first_seven(v, m, s);
++        g(v, LAST_G, m[s[14]], m[s[15]]);
++    }
++
++    // The caller supplies round zero. RFC 7693 §3.2 repeats permutations 0 and 1 at the end.
++    #[inline(always)]
++    fn remaining_rounds(v: &mut [Pair; 16], m: &[Pair; 16]) {
++        round(v, m, &SIGMA[1]);
++        round(v, m, &SIGMA[2]);
++        round(v, m, &SIGMA[3]);
++        round(v, m, &SIGMA[4]);
++        round(v, m, &SIGMA[5]);
++        round(v, m, &SIGMA[6]);
++        round(v, m, &SIGMA[7]);
++        round(v, m, &SIGMA[8]);
++        round(v, m, &SIGMA[9]);
++        round(v, m, &SIGMA[0]);
++        round(v, m, &SIGMA[1]);
++    }
++
++    #[inline(always)]
++    fn feed_forward(h: [Pair; 8], v: [Pair; 16]) -> [Pair; 8] {
++        std::array::from_fn(|i| h[i] ^ v[i] ^ v[i + 8])
++    }
++
++    /// The two-block proof-of-work frame, with the first round evaluated up to the nonce.
++    pub(crate) struct GrindingPairs {
++        first_block: [Pair; 16],
++        first_round: [Pair; 16],
++    }
++
++    impl GrindingPairs {
++        pub(crate) fn new(state: &Digest) -> Self {
++            let mut frame = FramedHash::new(GRIND_CONTEXT);
++            frame.update(state);
++            frame.begin_item(size_of::<u64>());
++            // The 122 fixed bytes fit inside RustCrypto's first buffer. The eight-byte nonce
++            // occupies the last six bytes of block 1 and the first two bytes of block 2.
++            let (_, buffer) = frame.0.decompose();
++            let mut block = [0u8; BLOCK_BYTES];
++            block[..PREFIX_BYTES].copy_from_slice(buffer.get_data());
++            let first_block = std::array::from_fn(|i| {
++                let word = block[i * 8..(i + 1) * 8].try_into().expect("eight bytes");
++                Pair::splat(u64::from_le_bytes(word))
++            });
++            let mut first_round = initialize(initial_hash(), BLOCK_BYTES as u64, false);
++            // Round zero first reads m[15] in the second half of its eighth G.
++            first_seven(&mut first_round, &first_block, &SIGMA[0]);
++            half_g::<32, 24>(&mut first_round, LAST_G, first_block[14]);
++            Self {
++                first_block,
++                first_round,
++            }
++        }
++
++        #[inline(always)]
++        fn digest_words(&self, even_nonce: u64) -> [Pair; 8] {
++            debug_assert_eq!(even_nonce & 1, 0);
++            let nonces = Pair::new([even_nonce, even_nonce | 1]);
++            let mut first = self.first_block;
++            first[15] |= nonces << 16;
++            let mut v = self.first_round;
++            half_g::<16, 63>(&mut v, LAST_G, first[15]);
++            remaining_rounds(&mut v, &first);
++            let h = feed_forward(initial_hash(), v);
++
++            let mut last = [Pair::ZERO; 16];
++            last[0] = nonces >> 48;
++            let mut v = initialize(h, (PREFIX_BYTES + size_of::<u64>()) as u64, true);
++            round(&mut v, &last, &SIGMA[0]);
++            remaining_rounds(&mut v, &last);
++            feed_forward(h, v)
++        }
++
++        /// First little-endian digest word of the even nonce and its immediate successor.
++        pub(crate) fn first_words(&self, even_nonce: u64) -> [u64; 2] {
++            self.digest_words(even_nonce)[0].to_array()
++        }
++    }
++
++    #[cfg(test)]
++    mod tests {
++        use super::super::{DIGEST_BYTES, GrindingPairs, hash};
++        use crate::transcript::GRIND_CONTEXT;
++
++        #[test]
++        fn both_lanes_match_all_48_digest_bytes() {
++            let mut seed = 0x9b42_36d1_371e_104au64;
++            let mut random = || {
++                seed ^= seed << 13;
++                seed ^= seed >> 7;
++                seed ^= seed << 17;
++                seed
++            };
++            for state in [
++                [0; DIGEST_BYTES],
++                [0xff; DIGEST_BYTES],
++                std::array::from_fn(|i| i as u8),
++                std::array::from_fn(|_| random() as u8),
++            ] {
++                let plan = GrindingPairs::new(&state);
++                for even in [
++                    0,
++                    2,
++                    0xfffe,
++                    (1 << 32) - 2,
++                    (1 << 48) - 2,
++                    1 << 48,
++                    u64::MAX - 1,
++                ]
++                .into_iter()
++                .chain((0..32).map(|_| random() & !1))
++                {
++                    let full = plan.digest_words(even);
++                    let first = plan.first_words(even);
++                    for (lane, nonce) in [even, even + 1].into_iter().enumerate() {
++                        let reference = hash(GRIND_CONTEXT, &[&state, &nonce.to_le_bytes()]);
++                        for (pair, bytes) in full.iter().zip(reference.chunks_exact(8)) {
++                            assert_eq!(pair.to_array()[lane].to_le_bytes().as_slice(), bytes);
++                        }
++                        assert_eq!(first[lane].to_le_bytes().as_slice(), &reference[..8]);
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/crates/iroha_execution_stark/src/transcript.rs b/crates/iroha_execution_stark/src/transcript.rs
+--- a/crates/iroha_execution_stark/src/transcript.rs
++++ b/crates/iroha_execution_stark/src/transcript.rs
+@@ -9,9 +9,34 @@
+ use crate::field::{Fp, Fp4, MODULUS};
+ use crate::hash::{DIGEST_BYTES, Digest, hash};
+ 
++#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
++use self::ScalarGrindingPairs as GrindingPairs;
++#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
++use crate::hash::GrindingPairs;
++
++#[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
++struct ScalarGrindingPairs(crate::hash::FramedHash);
++
++#[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
++impl ScalarGrindingPairs {
++    fn new(state: &Digest) -> Self {
++        let mut prefix = crate::hash::FramedHash::new(GRIND_CONTEXT);
++        prefix.update(state);
++        Self(prefix)
++    }
++
++    fn first_words(&self, even_nonce: u64) -> [u64; 2] {
++        [even_nonce, even_nonce + 1].map(|nonce| {
++            let mut hash = self.0.clone();
++            hash.update(&nonce.to_le_bytes());
++            u64::from_le_bytes(hash.finalize()[..8].try_into().expect("digest word"))
++        })
++    }
++}
++
+ const STATE_CONTEXT: &[u8] = b"transcript state";
+ const CHALLENGE_CONTEXT: &[u8] = b"transcript challenge block";
+-const GRIND_CONTEXT: &[u8] = b"proof of work";
++pub(crate) const GRIND_CONTEXT: &[u8] = b"proof of work";
+ 
+ struct ChallengeReader {
+     state: Digest,
+@@ -160,17 +185,32 @@
+             self.absorb(b"pow-nonce", &0u64.to_le_bytes());
+             return 0;
+         }
+-        let chunk: u64 = 1 << 14;
++        let pairs = GrindingPairs::new(&self.state);
++        const GROUP: u64 = 256;
++        const GROUPS: usize = 64;
++        const WINDOW: u64 = GROUP * GROUPS as u64;
+         let mut start = 0u64;
+         let nonce = loop {
+-            let found = (start..start + chunk)
+-                .into_par_iter()
+-                .find_first(|nonce| Self::pow_ok(&self.pow_digest(*nonce), bits));
++            let found = (0..GROUPS).into_par_iter().find_map_first(|group| {
++                let first = start + group as u64 * GROUP;
++                // Both the group and lane order matter when several nonces satisfy the target.
++                (first..=first + (GROUP - 2)).step_by(2).find_map(|even| {
++                    let words = pairs.first_words(even);
++                    words
++                        .iter()
++                        .position(|word| word.trailing_zeros() >= bits)
++                        .map(|lane| even + lane as u64)
++                })
++            });
+             if let Some(nonce) = found {
+                 break nonce;
+             }
+-            start += chunk;
++            start = start.checked_add(WINDOW).expect("nonce space exhausted");
+         };
++        assert!(
++            Self::pow_ok(&self.pow_digest(nonce), bits),
++            "nonce search disagrees with verifier hash"
++        );
+         self.absorb(b"pow-nonce", &nonce.to_le_bytes());
+         nonce
+     }
+@@ -248,6 +288,40 @@
+     }
+ 
+     #[test]
++    fn portable_nonce_pairs_match_the_verifier_at_word_boundaries() {
++        let t = Transcript::new(b"portable nonce pairs");
++        let pairs = ScalarGrindingPairs::new(&t.state);
++        for base in [0, 254, (1 << 48) - 2, 1 << 48, u64::MAX - 1] {
++            let expected = [base, base + 1]
++                .map(|n| u64::from_le_bytes(t.pow_digest(n)[..8].try_into().unwrap()));
++            assert_eq!(pairs.first_words(base), expected);
++        }
++    }
++
++    #[test]
++    fn ordered_grinding_matches_serial_minima_across_worker_counts() {
++        let initial = Transcript::new(b"ordered nonce");
++        // Python hashlib.blake2b(digest_size=48), scanning nonces in little-endian order.
++        // The 16-bit case first succeeds in the second search window.
++        for (bits, expected) in [(0, 0), (1, 0), (8, 125), (11, 5_036), (16, 16_592)] {
++            let serial =
++                (0..=expected).find(|nonce| Transcript::pow_ok(&initial.pow_digest(*nonce), bits));
++            assert_eq!(serial, Some(expected));
++            let mut verifier = initial.clone();
++            assert!(verifier.check_grind(bits, expected));
++            for workers in [1, 4] {
++                let pool = rayon::ThreadPoolBuilder::new()
++                    .num_threads(workers)
++                    .build()
++                    .unwrap();
++                let mut prover = initial.clone();
++                assert_eq!(pool.install(|| prover.grind(bits)), expected);
++                assert_eq!(prover.state, verifier.state);
++            }
++        }
++    }
++
++    #[test]
+     fn unique_indices_and_grinding() {
+         let mut t = Transcript::new(b"test");
+         let indices = t.challenge_unique_indices(b"q", 50, 8);

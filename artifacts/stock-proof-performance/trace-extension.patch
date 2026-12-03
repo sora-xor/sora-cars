@@ -1,0 +1,648 @@
+diff --git a/crates/iroha_execution_stark/src/field.rs b/crates/iroha_execution_stark/src/field.rs
+--- a/crates/iroha_execution_stark/src/field.rs
++++ b/crates/iroha_execution_stark/src/field.rs
+@@ -25,6 +25,41 @@
+ impl fmt::Debug for Fp {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         write!(f, "{}", self.0)
++    }
++}
++
++/// A fixed transform factor scaled by R = 2^64 modulo p.
++#[derive(Clone, Copy, Default)]
++pub(crate) struct MontgomeryTwiddle(u64);
++
++impl MontgomeryTwiddle {
++    pub(crate) fn new(factor: Fp) -> Self {
++        Self((factor * Fp(EPSILON)).0)
++    }
++
++    /// Computes (a + b·factor, a − b·factor), keeping both results canonical.
++    #[inline]
++    pub(crate) fn butterfly(self, a: Fp, b: Fp) -> (Fp, Fp) {
++        let product = u128::from(b.0) * u128::from(self.0);
++        let lo = product as u64;
++        let hi = (product >> 64) as u64;
++        // p^-1 = 1 + 2^32 modulo R, so m·p has the same low word as product.
++        let (m, carry) = lo.overflowing_add(lo << 32);
++        // Writing m = H·2^32 + L gives ceil(m·EPSILON/R) = H + [L > H].
++        // L is lo's low half and H is the sum of its halves modulo 2^32,
++        // so the carry in that sum is exactly [L > H].
++        let mp_hi = m - (m >> 32) - u64::from(carry);
++        // Both high words are < p. Their field difference is (product − m·p)/R.
++        let t = Fp(hi) - Fp(mp_hi);
++
++        // a + EPSILON fits in one word. The next addition carries iff a+t >= p.
++        let (sum, carry) = (a.0 + EPSILON).overflowing_add(t.0);
++        let plus = if carry {
++            sum
++        } else {
++            sum.wrapping_sub(EPSILON)
++        };
++        (Fp(plus), a - t)
+     }
+ }
+ 
+@@ -495,6 +530,44 @@
+     use super::*;
+ 
+     #[test]
++    fn fixed_twiddle_butterflies_match_integer_remainders() {
++        let p = u128::from(MODULUS);
++        let check = |a: u64, b: u64, factor: u64| {
++            let t = u128::from(b) * u128::from(factor) % p;
++            let (plus, minus) = MontgomeryTwiddle::new(Fp(factor)).butterfly(Fp(a), Fp(b));
++            assert_eq!(u128::from(plus.as_u64()), (u128::from(a) + t) % p);
++            assert_eq!(u128::from(minus.as_u64()), (u128::from(a) + p - t) % p);
++        };
++        let edges = [
++            0,
++            1,
++            2,
++            EPSILON,
++            EPSILON + 1,
++            1 << 63,
++            MODULUS - 2,
++            MODULUS - 1,
++        ];
++        for a in edges {
++            for b in edges {
++                for factor in edges {
++                    check(a, b, factor);
++                }
++            }
++        }
++        let mut state = 0xc71a_5b23_34dc_79bd_u64;
++        let mut next = || {
++            state ^= state << 13;
++            state ^= state >> 7;
++            state ^= state << 17;
++            state % MODULUS
++        };
++        for _ in 0..8192 {
++            check(next(), next(), next());
++        }
++    }
++
++    #[test]
+     fn delayed_dot_matches_termwise_reduction_with_carries() {
+         let mut seed = 0x121;
+         let terms: Vec<_> = (0..8192)
+diff --git a/crates/iroha_execution_stark/src/hash.rs b/crates/iroha_execution_stark/src/hash.rs
+--- a/crates/iroha_execution_stark/src/hash.rs
++++ b/crates/iroha_execution_stark/src/hash.rs
+@@ -124,11 +124,13 @@
+ }
+ 
+ #[cfg(any(test, all(target_arch = "aarch64", target_feature = "neon")))]
+-pub(crate) use grinding::GrindingPairs;
++pub(crate) use pairs::{GrindingPairs, LeafPairs};
+ 
+ #[cfg(any(test, all(target_arch = "aarch64", target_feature = "neon")))]
+-mod grinding {
++mod pairs {
+     use super::{DIGEST_BYTES, Digest, FramedHash};
++    use crate::field::Fp;
++    use crate::merkle::LEAF_CONTEXT;
+     use crate::transcript::GRIND_CONTEXT;
+     use wide::u64x2 as Pair;
+ 
+@@ -244,6 +246,105 @@
+         std::array::from_fn(|i| h[i] ^ v[i] ^ v[i + 8])
+     }
+ 
++    // With one framed item, the suite and Merkle leaf domain occupy exactly eight words.
++    const LEAF_HEADER_BYTES: usize =
++        super::SUITE_PREFIX.len() + 2 * size_of::<u64>() + LEAF_CONTEXT.len();
++    const _: () = assert!(LEAF_HEADER_BYTES == BLOCK_BYTES / 2);
++
++    /// BLAKE2b-384 state shared by pairs of Merkle leaves of the same byte length.
++    pub(crate) struct LeafPairs {
++        byte_len: usize,
++        header: [Pair; 8],
++    }
++
++    impl LeafPairs {
++        pub(crate) fn new(byte_len: usize) -> Self {
++            let mut frame = FramedHash::new(LEAF_CONTEXT);
++            frame.begin_item(byte_len);
++            let (_, buffer) = frame.0.decompose();
++            let bytes: &[u8; LEAF_HEADER_BYTES] =
++                buffer.get_data().try_into().expect("leaf header");
++            let (words, _) = bytes.as_chunks::<8>();
++            let header = std::array::from_fn(|i| Pair::splat(u64::from_le_bytes(words[i])));
++            Self { byte_len, header }
++        }
++
++        /// Hash 64 consecutive physical rows in the logical column order. Each BLAKE2b
++        /// word is the canonical little-endian encoding of one Goldilocks element.
++        pub(crate) fn hash_tile(
++            &self,
++            lde: &[Vec<Fp>],
++            indices: &[usize],
++            base: usize,
++            output: &mut [Digest; 64],
++        ) {
++            assert_eq!(self.byte_len, indices.len() * size_of::<u64>());
++            let column = |index: usize| -> &[Fp; 64] {
++                lde[index][base..base + 64]
++                    .try_into()
++                    .expect("full row tile")
++            };
++            let mut states = [initial_hash(); 32];
++            let first = indices.len().min(8);
++            let mut columns = [&[Fp::ZERO; 64]; 16];
++            for (dest, &index) in columns.iter_mut().zip(&indices[..first]) {
++                *dest = column(index);
++            }
++            let mut block = [Pair::ZERO; 16];
++            block[..8].copy_from_slice(&self.header);
++            let mut bytes = LEAF_HEADER_BYTES + first * 8;
++            for (pair, state) in states.iter_mut().enumerate() {
++                for (word, col) in block[8..].iter_mut().zip(&columns[..first]) {
++                    *word = pair_word(col, pair);
++                }
++                *state = compress_pair(*state, &block, bytes as u64, first == indices.len());
++            }
++
++            // Load each group of column pointers once for all 32 independent row pairs.
++            let (full, tail) = indices[first..].as_chunks::<16>();
++            let total_bytes = LEAF_HEADER_BYTES + self.byte_len;
++            for indices in full {
++                let columns = indices.map(column);
++                bytes += BLOCK_BYTES;
++                for (pair, state) in states.iter_mut().enumerate() {
++                    let block = columns.map(|col| pair_word(col, pair));
++                    *state = compress_pair(*state, &block, bytes as u64, bytes == total_bytes);
++                }
++            }
++            if !tail.is_empty() {
++                for (dest, &index) in columns.iter_mut().zip(tail) {
++                    *dest = column(index);
++                }
++                let mut block = [Pair::ZERO; 16];
++                for (pair, state) in states.iter_mut().enumerate() {
++                    for (word, col) in block.iter_mut().zip(&columns[..tail.len()]) {
++                        *word = pair_word(col, pair);
++                    }
++                    *state = compress_pair(*state, &block, total_bytes as u64, true);
++                }
++            }
++            for (rows, state) in output.chunks_exact_mut(2).zip(states) {
++                for (i, word_pair) in state[..DIGEST_BYTES / 8].iter().enumerate() {
++                    for (row, word) in rows.iter_mut().zip(word_pair.to_array()) {
++                        row[i * 8..(i + 1) * 8].copy_from_slice(&word.to_le_bytes());
++                    }
++                }
++            }
++        }
++    }
++
++    #[inline]
++    fn pair_word(col: &[Fp; 64], pair: usize) -> Pair {
++        Pair::new([col[2 * pair].as_u64(), col[2 * pair + 1].as_u64()])
++    }
++
++    fn compress_pair(h: [Pair; 8], block: &[Pair; 16], bytes: u64, last: bool) -> [Pair; 8] {
++        let mut v = initialize(h, bytes, last);
++        round(&mut v, block, &SIGMA[0]);
++        remaining_rounds(&mut v, block);
++        feed_forward(h, v)
++    }
++
+     /// The two-block proof-of-work frame, with the first round evaluated up to the nonce.
+     pub(crate) struct GrindingPairs {
+         first_block: [Pair; 16],
+@@ -301,8 +402,42 @@
+ 
+     #[cfg(test)]
+     mod tests {
+-        use super::super::{DIGEST_BYTES, GrindingPairs, hash};
++        use super::super::{DIGEST_BYTES, GrindingPairs, LeafPairs, hash};
++        use crate::merkle::hash_leaf;
+         use crate::transcript::GRIND_CONTEXT;
++
++        #[test]
++        fn column_tiles_match_canonical_leaf_bytes() {
++            use crate::field::{Fp, MODULUS};
++
++            let lde: Vec<Vec<Fp>> = (0..41_u64)
++                .map(|col| {
++                    (0..131_u64)
++                        .map(|row| Fp::new((MODULUS - 1 - col).wrapping_mul(row ^ (col << 27))))
++                        .collect()
++                })
++                .collect();
++            for width in [0, 1, 7, 8, 9, 23, 24, 25, 1_385] {
++                let indices: Vec<_> = (0..width).map(|i| (i * 17 + i / 3) % lde.len()).collect();
++                let plan = LeafPairs::new(width * 8);
++                for base in [0, 3, 67] {
++                    let mut output = [[0; DIGEST_BYTES]; 64];
++                    plan.hash_tile(&lde, &indices, base, &mut output);
++                    for (r, digest) in output.iter().enumerate() {
++                        let bytes: Vec<_> = indices
++                            .iter()
++                            .flat_map(|&i| lde[i][base + r].to_le_bytes())
++                            .collect();
++                        assert_eq!(
++                            *digest,
++                            hash_leaf(&bytes),
++                            "width {width}, row {}",
++                            base + r
++                        );
++                    }
++                }
++            }
++        }
+ 
+         #[test]
+         fn both_lanes_match_all_48_digest_bytes() {
+diff --git a/crates/iroha_execution_stark/src/merkle.rs b/crates/iroha_execution_stark/src/merkle.rs
+--- a/crates/iroha_execution_stark/src/merkle.rs
++++ b/crates/iroha_execution_stark/src/merkle.rs
+@@ -9,7 +9,7 @@
+ pub use crate::hash::Digest;
+ use crate::hash::hash;
+ 
+-const LEAF_CONTEXT: &[u8] = b"merkle leaf";
++pub(crate) const LEAF_CONTEXT: &[u8] = b"merkle leaf";
+ const NODE_CONTEXT: &[u8] = b"merkle node";
+ 
+ /// Hashes one leaf's canonical bytes.
+diff --git a/crates/iroha_execution_stark/src/ntt.rs b/crates/iroha_execution_stark/src/ntt.rs
+--- a/crates/iroha_execution_stark/src/ntt.rs
++++ b/crates/iroha_execution_stark/src/ntt.rs
+@@ -5,7 +5,7 @@
+ //! extensions evaluate a polynomial on `blowup` cosets of `H` with one size-`n` transform each,
+ //! which keeps every transform cache-resident.
+ 
+-use crate::field::{Fp, Fp4};
++use crate::field::{Fp, Fp4, MontgomeryTwiddle};
+ 
+ /// Twiddle tables for one power-of-two subgroup.
+ #[derive(Clone, Debug)]
+@@ -108,7 +108,7 @@
+ pub(crate) struct CosetTransforms {
+     n: usize,
+     /// For half-width h and g = n / (2h) blocks, each block's twist is at g + block.
+-    factors: Vec<Vec<Fp>>,
++    factors: Vec<Vec<MontgomeryTwiddle>>,
+     swaps: Vec<(usize, usize)>,
+ }
+ 
+@@ -128,7 +128,7 @@
+         let mut coset = shift;
+         let mut factors = Vec::with_capacity(blowup);
+         for _ in 0..blowup {
+-            let mut row = vec![Fp::ZERO; n];
++            let mut row = vec![MontgomeryTwiddle::default(); n];
+             let mut half = n / 2;
+             while half != 0 {
+                 let block_len = 2 * half;
+@@ -136,7 +136,7 @@
+                 let mut twist = coset.pow(half as u64);
+                 let step = domain.element(half);
+                 for &index in &reversed[..groups] {
+-                    row[groups + index / block_len] = twist;
++                    row[groups + index / block_len] = MontgomeryTwiddle::new(twist);
+                     twist *= step;
+                 }
+                 half /= 2;
+@@ -176,15 +176,14 @@
+         self.transform(coefficients, factors, out);
+     }
+ 
+-    fn transform(&self, coefficients: &[Fp], factors: &[Fp], out: &mut [Fp]) {
++    fn transform(&self, coefficients: &[Fp], factors: &[MontgomeryTwiddle], out: &mut [Fp]) {
+         // At the even/odd powers of a root of order 2h, x^h takes the two
+         // values ±twist. Split f = f_lo + X^h f_hi into the two half domains.
+         let mut half = self.n / 2;
+         let (low, high) = coefficients.split_at(half);
+         let (even, odd) = out.split_at_mut(half);
+         for (((dst_even, dst_odd), &a), &b) in even.iter_mut().zip(odd).zip(low).zip(high) {
+-            let t = factors[1] * b;
+-            (*dst_even, *dst_odd) = (a + t, a - t);
++            (*dst_even, *dst_odd) = factors[1].butterfly(a, b);
+         }
+         half /= 2;
+         while half != 0 {
+@@ -195,8 +194,7 @@
+             {
+                 let (even, odd) = block.split_at_mut(half);
+                 for (a, b) in even.iter_mut().zip(odd) {
+-                    let t = *b * twist;
+-                    (*a, *b) = (*a + t, *a - t);
++                    (*a, *b) = twist.butterfly(*a, *b);
+                 }
+             }
+             half /= 2;
+@@ -205,6 +203,71 @@
+         for &(i, j) in &self.swaps {
+             out.swap(i, j);
+         }
++    }
++}
++
++/// Extension of the trace whose value at ω^k is k. A cyclic shift of the trace
++/// rotates every LDE coset by the same number of positions.
++pub(crate) struct IntervalExtension<'a> {
++    domain: &'a Domain,
++    cosets: &'a CosetTransforms,
++    ramp: std::sync::OnceLock<Vec<Fp>>,
++}
++
++impl<'a> IntervalExtension<'a> {
++    pub(crate) fn new(domain: &'a Domain, cosets: &'a CosetTransforms) -> Self {
++        Self {
++            domain,
++            cosets,
++            ramp: std::sync::OnceLock::new(),
++        }
++    }
++
++    /// Extend a constant trace with a single interval at a second value.
++    pub(crate) fn try_extend(&self, trace: &[Fp], out: &mut [Fp]) -> bool {
++        let n = self.domain.size();
++        assert_eq!(trace.len(), n);
++        assert_eq!(out.len(), n * self.cosets.blowup());
++        let base = trace[0];
++        let Some(start) = trace.iter().position(|&value| value != base) else {
++            out.fill(base);
++            return true;
++        };
++        let high = trace[start];
++        let end = trace[start..]
++            .iter()
++            .position(|&v| v != high)
++            .map_or(n, |i| start + i);
++        if trace[end..].iter().any(|&value| value != base) {
++            return false;
++        }
++        let ramp = self.ramp.get_or_init(|| {
++            let mut coefficients: Vec<_> = (0..n).map(|i| Fp::new(i as u64)).collect();
++            self.domain.inverse(&mut coefficients);
++            let mut values = vec![Fp::ZERO; n * self.cosets.blowup()];
++            self.cosets.extend_into(&coefficients, &mut values);
++            values
++        });
++        let scale = (high - base) * self.domain.n_inverse;
++        let mean = base + Fp::new((end - start) as u64) * scale;
++        // On the subgroup R(ω^k) = k. R(ω^(k-end)) - R(ω^(k-start))
++        // equals start-end plus n times the indicator of [start,end).
++        // The degree-<n interpolants therefore agree on the full LDE as well.
++        for (source, dest) in ramp.chunks_exact(n).zip(out.chunks_exact_mut(n)) {
++            for (lo, hi) in [(0, start), (start, end), (end, n)] {
++                let left = lo.wrapping_sub(end) & (n - 1);
++                let right = lo.wrapping_sub(start) & (n - 1);
++                let len = hi - lo;
++                for ((value, &a), &b) in dest[lo..hi]
++                    .iter_mut()
++                    .zip(&source[left..left + len])
++                    .zip(&source[right..right + len])
++                {
++                    *value = mean + scale * (a - b);
++                }
++            }
++        }
++        true
+     }
+ }
+ 
+@@ -508,6 +571,40 @@
+     }
+ 
+     #[test]
++    fn interval_extensions_match_horner_for_every_small_interval() {
++        for log_n in [1, 2, 4] {
++            let domain = Domain::new(log_n);
++            let n = domain.size();
++            let shift = Fp::new(7);
++            let cosets = CosetTransforms::new(&domain, 4, shift);
++            let intervals = IntervalExtension::new(&domain, &cosets);
++            let root = Fp::two_adic_generator(log_n + 2);
++            let mut actual = vec![Fp::ZERO; 4 * n];
++            for start in 0..=n {
++                for end in start..=n {
++                    let mut trace = vec![-Fp::new(9); n];
++                    trace[start..end].fill(Fp::new(13));
++                    assert!(intervals.try_extend(&trace, &mut actual));
++                    domain.inverse(&mut trace);
++                    for (j, coset) in actual.chunks_exact(n).enumerate() {
++                        for (k, &value) in coset.iter().enumerate() {
++                            let point = shift * root.pow((j + 4 * k) as u64);
++                            assert_eq!(value, naive_eval(&trace, point));
++                        }
++                    }
++                }
++            }
++            if n >= 4 {
++                for values in [[1, 2, 3, 1], [1, 2, 1, 2]] {
++                    let mut trace = vec![Fp::ONE; n];
++                    trace[..4].copy_from_slice(&values.map(Fp::new));
++                    assert!(!intervals.try_extend(&trace, &mut actual));
++                }
++            }
++        }
++    }
++
++    #[test]
+     fn twisted_coset_transforms_match_natural_order_evaluation() {
+         let mut state = 17_u64;
+         for log_n in [1, 2, 3, 6, 13] {
+@@ -523,10 +620,12 @@
+             highest[n - 1] = -Fp::ONE;
+             let mut constant = vec![Fp::ZERO; n];
+             constant[0] = Fp::new(73);
++            let edges = [Fp::ZERO, -Fp::ONE, Fp::new(1 << 32), Fp::ONE];
++            let alternating: Vec<_> = edges.into_iter().cycle().take(n).collect();
+             for (blowup, shift) in [(1usize, Fp::ONE), (2, Fp::new(17)), (8, Fp::new(7))] {
+                 let root = Fp::two_adic_generator(log_n + blowup.trailing_zeros());
+                 let plan = CosetTransforms::new(&domain, blowup, shift);
+-                for coeffs in [&dense, &highest, &constant] {
++                for coeffs in [&dense, &highest, &constant, &alternating] {
+                     let mut full = vec![Fp::ZERO; n * blowup];
+                     plan.extend_into(coeffs, &mut full);
+                     for (j, values) in full.chunks_exact(n).enumerate() {
+diff --git a/crates/iroha_execution_stark/src/prover.rs b/crates/iroha_execution_stark/src/prover.rs
+--- a/crates/iroha_execution_stark/src/prover.rs
++++ b/crates/iroha_execution_stark/src/prover.rs
+@@ -8,7 +8,7 @@
+ use crate::fri::FriCommitment;
+ use crate::hash::{DIGEST_BYTES, FramedHash, hash};
+ use crate::merkle::{Digest, MerkleTree, hash_leaf};
+-use crate::ntt::{CosetTransforms, Domain, evaluate_with_weights};
++use crate::ntt::{CosetTransforms, Domain, IntervalExtension, evaluate_with_weights};
+ use crate::params::Params;
+ use crate::proof::{Proof, Statement};
+ use crate::trace::{self, TraceError};
+@@ -167,60 +167,77 @@
+     coefficients: &[Vec<Fp>],
+     domain: &Domain,
+     cosets: &CosetTransforms,
++    trace: Option<&[Vec<Fp>]>,
+ ) -> Committed {
+     let n = domain.size();
+     let blowup = cosets.blowup();
+     // Most distinct polynomials already differ at these two coefficients. Confirm every match
+     // on the full slice. If distinct polynomials share the pair, key the remainder by full slice.
+-    let mut unique: Vec<&[Fp]> = Vec::new();
++    let mut unique: Vec<usize> = Vec::new();
+     let mut by_endpoints = std::collections::HashMap::new();
+     let mut collisions = std::collections::HashMap::new();
+     let column_indices: Vec<usize> = coefficients
+         .iter()
+-        .map(|column| {
++        .enumerate()
++        .map(|(index, column)| {
+             let endpoints = (column[0], column[n - 1]);
+             let first = by_endpoints.entry(endpoints).or_insert(unique.len());
+             if *first == unique.len() {
+-                unique.push(column);
++                unique.push(index);
+                 *first
+-            } else if unique[*first] == column.as_slice() {
++            } else if coefficients[unique[*first]] == *column {
+                 *first
+             } else {
+                 *collisions.entry(column.as_slice()).or_insert_with(|| {
+-                    unique.push(column);
++                    unique.push(index);
+                     unique.len() - 1
+                 })
+             }
+         })
+         .collect();
++    let intervals = IntervalExtension::new(domain, cosets);
+     let lde: Vec<Vec<Fp>> = unique
+         .par_iter()
+-        .map(|coeffs| {
++        .map(|&index| {
++            let coeffs = &coefficients[index];
+             let mut flat = vec![Fp::ZERO; n * blowup];
+-            cosets.extend_into(coeffs, &mut flat);
++            if !trace.is_some_and(|rows| intervals.try_extend(&rows[index], &mut flat)) {
++                cosets.extend_into(coeffs, &mut flat);
++            }
+             flat
+         })
+         .collect();
++    drop(intervals);
+     let width = column_indices.len();
++    let row_bytes = width * size_of::<u64>();
++    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
++    let leaf_pairs = crate::hash::LeafPairs::new(row_bytes);
+     let mut digests = vec![[0u8; DIGEST_BYTES]; n * blowup];
+     // Output index j + blowup*k is position k in coset j. Each worker owns all cosets for a
+-    // block of positions and reuses its byte tile when transposing the columns into complete rows.
++    // block of positions. The portable path reuses one row-byte buffer per task.
+     digests
+         .par_chunks_mut(ROW_BLOCK * blowup)
+         .enumerate()
+-        .for_each_init(
+-            || vec![0u8; ROW_BLOCK.min(n) * width * 8],
+-            |tile, (block, output)| {
+-                let rows = output.len() / blowup;
+-                for j in 0..blowup {
+-                    let base = j * n + block * ROW_BLOCK;
+-                    pack_commitment_rows(&lde, &column_indices, base, rows, tile);
+-                    for (r, row) in output.chunks_exact_mut(blowup).enumerate() {
+-                        row[j] = hash_leaf(&tile[r * width * 8..(r + 1) * width * 8]);
++        .for_each_init(Vec::new, |tile, (block, output)| {
++            let rows = output.len() / blowup;
++            for j in 0..blowup {
++                let base = j * n + block * ROW_BLOCK;
++                #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
++                if rows == ROW_BLOCK {
++                    let mut leaves = [[0u8; DIGEST_BYTES]; ROW_BLOCK];
++                    leaf_pairs.hash_tile(&lde, &column_indices, base, &mut leaves);
++                    for (row, leaf) in output.chunks_exact_mut(blowup).zip(leaves) {
++                        row[j] = leaf;
+                     }
++                    continue;
+                 }
+-            },
+-        );
++                tile.resize(rows * row_bytes, 0);
++                pack_commitment_rows(&lde, &column_indices, base, rows, tile);
++                for (r, row) in output.chunks_exact_mut(blowup).enumerate() {
++                    row[j] = hash_leaf(&tile[r * row_bytes..(r + 1) * row_bytes]);
++                }
++            }
++        });
+     Committed {
+         lde,
+         column_indices,
+@@ -497,7 +514,12 @@
+     // The lookup helpers still need the original evaluations after the main commitment.
+     let mut main_coefficients: Vec<_> = main_trace.columns.par_iter().cloned().collect();
+     interpolate_columns(&mut main_coefficients, &domain);
+-    let main = commit_columns(&main_coefficients, &domain, &cosets);
++    let main = commit_columns(
++        &main_coefficients,
++        &domain,
++        &cosets,
++        Some(&main_trace.columns),
++    );
+     transcript.absorb_digest(b"main-root", &main.tree.root());
+     phases.mark("main commit (LDE+Merkle)");
+ 
+@@ -584,7 +606,7 @@
+     debug_assert_eq!(aux_coefficients.len(), 4 * aux_width);
+     interpolate_columns(&mut aux_coefficients, &domain);
+     phases.mark("logup columns");
+-    let aux = has_lookups.then(|| commit_columns(&aux_coefficients, &domain, &cosets));
++    let aux = has_lookups.then(|| commit_columns(&aux_coefficients, &domain, &cosets, None));
+     if let Some(aux) = &aux {
+         transcript.absorb_digest(b"aux-root", &aux.tree.root());
+     }
+@@ -738,7 +760,7 @@
+     }
+     let chunks = low_chunks + high_chunks;
+     debug_assert!(quotient_polys.iter().all(|column| column.len() == n));
+-    let quotient = commit_columns(&quotient_polys, &domain, &cosets);
++    let quotient = commit_columns(&quotient_polys, &domain, &cosets, None);
+     transcript.absorb_digest(b"quotient-root", &quotient.tree.root());
+     phases.mark("quotient commit");
+ 
+@@ -1044,7 +1066,7 @@
+                 column[1] = Fp::new(c as u64);
+                 columns.push(column);
+             }
+-            let matrix = commit_columns(&columns, &domain, &cosets);
++            let matrix = commit_columns(&columns, &domain, &cosets, None);
+             let mut x = shift;
+             let mut expected_leaves = Vec::new();
+             for i in 0..n * blowup {
+@@ -1058,13 +1080,31 @@
+                 x *= root;
+             }
+             assert_eq!(matrix.tree.root(), MerkleTree::new(expected_leaves).root());
+-            let empty = commit_columns(&[], &domain, &cosets);
++            let empty = commit_columns(&[], &domain, &cosets, None);
+             assert!(empty.row(0, n, blowup).is_empty());
+             assert_eq!(
+                 empty.tree.root(),
+                 MerkleTree::new(vec![hash_leaf(&[]); n * blowup]).root()
+             );
+         }
++    }
++
++    #[test]
++    fn interval_and_dense_trace_columns_commit_in_logical_order() {
++        let domain = Domain::new(6);
++        let n = domain.size();
++        let cosets = CosetTransforms::new(&domain, 4, Fp::new(7));
++        let mut pulse = vec![Fp::new(3); n];
++        pulse[6..42].fill(-Fp::ONE);
++        let dense = (0..n as u64).map(|i| Fp::new(i * i)).collect();
++        let trace = vec![pulse.clone(), dense, vec![Fp::ONE; n], pulse];
++        let mut coefficients = trace.clone();
++        interpolate_columns(&mut coefficients, &domain);
++        let standard = commit_columns(&coefficients, &domain, &cosets, None);
++        let optimized = commit_columns(&coefficients, &domain, &cosets, Some(&trace));
++        assert_eq!(standard.tree.root(), optimized.tree.root());
++        assert_eq!(standard.column_indices, optimized.column_indices);
++        assert_eq!(standard.lde, optimized.lde);
+     }
+ 
+     #[test]

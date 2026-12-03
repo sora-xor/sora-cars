@@ -1,0 +1,288 @@
+diff --git a/crates/iroha_execution_stark/src/air.rs b/crates/iroha_execution_stark/src/air.rs
+index 0f343a7676905979278887dace954122c5c62526..7961e8e7790284c1ccba4983bd207b2bb936af12 100644
+--- a/crates/iroha_execution_stark/src/air.rs
++++ b/crates/iroha_execution_stark/src/air.rs
+@@ -93,6 +93,22 @@ impl Element for Fp {
+     #[inline]
+     fn helper_identity(helper: Fp4, values: &[Self], beta: &BetaPowers) -> Fp4 {
+         let b = &beta.0;
++        if let &[a0, a1, a2, a3] = values {
++            // Multiply the two monic quadratics for the pairs. Their coefficients give
++            // P(X) = X^4 - e1 X^3 + e2 X^2 - e3 X + e4 and its formal derivative.
++            let (s01, s23) = (a0 + a1, a2 + a3);
++            let (p01, p23) = (a0 * a1, a2 * a3);
++            let e1 = s01 + s23;
++            let e2 = p01 + p23 + s01 * s23;
++            let e3 = s01 * p23 + s23 * p01;
++            let e4 = p01 * p23;
++            let product =
++                (b[4] - b[3].mul_base(e1) + b[2].mul_base(e2) - b[1].mul_base(e3)).add_base(e4);
++            let derivative = (b[3].mul_base(Fp::new(4)) - b[2].mul_base(e1 + e1 + e1)
++                + b[1].mul_base(e2 + e2))
++            .add_base(-e3);
++            return helper * product - derivative;
++        }
+         let m = values.len();
+         // e[k] for k = 0..=m.
+         let mut e = [Fp::ZERO; 5];
+@@ -548,6 +564,25 @@ impl CompiledAir {
+ mod tests {
+     use super::*;
+
++    #[test]
++    fn quartic_helper_identity_handles_repeated_values_and_roots() {
++        let helper = Fp4([5, 6, 7, 8].map(Fp::new));
++        for values in [
++            [Fp::ZERO; 4],
++            [Fp::ONE; 4],
++            [Fp::ZERO, Fp::ONE, -Fp::ONE, Fp::TWO],
++            [-Fp::ONE, Fp::TWO, -Fp::ONE, Fp::TWO],
++        ] {
++            let ext = values.map(Fp4::from_base);
++            for beta in [Fp4::ZERO, ext[1], Fp4([9, 3, 2, 5].map(Fp::new))] {
++                assert_eq!(
++                    Fp::helper_identity(helper, &values, &BetaPowers::new(beta)),
++                    helper_identity_generic(helper, &ext, beta)
++                );
++            }
++        }
++    }
++
+     #[test]
+     fn symmetric_helper_identity_matches_the_generic_form() {
+         let beta = Fp4([Fp::new(11), Fp::new(22), Fp::new(33), Fp::new(44)]);
+diff --git a/crates/iroha_execution_stark/src/ntt.rs b/crates/iroha_execution_stark/src/ntt.rs
+index 3a75b6b10c946f6f9cf55bddf14a654fd73a1901..90f565a71718fd424813d969703e493ec30ab2e0 100644
+--- a/crates/iroha_execution_stark/src/ntt.rs
++++ b/crates/iroha_execution_stark/src/ntt.rs
+@@ -176,6 +176,11 @@ impl Domain {
+     /// Panics if the slice length differs from the domain size.
+     pub fn inverse(&self, values: &mut [Fp]) {
+         assert_eq!(values.len(), self.size());
++        // A constant trace column interpolates to its value in coefficient zero.
++        if values[1..].iter().all(|&value| value == values[0]) {
++            values[1..].fill(Fp::ZERO);
++            return;
++        }
+         dit(values, &self.stage_inverse_twiddles);
+         for v in values.iter_mut() {
+             *v *= self.n_inverse;
+@@ -214,6 +219,17 @@ impl Domain {
+         let n = self.size();
+         assert_eq!(coefficients.len(), n);
+         assert_eq!(out.len(), n * powers.powers.len());
++        // The constant term has the same value at every point of every coset.
++        // CosetPowers is publicly constructible; retain the generic path for custom tables.
++        if coefficients[1..].iter().all(|value| value.is_zero())
++            && powers
++                .powers
++                .iter()
++                .all(|coset| coset.len() == n && coset[0] == Fp::ONE)
++        {
++            out.fill(coefficients[0]);
++            return;
++        }
+         for (chunk, coset) in out.chunks_exact_mut(n).zip(&powers.powers) {
+             for ((o, c), p) in chunk.iter_mut().zip(coefficients).zip(coset) {
+                 *o = *c * *p;
+@@ -337,6 +353,50 @@ mod tests {
+         }
+     }
+
++    #[test]
++    fn inverse_reconstructs_constant_and_nearly_constant_evaluations() {
++        let domain = Domain::new(4);
++        let n = domain.size();
++        for different in [None, Some(0), Some(n - 1)] {
++            let mut evaluations = vec![Fp::new(11); n];
++            if let Some(index) = different {
++                evaluations[index] += Fp::ONE;
++            }
++            let mut coefficients = evaluations.clone();
++            domain.inverse(&mut coefficients);
++            for (k, expected) in evaluations.into_iter().enumerate() {
++                assert_eq!(naive_eval(&coefficients, domain.element(k)), expected);
++            }
++        }
++    }
++
++    #[test]
++    fn precomputed_lde_matches_horner_for_constant_sparse_and_dense_polynomials() {
++        let domain = Domain::new(4);
++        let n = domain.size();
++        let blowup = 4;
++        let shift = Fp::new(7);
++        let powers = CosetPowers::new(&domain, blowup, shift);
++        let big = Fp::two_adic_generator(domain.log_n() + blowup.trailing_zeros());
++        let mut constant = vec![Fp::ZERO; n];
++        constant[0] = Fp::new(123);
++        let mut linear = constant.clone();
++        linear[1] = Fp::ONE;
++        let mut highest = constant.clone();
++        highest[n - 1] = Fp::ONE;
++        let dense = (0..n as u64).map(|i| Fp::new(i * i + 3)).collect();
++        for coefficients in [vec![Fp::ZERO; n], constant, linear, highest, dense] {
++            let mut out = vec![Fp::new(999); n * blowup];
++            domain.low_degree_extend_into(&coefficients, &powers, &mut out);
++            for (j, coset) in out.chunks_exact(n).enumerate() {
++                for (k, value) in coset.iter().enumerate() {
++                    let point = shift * big.pow((j + blowup * k) as u64);
++                    assert_eq!(*value, naive_eval(&coefficients, point));
++                }
++            }
++        }
++    }
++
+     #[test]
+     fn barycentric_matches_horner() {
+         let domain = Domain::new(5);
+diff --git a/crates/iroha_execution_stark/src/prover.rs b/crates/iroha_execution_stark/src/prover.rs
+index 171444abc34b5bcb33b979c2e7133187e6d48042..191d56caf6370de587bea39e7df0c84d881c7cc6 100644
+--- a/crates/iroha_execution_stark/src/prover.rs
++++ b/crates/iroha_execution_stark/src/prover.rs
+@@ -156,6 +156,18 @@ fn coefficient_powers(point: Fp4, count: usize) -> Vec<Fp4> {
+         .collect()
+ }
+
++/// Divides a coefficient polynomial by `X - point` in place, returning its remainder.
++/// The top coefficient of the result is zero, retaining the trace-domain length for the LDE.
++fn divide_by_linear(coefficients: &mut [Fp4], point: Fp4) -> Fp4 {
++    let mut carry = Fp4::ZERO;
++    for coefficient in coefficients.iter_mut().rev() {
++        let next = *coefficient + point * carry;
++        *coefficient = carry;
++        carry = next;
++    }
++    carry
++}
++
+ /// Canonical bytes of the table multiplicities (range values, then fixed-table rows), absorbed before
+ /// the LogUp challenges.
+ pub fn encode_multiplicities(multiplicities: &[u64]) -> Vec<u8> {
+@@ -750,8 +762,8 @@ pub fn prove(
+             })
+             .collect()
+     };
+-    let g_z = combine_coefficients(&z_terms);
+-    let g_wz = combine_coefficients(&wz_terms);
++    let mut g_z = combine_coefficients(&z_terms);
++    let mut g_wz = combine_coefficients(&wz_terms);
+     drop((main_coefficients, aux_coefficients, quotient_polys));
+     let claim_z = ood_main
+         .iter()
+@@ -764,46 +776,35 @@ pub fn prove(
+         .chain(&ood_aux_next)
+         .zip(&gamma_wz)
+         .fold(Fp4::ZERO, |acc, (v, g)| acc + *v * *g);
+-    let extend = |poly: &[Fp4]| -> Vec<Fp4> {
+-        let components: Vec<Vec<Vec<Fp>>> = (0..4)
+-            .into_par_iter()
+-            .map(|c| {
+-                let coeffs: Vec<Fp> = poly.iter().map(|v| v.0[c]).collect();
+-                domain.low_degree_extend(&coeffs, blowup, shift)
+-            })
+-            .collect();
+-        let mut out = vec![Fp4::ZERO; n * blowup];
+-        for j in 0..blowup {
+-            for k in 0..n {
+-                out[j + blowup * k] = Fp4([
+-                    components[0][j][k],
+-                    components[1][j][k],
+-                    components[2][j][k],
+-                    components[3][j][k],
+-                ]);
+-            }
+-        }
+-        out
+-    };
+-    let g_z_lde = extend(&g_z);
+-    let g_wz_lde = extend(&g_wz);
+-    let lde_points: Vec<Fp> = {
+-        let mut points = Vec::with_capacity(n * blowup);
+-        let mut x = shift;
+-        for _ in 0..n * blowup {
+-            points.push(x);
+-            x *= v;
+-        }
+-        points
+-    };
+-    let mut inv_z: Vec<Fp4> = lde_points.iter().map(|x| Fp4::from_base(*x) - z).collect();
+-    let mut inv_wz: Vec<Fp4> = lde_points.iter().map(|x| Fp4::from_base(*x) - wz).collect();
+-    inv_z.par_chunks_mut(4096).for_each(batch_inverse_ext);
+-    inv_wz.par_chunks_mut(4096).for_each(batch_inverse_ext);
++    // Divide before extending. The remainders are the openings bound into the transcript, so
++    // Q_z + Q_wz evaluates to the verifier's two pointwise DEEP quotients everywhere on the LDE.
++    let (remainder_z, remainder_wz) = rayon::join(
++        || divide_by_linear(&mut g_z, z),
++        || divide_by_linear(&mut g_wz, wz),
++    );
++    if remainder_z != claim_z || remainder_wz != claim_wz {
++        return Err(ProveError::Unsatisfied);
++    }
++    for (q_z, q_wz) in g_z.iter_mut().zip(g_wz) {
++        *q_z += q_wz;
++    }
++    let components: Vec<Vec<Fp>> = (0..4)
++        .into_par_iter()
++        .map(|c| {
++            let coeffs: Vec<Fp> = g_z.iter().map(|value| value.0[c]).collect();
++            let mut column = vec![Fp::ZERO; n * blowup];
++            domain.low_degree_extend_into(&coeffs, &powers, &mut column);
++            column
++        })
++        .collect();
+     let deep_values: Vec<Fp4> = (0..n * blowup)
+         .into_par_iter()
+-        .map(|i| (g_z_lde[i] - claim_z) * inv_z[i] + (g_wz_lde[i] - claim_wz) * inv_wz[i])
++        .map(|i| {
++            let offset = (i % blowup) * n + i / blowup;
++            Fp4(std::array::from_fn(|c| components[c][offset]))
++        })
+         .collect();
++    drop(components);
+
+     phases.mark("DEEP composition");
+     let fri = FriCommitment::commit(deep_values, shift, log_n, params, &mut transcript);
+@@ -931,6 +932,42 @@ mod hash_binding_tests {
+         }
+     }
+
++    #[test]
++    fn synthetic_division_matches_pointwise_deep_quotients() {
++        let z = Fp4([3, 1, 4, 1].map(Fp::new));
++        for log_n in [1, 3, 5] {
++            let domain = Domain::new(log_n);
++            let n = domain.size();
++            let wz = z.mul_base(domain.generator());
++            let input = |i: u64| Fp4([i + 2, i * i, i + 5, 3 * i].map(Fp::new));
++            let evaluate =
++                |coeffs: &[Fp4], x| coeffs.iter().rev().fold(Fp4::ZERO, |acc, c| acc * x + *c);
++            for degree in [0, 1, n - 1] {
++                let poly: Vec<_> = (0..n)
++                    .map(|i| {
++                        if i <= degree {
++                            input(i as u64)
++                        } else {
++                            Fp4::ZERO
++                        }
++                    })
++                    .collect();
++                for point in [z, wz, Fp4::ZERO] {
++                    let mut quotient = poly.clone();
++                    let remainder = divide_by_linear(&mut quotient, point);
++                    assert_eq!(remainder, evaluate(&poly, point));
++                    assert_eq!(quotient.last(), Some(&Fp4::ZERO));
++                    for k in 0..n {
++                        let x = Fp4::from_base(Fp::new(GENERATOR) * domain.element(k));
++                        let expected = (evaluate(&poly, x) - remainder)
++                            * (x - point).inverse().expect("distinct evaluation points");
++                        assert_eq!(evaluate(&quotient, x), expected);
++                    }
++                }
++            }
++        }
++    }
++
+     #[test]
+     fn public_digest_binds_values_and_column_boundaries() {
+         let public = vec![vec![1, 2], vec![3, 4]];

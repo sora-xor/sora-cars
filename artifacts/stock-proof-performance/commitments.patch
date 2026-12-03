@@ -1,0 +1,479 @@
+diff --git a/crates/iroha_execution_stark/src/ntt.rs b/crates/iroha_execution_stark/src/ntt.rs
+index c66b8d4945b0dee4addcedddbf8485a697092445..9cb9a498b8e01a36d6188a29077907ab9bc395e8 100644
+--- a/crates/iroha_execution_stark/src/ntt.rs
++++ b/crates/iroha_execution_stark/src/ntt.rs
+@@ -104,6 +104,110 @@ impl CosetPowers {
+     }
+ }
+
++/// A radix-2 extension plan for the prover's fixed multiplicative cosets.
++pub(crate) struct CosetTransforms {
++    n: usize,
++    /// For half-width h and g = n / (2h) blocks, each block's twist is at g + block.
++    factors: Vec<Vec<Fp>>,
++    swaps: Vec<(usize, usize)>,
++}
++
++impl CosetTransforms {
++    pub(crate) fn new(domain: &Domain, blowup: usize, shift: Fp) -> Self {
++        let n = domain.size();
++        let root = Fp::two_adic_generator(domain.log_n() + blowup.trailing_zeros());
++        let reversed: Vec<_> = (0..n)
++            .map(|i| i.reverse_bits() >> (usize::BITS - domain.log_n()))
++            .collect();
++        let swaps = reversed
++            .iter()
++            .copied()
++            .enumerate()
++            .filter(|&(i, j)| i < j)
++            .collect();
++        let mut coset = shift;
++        let mut factors = Vec::with_capacity(blowup);
++        for _ in 0..blowup {
++            let mut row = vec![Fp::ZERO; n];
++            let mut half = n / 2;
++            while half != 0 {
++                let block_len = 2 * half;
++                let groups = n / block_len;
++                let mut twist = coset.pow(half as u64);
++                let step = domain.element(half);
++                for &index in &reversed[..groups] {
++                    row[groups + index / block_len] = twist;
++                    twist *= step;
++                }
++                half /= 2;
++            }
++            factors.push(row);
++            coset *= root;
++        }
++        Self { n, factors, swaps }
++    }
++
++    pub(crate) fn blowup(&self) -> usize {
++        self.factors.len()
++    }
++
++    /// Writes all cosets in coset-major order and their points in natural order.
++    pub(crate) fn extend_into(&self, coefficients: &[Fp], out: &mut [Fp]) {
++        assert_eq!(coefficients.len(), self.n);
++        assert_eq!(out.len(), self.n * self.blowup());
++        if coefficients[1..].iter().all(|value| value.is_zero()) {
++            out.fill(coefficients[0]);
++            return;
++        }
++        for (coset, dst) in self.factors.iter().zip(out.chunks_exact_mut(self.n)) {
++            self.transform(coefficients, coset, dst);
++        }
++    }
++
++    /// Writes a single coset, used by the quotient evaluator for public columns.
++    pub(crate) fn evaluate_coset_into(&self, j: usize, coefficients: &[Fp], out: &mut [Fp]) {
++        assert_eq!(coefficients.len(), self.n);
++        assert_eq!(out.len(), self.n);
++        let factors = &self.factors[j];
++        if coefficients[1..].iter().all(|value| value.is_zero()) {
++            out.fill(coefficients[0]);
++            return;
++        }
++        self.transform(coefficients, factors, out);
++    }
++
++    fn transform(&self, coefficients: &[Fp], factors: &[Fp], out: &mut [Fp]) {
++        // At the even/odd powers of a root of order 2h, x^h takes the two
++        // values ±twist. Split f = f_lo + X^h f_hi into the two half domains.
++        let mut half = self.n / 2;
++        let (low, high) = coefficients.split_at(half);
++        let (even, odd) = out.split_at_mut(half);
++        for (((dst_even, dst_odd), &a), &b) in even.iter_mut().zip(odd).zip(low).zip(high) {
++            let t = factors[1] * b;
++            (*dst_even, *dst_odd) = (a + t, a - t);
++        }
++        half /= 2;
++        while half != 0 {
++            let groups = self.n / (2 * half);
++            for (block, &twist) in out
++                .chunks_exact_mut(2 * half)
++                .zip(&factors[groups..2 * groups])
++            {
++                let (even, odd) = block.split_at_mut(half);
++                for (a, b) in even.iter_mut().zip(odd) {
++                    let t = *b * twist;
++                    (*a, *b) = (*a + t, *a - t);
++                }
++            }
++            half /= 2;
++        }
++        // The low frequency bits were selected first.
++        for &(i, j) in &self.swaps {
++            out.swap(i, j);
++        }
++    }
++}
++
+ impl Domain {
+     /// Builds the subgroup of size `2^log_n`.
+     ///
+@@ -403,6 +507,45 @@ mod tests {
+         }
+     }
+
++    #[test]
++    fn twisted_coset_transforms_match_natural_order_evaluation() {
++        let mut state = 17_u64;
++        for log_n in [1, 2, 3, 6, 13] {
++            let domain = Domain::new(log_n);
++            let n = domain.size();
++            let dense: Vec<_> = (0..n)
++                .map(|_| {
++                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
++                    Fp::new(state)
++                })
++                .collect();
++            let mut highest = vec![Fp::ZERO; n];
++            highest[n - 1] = -Fp::ONE;
++            let mut constant = vec![Fp::ZERO; n];
++            constant[0] = Fp::new(73);
++            for (blowup, shift) in [(1usize, Fp::ONE), (2, Fp::new(17)), (8, Fp::new(7))] {
++                let root = Fp::two_adic_generator(log_n + blowup.trailing_zeros());
++                let plan = CosetTransforms::new(&domain, blowup, shift);
++                for coeffs in [&dense, &highest, &constant] {
++                    let mut full = vec![Fp::ZERO; n * blowup];
++                    plan.extend_into(coeffs, &mut full);
++                    for (j, values) in full.chunks_exact(n).enumerate() {
++                        let x0 = shift * root.pow(j as u64);
++                        let mut single = vec![Fp::ZERO; n];
++                        plan.evaluate_coset_into(j, coeffs, &mut single);
++                        assert_eq!(values, single.as_slice());
++                        let mut old = coeffs.to_vec();
++                        domain.forward_on_coset(&mut old, x0);
++                        assert_eq!(values, old.as_slice());
++                        for k in (0..n).step_by(if n > 64 { 997 } else { 1 }) {
++                            assert_eq!(values[k], naive_eval(coeffs, x0 * domain.element(k)));
++                        }
++                    }
++                }
++            }
++        }
++    }
++
+     #[test]
+     fn barycentric_weights_match_the_pointwise_fraction() {
+         for log_n in [1, 3, 6] {
+diff --git a/crates/iroha_execution_stark/src/prover.rs b/crates/iroha_execution_stark/src/prover.rs
+index 2a57f190170f7dbbe9b87a3ad905c2def08e0943..a6d45de0c5ebfdb9dd92e06fbcee5c415a3e63bb 100644
+--- a/crates/iroha_execution_stark/src/prover.rs
++++ b/crates/iroha_execution_stark/src/prover.rs
+@@ -8,7 +8,7 @@ use crate::field::{Fp, Fp4, GENERATOR, batch_inverse_ext};
+ use crate::fri::FriCommitment;
+ use crate::hash::{DIGEST_BYTES, FramedHash, hash};
+ use crate::merkle::{Digest, MerkleTree, hash_leaf};
+-use crate::ntt::{CosetPowers, Domain, evaluate_with_weights};
++use crate::ntt::{CosetTransforms, Domain, evaluate_with_weights};
+ use crate::params::Params;
+ use crate::proof::{Proof, Statement};
+ use crate::trace::{self, TraceError};
+@@ -84,62 +84,126 @@ const ROW_BLOCK: usize = 64;
+
+ /// A committed matrix: low-degree extensions (coset-major per column) and its row tree.
+ struct Committed {
+-    /// `lde[c][j * n + k]` is column `c` at LDE point `shift * v^(j + blowup*k)`.
++    /// Each coefficient polynomial is extended once. The map retains the circuit's column order.
+     lde: Vec<Vec<Fp>>,
++    column_indices: Vec<usize>,
+     tree: MerkleTree,
+ }
+
+-fn commit_columns(coefficients: &[Vec<Fp>], domain: &Domain, powers: &CosetPowers) -> Committed {
++/// Pack a tile of canonical field bytes in logical row order. Eight columns at a time
++/// write 64 contiguous bytes per row while retaining one contiguous read stream per column.
++fn pack_commitment_rows(
++    lde: &[Vec<Fp>],
++    indices: &[usize],
++    base: usize,
++    rows: usize,
++    tile: &mut [u8],
++) {
++    let width = indices.len();
++    let mut first_scalar = 0;
++    if rows == ROW_BLOCK && width >= 8 {
++        let (groups, _) = indices.as_chunks::<8>();
++        for (g, group) in groups.iter().enumerate() {
++            let columns: [&[Fp; ROW_BLOCK]; 8] = group.map(|i| {
++                lde[i][base..base + ROW_BLOCK]
++                    .try_into()
++                    .expect("full row tile")
++            });
++            let start = g * 64;
++            for (r, row) in (0..ROW_BLOCK).zip(tile.chunks_exact_mut(width * 8)) {
++                let (words, _) = row[start..start + 64].as_chunks_mut::<8>();
++                for lane in 0..8 {
++                    words[lane] = columns[lane][r].to_le_bytes();
++                }
++            }
++        }
++        first_scalar = groups.len() * 8;
++    }
++    // Also handles short tiles, narrow matrices and an empty logical row.
++    for (c, &index) in indices.iter().enumerate().skip(first_scalar) {
++        for (r, value) in lde[index][base..base + rows].iter().enumerate() {
++            let offset = (r * width + c) * 8;
++            tile[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
++        }
++    }
++}
++
++fn commit_columns(
++    coefficients: &[Vec<Fp>],
++    domain: &Domain,
++    cosets: &CosetTransforms,
++) -> Committed {
+     let n = domain.size();
+-    let blowup = powers.powers.len();
+-    let lde: Vec<Vec<Fp>> = coefficients
++    let blowup = cosets.blowup();
++    // Most distinct polynomials already differ at these two coefficients. Confirm every match
++    // on the full slice. If distinct polynomials share the pair, key the remainder by full slice.
++    let mut unique: Vec<&[Fp]> = Vec::new();
++    let mut by_endpoints = std::collections::HashMap::new();
++    let mut collisions = std::collections::HashMap::new();
++    let column_indices: Vec<usize> = coefficients
++        .iter()
++        .map(|column| {
++            let endpoints = (column[0], column[n - 1]);
++            let first = by_endpoints.entry(endpoints).or_insert(unique.len());
++            if *first == unique.len() {
++                unique.push(column);
++                *first
++            } else if unique[*first] == column.as_slice() {
++                *first
++            } else {
++                *collisions.entry(column.as_slice()).or_insert_with(|| {
++                    unique.push(column);
++                    unique.len() - 1
++                })
++            }
++        })
++        .collect();
++    let lde: Vec<Vec<Fp>> = unique
+         .par_iter()
+         .map(|coeffs| {
+             let mut flat = vec![Fp::ZERO; n * blowup];
+-            domain.low_degree_extend_into(coeffs, powers, &mut flat);
++            cosets.extend_into(coeffs, &mut flat);
+             flat
+         })
+         .collect();
+-    let width = lde.len();
+-    let leaves = n * blowup;
+-    let mut digests = vec![[0u8; DIGEST_BYTES]; leaves];
+-    // Leaf i is (coset j = i % blowup, position k = i / blowup); hash blocks of positions per coset.
+-    let blocks: Vec<(usize, usize)> = (0..blowup)
+-        .flat_map(|j| (0..n).step_by(ROW_BLOCK).map(move |k0| (j, k0)))
+-        .collect();
+-    let block_digests: Vec<(usize, usize, Vec<Digest>)> = blocks
+-        .par_iter()
+-        .map(|&(j, k0)| {
+-            let rows = ROW_BLOCK.min(n - k0);
+-            let mut tile = vec![0u8; rows * width * 8];
+-            for (c, column) in lde.iter().enumerate() {
+-                let base = j * n + k0;
+-                for r in 0..rows {
+-                    let offset = (r * width + c) * 8;
+-                    tile[offset..offset + 8].copy_from_slice(&column[base + r].to_le_bytes());
++    let width = column_indices.len();
++    let mut digests = vec![[0u8; DIGEST_BYTES]; n * blowup];
++    // Output index j + blowup*k is position k in coset j. Each worker owns all cosets for a
++    // block of positions and reuses its byte tile when transposing the columns into complete rows.
++    digests
++        .par_chunks_mut(ROW_BLOCK * blowup)
++        .enumerate()
++        .for_each_init(
++            || vec![0u8; ROW_BLOCK.min(n) * width * 8],
++            |tile, (block, output)| {
++                let rows = output.len() / blowup;
++                for j in 0..blowup {
++                    let base = j * n + block * ROW_BLOCK;
++                    pack_commitment_rows(&lde, &column_indices, base, rows, tile);
++                    for (r, row) in output.chunks_exact_mut(blowup).enumerate() {
++                        row[j] = hash_leaf(&tile[r * width * 8..(r + 1) * width * 8]);
++                    }
+                 }
+-            }
+-            let digests = (0..rows)
+-                .map(|r| hash_leaf(&tile[r * width * 8..(r + 1) * width * 8]))
+-                .collect();
+-            (j, k0, digests)
+-        })
+-        .collect();
+-    for (j, k0, block) in block_digests {
+-        for (r, digest) in block.into_iter().enumerate() {
+-            digests[j + blowup * (k0 + r)] = digest;
+-        }
+-    }
++            },
++        );
+     Committed {
+         lde,
++        column_indices,
+         tree: MerkleTree::new(digests),
+     }
+ }
+
+ impl Committed {
++    fn column(&self, c: usize) -> &[Fp] {
++        &self.lde[self.column_indices[c]]
++    }
++
+     fn row(&self, index: usize, n: usize, blowup: usize) -> Vec<Fp> {
+-        let (j, k) = (index % blowup, index / blowup);
+-        self.lde.iter().map(|column| column[j * n + k]).collect()
++        let offset = (index % blowup) * n + index / blowup;
++        self.column_indices
++            .iter()
++            .map(|&c| self.lde[c][offset])
++            .collect()
+     }
+ }
+
+@@ -391,14 +455,14 @@ pub fn prove(
+     let blowup = 1usize << params.log_blowup;
+     let shift = Fp::new(GENERATOR);
+     let domain = Domain::new(log_n);
+-    let powers = CosetPowers::new(&domain, blowup, shift);
++    let cosets = CosetTransforms::new(&domain, blowup, shift);
+     let mut transcript = initial_transcript(circuit, params, statement, &public);
+
+     // Main trace.
+     // The lookup helpers still need the original evaluations after the main commitment.
+     let mut main_coefficients: Vec<_> = main_trace.columns.par_iter().cloned().collect();
+     interpolate_columns(&mut main_coefficients, &domain);
+-    let main = commit_columns(&main_coefficients, &domain, &powers);
++    let main = commit_columns(&main_coefficients, &domain, &cosets);
+     transcript.absorb_digest(b"main-root", &main.tree.root());
+     phases.mark("main commit (LDE+Merkle)");
+
+@@ -485,7 +549,7 @@ pub fn prove(
+     debug_assert_eq!(aux_coefficients.len(), 4 * aux_width);
+     interpolate_columns(&mut aux_coefficients, &domain);
+     phases.mark("logup columns");
+-    let aux = has_lookups.then(|| commit_columns(&aux_coefficients, &domain, &powers));
++    let aux = has_lookups.then(|| commit_columns(&aux_coefficients, &domain, &cosets));
+     if let Some(aux) = &aux {
+         transcript.absorb_digest(b"aux-root", &aux.tree.root());
+     }
+@@ -527,8 +591,8 @@ pub fn prove(
+         let public_coset: Vec<Vec<Fp>> = public_coefficients
+             .par_iter()
+             .map(|coeffs| {
+-                let mut values = coeffs.clone();
+-                domain.forward_on_coset(&mut values, coset_shift);
++                let mut values = vec![Fp::ZERO; n];
++                cosets.evaluate_coset_into(j, coeffs, &mut values);
+                 values
+             })
+             .collect();
+@@ -546,8 +610,8 @@ pub fn prove(
+                 let rows = EVAL_BLOCK.min(n - k0);
+                 // Row-major tile of rows k0..=k0+rows (the last one is the "next" of the block's end).
+                 let mut tile = vec![Fp::ZERO; (rows + 1) * row_width];
+-                for (c, column) in main.lde.iter().enumerate() {
+-                    let coset = &column[j * n..(j + 1) * n];
++                for (c, &index) in main.column_indices.iter().enumerate() {
++                    let coset = &main.lde[index][j * n..(j + 1) * n];
+                     for r in 0..=rows {
+                         tile[r * row_width + c] = coset[(k0 + r) % n];
+                     }
+@@ -561,7 +625,7 @@ pub fn prove(
+                 if let Some(aux) = &aux {
+                     for a in 0..aux_width {
+                         let parts: [&[Fp]; 4] =
+-                            std::array::from_fn(|c| &aux.lde[4 * a + c][j * n..(j + 1) * n]);
++                            std::array::from_fn(|c| &aux.column(4 * a + c)[j * n..(j + 1) * n]);
+                         for r in 0..=rows {
+                             let k = (k0 + r) % n;
+                             aux_tile[r * aux_width + a] =
+@@ -596,7 +660,7 @@ pub fn prove(
+                                 &beta_tables_powers,
+                                 &alphas,
+                             )
+-                                .mul_base(zerofier_inverse),
++                            .mul_base(zerofier_inverse),
+                         );
+                     }
+                 }
+@@ -647,7 +711,7 @@ pub fn prove(
+     }
+     let chunks = low_chunks + high_chunks;
+     debug_assert!(quotient_polys.iter().all(|column| column.len() == n));
+-    let quotient = commit_columns(&quotient_polys, &domain, &powers);
++    let quotient = commit_columns(&quotient_polys, &domain, &cosets);
+     transcript.absorb_digest(b"quotient-root", &quotient.tree.root());
+     phases.mark("quotient commit");
+
+@@ -783,7 +847,7 @@ pub fn prove(
+         .map(|c| {
+             let coeffs: Vec<Fp> = g_z.iter().map(|value| value.0[c]).collect();
+             let mut column = vec![Fp::ZERO; n * blowup];
+-            domain.low_degree_extend_into(&coeffs, &powers, &mut column);
++            cosets.extend_into(&coeffs, &mut column);
+             column
+         })
+         .collect();
+@@ -903,6 +967,57 @@ pub(crate) fn check_main_trace(
+ mod hash_binding_tests {
+     use super::*;
+
++    #[test]
++    fn committed_rows_match_direct_evaluation_in_leaf_order() {
++        for (log_n, blowup) in [(2, 1usize), (4, 4), (7, 2)] {
++            let domain = Domain::new(log_n);
++            let n = domain.size();
++            let shift = Fp::new(GENERATOR);
++            let root = Fp::two_adic_generator(log_n + blowup.trailing_zeros());
++            let cosets = CosetTransforms::new(&domain, blowup, shift);
++            let dense: Vec<_> = (0..n).map(|i| Fp::new((i * i + 11) as u64)).collect();
++            let mut other = dense.clone();
++            other[n / 2] += Fp::ONE;
++            let mut constant = vec![Fp::ZERO; n];
++            constant[0] = Fp::new(17);
++            // Nonadjacent duplicates and distinct polynomials with the same endpoint coefficients.
++            let mut columns = vec![
++                dense.clone(),
++                constant.clone(),
++                other.clone(),
++                dense,
++                other,
++                constant,
++            ];
++            // Nineteen columns exercise two full groups and a remainder in a full row tile.
++            for c in 6..19 {
++                let mut column = columns[c % 3].clone();
++                column[1] = Fp::new(c as u64);
++                columns.push(column);
++            }
++            let matrix = commit_columns(&columns, &domain, &cosets);
++            let mut x = shift;
++            let mut expected_leaves = Vec::new();
++            for i in 0..n * blowup {
++                let row: Vec<Fp> = columns
++                    .iter()
++                    .map(|column| column.iter().rev().fold(Fp::ZERO, |acc, &c| acc * x + c))
++                    .collect();
++                assert_eq!(matrix.row(i, n, blowup), row);
++                let bytes: Vec<_> = row.iter().flat_map(|v| v.to_le_bytes()).collect();
++                expected_leaves.push(hash_leaf(&bytes));
++                x *= root;
++            }
++            assert_eq!(matrix.tree.root(), MerkleTree::new(expected_leaves).root());
++            let empty = commit_columns(&[], &domain, &cosets);
++            assert!(empty.row(0, n, blowup).is_empty());
++            assert_eq!(
++                empty.tree.root(),
++                MerkleTree::new(vec![hash_leaf(&[]); n * blowup]).root()
++            );
++        }
++    }
++
+     #[test]
+     fn coefficient_powers_match_barycentric_evaluation_at_both_openings() {
+         use crate::ntt::barycentric_weights;

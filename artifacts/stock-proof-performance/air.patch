@@ -1,0 +1,483 @@
+diff --git a/crates/iroha_execution_stark/src/air.rs b/crates/iroha_execution_stark/src/air.rs
+--- a/crates/iroha_execution_stark/src/air.rs
++++ b/crates/iroha_execution_stark/src/air.rs
+@@ -5,7 +5,10 @@
+ //! a window of a row-major tile is a buffer without copying. Auxiliary (LogUp) values are extension
+ //! elements: `helpers[0..h] | table helper | accumulator`.
+ 
+-use std::ops::{Add, Mul, Neg, Sub};
++use std::{
++    collections::BTreeMap,
++    ops::{Add, Mul, Neg, Sub},
++};
+ 
+ use crate::circuit::{Circuit, Lin, Var};
+ use crate::field::{Fp, Fp4};
+@@ -314,9 +317,117 @@
+     QuotientShape {
+         low_degree,
+         high_degree,
++    }
++}
++
++/// Challenge-weighted low identities for a base-field quotient row.
++pub(crate) struct LowPlan<'a> {
++    every: LowPolynomial<'a>,
++    transition: LowPolynomial<'a>,
++    accumulator: Option<(usize, Fp4, Fp4)>,
++}
++
++#[derive(Default)]
++struct LowPolynomial<'a> {
++    constant: Fp4,
++    linear: Vec<(u32, Fp4)>,
++    quadratic: Vec<((u32, u32), Fp4)>,
++    products: Vec<(&'a CLin, &'a CLin, Fp4)>,
++    gated: Vec<(&'a CConstraint, Fp4)>,
++}
++
++impl LowPolynomial<'_> {
++    fn evaluate(&self, row: &[Fp]) -> Fp4 {
++        self.constant
++            + Fp4::weighted_sum(self.linear.iter().map(|&(i, w)| (row[i as usize], w)))
++            + Fp4::weighted_sum(
++                self.quadratic
++                    .iter()
++                    .map(|&((i, j), w)| (row[i as usize] * row[j as usize], w)),
++            )
++            + Fp4::weighted_sum(
++                self.products
++                    .iter()
++                    .map(|&(left, right, w)| (left.eval(row) * right.eval(row), w)),
++            )
++            + Fp4::weighted_sum(
++                self.gated
++                    .iter()
++                    .map(|&(constraint, w)| (constraint.eval(row), w)),
++            )
++    }
++}
++
++impl LowPlan<'_> {
++    pub(crate) fn evaluate(&self, row: &[Fp], aux: &[Fp4], next: Fp4) -> (Fp4, Fp4) {
++        let mut every = self.every.evaluate(row);
++        if let Some((helpers, table_per_row, alpha)) = self.accumulator {
++            let sum = aux[..helpers].iter().fold(aux[helpers], |sum, v| sum + *v);
++            every += (next - sum + table_per_row) * alpha;
++        }
++        (every, self.transition.evaluate(row))
++    }
++}
++
++/// Transcript-weighted coefficients for evaluating one LogUp identity on base-field rows.
++struct HelperWeights {
++    /// alpha * beta^d for d = 0..=4.
++    powers: [Fp4; 5],
++    /// -d * alpha * beta^(d - 1) for d = 1..=3, in ascending order.
++    derivative: [Fp4; 3],
++}
++
++impl HelperWeights {
++    /// Given the non-leading coefficients of the monic P, evaluate alpha*(h*P - P').
++    /// The plan sums the derivative of each leading monomial once outside the row loop.
++    #[inline]
++    fn weighted<const N: usize>(&self, h: Fp4, coefficients: [Fp; N]) -> Fp4 {
++        let product = self.powers[N] + Fp4::weighted_sum(coefficients.into_iter().zip(self.powers));
++        let derivative = Fp4::weighted_sum(coefficients[1..].iter().copied().zip(self.derivative));
++        h * product + derivative
+     }
++
++    #[inline]
++    fn evaluate(&self, h: Fp4, values: &[Fp]) -> Fp4 {
++        match *values {
++            [a] => self.weighted(h, [-a]),
++            [a, b] => self.weighted(h, [a * b, -(a + b)]),
++            [a, b, c] => {
++                let (s, p) = (a + b, a * b);
++                self.weighted(h, [-(p * c), p + s * c, -(s + c)])
++            }
++            [a, b, c, d] => {
++                let (s, t) = (a + b, c + d);
++                let (p, q) = (a * b, c * d);
++                self.weighted(h, [p * q, -(s * q + t * p), p + q + s * t, -(s + t)])
++            }
++            _ => unreachable!("helper sizes are 1..=4"),
++        }
++    }
+ }
+ 
++/// Prover-only plan for a single set of challenges and one compiled relation.
++pub(crate) struct BaseHelperPlan<'a> {
++    air: &'a CompiledAir,
++    weights: Vec<HelperWeights>,
++    leading_derivative: Fp4,
++}
++
++impl BaseHelperPlan<'_> {
++    /// Sum all weighted helper identities at one base-field quotient point.
++    pub(crate) fn evaluate(&self, row: &[Fp], aux: &[Fp4]) -> Fp4 {
++        let mut total = self.leading_derivative;
++        let mut values = [Fp::ZERO; 4];
++        for (h, &(start, end)) in self.air.helpers.iter().enumerate() {
++            for (out, lookup) in values.iter_mut().zip(&self.air.lookups[start..end]) {
++                *out = lookup.eval(row);
++            }
++            total += self.weights[h].evaluate(aux[h], &values[..end - start]);
++        }
++        total
++    }
++}
++
+ /// A circuit compiled for evaluation.
+ #[derive(Clone, Debug)]
+ pub struct CompiledAir {
+@@ -469,6 +580,61 @@
+                 sum += *inv;
+             }
+             out.push(sum);
++        }
++    }
++
++    /// Absorb the composition weights into linear coefficients and repeated simple
++    /// monomials once. General products and gated constraints remain in factored form.
++    pub(crate) fn low_plan(&self, alphas: &[Fp4], table_per_row: Fp4) -> LowPlan<'_> {
++        let compile = |transition| {
++            let mut poly = LowPolynomial::default();
++            let mut linear = BTreeMap::<u32, Fp4>::new();
++            let mut quadratic = BTreeMap::<(u32, u32), Fp4>::new();
++            for (constraint, &alpha) in self.constraints.iter().zip(alphas) {
++                if constraint.transition != transition {
++                    continue;
++                }
++                if constraint.gate.is_some() {
++                    poly.gated.push((constraint, alpha));
++                    continue;
++                }
++                poly.constant += alpha.mul_base(constraint.lin.constant);
++                for &(slot, coefficient, _) in &constraint.lin.terms {
++                    *linear.entry(slot).or_default() += alpha.mul_base(coefficient);
++                }
++                for (coefficient, left, right) in &constraint.products {
++                    let weight = alpha.mul_base(*coefficient);
++                    if let ([(i, a, _)], [(j, b, _)]) =
++                        (left.terms.as_slice(), right.terms.as_slice())
++                    {
++                        // (l + ax)(r + by) = lr + arx + bly + abxy.
++                        poly.constant += weight.mul_base(left.constant * right.constant);
++                        *linear.entry(*i).or_default() += weight.mul_base(*a * right.constant);
++                        *linear.entry(*j).or_default() += weight.mul_base(*b * left.constant);
++                        let pair = ((*i).min(*j), (*i).max(*j));
++                        *quadratic.entry(pair).or_default() += weight.mul_base(*a * *b);
++                    } else {
++                        poly.products.push((left, right, weight));
++                    }
++                }
++            }
++            poly.linear = linear.into_iter().filter(|(_, w)| !w.is_zero()).collect();
++            poly.quadratic = quadratic
++                .into_iter()
++                .filter(|(_, w)| !w.is_zero())
++                .collect();
++            poly
++        };
++        LowPlan {
++            every: compile(false),
++            transition: compile(true),
++            accumulator: (!self.lookups.is_empty()).then(|| {
++                (
++                    self.helpers.len(),
++                    table_per_row,
++                    alphas[self.constraints.len()],
++                )
++            }),
+         }
+     }
+ 
+@@ -537,6 +703,40 @@
+         total
+     }
+ 
++    /// Bind the existing composition weights to the lookup powers once per proof.
++    pub(crate) fn base_helper_plan(
++        &self,
++        beta: &BetaPowers,
++        beta_tables: &BetaPowers,
++        alphas: &[Fp4],
++    ) -> BaseHelperPlan<'_> {
++        let mut leading_derivative = Fp4::ZERO;
++        let weights = self
++            .helpers
++            .iter()
++            .enumerate()
++            .map(|(h, &(start, end))| {
++                let alpha = alphas[self.constraints.len() + 1 + h];
++                let beta = if h < self.range_helpers {
++                    beta
++                } else {
++                    beta_tables
++                };
++                let powers = beta.0.map(|power| alpha * power);
++                let degree = end - start;
++                leading_derivative -= powers[degree - 1].mul_base(Fp::new(degree as u64));
++                let derivative =
++                    std::array::from_fn(|i| -powers[i].mul_base(Fp::new((i + 1) as u64)));
++                HelperWeights { powers, derivative }
++            })
++            .collect();
++        BaseHelperPlan {
++            air: self,
++            weights,
++            leading_derivative,
++        }
++    }
++
+     /// Lookups of the range argument (the first lookups of a row); the rest are table lookups.
+     pub fn range_lookups(&self) -> usize {
+         self.helpers
+@@ -565,6 +765,45 @@
+     use super::*;
+ 
+     #[test]
++    fn compiled_low_plan_agrees_with_the_generic_composition_on_arbitrary_rows() {
++        use crate::games::race_v1::{self, Track};
++
++        let mut state = 2753u64;
++        let mut random = || {
++            state ^= state << 13;
++            state ^= state >> 7;
++            state ^= state << 17;
++            Fp::new(state)
++        };
++        for cars in [2, 8] {
++            let circuit = race_v1::circuit(Track::NeonTokyo, cars);
++            let boundary: Vec<_> = (0..circuit.registers.len())
++                .map(|i| i as i64 - 17)
++                .collect();
++            let air = CompiledAir::new(&circuit, &boundary, &boundary, &boundary);
++            for alpha in [Fp4::ZERO, Fp4::ONE, Fp4([5, 7, 11, 13].map(Fp::new))] {
++                let powers: Vec<_> = std::iter::successors(Some(Fp4::ONE), |p| Some(*p * alpha))
++                    .take(air.total_constraints)
++                    .collect();
++                let table = Fp4(std::array::from_fn(|_| random()));
++                let plan = air.low_plan(&powers, table);
++                for _ in 0..8 {
++                    let row: Vec<_> = (0..air.layout().width()).map(|_| random()).collect();
++                    let aux: Vec<_> = (0..air.aux_columns())
++                        .map(|_| Fp4(std::array::from_fn(|_| random())))
++                        .collect();
++                    let next = Fp4(std::array::from_fn(|_| random()));
++                    let ext: Vec<_> = row.iter().copied().map(Fp4::from_base).collect();
++                    assert_eq!(
++                        plan.evaluate(&row, &aux, next),
++                        air.combine_low(&ext, &aux, next, table, &powers)
++                    );
++                }
++            }
++        }
++    }
++
++    #[test]
+     fn quartic_helper_identity_handles_repeated_values_and_roots() {
+         let helper = Fp4([5, 6, 7, 8].map(Fp::new));
+         for values in [
+@@ -584,6 +823,45 @@
+     }
+ 
+     #[test]
++    fn weighted_base_helpers_match_extension_evaluation() {
++        use crate::games::race_v1::{Track, circuit};
++        for per in 1..=4 {
++            let mut stock = circuit(Track::NeonTokyo, 2);
++            stock.lookups_per_helper = per;
++            let initial = vec![0; stock.registers.len()];
++            let air = CompiledAir::new(&stock, &initial, &initial, &initial);
++            let value = |i: usize| {
++                Fp4(std::array::from_fn(|j| {
++                    Fp::new((19 * i + 7 * j + 3) as u64)
++                }))
++            };
++            let alphas: Vec<_> = (0..air.total_constraints).map(value).collect();
++            let aux: Vec<_> = (0..air.aux_columns()).map(value).collect();
++            for (range, table) in [
++                (Fp4::ZERO, value(1)),
++                (value(4), Fp4::ZERO),
++                (value(8), value(5)),
++            ] {
++                let beta = BetaPowers::new(range);
++                let beta_tables = BetaPowers::new(table);
++                let plan = air.base_helper_plan(&beta, &beta_tables, &alphas);
++                for row in [
++                    vec![Fp::ZERO; air.layout().width()],
++                    (0..air.layout().width())
++                        .map(|i| -Fp::new(i as u64))
++                        .collect(),
++                ] {
++                    let extension: Vec<_> = row.iter().copied().map(Fp4::from_base).collect();
++                    assert_eq!(
++                        plan.evaluate(&row, &aux),
++                        air.combine_helpers(&extension, &aux, &beta, &beta_tables, &alphas)
++                    );
++                }
++            }
++        }
++    }
++
++    #[test]
+     fn symmetric_helper_identity_matches_the_generic_form() {
+         let beta = Fp4([Fp::new(11), Fp::new(22), Fp::new(33), Fp::new(44)]);
+         let powers = BetaPowers::new(beta);
+diff --git a/crates/iroha_execution_stark/src/prover.rs b/crates/iroha_execution_stark/src/prover.rs
+--- a/crates/iroha_execution_stark/src/prover.rs
++++ b/crates/iroha_execution_stark/src/prover.rs
+@@ -124,7 +124,42 @@
+         for (r, value) in lde[index][base..base + rows].iter().enumerate() {
+             let offset = (r * width + c) * 8;
+             tile[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
++        }
++    }
++}
++
++/// Transposes consecutive rows of one quotient coset and appends the successor of the last row.
++/// The final block wraps to row zero. Groups of eight columns write adjacent row entries.
++fn pack_quotient_rows(columns: &[&[Fp]], start: usize, rows: usize, n: usize, tile: &mut [Fp]) {
++    let width = columns.len();
++    if width == 0 {
++        return;
++    }
++    let (body, next) = tile.split_at_mut(rows * width);
++    let next_row = (start + rows) % n;
++    let (groups, remaining) = columns.as_chunks::<8>();
++    for (g, group) in groups.iter().enumerate() {
++        let offset = 8 * g;
++        let sources = group.map(|column| &column[start..start + rows]);
++        for (r, row) in body.chunks_exact_mut(width).enumerate() {
++            let dest = &mut row[offset..offset + 8];
++            for (value, column) in dest.iter_mut().zip(sources.iter()) {
++                *value = column[r];
++            }
++        }
++        for (value, column) in next[offset..offset + 8].iter_mut().zip(group) {
++            *value = column[next_row];
++        }
++    }
++    for (c, &column) in remaining.iter().enumerate() {
++        let offset = groups.len() * 8 + c;
++        for (row, &value) in body
++            .chunks_exact_mut(width)
++            .zip(&column[start..start + rows])
++        {
++            row[offset] = value;
+         }
++        next[offset] = column[next_row];
+     }
+ }
+ 
+@@ -563,9 +598,11 @@
+         alphas.push(acc);
+         acc *= alpha;
+     }
++    let low_plan = air.low_plan(&alphas, table_per_row);
+     let shape = air.shape();
+     let beta_powers = BetaPowers::new(beta);
+     let beta_tables_powers = BetaPowers::new(beta_tables);
++    let helper_plan = air.base_helper_plan(&beta_powers, &beta_tables_powers, &alphas);
+     let (low_chunks, high_chunks) = (shape.low_chunks(), shape.high_chunks());
+     let q_low_log = quotient_log_blowup(shape.low_degree);
+     let q_high_log = if high_chunks > 0 {
+@@ -602,6 +639,12 @@
+             .ok_or(ProveError::BadSample)?;
+         let layout = air.layout();
+         let row_width = layout.row();
++        let columns: Vec<&[Fp]> = main
++            .column_indices
++            .iter()
++            .map(|&index| &main.lde[index][j * n..(j + 1) * n])
++            .chain(public_coset.iter().map(Vec::as_slice))
++            .collect();
+         let block_values: Vec<(usize, Vec<Fp4>, Vec<Fp4>)> = (0..n)
+             .step_by(EVAL_BLOCK)
+             .collect::<Vec<_>>()
+@@ -610,24 +653,14 @@
+                 let rows = EVAL_BLOCK.min(n - k0);
+                 // Row-major tile of rows k0..=k0+rows (the last one is the "next" of the block's end).
+                 let mut tile = vec![Fp::ZERO; (rows + 1) * row_width];
+-                for (c, &index) in main.column_indices.iter().enumerate() {
+-                    let coset = &main.lde[index][j * n..(j + 1) * n];
+-                    for r in 0..=rows {
+-                        tile[r * row_width + c] = coset[(k0 + r) % n];
+-                    }
+-                }
+-                for (p, column) in public_coset.iter().enumerate() {
+-                    for r in 0..=rows {
+-                        tile[r * row_width + layout.main + p] = column[(k0 + r) % n];
+-                    }
+-                }
++                pack_quotient_rows(&columns, k0, rows, n, &mut tile);
+                 let mut aux_tile = vec![Fp4::ZERO; (rows + 1) * aux_width];
+                 if let Some(aux) = &aux {
+                     for a in 0..aux_width {
+                         let parts: [&[Fp]; 4] =
+                             std::array::from_fn(|c| &aux.column(4 * a + c)[j * n..(j + 1) * n]);
+                         for r in 0..=rows {
+-                            let k = (k0 + r) % n;
++                            let k = (k0 + r) & (n - 1);
+                             aux_tile[r * aux_width + a] =
+                                 Fp4([parts[0][k], parts[1][k], parts[2][k], parts[3][k]]);
+                         }
+@@ -645,22 +678,16 @@
+                         } else {
+                             Fp4::ZERO
+                         };
+-                        let (every, transition) =
+-                            air.combine_low(row, aux_row, accumulator_next, table_per_row, &alphas);
++                        let (every, transition) = low_plan.evaluate(row, aux_row, accumulator_next);
+                         let x = coset_shift * domain.element(k);
+-                        let numerator = every + transition * Fp4::from_base(x - last_point);
++                        let numerator = every + transition.mul_base(x - last_point);
+                         low.push(numerator.mul_base(zerofier_inverse));
+                     }
+                     if in_high {
+                         high.push(
+-                            air.combine_helpers(
+-                                row,
+-                                aux_row,
+-                                &beta_powers,
+-                                &beta_tables_powers,
+-                                &alphas,
+-                            )
+-                            .mul_base(zerofier_inverse),
++                            helper_plan
++                                .evaluate(row, aux_row)
++                                .mul_base(zerofier_inverse),
+                         );
+                     }
+                 }
+@@ -966,6 +993,28 @@
+ #[cfg(test)]
+ mod hash_binding_tests {
+     use super::*;
++
++    #[test]
++    fn quotient_tiles_include_the_successor_at_the_domain_boundary() {
++        for n in [4, 64] {
++            for width in [0, 2, 8, 19] {
++                let columns: Vec<Vec<_>> = (0..width)
++                    .map(|c| (0..n).map(|r| Fp::new((c * n + r + 1) as u64)).collect())
++                    .collect();
++                let slices: Vec<_> = columns.iter().map(Vec::as_slice).collect();
++                for start in (0..n).step_by(EVAL_BLOCK) {
++                    let rows = EVAL_BLOCK.min(n - start);
++                    let mut tile = vec![Fp::ZERO; (rows + 1) * width];
++                    pack_quotient_rows(&slices, start, rows, n, &mut tile);
++                    for r in 0..=rows {
++                        for c in 0..width {
++                            assert_eq!(tile[r * width + c], columns[c][(start + r) % n]);
++                        }
++                    }
++                }
++            }
++        }
++    }
+ 
+     #[test]
+     fn committed_rows_match_direct_evaluation_in_leaf_order() {
