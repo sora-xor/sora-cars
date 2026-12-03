@@ -7,12 +7,11 @@ import type { PixelPalette } from './palette';
  * Stage contract of the pixel-art renderer. Stages run in order at art
  * resolution between the supersampled scene render and the final upscale:
  *
- *   scene (HDR, MSAA) -> resolve -> normals -> [surface, reflect] -> grade -> quantize
+ *   scene (HDR, MSAA) -> resolve -> normals -> [surface, reflect, gi] -> grade -> quantize
  *     -> [temporal] -> [lines, glints, glow, cleanup] -> [sparkle] -> [debug] -> upscale
  *
  * Stages communicate through shared uniforms rather than direct references:
- *  - `hdr`: current linear HDR art colour (resolve output; the reflect stage
- *    composites wet-ground reflections into its own target and rebinds it);
+ *  - `hdr`: current linear HDR art colour, rebound after resolve, reflect and GI;
  *  - `image`: current paletted art image, RGBA8 sRGB with the palette index in
  *    alpha (index / 255). Stages that rewrite it draw into
  *    frame.beginImageWrite() and then call frame.endImageWrite().
@@ -23,6 +22,8 @@ export interface PixelArtStage {
   setSize(grid: PixelArtGrid): void;
   /** Optional per-frame reset, called for every stage (enabled or not) before any stage renders. */
   beginFrame?(frame: PixelArtFrame): void;
+  /** Submit all program variants during compile-only preparation, including those currently bypassed. */
+  prepare?(frame: PixelArtFrame): void;
   render(frame: PixelArtFrame): void;
   dispose(): void;
 }
@@ -66,6 +67,8 @@ export interface PixelArtSharedUniforms {
   resolvedColor: U<THREE.Texture | null>;
   /** x: linear depth (m); y: coverage of the owning set; z: nearest depth in the cell; w: sky fraction. */
   resolvedData: U<THREE.Texture | null>;
+  /** R8: asphalt sample count in the low nibble, water sample count in the high nibble. */
+  materialCoverage: U<THREE.Texture | null>;
   /** xyz: world-space normal reconstructed at art resolution; w: 1 on geometry, 0 on sky. */
   normals: U<THREE.Texture | null>;
   hdr: U<THREE.Texture | null>;
@@ -135,6 +138,7 @@ export function createSharedUniforms(): PixelArtSharedUniforms {
     artCameraWorld: { value: new THREE.Matrix4() },
     artPreviousViewProjection: { value: new THREE.Matrix4() }, artHasPrevious: { value: 0 }, artTime: { value: 0 },
     sceneColor: { value: null }, sceneDepth: { value: null }, resolvedColor: { value: null }, resolvedData: { value: null },
+    materialCoverage: { value: null },
     normals: { value: null }, hdr: { value: null }, graded: { value: null }, accumulated: { value: null }, artAccumReady: { value: 0 }, artAccumOffset: { value: 0 }, image: { value: null }, marks: { value: null },
     anchors: { value: null }, surfaceFields: { value: null }, artSurfaceReady: { value: 0 }, history: { value: null },
     artHistoryReady: { value: 0 }, cars: { value: null }, artCarsReady: { value: 0 }, groundFields: { value: null },
@@ -165,14 +169,17 @@ export function artTarget(type: THREE.TextureDataType, name: string, count = 1):
   return target;
 }
 
-/** The cell resolve: colour (0) in half float (HDR, and half the bandwidth), depth and coverage (1) in float. */
+/** Each art cell stores HDR colour, full-precision depth data and one byte of material coverage. */
 function resolveTarget(): THREE.WebGLRenderTarget {
-  const target = artTarget(THREE.FloatType, 'SORA pixel-art cell resolve', 2);
+  const target = artTarget(THREE.FloatType, 'SORA pixel-art cell resolve', 3);
   target.textures[0]!.type = THREE.HalfFloatType;
+  target.textures[2]!.format = THREE.RedFormat;
+  target.textures[2]!.type = THREE.UnsignedByteType;
   return target;
 }
 
-export function createTargets(renderer: THREE.WebGLRenderer): PixelArtTargets {
+/** The supersampled scene target (linear HDR colour and a depth texture) with `samples` MSAA samples. */
+export function createSceneTarget(samples: number): THREE.WebGLRenderTarget {
   const depth = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   depth.name = 'SORA pixel-art scene depth';
   depth.minFilter = depth.magFilter = THREE.NearestFilter;
@@ -180,10 +187,15 @@ export function createTargets(renderer: THREE.WebGLRenderer): PixelArtTargets {
     type: THREE.HalfFloatType, format: THREE.RGBAFormat,
     minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
     depthBuffer: true, depthTexture: depth, resolveDepthBuffer: true, stencilBuffer: false,
-    generateMipmaps: false, samples: Math.min(4, renderer.capabilities.maxSamples),
+    generateMipmaps: false, samples,
   });
   scene.texture.name = 'SORA pixel-art scene linear HDR';
   scene.texture.colorSpace = THREE.LinearSRGBColorSpace;
+  return scene;
+}
+
+export function createTargets(renderer: THREE.WebGLRenderer) {
+  const scene = createSceneTarget(Math.min(4, renderer.capabilities.maxSamples));
   const lut = artTarget(THREE.UnsignedByteType, 'SORA pixel-art OKLab palette LUT');
   lut.setSize(LUT_ATLAS, LUT_ATLAS);
   return {
@@ -193,7 +205,7 @@ export function createTargets(renderer: THREE.WebGLRenderer): PixelArtTargets {
     graded: artTarget(THREE.HalfFloatType, 'SORA pixel-art graded OKLab'),
     images: [artTarget(THREE.UnsignedByteType, 'SORA pixel-art image A'), artTarget(THREE.UnsignedByteType, 'SORA pixel-art image B')],
     lut,
-  };
+  } satisfies PixelArtTargets;
 }
 
 export function stageMaterial(name: string, shared: PixelArtSharedUniforms, fragment: string,
@@ -298,41 +310,53 @@ export function createResolveStage(shared: PixelArtSharedUniforms) {
 uniform float depthTolerance;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outData;
+layout(location = 2) out float outCoverage;
 void main() {
-  ivec2 origin = artCell() * artSupersample;
-  int s = artSupersample, n = s * s, need = (n + 2) / 3;
-  float z[9]; vec3 c[9]; bool used[9];
+  const int s = RESOLVE_SIDE, n = s * s, need = (n + 2) / 3;
+  ivec2 origin = artCell() * s;
+  float z[n]; vec3 c[n];
   float sky = 0., nearest = 1e20;
-  for (int i = 0; i < 9; i++) {
-    used[i] = i >= n;
-    if (i >= n) { z[i] = 0.; c[i] = vec3(0.); continue; }
+  float coverage = 0.;
+  for (int i = 0; i < n; i++) {
     ivec2 p = origin + ivec2(i % s, i / s);
     float depth = texelFetch(sceneDepth, p, 0).r;
     sky += step(1., depth);
     z[i] = artLinearDepth(depth);
-    c[i] = max(texelFetch(sceneColor, p, 0).rgb, vec3(0.));
+    vec4 sampleColor = texelFetch(sceneColor, p, 0);
+    c[i] = max(sampleColor.rgb, vec3(0.));
+    // MSAA can mix material alpha at silhouettes. Each count is at most nine and fits in four bits.
+    coverage += step(.84, sampleColor.a) * step(sampleColor.a, .91) + 16. * step(sampleColor.a, .75);
     nearest = min(nearest, z[i]);
   }
   vec3 color = vec3(0.); float depth = 0., peak = 0.; int owner = 0, largest = 0;
   vec3 largestColor = vec3(0.); float largestDepth = 0., largestPeak = 0.;
-  for (int layer = 0; layer < 9; layer++) {
-    float front = 1e20;
-    for (int i = 0; i < 9; i++) if (!used[i]) front = min(front, z[i]);
-    if (front >= 1e20) break;
+  float front = nearest;
+  for (int layer = 0; layer < n && front < 1e20; layer++) {
     float limit = front + front * depthTolerance + .01;
+    float nextFront = 1e20;
     int count = 0; vec3 sum = vec3(0.); float zSum = 0., zMax = 0.;
-    for (int i = 0; i < 9; i++) {
-      if (used[i] || z[i] > limit) continue;
-      used[i] = true; count++; sum += c[i]; zSum += z[i]; zMax = max(zMax, artLuminance(c[i]));
+    // Layers are disjoint depth intervals. While summing this one, find the nearest sample of the next.
+    for (int i = 0; i < n; i++) {
+      if (z[i] < front) continue;
+      if (z[i] > limit) { nextFront = min(nextFront, z[i]); continue; }
+      count++; sum += c[i]; zSum += z[i]; zMax = max(zMax, artLuminance(c[i]));
     }
     if (count >= need) { owner = count; color = sum / float(count); depth = zSum / float(count); peak = zMax; break; }
     if (count > largest) { largest = count; largestColor = sum / float(count); largestDepth = zSum / float(count); largestPeak = zMax; }
+    front = nextFront;
   }
   if (owner == 0) { owner = largest; color = largestColor; depth = largestDepth; peak = largestPeak; }
   outColor = vec4(color, peak);
   outData = vec4(depth, float(owner) / float(n), nearest, sky / float(n));
+  outCoverage = coverage / 255.;
 }`, { depthTolerance });
   const stage = drawStage('resolve', material, frame => frame.targets.resolved);
+  material.defines.RESOLVE_SIDE = 2;
+  stage.setSize = ({ supersample }) => {
+    if (material.defines.RESOLVE_SIDE === supersample) return;
+    material.defines.RESOLVE_SIDE = supersample;
+    material.needsUpdate = true;
+  };
   return { stage, depthTolerance };
 }
 
@@ -558,7 +582,7 @@ void main() {
 }`, uniforms);
   const draw = drawStage('grade', material, frame => frame.targets.graded,
     frame => { frame.uniforms.graded.value = frame.targets.graded.texture; });
-  /** Set by a stage that already graded this frame (the reflect composite): the grade pass is skipped. */
+  /** The reflect or GI composite sets this when it has already graded the frame. */
   const done = { value: false };
   const stage: PixelArtStage = {
     name: 'grade', enabled: true,
@@ -613,12 +637,14 @@ void main() {
 }
 
 export const PIXEL_ART_DEBUG_VIEWS = ['final', 'scene', 'resolve', 'grade', 'index', 'ramp', 'depth', 'normal',
-  'coverage', 'offset', 'peak', 'lut', 'marks', 'wet', 'reflect', 'held', 'cars', 'ground', 'foliage', 'accum'] as const;
+  'coverage', 'offset', 'peak', 'lut', 'marks', 'wet', 'reflect', 'held', 'cars', 'ground', 'foliage', 'accum', 'gi'] as const;
 export type PixelArtDebugView = typeof PIXEL_ART_DEBUG_VIEWS[number];
 
 /** Visualises an intermediate buffer as an art-resolution RGBA8 image. */
-export function createDebugStage(shared: PixelArtSharedUniforms, bandUniforms: Record<string, THREE.IUniform>) {
+export function createDebugStage(shared: PixelArtSharedUniforms, bandUniforms: Record<string, THREE.IUniform>,
+  gi: { input: THREE.IUniform<THREE.Texture | null>; output: THREE.Texture }) {
   const view = { value: 0 };
+  const debugHdr = { value: shared.hdr.value };
   const debugAux = { value: null as THREE.Texture | null };
   const target = artTarget(THREE.UnsignedByteType, 'SORA pixel-art debug view');
   const material = stageMaterial('SORA pixel-art debug view', shared, /* glsl */ `
@@ -626,8 +652,7 @@ ${THREE.ShaderChunk.tonemapping_pars_fragment}
 ${lutAddress}
 ${PIXEL_ART_BAND_OFFSET}
 uniform int debugView;
-// The history of the 'held' view or the accumulation of the 'accum' view (one
-// sampler: the debug shader is at WebGL 2's 16-unit limit).
+// Reuse this unit for temporal history, accumulation or the pre-GI colour.
 uniform sampler2D debugAux;
 layout(location = 0) out vec4 outDebug;
 vec3 falseColor(float t) { return .5 + .5 * cos(6.28318 * (t + vec3(0., .33, .67))); }
@@ -700,12 +725,27 @@ void main() {
     float w = artAccumReady > .5 ? texelFetch(debugAux, cell, 0).w : 0.;
     vec3 art = texelFetch(image, cell, 0).rgb * .3;
     c = w > 0. ? vec3(.1, .75, .2) : w < 0. ? vec3(.8, .12, .1) : art;
+  } else if (debugView == 20) {
+    // GI stores the post-bounce HDR in half floats. Round the baseline to the
+    // same precision so protected emitters have exactly zero diagnostic light.
+    vec4 before = texelFetch(debugAux, cell, 0);
+    vec3 baseline = vec3(unpackHalf2x16(packHalf2x16(before.rg)), unpackHalf2x16(packHalf2x16(before.ba)).x);
+    vec3 indirect = texelFetch(hdr, cell, 0).rgb - baseline;
+    c = artLinearToDisplay(NeutralToneMapping(max(indirect, vec3(0.))));
   }
   outDebug = vec4(c, 1.);
-}`, { ...bandUniforms, debugView: view, toneMappingExposure: { value: 1 }, debugAux });
-  /** Binds the view's own buffer (held: the temporal history; accum: the accumulation). */
+}`, { ...bandUniforms, hdr: debugHdr, debugView: view, toneMappingExposure: { value: 1 }, debugAux });
   const prepare = () => {
-    debugAux.value = PIXEL_ART_DEBUG_VIEWS[view.value] === 'accum' ? shared.accumulated.value : shared.history.value;
+    const name = PIXEL_ART_DEBUG_VIEWS[view.value];
+    debugHdr.value = shared.hdr.value;
+    debugAux.value = name === 'accum' ? shared.accumulated.value : shared.history.value;
+    if (name === 'gi') {
+      // When bypassed, subtract this frame's HDR from itself. No stale GI target is read.
+      debugAux.value = gi.input.value ?? shared.hdr.value;
+      if (gi.input.value) debugHdr.value = gi.output;
+    } else if (name === 'reflect' && gi.input.value) {
+      debugHdr.value = gi.input.value;
+    }
   };
   const stage: PixelArtStage = {
     name: 'debug', enabled: false,
@@ -739,6 +779,11 @@ void main() {
   // The blend band shrinks to nothing for ~2-pixel cells, where one blended
   // pixel in two would read as blur rather than as an anti-aliased cell edge.
   vec2 band = upscaleSoftness * clamp((scale - 2.25) / .75, 0., 1.);
+  // A hard edge on both axes selects exactly one of the four neighbouring cells.
+  if (all(lessThanEqual(band, vec2(.05)))) {
+    outColor = vec4(texelAt(ivec2(base) + ivec2(step(vec2(.5), f))), 1.);
+    return;
+  }
   vec2 w = vec2(band.x > .05 ? clamp((f.x - .5) * scale.x / band.x + .5, 0., 1.) : step(.5, f.x),
     band.y > .05 ? clamp((f.y - .5) * scale.y / band.y + .5, 0., 1.) : step(.5, f.y));
   ivec2 b = ivec2(base);

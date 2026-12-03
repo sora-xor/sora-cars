@@ -95,21 +95,16 @@ brings back the earlier local model for comparison. See
 
 ## 物語 / Story
 
-Japan, 1986. Aki Soramoto and the SORA Motor Club follow the paper trail behind
-a threat to their workshop. Seventeen chapters across three acts bring six
-friends and three rivals into a fictional struggle over credit, redevelopment and
-who gets to decide a neighborhood's future. Twelve chapters race the three
-Arcade circuits. Five race the 1986 street routes, woven in before the finale,
-each with its own cutscenes and town theme:
+Yokohama, 1986. Aki Soramoto has repair bookings through Saturday. Her
+bank will finance the land beside her workshop while its broken lift waits.
+When a developer offers her six lifts, she promises a bench to a boy who
+has already picked out the paint. His neighbor's shop stands on the same plot.
 
-- the Irohazaka climb to the Akechidaira teahouse;
-- Tokyo's dawn run from the great torii at Kudan;
-- Aizu-Wakamatsu, where Ren answers to a relay host;
-- Kyoto, where the records reach Gion and Keage;
-- Nara, where Jun finds his old drummer.
-
-Street chapters race equal cars for no prize money. The rest of the 49-location
-expansion remains separate work.
+The eighteen chapters span three acts, twelve Arcade races and five street
+races in Irohazaka, Tokyo, Aizu-Wakamatsu, Kyoto and Nara. A sixth street
+chapter, **Two places set**, puts Aki at the wheel of Daichi’s bread delivery.
+Load at the bakery, collect the outer-quay stamp and return to the Yokohama
+depot. Daichi takes the carbon copy to the next day’s hearing.
 
 Choose **物語 / STORY** for Japanese dialogue with English subtitles, changing
 pixel-art scenes, animated radio equipment, rain, reflections and camera shots.
@@ -117,8 +112,8 @@ Enter/A, or a click or tap on the picture or dialogue box, advances dialogue; Le
 returns to the previous line; L opens the dialogue log; P pauses scene motion;
 Escape closes the log, and pressing Escape or Skip twice skips the scene. Captions
 mark phone calls, flashbacks and time jumps. Cleared chapters add clues to the
-workshop file. Podium finishes unlock chapters; the harbor showdown also requires
-finishing ahead of Toru Amamiya. The after-race scene states the result, and the
+workshop file. Races require a podium, and the harbor showdown also requires
+finishing ahead of Toru Amamiya. Completing the bread round unlocks the hearing. The after-race scene states the result, and the
 results lead on to the next chapter after a clear; after a miss, Retry goes straight
 back to the pre-race garage without replaying the introduction. Local progress does not mint
 NFTs or move XOR. Each chapter now has an optional **工房の寄り道 / Workshop
@@ -186,6 +181,10 @@ Goldilocks/Fp4, BLAKE2b-384 Stock proof commitments, DEEP linking, range constra
 security target separately. Its download is explicitly a teaching bundle and
 cannot be used to settle a race. See [workshop mathematics](docs/proof-workshop.md)
 and [independent settlement verification](docs/finalized-settlement.md).
+
+The December Stock proof studies measure the cost of generating and verifying
+full-length race proofs. Each includes the native patch and proof-equivalence
+checks. [Witnesses and polynomial composition](artifacts/stock-proof-performance/composition.md) · [Trace extensions and Merkle commitments](artifacts/stock-proof-performance/trace-extension.md) · [Nonce search](artifacts/stock-proof-performance/grinding.md) · [Constraint evaluation](artifacts/stock-proof-performance/air.md) · [Trace commitments and memory](artifacts/stock-proof-performance/commitments.md) · [Proving and verification arithmetic](artifacts/stock-proof-performance/december.md)
 
 The native street computation has a [documented bit-reference baseline](world/native/STAGED_CONSTRAINTS.md)
 with fixed polynomial, carry and public-boundary checks. Shared exact ROM
@@ -625,7 +624,7 @@ Vite uses relative assets and the final site is intended for a native CID-only S
 
 ### SORA RECORDS soundtrack collection
 
-Open `#/soundtrack` for all 25 original compositions, individual illustrated sleeves and 30-second previews. Each released edition costs 1 XOR, with network fees reviewed separately in the wallet. A received NFT grants the bundled perpetual, royalty-free, non-exclusive personal/commercial license and enables full WAV/MP3, artwork and license downloads after fresh ownership and file-integrity checks.
+Open `#/soundtrack` for 31 recordings, each with a 30-second preview and two collectible sleeves. Record SR-031, **二人ぶんの朝ごはん / Two Places Set**, is the theme from Daichi’s Yokohama bread round. Each released edition costs 1 XOR, with network fees reviewed separately in the wallet. A received NFT grants the bundled perpetual, royalty-free, non-exclusive personal/commercial license and enables full WAV/MP3, artwork and license downloads after fresh ownership and file-integrity checks.
 
 The storefront remains in release-preparation mode until `VITE_MUSIC_COLLECTION`, the pinned application/XOR identities and native market qualification are supplied. There are no fabricated mints, offers or local ownership receipts. Read [release goals](docs/soundtrack-goals.md), [music market setup](docs/music-market.md), [full-size publication evidence](docs/soundtrack-publication.md), and the [full license](public/assets/music/sora-music-license-v1.txt).
 

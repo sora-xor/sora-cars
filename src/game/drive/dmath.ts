@@ -12,7 +12,8 @@ const HALF_PI = 1.5707963267948966;
 
 /** Wrap an angle to [−π, π]. */
 export function wrapAngle(angle: number): number {
-  return angle - TAU * Math.round(angle / TAU);
+  // Inside the principal interval the rounded turn count is zero. Preserve its +0 result at the origin.
+  return angle >= -PI && angle < PI ? angle + 0 : angle - TAU * Math.round(angle / TAU);
 }
 
 /** Taylor series about zero, valid on [−π/2, π/2]. */
@@ -23,6 +24,7 @@ function sinCore(x: number): number {
 }
 
 export function sin(angle: number): number {
+  if (angle >= -HALF_PI && angle <= HALF_PI) return sinCore(angle + 0);
   const x = wrapAngle(angle);
   if (x > HALF_PI) return sinCore(PI - x);
   if (x < -HALF_PI) return sinCore(-PI - x);
@@ -30,7 +32,9 @@ export function sin(angle: number): number {
 }
 
 export function cos(angle: number): number {
-  return sin(angle + HALF_PI);
+  const shifted = angle + HALF_PI;
+  if (shifted >= 0 && shifted <= PI) return sinCore(shifted > HALF_PI ? PI - shifted : shifted);
+  return sin(shifted);
 }
 
 /** atan on [−1, 1]: two half-angle reductions, then a short odd series. */
@@ -38,8 +42,11 @@ function atanUnit(t: number): number {
   let x = t / (1 + Math.sqrt(1 + t * t));
   x = x / (1 + Math.sqrt(1 + x * x));
   const x2 = x * x;
-  let sum = 0;
-  for (let n = 21; n >= 1; n -= 2) sum = 1 / n - x2 * sum;
+  // Fixed Horner coefficients avoid dividing by each odd denominator on every tyre calculation.
+  let sum = 1 / 17 - x2 * (1 / 19 - x2 * (1 / 21));
+  sum = 1 / 11 - x2 * (1 / 13 - x2 * (1 / 15 - x2 * sum));
+  sum = 1 / 5 - x2 * (1 / 7 - x2 * (1 / 9 - x2 * sum));
+  sum = 1 - x2 * (1 / 3 - x2 * sum);
   return 4 * x * sum;
 }
 

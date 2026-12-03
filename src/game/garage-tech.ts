@@ -33,7 +33,7 @@ export const TECH_BRANCHES: readonly TechBranch[] = [
   { id: 'body', name: { ja: 'ボディ', en: 'BODY' }, crew: 'yui', role: { ja: '接触や衝突に負けない。集団の中で速い。', en: 'Shrugs off contact and impacts. Quick in traffic.' } },
 ];
 export const TECH_NODES: readonly TechNode[] = [
-  { id: 'engine-intake', branch: 'engine', tier: 1, cost: 7000, requires: [], bestFor: 'everyone', effects: { topSpeed: 48, accel: 3 },
+  { id: 'engine-intake', branch: 'engine', tier: 1, cost: 6900, requires: [], bestFor: 'everyone', effects: { topSpeed: 48, accel: 3 },
     name: { ja: '吸排気チューン', en: 'INTAKE & EXHAUST' }, note: { ja: '最高速と加速が少し伸びる。', en: 'A little more top speed and pull.' } },
   { id: 'engine-cams', branch: 'engine', tier: 2, cost: 15000, requires: ['engine-intake'], bestFor: 'everyone', effects: { topSpeed: 60, accel: 4 },
     name: { ja: 'ハイカム＆ポート研磨', en: 'CAMS & PORTED HEAD' }, note: { ja: '回転の上まで力が続く。', en: 'Power that keeps building up the rev range.' } },
@@ -44,7 +44,7 @@ export const TECH_NODES: readonly TechNode[] = [
   { id: 'engine-fulltune', branch: 'engine', tier: 4, cost: 66000, requires: ['turbo-intercooler'], requiresAny: ['engine-highrev', 'engine-torque'], bestFor: 'everyone', effects: { accel: 4, coast: -3, traction: 6 },
     name: { ja: 'フルチューン直6', en: 'FULL-TUNE SIX' }, note: { ja: '組み上げた直6の完成形。どこからでも力強く、アクセルを戻しても速度が落ちにくい。', en: 'The finished, blueprinted straight six: pulls from anywhere and keeps its speed when you lift.' } },
 
-  { id: 'turbo-controller', branch: 'turbo', tier: 1, cost: 7000, requires: [], bestFor: 'boost', effects: { boostCost: -5, boostRecharge: 1 },
+  { id: 'turbo-controller', branch: 'turbo', tier: 1, cost: 6900, requires: [], bestFor: 'boost', effects: { boostCost: -5, boostRecharge: 1 },
     name: { ja: 'ブーストコントローラー', en: 'BOOST CONTROLLER' }, note: { ja: '1回のブーストが長く続き、回復も早い。', en: 'Each burst lasts longer and refills sooner.' } },
   { id: 'turbo-intercooler', branch: 'turbo', tier: 2, cost: 9000, requires: ['turbo-controller'], bestFor: 'boost', effects: { boostRecharge: 1, boostSpeed: 60 },
     name: { ja: 'インタークーラー', en: 'INTERCOOLER' }, note: { ja: 'ブーストの回復が早く、少し強い。', en: 'Faster refill and a little more boost speed.' } },
@@ -66,7 +66,7 @@ export const TECH_NODES: readonly TechNode[] = [
   { id: 'chassis-lsd', branch: 'chassis', tier: 4, cost: 95000, requires: ['turbo-controller'], requiresAny: ['chassis-touge', 'chassis-rally'], bestFor: 'drift', effects: { driftCharge: 8, accel: 4, traction: 16 },
     name: { ja: '機械式LSD', en: 'MECHANICAL LSD' }, note: { ja: '立ち上がりが鋭く、ドリフトでターボが溜まる。', en: 'Sharper exits; drifting refills the turbo.' } },
 
-  { id: 'body-cage', branch: 'body', tier: 1, cost: 5000, requires: [], bestFor: 'everyone', effects: { contactLoss: -25, treeLoss: -200, signLoss: -80, traction: 6 },
+  { id: 'body-cage', branch: 'body', tier: 1, cost: 5100, requires: [], bestFor: 'everyone', effects: { contactLoss: -25, treeLoss: -200, signLoss: -80, traction: 6 },
     name: { ja: 'ロールケージ', en: 'ROLL CAGE' }, note: { ja: '接触や衝突のダメージが減り、硬いボディで出だしも鋭い。', en: 'Less damage from contact and impacts; a stiffer shell launches harder.' } },
   { id: 'body-bumpers', branch: 'body', tier: 2, cost: 8000, requires: ['body-cage'], bestFor: 'everyone', effects: { contactLoss: -25, signLoss: -40, traction: 4 },
     name: { ja: '強化バンパー', en: 'REINFORCED BUMPERS' }, note: { ja: '押し合いに強く、立て直しが早い。', en: 'Stronger in a shove; quicker to recover.' } },

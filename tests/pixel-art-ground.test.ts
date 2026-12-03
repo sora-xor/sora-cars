@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { nearestPaletteIndex } from '../src/game/three/pixel-art/linework';
 import { oklch, PIXEL_PALETTE } from '../src/game/three/pixel-art/palette';
 import {
-  createCameraTravel, createLateralTravel, lampColumnScreen, MAX_GROUND_EMITTERS, MAX_HAZARDS, MAX_POOL_LIGHTS,
+  addLampColumnToBins, createCameraTravel, createLateralTravel, lampColumnScreen, MAX_GROUND_EMITTERS, MAX_HAZARDS, MAX_POOL_LIGHTS,
   createStepper, OIL_COLOURS, SURFACE_DEFAULTS, surfaceOptionsFromQuery,
 } from '../src/game/three/pixel-art/surfaces';
 
@@ -62,6 +62,31 @@ test('ground defaults follow the measured dash, fleck and column rules', () => {
   // Twenty lamps ahead and eight shop fronts (84 of WebGL 2's 224 guaranteed fragment uniform vectors); the column
   // reach covers ten lamps a side at the lamps' 22 m spacing.
   assert.ok(MAX_POOL_LIGHTS <= 16 && MAX_GROUND_EMITTERS <= 28 && MAX_GROUND_EMITTERS >= 24 && d.lampColumnFar >= 10 * 22);
+});
+
+test('the lamp index includes every art cell inside a projected reflection column', () => {
+  assert.ok(MAX_GROUND_EMITTERS <= 32, 'each emitter occupies one bit');
+  for (const width of [1, 19, 417, 640, 836]) {
+    const bins = new Uint32Array(32);
+    const emitters = Array.from({ length: MAX_GROUND_EMITTERS }, (_, i) => ({
+      // Include off-screen centres, overlapping wide columns and values rounded to integer cells on upload.
+      x: (i % 8 - 1) * width / 5 - .0000001,
+      half: [1, 2.99999999, 11, width * .6][i % 4]!,
+    }));
+    emitters.forEach(({ x, half }, i) => addLampColumnToBins(bins, i, x, half, width));
+    const expected = new Uint32Array(bins.length);
+    for (let x = 0; x < width; x++) {
+      const bin = Math.floor(x * bins.length / width);
+      emitters.forEach((emitter, i) => {
+        const dx = x - Math.floor(Math.fround(emitter.x));
+        if (Math.abs(dx) <= Math.fround(Math.fround(emitter.half) + 6)) expected[bin] = expected[bin]! | (1 << i);
+      });
+    }
+    for (let x = 0; x < width; x++) {
+      const bin = Math.floor(x * bins.length / width);
+      assert.equal(bins[bin], expected[bin]);
+    }
+  }
 });
 
 test('lamp columns hang under the light, from the ground under it down through its mirror image', () => {

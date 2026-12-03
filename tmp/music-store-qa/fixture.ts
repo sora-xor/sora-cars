@@ -1,7 +1,7 @@
 import '/src/style.css';
 import '/src/ui/music-store.css';
 import { MusicStore } from '/src/ui/music-store.ts';
-import { MUSIC_ITEMS, musicItemMetadata } from '/src/game/music-catalog.ts';
+import { MUSIC_ITEMS, MUSIC_SONGS, musicItemMetadata } from '/src/game/music-catalog.ts';
 import { releaseMusicCatalog } from '/src/chain/catalog.ts';
 import { reviewMusicOffer, resolveMusicNft } from '/src/chain/inventory.ts';
 import { AccountAddress } from '@iroha/iroha-js/address';
@@ -15,7 +15,7 @@ const app = nftContentHashV1({ app: 'EXPLICIT MUSIC STORE TEST FIXTURE' });
 const licensor = 'Explicit test fixture issuer';
 const requestedSong = new URLSearchParams(location.search).get('song');
 const requestedSleeve = new URLSearchParams(location.search).get('sleeve') ?? 'omote';
-const song = MUSIC_ITEMS.find(item => item.file === (requestedSong ?? MUSIC_ITEMS[0].file) && item.sleeve === requestedSleeve);
+const song = MUSIC_ITEMS.find(item => item.file === (requestedSong ?? MUSIC_SONGS.at(-1).file) && item.sleeve === requestedSleeve);
 if (!song) throw new Error('Unknown explicitly requested music fixture song.');
 const catalog = releaseMusicCatalog(JSON.stringify({ domain: 'sora_cars.universal', sellers: [seller], licensor }), app, '62Fk4FPcMuLvW5QjDGNF2a4jAmjM');
 const metadata = musicItemMetadata(song, app, licensor);
@@ -28,6 +28,11 @@ const errors = [], notifications = [], purchases = [], attempts = [];
 let finished = 0;
 async function pause(target) { if (gateTarget === target) await gate; }
 const ownedRecord = () => ({ ...nft, ownedBy: buyer });
+function deliver(record) { items = [...items.filter(item => item.id !== record.id), record]; }
+function deliverOtherSleeve() {
+  const otherSleeve = MUSIC_ITEMS.find(item => item.file === song.file && item.sleeve !== song.sleeve);
+  deliver({ id: 'music_store_fixture_2$sora_cars.universal', ownedBy: buyer, metadata: musicItemMetadata(otherSleeve, app, licensor) });
+}
 const makeClient = () => ({
   config: { toriiUrl: 'https://fixture.invalid', networkId: network, nftCatalog: catalog }, state: { account: buyer },
   listOwnedNfts: async () => { await pause('inventory'); if (inventoryFails) throw new Error('Explicit inventory fixture failure'); return { ownerAccountId: buyer, verification: 'endpoint_reported', items: [...items] }; },
@@ -48,7 +53,7 @@ const makeClient = () => ({
     reviewMusicOffer(q, nft, catalog, network);
     purchases.push({ quote: structuredClone(q), fee: structuredClone(fee), instruction: buildNftMarketInstructionV1('BuyNftV1', { offer: q.offer }) });
     quote = { ...quote, status: { kind: 'purchased', value: buyer }, closed_at_height: '2' };
-    if (delivered) items = [ownedRecord()];
+    if (delivered) deliver(ownedRecord());
     await pause('purchase');
     return { hash: offer.offer_id, status: { fixture: true } };
   },
@@ -62,7 +67,7 @@ const run = action => { void store.action(action).catch(error => errors.push(err
 window.musicStoreHarness = {
   run, refresh: () => run('refresh'), store, song, buyer, seller, custody, licensor, offerId: offer.offer_id,
   view: () => ({ state: store.state, finished, errors: [...errors], notifications: [...notifications], purchases: structuredClone(purchases), attempts: [...attempts], ownerReads }),
-  qualify: value => { qualified = value; }, deliver: () => { delivered = true; items = [ownedRecord()]; }, loseOwnership: () => { items = []; },
+  qualify: value => { qualified = value; }, deliver: () => { delivered = true; deliver(ownedRecord()); }, deliverOtherSleeve, loseOwnership: () => { items = []; },
   failOwnershipRead: n => { failOwnerRead = n; }, failListings: value => { listingFails = value; }, failInventory: value => { inventoryFails = value; },
   beginGate: target => { gateTarget = target; gate = new Promise(resolve => { releaseGate = resolve; }); },
   release: () => { gateTarget = null; releaseGate?.(); },

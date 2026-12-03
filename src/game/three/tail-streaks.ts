@@ -19,6 +19,11 @@ const LAMP = { x: .55, z: -2.02 } as const, WIDTH = .4;
  * under the bumper as the concept's do.
  */
 const UNDER = .9, LENGTH = 7 + UNDER;
+/**
+ * Round 22 (cars): a braking car's streaks run this much longer and wider (the car model's `userData.tailLamp`, as the
+ * pixel-art lamp drawing reads it); 1, 1 draws every streak alike, as before.
+ */
+export const tailBrake = { length: 1.3, width: 1.2 };
 
 export class TailStreaks {
   readonly mesh: THREE.InstancedMesh;
@@ -28,8 +33,11 @@ export class TailStreaks {
   private readonly turn = new THREE.Quaternion();
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly one = new THREE.Vector3(1, 1, 1);
+  private readonly reach = new THREE.Vector3(1, 1, 1);
   /** Scene pixels per art cell while the pixel-art renderer draws (0 otherwise): the streak breaks on art-pixel rows. */
   private readonly artCell = { value: 0 };
+  /** 1 while the pixel-art renderer paints the wet road (round twenty-one, wetPaint): the streak is drawn in its tones. */
+  private readonly paint = { value: 0 };
 
   constructor(capacity = 16) {
     // Flat on the road, running back from the lamp (uv.y 0 at the lamp, 1 at the far end).
@@ -39,16 +47,45 @@ export class TailStreaks {
     this.material.name = 'Wet-road tail lamp streaks';
     this.material.onBeforeCompile = shader => {
       shader.uniforms.tailArtCell = this.artCell;
+      shader.uniforms.tailPaint = this.paint;
       shader.vertexShader = shader.vertexShader.replace('void main() {', 'varying vec2 vStreak;\nvoid main() {\nvStreak = uv;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('void main() {', 'uniform float tailArtCell; varying vec2 vStreak;\nvoid main() {')
+        .replace('void main() {', 'uniform float tailArtCell; uniform float tailPaint; varying vec2 vStreak;\nvoid main() {')
         // A long red streak, as a light mirrored in wet asphalt (the user's concept and the cutscene-style repaint
         // of a race frame): a hot yellow core down its axis near the lamp, saturated red either side, ragged edges
         // row by row and small dark holes through it, more toward the far end; solid out from under the bumper.
         // In pixel art its rows are the art grid's screen rows, and some whole rows go dark: the wet road's ripples
         // break it into horizontal strokes as they break every reflection (refine round 4 waves).
+        // Round twenty-one (the painted wet road; Codex's critique named this mesh as the red ladder under each bumper:
+        // whole art rows dropped to 12%): with tailPaint the streak is a bell about its axis, hottest at the lamp, in
+        // five tones (pink-white core, orange-red, red, deep red, a dark red fringe), broken along ripple bands as the
+        // pixel pass breaks every other reflection: bands two or three art rows deep whose stretches (5-12 cells) shift
+        // sideways, step in level, crack along their first row or, a share of them, drop to dark road. Art cells on
+        // screen, so it holds still under a still car.
         .replace('#include <alphamap_fragment>', /* glsl */ `#include <alphamap_fragment>
-        {
+        if (tailPaint > .5 && tailArtCell > 0.) {
+          vec2 art = floor(gl_FragCoord.xy / tailArtCell);
+          float wander = fract(sin(floor(art.x / 9.) * 91.7) * 43758.5453), wanderNext = fract(sin((floor(art.x / 9.) + 1.) * 91.7) * 43758.5453);
+          float v = art.y / 2.6 + mix(wander, wanderNext, smoothstep(0., 1., fract(art.x / 9.))) * 1.4;
+          float band = floor(v);
+          float span = mix(5., 12., fract(sin(band * 12.9898) * 43758.5453));
+          float stretch = floor((art.x + fract(sin(band * 78.233) * 43758.5453) * span) / span);
+          float roll = fract(sin(dot(vec2(band, stretch), vec2(12.9898, 78.233)) + 17.31) * 43758.5453);
+          float roll2 = fract(sin(dot(vec2(band, stretch), vec2(39.346, 11.135))) * 43758.5453);
+          float cellUv = max(abs(dFdx(vStreak.x)), 1e-5) * tailArtCell;
+          float x = abs(vStreak.x - .5 - floor((roll2 - .5) * 3. + .5) * cellUv) * 2.;
+          float gain = roll < .24 ? mix(.1, .28, roll / .24) : mix(.7, 1.3, (roll - .24) / .76);
+          if (fract(v) * 2.6 < 1. && roll2 < .4) gain *= .14;
+          float level = pow(max(1. - vStreak.y, 0.), 1.15) * exp(-3. * x * x) * (1. - x * x) * gain * 1.2 * smoothstep(0., .04, vStreak.y);
+          // Eased thresholds: with hard steps the tones blinked as the car's own sub-cell motion moved the bell.
+          vec3 tone = vec3(.5, .02, .04) * .28 * smoothstep(.06, .08, level);
+          tone = mix(tone, vec3(.75, .03, .04) * .55, smoothstep(.14, .18, level));
+          tone = mix(tone, vec3(1., .05, .04), smoothstep(.3, .38, level));
+          tone = mix(tone, vec3(1., .14, .07) * 1.5, smoothstep(.55, .69, level));
+          tone = mix(tone, vec3(1., .3, .2) * 1.8, smoothstep(.86, 1.04, level));
+          diffuseColor.rgb = tone;
+          diffuseColor.a *= step(.06, level);
+        } else {
           float row = tailArtCell > 0. ? floor(gl_FragCoord.y / tailArtCell) : floor(vStreak.y * 40.);
           float sway = fract(sin(row * 12.9898) * 43758.5453) - .5, reach = fract(sin(row * 78.233) * 43758.5453);
           float halfWidth = mix(.32, .5, reach) * (1. - .35 * vStreak.y);
@@ -63,7 +100,7 @@ export class TailStreaks {
           diffuseColor.a *= body * (1. - vStreak.y) * 1.3;
         }`);
     };
-    this.material.customProgramCacheKey = () => 'sora-tail-streaks-v7';
+    this.material.customProgramCacheKey = () => 'sora-tail-streaks-v8';
     this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity);
     this.mesh.name = 'Wet-road tail lamp streaks';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
@@ -72,6 +109,9 @@ export class TailStreaks {
 
   /** Scene pixels per art cell while the pixel-art renderer draws, 0 otherwise. */
   setArtCell(pixels: number): void { this.artCell.value = Math.max(0, pixels); }
+
+  /** Whether the pixel-art renderer paints the wet road (PixelArtOptions.wetPaint): the streak takes the painted tones. */
+  setPaint(on: boolean): void { this.paint.value = on ? 1 : 0; }
 
   /** Follow the visible cars; `wetness` (0-1) is the road's; each streak points from its lamp toward `camera`. */
   update(cars: readonly CarModel[], wetness: number, camera: THREE.Vector3): void {
@@ -84,7 +124,8 @@ export class TailStreaks {
         this.lamp.set(side * LAMP.x, .02, LAMP.z + UNDER).applyMatrix4(car.group.matrix);
         // The streak's length runs along its local -Z: turn that toward the camera across the ground.
         this.turn.setFromAxisAngle(this.up, Math.atan2(this.lamp.x - camera.x, this.lamp.z - camera.z));
-        this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, this.one));
+        const braking = (car.group.userData.tailLamp as { braking?: boolean } | undefined)?.braking === true;
+        this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, braking ? this.reach.set(tailBrake.width, 1, tailBrake.length) : this.one));
       }
     }
     this.mesh.count = n;

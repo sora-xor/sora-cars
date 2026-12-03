@@ -8,6 +8,7 @@ import { STORY_SCENES, STORY_ANGLE_ART, STORY_BEAT_ART, resolveStoryFrame } from
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const sourcePaths = [
   'src/game/story-scenes.ts', 'src/game/story-cut-art.json', 'src/game/story.ts',
+  'src/game/story-campaign.ts', 'src/game/story-campaign-roads.ts', 'src/game/story-campaign-delivery.ts',
   ...[1, 2, 3].map(n => `src/game/story-campaign-act${n}.ts`),
 ];
 const snapshot = async () => Object.fromEntries(await Promise.all(sourcePaths.map(async path => [path, sha256(await readFile(path))])));
@@ -22,6 +23,7 @@ const auditPaths = [
   'artifacts/story-expanded-emblem-audit-2026-09-26.json',
   'artifacts/story-office-emblem-audit-2026-10-29.json',
   'artifacts/story-street-chapters-emblem-audit-2026-10-29.json',
+  'artifacts/story-bubble-emblem-audit.json',
 ];
 const audited = new Map();
 const evidence = [];

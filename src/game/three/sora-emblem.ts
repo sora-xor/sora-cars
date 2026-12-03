@@ -15,6 +15,8 @@ export function soraEmblemTexture(url: string, size = 512, ring = .1): THREE.Can
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = size;
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8; texture.name = 'SORA emblem roundel';
+  // The pixel-art car stage reads the ring's share to place the master circle inside the roundel (pixel-art/cars.ts).
+  texture.userData.ring = THREE.MathUtils.clamp(ring, 0, .5);
   const image = new Image();
   image.onload = () => {
     const context = canvas.getContext('2d')!, r = size / 2, inner = r * (1 - THREE.MathUtils.clamp(ring, 0, .5));

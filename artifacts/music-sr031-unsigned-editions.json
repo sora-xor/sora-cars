@@ -1,0 +1,198 @@
+{
+  "schema": "sora-cars.music-editions.unsigned.v1",
+  "artist": "SORA Cars",
+  "catalog_number": "SR-031",
+  "state": "unsigned-local-candidate",
+  "network_id": "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+  "collection": {
+    "domain": "soracars.universal",
+    "sellers": [
+      "testuﾛ1PｶﾇPwjtｻﾊKﾗﾑｱｻeEｴEHｿhuｺuヰpﾉﾘﾜKﾂヱ1vdHﾍs5PDK5VR"
+    ],
+    "licensor": "SORA Cars"
+  },
+  "application_id": "hash:693800DA263BA37480AA2331B368F90047BB946331BCBB208D77C289CE6AFC8F#1CE8",
+  "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+  "expires_at_height": "105508",
+  "expiry_source": "Inherited from the unsigned Taira candidate. Check future height and unused edition IDs before signing.",
+  "checked_files": {
+    "assets/music/audio/two-places-set.wav": "e9b49dac460da1f5a2749208a801894ac267f9c58fcb02c83a439fd4b000aeea",
+    "assets/music/audio/two-places-set.mp3": "f7f4f2697f35f8092b89633469439782ed424dee767872f7bbc2e691a06fbec9",
+    "assets/music/audio/two-places-set-preview.mp3": "99e03ac334bbb9e28f46fc50d612617b04495bc7829b87feb4ba5e7797df8e09",
+    "assets/music/covers/two-places-set-v1.png": "f56d1655ec206a9b945b7cc13fba4c14eb860a99153f4fad6127042cf77f5dd8",
+    "assets/music/sora-music-license-v1.txt": "f492695f1c9ce7fe4534400dd047af97aa14d587410d152b5249f9efedd20b57",
+    "assets/music/covers/two-places-set-v2.png": "00851cdfa0579e2f03ae7df54b04fde8d9224858c583889772590c681194e843"
+  },
+  "editions": [
+    {
+      "sku": "music-two-places-set",
+      "new_nft": {
+        "id": "track_31_e001$soracars.universal",
+        "content": {
+          "sora_cars": {
+            "version": 1,
+            "application_id": "hash:693800DA263BA37480AA2331B368F90047BB946331BCBB208D77C289CE6AFC8F#1CE8",
+            "sku": "music-two-places-set",
+            "kind": "music"
+          },
+          "name": "二人ぶんの朝ごはん［表］",
+          "subtitle": "Two Places Set — OMOTE",
+          "sleeve": {
+            "id": "omote",
+            "name": "表",
+            "name_en": "OMOTE",
+            "side": "FRONT SLEEVE"
+          },
+          "artist": "SORA Cars",
+          "description": "横浜、朝のパン便。弟は卵焼きの端を兄に残して、仕事に出た。",
+          "description_en": "On the Yokohama bread round, Daichi misses breakfast. His brother saves him the end of the omelet.",
+          "collection": "SORA RECORDS · Original Soundtrack",
+          "edition_policy": "Multiple non-exclusive licensed editions; no fixed scarcity claim.",
+          "price_xor": "1",
+          "bpm": 112,
+          "duration_seconds": 138.22285714285715,
+          "recording": {
+            "wav": {
+              "path": "assets/music/audio/two-places-set.wav",
+              "bytes": 24382752,
+              "sha256": "e9b49dac460da1f5a2749208a801894ac267f9c58fcb02c83a439fd4b000aeea"
+            },
+            "mp3": {
+              "path": "assets/music/audio/two-places-set.mp3",
+              "bytes": 5531953,
+              "sha256": "f7f4f2697f35f8092b89633469439782ed424dee767872f7bbc2e691a06fbec9"
+            },
+            "preview": {
+              "path": "assets/music/audio/two-places-set-preview.mp3",
+              "bytes": 721827,
+              "sha256": "99e03ac334bbb9e28f46fc50d612617b04495bc7829b87feb4ba5e7797df8e09"
+            },
+            "provenance": {
+              "kind": "game-synthesizer-score"
+            }
+          },
+          "artwork": {
+            "path": "assets/music/covers/two-places-set-v1.png",
+            "bytes": 2389025,
+            "sha256": "f56d1655ec206a9b945b7cc13fba4c14eb860a99153f4fad6127042cf77f5dd8"
+          },
+          "license": {
+            "id": "sora-music-unlimited-v1",
+            "path": "assets/music/sora-music-license-v1.txt",
+            "sha256": "f492695f1c9ce7fe4534400dd047af97aa14d587410d152b5249f9efedd20b57",
+            "licensor": "SORA Cars",
+            "grant": "Worldwide, perpetual, non-exclusive, irrevocable, royalty-free personal and commercial use; unlimited projects, copies and revenue; survives NFT transfer."
+          }
+        }
+      },
+      "content_hash": "hash:A4F0B6BF55943CB803384BCF0066D8E16D36AD9ED4D63C98833456D60694F54B#544A",
+      "offer_instruction": {
+        "OfferNftV1": {
+          "offer_id": "hash:1CE3F8D52F29F116FD42C57EBC56169B7897244CA16B200538D035E5A36C1EF5#BDB8",
+          "nft_id": "track_31_e001$soracars.universal",
+          "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+          "price": "1",
+          "expires_at_height": "105508",
+          "reserved_buyer": null
+        }
+      },
+      "expected_offer": {
+        "network_id": "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        "seller": "testuﾛ1PｶﾇPwjtｻﾊKﾗﾑｱｻeEｴEHｿhuｺuヰpﾉﾘﾜKﾂヱ1vdHﾍs5PDK5VR",
+        "offer_id": "hash:1CE3F8D52F29F116FD42C57EBC56169B7897244CA16B200538D035E5A36C1EF5#BDB8",
+        "nft_id": "track_31_e001$soracars.universal",
+        "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+        "price": "1",
+        "expires_at_height": "105508",
+        "reserved_buyer": null,
+        "metadata_hash": "hash:A4F0B6BF55943CB803384BCF0066D8E16D36AD9ED4D63C98833456D60694F54B#544A"
+      },
+      "expected_offer_hash": "hash:BA93F85FA440D8BFCD328D629AA7776AC61E7EAEE47480B78AA322556397EB6F#206B"
+    },
+    {
+      "sku": "music-two-places-set-ura",
+      "new_nft": {
+        "id": "track_31_ura_e001$soracars.universal",
+        "content": {
+          "sora_cars": {
+            "version": 1,
+            "application_id": "hash:693800DA263BA37480AA2331B368F90047BB946331BCBB208D77C289CE6AFC8F#1CE8",
+            "sku": "music-two-places-set-ura",
+            "kind": "music"
+          },
+          "name": "二人ぶんの朝ごはん［裏］",
+          "subtitle": "Two Places Set — URA",
+          "sleeve": {
+            "id": "ura",
+            "name": "裏",
+            "name_en": "URA",
+            "side": "BACK SLEEVE"
+          },
+          "artist": "SORA Cars",
+          "description": "横浜、朝のパン便。弟は卵焼きの端を兄に残して、仕事に出た。",
+          "description_en": "On the Yokohama bread round, Daichi misses breakfast. His brother saves him the end of the omelet.",
+          "collection": "SORA RECORDS · Original Soundtrack",
+          "edition_policy": "Multiple non-exclusive licensed editions; no fixed scarcity claim.",
+          "price_xor": "1",
+          "bpm": 112,
+          "duration_seconds": 138.22285714285715,
+          "recording": {
+            "wav": {
+              "path": "assets/music/audio/two-places-set.wav",
+              "bytes": 24382752,
+              "sha256": "e9b49dac460da1f5a2749208a801894ac267f9c58fcb02c83a439fd4b000aeea"
+            },
+            "mp3": {
+              "path": "assets/music/audio/two-places-set.mp3",
+              "bytes": 5531953,
+              "sha256": "f7f4f2697f35f8092b89633469439782ed424dee767872f7bbc2e691a06fbec9"
+            },
+            "preview": {
+              "path": "assets/music/audio/two-places-set-preview.mp3",
+              "bytes": 721827,
+              "sha256": "99e03ac334bbb9e28f46fc50d612617b04495bc7829b87feb4ba5e7797df8e09"
+            },
+            "provenance": {
+              "kind": "game-synthesizer-score"
+            }
+          },
+          "artwork": {
+            "path": "assets/music/covers/two-places-set-v2.png",
+            "bytes": 5661255,
+            "sha256": "00851cdfa0579e2f03ae7df54b04fde8d9224858c583889772590c681194e843"
+          },
+          "license": {
+            "id": "sora-music-unlimited-v1",
+            "path": "assets/music/sora-music-license-v1.txt",
+            "sha256": "f492695f1c9ce7fe4534400dd047af97aa14d587410d152b5249f9efedd20b57",
+            "licensor": "SORA Cars",
+            "grant": "Worldwide, perpetual, non-exclusive, irrevocable, royalty-free personal and commercial use; unlimited projects, copies and revenue; survives NFT transfer."
+          }
+        }
+      },
+      "content_hash": "hash:8E443EDE31E7CD9ECEB95C42A97D1CBE30ADC7EC60189DC86A34E91368234427#DCFF",
+      "offer_instruction": {
+        "OfferNftV1": {
+          "offer_id": "hash:7644CF8658EBD8A4201DE8B10E00FBB0D5F8882CB15D4B88F6A28265EA1EAEC1#D31B",
+          "nft_id": "track_31_ura_e001$soracars.universal",
+          "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+          "price": "1",
+          "expires_at_height": "105508",
+          "reserved_buyer": null
+        }
+      },
+      "expected_offer": {
+        "network_id": "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        "seller": "testuﾛ1PｶﾇPwjtｻﾊKﾗﾑｱｻeEｴEHｿhuｺuヰpﾉﾘﾜKﾂヱ1vdHﾍs5PDK5VR",
+        "offer_id": "hash:7644CF8658EBD8A4201DE8B10E00FBB0D5F8882CB15D4B88F6A28265EA1EAEC1#D31B",
+        "nft_id": "track_31_ura_e001$soracars.universal",
+        "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+        "price": "1",
+        "expires_at_height": "105508",
+        "reserved_buyer": null,
+        "metadata_hash": "hash:8E443EDE31E7CD9ECEB95C42A97D1CBE30ADC7EC60189DC86A34E91368234427#DCFF"
+      },
+      "expected_offer_hash": "hash:CCFF551ED50EBD2679673B939A5DF89A7E30B17A32B018FD1C34BEB95A5F9CF9#E695"
+    }
+  ]
+}

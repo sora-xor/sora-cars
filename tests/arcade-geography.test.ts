@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ARCADE_ROADS, arcadePlan, arcadeRoadHeight } from '../src/game/arcade-geography';
+import { ARCADE_ROADS, arcadePlan, arcadeRoadHeight, originalHarborStation, shinkoStation, SHINKO_1986 } from '../src/game/arcade-geography';
+import { traceShinkoPier, type TracedRoad, type ShinkoTrace } from '../scripts/lib/shinko-trace';
 import { arcadeDriveCourse, courseHeading, sampleCourse } from '../src/game/drive/course';
 import { TRACKS } from '../src/game/rules';
 import { ARCADE_1986_CROSSINGS, ARCADE_1986_LANDMARKS, ARCADE_1986_STREET, ARCADE_1986_STRETCHES, arcadeBankAt, arcadeDistrictAt,
@@ -130,5 +131,26 @@ test('the generated profiles are built from the traced roads in the research fol
     // The traced road reaches from the start line to the finish.
     assert.ok(course.startM >= 100 && road.lengthM >= course.startM + course.lengthM, `${course.road} covers the course`);
     assert.equal(road.stations.length, Math.floor(road.lengthM / 5) + 1);
+  }
+});
+
+test('the 1986 yard trace uses measured distances and rejoins the road to Honmoku', () => {
+  const road: TracedRoad = JSON.parse(readFileSync('world/research/arcade/yokohama-waterfront.road.json', 'utf8'));
+  const trace: ShinkoTrace = JSON.parse(readFileSync('world/research/arcade/shinko-1986.json', 'utf8'));
+  const { revised, stationMap } = traceShinkoPier(road, 100, trace);
+  const period = arcadePlan(1, SHINKO_1986)!, original = arcadePlan(1)!;
+  assert.deepEqual(revised.stations.slice(0, (trace.joinFrom + 100) / 5 + 1), road.stations.slice(0, (trace.joinFrom + 100) / 5 + 1));
+  for (const [oldP, newP] of stationMap) {
+    assert.ok(Math.abs(shinkoStation(oldP) - newP) < 1e-8);
+    assert.ok(Math.abs(originalHarborStation(newP) - oldP) < 1e-8);
+  }
+  for (const oldP of [0, 1100, 1300, 1500, 2000, 7200]) assert.ok(Math.abs(originalHarborStation(shinkoStation(oldP)) - oldP) < 1e-8);
+  assert.ok(Math.abs(period.length - shinkoStation(original.length)) <= 10, 'the local finish lies within half a height station of the same Honmoku finish');
+  assert.ok(period.runoff >= 200);
+  assert.ok(period.length < original.length, 'the route along the freight yard cuts across the later avenue loop');
+  for (const p of [2500, 5200, 7100]) {
+    const probe = revised.stations[Math.round((shinkoStation(p) + 100) / 5)]!, before = road.stations[(p + 100) / 5];
+    const metres = Math.hypot((probe[1] - before[1]) * 111200, (probe[2] - before[2]) * 91000);
+    assert.ok(metres < 3, `same waterfront road at ${p} m`);
   }
 });

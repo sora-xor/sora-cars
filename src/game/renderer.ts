@@ -13,7 +13,7 @@ import { raceResultPlaces } from './presentation';
 import { clubItem, clubLivery, type ClubAppearance } from './catalog';
 import type { CarBuild } from './car-builds';
 import { arcadeEnvironmentAt, type TrackEnvironment, type EnvironmentContact } from './environment';
-import { drawIllustratedTree, drawIllustratedShop } from './illustrated-scenery';
+import { drawHarborShore, drawIllustratedTree, drawIllustratedShop } from './illustrated-scenery';
 import { getRaceWorld } from './three/world';
 import { WRONG_WAY, drawDamageGauge, drawRecoveryBanner, drawWreckBanner } from './drive/hud';
 import { PIXEL_OVERLAY_COLOURS, drawAtmosphere, fillArtCells, pixelOverlayGrid, rainColumn } from './three/pixel-art/overlay';
@@ -21,6 +21,7 @@ import { assetUrl } from '../asset-url';
 
 export type ReplayCamera = 'chase' | 'bumper' | 'aerial';
 export interface RenderOptions {
+  storySummer?: boolean;
   camera?: ReplayCamera;
   playerSlot: number; names: string[]; skins: number[]; attract?: boolean; countdown?: number;
   controls?: number; raceMode?: string; hud?: boolean;
@@ -91,7 +92,7 @@ export class RaceRenderer {
       this.ctx.drawImage(world.renderArcade(state, options, time), 0, 0, this.width, this.height);
       if (environment.rain > 0) this.#weather(state, time, environment);
       // Hakone's winter night snows; Nikko's Sakura Pass blows with petals.
-      else if (state.trackId !== 1) drawAtmosphere(this.ctx, this.canvas, this.width, this.height, state.trackId === 0 ? 'snow' : 'blossom',
+      else if (!options.storySummer && state.trackId !== 1) drawAtmosphere(this.ctx, this.canvas, this.width, this.height, state.trackId === 0 ? 'snow' : 'blossom',
         this.#reducedMotion.matches ? 0 : time, environment.wind);
       if (options.hud && player.speed > 150 && options.camera !== 'aerial') {
         this.#roadCue(options.course ?? arcadeCourse(state.trackId), player.progress / 1000, player.speed * 0.03, this.width < 400);
@@ -148,7 +149,11 @@ export class RaceRenderer {
     for (const event of options.contacts ?? []) this.#lastEventTick = Math.max(this.#lastEventTick, event.tick);
     for (const [id, impact] of this.#impacts) if (time - impact.time > 1.2) this.#impacts.delete(id);
     ctx.fillStyle = track.sky; ctx.fillRect(0, 0, w, h);
-    if (this.backdrop.complete && this.backdrop.naturalWidth) {
+    if (state.trackId === 1) {
+      const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+      sky.addColorStop(0, '#28273e'); sky.addColorStop(1, '#807784');
+      ctx.fillStyle = sky; ctx.fillRect(0, 0, w, horizon);
+    } else if (this.backdrop.complete && this.backdrop.naturalWidth) {
       const bgw = Math.max(w + 130, (horizon + 110) * 1.5);
       const shift = Math.sin(player.progress / 650000) * 30 - player.x / 500 - cameraSway * 0.3;
       ctx.drawImage(this.#backdropFor(state.trackId), (w - bgw) / 2 + shift, -80, bgw, horizon + 215);
@@ -247,11 +252,11 @@ export class RaceRenderer {
       if (segment % 2 === 0 && p.scale > 0.028) for (const side of [-1, 1]) {
         const outer = state.trackId === 1 ? 2.5 : 1.9;
         const size = (180 + modulo(segment * 13, 80)) * p.scale;
-        this.#tree(p.x + p.half * (outer + modulo(segment * 0.17, 0.7)) * side, p.y, size, state.trackId === 2, segment + side * 3);
+        this.#tree(p.x + p.half * (outer + modulo(segment * 0.17, 0.7)) * side, p.y, size, state.trackId === 2 && !options.storySummer, segment + side * 3);
       }
-      if (segment % 3 === 0 && p.scale > 0.055) this.#roadside(p, segment, state.trackId);
+      if (segment % 3 === 0 && p.scale > 0.055) this.#roadside(p, segment, state.trackId, !!options.storySummer);
       if (segment % 2 === 0 && p.scale > 0.09) this.#guardrail(p, state.trackId);
-      const lapPosition = modulo(p.progress, track.length);
+      const lapPosition = modulo(p.progress, course.lapLength * 1000);
       if (lapPosition < segmentLength) this.#finishGate(p);
     }
     const shake = motion * (Math.sin(time * 39) * 0.7 + Math.sin(time * 73) * (boosting ? 1.1 : 0.35));
@@ -265,7 +270,7 @@ export class RaceRenderer {
       const z = object.progress - player.progress + cameraOffset;
       if (z < 500 || z > 480000) continue;
       const point = roadPointAt(z);
-      sprites.push({ z, draw: () => this.#trackObject(point, object, state.trackId) });
+      sprites.push({ z, draw: () => this.#trackObject(point, object, state.trackId, !!options.storySummer) });
     }
     for (const { car, z } of visible) {
       const point = roadPointAt(z), scale = point.scale;
@@ -295,7 +300,7 @@ export class RaceRenderer {
     }
     if (raining && player.speed > 200) this.#spray(carX, carY, carWidth, time);
     if (motion > 0.4) this.#speedLines(player.progress, Math.min(1, (motion - 0.4) * 1.65 + surge * 0.3), horizon);
-    this.#weather(state, time, environment);
+    if (environment.rain > 0 || !options.storySummer) this.#weather(state, time, environment);
     if (drifting && options.hud) this.#driftFeedback(carX, carY, carWidth, player.vx);
     if (options.hud && player.speed > 150) this.#roadCue(course, player.progress / 1000, player.speed * 0.03, w < 400);
     // Quiet lens falloff frames the road without putting a screen texture over it.
@@ -337,7 +342,7 @@ export class RaceRenderer {
       this.#quad(a.x - half, a.y, a.x + half, a.y, b.x + half, b.y, b.x - half, b.y, '#454553');
       if (stripe) for (const lane of [-0.5, 0, 0.5]) { ctx.fillStyle = '#c0b7bb'; ctx.fillRect(a.x + half * lane, b.y, 1, a.y - b.y); }
       if (i % 9 === 0) for (const side of [-1, 1]) {
-        this.#tree(a.x + side * (half + 39), a.y, 38, state.trackId === 2, i);
+        this.#tree(a.x + side * (half + 39), a.y, 38, state.trackId === 2 && !options.storySummer, i);
         ctx.fillStyle = '#b7384b'; ctx.fillRect(a.x + side * (half + 65), a.y - 45, 29, 22);
         if (this.flag.complete && this.flag.naturalWidth) ctx.drawImage(this.flag, a.x + side * (half + 65) + 5, a.y - 42, 18, 11);
       }
@@ -371,7 +376,7 @@ export class RaceRenderer {
       tinted = document.createElement('canvas');
       tinted.width = this.backdrop.naturalWidth; tinted.height = this.backdrop.naturalHeight;
       const ctx = tinted.getContext('2d', { alpha: false, willReadFrequently: true })!;
-      ctx.filter = trackId === 0 ? 'saturate(0.52) brightness(0.72)' : trackId === 1 ? 'hue-rotate(-12deg) saturate(0.28) brightness(0.74)' : 'hue-rotate(32deg) saturate(0.48) brightness(0.94)';
+      ctx.filter = trackId === 0 ? 'saturate(0.52) brightness(0.72)' : 'hue-rotate(32deg) saturate(0.48) brightness(0.94)';
       ctx.drawImage(this.backdrop, 0, 0);
       this.#tintedBackdrops.set(trackId, tinted);
     }
@@ -383,26 +388,19 @@ export class RaceRenderer {
   #scenery(horizon: number, track: number, progress: number): void {
     const ctx = this.ctx, w = this.width;
     // Coastal water, a distant harbor, and sakura groves make the routes recognizable.
-    if (track !== 2) {
+    if (track === 1) {
+      drawHarborShore(ctx, w, horizon, progress / 29000);
+      return;
+    }
+    if (track === 0) {
       const water = ctx.createLinearGradient(0, horizon, 0, horizon + 100);
-      water.addColorStop(0, track === 1 ? '#647a88' : '#686778');
-      water.addColorStop(0.75, track === 1 ? '#3d5561' : '#454b60');
-      water.addColorStop(1, track === 1 ? '#3d556100' : '#454b6000');
+      water.addColorStop(0, '#686778');
+      water.addColorStop(0.75, '#454b60');
+      water.addColorStop(1, '#454b6000');
       ctx.fillStyle = water; ctx.fillRect(0, horizon, w, 100);
       for (let i = 0; i < 25; i++) {
         const y = horizon + 3 + i * 3.5, x = modulo(i * 137 - progress / (13000 - i * 290), w);
-        ctx.fillStyle = track === 1 ? '#668b9b' : '#726487'; ctx.fillRect(x, y, 4 + i * 1.3, 1);
-      }
-      if (track === 1) {
-        for (let i = 0; i < 9; i++) {
-          const x = modulo(i * 71 - progress / 29000, w), bh = 8 + i % 3 * 7;
-          ctx.fillStyle = '#385261'; ctx.fillRect(x, horizon - bh, 28, bh);
-          ctx.fillStyle = '#b9c5ab'; for (let j = 0; j < 3; j++) ctx.fillRect(x + 4 + j * 8, horizon - bh + 5, 3, 2);
-        }
-        for (const x of [w * 0.08, w * 0.88]) {
-          ctx.fillStyle = '#536775'; ctx.fillRect(x, horizon - 50, 3, 51); ctx.fillRect(x - 18, horizon - 50, 52, 3);
-          ctx.fillRect(x + 30, horizon - 48, 1, 18);
-        }
+        ctx.fillStyle = '#726487'; ctx.fillRect(x, y, 4 + i * 1.3, 1);
       }
     }
     // Distant wooded ridges bridge the painted backdrop and moving roadside.
@@ -417,7 +415,7 @@ export class RaceRenderer {
       ctx.lineTo(w, horizon + 55 + layer * 10); ctx.lineTo(0, horizon + 55 + layer * 10); ctx.closePath(); ctx.fill();
     }
   }
-  #roadside(p: RoadPoint, index: number, track: number): void {
+  #roadside(p: RoadPoint, index: number, track: number, storySummer: boolean): void {
     const ctx = this.ctx, scale = p.scale, direction = index % 12 === 0 ? -1 : 1;
     const x = p.x + p.half * 1.25 * direction, size = 160 * scale;
     ctx.fillStyle = '#393041'; ctx.fillRect(x - 2 * scale, p.y - size, 4 * scale, size);
@@ -431,8 +429,8 @@ export class RaceRenderer {
       ctx.fillStyle = '#bb213c'; ctx.textAlign = 'center'; ctx.font = `bold ${Math.max(6, size * 0.19)}px sans-serif`;
       ctx.fillText(['走', '峠', '空'][Math.abs(index / 6) % 3]!, x, p.y - size * 0.69);
     } else {
-      this.#tree(x, p.y, size * 1.25, track === 2, index);
-      if (scale > 0.14) this.#tree(p.x - p.half * direction * 1.75, p.y, size * 1.5, track === 2, index + 1);
+      this.#tree(x, p.y, size * 1.25, track === 2 && !storySummer, index);
+      if (scale > 0.14) this.#tree(p.x - p.half * direction * 1.75, p.y, size * 1.5, track === 2 && !storySummer, index + 1);
     }
     if (index % 6 === 3 && scale > 0.09) this.#streetBlock(p, index, track);
     else if (index % 12 === 0 && scale > 0.1) this.#shopfront(p.x - p.half * 1.7 * direction, p.y, size, track);
@@ -445,7 +443,7 @@ export class RaceRenderer {
   #tree(x: number, y: number, size: number, sakura: boolean, seed: number): void {
     drawIllustratedTree(this.ctx, x, y, size, sakura, seed, this.#reducedMotion.matches ? 0 : this.#time, this.#wind);
   }
-  #trackObject(p: RoadPoint, object: { kind: 'tree' | 'sign' | 'oil'; id: number; x: number; halfWidth: number; halfLength: number }, track: number): void {
+  #trackObject(p: RoadPoint, object: { kind: 'tree' | 'sign' | 'oil'; id: number; x: number; halfWidth: number; halfLength: number }, track: number, storySummer: boolean): void {
     const ctx = this.ctx, x = p.x + object.x / 6000 * p.half;
     const impact = this.#impacts.get(object.id), age = impact ? this.#time - impact.time : 2;
     ctx.save();
@@ -463,7 +461,7 @@ export class RaceRenderer {
         ctx.ellipse(x + Math.sin(object.id + i * 7) * half * 0.1, p.y, width, depth * (0.3 + i * 0.12), 0, 0.1, Math.PI * 1.5); ctx.stroke();
       }
     } else if (object.kind === 'tree') {
-      this.#tree(x, p.y, p.half * 0.48, track === 2, object.id);
+      this.#tree(x, p.y, p.half * 0.48, track === 2 && !storySummer, object.id);
       // Reflective club trail marker distinguishes solid course objects from
       // the distant background grove. Its location comes from native rules.
       ctx.fillStyle = '#eee2a8'; ctx.fillRect(Math.round(x), Math.round(p.y - p.scale * 25), Math.max(1, p.scale * 4), Math.max(1, p.scale * 8));
@@ -751,7 +749,8 @@ export class RaceRenderer {
     ctx.textAlign = 'left'; ctx.fillStyle = '#f8f4eb'; ctx.font = `900 italic ${mobile ? 34 : 58}px Sora, SoraJP, sans-serif`; ctx.fillText(String(rank).padStart(2, '0'), pad, mobile ? 60 : 88);
     ctx.font = `${mobile ? 7 : 12}px SoraJP, monospace`; ctx.fillStyle = '#d9d1df'; ctx.fillText(`/ ${state.cars.length}${mobile ? '' : '  順位 / POS'}`, pad + (mobile ? 55 : 100), mobile ? 56 : 83);
     ctx.font = `${mobile ? 7 : 11}px SoraJP, monospace`; ctx.fillText(options.raceMode ?? 'PRACTICE', pad, mobile ? 22 : 32);
-    const lap = Math.min(3, Math.floor(Math.max(0, car.progress) / TRACKS[state.trackId]!.length) + 1);
+    const lapMm = (options.course ?? arcadeCourse(state.trackId)).lapLength * 1000;
+    const lap = Math.min(3, Math.floor(Math.max(0, car.progress) / lapMm) + 1);
     const lapX = mobile ? w * 0.64 : w / 2, hudBottom = mobile ? 108 : h - 48;
     ctx.textAlign = 'center'; ctx.font = `900 ${mobile ? 12 : 18}px Sora, SoraJP, sans-serif`; ctx.fillStyle = '#faf4ee'; ctx.fillText(`${lap} / 3 周 · LAP`, lapX, mobile ? 43 : 34);
     ctx.font = `${mobile ? 8 : 13}px SoraJP, monospace`; ctx.fillText(formatTime(state.tick), lapX, mobile ? 60 : 58);
@@ -777,7 +776,7 @@ export class RaceRenderer {
     ctx.strokeStyle = 'rgba(20,14,30,.55)'; ctx.lineWidth = 4; ctx.stroke();
     ctx.strokeStyle = 'rgba(246,238,251,.35)'; ctx.lineWidth = 2; ctx.stroke();
     for (const other of state.cars) {
-      const t = Math.min(1, Math.max(0, modulo(other.progress, TRACKS[state.trackId]!.length) / TRACKS[state.trackId]!.length));
+      const t = Math.min(1, Math.max(0, modulo(other.progress, lapMm) / lapMm));
       const mx = mapX + 20 + Math.sin(t * Math.PI * 2) * 15, my = mapY + mapH * (1 - t);
       const s = other.slot === car.slot ? 5 : 3;
       ctx.fillStyle = '#1c1625'; ctx.fillRect(mx - s / 2 - 1, my - s / 2 - 1, s + 2, s + 2);

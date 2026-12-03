@@ -1,0 +1,639 @@
+{
+  "generator": "Built-in image_gen.imagegen",
+  "generation": "Use case: illustration-story. Make ONE standalone full bleed widescreen 16:9 story frame (1672x941 or 1920x1080), no panels, margins, overlays, captions or watermark, in the same cinematic hand-painted Japanese 1980s animation style, paper-grain shadows, period-authentic props and nuanced faces as the first input (style/cast reference, not the composition). Second input is the exact SORA emblem: include this small graphic diegetically and clearly on ONE prop in the shot (toolbox, folder, radio, clipboard, tin or van). It is the white two parallel horizontal bars and two diagonally spread legs on a red disk with a small V-notch at the base; reproduce the shape exactly as supplied, don't substitute text. Compose the important action above the lowest quarter; the game puts dialogue below the painting. ",
+  "cast_revision": "Use case: illustration-story. Produce one full bleed 16:9 1672x941 frame in the same hand-painted 1980s Japanese animation cinematic aesthetic as the art reference. Image 1 is the subject and style reference. Image 2 is the cast reference. Image 3 is the small red and white SORA emblem. ",
+  "assets": [
+    {
+      "file": "public/assets/story/scenes/bubble-loan-files.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/scenes/ch03-intro-cut05-office-v1.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Two neighboring paper loan applications have been slid under the green-shaded bank lamp. On left a mechanic's little oil-smudged Saturday van bookings ledger, lift repair estimate and humble workshop sketch, on right the MUCH bigger real-estate appraisal with a map and the credit analyst's identical vermilion signature seals. Rei's hand slightly overlaps both pages, Aki's grease-marked fingertip holds one forgotten page open, touchingly ordinary. Close, no legible explanatory text or fictional graphs.",
+          "output": "exec-decbbc95-73d9-4ab2-8a89-7a7472dfc314.png",
+          "sha256": "b6b79fc9b6265ca816bbf7bd28a134b14bcc683eaf5506f0bbc22a853acc8f12"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-bench-name.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/beats/garage-blackout-reverse-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Aki (short dark bob, white tee, red mechanic coveralls tied at waist) kneels with Daichi's teenage younger brother (short dark hair, blue work shirt), making chalk marks on the empty floor of a modest Yokohama workshop. He holds a small plain unfinished wood name board and a little blue paintbrush, his face absorbed in what might be his very own daytime workbench. Japanese 1986 car on stands in background. Hope, late warm garage light.",
+          "output": "exec-7c5f27fa-457c-4852-9c50-3d7d10ec3854.png",
+          "sha256": "7901f4b95a9d168b1f2a367fe2dad8a99a3c171d84549c633e7c10f11d4d16a2"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-parcel-line.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/beats/garage-blackout-reverse-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Overhead insert on a 1986 Japanese mechanic's scarred bench, a cream survey plan over a grease-marked hand drawing of a new garage bay, and an adult mechanic's hand tracing a red property boundary clean through the outline of the neighboring body shop. A small blue paintbrush and unfinished wooden name board at the upper edge. Geometric property lines and a few tiny Japanese map marks, no invented paragraphs. Door of working body shop out of focus through window. Sickening dawning realization.",
+          "output": "exec-a51fbc93-a85c-4bef-b23c-b3f45feb26c1.png",
+          "sha256": "704ad99450d43580855345ad5e70729373ba40903cf3e05e49d21fbe13c7ce90"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-borrowed-vise.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/beats/garage-blackout-reverse-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Aki, short black bob, red coveralls tied at waist and off-white tee, has carried a VERY heavy old blue cast-iron bench vise in both arms to the open side door of the neighboring panel beater's shop. The elderly Japanese panel beater in faded blue coat steadies it with his hand and gently waves her back with the other, kind amused eyes. Part-finished bare steel fender, cool morning industrial daylight, two human beings.",
+          "output": "exec-c3ad9430-6015-471c-92ec-64520fca2fee.png",
+          "sha256": "68315f812bbec43c50ea37b8bc3f7eecac252008992b6f7d28a2cff0efb109c5"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-blue-brush.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/beats/garage-blackout-reverse-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Close and quiet wide cinema frame of teenage Japanese boy, short dark hair, blue work shirt, sitting on the garage threshold, putting the cap back on a tiny pot of blue enamel. The unfinished little wood name board rests on his knee. Mechanic Aki, short black bob white shirt red coveralls at waist, sits on ground beside him at his level. She is listening. It is morning. Dignity and disappointment, no theatrical crying.",
+          "output": "exec-d52fb600-ad0b-40fe-b248-9c6a31acac6e.png",
+          "sha256": "90aec171377961d24b38acf254a5fe0ea615815cbef847ff2dc2a480909b682f"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-mothers-call.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/beats/garage-blackout-reverse-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "1986 Yokohama flat, medium-wide shot of Ren's Japanese mother in her fifties alone at a small kitchen table with a corded beige telephone receiver to her ear, pencil, domestic passbook and tiny transistor radio. One hand shades her eyes, looking down, steady resolve. Do not show Aki or other people. After midnight with amber light over table and cool blue streetlight, unmistakably domestic. Unobtrusive SORA radio sticker on transistor radio.",
+          "output": "exec-a4281eda-4c5a-4f02-97f5-37f81f7531c4.png",
+          "sha256": "774511ad5496bfe2c823a5690623fd3532f1a25d6bbf7c2eb4797a3a0ea2aa2a"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-two-settings.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/angles/harbor-wide-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Close on two bowls and two sets of chopsticks at a small lived-in kitchen counter near a Yokohama courier depot at first light. Teenage Japanese boy with short dark hair wearing a blue work shirt sets one bowl gently on the other side for his older brother. Out the open window a boxy cream 1980s Japanese delivery van waits to leave. Small red round SORA decal on the van. Warm hopefulness, breakfast for two.",
+          "output": "exec-c3484a8a-5374-4929-8271-70eeb603f313.png",
+          "sha256": "5f4c1c138a1e1237b08224c31b078486ac22a50771aab84cc6c65f3023c618ca"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-dispatch-run.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/angles/harbor-wide-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Establishing shot at dawn at a humbly working 1986 Yokohama harbor depot; Daichi (Japanese man in his twenties with short brown hair, white/light gray courier jacket over blue, jeans), stands by an old boxy right-hand-drive Japanese delivery car with clipboard while Aki (short black bob white tee red work overalls) gets into driver's seat. An illustrated paper route sheet in Daichi's hand, shutter and loaded crates, cranes distant in marine haze. Natural moment, wide horizontal panorama, readable silhouettes.",
+          "output": "exec-0a0661c8-d42e-446d-912d-cb28450c52a7.png",
+          "sha256": "74567bc043f2cc07c7f51998e8925a2a5f855e29ee6ca4496e2b4b4c642b8191"
+        },
+        {
+          "prefix": "cast_revision",
+          "references": [
+            "exec-0a0661c8-d42e-446d-912d-cb28450c52a7.png",
+            "public/assets/story/angles/harbor-left-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Replace ONLY the man on the left. He is Daichi: match the middle man of image 2 exactly: lean, tousled dark spiky hair, RED cloth headband tied behind, navy work tracksuit with red stripes over a white shirt. Retain the clipboard, vehicle, kitchen-side depot setting, SORA emblem, Aki, framing and dawn. Aki and Daichi will take the bread around the harbor.",
+          "output": "exec-a0353903-bcb5-442d-8229-610d8b5b8ea7.png",
+          "sha256": "39f908913fb97d2cdc7f538a34cd9c7a1cbfe3d043a3aa7bd076b377d2962410"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-route-slip.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/angles/harbor-wide-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Parked right-hand-drive delivery car beside a modest 1986 Japanese freight gate at the end of a dawn run. Cinematic close-up from passenger seat of a courier’s pencil transferring an old analog trip-meter reading into the carbon-copy delivery slip on a clipboard. A wristwatch, folded creased route map, glimpse of docks in blue-gray morning light. No invented large numbers or text.",
+          "output": "exec-126ee604-ab4f-4e74-b264-bab781a3b2f8.png",
+          "sha256": "4c120ef9abaa433c80dee35a015bf5b6c4b1b3b64510a57796445468cbb64b50"
+        },
+        {
+          "prefix": "cast_revision",
+          "references": [
+            "exec-126ee604-ab4f-4e74-b264-bab781a3b2f8.png",
+            "public/assets/story/angles/harbor-left-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "The courier writing out the delivery slip is Daichi, the RED HEADBAND man from the middle of image 2. Replace the pictured yellow-jacketed person by Daichi in navy work tracksuit with red piping, white undershirt, spiky dark hair and red cloth headband. Frame mainly his hand and paper slip with analog trip meter and quay out the glass. Preserve the small reference emblem, existing composition and parked right-hand-drive car. If a number appears the trip reading is 004.8.",
+          "output": "exec-1ea5855e-ccef-4476-bef3-13b9e3c18e7a.png",
+          "sha256": "37b7cde937d937b596a329f08fbde0045bb4feceb59200db393436ab6bf98867"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-washed-bowls.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/angles/harbor-wide-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "The same humble Japanese family kitchen after breakfast, only two freshly washed rice bowls upside down side by side draining in rack by stainless steel sink, two pairs of chopsticks, one wrapped breakfast on kitchen counter. Sunlight has reached the counter, quiet and matter of fact; through open back doorway, shoes of a courier and his younger brother, analog clock. Close, intimate, no people or writing. Small red SORA round sticker on lunch tin.",
+          "output": "exec-470c654b-bfda-4ad1-a99d-5ea5d55dc45b.png",
+          "sha256": "04ddf47fa75cc68148486b27494c62e5e6063460be448e7e93a4f90bd8d0b61d"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-hearing-slip.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/scenes/ch03-intro-cut05-office-v1.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Japanese 1986 neighborhood public hearing at long folding tables. Insert at tabletop, an ordinary courier's creased handwritten mileage slip, twice-traced route on a local road map, one dry pencil, a pair of mechanic's fingers and a credit analyst's neatly cuffed hand putting the sheet alongside her signed typed assessment. Several working residents beyond in soft focus. No speech text, no charts, no projector. Unshowy natural warm hall lighting.",
+          "output": "exec-bf95fb9f-52cd-4096-a345-c10caa2876d6.png",
+          "sha256": "7e5d7bb9d3465097f7627dd6d001a7151e0e4fc34cff3cf4a9228729e21d8338"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-quarter-target.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/scenes/ch03-intro-cut05-office-v1.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "1986 Japanese commercial bank credit analyst Rei (short, neatly swept dark hair; blue shirt dark vest) and Aki (short bob and white tee), sitting at opposite sides of a modest desk. Rei sets an internal quarterly branch lending target sheet beside a property appraisal, with an old-style calculator, round stamps and closed book of garage appointments. She cannot quite meet Aki's eyes. Date stamps, no large text or graphs, restrained natural performances, warm amber and dark teal.",
+          "output": "exec-2c788349-73f6-4109-b7b3-e2e171fd1736.png",
+          "sha256": "1da961cfa5e900847eb3a360aba4883e1e94a5dc77b05a839a9e3f4ecdbe2b52"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-brother-hearing.png",
+      "history": [
+        {
+          "prefix": "cast_revision",
+          "references": [
+            "exec-d52fb600-ad0b-40fe-b248-9c6a31acac6e.png",
+            "public/assets/story/angles/harbor-left-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "New camera angle for the following chapter. Same teenage Japanese mechanic's apprentice in blue shirt and exactly the same face as in image 1, now at a local public meeting in 1986 Yokohama. Camera sees his profile and earnest expression, hands wrapped around a little folded bread delivery docket on the folding table, reluctantly leaning to the low microphone to explain why he washed the two rice bowls before his shift began. Older brother Daichi (center of reference 2, red headband, striped navy work jacket) listens in background on folding chair. Warm modest community hall. Tiny SORA badge on portable speaker on tabletop. No lettering, no collage.",
+          "output": "exec-3447a97f-c050-4b03-ad3f-2ce2e2c6bb5a.png",
+          "sha256": "a9666564e68c64f1af824858706dfb71410c09b7cc4abd5c974f3853d5c89874"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-radio-dial.png",
+      "history": [
+        {
+          "prefix": "generation",
+          "references": [
+            "public/assets/story/beats/radio-umbrella-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Adapt the supplied SORA Cars scene into the following next shot, keeping the same restrained hand-painted Japanese 1980s anime still style, Aki and Ren's established outfits, amber light against ink-blue night. Cinematic widescreen 16:9 full bleed, at least 1672x941, no border or text overlays. In Aki’s moving 1986 right-hand-drive Japanese coupe on the road back from Hakone to Yokohama at night. Tightly framed from the back seat looking between the front seats, the handwritten feeling of an unspoken decision. Ren sits on the LEFT wearing his off-white jacket: his right hand reaches from the left to turn up the small round volume knob of an amber analog car radio in the center of the dash. Aki sits on the RIGHT, short dark bob, white tee, grease on her knuckles, both hands on the right-side steering wheel, looking ahead. Frame the dial and their hands legibly in the middle third, not at the very bottom; a sliver of their profiles and streetlights receding through the windshield. A single small worn red and white SORA decal, precisely the supplied second image's geometry, flat on the glovebox like a radio station sticker, visibly intact, no invented lettering. Quiet, believable blocking and anatomically natural hands. No modern screens, extra characters, speech, subtitles or music-shop graphics.",
+          "output": "exec-4ccca6c7-a2c4-4a58-bc90-e0075f5213e0.png",
+          "sha256": "2313933a4322c48f9425f7e3f6e25c29d8464f7a6c80a6abf8ec0febceb9d2a7"
+        },
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "exec-4ccca6c7-a2c4-4a58-bc90-e0075f5213e0.png"
+          ],
+          "direction": "Precise background continuity edit to this 16:9 cinematic artwork for a game set in August 1986. Preserve both characters, the hands, radio, glovebox decal, dashboard, road, weather, car, framing, textures and colors exactly. On the FAR RIGHT distant harbor skyline through the windshield remove the finished tall stepped skyscraper, any tall sail-shaped hotel, and the lit Ferris wheel: none existed there in 1986. Replace those few distance silhouettes with squat dark 1970s dock sheds, a few ordinary red-lit cargo cranes, and one squat industrial chimney below the nearby streetlamp tops. No tall buildings or amusement rides. The working harbor should be dim and unglamorous; retain reflections from its few amber lights. Full-bleed original 16:9 landscape, minimum 1672x941.",
+          "output": "exec-04e4e2b2-56e1-4796-842b-a9253988f71a.png",
+          "sha256": "bc36a31d952ec17ec2a95b046ad520142ddf5317da7a91055d9a5d87c60881f2"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-victory-cut07-logo-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-victory-cut07-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Precisely edit only the distant background of the supplied 16:9 landscape story painting. This is August 1986 Yokohama. The incorrect cable-stayed bridge, both its towers, cables, piers, and long elevated deck lie at upper RIGHT through the open workshop. Keep the sunset and freighters. Replace the anachronism with unobstructed water, low bonded-warehouse roofs, industrial masts and a few dim harbor lights. No span crosses the harbor. Preserve the foreground people, poses, original Japanese illustrated pixel texture, existing cars and numbers, visible emblems and the full original composition and aspect ratio. The second image is the exact white-on-red SORA badge reference for the unchanged logos. Do not add any text, landmarks, overlays or extra logos.",
+          "output": "exec-bbe09062-180a-4ac2-9dc0-21f3ffaf3e15.png",
+          "sha256": "9d92bfd3be33fa1ace2bc5a1fc2f3200cdb90fd6bf8c94338ddc3b8fed54a4eb"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-intro-cut10-logo-v3-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-intro-cut10-logo-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Precisely edit only the distant background of the supplied 16:9 landscape story painting. This is August 1986 Yokohama. The incorrect finished tall span, pylons, dropped cables and whole elevated deck are in the top LEFT and center behind racers. Remove modern high-rise silhouettes by the cranes and keep this as a working night harbor. Replace the anachronism with unobstructed water, low bonded-warehouse roofs, industrial masts and a few dim harbor lights. No span crosses the harbor. Preserve the foreground people, poses, original Japanese illustrated pixel texture, existing cars and numbers, visible emblems and the full original composition and aspect ratio. The second image is the exact white-on-red SORA badge reference for the unchanged logos. Do not add any text, landmarks, overlays or extra logos.",
+          "output": "exec-010396c2-31bc-4e55-bf07-1eb926220139.png",
+          "sha256": "4d8468c9a44f56f6b7d04159376d0bd2c866a6fd4707922b99b7aa60e2a8c8a8"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/bubble-two-settings-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/bubble-two-settings.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Precise localized historical correction to image 1, an August 1986 dawn kitchen in the Yokohama working port. Through the center window, replace the ENTIRE later Minato Mirai skyline, including the distinctive Landmark Tower, all the other modern high rises and the Cosmo Clock Ferris wheel, with a LOW contemporary working waterfront of bonded sheds, dock cranes, modest warehouses, open sky, moored craft. Nothing taller than the cranes, no bridge span. Retain exactly both Japanese brothers, the red headband, their affectionate expressions, breakfast table, existing SORA-marked period van and its position, radio, tools, original sunrise, color, illustration and 16:9 composition. Image 2 is reference for the existing glovebox-style emblems on the tool case and van; keep their geometry. No text changes, new elements in the foreground or new logos.",
+          "output": "exec-9e35cdc4-40b1-4884-b3e4-a5d295b7a8bb.png",
+          "sha256": "3047332b9a150dddedba8670d25e75ce3eb06e2b15776ef75824a7d04aebac9a"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-victory-cut03-logo-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-victory-cut03-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Precise background-only correction for a bilingual narrative game's 1986 Yokohama harbor illustration. Image 1 is the original edit target, preserve the exact wide 16:9 composition, border and black band for game subtitles, chunky fine pixel art linework, dawn color and texture. Scene to preserve: woman in glasses pointing at crossed out row of two paper loan documents, sleeve on left carrying red-disk white SORA emblem, blue-clad mechanics and police-style car, podium crowd at right. Keep the tall slender old lattice Yokohama Marine Tower just left of the bridge, cranes, low offices and sunset. Remove entirely the finished cable-stayed Yokohama Bay Bridge including both pylons, fans of cables and roadway on the upper right horizon; in its place continuous pink-purple dawn sky and a low 1986 industrial port of sheds and docks flush with the shore. Keep the open water. No later Minato Mirai skyscrapers, Landmark Tower, sail hotel, or Ferris wheel. Preserve every foreground face, hands, clothing, car, paper, prop and exact graphic of each existing emblem (white straight glyph inside solid red disc); all these are unchanged, same crop, no added lettering, no new objects in foreground. Deliver a single 16:9 landscape PNG.",
+          "output": "exec-473d912c-852f-47a6-b961-d91d21d963d4.png",
+          "sha256": "9d07906bfe4848dfcec935bc02b309eb32e3ff642e795fec23b5853a8bf2656b"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-victory-cut06-logo-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-victory-cut06-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Precise background-only correction for a bilingual narrative game's 1986 Yokohama harbor illustration. Image 1 is the original edit target, preserve the exact wide 16:9 composition, border and black band for game subtitles, chunky fine pixel art linework, dawn color and texture. Scene to preserve: two women distributing sheets at van beside the orange harbor sunrise, red overalls, denim jacket, camera, numerous papers, stacked cases, two 1980s cars at right, red-disk white SORA badges on van, overalls, race crew and car. Keep position of cranes and cargo ship. Remove entirely the finished cable-stayed Yokohama Bay Bridge including both pylons, fans of cables and roadway on the upper right horizon; in its place continuous pink-purple dawn sky and a low 1986 industrial port of sheds and docks flush with the shore. Keep the open water. No later Minato Mirai skyscrapers, Landmark Tower, sail hotel, or Ferris wheel. Preserve every foreground face, hands, clothing, car, paper, prop and exact graphic of each existing emblem (white straight glyph inside solid red disc); all these are unchanged, same crop, no added lettering, no new objects in foreground. Deliver a single 16:9 landscape PNG.",
+          "output": "exec-99507ab6-312b-4cf6-9cde-d76418391edb.png",
+          "sha256": "c5c9e0e85121588c6ac535cbd418e4ab413458c4fcb96c30a5e8b28c245f38e8"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch10-victory-cut07-logo-v3-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch10-victory-cut07-logo-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Use image 1 as the locked frame for a tightly localized background edit. Image 2 is only a reference for the existing small SORA emblems; do not add any marks. Return one 16:9 still. August 1986 Yokohama working waterfront: remove the fully built suspension/cable-stayed bridge, towers and decks across the water and conspicuously late skyscrapers or sail-shaped hotel. Replace only those distant features with a low, nearly horizontal shoreline of red-brick and corrugated quay sheds, a few modest 1960s–70s blocks, scattered warm industrial dock lamps and small cargo cranes. Leave broad areas of dark sky between cranes. Keep the restrained original 1980s Japanese anime pixel-painted style, night palette and tiny amber reflections. Keep every foreground pixel as close to the source as possible, framing, character identities, faces, poses, clothing, props, all original emblem placements, blank black bottom dialogue band with its original height. No text or added objects in the foreground. Preserve the man holding his dossier left of center and the bob-haired driver holding her helmet at right; white and red race cars, assembled crew, pavement and lit ferry should all stay exactly where they are. Pay special attention to removing both the bright background bridge/deck on the left and modern towers including the curved sail building on the extreme right.",
+          "output": "exec-e851e5a1-a490-44d3-9165-340f37c6eb70.png",
+          "sha256": "efe582e4534c4d6b2ab6d384975f34cebe654b07b0f34b8a2eb2d36c7376f78f"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-intro-cut05-logo-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-intro-cut05-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Use image 1 as the locked frame for a tightly localized background edit. Image 2 is only a reference for the existing small SORA emblems; do not add any marks. Return one 16:9 still. August 1986 Yokohama working waterfront: remove the fully built suspension/cable-stayed bridge, towers and decks across the water and conspicuously late skyscrapers or sail-shaped hotel. Replace only those distant features with a low, nearly horizontal shoreline of red-brick and corrugated quay sheds, a few modest 1960s–70s blocks, scattered warm industrial dock lamps and small cargo cranes. Leave broad areas of dark sky between cranes. Keep the restrained original 1980s Japanese anime pixel-painted style, night palette and tiny amber reflections. Keep every foreground pixel as close to the source as possible, framing, character identities, faces, poses, clothing, props, all original emblem placements, blank black bottom dialogue band with its original height. No text or added objects in the foreground. Change only the distant vista visible THROUGH the two broad window panes LEFT of the seated blonde woman and above the cabinets. Entire office, wood mullions, foreground black cargo cranes outside, water, globe, rotary phone, documents, her fingers and her white suit with pearls, lamps, red cabinet emblem and black dialogue area remain unchanged. Remove tall generic wall of luminous glass towers and cable bridge behind the mullions. Keep an industrial working port, open dark sky, low sheds and a sparse array of shore lights in their place.",
+          "output": "exec-9d72ce0f-2b7c-4f6e-b268-995bb438bff0.png",
+          "sha256": "977771cc5c247a79309d3ab2424dcfaca1a903d0e0abd65ffe18b444235fc644"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-intro-cut03-logo-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-intro-cut03-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only correction to Image 1, same 16:9, same exact art, original game pixel-art cel animation style and composition. Preserve Toru in his suit offering a paper agreement with a circuit diagram, Aki seen from behind on the right with her red coveralls, every crew member and period car, their shapes and positions, nighttime floodlight, reflected water, and the dark subtitle strip at bottom. Replace ONLY the distant waterfront skyline and its reflections. It is August 1986 at the Yokohama working port. Remove the tall stepped Landmark-like tower at upper left and every other tall glass skyline silhouette. Remove the ENTIRE completed cable-stayed/suspension bridge from the middle, including its pylons, deck, cables and reflections. The horizon there is atmospheric open blue night sky above LOW red brick and sheet-metal cargo transit sheds, squat warehouses, silhouettes of old dock cranes, sodium lamps on posts, black water with faint amber reflections. No large bridges, high spans or modern towers anywhere. Keep exactly the existing centered red circular SORA emblem on the black hood at lower left and on the white mechanic’s back. Image 2 is the official original emblem for preserving that centered hard-edged geometry, not text. No added logos, captions or lettering.",
+          "output": "exec-a32a8d6a-cdcc-4aab-8f18-ae3e6896bcad.png",
+          "sha256": "fc324f8997467e088abaf3529434664ddc35c62cb33db4880a68873c8629c1b8"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-intro-cut06-center-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-intro-cut06-center-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only correction to Image 1, same framing, original Japanese pixel-art cel animation style, 16:9 composition. Preserve EXACTLY Aki facing the dark-capped courier handing him the wax-sealed envelope, the white coupe in the left foreground and its official red circular SORA emblem, Aki’s red coveralls, courier bag with paper maps, tents, vehicles, tools, wall maps, ship at far left, nighttime dock lighting and dark dialogue-safe bottom. Replace ONLY the distant strip of waterfront seen between their heads across the water. August 1986, Yokohama working port. Remove every part of the later completed cable-stayed bridge including both illuminated pylons, span deck, wires, reflections. Fill it with open dark navy sky, LOW sawtooth-roof cargo sheds, small shipyard hoists without bridge spans, 1–3 storey transit warehouses, sodium lamps, one distant dark freighter moored beside the quay, and their soft reflections in water. Remove any contemporary towers. No large bridge or high span, no tall downtown skyline. Image 2 supplies the exact pixel-clean geometry of the SORA emblem to preserve on the coupe door, centered as in original. No new lettering, logos, caption, border, or watermark.",
+          "output": "exec-758164a7-f7b3-4d1c-be6c-84966b87e8fb.png",
+          "sha256": "978f3165e1b30c45c1ba3623cabe6a7d4c3d6a111d73bbd2cd7f16aa11b53183"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch02-intro-cut05-logo-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch02-intro-cut05-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Edit only the distant waterfront skyline in image 1 for historical accuracy. August 1986, Yokohama working port. Replace the Ferris wheel, tall stepped glass tower, and their neighboring modern high-rises and reflections in the central gap between Daichi and the moored ship. Paint in open dusk sky, one- and two-storey cargo sheds, modest brick warehouses, a few loading hoists, sodium lamps and their water reflections along a low, level horizon. No giant wheel, circular building, tall skyline or completed high bridge. Match the original pixel-art colors, light and 16:9 framing. Preserve Aki and Daichi completely, the red circular SORA sleeve emblem on Aki (image 2 is the official geometry), the mint-green car, dockworkers, forklifts, cranes and moored vessel, shed and the empty bottom area. No new marks or words.",
+          "output": "exec-83ce8bf2-3848-4160-9e0b-d2db7cfd3045.png",
+          "sha256": "e899857f14a69f25a62f137140bf612954221c96a49ea4c807f4bee2ab81fe60"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch02-victory-opening-logo-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch02-victory-opening-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Edit ONLY the distant shore at far right in image 1. Replace the entire completed suspension bridge with open night sky and a low working quay of cargo sheds, hoists and mooring lights. Remove every tower, cable and horizontal deck of the bridge and any modern high-rise. August 1986, before the high bridge opened. Keep the existing container crane silhouettes in the center-right and their reflections, the ship and water. Preserve precisely image 1’s pose, faces, proportions, coffee cans, Aki’s sleeve emblem (official geometry in image 2), red coveralls, Daichi’s headband and towel, Mei’s camera, yellow jacket, mint car, wet dock and bottom dialogue margin. Same original Japanese illustrated pixel-art tone, same 16:9 camera. No extra logo, word or caption.",
+          "output": "exec-34171bd1-c8a2-482a-ad62-222763a4c705.png",
+          "sha256": "520503a7e4acfc6abfd0dd1be676d08c81395e36d18db75411f9b8143e0c52a7"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch04-intro-cut03-logo-v3-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch04-intro-cut03-logo-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only historical continuity edit of image 1. August 1986 Japan. Remove only the finished modern suspension bridge, including its suspended road deck and cable pylons, visible to the right of the sunset through the Tokyo boardroom windows. Show modest industrial piers and passing cargo boats. Keep Daichi, his thoughtful pose, the workshop scale model, mug and all of the period office interior. The working harbor has low transit sheds, shipyard hoists, a few period office blocks only where appropriate. No modern Minato Mirai skyline, Landmark Tower, Ferris wheel, sail hotel or high span. Preserve composition and the entire foreground, original hand-painted pixel-anime style, scenery lighting, original dialogue-safe lower portion, and original frame proportions (16:9 landscape, at least 1672×941). The supplied image 2 is the reference for existing SORA decals only. Preserve those marks, positions and geometry. No new text or logos.",
+          "output": "exec-66d588e8-e084-481a-9d07-607504bed152.png",
+          "sha256": "2d0cc4e6ea5cd232bb34304866965fa99325be80cc5f50e855684e1abfda1002"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch04-intro-cut04-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch04-intro-cut04.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only historical continuity edit of image 1. August 1986 Japan. Tokyo boardroom. Remove the complete futuristic suspension road bridge, both sets of towers and its deck across the right windows. Keep the sunset shining over open harbor water and a plausible 1986 skyline without dense contemporary towers. Keep Celeste extending the document, Aki, Toru and the scale model identical. The working harbor has low transit sheds, shipyard hoists, a few period office blocks only where appropriate. No modern Minato Mirai skyline, Landmark Tower, Ferris wheel, sail hotel or high span. Preserve composition and the entire foreground, original hand-painted pixel-anime style, scenery lighting, original dialogue-safe lower portion, and original frame proportions (16:9 landscape, at least 1672×941). The supplied image 2 is the reference for existing SORA decals only. Preserve those marks, positions and geometry. No new text or logos.",
+          "output": "exec-07205e50-4302-4239-b89b-e16f445cc193.png",
+          "sha256": "3011b746512d540fded99572ef6768537ae31df675f5db15356f7faac0717bf7"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch04-intro-cut12-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch04-intro-cut12.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only historical continuity edit of image 1. August 1986 Japan. Tokyo boardroom. Remove the completed suspension bridge, all steel towers, cables and its elevated deck in the left-center windows. Preserve the sunset, open industrial water and period buildings. Keep Yui, her circuit box, focused pose, pointing arm, the folder and cup. The working harbor has low transit sheds, shipyard hoists, a few period office blocks only where appropriate. No modern Minato Mirai skyline, Landmark Tower, Ferris wheel, sail hotel or high span. Preserve composition and the entire foreground, original hand-painted pixel-anime style, scenery lighting, original dialogue-safe lower portion, and original frame proportions (16:9 landscape, at least 1672×941). The supplied image 2 is the reference for existing SORA decals only. Preserve those marks, positions and geometry. No new text or logos.",
+          "output": "exec-e965e3d7-ca77-4bce-a775-87eb866d6db0.png",
+          "sha256": "da2494268645fd03512b9db392c89a200898a938ac83cd180677bdd5ff190c8d"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch09-victory-cut06-logo-v3-centered-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch09-victory-cut06-logo-v3-centered-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Make a tiny background-only historical continuity repair to the first reference, a wide hand-painted anime/pixel-art cutscene set at night in Yokohama in August 1986. The upper-center window above the mixing desk shows a lit modern bridge running from the center toward the right. Replace that bridge and cable lights with distant low working port warehouses, cargo mooring lights and open dark water beneath the same natural hill. Do not add towers, high bridges, Ferris wheels, contemporary high rises, or new signage. Preserve exactly the tight foreground composition and warm lamp light: Ren with his chin in one hand and a red pencil in the other, two clear red X marks in adjacent boxes on the paper, telephone, lamp, stacked cassettes, mixer, microphone, cream mug, and the precisely centered red circular SORA patches on Ren's sleeve and mug as in image 1, respecting the geometry of image 2. Preserve the empty dark lower caption area and landscape 16:9 composition. Match existing image resolution and pixel brushwork. The only requested change is the tiny waterfront detail through the window.",
+          "output": "exec-814bbcf3-e52d-4a1e-8f5d-a02c9052aef2.png",
+          "sha256": "21228c53851234892894eca831df4080009fa6cf9e3e87bcafdfd7b1ea5e6323"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch10-intro-cut07-logo-v3-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch10-intro-cut07-logo-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only historical continuity edit of image 1. August 1986 Japan. In the left window behind the microphone at Ren’s shoulder remove the bright white completed cable span, pylons and its deck. The map, route pins, telephone, pointing gesture and visible red station emblem in the foreground should remain identical. The working harbor has low transit sheds, shipyard hoists, a few period office blocks only where appropriate. No modern Minato Mirai skyline, Landmark Tower, Ferris wheel, sail hotel or high span. Preserve composition and the entire foreground, original hand-painted pixel-anime style, scenery lighting, original dialogue-safe lower portion, and original frame proportions (16:9 landscape, at least 1672×941). The supplied image 2 is the reference for existing SORA decals only. Preserve those marks, positions and geometry. No new text or logos.",
+          "output": "exec-3497e6b6-46a0-42b2-b609-eabefd8a8dfc.png",
+          "sha256": "73278147c0bc48f4501ee444175c0ee8cc7e0d08a7efd6608bf2a910b12d65bc"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch10-victory-cut02-logo-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch10-victory-cut02-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only historical continuity edit of image 1. August 1986 Japan. Through the narrow panes behind Rei and the audience, remove the twin-pylon cable stayed road bridge and deck. Keep cargo cranes, all characters, Rei's actual papers and pointing pencil, chart and meeting room. The working harbor has low transit sheds, shipyard hoists, a few period office blocks only where appropriate. No modern Minato Mirai skyline, Landmark Tower, Ferris wheel, sail hotel or high span. Preserve composition and the entire foreground, original hand-painted pixel-anime style, scenery lighting, original dialogue-safe lower portion, and original frame proportions (16:9 landscape, at least 1672×941). The supplied image 2 is the reference for existing SORA decals only. Preserve those marks, positions and geometry. No new text or logos.",
+          "output": "exec-71d86ed4-5a5b-406f-84eb-2d1936007aeb.png",
+          "sha256": "bffcbb930c3b58143fec38588376dd287200526e80189f4803636107eecb84bf"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-intro-cut01-logo-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-intro-cut01-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only historical continuity edit of image 1. August 1986 Japan. On the far right harbor above the open binder, remove the bright finished bay bridge, its pylons, suspended deck and bridge lamps. Keep dock cranes, low sheds, the moored cargo ship, people, period cars, visible emblems, pointing hands and documents. The working harbor has low transit sheds, shipyard hoists, a few period office blocks only where appropriate. No modern Minato Mirai skyline, Landmark Tower, Ferris wheel, sail hotel or high span. Preserve composition and the entire foreground, original hand-painted pixel-anime style, scenery lighting, original dialogue-safe lower portion, and original frame proportions (16:9 landscape, at least 1672×941). The supplied image 2 is the reference for existing SORA decals only. Preserve those marks, positions and geometry. No new text or logos.",
+          "output": "exec-881269ed-71b0-4c44-b3dd-ece922f44d9b.png",
+          "sha256": "ae62895a0afe3bdf567bbc5debfecde8d07631a60675d30b0325348307870e68"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-intro-cut02-logo-v3-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-intro-cut02-logo-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only historical continuity edit of image 1. August 1986 Japan. Behind Rei just right of the moored freighter, clear the skyline of the completed high span, pylons, cables and elevated road across the whole right background. Keep freighter, dock cranes, open water, quay, cars, Rei's work and paperwork. The working harbor has low transit sheds, shipyard hoists, a few period office blocks only where appropriate. No modern Minato Mirai skyline, Landmark Tower, Ferris wheel, sail hotel or high span. Preserve composition and the entire foreground, original hand-painted pixel-anime style, scenery lighting, original dialogue-safe lower portion, and original frame proportions (16:9 landscape, at least 1672×941). The supplied image 2 is the reference for existing SORA decals only. Preserve those marks, positions and geometry. No new text or logos.",
+          "output": "exec-ee8994df-e0f0-438a-835f-6e677d16ae9b.png",
+          "sha256": "db43e0fcc9aace5fe6cef4fdd0b833568560f44b10796a6835adaddaf3d3b02f"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-intro-cut07-logo-v2-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-intro-cut07-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only historical continuity edit of image 1. August 1986 Japan. Remove the tiny illuminated high road bridge through the left opening of the pit behind Yui, including cables, deck and towers. Show sparse old working-dock sheds and reflections instead. Keep both mechanics, their bright clothing, gauge, the right-hand-drive white race coupe and the tire check. The working harbor has low transit sheds, shipyard hoists, a few period office blocks only where appropriate. No modern Minato Mirai skyline, Landmark Tower, Ferris wheel, sail hotel or high span. Preserve composition and the entire foreground, original hand-painted pixel-anime style, scenery lighting, original dialogue-safe lower portion, and original frame proportions (16:9 landscape, at least 1672×941). The supplied image 2 is the reference for existing SORA decals only. Preserve those marks, positions and geometry. No new text or logos.",
+          "output": "exec-a8e4243c-894f-483f-9034-cf3ad6828dbe.png",
+          "sha256": "da3eff4b74716b1fdef268bc6f5bf05569b9e7519232ea7da20cbde730ce704e"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-intro-cut09-logo-v3-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-intro-cut09-logo-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only historical continuity edit of image 1. August 1986 Japan. Remove the blue illuminated Cosmo Clock Ferris wheel at the extreme right of the waterfront beyond the grid and all later buildings. Show low dark cargo sheds and port masts in its place. Keep race-start signals in the foreground, Ren's back and helmet, race cars, quay and radio room glass, lighting, equipment and original dusk atmosphere. The working harbor has low transit sheds, shipyard hoists, a few period office blocks only where appropriate. No modern Minato Mirai skyline, Landmark Tower, Ferris wheel, sail hotel or high span. Preserve composition and the entire foreground, original hand-painted pixel-anime style, scenery lighting, original dialogue-safe lower portion, and original frame proportions (16:9 landscape, at least 1672×941). The supplied image 2 is the reference for existing SORA decals only. Preserve those marks, positions and geometry. No new text or logos.",
+          "output": "exec-d6428af7-20e1-460c-8696-2ec010fa22fd.png",
+          "sha256": "b0bbf98c4ba7ffc26ae32112d1154a00483aa8e6dffa68acc86382c56e3bbe6a"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch11-victory-cut09-1986.png",
+      "history": [
+        {
+          "prefix": "period skyline correction",
+          "references": [
+            "public/assets/story/scenes/ch11-victory-cut09.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Background-only historical continuity edit of image 1. August 1986 Japan. Through the window at the upper right behind the cassette, remove the distant completed bridge, trusses, deck and cables. Preserve the sunset, cranes and open port water; Aki with her cassette, Ren, their recorded-programme equipment, its light, the cup and jacket markings. The working harbor has low transit sheds, shipyard hoists, a few period office blocks only where appropriate. No modern Minato Mirai skyline, Landmark Tower, Ferris wheel, sail hotel or high span. Preserve composition and the entire foreground, original hand-painted pixel-anime style, scenery lighting, original dialogue-safe lower portion, and original frame proportions (16:9 landscape, at least 1672×941). The supplied image 2 is the reference for existing SORA decals only. Preserve those marks, positions and geometry. No new text or logos.",
+          "output": "exec-4a5218d5-949f-46b9-9dad-da5cde559541.png",
+          "sha256": "1b178023b33d99ae87d50b2f0d1805a045aae15dc540518b50e54caeeec06f19"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/sunrise-crew-branded-v2-centered-v2-summer.png",
+      "history": [
+        {
+          "prefix": "summer foliage correction",
+          "references": [
+            "public/assets/story/sunrise-crew-branded-v2-centered-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Make a precise, localized seasonal art correction to image 1, a 16:9 illustrated 1986 Japanese game still at Lake Chuzenji, Nikko. Only change pink flowering cherry branches to the same small graceful cherry branches bearing healthy fully expanded, serrated oval green SUMMER LEAVES, in July/August. Remove every fallen pink blossom and individual pink petal on the cars, road, ground and stone parapets; paint the underlying asphalt or stone in their original colors and texture. Keep the exact existing crop, lens, scene, atmosphere, warm orange dawn sky, purple wooded mountains, enclosed lake and shore, lighting and color grading, exact action, faces/stances/hand placement and outfits of all six adult crew, all three period sports cars, all small graphic logos, lettering and details. Image 2 is only a reference for the existing red disc SORA badges. Do not add logos or new text. Keep all emblems pristine and in their original positions. Preserve 1980s painterly pixel clusters and quiet lower dialogue region. Do not resaturate the shot. Keep each identifiable background maple or pine as it already is. This must look like the same frame with leafy summer cherry boughs and clean pavement. In this wide crew portrait, correct the overhanging cherry sprays in BOTH upper corners and the pink petal litter ringed around the cars' wheels. Retain the three small red SORA flags, white hood emblem and thermos.",
+          "output": "exec-c8efd947-0e94-478f-bbc9-2209f1fa3b44.png",
+          "sha256": "0f77946f5939130a42cd4ba9010e9da12e9f00b7e8edabed8afdfe2df31156b4"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/angles/sunrise-wide-v3-summer.png",
+      "history": [
+        {
+          "prefix": "summer foliage correction",
+          "references": [
+            "public/assets/story/angles/sunrise-wide-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Make a precise, localized seasonal art correction to image 1, a 16:9 illustrated 1986 Japanese game still at Lake Chuzenji, Nikko. Only change pink flowering cherry branches to the same small graceful cherry branches bearing healthy fully expanded, serrated oval green SUMMER LEAVES, in July/August. Remove every fallen pink blossom and individual pink petal on the cars, road, ground and stone parapets; paint the underlying asphalt or stone in their original colors and texture. Keep the exact existing crop, lens, scene, atmosphere, warm orange dawn sky, purple wooded mountains, enclosed lake and shore, lighting and color grading, exact action, faces/stances/hand placement and outfits of all six adult crew, all three period sports cars, all small graphic logos, lettering and details. Image 2 is only a reference for the existing red disc SORA badges. Do not add logos or new text. Keep all emblems pristine and in their original positions. Preserve 1980s painterly pixel clusters and quiet lower dialogue region. Do not resaturate the shot. Keep each identifiable background maple or pine as it already is. This must look like the same frame with leafy summer cherry boughs and clean pavement. In this angle-wide view, replace the large forked pink flowering branches in the UPPER LEFT with green foliage and clear the dense pink petal drifts along the foreground road and stone curb. Keep the lake and mountain sign, crew member pouring tea, keyboards, all car door/hood decals, cups and thermos unchanged.",
+          "output": "exec-dd71b778-ae96-477b-b811-c21e77bd6d3e.png",
+          "sha256": "952a21cf3375a5a4daae95b71fe0fbf21a5eedff6c6e041869c730587d18c32f"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch04-victory-cut07-logo-v2-summer.png",
+      "history": [
+        {
+          "prefix": "summer foliage correction",
+          "references": [
+            "public/assets/story/scenes/ch04-victory-cut07-logo-v2.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Precise seasonal foliage edit to a 16:9 Japanese pixel-art racing-game cutscene. Image 1 is the scene to edit. Image 2 is the authoritative graphic reference for the existing red circular SORA badge on the man's upper sleeve at the far right; preserve its exact existing location, printed diameter and white geometry. Change the cherry tree in the upper-left corner to an August cherry tree with dense deep green pointed leaves, including warm golden sunset rim lights. Remove all spring blossoms and individual pink petals, including airborne petals, petals on the foreground road, and those scattered across the dark lower caption area. Preserve the gold and rose sunset sky, purple distant mountain ridges, lake reflections, stone parapet, white 1980s car, cassette, the adults’ faces, glances, expressions, clothing, fingers and composition exactly. Sunset illumination should still touch both figures' outlines and glint on the mountain road. Maintain the same framing and dark empty bottom band of the original image, matching its pixel dimensions (1672 by 941), vivid clean cel-pixel linework, and all other details. Create one full-frame high-fidelity edit.",
+          "output": "exec-f02029b3-6916-41d4-b6fb-ed44bab59f54.png",
+          "sha256": "7b38a0ec8053a07fdba4dc5851a7263710a316eff2c17ae0b03cd415b75eae82"
+        }
+      ]
+    },
+    {
+      "file": "public/assets/story/scenes/ch09-victory-cut03-logo-v3-summer.png",
+      "history": [
+        {
+          "prefix": "summer foliage correction",
+          "references": [
+            "public/assets/story/scenes/ch09-victory-cut03-logo-v3.png",
+            "public/assets/branding/sora-emblem-source.png"
+          ],
+          "direction": "Use case: lighting-weather. Create an edited version of the FIRST image, a finished wide 16:9 1986 Japanese racing-game cutscene. The second reference is only the precise SORA emblem already printed on the white rear quarter panel. Please closely preserve this original painted/pixel-detailed anime cel, the crop, car hatch, red/white badge, Mei’s identity, face, pose, wavy black hair and denim jacket, 35mm camera, bag, print stack and white borders, stone rail, mountain and lake silhouette, brilliant gold disk and its path across the water, pink-violet sunrise sky. Change the woodland season to late AUGUST at Lake Chūzenji, Nikkō. All the obvious red/orange autumn maple leaves overhead, behind the glass, on ground, near rail and all distant ridges become full summer green woodland: cool olive, moss and deep blue-green mixed broadleaf canopy, naturally dark in shade and restrained gold rim light. Clear dark summer peaks with their existing relief lit mauve at dawn, no snowy streaks. On the single small white-bordered snapshot already held upright in her right hand, quietly show an ordinary working 1986 Japanese neighborhood fishmonger’s open frontage, blue awning and low pale fish crates with a shopkeeper in apron in the doorway. Keep this tiny physical snapshot in its present perspective, size and grip, compositionally subordinate, and leave the rest of the stack in place. No captions, added typography, border or interface; do not fill the frame or move the camera. Maintain the restrained vintage printed cel texture and dark outlines across the image.",
+          "output": "exec-e9ea02e5-df2a-4979-8f26-6428062cd7b2.png",
+          "sha256": "01e546b7993e36334cc57fe239a4d8a225799ae2cb4669b3af28da33cfa7683a"
+        }
+      ]
+    }
+  ]
+}

@@ -16,17 +16,17 @@ try {
     const raf = requestAnimationFrame.bind(window);
     window.requestAnimationFrame = callback => window.__effectsFreeze ? 0 : raf(time => { if (!window.__effectsFreeze) callback(time); });
   });
-  await page.goto(`${base}/?picture=clean`);
+  await page.goto(`${base}/?picture=clean#/street/tokyo-1986`);
+  await page.waitForFunction(() => window.render_game_to_text && JSON.parse(window.render_game_to_text()).street?.phase === 'ready',
+    null, { timeout: 120000 });
+  await page.locator('[data-action="street-start"]').click();
   await page.waitForFunction(() => {
-    const data = document.querySelector('#race-canvas')?.dataset;
-    return window.soraCars && document.fonts.status === 'loaded' && data?.carAsset === 'detailed' && data?.sceneryAsset === 'detailed'
-      && data?.lightingAsset === 'detailed' && data?.understoryAsset === 'detailed';
-  }, null, { timeout: 60000 });
+    const { graphics } = JSON.parse(window.render_game_to_text());
+    return document.fonts.status === 'loaded' && graphics.status === 'ready' && !graphics.preparing;
+  }, null, { timeout: 120000 });
   report.setup = await page.evaluate(async () => {
     window.advanceTime(0); window.__effectsFreeze = true;
-    window.soraCars.startPractice(); window.advanceTime(3400);
     const arcadeState = window.soraCars.state();
-    await window.soraCars.startStreet(); window.advanceTime(0);
     const text = JSON.parse(window.render_game_to_text());
     if (!text.street?.fullStreetState) throw new Error('Native street state did not initialize');
     const loaded = path => performance.getEntriesByType('resource').filter(entry => new URL(entry.name).pathname === path).at(-1)?.name ?? path;
@@ -63,14 +63,23 @@ try {
       smokePositions: checksum(puffs.geometry.attributes.origin.array), smokeBirths: checksum(puffs.geometry.attributes.particleBirth.array),
       liveSmoke: [...puffs.geometry.attributes.particleBirth.array].filter(birth => birth >= 0 && puffs.material.uniforms.time.value - birth <= 1.45).length,
       smokeVisible: puffs.visible, time: puffs.material.uniforms.time.value });
-    fixture.run = ({ progress = 100000, start = 10, frames = 36, slip = 0, controls = 0, speed = 900, wet = false }) => {
+    fixture.run = async ({ progress = 100000, start = 10, frames = 36, slip = 0, controls = 0, speed = 900, wet = false }) => {
       world.effects.reset();
       const car = state.cars[player]; car.progressMm = progress; car.lateralMm = 0; car.speedMmPerTick = speed;
       car.bodyYawMicroturn = slip; car.velocityYawMicroturn = 0; car.status = 0;
+      car.braking = controls & CONTROL.brake ? 1 : 0;
       for (let frame = 0; frame < frames; frame++) {
         state.tick = Math.round(start * 30) + frame;
         car.progressMm = progress + frame * speed;
         fixture.draw(state.tick / 30, { controls, rain: wet ? 1 : 0 });
+        // A course or fleet change can start async shader preparation while this fixture advances its own clock.
+        const deadline = performance.now() + 30000;
+        while (canvas.dataset.shaderAsset === 'loading') {
+          if (performance.now() > deadline) throw new Error('Tyre fixture shader preparation timed out');
+          await new Promise(resolve => setTimeout(resolve, 12));
+          fixture.draw(state.tick / 30, { controls, rain: wet ? 1 : 0 });
+        }
+        if (canvas.dataset.shaderAsset === 'failed') throw new Error('Tyre fixture shader preparation failed');
       }
       fixture.lastControls = controls; fixture.lastWet = wet;
       return fixture.snapshot();
@@ -134,25 +143,25 @@ try {
   report.slow = await page.evaluate(() => window.__effects.run({ start: 35, speed: 200, slip: 30000 }));
   report.wet = await page.evaluate(() => window.__effects.run({ start: 40, slip: 30000, wet: true }));
   await capture('wet-drift');
-  report.rewind = await page.evaluate(() => {
-    const f = window.__effects; f.run({ start: 50, slip: 30000 });
+  report.rewind = await page.evaluate(async () => {
+    const f = window.__effects; await f.run({ start: 50, slip: 30000 });
     f.state.cars[f.player].progressMm -= 50000; f.state.cars[f.player].bodyYawMicroturn = 0;
     f.state.tick -= 30; f.draw(f.state.tick / 30);
     return f.snapshot();
   });
-  report.courseChange = await page.evaluate(() => {
-    const f = window.__effects; f.run({ start: 60, slip: 30000 });
+  report.courseChange = await page.evaluate(async () => {
+    const f = window.__effects; await f.run({ start: 60, slip: 30000 });
     const arcade = structuredClone(f.arcadeState);
     const before = JSON.stringify(arcade);
     f.arcadeRenderer.draw(arcade, { playerSlot: 0, names: [], skins: arcade.cars.map(() => 0), controls: 0, hud: false }, 70);
     if (JSON.stringify(arcade) !== before) throw new Error('Course change mutated native arcade state');
     return f.snapshot();
   });
-  report.grade = await page.evaluate(() => {
+  report.grade = await page.evaluate(async () => {
     const f = window.__effects, { THREE, track } = f;
     const oil = f.options.objects.find(object => object.id === 'kudanzaka-oil');
     const start = oil ? oil.progressMm - 60000 : track.samples[Math.floor(track.samples.length / 3)].progressMm;
-    const snapshot = f.run({ start: 80, progress: start, slip: 24000, speed: 850 });
+    const snapshot = await f.run({ start: 80, progress: start, slip: 24000, speed: 850 });
     const road = f.world.road.children.find(mesh => mesh.material === f.world.roadMaterial);
     if (!road) throw new Error('Native road mesh missing');
     const vertices = f.marks.geometry.attributes.position, ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0);

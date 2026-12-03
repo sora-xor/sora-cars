@@ -1890,7 +1890,48 @@
      1088
     ]
    }
+  },
+  {
+   "catalog": "SR-031",
+   "file": "two-places-set",
+   "sleeve": "ura",
+   "printed": {
+    "ja": "二人ぶんの朝ごはん",
+    "en": "Two Places Set",
+    "collection": "Japan Routes",
+    "description": {
+     "ja": "横浜、朝のパン便。弟は卵焼きの端を兄に残して、仕事に出た。",
+     "en": "On the Yokohama bread round, Daichi misses breakfast. His brother saves him the end of the omelet."
+    }
+   },
+   "output": {
+    "path": "public/assets/music/covers/two-places-set-v2.png",
+    "sha256": "00851cdfa0579e2f03ae7df54b04fde8d9224858c583889772590c681194e843",
+    "bytes": 5661255,
+    "width": 2048,
+    "height": 2048
+   },
+   "source": {
+    "path": "docs/art-prompts/sources/two-places-set-ura.png",
+    "sha256": "45075712d5312f19d6dd37f49975acc207f1d4f9a5928bd8fb2e1939ebcf135b"
+   },
+   "retouch": [],
+   "window": {
+    "crop": [
+     0,
+     253,
+     1254,
+     748
+    ],
+    "zoom": 1,
+    "rect": [
+     112,
+     150,
+     1824,
+     1088
+    ]
+   }
   }
  ],
- "updatedAt": "2026-10-29"
+ "updatedAt": "2026-12-02"
 }

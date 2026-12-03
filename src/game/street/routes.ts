@@ -126,7 +126,7 @@ const NARA: StreetRouteStyle = {
   chapters: [
     { stage: '序', japanese: '序・三条通り', english: 'SANJO-DORI' },
     { stage: '破', japanese: '破・猿沢池', english: 'SARUSAWA POND' },
-    { stage: '破', japanese: '破・大仏池', english: 'THE GREAT BUDDHA HALL' },
+    { stage: '破', japanese: '破・大仏池', english: 'DAIBUTSU POND' },
     { stage: '急', japanese: '急・若草のつづら折り', english: 'WAKAKUSA SWITCHBACKS' },
     { stage: '急', japanese: '急・山頂へ', english: 'TO THE SUMMIT' },
   ],
@@ -136,9 +136,29 @@ const NARA: StreetRouteStyle = {
   precipitation: 'rain',
 };
 
+const DELIVERY: StreetRouteStyle = {
+  id: 'yokohama-delivery-1986', place: { ja: '横浜港', en: 'YOKOHAMA HARBOR' },
+  title: { ja: '外ふ頭のパン便', en: 'THE OUTER-QUAY BREAD ROUND' },
+  path: { ja: '配達所 → パン屋 → 外ふ頭の窓口 → 配達所', en: 'Original depot → Bakery → Outer-quay window → Original depot' },
+  facts: { ja: '旧経路の伝票は2.4キロ。移転案の距離を測る。', en: 'Yesterday’s slip reads 2.4 km. Measure the proposed round.' },
+  song: '茶碗はふたつ / Two Places Set', finish: { ja: '港へ帰着', en: 'BACK AT THE DEPOT' },
+  provisional: { ja: '作中の移転案を走る', en: 'A fictional harbor relocation plan' },
+  chapters: [], dawnArc: false, atmosphere: null, precipitation: 'rain',
+};
 export const STREET_ROUTE_STYLES: readonly StreetRouteStyle[] = [TOKYO, IROHAZAKA, AIZU, KYOTO, NARA];
 
+// Story visits these towns in late summer. Free drives use their own seasonal settings.
+const STORY_STYLES: Readonly<Record<string, StreetRouteStyle>> = {
+  [TOKYO.id]: { ...TOKYO, atmosphere: null },
+  [IROHAZAKA.id]: { ...IROHAZAKA, atmosphere: null, chapters: IROHAZAKA.chapters.map((chapter, i) =>
+    i === 2 ? { ...chapter, japanese: '破・青もみじ', english: 'GREEN MAPLES' } : chapter) },
+  [AIZU.id]: { ...AIZU, atmosphere: null, facts: { ja: '8.06 km 一方向 · 8台 · 夏の夕暮れ', en: 'Point to point · Eight cars · Summer evening' } },
+  [KYOTO.id]: { ...KYOTO, atmosphere: null, facts: { ja: '13.18 km × 1周 · 8台 · 夏の夕暮れ', en: 'One lap · Eight cars · Summer dusk' } },
+  [NARA.id]: { ...NARA, atmosphere: null, facts: { ja: '6.22 km 一方向 · 14のヘアピン · 夏の午後', en: 'Point to point · Fourteen hairpins · Summer afternoon' } },
+};
+
 /** The route's presentation; unknown routes fall back to Tokyo's wording. */
-export function streetRouteStyle(id: string): StreetRouteStyle {
-  return STREET_ROUTE_STYLES.find(route => route.id === id) ?? TOKYO;
+export function streetRouteStyle(id: string, storySummer = false): StreetRouteStyle {
+  if (storySummer && STORY_STYLES[id]) return STORY_STYLES[id];
+  return id === DELIVERY.id ? DELIVERY : STREET_ROUTE_STYLES.find(route => route.id === id) ?? TOKYO;
 }

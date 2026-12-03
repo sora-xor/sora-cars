@@ -25,7 +25,7 @@ const STATION = 8;
  * Streets strung with utility poles and overhead wires (電柱と電線), as every cutscene street is: the shopping
  * streets, backstreets and towns (Marunouchi's and Kasumigaseki's lines ran underground).
  */
-const POLED: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'residential', 'town', 'onsen', 'nikko', 'harbour']);
+const POLED: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'residential', 'town', 'onsen', 'nikko', 'harbour', 'freight-yard']);
 /** A pole every POLE_STATIONS stations on each side (the two sides offset by half that), standing at the kerb. */
 const POLE_STATIONS = 4, POLE_KERB = .55;
 
@@ -316,17 +316,28 @@ function shrub(b: CityMeshBuilder, random: () => number, x: number, y: number, z
       [normal.x, normal.y, normal.z]);
   }
 }
-/** How high the hillside stands (m above the road) six metres beyond the road's edge on one side, or null. */
-function bankAt(layout: PeriodCityLayout, p: number, side: PeriodSide): number | null {
-  const pose = poseAt(layout.course, p), lateral = side * (pose.width + 6);
-  const h = layout.groundHeightAt(pose.x + Math.cos(pose.heading) * lateral, pose.z - Math.sin(pose.heading) * lateral);
-  return h === null || !Number.isFinite(h) ? null : h - pose.y;
+/** Course frames and six-metre bank samples shared by the chunk's leaves, retaining walls and parapets. */
+function bankStations(layout: PeriodCityLayout) {
+  const poses = new Map<number, ReturnType<typeof poseAt>>();
+  const left = new Map<number, number | null>(), right = new Map<number, number | null>();
+  const pose = (p: number) => {
+    let at = poses.get(p);
+    if (!at) { at = poseAt(layout.course, p); poses.set(p, at); }
+    return at;
+  };
+  const bank = (p: number, side: PeriodSide) => {
+    const heights = side < 0 ? right : left, known = heights.get(p);
+    if (known !== undefined) return known;
+    const at = pose(p), lateral = side * (at.width + 6);
+    const h = layout.groundHeightAt(at.x + Math.cos(at.heading) * lateral, at.z - Math.sin(at.heading) * lateral);
+    const height = h === null || !Number.isFinite(h) ? null : h - at.y;
+    heights.set(p, height);
+    return height;
+  };
+  return { pose, bank };
 }
-/** A retaining wall's height at a station: where the hillside stands more than 2.5 m over the road six metres out, the
- * road is cut into it and a wall holds the cut, as tall as the bank there. A lower bank stays a grassy, leaf-strewn slope,
- * as the repaints draw it at Umagaeshi. */
-function wallHeight(layout: PeriodCityLayout, p: number, side: PeriodSide): number {
-  const bank = bankAt(layout, p, side);
+type BankStations = ReturnType<typeof bankStations>;
+function wallHeight(bank: number | null): number {
   return bank === null || bank < 2.5 ? 0 : Math.min(7, bank + .2);
 }
 /** The wall's footprint: its foot just beyond the shoulder strip, leaning back three in ten (間知石 masonry's batter). */
@@ -337,11 +348,11 @@ const STONE = new THREE.Color('#8e8a82'), COPING = new THREE.Color('#aaa69c');
  * capped with a concrete coping, as the uphill side of every hairpin is walled in the Irohazaka and Nara repaints. Built
  * in the chunk's own frame from the route's stations, so neighbouring metres (and chunks) meet edge to edge.
  */
-function retainingWalls(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number): void {
+function retainingWalls(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number, stations: BankStations): void {
   const ranges = layout.street.litter;
   if (!ranges?.length) return;
   const point = (p: number, lateral: number, up: number): Vec3 => {
-    const pose = poseAt(layout.course, p);
+    const pose = stations.pose(p);
     return [pose.x + Math.cos(pose.heading) * lateral - b.originX, pose.y + up, pose.z - Math.sin(pose.heading) * lateral - b.originZ];
   };
   b.frame(b.originX, 0, b.originZ, 0);
@@ -349,13 +360,13 @@ function retainingWalls(b: CityMeshBuilder, layout: PeriodCityLayout, from: numb
     if (!inCourse(layout, k) || !inCourse(layout, k + 1) || !ranges.some(([start, end]) => k >= start && k < end)) continue;
     for (const side of [-1, 1] as PeriodSide[]) {
       if (!VERGES.has(layout.districtAt(k, side))) continue;
-      const h0 = wallHeight(layout, k, side), h1 = wallHeight(layout, k + 1, side);
+      const h0 = wallHeight(stations.bank(k, side)), h1 = wallHeight(stations.bank(k + 1, side));
       if (!h0 && !h1) continue;
-      const w0 = poseAt(layout.course, k).width, w1 = poseAt(layout.course, k + 1).width;
+      const w0 = stations.pose(k).width, w1 = stations.pose(k + 1).width;
       const top0 = Math.max(h0, .4), top1 = Math.max(h1, .4);
       const foot0 = point(k, side * (w0 + WALL_FOOT), -.15), foot1 = point(k + 1, side * (w1 + WALL_FOOT), -.15);
       const head0 = point(k, side * (w0 + WALL_FOOT + WALL_BATTER * top0), top0), head1 = point(k + 1, side * (w1 + WALL_FOOT + WALL_BATTER * top1), top1);
-      const heading = poseAt(layout.course, k + .5).heading, inward: Vec3 = [-side * Math.cos(heading), WALL_BATTER, side * Math.sin(heading)];
+      const heading = stations.pose(k + .5).heading, inward: Vec3 = [-side * Math.cos(heading), WALL_BATTER, side * Math.sin(heading)];
       b.colour.copy(STONE).multiplyScalar(.9 + ((k * 7919) % 13) / 13 * .16);
       b.face('stone', [foot0, foot1, head1, head0], inward);
       // The coping: a concrete cap along the wall's head, its face catching the light as a crisp line.
@@ -368,14 +379,13 @@ function retainingWalls(b: CityMeshBuilder, layout: PeriodCityLayout, from: numb
   }
 }
 /** The outward extent (m beyond the road edge) a retaining wall occupies at a station and side, or 0 where there is none. */
-function wallExtent(layout: PeriodCityLayout, p: number, side: PeriodSide): number {
-  const h = wallHeight(layout, Math.floor(p), side);
+function wallExtent(bank: number | null): number {
+  const h = wallHeight(bank);
   return h ? WALL_FOOT + WALL_BATTER * h + .6 : 0;
 }
-/** Where the hillside falls away beside a mountain road (more than 0.4 m below it six metres out), a low parapet. */
-function parapetAt(layout: PeriodCityLayout, p: number, side: PeriodSide): boolean {
-  const bank = bankAt(layout, p, side);
-  return bank !== null && bank < -.4 && !wallHeight(layout, p, side);
+/** On the downhill side a bank more than 0.4 m below the road takes a parapet. */
+function needsParapet(bank: number | null): boolean {
+  return bank !== null && bank < -.4;
 }
 /**
  * Stone parapets (石積みの擁壁笠) along the downhill side of a mountain road: a low wall of dressed stone a metre high and
@@ -383,19 +393,19 @@ function parapetAt(layout: PeriodCityLayout, p: number, side: PeriodSide): boole
  * as the Irohazaka repaints draw the valley side of every bend, with the view open over it. Built station by station in
  * the chunk's frame, like the retaining walls, so they meet edge to edge.
  */
-function parapets(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number): void {
+function parapets(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number, stations: BankStations): void {
   const ranges = layout.street.litter;
   if (!ranges?.length) return;
   const point = (p: number, lateral: number, up: number): Vec3 => {
-    const pose = poseAt(layout.course, p);
+    const pose = stations.pose(p);
     return [pose.x + Math.cos(pose.heading) * lateral - b.originX, pose.y + up, pose.z - Math.sin(pose.heading) * lateral - b.originZ];
   };
   b.frame(b.originX, 0, b.originZ, 0);
   for (let k = Math.ceil(from); k < to; k++) {
     if (!inCourse(layout, k) || !inCourse(layout, k + 1) || !ranges.some(([start, end]) => k >= start && k < end)) continue;
     for (const side of [-1, 1] as PeriodSide[]) {
-      if (!VERGES.has(layout.districtAt(k, side)) || !parapetAt(layout, k, side) || !parapetAt(layout, k + 1, side)) continue;
-      const w0 = poseAt(layout.course, k).width, w1 = poseAt(layout.course, k + 1).width, heading = poseAt(layout.course, k + .5).heading;
+      if (!VERGES.has(layout.districtAt(k, side)) || !needsParapet(stations.bank(k, side)) || !needsParapet(stations.bank(k + 1, side))) continue;
+      const w0 = stations.pose(k).width, w1 = stations.pose(k + 1).width, heading = stations.pose(k + .5).heading;
       const out: Vec3 = [side * Math.cos(heading), 0, -side * Math.sin(heading)], back: Vec3 = [-out[0], 0, -out[2]];
       const inner0 = side * (w0 + WALL_FOOT), inner1 = side * (w1 + WALL_FOOT), outer0 = side * (w0 + WALL_FOOT + .5), outer1 = side * (w1 + WALL_FOOT + .5);
       // Inner face toward the road, the coping on top, the outer face down past the slope's edge.
@@ -474,17 +484,19 @@ const WOOD_ROWS = [[4.5, 10, 5, 0], [10, 20, 5, 2], [20, 34, 6, 4], [34, 56, 7, 
  * modelled maples (flora.ts) with sugi among them on the mountain roads (`street.cedars`), susuki and turned shrubs at
  * its edge. One draw stream per metre, so chunks never disagree.
  */
-function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number): void {
+function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number, stations: BankStations): void {
   const ranges = layout.street.litter, cedars = layout.street.cedars, afternoon = layout.street.afternoonLeaves;
   if (!ranges?.length) return;
   const within = (list: readonly (readonly [number, number])[] | undefined, k: number) => !!list?.some(([start, end]) => k >= start && k < end);
   for (let k = Math.ceil(from); k < to; k++) {
     if (!inCourse(layout, k) || !within(ranges, k)) continue;
-    const random = seeded(hashInts(k, 1031)), w = routeFrame(b, layout, k), roadY = poseAt(layout.course, k).y, sugi = within(cedars, k);
+    const random = seeded(hashInts(k, 1031)), at = stations.pose(k), w = at.width, roadY = at.y, sugi = within(cedars, k);
+    b.frame(at.x, at.y, at.z, at.heading);
     const late = !afternoon || k >= (afternoon.until ?? Infinity), gold = late ? 0 : afternoon.gold, extra = late ? 0 : afternoon.drifts;
     for (const side of [-1, 1] as PeriodSide[]) {
       const district = layout.districtAt(k, side), open = VERGES.has(district), wooded = WOODED.has(district);
-      const reach = open ? Math.min(periodCityReach(layout, k, side, 58), wooded ? 58 : CURBED_VERGE) : 0, wall = open ? wallExtent(layout, k, side) : 0;
+      const bank = open ? stations.bank(k, side) : null;
+      const reach = open ? Math.min(periodCityReach(layout, k, side, 58), wooded ? 58 : CURBED_VERGE) : 0, wall = wallExtent(bank);
       // Drifts piled against the kerb, thinning out into the lane; on the afternoon routes thicker, from their own stream.
       for (let n = 0; n < 10; n++) leaf(b, random, side * (w - .2 - random() * random() * 1.6 + random() * .5), .02, random() - .5, gold);
       const drift = seeded(hashInts(k, side, 1986, 47));
@@ -529,7 +541,7 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
       }
       // Turned bushes crowd the bank behind the rail, most of them within a few metres of it and some further in
       // (finish pass, round eleven). Their own stream; beyond a parapet they stand clear of it, on the slope below.
-      const scrub = seeded(hashInts(k, side, 2026, 71)), edge = parapetAt(layout, k, side) ? WALL_FOOT + 1.2 : SHOULDER + .5;
+      const scrub = seeded(hashInts(k, side, 2026, 71)), edge = needsParapet(bank) ? WALL_FOOT + 1.2 : SHOULDER + .5;
       for (const [chance, from, span] of BUSH_BANDS) {
         if (scrub() > chance || reach < edge + from + 1) continue;
         const off = edge + from + scrub() * Math.min(span, reach - edge - from - .6), x = side * (w + off), z = scrub() - .5;
@@ -544,7 +556,7 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
       }
       // The autumn wood; on the valley side (a parapet) only a thin near row, so the view over the valley stays open. A
       // forest bank's verge (`street.forestBanks`) keeps to its understory: the race's own forest stands on the bank.
-      const valley = parapetAt(layout, k, side);
+      const valley = needsParapet(bank);
       if (!(layout.street.forestBanks && district === 'forest')) for (const [near, far, every, salt] of WOOD_ROWS) {
         if ((k + salt + (side > 0 ? 2 : 0)) % every !== 0 || reach < near + 1) continue;
         if (valley && (near > 5 || random() < .5)) continue;
@@ -630,17 +642,20 @@ export function buildStreet(b: CityMeshBuilder, layout: PeriodCityLayout, from: 
   for (const m of layout.street.markers ?? []) if (m.p >= from && m.p < to && inCourse(layout, m.p)) {
     const w = routeFrame(b, layout, m.p); curveBoard(b, m.side * (w + .9), IROHA.indexOf(m.text));
   }
-  leafLitter(b, layout, from, to);
-  for (let k = Math.ceil(from / 5) * 5; k < to; k += 5) {
-    if (!inCourse(layout, k) || !layout.street.litter?.some(([start, end]) => k >= start && k < end)) continue;
-    const turn = hairpinTurn(layout, k);
-    if (Math.abs(turn) < 1.2 || Math.abs(hairpinTurn(layout, k - 5)) > Math.abs(turn) || Math.abs(hairpinTurn(layout, k + 5)) >= Math.abs(turn)) continue;
-    const side: PeriodSide = turn > 0 ? -1 : 1, w = routeFrame(b, layout, k);
-    // In front of any retaining wall's foot, just behind the guard rail.
-    curveMirror(b, side * (w + 1.3), side);
+  if (layout.street.litter?.length) {
+    const stations = bankStations(layout);
+    leafLitter(b, layout, from, to, stations);
+    for (let k = Math.ceil(from / 5) * 5; k < to; k += 5) {
+      if (!inCourse(layout, k) || !layout.street.litter?.some(([start, end]) => k >= start && k < end)) continue;
+      const turn = hairpinTurn(layout, k);
+      if (Math.abs(turn) < 1.2 || Math.abs(hairpinTurn(layout, k - 5)) > Math.abs(turn) || Math.abs(hairpinTurn(layout, k + 5)) >= Math.abs(turn)) continue;
+      const side: PeriodSide = turn > 0 ? -1 : 1, w = routeFrame(b, layout, k);
+      // In front of any retaining wall's foot, just behind the guard rail.
+      curveMirror(b, side * (w + 1.3), side);
+    }
+    retainingWalls(b, layout, from, to, stations);
+    parapets(b, layout, from, to, stations);
   }
-  retainingWalls(b, layout, from, to);
-  parapets(b, layout, from, to);
   b.frame(0, 0, 0, 0);
 }
 

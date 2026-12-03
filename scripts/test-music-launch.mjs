@@ -35,7 +35,8 @@ try {
     const rehash = row => { row.offer.offer_hash = nftSaleOfferHashV1(row.offer.offer); };
     const offerChange = terms => copy => { Object.assign(copy.editions[0].offer.offer, terms); rehash(copy.editions[0]); };
     const ready = reviewMusicLaunch(snapshot);
-    check(ready.ready && ready.requiredSkus === 60 && ready.coveredSkus === 60 && ready.coverage.every(row => row.nftIds.length === 1 && row.offerIds.length === 1), 'All 60 表/裏 exact local metadata bindings and open one-XOR editions satisfy launch coverage');
+    check(ready.ready && ready.requiredSkus === snapshot.config.nftCatalog.items.length && ready.coveredSkus === ready.requiredSkus && ready.coverage.every(row => row.nftIds.length === 1 && row.offerIds.length === 1), 'All 表/裏 exact local metadata bindings and open one-XOR fixture editions satisfy launch coverage');
+    check(['music-two-places-set', 'music-two-places-set-ura'].every(sku => ready.coverage.some(row => row.sku === sku)), 'Launch coverage includes both Two Places Set editions');
     check(ready.coverage.some(row => row.sku === 'music-meet-me-at-yasukuni') && ready.coverage.some(row => row.sku === 'music-meet-me-at-yasukuni-ura'), 'Launch coverage includes the supplied Tokyo recording in both sleeves');
     fails(copy => { copy.editions = copy.editions.filter(row => !row.sku.endsWith('-ura')); }, 'missing_sku', 'Front sleeves alone cannot launch the 表/裏 collection');
     check(ready.verification === 'endpoint_reported' && ready.scope.includes('No independent finality, freshness'), 'Success retains explicit endpoint-reported scope without freshness or finality claim');

@@ -36,7 +36,7 @@ const EMBLEM = {
   chevron: [[-0.08310, 0], [-0.95761, 1.3], [-0.76020, 1.3], [0, 0.16993], [0.76020, 1.3], [0.95761, 1.3], [0.08310, 0]],
 };
 
-// Source illustration per song (logo-free original generation), in catalog order SR-001 … SR-030.
+// Source illustration per song (logo-free original generation), in catalog order. SR-031 has its own reverse-side illustration.
 // Titles, liner notes and collections come from the music catalog at render time.
 const SOURCES = {
   'midnight-transistor': { path: '01a0945c-fdc1-7493-8e04-41abe31f7a69/exec-c8ea8bb5-9c3e-46dd-b2d6-a79a2525559c.png', sha256: '61a7701b360084a81fe04331e9cc2325f036689f9dc878d77b1675cb2c3e028b' },
@@ -70,9 +70,10 @@ const SOURCES = {
   'evening-over-tsuruga': { path: '01a187d4-f00f-7b11-97d1-4645b9696b5c/exec-4e353481-799e-4703-a5ce-93b490ef26b6.png', sha256: '0172c79bcb789e4a2e5ef25d30fbea08a7099268475e2b60b40248e6695b98af' },
   'kamogawa-lights': { path: '01a187d4-efe9-7f53-bca2-c67ae88466c1/exec-d524f229-0ee9-4beb-b12f-110b78d091b5.png', sha256: 'a494e4d0f6146d404ecc9f0c39d0d0025dedf30ce622855ffbc287b1d181aad3' },
   'deer-park-afterglow': { path: '01a187d4-eff9-72a0-a387-3313ba8382b8/exec-6c23db1a-9663-40a2-b981-a3df9ba4f9a3.png', sha256: 'beaa7fdc87028aa10421e107622c7a9cf028d90d4a8558247771e8423f7ee0f6' },
+  'two-places-set': { inRepo: true, path: 'docs/art-prompts/sources/two-places-set-ura.png', sha256: '45075712d5312f19d6dd37f49975acc207f1d4f9a5928bd8fb2e1939ebcf135b' },
 };
 // Where each song is set, for the jacket's credit line; Tokyo unless listed.
-const PLACES = { 'forty-eight-turns': 'IROHAZAKA', 'evening-over-tsuruga': 'AIZU-WAKAMATSU', 'kamogawa-lights': 'KYOTO', 'deer-park-afterglow': 'NARA' };
+const PLACES = { 'forty-eight-turns': 'IROHAZAKA', 'evening-over-tsuruga': 'AIZU-WAKAMATSU', 'kamogawa-lights': 'KYOTO', 'deer-park-afterglow': 'NARA', 'two-places-set': 'YOKOHAMA' };
 const COVERS = MUSIC_SONGS.map(song => {
   if (!SOURCES[song.file]) throw new Error(`No source illustration for ${song.file}`);
   return { file: song.file, ja: song.name.ja, en: song.name.en, collection: song.collection, description: song.description, source: SOURCES[song.file],
@@ -90,7 +91,7 @@ const FRAMING = {
 // Per-cover retouching beyond the standard top-left lettering removal.
 const RETOUCH = {
   // Drawn without any lettering, so nothing to remove.
-  'forty-eight-turns': [], 'evening-over-tsuruga': [], 'kamogawa-lights': [], 'deer-park-afterglow': [],
+  'forty-eight-turns': [], 'evening-over-tsuruga': [], 'kamogawa-lights': [], 'deer-park-afterglow': [], 'two-places-set': [],
   'three-weeks-of-paper': [
     { kind: 'lettering' },
     { kind: 'tokyo-tower', note: 'The source casts a sphere-on-needle TV-tower shadow (Berlin Fernsehturm type) that never stood in 1986 Tokyo. Lift it out of the sky and cast a period-correct Tokyo Tower (1958) shadow on the same diagonal.',
@@ -107,7 +108,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 async function clean(cover) {
-  const source = path.join(generated, cover.source.path), out = path.join(cache, 'clean', `${cover.file}.png`);
+  const source = path.join(cover.source.inRepo ? root : generated, cover.source.path), out = path.join(cache, 'clean', `${cover.file}.png`);
   if (sha(await readFile(source)) !== cover.source.sha256) throw new Error(`Source changed: ${cover.file}`);
   if (reuseClean && existsSync(out)) return { out, ops: null };
   const img = readImage(source), ops = [], custom = RETOUCH[cover.file];
@@ -179,6 +180,8 @@ function emblemSvg(r) {
 
 function page(cover, index) {
   const number = String(index + 1).padStart(2, '0'), catalog = `SR-${String(index + 1).padStart(3, '0')}`;
+  // The denominator is the size of this jacket’s original printing.
+  const printingSize = [26, 30, 31].find(size => index < size) ?? COVERS.length;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
 @font-face{font-family:SoraJP;src:url(https://covers.local/fonts/noto-sans-jp.ttf) format('truetype');font-weight:100 900}
 @font-face{font-family:Sora;src:url(https://covers.local/fonts/sora-regular.woff2) format('woff2');font-weight:400}
@@ -216,7 +219,7 @@ html,body{width:${SIZE}px;height:${SIZE}px;overflow:hidden;background:${PAPER}}
 <div class="seal">${emblemSvg(112)}</div>
 <div class="titles"><div class="ja fit" data-max="1824">${esc(cover.ja)}</div><div class="en fit" data-max="1824">${esc(cover.en)}</div></div>
 <div class="liner"><p class="fit" data-max="1688">${esc(cover.description.ja)}</p><p class="fit" data-max="1688">${esc(cover.description.en)}</p></div>
-<div class="foot"><div class="no"><small>No.</small><b>${number}</b><small>/ ${COVERS.length}</small></div><div class="credit"><b>SORA CARS</b><span>ORIGINAL SOUNDTRACK · ${esc(cover.place)} 1986</span></div><div class="edition"><span><b>裏 URA</b>BACK SLEEVE</span><div class="hanko">裏</div></div></div>
+<div class="foot"><div class="no"><small>No.</small><b>${number}</b><small>/ ${printingSize}</small></div><div class="credit"><b>SORA CARS</b><span>ORIGINAL SOUNDTRACK · ${esc(cover.place)} 1986</span></div><div class="edition"><span><b>裏 URA</b>BACK SLEEVE</span><div class="hanko">裏</div></div></div>
 <svg class="grain" width="${SIZE}" height="${SIZE}"><filter id="g"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="${index + 11}"/><feColorMatrix values="0 0 0 0 .13 0 0 0 0 .11 0 0 0 0 .16 0 0 0 .5 0"/></filter><filter id="m"><feTurbulence type="fractalNoise" baseFrequency=".0035" numOctaves="3" seed="${index + 3}"/><feColorMatrix values="0 0 0 0 .45 0 0 0 0 .38 0 0 0 0 .28 0 0 0 .7 -.25"/></filter><rect width="100%" height="100%" filter="url(#m)" opacity=".22"/><rect width="100%" height="100%" filter="url(#g)" opacity=".2"/></svg>
 </div><script>
 for (const n of document.querySelectorAll('.fit')) { let size = parseFloat(getComputedStyle(n).fontSize); const max = Number(n.dataset.max); while (n.scrollWidth > max && size > 12) { size -= 1; n.style.fontSize = size + 'px'; } }
@@ -249,7 +252,7 @@ for (const n of document.querySelectorAll('.fit')) { let size = parseFloat(getCo
       records.push({ catalog: `SR-${String(index + 1).padStart(3, '0')}`, file: cover.file, sleeve: 'ura',
         printed: { ja: cover.ja, en: cover.en, collection: cover.collection, description: cover.description },
         output: { path: `public/assets/music/covers/${cover.file}-v2.png`, sha256: sha(bytes), bytes: bytes.length, width: SIZE, height: SIZE },
-        source: { path: path.join('~/.codex/generated_images', cover.source.path), sha256: cover.source.sha256 },
+        source: { path: cover.source.inRepo ? cover.source.path : path.join('~/.codex/generated_images', cover.source.path), sha256: cover.source.sha256 },
         retouch: cleaned.ops, window: { crop: framed.crop, zoom: framed.zoom, rect: [WINDOW.x, WINDOW.y, WINDOW.w, WINDOW.h] } });
       process.stdout.write(`${cover.file}-v2.png ${sha(bytes).slice(0, 12)}\n`);
     }

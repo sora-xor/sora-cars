@@ -15,7 +15,7 @@ import { createServer } from 'vite';
 // the score: a 16-bit WAV master, a 320 kbps MP3 and a 30-second preview of each song in
 // public/assets/music/audio, entered in its manifest after the supplied recordings. The route's
 // own file is never rewritten. Renders vary run to run in fine detail (two renders of one score
-// differ by about -29 dB), so the store's song is checked against world/audio/<route>.m4a as the
+// differ by about -29 dB), so the store's song is checked against the route's original AAC as the
 // same music instead of the same bytes: equal length, and a difference at least 20 dB below it.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const destination = path.join(root, 'world/audio');
@@ -105,7 +105,10 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.route(`${origin}/__street_song_export`, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>SORA street song export</title><link rel="icon" href="data:,">' }));
   await page.goto(`${origin}/__street_song_export`);
-  const songs = await page.evaluate(async () => (await import('/src/game/street/route-songs.ts')).STREET_ROUTE_SONGS.map(song => ({ route: song.route, name: song.name, japanese: song.japanese, file: song.file })));
+  const songs = await page.evaluate(async () => {
+    const { RELEASED_ROUTE_SONGS } = await import('/src/game/street/route-songs.ts');
+    return RELEASED_ROUTE_SONGS.map(({ route, name, japanese, file, storyTrack }) => ({ route, name, japanese, file, storyTrack }));
+  });
   const selected = songs.filter(song => requested === undefined || song.route === requested);
   assert.ok(selected.length, 'requested street song exists');
   // The store numbers these songs after the soundtrack and the supplied recordings.
@@ -113,11 +116,13 @@ try {
   const before = manifest?.tracks.filter(track => !track.route) ?? [], stored = [];
   for (const song of selected) {
     const download = page.waitForEvent('download', { timeout: 300000 });
-    const render = await page.evaluate(async ({ route, sampleRate, tailSeconds, leadInSeconds }) => {
+    const render = await page.evaluate(async ({ route, storyTrack, sampleRate, tailSeconds, leadInSeconds }) => {
       const { GameAudio } = await import('/src/game/audio.ts');
       const { STREET_ROUTE_SONGS, composeStreetSong, streetSongSectionsMs } = await import('/src/game/street/route-songs.ts');
-      const song = STREET_ROUTE_SONGS.find(item => item.route === route), score = composeStreetSong(song);
+      const song = STREET_ROUTE_SONGS.find(item => item.route === route);
+      const score = song ? composeStreetSong(song) : (await import('/src/game/story-place-themes.ts')).storyScore(storyTrack);
       const scoreSeconds = score.beats * 60 / score.bpm;
+      const form = song ?? { sections: score.beats / 32, seconds: scoreSeconds };
       const context = new OfflineAudioContext(2, Math.ceil((leadInSeconds + scoreSeconds + tailSeconds) * sampleRate), sampleRate);
       const audio = new GameAudio(context); audio.musicEnabled = true; audio.setVolumes(.75, 0); audio.setScore(score);
       const lastOnset = leadInSeconds + scoreSeconds - 1 / sampleRate, windowSeconds = 8;
@@ -147,15 +152,18 @@ try {
       const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })), link = document.createElement('a');
       link.href = url; link.download = 'render.wav'; document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
-      return { bpm: score.bpm, beats: score.beats, sections: song.sections, noteCount: score.notes.length, scoreSeconds,
-        durationSeconds: buffer.length / sampleRate, sectionsMs: streetSongSectionsMs(song, leadInSeconds) };
-    }, { route: song.route, sampleRate, tailSeconds, leadInSeconds });
+      return { bpm: score.bpm, beats: score.beats, sections: form.sections, noteCount: score.notes.length, scoreSeconds,
+        durationSeconds: buffer.length / sampleRate, sectionsMs: streetSongSectionsMs(form, leadInSeconds) };
+    }, { route: song.route, storyTrack: song.storyTrack, sampleRate, tailSeconds, leadInSeconds });
     const raw = path.join(evidence, `${song.route}-render-f32.wav`);
     await (await download).saveAs(raw);
     const input = await loudness(raw);
     const gainDb = Math.min(targetLufs - input.integratedLufs, ceilingDbtp - input.truePeakDbtp);
     assert.ok(Number.isFinite(gainDb), `${song.route} loudness can be mastered`);
-    const m4a = path.join(store ? evidence : destination, `${song.route}.m4a`);
+    const routeFile = song.storyTrack === undefined
+      ? path.join(destination, `${song.route}.m4a`)
+      : path.join(root, 'public/assets/music', `${song.file}.m4a`);
+    const m4a = store ? path.join(evidence, `${song.route}.m4a`) : routeFile;
     await command('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', raw, '-af', `volume=${gainDb.toFixed(6)}dB`,
       '-c:a', 'aac', '-b:a', '192k', '-ar', String(sampleRate), '-ac', '2', '-map_metadata', '-1',
       '-metadata', `title=${song.japanese} / ${song.name}`, '-metadata', 'artist=SORA CARS', '-metadata', 'album=SORA CARS — Street Runs 1986', '-metadata', 'date=2026', m4a]);
@@ -166,12 +174,12 @@ try {
       durationMs: await durationMs(m4a), mastering: { gainDb, targetLufs, ceilingDbtp, input, output: after } };
     rendered.push(entry);
     if (store) {
-      const routeFile = path.join(destination, `${song.route}.m4a`), pinned = await readFile(routeFile), match = await difference(routeFile, m4a);
+      const pinned = await readFile(routeFile), match = await difference(routeFile, m4a);
       assert.equal(match.frames[1], match.frames[0], `${song.route}: the store render has the race recording's length`);
       assert.ok(match.differenceDb < -20, `${song.route}: the store render is the race's song (${match.differenceDb.toFixed(1)} dB apart)`);
       const number = before.length + songs.findIndex(item => item.route === song.route) + 1;
       stored.push({ ...await storeRecording(song, raw, gainDb, render, input, number, before.length + songs.length),
-        routeRecording: { path: `world/audio/${song.route}.m4a`, bytes: pinned.length, sha256: sha(pinned), differenceDb: Number(match.differenceDb.toFixed(2)) } });
+        routeRecording: { path: path.relative(root, routeFile), bytes: pinned.length, sha256: sha(pinned), differenceDb: Number(match.differenceDb.toFixed(2)) } });
       await rm(m4a);
     } else await writeFile(path.join(evidence, `${song.route}.json`), JSON.stringify(entry, null, 2) + '\n');
     await rm(raw);
@@ -181,16 +189,19 @@ try {
   assert.deepEqual(errors, []);
   if (store) {
     // Route songs follow every other track, in route-song order; a single-route run replaces only its own.
-    const byRoute = new Map([...manifest.tracks.filter(track => track.route), ...stored].map(track => [track.route, track]));
-    const routes = songs.map(song => byRoute.get(song.route)).filter(Boolean);
     const sourceHashes = {};
-    for (const relative of ['src/game/audio.ts', 'src/game/music-synth.ts', 'src/game/music-composer.ts', 'src/game/street/route-songs.ts', 'scripts/export-street-songs.mjs']) {
+    for (const relative of ['src/game/audio.ts', 'src/game/music-synth.ts', 'src/game/music-composer.ts', 'src/game/story-place-themes.ts', 'src/game/street/route-songs.ts', 'scripts/export-street-songs.mjs']) {
       sourceHashes[relative] = sha(await readFile(path.join(root, relative)));
     }
     const ffmpegVersion = (await command('ffmpeg', ['-version'])).stdout.toString().split('\n')[0];
-    const updated = { ...manifest, catalogUpdatedAt: new Date().toISOString(),
-      routeSongs: { source: "STREET_ROUTE_SONGS rendered through GameAudio in Chromium OfflineAudioContext, mastered as the routes' AAC",
-        ffmpegVersion, chromiumVersion: browser.version(), sourceHashes },
+    const renderSource = { source: "Route scores rendered through GameAudio in Chromium OfflineAudioContext, mastered as the routes' AAC",
+      ffmpegVersion, chromiumVersion: browser.version(), sourceHashes };
+    // A selective export keeps the original renderer provenance for the untouched masters.
+    const routeSongs = requested && manifest.routeSongs ? manifest.routeSongs : renderSource;
+    const additions = routeSongs === renderSource ? stored : stored.map(track => ({ ...track, renderSource }));
+    const byRoute = new Map([...manifest.tracks.filter(track => track.route), ...additions].map(track => [track.route, track]));
+    const routes = songs.map(song => byRoute.get(song.route)).filter(Boolean);
+    const updated = { ...manifest, catalogUpdatedAt: new Date().toISOString(), routeSongs,
       tracks: [...before, ...routes.map((track, offset) => ({ ...track, index: before.length + offset }))] };
     await writeFile(manifestPath, JSON.stringify(updated, null, 2) + '\n');
     process.stdout.write(`manifest: ${updated.tracks.length} tracks, route songs ${routes.map(track => track.file).join(', ')}\n`);

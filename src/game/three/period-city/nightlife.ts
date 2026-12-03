@@ -42,6 +42,7 @@ const NOBORI_WORDS: Readonly<Record<PeriodDistrict | 'pachinko' | 'station' | 'r
   nikko: ['湯波', '羊羹', '甘味処', '団子', 'みやげ', 'そば', '甘酒', '営業中'],
   town: ['営業中', 'そば', 'うどん', 'ラーメン', '大売出し', 'コーヒー', '焼き鳥', 'セール'],
   harbour: ['ビール', '営業中', '寿司'],
+  'freight-yard': [],
   pachinko: ['新装開店', '大売出し', '新装開店', '大特価'],
   station: ['セール', '大特価'],
   ryokan: ['温泉', 'ゆ'],

@@ -1,4 +1,5 @@
 import type { StoryChapter } from './story';
+import { DELIVERY } from './story-campaign-delivery';
 import { ACT_ONE } from './story-campaign-act1';
 import { ACT_TWO } from './story-campaign-act2';
 import { ACT_THREE } from './story-campaign-act3';
@@ -15,5 +16,5 @@ const [frequency, kings, dawn, sideB] = ACT_THREE as [StoryChapter, StoryChapter
 export const CAMPAIGN: readonly StoryChapter[] = [
   ...ACT_ONE, IROHAZAKA,
   rain, TOKYO, glass, blackout, night, AIZU,
-  frequency, KYOTO, NARA, kings, dawn, sideB,
+  frequency, KYOTO, NARA, DELIVERY, kings, dawn, sideB,
 ];

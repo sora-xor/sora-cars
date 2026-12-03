@@ -29,7 +29,7 @@
     "angles/harbor-detail-v3.png",
     "scenes/ch02-intro-cut03-logo-v2.png",
     "scenes/ch02-intro-cut04-logo-v2.png",
-    "scenes/ch02-intro-cut05-logo-v2.png",
+    "scenes/ch02-intro-cut05-logo-v2-1986.png",
     "angles/radio-detail-v2.png",
     "scenes/ch02-intro-cut07-logo-v2.png",
     "scenes/ch02-intro-cut08-logo-v2.png",
@@ -40,7 +40,7 @@
     "scenes/ch02-intro-cut13-logo-v3.png"
   ],
   "ch02-victory": [
-    "scenes/ch02-victory-opening-logo-v2.png",
+    "scenes/ch02-victory-opening-logo-v2-1986.png",
     "scenes/ch02-victory-cut02-logo-v2.png",
     "scenes/ch02-victory-cut03-logo-v2.png",
     "angles/community-wide-v2.png",
@@ -54,8 +54,8 @@
     "angles/office-left-v3.png",
     "angles/office-right-v3.png",
     "angles/office-wide-v3.png",
-    "scenes/ch03-intro-cut05-office-v1.png",
-    "scenes/ch03-intro-cut06-office-v1.png",
+    "scenes/bubble-quarter-target.png",
+    "scenes/bubble-loan-files.png",
     "scenes/ch03-intro-cut07-office-v1.png",
     "scenes/ch03-intro-cut08-office-v1.png",
     "scenes/ch03-intro-cut09.png",
@@ -80,8 +80,8 @@
   "ch04-intro": [
     "scenes/ch04-intro-opening-logo-v2.png",
     "scenes/ch04-intro-cut02-logo-v3.png",
-    "scenes/ch04-intro-cut03-logo-v3.png",
-    "scenes/ch04-intro-cut04.png",
+    "scenes/ch04-intro-cut03-logo-v3-1986.png",
+    "scenes/ch04-intro-cut04-1986.png",
     "scenes/ch04-intro-cut05-center-root-v2.png",
     "scenes/ch04-intro-cut06.png",
     "scenes/ch04-intro-cut07-logo-v6.png",
@@ -89,20 +89,24 @@
     "scenes/ch04-intro-cut09-logo-v6.png",
     "scenes/ch04-intro-cut10.png",
     "scenes/ch04-intro-cut11.png",
-    "scenes/ch04-intro-cut12.png",
+    "scenes/ch04-intro-cut12-1986.png",
     "scenes/ch04-intro-cut13-logo-v3.png",
-    "scenes/ch04-intro-cut14.png"
+    "scenes/ch04-intro-cut14.png",
+    "scenes/bubble-bench-name.png"
   ],
   "ch04-victory": [
     "scenes/ch04-victory-opening-logo-v2.png",
     "angles/sunrise-left-v3.png",
     "angles/sunrise-detail-v3-centered-v2.png",
     "angles/sunrise-right-v3.png",
-    "angles/sunrise-wide-v3.png",
+    "angles/sunrise-wide-v3-summer.png",
     "scenes/ch04-victory-cut06-logo-v2.png",
-    "scenes/ch04-victory-cut07-logo-v2.png",
+    "scenes/ch04-victory-cut07-logo-v2-summer.png",
     "scenes/ch04-victory-cut08-logo-v2.png",
-    "scenes/ch04-victory-cut09-logo-v2.png"
+    "scenes/ch04-victory-cut09-logo-v2.png",
+    "scenes/bubble-parcel-line.png",
+    "scenes/bubble-borrowed-vise.png",
+    "scenes/bubble-blue-brush.png"
   ],
   "ch05-intro": [
     "scenes/ch05-intro-cut01-logo-v2.png",
@@ -152,6 +156,7 @@
     "scenes/ch07-intro-cut09-logo-v3.png"
   ],
   "ch07-victory": [
+    "scenes/bubble-radio-dial.png",
     "beats/radio-blackout-v2.png",
     "beats/garage-blackout-detail-v2.png",
     "beats/radio-betrayal-v2.png",
@@ -179,7 +184,8 @@
     "scenes/ch08-victory-cut03-logo-v6.png",
     "scenes/ch08-victory-cut04-logo-v3.png",
     "scenes/ch08-victory-cut05.png",
-    "scenes/ch08-victory-cut06.png"
+    "scenes/ch08-victory-cut06.png",
+    "scenes/bubble-mothers-call.png"
   ],
   "ch09-intro": [
     "scenes/ch09-intro-opening-logo-v2.png",
@@ -197,10 +203,10 @@
   "ch09-victory": [
     "scenes/ch09-victory-opening-logo-v2.png",
     "scenes/ch09-victory-cut02-logo-v3.png",
-    "scenes/ch09-victory-cut03-logo-v3.png",
+    "scenes/ch09-victory-cut03-logo-v3-summer.png",
     "scenes/ch09-victory-cut04-logo-v2.png",
     "scenes/ch09-victory-cut05-logo-v2.png",
-    "scenes/ch09-victory-cut06-logo-v3-centered-v2.png",
+    "scenes/ch09-victory-cut06-logo-v3-centered-v2-1986.png",
     "scenes/ch09-victory-cut07-logo-v2.png",
     "scenes/ch09-victory-cut08-logo-v2.png"
   ],
@@ -211,41 +217,41 @@
     "scenes/ch10-intro-cut04-logo-v2.png",
     "beats/boardroom-key-return-v4.png",
     "scenes/ch10-intro-cut06-logo-v2.png",
-    "scenes/ch10-intro-cut07-logo-v3.png",
+    "scenes/ch10-intro-cut07-logo-v3-1986.png",
     "scenes/ch10-intro-cut08-logo-v2.png",
     "scenes/ch10-intro-cut09-logo-v3.png"
   ],
   "ch10-victory": [
-    "scenes/ch10-victory-cut01-logo-v2.png",
-    "scenes/ch10-victory-cut02-logo-v2.png",
+    "scenes/bubble-hearing-slip.png",
+    "scenes/ch10-victory-cut02-logo-v2-1986.png",
     "scenes/ch10-victory-cut03-logo-v2.png",
     "scenes/ch10-victory-cut04-logo-v2.png",
-    "scenes/ch10-victory-cut05-logo-v2.png",
+    "scenes/bubble-brother-hearing.png",
     "scenes/ch10-victory-cut06-logo-v2.png",
-    "scenes/ch10-victory-cut07-logo-v3.png"
+    "scenes/ch10-victory-cut07-logo-v3-1986.png"
   ],
   "ch11-intro": [
-    "scenes/ch11-intro-cut01-logo-v2.png",
-    "scenes/ch11-intro-cut02-logo-v3.png",
-    "scenes/ch11-intro-cut03-logo-v2.png",
+    "scenes/ch11-intro-cut01-logo-v2-1986.png",
+    "scenes/ch11-intro-cut02-logo-v3-1986.png",
+    "scenes/ch11-intro-cut03-logo-v2-1986.png",
     "scenes/ch11-intro-cut04-logo-v2.png",
-    "scenes/ch11-intro-cut05-logo-v2.png",
-    "scenes/ch11-intro-cut06-center-v2.png",
-    "scenes/ch11-intro-cut07-logo-v2.png",
+    "scenes/ch11-intro-cut05-logo-v2-1986.png",
+    "scenes/ch11-intro-cut06-center-v2-1986.png",
+    "scenes/ch11-intro-cut07-logo-v2-1986.png",
     "scenes/ch11-intro-cut08-logo-v2.png",
-    "scenes/ch11-intro-cut09-logo-v3.png",
-    "scenes/ch11-intro-cut10-logo-v3.png"
+    "scenes/ch11-intro-cut09-logo-v3-1986.png",
+    "scenes/ch11-intro-cut10-logo-v3-1986.png"
   ],
   "ch11-victory": [
     "scenes/ch11-victory-opening-logo-v2.png",
     "scenes/ch11-victory-cut02.png",
-    "scenes/ch11-victory-cut03-logo-v2.png",
+    "scenes/ch11-victory-cut03-logo-v2-1986.png",
     "scenes/ch11-victory-cut04-logo-v5.png",
     "scenes/ch11-victory-cut05-logo-v2.png",
-    "scenes/ch11-victory-cut06-logo-v2.png",
-    "scenes/ch11-victory-cut07-logo-v2.png",
+    "scenes/ch11-victory-cut06-logo-v2-1986.png",
+    "scenes/ch11-victory-cut07-logo-v2-1986.png",
     "scenes/ch11-victory-cut08-logo-v2.png",
-    "scenes/ch11-victory-cut09.png"
+    "scenes/ch11-victory-cut09-1986.png"
   ],
   "ch12-intro": [
     "scenes/ch12-intro-opening.png",
@@ -343,5 +349,13 @@
     "scenes/ch17-victory-cut02-v1.png",
     "scenes/ch17-victory-cut03-v1.png",
     "scenes/ch17-victory-cut04-v1.png"
+  ],
+  "ch18-intro": [
+    "scenes/bubble-two-settings-1986.png",
+    "scenes/bubble-dispatch-run.png"
+  ],
+  "ch18-victory": [
+    "scenes/bubble-route-slip.png",
+    "scenes/bubble-washed-bowls.png"
   ]
 }

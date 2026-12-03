@@ -1,13 +1,14 @@
 import { composeSong, type SongSpec } from './music-composer.ts';
-import { makeScore, MUSIC_LIBRARY, type MusicScore } from './music-score';
+import { makeScore, MUSIC_LIBRARY, type MusicScore } from './music-score.ts';
 
 /**
- * Cutscene themes for the street-race chapters, one for each town. They are scored
+ * In-game themes for the road chapters. They are scored
  * like the story themes (64 bars: statement, answer, sparse middle, lifted return) but
- * live outside the released soundtrack library, so its downloads, renders and sleeves
- * are unchanged. Cue sheets address them from PLACE_THEME_BASE upward.
+ * live outside the original soundtrack's track numbering. The Yokohama route also
+ * releases its theme as a SORA RECORDS single. Cue sheets address these themes from PLACE_THEME_BASE upward.
  */
 export const PLACE_THEME_BASE = 100;
+export const DELIVERY_THEME_TRACK = 105;
 export const PLACE_THEMES: readonly SongSpec[] = [
   { name: 'Akechidaira Teahouse', japanese: '明智平の茶屋', file: 'akechidaira-teahouse', bpm: 96, root: 50, mode: 'major',
     groove: 'citypop', swing: .04, bass: 'funk', arp: 'bells', pad: 'sustain', patches: ['round-bass', 'koto', 'fm-bell', 'warm-pad'],
@@ -47,6 +48,16 @@ export const PLACE_THEMES: readonly SongSpec[] = [
     hookA: 'C5:1 Eb5:.5 F5:.5 Eb5:1 C5:1 | Bb4:1.5 C5:.5 Ab4:2 | Db5:1 C5:.5 Bb4:.5 Ab4:1 F4:1 | G4:3 r:1 | C5:1 Eb5:.5 F5:.5 Ab5:1 G5:1 | F5:1.5 Eb5:.5 C5:2 | Db5:1 Eb5:.5 F5:.5 Eb5:1 Bb4:1 | Ab4:3 r:1',
     hookB: 'Ab5:1.5 G5:.5 F5:1 Eb5:1 | F5:1 Eb5:1 C5:2 | Db5:1 Eb5:.5 F5:.5 Ab5:1 Bb5:1 | G5:3 r:1 | Ab5:1.5 G5:.5 F5:1 Eb5:1 | F5:1 Ab5:1 C6:2 | Bb5:1 Ab5:.5 G5:.5 F5:1 G5:1 | Ab5:3 r:1',
     lift: 2 },
+  // Paired piano pickups answer each other across the bar. The last question
+  // hangs for a bar; the answer arrives when the tune comes round again.
+  { name: 'Two Places Set', japanese: '二人ぶんの朝ごはん', file: 'two-places-set', bpm: 112, root: 40, mode: 'major',
+    groove: 'motorik', bass: 'pulse8', arp: 'bells', pad: 'sustain', patches: ['round-bass', 'epiano', 'marimba', 'hollow-pad'],
+    verse: 'I69 Imaj7/III IVmaj7 iv6 | iii7 vi9 ii9 V7sus4',
+    chorus: 'IVmaj9 I/III ii9 vi7 | IVmaj7 iv6 I69 V7sus4',
+    bridge: 'vi9:8 IVmaj7:8 | iv6:8 Imaj9:8',
+    hookA: 'r:.5 B4:.5 E5:1 r:1 B4:.5 G#5:.5 | F#5:1.5 E5:.5 B4:1 r:1 | r:.5 C#5:.5 E5:1 A5:1 E5:1 | F5:2 E5:1 r:1 | r:.5 B4:.5 D#5:1 r:1 B4:.5 G#5:.5 | E5:1.5 C#5:.5 B4:1 r:1 | A4:.5 C#5:.5 E5:1 F#5:1 A5:1 | F#5:1 B4:1 r:2',
+    hookB: 'A5:1 E5:.5 C#5:.5 r:1 B4:1 | G#4:1 B4:1 E5:1.5 r:.5 | F#5:.5 A5:.5 G#5:1 E5:1 C#5:1 | G#4:2 r:1 E5:1 | A5:1 E5:.5 C#5:.5 r:1 A4:1 | C5:1 E5:1 F#5:1 E5:1 | B4:1.5 G#4:.5 E4:1 r:1 | r:2 F#4:1 B4:1',
+    fx: { reverb: .12, delay: .08 } },
 ];
 /** The song a cutscene cue names: a soundtrack composition, or a place theme. */
 export function storySong(track: number): SongSpec {

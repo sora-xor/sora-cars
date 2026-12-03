@@ -1,0 +1,211 @@
+{
+  "passed": true,
+  "date": "2026-12-02T10:21:20.450Z",
+  "visited": 436,
+  "checked": [
+    {
+      "chapter": 0,
+      "phase": "intro",
+      "lines": 16
+    },
+    {
+      "chapter": 0,
+      "phase": "victory",
+      "lines": 10
+    },
+    {
+      "chapter": 0,
+      "phase": "retry",
+      "lines": 3
+    },
+    {
+      "chapter": 1,
+      "phase": "intro",
+      "lines": 16
+    },
+    {
+      "chapter": 1,
+      "phase": "victory",
+      "lines": 10
+    },
+    {
+      "chapter": 2,
+      "phase": "intro",
+      "lines": 16
+    },
+    {
+      "chapter": 2,
+      "phase": "victory",
+      "lines": 10
+    },
+    {
+      "chapter": 3,
+      "phase": "intro",
+      "lines": 18
+    },
+    {
+      "chapter": 3,
+      "phase": "victory",
+      "lines": 16
+    },
+    {
+      "chapter": 12,
+      "phase": "intro",
+      "lines": 11
+    },
+    {
+      "chapter": 12,
+      "phase": "victory",
+      "lines": 10
+    },
+    {
+      "chapter": 4,
+      "phase": "intro",
+      "lines": 14
+    },
+    {
+      "chapter": 4,
+      "phase": "victory",
+      "lines": 10
+    },
+    {
+      "chapter": 13,
+      "phase": "intro",
+      "lines": 14
+    },
+    {
+      "chapter": 13,
+      "phase": "victory",
+      "lines": 11
+    },
+    {
+      "chapter": 5,
+      "phase": "intro",
+      "lines": 14
+    },
+    {
+      "chapter": 5,
+      "phase": "victory",
+      "lines": 10
+    },
+    {
+      "chapter": 6,
+      "phase": "intro",
+      "lines": 14
+    },
+    {
+      "chapter": 6,
+      "phase": "victory",
+      "lines": 10
+    },
+    {
+      "chapter": 7,
+      "phase": "intro",
+      "lines": 15
+    },
+    {
+      "chapter": 7,
+      "phase": "victory",
+      "lines": 15
+    },
+    {
+      "chapter": 14,
+      "phase": "intro",
+      "lines": 12
+    },
+    {
+      "chapter": 14,
+      "phase": "victory",
+      "lines": 9
+    },
+    {
+      "chapter": 8,
+      "phase": "intro",
+      "lines": 14
+    },
+    {
+      "chapter": 8,
+      "phase": "victory",
+      "lines": 10
+    },
+    {
+      "chapter": 15,
+      "phase": "intro",
+      "lines": 10
+    },
+    {
+      "chapter": 15,
+      "phase": "victory",
+      "lines": 9
+    },
+    {
+      "chapter": 16,
+      "phase": "intro",
+      "lines": 12
+    },
+    {
+      "chapter": 16,
+      "phase": "victory",
+      "lines": 9
+    },
+    {
+      "chapter": 17,
+      "phase": "intro",
+      "lines": 8
+    },
+    {
+      "chapter": 17,
+      "phase": "victory",
+      "lines": 7
+    },
+    {
+      "chapter": 9,
+      "phase": "intro",
+      "lines": 14
+    },
+    {
+      "chapter": 9,
+      "phase": "victory",
+      "lines": 10
+    },
+    {
+      "chapter": 10,
+      "phase": "intro",
+      "lines": 14
+    },
+    {
+      "chapter": 10,
+      "phase": "victory",
+      "lines": 10
+    },
+    {
+      "chapter": 11,
+      "phase": "intro",
+      "lines": 14
+    },
+    {
+      "chapter": 11,
+      "phase": "victory",
+      "lines": 11
+    }
+  ],
+  "uniqueScriptIllustrations": 284,
+  "catalog": 284,
+  "errors": [],
+  "shots": [
+    "scenes-bubble-quarter-target-desktop.png",
+    "scenes-bubble-loan-files-desktop.png",
+    "scenes-bubble-bench-name-desktop.png",
+    "scenes-bubble-parcel-line-desktop.png",
+    "scenes-bubble-borrowed-vise-desktop.png",
+    "scenes-bubble-blue-brush-desktop.png",
+    "scenes-bubble-mothers-call-desktop.png",
+    "scenes-bubble-two-settings-desktop.png",
+    "scenes-bubble-dispatch-run-desktop.png",
+    "scenes-bubble-route-slip-desktop.png",
+    "scenes-bubble-washed-bowls-desktop.png",
+    "scenes-bubble-hearing-slip-desktop.png",
+    "scenes-bubble-brother-hearing-desktop.png"
+  ],
+  "fixtureOnly": true
+}

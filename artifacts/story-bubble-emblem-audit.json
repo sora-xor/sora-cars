@@ -1,0 +1,291 @@
+{
+  "schema": "sora-cars.story-per-cut-emblem-audit.v1",
+  "passed": true,
+  "scope": "Bubble-era campaign paintings, period-corrected waterfront scenes and summer foliage at Nikko. The reviewed file paths, emblem placements and exact PNG hashes appear below.",
+  "reference": {
+    "path": "public/assets/branding/sora-emblem-source.png",
+    "sha256": "4c9202c9a44065856dc6d954e8afd6a99787b3a45c1ebad8c31a655e75260a69"
+  },
+  "files": [
+    {
+      "path": "public/assets/story/scenes/bubble-loan-files.png",
+      "sha256": "b6b79fc9b6265ca816bbf7bd28a134b14bcc683eaf5506f0bbc22a853acc8f12",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "tool case at right"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-bench-name.png",
+      "sha256": "7901f4b95a9d168b1f2a367fe2dad8a99a3c171d84549c633e7c10f11d4d16a2",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "workshop chest at left"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-parcel-line.png",
+      "sha256": "704ad99450d43580855345ad5e70729373ba40903cf3e05e49d21fbe13c7ce90",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "red box above the plan"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-borrowed-vise.png",
+      "sha256": "68315f812bbec43c50ea37b8bc3f7eecac252008992b6f7d28a2cff0efb109c5",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "red chest by the shop door"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-blue-brush.png",
+      "sha256": "90aec171377961d24b38acf254a5fe0ea615815cbef847ff2dc2a480909b682f",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Aki’s shirt"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-mothers-call.png",
+      "sha256": "774511ad5496bfe2c823a5690623fd3532f1a25d6bbf7c2eb4797a3a0ea2aa2a",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "transistor radio"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-two-settings.png",
+      "sha256": "5f4c1c138a1e1237b08224c31b078486ac22a50771aab84cc6c65f3023c618ca",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "kitchen box at right"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-dispatch-run.png",
+      "sha256": "39f908913fb97d2cdc7f538a34cd9c7a1cbfe3d043a3aa7bd076b377d2962410",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "van door"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-route-slip.png",
+      "sha256": "37b7cde937d937b596a329f08fbde0045bb4feceb59200db393436ab6bf98867",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Daichi’s sleeve"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-washed-bowls.png",
+      "sha256": "04ddf47fa75cc68148486b27494c62e5e6063460be448e7e93a4f90bd8d0b61d",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "lunch tin beside sink"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-hearing-slip.png",
+      "sha256": "7e5d7bb9d3465097f7627dd6d001a7151e0e4fc34cff3cf4a9228729e21d8338",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "case beside the mileage slip"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-quarter-target.png",
+      "sha256": "1da961cfa5e900847eb3a360aba4883e1e94a5dc77b05a839a9e3f4ecdbe2b52",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "box at the front of Rei’s desk"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-brother-hearing.png",
+      "sha256": "a9666564e68c64f1af824858706dfb71410c09b7cc4abd5c974f3853d5c89874",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "portable speaker"
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-radio-dial.png",
+      "sha256": "bc36a31d952ec17ec2a95b046ad520142ddf5317da7a91055d9a5d87c60881f2",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Glovebox on the left, below the windshield. Ren reaches for the radio dial against the low industrial harbor."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-victory-cut07-logo-v2-1986.png",
+      "sha256": "9d92bfd3be33fa1ace2bc5a1fc2f3200cdb90fd6bf8c94338ddc3b8fed54a4eb",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red SORA disk and white bar design on Toru’s sleeve, with another on the number 12 car."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-intro-cut10-logo-v3-1986.png",
+      "sha256": "4d8468c9a44f56f6b7d04159376d0bd2c866a6fd4707922b99b7aa60e2a8c8a8",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Centered on starter’s back with matching jacket and race car markings."
+    },
+    {
+      "path": "public/assets/story/scenes/bubble-two-settings-1986.png",
+      "sha256": "3047332b9a150dddedba8670d25e75ce3eb06e2b15776ef75824a7d04aebac9a",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Panel of the van and blue tool chest at right."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-victory-cut03-logo-v2-1986.png",
+      "sha256": "9d07906bfe4848dfcec935bc02b309eb32e3ff642e795fec23b5853a8bf2656b",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Large red-disc white emblem on the listener’s near sleeve at approximately (11%, 62%). Matching car door and crew-back markings remain. Marine Tower stands above low warehouses at right. The bridge and later high-rises are gone."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-victory-cut06-logo-v2-1986.png",
+      "sha256": "c5c9e0e85121588c6ac535cbd418e4ab413458c4fcb96c30a5e8b28c245f38e8",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "The white glyph on the van is at (2%, 33%), with matching glyphs on Aki’s overalls and the red car door. Open water, low warehouses and cranes replace the Bay Bridge."
+    },
+    {
+      "path": "public/assets/story/scenes/ch10-victory-cut07-logo-v3-1986.png",
+      "sha256": "efe582e4534c4d6b2ab6d384975f34cebe654b07b0f34b8a2eb2d36c7376f78f",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Toru’s black dossier over his chest, centered near (487,255). Other original red-disc marks remain on the left white race car, Aki’s helmet, crew jackets and far-right red car."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-intro-cut05-logo-v2-1986.png",
+      "sha256": "977771cc5c247a79309d3ab2424dcfaca1a903d0e0abd65ffe18b444235fc644",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red disc with white SORA mark on the dark cabinet below the globe, centered near (797,403)."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-intro-cut03-logo-v2-1986.png",
+      "sha256": "fc324f8997467e088abaf3529434664ddc35c62cb33db4880a68873c8629c1b8",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red SORA emblem centered on black coupe hood at lower left and on the white mechanic’s back at center-right."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-intro-cut06-center-v2-1986.png",
+      "sha256": "978f3165e1b30c45c1ba3623cabe6a7d4c3d6a111d73bbd2cd7f16aa11b53183",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red SORA emblem centered on white coupe door at lower left."
+    },
+    {
+      "path": "public/assets/story/scenes/ch02-intro-cut05-logo-v2-1986.png",
+      "sha256": "e899857f14a69f25a62f137140bf612954221c96a49ea4c807f4bee2ab81fe60",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red SORA emblem centered on Aki’s outward-facing white sleeve, by the mint coupe at left."
+    },
+    {
+      "path": "public/assets/story/scenes/ch02-victory-opening-logo-v2-1986.png",
+      "sha256": "520503a7e4acfc6abfd0dd1be676d08c81395e36d18db75411f9b8143e0c52a7",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red SORA emblem centered on Aki’s outward-facing white sleeve next to the photographer."
+    },
+    {
+      "path": "public/assets/story/scenes/ch04-intro-cut03-logo-v3-1986.png",
+      "sha256": "2d0cc4e6ea5cd232bb34304866965fa99325be80cc5f50e855684e1abfda1002",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "On the black mug and workshop model."
+    },
+    {
+      "path": "public/assets/story/scenes/ch04-intro-cut04-1986.png",
+      "sha256": "3011b746512d540fded99572ef6768537ae31df675f5db15356f7faac0717bf7",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Aki’s red coveralls by her hip, and the scale model."
+    },
+    {
+      "path": "public/assets/story/scenes/ch04-intro-cut12-1986.png",
+      "sha256": "da2494268645fd03512b9db392c89a200898a938ac83cd180677bdd5ff190c8d",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Yui’s upper sleeve and the prototype enclosure."
+    },
+    {
+      "path": "public/assets/story/scenes/ch09-victory-cut06-logo-v3-centered-v2-1986.png",
+      "sha256": "21228c53851234892894eca831df4080009fa6cf9e3e87bcafdfd7b1ea5e6323",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Centered on Ren’s near sleeve and the cream mug beside the telephone."
+    },
+    {
+      "path": "public/assets/story/scenes/ch10-intro-cut07-logo-v3-1986.png",
+      "sha256": "73278147c0bc48f4501ee444175c0ee8cc7e0d08a7efd6608bf2a910b12d65bc",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Centered on Ren’s shirt back."
+    },
+    {
+      "path": "public/assets/story/scenes/ch10-victory-cut02-logo-v2-1986.png",
+      "sha256": "bffcbb930c3b58143fec38588376dd287200526e80189f4803636107eecb84bf",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "White bars on Rei’s red sleeve badge."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-intro-cut01-logo-v2-1986.png",
+      "sha256": "ae62895a0afe3bdf567bbc5debfecde8d07631a60675d30b0325348307870e68",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Pit crew’s back red patch and helmet at lower left."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-intro-cut02-logo-v3-1986.png",
+      "sha256": "db43e0fcc9aace5fe6cef4fdd0b833568560f44b10796a6835adaddaf3d3b02f",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red disc on Rei’s left sleeve and the white car behind her."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-intro-cut07-logo-v2-1986.png",
+      "sha256": "da3eff4b74716b1fdef268bc6f5bf05569b9e7519232ea7da20cbde730ce704e",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "White race car door and Yui’s work jacket."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-intro-cut09-logo-v3-1986.png",
+      "sha256": "b0bbf98c4ba7ffc26ae32112d1154a00483aa8e6dffa68acc86382c56e3bbe6a",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Centered on Ren’s shirt back and on his helmet."
+    },
+    {
+      "path": "public/assets/story/scenes/ch11-victory-cut09-1986.png",
+      "sha256": "1b178023b33d99ae87d50b2f0d1805a045aae15dc540518b50e54caeeec06f19",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red disk on Ren’s sleeve and Aki’s red radio mug."
+    },
+    {
+      "path": "public/assets/story/sunrise-crew-branded-v2-centered-v2-summer.png",
+      "sha256": "0f77946f5939130a42cd4ba9010e9da12e9f00b7e8edabed8afdfe2df31156b4",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red disc with two white bars and open diagonal legs on the white car’s hood and door, red and teal cars, flags and thermos."
+    },
+    {
+      "path": "public/assets/story/angles/sunrise-wide-v3-summer.png",
+      "sha256": "952a21cf3375a5a4daae95b71fe0fbf21a5eedff6c6e041869c730587d18c32f",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red disc with two white bars and open diagonal legs on the red car’s hood, white and teal car doors and thermos."
+    },
+    {
+      "path": "public/assets/story/scenes/ch04-victory-cut07-logo-v2-summer.png",
+      "sha256": "7b38a0ec8053a07fdba4dc5851a7263710a316eff2c17ae0b03cd415b75eae82",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red circular badge with two equal straight white bars and open diagonal legs on Ren’s facing upper sleeve, at about 93.6% of frame width and 47.5% of height. Summer leaves occupy upper left. Lake, sunset rim light, cassette and car remain; petals are gone including from the caption band."
+    },
+    {
+      "path": "public/assets/story/scenes/ch09-victory-cut03-logo-v3-summer.png",
+      "sha256": "01e546b7993e36334cc57fe239a4d8a225799ae2cb4669b3af28da33cfa7683a",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Red disc with two white horizontal bars and open diagonal legs on the white hatchback’s rear quarter panel, to the left of Mei’s camera bag. Her print shows the open fish shop under a blue awning."
+    }
+  ]
+}

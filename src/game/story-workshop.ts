@@ -21,6 +21,7 @@ const VISITS: readonly WorkshopVisit[] = [
   { speaker: 'ren', sku: 'ren-radio-night', line: { ja: '会津の工房で、本物の漆の黒を見せてもらった。この紺は、それに比べたら軽い。塗装は謝罪の代わりにならない。それだけは、先に言っておく。', en: 'In Aizu they showed me true lacquer black. This navy is light by comparison. A livery is no substitute for an apology. I will say that first.' } },
   { speaker: 'daichi', sku: 'daichi-harbor-line', line: { ja: '京都の疏水の色、港の青に少し似てた。この塗装で走っても、速さは同じ。弟には、水の流れに沿った道の話をするよ。', en: 'The Kyoto canal looked a little like our harbor blue. This livery runs at the same speed. I will tell my brother about the road beside the water.' } },
   { speaker: 'jun', sku: 'club-neon-pulse', line: { ja: '奈良の喫茶店で、昔の仲間とブーストの炎の色の話をした。シンセみたいな色になるだけで、速くはならない。続きの四小節は、僕らの手で書く。', en: 'In a Nara coffee shop, my old bandmate and I argued about boost-flame colours. They only turn synthesizer colours; nothing gets faster. The next four bars are ours to write.' } },
+  { speaker: 'daichi', sku: 'daichi-harbor-line', line: { ja: '弟がフェンダーを塗ったあと、余った青を伝票ばさみにも塗った。だから僕のは、ほかの運転手のと間違えない。', en: 'My brother painted my clipboard with the blue left over from his fender. I can always pick mine out of the pile at the depot.' } },
 ];
 
 export function storyWorkshop(chapter: number) {

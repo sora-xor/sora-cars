@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { compileStreetTrack, streetRustTable, type AuthoredStreetTrack } from '../scripts/lib/street-track-compiler';
-import { streetSampleAt, streetHeadingAt, streetHeadingChange, streetIntervalAt, MAX_STREET_PROGRESS_MM } from '../src/game/street/track';
+import { streetSampleAt, streetHeadingAt, streetHeadingChange, streetIntervalAt, streetSampleIndexAtPosition, MAX_STREET_PROGRESS_MM } from '../src/game/street/track';
 
 const source = JSON.parse(readFileSync(new URL('../world/authoring/tokyo-1986.json', import.meta.url), 'utf8')) as AuthoredStreetTrack;
 test('street authoring freezes one closed integer circuit with ordered crossing gates', () => {
@@ -35,6 +35,24 @@ test('street samples wrap negative grid positions and retain exact half-open cel
   assert.equal(streetSampleAt(track, -1), track.samples.at(-2));
   assert.equal(streetSampleAt(track, -track.lengthMm), track.samples[0]);
   assert.throws(() => streetSampleAt(track, 0.5));
+});
+test('street geometry follows edited uneven station boundaries and headings', () => {
+  const track = compileStreetTrack(source);
+  const first = track.samples[0]!, second = track.samples[1]!, third = track.samples[2]!;
+  const boundary = second.progressMm;
+  assert.equal(streetSampleIndexAtPosition(track, boundary - .125), 0);
+  assert.equal(streetSampleIndexAtPosition(track, boundary + .125), 1);
+  assert.equal(streetSampleAt(track, boundary), second);
+  second.progressMm = boundary + 1000;
+  assert.equal(streetSampleIndexAtPosition(track, second.progressMm - .125), 0);
+  assert.equal(streetSampleIndexAtPosition(track, second.progressMm + .125), 1);
+  assert.equal(streetSampleAt(track, boundary), first);
+  assert.deepEqual(streetIntervalAt(track, boundary - track.lengthMm), [first, second]);
+  second.progressMm = boundary - 1000;
+  second.headingMicroturn = first.headingMicroturn + 3000;
+  assert.equal(streetSampleAt(track, boundary - 1), second);
+  assert.deepEqual(streetIntervalAt(track, second.progressMm), [second, third]);
+  assert.equal(streetHeadingAt(track, second.progressMm), second.headingMicroturn);
 });
 test('Rust table emits the same eight exact integer columns as browser geometry', () => {
   const track = compileStreetTrack(source);

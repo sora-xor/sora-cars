@@ -13,8 +13,9 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const requests = [], misses = [], errors = [], checks = [];
 const manifest = JSON.parse(await readFile('src/game/music-assets.generated.json', 'utf8'));
 const trackCount = Object.keys(manifest).length, packagedAssets = trackCount * 5;
-assert.equal(trackCount, 30);
+assert.equal(trackCount, 31);
 assert.ok(manifest['meet-me-at-yasukuni']);
+assert.ok(manifest['two-places-set']);
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
   if (pathname === '/favicon.ico') { response.writeHead(204).end(); return; }
@@ -51,6 +52,7 @@ try {
     await page.evaluate(() => document.fonts.ready);
     await page.waitForFunction(() => document.querySelector('.record-sleeve img').complete && document.querySelector('.record-sleeve img').naturalWidth >= 1024);
     assert.equal(await page.locator('.record-row').count(), trackCount);
+    assert.equal(await page.evaluate(() => JSON.parse(window.render_game_to_text()).soundtrack.selected), 'music-two-places-set');
     assert.equal(await page.locator('.record-availability').innerText().then(t => t.includes('RELEASE IN PREPARATION')), true);
     assert.equal(await page.locator('[data-record^="buy:"]').count(), 0, 'Unreleased site cannot manufacture a buy button');
     const layout = async () => page.evaluate(() => {
@@ -75,7 +77,7 @@ try {
       assert.equal(createHash('sha256').update(await response.body()).digest('hex'), manifest[file].cover.sha256);
     }
     // 裏 URA: the same song's back-jacket NFT shows its own packaged sleeve.
-    for (const file of ['midnight-transistor', 'meet-me-at-yasukuni']) {
+    for (const file of ['midnight-transistor', 'meet-me-at-yasukuni', 'two-places-set']) {
       await page.locator(`[data-record="select:music-${file}"]`).first().click();
       await page.locator('[data-record="sleeve:ura"]').click();
       await page.waitForFunction(expected => JSON.parse(window.render_game_to_text()).soundtrack.selected === expected, `music-${file}-ura`);
@@ -85,11 +87,20 @@ try {
       assert.equal(createHash('sha256').update(await response.body()).digest('hex'), manifest[file].coverUra.sha256);
       await page.locator('[data-record="sleeve:omote"]').click();
     }
-    const auditioned = ['midnight-transistor', 'one-umbrella-two-chairs', 'side-b-press-record', 'meet-me-at-yasukuni'];
+    const auditioned = ['midnight-transistor', 'one-umbrella-two-chairs', 'side-b-press-record', 'meet-me-at-yasukuni', 'two-places-set'];
     for (const file of auditioned) {
       await page.locator(`[data-record="select:music-${file}"]`).click();
       await page.locator('.record-player-toggle').click();
-      await page.waitForFunction(() => { const p = JSON.parse(window.render_game_to_text()).soundtrack.preview; return p.playing && p.seconds > .1; });
+      await page.waitForFunction(sku => { const p = JSON.parse(window.render_game_to_text()).soundtrack.preview; return p.sku === sku && p.playing && p.seconds > .1; }, `music-${file}`);
+      if (file === 'two-places-set') {
+        const elapsed = await page.evaluate(() => JSON.parse(window.render_game_to_text()).soundtrack.preview.seconds);
+        await page.locator('[data-record="sleeve:ura"]').click();
+        await page.waitForFunction(seconds => {
+          const { selected, preview } = JSON.parse(window.render_game_to_text()).soundtrack;
+          return selected === 'music-two-places-set-ura' && preview.playing && preview.seconds > seconds;
+        }, elapsed);
+        await page.locator('[data-record="sleeve:omote"]').click();
+      }
       await page.locator('.record-player-toggle').click();
       assert.equal(await page.evaluate(() => JSON.parse(window.render_game_to_text()).soundtrack.preview.playing), false);
       await page.locator('#record-seek').evaluate(input => { input.value = '12'; input.dispatchEvent(new Event('input', { bubbles: true })); });
@@ -97,7 +108,7 @@ try {
     }
     const license = await page.request.get(new URL(await page.locator('.record-link').first().getAttribute('href'), page.url()).href);
     assert.equal(license.status(), 200); assert.match(await license.text(), /perpetual/i);
-    await page.locator('[data-record="select:music-meet-me-at-yasukuni"]').click();
+    await page.locator('[data-record="select:music-two-places-set"]').click();
     await page.evaluate(() => document.querySelector('.record-shop').scrollTop = 0);
     await page.waitForFunction(() => document.querySelector('.record-sleeve img').complete);
     await page.screenshot({ path: `${output}/${label}.png` });
@@ -108,7 +119,7 @@ try {
     await page.locator('.header [data-action="soundtrack"]').click();
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.render_game_to_text && JSON.parse(window.render_game_to_text()).mode === 'soundtrack');
-    checks.push({ label, tracks: trackCount, layout: await layout(), playbackPauseSeek: auditioned.length, auditioned, screenshotSong: 'meet-me-at-yasukuni', routeLeaveStopsAudio: true, reload: true });
+    checks.push({ label, tracks: trackCount, layout: await layout(), playbackPauseSeek: auditioned.length, auditioned, screenshotSong: 'two-places-set', routeLeaveStopsAudio: true, reload: true });
     await page.close();
   }
   for (const assets of Object.values(manifest)) for (const name of ['wav', 'mp3', 'preview', 'cover', 'coverUra']) {

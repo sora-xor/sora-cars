@@ -1,5 +1,6 @@
-import { composeSong, type SongSpec } from '../music-composer.ts';
+import { composeSong, SONG_FORM, type SongSpec } from '../music-composer.ts';
 import type { MusicScore } from '../music-score';
+import { DELIVERY_THEME_TRACK, storySong } from '../story-place-themes.ts';
 
 /**
  * Original songs for the street routes. Each pairs a composed movement with an
@@ -99,6 +100,13 @@ const DEER_PARK_AFTERGLOW: StreetRouteSong = {
 };
 
 export const STREET_ROUTE_SONGS: readonly StreetRouteSong[] = [FORTY_EIGHT_TURNS, EVENING_OVER_TSURUGA, KAMOGAWA_LIGHTS, DEER_PARK_AFTERGLOW];
+
+// The Yokohama bread round uses one 64-bar story theme for both the race and the record.
+const delivery = storySong(DELIVERY_THEME_TRACK);
+export const RELEASED_ROUTE_SONGS = [...STREET_ROUTE_SONGS, {
+  route: 'yokohama-delivery-1986', name: delivery.name, japanese: delivery.japanese, file: delivery.file,
+  storyTrack: DELIVERY_THEME_TRACK, sections: SONG_FORM.length, seconds: SONG_FORM.length * 32 * 60 / delivery.bpm,
+}] as const;
 
 /** Both movements as one score, cut after `sections` eight-bar sections. */
 export function composeStreetSong(song: StreetRouteSong): MusicScore {

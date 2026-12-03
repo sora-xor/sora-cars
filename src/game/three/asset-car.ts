@@ -2,15 +2,32 @@ import * as THREE from 'three';
 import { EMBLEM_ROUGHNESS, EMBLEM_SKY } from './sora-emblem';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import { projectCarDecal } from './car-decal';
+import { plateTexture } from './car-plates';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CarModel } from './car';
+import { addDetailLevels, CAR_DETAIL, detailLevels, selectDetailByScreen } from './detail-levels';
 import { createDetailedDriver } from './driver';
 import { buildColours, isFactoryHachiroku, resolvedBuild, type CarBuild } from '../car-builds';
 import { HACHIROKU_BONNET, HACHIROKU_FRAME, HACHIROKU_WHEEL_WIDTH } from './period-cars/hachiroku';
 import { flareTrack, kitPieces, wheelGeometry } from './period-cars/kit';
 import { carMaterials, headLamp, neonGlow, neonGlowOpacity, NUMBER_SIZE, STANCE, stripeFrame, tailGlow, tintGlass, type CarDecals } from './period-cars/model';
 import { applyFinish, stripeShader, stripeUniforms } from './period-cars/paint';
+
+/**
+ * Round 23: the detailed coupe's shell at the detail its size on screen needs (1 on, the default; 0 draws every
+ * triangle, the picture of 7b75fd5f). `world.carDetail.value = 0` switches it live.
+ *
+ * Each coupe drew about 700,000 triangles in the beauty pass at any distance: on Hakone's grid 3.9 of a frame's 8.6
+ * million, most of them smaller than a scene pixel, each shaded once per triangle and MSAA sample group. The shell's
+ * surfaces now carry the drivers' screen-space levels (detail-levels.ts: simplified index ranges over the same
+ * vertices, made once with the template), and each draw takes the coarsest level whose deviation from the full
+ * surface stays within half a scene pixel (a quarter of an art cell). A damaged car's surfaces (their own draw
+ * groups) and the shadow pass (its own reduced index) are unchanged.
+ */
+export { CAR_DETAIL };
+/** Main-thread milliseconds spent making the coupe's detail levels (once per session; inspection). */
+export let carDetailBuildMs = 0;
 
 /** Martin Trafas's detailed period AE86, independently adapted for the race.
  * Primary attribution, licensed redistribution and checksums accompany the GLB.
@@ -136,6 +153,9 @@ function groupedGeometry(source: THREE.BufferGeometry): THREE.BufferGeometry {
 
 interface ShadowIndices { sourceIndexCount: number; vertexCount: number; index: THREE.BufferAttribute }
 let templatePromise: Promise<Template> | undefined;
+/** Surfaces under 1,500 triangles keep one level: simplifying them saves nothing a frame would notice. */
+const CAR_DETAIL_MIN_INDICES = 4500;
+const castsCoupeShadow = (material: string) => material !== 'Windows' && material !== 'LampCovers';
 
 async function loadShadowIndices(): Promise<Map<string, ShadowIndices>> {
   const directory = `${import.meta.env.BASE_URL}assets/models/sora-ae86/`;
@@ -164,12 +184,18 @@ async function loadShadowIndices(): Promise<Map<string, ShadowIndices>> {
 function prepareGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   // Keep authored vertex sharing. This model has detailed upholstery, lamps
   // and machining; expanding every triangle would multiply GPU vertex work.
-  const result = geometry.clone();
-  if (!result.index) result.setIndex(Array.from({ length: result.getAttribute('position').count }, (_, index) => index));
-  for (const name of Object.keys(result.attributes)) if (!['position', 'normal', 'uv', 'uv1'].includes(name)) result.deleteAttribute(name);
+  const result = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    // Positions and normals are transformed in place. UVs pass through unchanged to the final merge.
+    if (name === 'position' || name === 'normal') result.setAttribute(name, attribute.clone());
+    else if (name === 'uv' || name === 'uv1') result.setAttribute(name, attribute);
+  }
+  // Mirrored parts reverse their triangles without touching the shared source model.
+  if (geometry.index) result.setIndex(geometry.index.clone());
+  else result.setIndex(Array.from({ length: result.getAttribute('position').count }, (_, index) => index));
   if (!result.hasAttribute('normal')) result.computeVertexNormals();
   for (const name of ['uv', 'uv1']) if (!result.hasAttribute(name)) {
-    result.setAttribute(name, new THREE.Float32BufferAttribute(new Float32Array(result.getAttribute('position').count * 2), 2));
+    result.setAttribute(name, new THREE.Float32BufferAttribute(result.getAttribute('position').count * 2, 2));
   }
   return result;
 }
@@ -195,6 +221,7 @@ async function prepareTemplate(): Promise<Template> {
   const calipers = SOURCE_CALIPERS.map(name => scene.getObjectByName(name));
   const baked: Surface[] = [];
   const allBounds = new THREE.Box3(), bodyBounds = new THREE.Box3();
+  const wheelBounds = sourceWheels.map(() => new THREE.Box3());
   const originalGeometries = new Set<THREE.BufferGeometry>();
   scene.traverse(object => {
     if (!(object instanceof THREE.Mesh)) return;
@@ -226,7 +253,9 @@ async function prepareTemplate(): Promise<Template> {
       }
     }
     allBounds.union(geometry.boundingBox!);
+    if (wheel >= 0) wheelBounds[wheel]!.union(geometry.boundingBox!);
     if (material.name === 'Primary' && !headlight) bodyBounds.union(geometry.boundingBox!);
+    geometry.boundingBox = null;
     baked.push({ geometry, material, wheel, fixed, headlight });
     originalGeometries.add(object.geometry);
   });
@@ -236,42 +265,47 @@ async function prepareTemplate(): Promise<Template> {
   const scale = new THREE.Vector3().setScalar(4.18 / dimensions.z);
   const normalization = new THREE.Matrix4().makeScale(...scale.toArray())
     .multiply(new THREE.Matrix4().makeTranslation(-center.x, -allBounds.min.y, -center.z));
-  const wheelBounds = sourceWheels.map(() => new THREE.Box3());
-  const wheels = sourceWheels.map((wheel, index) => ({ center: wheel.center.clone().applyMatrix4(normalization), radius: 0.35, front: index < 2 }));
+  // A positive uniform scale preserves the wheel's minimum and maximum Y. Round those
+  // endpoints as the Float32 position attribute does when the normalization is applied.
+  const normalizedY = (y: number) => Math.fround(y * normalization.elements[5]! + normalization.elements[13]!);
+  const wheels = sourceWheels.map((wheel, index) => {
+    const bounds = wheelBounds[index]!;
+    const radius = bounds.isEmpty() ? 0 : (normalizedY(bounds.max.y) - normalizedY(bounds.min.y)) / 2;
+    return { center: wheel.center.clone().applyMatrix4(normalization), radius, front: index < 2 };
+  });
   const batches = new Map<string, Surface[]>();
   for (const surface of baked) {
     surface.geometry.applyMatrix4(normalization);
     if (surface.wheel >= 0) {
-      surface.geometry.computeBoundingBox(); wheelBounds[surface.wheel]!.union(surface.geometry.boundingBox!);
       surface.geometry.translate(...wheels[surface.wheel]!.center.clone().negate().toArray());
     }
     const key = `${surface.wheel}:${surface.fixed}:${surface.headlight}:${surface.material.uuid}`;
     const batch = batches.get(key) ?? []; batch.push(surface); batches.set(key, batch);
   }
-  for (let index = 0; index < wheels.length; index++) {
-    wheels[index]!.radius = wheelBounds[index]!.getSize(new THREE.Vector3()).y / 2;
-  }
   const surfaces: Surface[] = [];
   const shadowIndices = await shadowIndicesPromise;
   for (const batch of batches.values()) {
-    const geometry = mergeGeometries(batch.map(surface => surface.geometry), false);
+    const geometry = batch.length === 1 ? batch[0]!.geometry : mergeGeometries(batch.map(surface => surface.geometry), false);
     if (!geometry) throw new Error('Cannot batch detailed coupe geometry.');
+    if (batch.length === 1 && geometry.getAttribute('position').count < 65536) {
+      // Draco returns 32-bit indices. A single primitive can keep its buffers and use the same
+      // 16-bit draw index Three's merge would have produced.
+      geometry.setIndex(new THREE.Uint16BufferAttribute(geometry.index!.array, 1));
+    }
     geometry.computeBoundingBox(); geometry.computeBoundingSphere();
     const surface = { ...batch[0]!, geometry };
     const shadow = shadowIndices.get(`${surface.wheel}:${surface.fixed}:${surface.headlight}:${surface.material.name}`);
     if (shadow && shadow.sourceIndexCount === geometry.index?.count && shadow.vertexCount === geometry.attributes.position!.count) surface.shadowIndex = shadow.index;
     surfaces.push(surface);
+    if (batch.length > 1) for (const fragment of batch) fragment.geometry.dispose();
   }
-  for (const surface of baked) surface.geometry.dispose();
   for (const geometry of originalGeometries) geometry.dispose();
 
   // Project the supplied flag onto the curved metal, retaining its exact art.
   const body = surfaces.find(surface => surface.wheel < 0 && surface.material.name === 'Primary' && !surface.headlight)!;
-  const bodyMesh = new THREE.Mesh(body.geometry, body.material);
-  bodyMesh.updateMatrixWorld(true);
   // Each flag sits on its door, and goes with it.
   const left = Math.sign(wheels[0]!.center.x) || 1;
-  const { geometry: decals, runs: decalRuns } = mergeDecals([-1, 1].map(side => ({ part: side === left ? 10 : 11, geometry: new DecalGeometry(bodyMesh,
+  const { geometry: decals, runs: decalRuns } = mergeDecals([-1, 1].map(side => ({ part: side === left ? 10 : 11, geometry: projectCarDecal(body.geometry,
     new THREE.Vector3(side * 0.79, 0.76, 0.14), new THREE.Euler(0, side * Math.PI / 2, 0), new THREE.Vector3(0.34, 0.21, 0.2)) })));
   if (!decals || decals.getAttribute('position').count === 0) throw new Error('Detailed coupe flag projection missed its body.');
   // SORA's emblem centred on the roof and the bonnet, upright from the chase camera. The roof's is large (refine round 4):
@@ -280,7 +314,7 @@ async function prepareTemplate(): Promise<Template> {
   const upright = new THREE.Euler().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
     new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0)));
   const { geometry: emblems, runs: emblemRuns } = mergeDecals(([[new THREE.Vector3(0, 1.27, -0.4), 0.84, NO_PART], [new THREE.Vector3(0, 0.84, 1.3), 0.5, 4]] as const)
-    .map(([at, size, part]) => ({ part, geometry: new DecalGeometry(bodyMesh, at, upright, new THREE.Vector3(size, size, 0.3)) }))
+    .map(([at, size, part]) => ({ part, geometry: projectCarDecal(body.geometry, at, upright, new THREE.Vector3(size, size, 0.3)) }))
     .filter(patch => patch.geometry.getAttribute('position').count > 0));
   // The club strip across the top of the rear window, read upright from the chase camera.
   const glass = surfaces.find(surface => surface.wheel < 0 && surface.material.name === 'Windows');
@@ -288,16 +322,16 @@ async function prepareTemplate(): Promise<Template> {
   if (glass) {
     const slope = new THREE.Vector3(0, .354, .935), across = new THREE.Vector3(-1, 0, 0);
     const facing = new THREE.Euler().setFromRotationMatrix(new THREE.Matrix4().makeBasis(across, slope, across.clone().cross(slope)));
-    const patch = new DecalGeometry(new THREE.Mesh(glass.geometry), new THREE.Vector3(0, 1.147, -1.14), facing, new THREE.Vector3(1, .16, .2));
+    const patch = projectCarDecal(glass.geometry, new THREE.Vector3(0, 1.147, -1.14), facing, new THREE.Vector3(1, .16, .2));
     if (patch.getAttribute('position').count) strip = patch; else patch.dispose();
     // A build's banner (ハチマキ) across the top of the windscreen, read from ahead (hachiroku.ts: the screen rises 0.325 m over 0.58 m).
     const screen = new THREE.Vector3(0, .325, -.58).normalize(), ahead = new THREE.Vector3(1, 0, 0);
     const front = new THREE.Euler().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ahead, screen, ahead.clone().cross(screen)));
-    const top = new DecalGeometry(new THREE.Mesh(glass.geometry), new THREE.Vector3(0, 1.17, .3), front, new THREE.Vector3(1, .12, .2));
+    const top = projectCarDecal(glass.geometry, new THREE.Vector3(0, 1.17, .3), front, new THREE.Vector3(1, .12, .2));
     if (top.getAttribute('position').count) banner = top; else top.dispose();
   }
   // Racing numbers on the rear quarters, between the door and the rear wheel.
-  const numberPatches = [-1, 1].map(side => new DecalGeometry(bodyMesh, new THREE.Vector3(side * 0.81, 0.7, -0.648), new THREE.Euler(0, side * Math.PI / 2, 0),
+  const numberPatches = [-1, 1].map(side => projectCarDecal(body.geometry, new THREE.Vector3(side * 0.81, 0.7, -0.648), new THREE.Euler(0, side * Math.PI / 2, 0),
     new THREE.Vector3(NUMBER_SIZE, NUMBER_SIZE, 0.2))).filter(patch => patch.getAttribute('position').count > 0);
   const numbers = numberPatches.length ? mergeGeometries(numberPatches, false) : null;
   for (const patch of numberPatches) patch.dispose();
@@ -306,6 +340,16 @@ async function prepareTemplate(): Promise<Template> {
   const flame = new THREE.ConeGeometry(0.064, 0.38, 12, 1, true);
   flame.rotateX(-Math.PI / 2); flame.translate(0, 0, -0.19);
   const breakage = prepareBreakage(surfaces, left);
+  // Round 23: detail levels last, after everything that reads a surface's whole index (the shadow index check, the
+  // decal projections, the panel sort). Shadow casters expose the original array/count to the shadow-pack baker.
+  const detailStart = performance.now();
+  for (const surface of surfaces) {
+    if (surface.geometry.index!.count < CAR_DETAIL_MIN_INDICES) continue;
+    await addDetailLevels(surface.geometry, { lockBorder: true, keepSourceIndex: castsCoupeShadow(surface.material.name) }).catch(error => {
+      console.warn('A coupe surface keeps its full detail.', error); return false;
+    });
+  }
+  carDetailBuildMs = performance.now() - detailStart;
   return { surfaces, wheels, decals, decalRuns, emblems, emblemRuns, strip, aero, flame, breakage, numbers, banner };
 }
 
@@ -324,22 +368,28 @@ export function addDissolve(material: THREE.Material, opacity: { value: number }
     extra?.compile(shader);
     shader.uniforms.soraAssetOpacity = opacity;
     shader.uniforms.soraCarSpotCap = CAR_SPOT_CAP;
-    // The chunk is expanded here (onBeforeCompile sees only its #include), with the cap after each spot light's info.
-    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(
-      'getSpotLightInfo( spotLight, geometryPosition, directLight );',
-      `getSpotLightInfo( spotLight, geometryPosition, directLight );
-      { float soraSpot = dot( directLight.color, vec3( .2126, .7152, .0722 ) );
-        if ( soraSpot > soraCarSpotCap ) directLight.color *= soraCarSpotCap / soraSpot; }`));
+    // Cap the incident spot colour and keep the light loop available to the renderer's zero-light guards.
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <lights_pars_begin>', `#include <lights_pars_begin>
+      #if NUM_SPOT_LIGHTS > 0
+      uniform float soraCarSpotCap;
+      void soraCarSpotInfo( const in SpotLight spot, const in vec3 position, out IncidentLight light ) {
+        getSpotLightInfo( spot, position, light );
+        float luma = dot( light.color, vec3( .2126, .7152, .0722 ) );
+        if ( luma > soraCarSpotCap ) light.color *= soraCarSpotCap / luma;
+      }
+      #endif`)
+      .replace('#include <lights_fragment_begin>',
+        '#define getSpotLightInfo( a, b, c ) soraCarSpotInfo( a, b, c )\n#include <lights_fragment_begin>\n#undef getSpotLightInfo');
     shader.fragmentShader = shader.fragmentShader.replace('void main() {', /* glsl */ `
       uniform float soraAssetOpacity;
-      uniform float soraCarSpotCap;
       float soraBayer2(vec2 p) { vec2 c = mod(p, 2.0); return 2.0*c.x + 3.0*c.y - 4.0*c.x*c.y; }
       float soraBayer4(vec2 p) { vec2 c = mod(floor(p), 4.0); return (4.0*soraBayer2(c) + soraBayer2(floor(c*0.5)) + 0.5) / 16.0; }
       void main() {
         if (soraAssetOpacity < 1.0 && soraBayer4(gl_FragCoord.xy) >= soraAssetOpacity) discard;
     `);
   };
-  material.customProgramCacheKey = () => extra ? `sora-detailed-coupe-dissolve-v3|${extra.key}` : 'sora-detailed-coupe-dissolve-v3';
+  material.customProgramCacheKey = () => extra ? `sora-detailed-coupe-dissolve-v4|${extra.key}` : 'sora-detailed-coupe-dissolve-v4';
 }
 
 /** Every detailed car's paint, emblem and underglow materials, for the night's street light (setDetailedCarNight). */
@@ -350,17 +400,23 @@ const nightPaint = new Set<THREE.MeshStandardMaterial>(), nightEmblems = new Set
  * under the street's lamps, where ours went grey-mauve and the emblem a pink smudge. `night` 0 by day, 1 at night.
  */
 let nightLevel = 0;
+/**
+ * The emblems' own light at full night (round 22: a live switch; 0.35 was refine round 4's). Vinyl has no light of its
+ * own: Codex's round-21 critique saw the roundels' white hold bright where the roof stood in shade. At 0 the white on
+ * a red roof turns salmon under the street's reflected light and the red mark loses its edge; 0.15 keeps it white.
+ */
+export const emblemNightGlow = { value: 0.15 };
 export function setDetailedCarNight(night: number): void {
   const k = THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
   nightLevel = k;
   for (const material of nightPaint) material.envMapIntensity = 1 + 1.2 * k;
-  for (const material of nightEmblems) material.emissiveIntensity = .35 * k;
+  for (const material of nightEmblems) material.emissiveIntensity = emblemNightGlow.value * k;
   for (const material of nightGlows) material.opacity = neonGlowOpacity(k);
 }
 /** Every car's paint, emblems and underglow take the night's street light; the release forgets a car that is replaced. */
 export function carNight(paint: THREE.MeshStandardMaterial[], emblems: THREE.MeshStandardMaterial[], glows: THREE.Material[] = []): () => void {
   for (const material of paint) { nightPaint.add(material); material.envMapIntensity = 1 + 1.2 * nightLevel; }
-  for (const material of emblems) { nightEmblems.add(material); material.emissiveIntensity = .35 * nightLevel; }
+  for (const material of emblems) { nightEmblems.add(material); material.emissiveIntensity = emblemNightGlow.value * nightLevel; }
   for (const material of glows) { nightGlows.add(material); material.opacity = neonGlowOpacity(nightLevel); }
   return () => {
     for (const material of paint) nightPaint.delete(material);
@@ -417,6 +473,8 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
   const stripes = custom && (custom.stripe !== 'none' || custom.bonnet === 'black') ? stripeShader(stripeUniforms(custom, colours!.stripe, paintFrame)) : undefined;
   const lidStripes = custom && custom.stripe !== 'none' ? stripeShader(stripeUniforms(custom, colours!.stripe, paintFrame, false)) : undefined;
   const tails = tailGlow(custom ?? undefined);
+  // The pixel-art car stage draws the rear lamps from this (pixel-art/cars.ts): lit wider under braking, darker when smoked.
+  const tailLamp = { braking: false, smoked: custom?.tails === 'smoked' }; group.userData.tailLamp = tailLamp;
   let bodyPaint: THREE.MeshStandardMaterial | undefined;
   const customWheels = custom && custom.wheels !== 'stock';
   for (const [surfaceIndex, surface] of template.surfaces.entries()) {
@@ -446,6 +504,15 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
         }
       }
       else if (/^(Interior|SteeringWheel|Seatbelt|Shadow)/.test(material.name)) material.metalness = 0;
+      // Round 22: the source's plate reads 群馬 55 / ね 13954, a five-digit serial no Japanese road car carries, on
+      // every car. Each car takes its slot's four-digit serial (car-plates.ts, as the pixel-art plate draws it) under
+      // the source's own office and kana; the source's normal map embosses the old digits, so it goes. The stock maps
+      // stay on userData (a capture's before | after).
+      if (material.name === 'LicensePlate') {
+        const plate = plateTexture(index, '群馬 55', 'ね');
+        material.userData.stockPlate = { map: material.map, normalMap: material.normalMap };
+        if (plate) { material.map = plate; material.normalMap = null; material.userData.slotPlate = plate; }
+      }
       else if (material.name === 'Reflector') { material.metalness = 0.85; material.roughness = 0.18; }
       else if (material.name === 'RimMaterial') { material.metalness = 0.8; material.roughness = 0.3; }
       if (material.name === 'LampCovers' && material instanceof THREE.MeshPhysicalMaterial) {
@@ -475,17 +542,21 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     const mesh = new THREE.Mesh(surface.geometry, material);
     mesh.name = `Detailed coupe ${material.name}`;
     mesh.userData.shadowKey = `${surface.wheel}:${surface.fixed}:${surface.headlight}:${material.name}`;
-    mesh.castShadow = !['Windows', 'LampCovers'].includes(material.name); mesh.receiveShadow = mesh.castShadow;
+    mesh.castShadow = castsCoupeShadow(material.name); mesh.receiveShadow = mesh.castShadow;
     if (mesh.castShadow && surface.shadowIndex) {
-      const sourceIndex = surface.geometry.index!;
+      let beautyIndex = surface.geometry.index!;
       mesh.userData.shadowIndexCount = surface.shadowIndex.count;
       // Three invokes these around each shadow draw. Only the depth pass uses
       // the bounded indices; original UVs, normals and full beauty topology are
       // restored immediately, including for shared geometry on the next car.
-      mesh.onBeforeShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => { geometry.setIndex(surface.shadowIndex!); };
-      mesh.onAfterShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => { geometry.setIndex(sourceIndex); };
+      mesh.onBeforeShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => {
+        beautyIndex = geometry.index!; geometry.setIndex(surface.shadowIndex!);
+      };
+      mesh.onAfterShadow = (_renderer, _object, _camera, _shadowCamera, geometry) => { geometry.setIndex(beautyIndex); };
     }
     if (mesh.castShadow) shadowMeshes.push(mesh);
+    // Round 23: the level this draw's size on screen needs (a damaged surface draws its own groups in full).
+    if (detailLevels(surface.geometry)) selectDetailByScreen(mesh, CAR_DETAIL);
     surfaceMaterials[surfaceIndex] = material;
     const ranges = template.breakage.ranges[surfaceIndex];
     if (ranges) breakable.push({ mesh, surface, material, ranges, beforeShadow: mesh.onBeforeShadow, afterShadow: mesh.onAfterShadow });
@@ -661,6 +732,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       // Tail and parking lamps stay lit on the move, brighter under braking, so wet roads mirror them in red streaks
       // and they glow red-orange in the pixel art as in the user's concept (dim, they read as dark red blocks).
       for (const material of brakes) material.emissiveIntensity = tails[braking ? 1 : 0];
+      tailLamp.braking = braking;
       exhaust.visible = boosting; exhaust.scale.z = boosting ? 0.9 + Math.sin(now * 37) * 0.14 : 1;
     },
     dispose() {

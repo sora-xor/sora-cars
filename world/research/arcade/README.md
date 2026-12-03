@@ -14,7 +14,7 @@ scale**: course progress `p` metres is `startM + p` metres along the traced road
 | Course | Real road | Length | `startM` | Heights | Bends |
 |---|---|---|---|---|---|
 | Midnight Circuit | National Route 1, Hakone-Yumoto station to Miyanoshita ([notes](hakone-route-1.md)) | 6.0 km | 200 | 95 → 415 m, up to 9% | 4,416°, the Ōhiradai hairpin (legs 28 m apart) |
-| Harbor Run | Sakuragichō station, Honchō-dōri, Bankoku-bashi, Shinkō Pier, Kaigan-dōri, Yamashita Park, Route 82 to Honmoku D pier ([notes](yokohama-waterfront.md)) | 7.2 km | 100 | quay level, bridges within 3 m | 1,757°, a sharp left at Kominato |
+| Harbor Run | Sakuragichō station, Honchō-dōri, Bankoku-bashi, Shinkō Pier, Kaigan-dōri, Yamashita Park, Route 82 to Honmoku D pier ([notes](yokohama-waterfront.md)) | 7.0 km local | 100 | quay level, bridges within 3 m | 1,766°, a sharp left at Kominato |
 | Sakura Pass | Routes 119 and 120, JNR Nikkō station to the rise before Kiyotaki ([notes](nikko-route-119-120.md)) | 5.4 km | 100 | 532 → 707 m, up to 6% | 716°, the turn at Shinkyō |
 
 What follows the real road: its plan (every bend and hairpin), the height at every metre, the order and spacing of
@@ -22,11 +22,7 @@ places, which side each landmark stands on, where the land rises and where it fa
 far mountains, placed from their real summits. The course's road is wider than the real ones (12 m against
 Kanrei-dōmon's 5.8 m carriageway).
 
-**Local races and live races.** Local practice and story races run on the driving model, which takes the real plan
-(since the evening of 2026-11-11, when the user answered "go" to taking the real bends and hairpins). Live and staked
-races run RaceV1, whose bends (rules.ts) Iroha's native rules and proofs mirror; they keep them until those move to
-the real roads, and the world draws them on the same heights and places. Nothing has launched, so the earlier level
-courses and replays recorded on them were dropped rather than kept compatible.
+Local practice and story races use the reconstructed Shinkō Pier road on Harbor Run. New driving-model recordings carry its revision. Older recordings and live RaceV1 races use the 7.2 km course on which their inputs and results were established. [Pier reconstruction and station distances](yokohama-waterfront.md)
 
 ## Pipeline
 
@@ -37,7 +33,7 @@ courses and replays recorded on them were dropped rather than kept compatible.
    roads built after 1986 (Yokohama: Route 357, the Minato Mirai avenues). It writes `<id>.road.json` here and prints
    how far along the road each named place lies. The Overpass downloads are in `output/arcade-roads/` (not tracked);
    elevation tiles are cached in `output/gsi-elevation-tiles/`.
-2. `npx tsx scripts/build-arcade-geography.ts [--check]` writes `src/game/generated/arcade-roads.json`:
+2. `npx tsx scripts/build-arcade-geography.ts [--check]` writes the shared profiles to `src/game/generated/arcade-roads.json` and the local Harbor Run profile to `src/game/generated/shinko-1986.json`. The latter uses the truck-road control points in `shinko-1986.json` and records corresponding scenery stations.
    - **Heights**, every 20 m: a 35 m median drops strays onto cut walls, a closing over 100 m spans bridges (the
      elevation model shows the river bed, not the deck: Nikkō's Arasawa bridge reads 16 m low for 40 m), and a
      Gaussian (σ 30 m) leaves vertical curves.
@@ -88,13 +84,12 @@ courses and replays recorded on them were dropped rather than kept compatible.
 
 ## Decisions and open questions
 
-- **Seasons.** The story is set in August 1986, but Midnight Circuit keeps its snow and Sakura Pass its spring
-  sunrise: those moods were chosen earlier and are not geography. On Sakura Pass the cherries now stand only where
+- **Seasons.** The campaign uses summer scenery. Standalone free drives retain Midnight Circuit’s winter snow and Sakura Pass’s spring blossoms. On Sakura Pass the cherries now stand only where
   they plausibly would (by the Daiya, round the Tamozawa villa, wild on the hillsides); Nikkō's main street never had
   a cherry avenue.
 - **Yokohama's far shore** was a dense skyline of towers, after the cutscenes. In 1986 the shore across the harbour was
   piers, refineries and a low city with a handful of tall buildings, so on the real road it is now low lights with a
-  few towers. The cutscene art itself is unchanged.
+  few towers. The revised campaign paintings also use the working harbor.
 - **Mt. Fuji** was removed from Midnight Circuit: it cannot be seen from Route 1 between Yumoto and Miyanoshita.
 - **The Bay Bridge** stays absent: in August 1986 it had no towers yet, only foundations off Honmoku's A pier.
 - Modelled in a second pass the same day: Shin-Asahi-bashi beside Asahi-bashi; Tōnosawa's wooden ryokan (Fukuzumirō,

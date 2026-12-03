@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import type { SignPools } from './signs';
 import { CityMeshBuilder, type CityMaterialKey } from './geometry';
-import { buildLot, type CityFixture } from './buildings';
+import { buildLot, wallSpillReach, type CityFixture } from './buildings';
 import { farLights } from './far-lights';
 import { cityWires } from './wires';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
-import { cityNight, periodCityMaterials, setPeriodCityTime } from './materials';
-import { PeriodPeople } from './people';
+import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi } from './materials';
+import { shedSignAbove, shopArt } from './shop-tiles';
+import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
 import { PeriodSkyline, type PeriodDistant } from './skyline';
@@ -39,6 +40,7 @@ export class PeriodCity {
   private readonly materials: Record<CityMaterialKey, THREE.Material>;
   private layout: PeriodCityLayout | null = null;
   private readonly chunks = new Map<number, Chunk>();
+  private readonly fixtureDistances: number[] = [];
   private readonly people: PeriodPeople;
   private skyline: PeriodSkyline | null = null;
   private sky: PeriodSky | null = null;
@@ -47,20 +49,106 @@ export class PeriodCity {
   private snow = 0;
   private signs: SignPools | null = null;
   private frame = 0;
+  private buildWithWorldGi = true;
   /** Told of each chunk as it is built, so its shader programs can compile before it comes near. */
   chunkBuilt: ((chunk: THREE.Group) => void) | null = null;
 
   /**
    * `emblemUrl`: the exact SORA emblem image for the city's billboards; `spritesUrl`: the street-people sprite atlas;
-   * `interiorsUrl`: the rooms seen through lit windows.
+   * `interiorsUrl`: the rooms seen through lit windows; `shopfrontsUrl`: the painted shop fronts (shop-tiles.ts), without
+   * which the ground floors are built as before round 21; `spriteLadderUrl`: the street people's size ladder (round 21);
+   * `shopfrontsDayUrl`: the shop fronts painted in daylight (round 22), without which the night painting serves at every hour;
+   * `spriteLadder2Urls`: round 22's people ladder, two images within 4096 texels a side.
    */
-  constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string) {
+  constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string, shopfrontsUrl?: string,
+    spriteLadderUrl?: string, shopfrontsDayUrl?: string, spriteLadder2Urls?: readonly string[]) {
     this.group.name = 'SORA period city (Tokyo 1986)';
-    this.materials = periodCityMaterials(emblemUrl, interiorsUrl);
-    this.people = new PeriodPeople(spritesUrl);
+    this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl);
+    this.people = new PeriodPeople(spritesUrl, spriteLadderUrl, spriteLadder2Urls);
+    if (!shopfrontsUrl) shopArt.value = 0;
+  }
+
+  /**
+   * The painted shop fronts: 0 the ground floors exactly as before round 21, 1 round 21's fronts, 2 (the default) round
+   * 22's as well (landmark lobbies, flanks, car parks, warehouse doors). Setting it rebuilds the chunks.
+   */
+  get shopArt(): number { return shopArt.value; }
+  set shopArt(value: number) {
+    const next = shopTilesFailed.value ? 0 : Math.max(0, Math.min(2, Math.round(value)));
+    if (next === shopArt.value) return;
+    shopArt.value = next;
+    this.rebuild();
+  }
+
+  /** A world-GI toggle changes the topology of both visible and retained chunks. */
+  set worldGiEnabled(enabled: boolean) {
+    if (enabled === this.buildWithWorldGi) return;
+    this.buildWithWorldGi = enabled;
+    if (this.chunks.size > 0) this.rebuild();
+  }
+
+  /** A corrugated shed's name board over painted doors (shop-tiles.ts shedSignAbove): 1 above the canopy, 0 across the doors as round 22
+   * first built it. Setting it rebuilds the chunks. */
+  get shedSign(): number { return shedSignAbove.value; }
+  set shedSign(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === shedSignAbove.value) return;
+    shedSignAbove.value = next;
+    this.rebuild();
+  }
+
+  /**
+   * Round 23: how far a lit window's light spills over the wall round it, in metres (buildings.ts wallSpillReach). 0
+   * builds every facade exactly as before the round. Setting it rebuilds the chunks.
+   */
+  get windowSpill(): number { return wallSpillReach.value; }
+  set windowSpill(value: number) {
+    const next = Number.isFinite(value) ? Math.max(0, Math.min(2, value)) : 0;
+    if (next === wallSpillReach.value) return;
+    wallSpillReach.value = next;
+    this.rebuild();
+  }
+  /** The facades' share of the world's bounce light, live (materials.ts wallGi): x the floor under dark pigments in the
+   * night fill, y a lit window's spill, z the shops' spill on the walls, w the share of its warm pigment a lit wall shows. */
+  get wallGi(): THREE.Vector4 { return wallGi.value; }
+
+  /** The share of a lit sign's light that enamel and painted wall signs keep (materials.ts enamelSignGlow): 1 as before round 21. */
+  get enamelGlow(): number { return enamelSignGlow.value; }
+  set enamelGlow(value: number) { enamelSignGlow.value = Math.max(0, value); }
+
+  /** The painted shop fronts' light, live (materials.ts shopTileLight): own light, core boost, direct-light cut, mip bias. */
+  get shopLight(): THREE.Vector4 { return shopTileLight.value; }
+  /** The painted shop fronts by day, live (materials.ts shopTileDay): daylight painting (0: round 21's night painting at
+   * every hour), own light kept in daylight, albedo gain, golden-hours cut. */
+  get shopDay(): THREE.Vector4 { return shopTileDay.value; }
+  /** A painted side wall's light, live (materials.ts shopWallLight): x the fade of its lit plaster toward the tile's edges, y its level,
+   * z its cores' share of the lamp boost. */
+  get shopWall(): THREE.Vector3 { return shopWallLight.value; }
+  /** The share of the daylight painting an office hall takes, live (materials.ts shopHallDay): 0 keeps its night painting by day. */
+  get shopHall(): number { return shopHallDay.value; }
+  set shopHall(value: number) { shopHallDay.value = Math.max(0, Math.min(1, value)); }
+  /** The city's night factor (0 by day, 1 and over at night), which fades the daylight shop fronts out. */
+  get night(): number { return cityNight.value; }
+
+  /** Drop every built chunk and build the window around the player again at once (a build-time switch changed). */
+  rebuild(): void {
+    for (const chunk of this.chunks.values()) this.dispose(chunk);
+    this.chunks.clear();
+    this.update(this.progress, true);
   }
 
   get active(): boolean { return this.layout !== null; }
+  /** The street people's look (people.ts PeopleLook): read it, or change it live (resolves when its image has loaded). */
+  peopleLook(): PeopleLook { return this.people.options(); }
+  configurePeople(look: Partial<PeopleLook>): Promise<void> { return this.people.configure(look); }
+  /** Settles when the painted shop fronts and the street people's images have loaded or failed. */
+  artReady(): Promise<void> {
+    return Promise.all([this.materials.shop.userData.ready as Promise<void> | undefined, this.people.ready()]).then(() => undefined);
+  }
+  /** The renderer's MAX_TEXTURE_SIZE: a street-people ladder taller than it is not drawn (people.ts). */
+  set maxTextureSize(texels: number) { this.people.maxTextureSize = texels; }
+  /** Scene pixels to an art cell while the pixel-art pass draws (0 otherwise), for the sprites' cell-by-cell sampling. */
+  setArtCell(pixels: number): void { this.people.setArtCell(pixels); }
   /** The moat water, so the race can give it the road's specular ceilings. */
   get water(): THREE.MeshStandardMaterial { return this.materials.water as THREE.MeshStandardMaterial; }
 
@@ -103,14 +191,19 @@ export class PeriodCity {
    */
   update(progress: number, immediate = false, budget = 1): void {
     const layout = this.layout; if (!layout) return;
+    // The shop-front atlas could not be loaded: build without it from here on, and again what was built with it.
+    if (shopTilesFailed.value && shopArt.value > 0) { shopArt.value = 0; for (const chunk of this.chunks.values()) this.dispose(chunk); this.chunks.clear(); immediate = true; }
     this.frame++;
-    const { course } = layout;
-    const distance = (key: number) => {
-      let delta = (key + .5) * layout.chunkLength - progress;
-      if (course.circuit) delta = ((delta + course.length / 2) % course.length + course.length) % course.length - course.length / 2;
-      return delta < 0 ? -delta * 2 : delta;
-    };
-    const wanted = periodCityChunksNear(layout, progress).sort((a, b) => distance(a) - distance(b));
+    const wanted = periodCityChunksNear(layout, progress);
+    if (wanted.some(key => !this.chunks.has(key))) {
+      const { course } = layout;
+      const distance = (key: number) => {
+        let delta = (key + .5) * layout.chunkLength - progress;
+        if (course.circuit) delta = ((delta + course.length / 2) % course.length + course.length) % course.length - course.length / 2;
+        return delta < 0 ? -delta * 2 : delta;
+      };
+      wanted.sort((a, b) => distance(a) - distance(b));
+    }
     let built = 0;
     for (const key of wanted) {
       let chunk = this.chunks.get(key);
@@ -121,10 +214,18 @@ export class PeriodCity {
       }
       chunk.used = this.frame; chunk.group.visible = true;
     }
-    const stale = [...this.chunks].filter(([key]) => !wanted.includes(key)).sort((a, b) => a[1].used - b[1].used);
-    for (const [, chunk] of stale) chunk.group.visible = false;
-    while (stale.length && this.chunks.size > wanted.length + RETAINED_CHUNKS) {
-      const [key, chunk] = stale.shift()!; this.dispose(chunk); this.chunks.delete(key);
+    const limit = wanted.length + RETAINED_CHUNKS;
+    const evict: [number, Chunk][] | null = this.chunks.size > limit ? [] : null;
+    for (const [key, chunk] of this.chunks) if (!wanted.includes(key)) {
+      chunk.group.visible = false;
+      evict?.push([key, chunk]);
+    }
+    if (evict) {
+      evict.sort((a, b) => a[1].used - b[1].used);
+      for (const [key, chunk] of evict) {
+        if (this.chunks.size <= limit) break;
+        this.dispose(chunk); this.chunks.delete(key);
+      }
     }
     let triangles = 0, visible = 0;
     for (const chunk of this.chunks.values()) if (chunk.group.visible) { triangles += chunk.triangles; visible++; }
@@ -140,10 +241,36 @@ export class PeriodCity {
   /** Shop lights of the visible chunks, nearest first. */
   nearestFixtures(position: THREE.Vector3, count: number, out: CityFixture[] = []): CityFixture[] {
     out.length = 0;
-    for (const chunk of this.chunks.values()) if (chunk.group.visible) for (const fixture of chunk.fixtures)
-      if (fixture.position.distanceToSquared(position) < 70 ** 2) out.push(fixture);
-    out.sort((a, b) => a.position.distanceToSquared(position) - b.position.distanceToSquared(position));
+    if (count === 0) return out;
+    const distances = this.fixtureDistances;
+    for (const chunk of this.chunks.values()) if (chunk.group.visible) for (const fixture of chunk.fixtures) {
+      const distance = fixture.position.distanceToSquared(position);
+      if (!(distance < 70 ** 2)) continue;
+      // Insert into the nearest prefix. Equal distances retain chunk and fixture order.
+      let i = out.length;
+      if (i === count) {
+        if (distance >= distances[i - 1]!) continue;
+        i--;
+      }
+      while (i > 0 && distances[i - 1]! > distance) {
+        distances[i] = distances[i - 1]!;
+        out[i] = out[i - 1]!;
+        i--;
+      }
+      distances[i] = distance;
+      out[i] = fixture;
+    }
     out.length = Math.min(out.length, count);
+    return out;
+  }
+
+  /** Every shop light of the visible chunks within `range` of a point, in chunk order (round 23: the bounce light's candidates). */
+  fixturesNear(position: THREE.Vector3, range: number, out: CityFixture[] = []): CityFixture[] {
+    let count = 0;
+    const limit = range * range;
+    for (const chunk of this.chunks.values()) if (chunk.group.visible) for (const fixture of chunk.fixtures)
+      if (fixture.position.distanceToSquared(position) < limit) out[count++] = fixture;
+    out.length = count;
     return out;
   }
 
@@ -159,7 +286,7 @@ export class PeriodCity {
   private build(key: number, layout: PeriodCityLayout): Chunk {
     const lots = layout.chunks.get(key) ?? [];
     const origin = lots[0] ?? { x: 0, z: 0 };
-    const builder = new CityMeshBuilder(origin.x, origin.z), fixtures: CityFixture[] = [];
+    const builder = new CityMeshBuilder(origin.x, origin.z, this.buildWithWorldGi), fixtures: CityFixture[] = [];
     builder.snow = this.snow; builder.signs = this.signs;
     for (const lot of lots) buildLot(builder, lot, fixtures);
     buildOpenGround(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength, this.snow);
@@ -169,7 +296,8 @@ export class PeriodCity {
     for (const [material, geometry] of builder.finish()) {
       const mesh = new THREE.Mesh(geometry, this.materials[material]);
       mesh.name = `Period city ${key} ${material}`;
-      mesh.castShadow = !SHADOWLESS.has(material); mesh.receiveShadow = material !== 'lamp';
+      // A painted shop front (round 21) is flat in its opening: it casts no shadow.
+      mesh.castShadow = !SHADOWLESS.has(material) && material !== 'shop'; mesh.receiveShadow = material !== 'lamp';
       group.add(mesh);
     }
     // The far street's lamps, lanterns and box signs as glowing points (far-lights.ts).

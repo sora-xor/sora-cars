@@ -2,6 +2,7 @@ import { arcadeEnvironmentAt, environmentAt } from '../environment';
 import type { StreetObject } from '../street/objects';
 import type { CompiledStreetTrack } from '../street/track';
 import { STOCK_TUNE, type CarTune } from '../tuned-engine';
+import { SHINKO_1986, type ArcadeRoadRevision } from '../arcade-geography';
 import { arcadeDriveCourse, sampleCourse, streetDriveCourse, type DriveCourse } from './course';
 import { DriveRace, type DriveProp } from './race';
 import { vehicleSpec } from './vehicle';
@@ -18,16 +19,21 @@ function grid(course: DriveCourse, count: number, column: number): { s: number; 
   return Array.from({ length: count }, (_, slot) => ({ s: front - Math.floor(slot / 2) * ROW, d: slot % 2 ? half : -half }));
 }
 
-const arcadeCourses = new Map<number, DriveCourse>();
-export function arcadeCourse(trackId: number): DriveCourse {
-  let course = arcadeCourses.get(trackId);
-  if (!course) arcadeCourses.set(trackId, course = arcadeDriveCourse(trackId));
+const arcadeCourses = new Map<string, DriveCourse>();
+/** An untagged recording and native RaceV1 both use the original road table. */
+export function arcadeCourse(trackId: number, roadRevision?: ArcadeRoadRevision): DriveCourse {
+  const key = `${trackId}:${roadRevision ?? ''}`;
+  let course = arcadeCourses.get(key);
+  if (!course) arcadeCourses.set(key, course = arcadeDriveCourse(trackId, roadRevision));
   return course;
+}
+/** The road offered to a new local driver from the garage or campaign. */
+export function localArcadeCourse(trackId: number): DriveCourse {
+  return arcadeCourse(trackId, trackId === 1 ? SHINKO_1986 : undefined);
 }
 
 /** An Arcade race on its real road: RaceV1's public weather and roadside catalog. Trees stand behind the rails. */
-export function arcadeDriveRace(trackId: number, tunes: readonly CarTune[]): DriveRace {
-  const course = arcadeCourse(trackId);
+export function arcadeDriveRace(trackId: number, tunes: readonly CarTune[], course = localArcadeCourse(trackId)): DriveRace {
   const props: DriveProp[] = environmentAt(trackId, 0).objects.filter(object => object.kind !== 'tree').map(object => object.kind === 'oil'
     ? { kind: 'oil', s: object.progress / 1000, d: object.x / 1000, halfLength: object.halfLength / 1000, halfWidth: object.halfWidth / 1000 }
     : { kind: 'sign', s: object.progress / 1000, d: object.x / 1000, halfLength: 0.25, halfWidth: 1.0 });

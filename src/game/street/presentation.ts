@@ -1,5 +1,5 @@
 import type { CompiledStreetTrack } from './track';
-import { STREET_ROUTE_STYLES } from './routes';
+import { streetRouteStyle } from './routes';
 
 export interface StreetPresentation {
   readonly index: number;
@@ -24,7 +24,7 @@ const clamp = (value: number) => Math.max(0, Math.min(1, value));
  * playback all select the same chapter. Unknown tracks, and tracks whose cues
  * do not match their authored chapters, keep neutral artwork.
  */
-export function streetPresentation(track: CompiledStreetTrack, tick: number): Readonly<StreetPresentation> {
+export function streetPresentation(track: CompiledStreetTrack, tick: number, storySummer = false): Readonly<StreetPresentation> {
   const duration = Number.isSafeInteger(track.sound.durationMs) && track.sound.durationMs > 0
     ? track.sound.durationMs : 0;
   const supplied = track.sound.cuesMs;
@@ -40,7 +40,8 @@ export function streetPresentation(track: CompiledStreetTrack, tick: number): Re
   const durationMs = Math.max(0, (cues[index + 1] ?? duration) - cues[index]!);
   const elapsedMs = Math.min(durationMs, Math.max(0, time - cues[index]!));
   const progress = durationMs > 0 ? clamp(elapsedMs / durationMs) : 0;
-  const chapters = STREET_ROUTE_STYLES.find(route => route.id === track.id)?.chapters;
+  const style = streetRouteStyle(track.id, storySummer);
+  const chapters = style.id === track.id ? style.chapters : undefined;
   const titled = valid && !!chapters && cues.length === chapters.length;
   const chapter = titled ? chapters[index]! : NEUTRAL;
   return Object.freeze({ index, ...chapter, elapsedMs, durationMs, progress,

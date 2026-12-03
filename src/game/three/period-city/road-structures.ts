@@ -309,6 +309,31 @@ function tramTrack(b: CityMeshBuilder, layout: PeriodCityLayout, g: Gallery, fro
   }
 }
 
+/** Two of the port yard's non-electrified 1,067 mm tracks beside the truck lane. */
+function freightSidings(b: CityMeshBuilder, layout: PeriodCityLayout, g: Gallery, from: number, to: number): void {
+  const lo = Math.max(from, g.from), hi = Math.min(to, g.to);
+  const centre = (p: number) => g.side * (poseAt(layout.course, p).width + (g.clearance ?? 10));
+  for (let p = lo; p < hi;) {
+    const end = Math.min(hi, (Math.floor(p / 5) + 1) * 5), mid = centre((p + end) / 2);
+    b.colour.set(BALLAST);
+    quad(b, 'ground', at(layout, p, centre(p) - 3.55, .025), at(layout, p, centre(p) + 3.55, .025),
+      at(layout, end, centre(end) + 3.55, .025), at(layout, end, centre(end) - 3.55, .025), [0, 1, 0]);
+    b.colour.set(RAIL);
+    for (const track of [-1.9, 1.9]) for (const offset of [-.5335, .5335]) {
+      const x = mid + track + offset;
+      beam(b, layout, 'metal', p, end, x - .035, x + .035, .085, .18);
+    }
+    p = end;
+  }
+  b.colour.set('#41372e');
+  for (let i = Math.ceil(lo / .65); i * .65 < hi; i++) {
+    const p = i * .65, pose = poseAt(layout.course, p), mid = centre(p);
+    b.frame(pose.x, pose.y, pose.z, pose.heading);
+    for (const track of [-1.9, 1.9]) b.flat('wall', mid + track - 1.05, mid + track + 1.05, -.11, .11, .083);
+  }
+  b.frame(0, 0, 0, 0);
+}
+
 /** The road structures of [from, to) of the course. */
 export function buildRoadStructures(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, to: number): void {
   b.frame(0, 0, 0, 0);
@@ -316,6 +341,7 @@ export function buildRoadStructures(b: CityMeshBuilder, layout: PeriodCityLayout
     if (g.to <= from || g.from >= to) continue;
     if (g.kind === 'rock-shed') rockShed(b, layout, g, from, to);
     else if (g.kind === 'viaduct') viaduct(b, layout, g, from, to);
+    else if (g.kind === 'freight-sidings') freightSidings(b, layout, g, from, to);
     else tramTrack(b, layout, g, from, to);
   }
   for (const a of layout.street.arches ?? []) {

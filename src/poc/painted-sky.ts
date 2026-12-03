@@ -95,6 +95,7 @@ export function createPaintedSky() {
   const view = new THREE.Matrix4();
   const cameraWorld = new THREE.Matrix4();
   const viewport = new THREE.Vector4();
+  const footprint = { value: 1 };
   const racingPalette = { value: 0 };
   const racingSun = { value: new THREE.Vector3(0, 1, 0) };
   const racingSunrise = { value: 0 };
@@ -120,7 +121,7 @@ export function createPaintedSky() {
   // The far shore's towers: the share of tower sites built, and their height against the earlier skyline's. Across
   // Yokohama's harbour in 1986 lay piers, refineries and a low city with a handful of tall buildings (the 102 m Tenri
   // Building of 1972 the tallest), not the wall of towers the earlier skyline drew.
-  const raceHarborCity = { value: new THREE.Vector2(.1, .42) };
+  const raceHarborCity = { value: new THREE.Vector3(.1, .42, 1) };
   // Tokyo's night (refine round 4): the cloud deck's undersides catch the city's pink and magenta from below, 0 elsewhere.
   const raceCityGlow = { value: 0 };
   const raceDay = { value: 1 };
@@ -199,6 +200,7 @@ export function createPaintedSky() {
       skyView: { value: view },
       skyCameraWorld: { value: cameraWorld },
       skyViewport: { value: viewport },
+      skyFootprint: footprint,
       skyRacingPalette: racingPalette,
       skyRacingSun: racingSun,
       skyRacingSunrise: racingSunrise,
@@ -230,12 +232,15 @@ export function createPaintedSky() {
       uniform mat4 skyCameraWorld;
       uniform vec4 skyViewport;
       uniform float skyRacingPalette, skyRacingSunrise, skyNeutralExposure;
+      // The share of a fragment's width the filters below treat as one pixel: 1, or 1 / supersample when the sky is
+      // painted once per art cell (round 23), so its edges keep the widths they have at the scene pass's resolution.
+      uniform float skyFootprint;
       uniform vec3 skyRacingSun;
       uniform vec3 skyRaceAway[${RACE_STOPS}], skyRaceToward[${RACE_STOPS}];
       uniform vec4 skyRaceCloud;
       uniform vec4 skyRaceStars;
       uniform float skyRaceHarbor;
-      uniform vec2 skyRaceHarborCity; // x share of the far shore's tower sites built, y their height scale
+      uniform vec3 skyRaceHarborCity; // tower frequency, harbor tower height, yard skyline height
       uniform float skyRaceCityGlow;
       uniform float skyRaceDay; // 0 at night, 1 from dusk to sunrise: the high mackerel strata
       uniform vec2 skyRaceCity;
@@ -279,7 +284,7 @@ export function createPaintedSky() {
         float c = hash(vec2(mod(i.x, period), i.y + 1.));
         float d = hash(vec2(mod(i.x + 1., period), i.y + 1.));
         float value = mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
-        vec2 footprint = fwidth(p);
+        vec2 footprint = fwidth(p) * skyFootprint;
         return mix(value, .5, smoothstep(.38, 1.2, max(footprint.x, footprint.y)));
       }
 
@@ -307,7 +312,7 @@ export function createPaintedSky() {
                   float frequency, float seed, vec3 shadow, vec3 face, vec3 rimColor) {
         vec2 p = vec2(angular.x * frequency, angular.y * 96.) + vec2(seed, seed * .71);
         float field = cloudDensity(angular, altitude, breadth, frequency, seed);
-        float edgeWidth = max(fwidth(field) * .75, .0035);
+        float edgeWidth = max(fwidth(field) * skyFootprint * .75, .0035);
         float cloud = smoothstep(-edgeWidth, edgeWidth, field);
 
         // Pink belongs to selected lower silhouettes, not every density
@@ -836,7 +841,7 @@ ${gradient}
         float block = floor(azimuth * 420.);
         float tall = step(.3, hash(vec2(block, 3.1)));
         float top = HARBOR_WATER + .002 + (.012 + .04 * hash(vec2(block, 7.3)) * step(.55, hash(vec2(block, 9.1)))) * tall;
-        towerId = floor(azimuth * HARBOR_TOWERS); towerTop = HARBOR_WATER + (radians(4.) + radians(6.) * hash(vec2(towerId, 5.5))) * skyRaceHarborCity.y;
+        towerId = floor(azimuth * HARBOR_TOWERS); towerTop = HARBOR_WATER + (radians(4.) + radians(6.) * hash(vec2(towerId, 5.5))) * skyRaceHarborCity.y * skyRaceHarborCity.z;
         tower = hash(vec2(towerId, 12.7)) > 1. - skyRaceHarborCity.x && abs(fract(azimuth * HARBOR_TOWERS) - .5) < .26 + .16 * hash(vec2(towerId, 2.2));
         return tower ? max(top, towerTop) : top;
       }
@@ -920,7 +925,7 @@ ${gradient}
         const float TOWERS = 70., columns = 1600.;
         float block = floor(azimuth * 520.);
         float top = -.004 + (.006 + .026 * hash(vec2(block, 7.3)) * step(.35, hash(vec2(block, 9.1))));
-        float towerId = floor(azimuth * TOWERS), towerTop = (.035 + .045 * hash(vec2(towerId, 5.5))) * mix(1., 1.35, step(1.2, skyRaceSkyline.z));
+        float towerId = floor(azimuth * TOWERS), towerTop = (.035 + .045 * hash(vec2(towerId, 5.5))) * mix(1., 1.35, step(1.2, skyRaceSkyline.z)) * skyRaceHarborCity.z;
         bool tower = hash(vec2(towerId, 12.7)) > 1. - .38 * skyRaceSkyline.z && abs(fract(azimuth * TOWERS) - .5) < .06 + .06 * hash(vec2(towerId, 2.2));
         if (tower) top = max(top, towerTop);
         if (elevation < top) {
@@ -957,8 +962,8 @@ ${stopMix}
         sky = mix(sky, DECK_AIR, deckLight * .68);
         sky = raceStars(sky, angular.x, elevation);
         // One target pixel and one art cell, in radians along the vertical.
-        float pixelAngle = 2. / (abs(skyProjection[1][1]) * skyViewport.w);
-        float cellAngle = pixelAngle * skyRaceStars.z;
+        float pixelAngle = 2. / (abs(skyProjection[1][1]) * skyViewport.w) * skyFootprint;
+        float cellAngle = pixelAngle * skyRaceStars.z / skyFootprint;
         // Sunrise clouds within ~15 degrees of the disc may keep cream rims.
         float sunAngle = acos(clamp(dot(direction, skyRacingSun), -1., 1.));
         float nearSun = skyRacingSunrise * (1. - smoothstep(.23, .28, sunAngle));
@@ -1070,7 +1075,7 @@ ${strata}
   mesh.renderOrder = -1000;
   mesh.castShadow = false;
   mesh.receiveShadow = false;
-  mesh.onBeforeRender = (renderer, _scene, camera) => {
+  mesh.onBeforeRender = (renderer, _scene, camera, _geometry, drawn) => {
     // Reflector changes projectionMatrix for its clip plane without updating
     // camera.projectionMatrixInverse. Invert the matrix actually being used.
     projectionInverse.copy(camera.projectionMatrix).invert();
@@ -1078,7 +1083,52 @@ ${strata}
     view.copy(camera.matrixWorldInverse);
     cameraWorld.copy(camera.matrixWorld);
     renderer.getCurrentViewport(viewport);
-    material.uniformsNeedUpdate=true;
+    (drawn as THREE.ShaderMaterial).uniformsNeedUpdate = true;
+  };
+
+  // Round 23: the race sky painted once per art cell (beginArtCells below). `cells` holds one sky colour per cell;
+  // `cellLookup` draws the sky in the scene pass by reading it.
+  const cells = new THREE.WebGLRenderTarget(1, 1, {
+    type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+    depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
+  });
+  cells.texture.name = 'SORA painted sky, one colour per art cell';
+  cells.texture.colorSpace = THREE.LinearSRGBColorSpace;
+  const cellSize = { value: 1 };
+  const cellLookup = new THREE.ShaderMaterial({
+    name: 'SORA painted sky cells',
+    side: THREE.BackSide, depthWrite: false, depthTest: false, toneMapped: false,
+    uniforms: { skyCells: { value: cells.texture }, skyViewport: { value: viewport }, skyCellSize: cellSize },
+    vertexShader: material.vertexShader,
+    fragmentShader: /* glsl */`
+      uniform sampler2D skyCells;
+      uniform vec4 skyViewport;
+      uniform float skyCellSize;
+      void main() {
+        gl_FragColor = texelFetch(skyCells, ivec2((gl_FragCoord.xy - skyViewport.xy) / skyCellSize), 0);
+      }
+    `,
+  });
+  const cellMesh = new THREE.Mesh(geometry, material);
+  cellMesh.name = 'Painted dusk sky, art cells';
+  cellMesh.frustumCulled = false;
+  cellMesh.onBeforeRender = mesh.onBeforeRender;
+  const cellScene = new THREE.Scene();
+  cellScene.add(cellMesh);
+  const lookupMesh = new THREE.Mesh(geometry, cellLookup);
+  lookupMesh.frustumCulled = false;
+  const lookupScene = new THREE.Scene();
+  lookupScene.add(lookupMesh);
+  /** Draw `scene` (the sky alone) into the cell target, leaving the renderer as it was. */
+  const intoCells = (renderer: THREE.WebGLRenderer, draw: () => void) => {
+    const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    const autoClear = renderer.autoClear, xr = renderer.xr.enabled;
+    renderer.xr.enabled = false; renderer.autoClear = true;
+    renderer.setRenderTarget(cells);
+    try { draw(); } finally {
+      renderer.setRenderTarget(target, face, mip);
+      renderer.autoClear = autoClear; renderer.xr.enabled = xr;
+    }
   };
 
   return {
@@ -1097,8 +1147,49 @@ ${strata}
      * the garage proof keeps the original draw-first order.
      */
     setDepthOccluded(occluded: boolean) {
-      material.depthTest = occluded;
+      material.depthTest = cellLookup.depthTest = occluded;
       mesh.renderOrder = occluded ? 1e6 : -1000;
+    },
+    /**
+     * Round 23 (pixel-art race frames): paint the sky once per art cell, then let the scene pass read it.
+     *
+     * The scene pass draws at `supersample` x the art grid, so the sky's shader (strata, popcorn clusters, stars,
+     * skyline: by far the most expensive pixels of a race frame, 37-49% of its GPU time on Hakone and Nara) ran four
+     * times for every art cell of sky the frame shows, only for the cell resolve to average the four. Call this
+     * before the scene pass: it draws the sky alone into an `artWidth` x `artHeight` target with the same camera
+     * (one evaluation at each cell's centre, the stars' cell size 1) and swaps the sky mesh to a material that reads
+     * that target, so every scene pixel of a cell takes the cell's colour. Geometry edges still blend against the
+     * sky and transparent things still draw over it, as before. `endArtCells` restores the mesh.
+     *
+     * What changes: a sky cell is the sky at its centre instead of the mean of its four scene pixels. The shader's
+     * filters keep their scene-pixel widths (skyFootprint), so the clouds are the same shapes; only cells an edge
+     * crosses differ, taking one side's colour where the mean blended the two. With `perScenePixel` nothing changes
+     * but where the sky is evaluated: once per scene pixel in a plain target, outside the multisampled scene pass.
+     */
+    beginArtCells(renderer: THREE.WebGLRenderer, camera: THREE.Camera, artWidth: number, artHeight: number, supersample: number,
+      perScenePixel = false): boolean {
+      if (!mesh.visible || !(artWidth > 0) || !(artHeight > 0) || !(supersample >= 1)) return false;
+      // `perScenePixel` paints the sky at the scene pass's own resolution instead (one sample per scene pixel, no
+      // multisampling): the same samples the scene pass took, so the cell resolve still averages them.
+      const sub = perScenePixel ? supersample : 1, width = artWidth * sub, height = artHeight * sub;
+      if (cells.width !== width || cells.height !== height) cells.setSize(width, height);
+      const starCell = raceStars.value.z;
+      raceStars.value.z = sub; footprint.value = sub / supersample;
+      try { intoCells(renderer, () => renderer.render(cellScene, camera)); } finally { raceStars.value.z = starCell; footprint.value = 1; }
+      cellSize.value = supersample / sub;
+      mesh.material = cellLookup;
+      return true;
+    },
+    endArtCells() { mesh.material = material; },
+    /**
+     * Compile both programs of the art-cell sky off the frame (shader warm-up): the sky itself as its own scene draws
+     * it (no lights), and the lookup under `scene`'s lights and shadows, which key its program in the scene pass.
+     */
+    compileArtCells(renderer: THREE.WebGLRenderer, camera: THREE.Camera, scene: THREE.Scene): Promise<unknown> {
+      const pending: Promise<unknown>[] = [];
+      if (cells.width <= 1) cells.setSize(2, 2);
+      intoCells(renderer, () => { pending.push(renderer.compileAsync(cellScene, camera), renderer.compileAsync(lookupScene, camera, scene)); });
+      return Promise.all(pending);
     },
     /** The single tone map the race output applies after this sky. */
     setOutputToneMapping(toneMapping: THREE.ToneMapping, exposure: number) {
@@ -1112,8 +1203,10 @@ ${strata}
      * -> sunrise (1); `sun` is the unit direction toward the key light, where
      * a sun disc and glow appear in proportion to `sunrise` (0..1). `mood`
      * selects the night keyframe and the star density. */
-    setRacingSky(daylight: number, sun: THREE.Vector3, sunrise: number, mood?: RacingSkyMood) {
+    setRacingSky(daylight: number, sun: THREE.Vector3, sunrise: number, mood?: RacingSkyMood, freightYard = 0) {
       racingPalette.value = 1;
+      // The low industrial waterfront remains behind the sidings. Cranes and geolocated towers have their own geometry.
+      raceHarborCity.value.z = 1 - .75 * freightYard;
       evaluateRacePalette(THREE.MathUtils.clamp(daylight, 0, 1), mood?.night ?? 'city', mood?.stars ?? .5);
       racingSun.value.copy(sun).normalize();
       racingSunrise.value = THREE.MathUtils.clamp(sunrise, 0, 1);
@@ -1144,6 +1237,6 @@ ${strata}
      * (RaceWorld). October 31 (Nikko): RACE_DAWN_TOWARD toward the sun, mauve ridges, a wider glow and backlit puffs.
      */
     setRacingDawn(value: number) { raceDawn.value = Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0, 1) : 0; },
-    dispose() { mesh.geometry.dispose(); material.dispose(); },
+    dispose() { mesh.geometry.dispose(); material.dispose(); cellLookup.dispose(); cells.dispose(); },
   };
 }

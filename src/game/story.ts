@@ -20,7 +20,12 @@ export const RIVALS: readonly Character[] = [
   { id: 'toru', name: { ja: '天宮（あまみや）トオル', en: 'Toru Amamiya' }, role: { ja: '34歳・開発会社代表／ドライバー', en: '34 · Developer / Driver' }, dream: { ja: '資金を断たれて閉じた父の工場。その記憶から、誰にも奪われない力を求めた。メリディアン評議会と組み、街にもコーナーにも完璧な線を引く。その線の外で暮らす人の声は、まだ届かない。', en: 'Toru remembers his father’s factory closing when credit vanished. He sought power nobody could take away. Now allied with the Meridian Council, he draws a perfect line through both cities and corners. He rarely hears the people living outside it.' }, color: '#d79b93', number: '08' },
   { id: 'celeste', name: { ja: 'セレステ・ヴェイル', en: 'Celeste Vale' }, role: { ja: '32歳・国際投資部門の交渉役', en: '32 · International investment negotiator' }, dream: { ja: 'メリディアン評議会の交渉役。クラウン計画が壊す暮らしを知ったうえで、世界の取引を一つの許可の下に置こうとする。声を荒らげず、相手が最も欲しいものを差し出す。彼女にとって、自由にも買値がある。', en: 'The Meridian Council’s negotiator knows which lives CROWN will break. She wants the world’s exchanges to require a single permission. Never raising her voice, she offers precisely what her opponent longs for. To Celeste, even freedom has a purchase price.' }, color: '#ddc292', number: '09' },
 ];
-export const STORY_CAST: readonly Character[] = [...CREW, ...RIVALS];
+const NEIGHBORS: readonly Character[] = [
+  { id: 'brother', name: { ja: 'ダイチの弟', en: 'Daichi’s brother' }, role: { ja: '港の見習い', en: 'Depot apprentice' }, dream: { ja: '兄と朝ごはんを食べて、自分で塗った車で教習所へ行く。', en: 'To have breakfast with his brother and ride to driving school in the car he painted.' }, color: '#aad7c2', number: '' },
+  { id: 'mother', name: { ja: 'レンの母', en: 'Ren’s mother' }, role: { ja: '店主', en: 'Shopkeeper' }, dream: { ja: '自分の借入について、自分の言葉で話す。', en: 'To speak for herself about the money she owes.' }, color: '#e4c6a9', number: '' },
+  { id: 'panelbeater', name: { ja: '隣の板金屋', en: 'The panel beater' }, role: { ja: '板金職人', en: 'Body repairer' }, dream: { ja: '朝は妻のそばにいて、昼は自分の作業台に立つ。', en: 'Mornings with his wife and a day at his own workbench.' }, color: '#b3c6d6', number: '' },
+];
+export const STORY_CAST: readonly Character[] = [...CREW, ...RIVALS, ...NEIGHBORS];
 export const CHAPTERS: readonly StoryChapter[] = CAMPAIGN;
 /** Where the chapter with stable `id` falls in play order. */
 export function chapterPosition(id: number): number {
@@ -39,17 +44,29 @@ const STREET_GUESTS: Readonly<Record<number, readonly [string, string]>> = {
 };
 /** The eight street-race names, the player first; the street engine's slot 0 is Aki. */
 export function storyStreetGrid(chapter: number): string[] {
+  if (CHAPTERS[chapter]?.id === 17) return ['YOU · 空本アキ'];
   const id = CHAPTERS[chapter]?.id ?? -1, guests = STREET_GUESTS[id] ?? ['SORAゲスト', 'SORAゲスト'];
   const plain = (name: string) => name.replace(/（.*?）/, '');
   return [`YOU · ${plain(CREW[0]!.name.ja)}`, ...CREW.slice(1).map(c => plain(c.name.ja)), ...guests.map(plain)];
+}
+/** Old replay files carry no season. Match their complete recorded grid to one street chapter for scenery only. */
+export function usesStoryStreetScenery(routeId: string, names: readonly string[]): boolean {
+  const matching = CHAPTERS.filter((chapter, index) => {
+    if (chapter.route !== routeId) return false;
+    const grid = storyStreetGrid(index);
+    return grid.length === names.length && grid.every((name, slot) => name === names[slot]);
+  });
+  return matching.length === 1;
 }
 /** Only the harbor showdown (ID 10) asks for more than a podium. */
 const isShowdown = (chapter: number) => CHAPTERS[chapter]?.id === 10;
 /** The goal `storyObjectiveMet` checks, as the story menu and pre-race garage state it. */
 export function storyObjective(chapter: number): Bilingual {
+  if (CHAPTERS[chapter]?.id === 17) return { ja: 'パン便を一周して帰着', en: 'COMPLETE THE BREAD ROUND' };
   return isShowdown(chapter) ? { ja: '3位以内 ＋ 天宮より先着', en: 'PODIUM + BEAT AMAMIYA' } : { ja: '3位以内', en: 'FINISH ON THE PODIUM' };
 }
 export function storyObjectiveMet(chapter: number, place: number, rivalPlace?: number): boolean {
+  if (CHAPTERS[chapter]?.id === 17) return place === 1; // One delivery car. A DNF is reported as place zero.
   return Number.isInteger(place) && place >= 1 && place <= 3
     && (!isShowdown(chapter) || (Number.isInteger(rivalPlace) && rivalPlace! >= 1 && rivalPlace! <= 8 && place < rivalPlace!));
 }
@@ -60,7 +77,13 @@ export const RETRY_SCENE: readonly Dialogue[] = [
 ];
 /** A save from the twelve-chapter campaign resumes at its next chapter's place in play order;
  * the street-race chapters woven in before it stay open to play. */
-export function migrateStoryProgress(legacy: number): number {
+export function migrateStoryProgress(legacy: number, order = 1): number {
+  if (order >= 3) return storyProgress(legacy);
+  if (order === 2) {
+    // A player about to start the hearing now drives the round first. Preserve later progress and completed saves.
+    const cleared = Math.min(17, Math.max(0, Number.isInteger(legacy) ? legacy : 0));
+    return cleared > chapterPosition(17) ? cleared + 1 : cleared;
+  }
   const saved = Math.min(12, Math.max(0, Number.isInteger(legacy) ? legacy : 0));
   return saved >= 12 ? CHAPTERS.length : chapterPosition(saved);
 }

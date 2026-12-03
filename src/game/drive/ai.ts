@@ -54,12 +54,20 @@ export function racingLine(course: DriveCourse): RacingLine {
     limit[i] = Math.max(0, Math.min(course.halfWidth[i]!, course.halfWidth[i + 1]!) - 1.05);
   }
   const at = (array: Float64Array, i: number) => periodic ? array[((i % count) + count) % count]! : array[clamp(i, 0, count - 1)]!;
+  const bendTerm = new Float64Array(count);
+  const left = new Int32Array(count), right = new Int32Array(count);
   for (const stride of [32, 16, 8, 4, 2, 1]) {
-    for (let sweep = 0; sweep < 60; sweep++) for (let i = 0; i < count; i++) {
-      if (!periodic && (i < stride || i >= count - stride)) continue;
+    const start = periodic ? 0 : stride, end = periodic ? count : count - stride;
+    // The neighbours and road curvature stay fixed through all 60 sweeps at this stride.
+    for (let i = start; i < end; i++) {
+      left[i] = periodic ? ((i - stride) % count + count) % count : i - stride;
+      right[i] = periodic ? (i + stride) % count : i + stride;
       let bend = 0;
       for (let k = -stride; k < stride; k++) bend += at(kappa, i + k);
-      const target = (at(offset, i - stride) + at(offset, i + stride) + bend * step * step * stride / 2) / 2;
+      bendTerm[i] = bend * step * step * stride / 2;
+    }
+    for (let sweep = 0; sweep < 60; sweep++) for (let i = start; i < end; i++) {
+      const target = (offset[left[i]!]! + offset[right[i]!]! + bendTerm[i]!) / 2;
       offset[i] = clamp(target, -limit[i]!, limit[i]!);
     }
   }
@@ -100,28 +108,83 @@ export function cornerSpeed(spec: VehicleSpec, mu: number, kappa: number): numbe
   return denominator <= 1e-6 ? 200 : Math.sqrt(grip / denominator);
 }
 
+// A driver's braking horizons overlap as the car moves. Each cached station
+// transition also checks both numerical operands, so collisions in this small
+// table and edits to the racing line can only cause a fresh calculation.
+const BRAKE_STATIONS = 128;
+interface BrakeCells {
+  keys: number[]; curvature: Float64Array; downstream: Float64Array; allowed: Float64Array;
+}
+function newCells(): BrakeCells {
+  return { keys: [], curvature: new Float64Array(BRAKE_STATIONS).fill(NaN), downstream: new Float64Array(BRAKE_STATIONS), allowed: new Float64Array(BRAKE_STATIONS) };
+}
+
 /** The fastest speed (m/s) from which the car can still slow for every bend within braking reach, on a path whose
  * curvature (1/m) `ahead` metres up the road is `curvature(ahead)`. `grip` is the tyres' friction on this surface,
  * `corner` the share of it the driver uses in a bend and `effort` the share of the braking they dare. Braking shares
  * the tyres' grip with cornering and must leave the rear axle its load, as the car's ABS and cornering brake control
  * do (race.ts), so the driver slows for a tightening bend before it, on what its first part leaves. */
 export function reachSpeed(spec: VehicleSpec, grip: number, corner: number, effort: number, speed: number, step: number, curvature: (ahead: number) => number): number {
+  return brakingSpeed(spec, grip, corner, effort, speed, step, curvature);
+}
+
+function brakingSpeed(spec: VehicleSpec, grip: number, corner: number, effort: number, speed: number, step: number, curvature: (ahead: number) => number, cells?: BrakeCells, station = 0): number {
   const mu = grip * corner, air = (v: number) => 1 + spec.downforce * v * v / 5184, drag = (v: number) => spec.drag * v * v / spec.mass;
   const reach = speed * speed / (2 * (0.78 * mu * 9.81 * air(speed * 0.7) + drag(speed * 0.7)) * effort) * 1.5 + speed * 0.3 + 10;
   // The driver reacts a fifth of a second late: the speed that matters is the one allowed that far ahead.
   const react = speed * 0.2;
+  const nonnegativeBraking = grip > 0 && effort >= 0 && step > 0 && spec.drag >= 0 && spec.mass > 0 && spec.cgHeight > 0;
+  if (cells) {
+    // These are every driver, vehicle and surface parameter in the station transition.
+    const keys = [grip, corner, effort, step, spec.downforce, spec.drag, spec.mass, spec.cgToFront, spec.cgHeight, spec.boostTopSpeed];
+    if (keys.some((value, i) => !Object.is(cells.keys[i], value))) { cells.curvature.fill(NaN); cells.keys = keys; }
+  }
   let allowed = spec.boostTopSpeed, target = allowed;
   for (let j = Math.ceil(reach / step); j >= 0; j--) {
-    const kappa = Math.abs(curvature(j * step)), lateral = allowed * allowed * kappa, budget = mu * 9.81 * air(allowed);
-    const stable = Math.max(3, spec.cgToFront / spec.cgHeight * (9.81 * air(allowed) - lateral / (0.85 * 1.06 * grip)));
-    const brake = (Math.min(0.78 * Math.sqrt(Math.max(0, budget * budget - lateral * lateral)), stable) + drag(allowed)) * effort;
-    allowed = Math.min(cornerSpeed(spec, mu, kappa), spec.boostTopSpeed, Math.sqrt(allowed * allowed + 2 * brake * step));
+    const kappa = Math.abs(curvature(j * step));
+    const cell = (station + j) & (BRAKE_STATIONS - 1);
+    const downstream = allowed;
+    if (cells && cells.curvature[cell] === kappa && Object.is(cells.downstream[cell], allowed)) {
+      allowed = cells.allowed[cell]!;
+    } else {
+      const limit = Math.min(cornerSpeed(spec, mu, kappa), spec.boostTopSpeed);
+      if (nonnegativeBraking && limit <= allowed) {
+        // Braking over a positive distance can only raise the speed allowed by the downstream station.
+        // The current corner or top-speed limit already binds.
+        allowed = limit;
+      } else {
+        const aero = air(allowed), lateral = allowed * allowed * kappa, budget = mu * 9.81 * aero;
+        const stable = Math.max(3, spec.cgToFront / spec.cgHeight * (9.81 * aero - lateral / (0.85 * 1.06 * grip)));
+        const brake = (Math.min(0.78 * Math.sqrt(Math.max(0, budget * budget - lateral * lateral)), stable) + drag(allowed)) * effort;
+        allowed = Math.min(limit, Math.sqrt(allowed * allowed + 2 * brake * step));
+      }
+      if (cells) { cells.curvature[cell] = kappa; cells.downstream[cell] = downstream; cells.allowed[cell] = allowed; }
+    }
     if (j * step <= react + step && allowed < target) target = allowed;
   }
   return target;
 }
 
-interface Memory { stuckTicks: number; reverseTicks: number; reverseSteer: number; offset: number }
+/** Neutral unwinds toward zero. A held left key always lands at or to its left, and a held right key at or to
+ * its right. Preserve the left, neutral, right tie order while sampling bends only for keys that can win. */
+export function steeringInput(course: DriveCourse, spec: VehicleSpec, car: DriveCar, desired: number): number {
+  const neutral = steerTick(car.steer, 0, car.u), neutralError = Math.abs(neutral - desired);
+  const moving = Math.sqrt(car.u * car.u + car.v * car.v);
+  const error = (aim: number) => {
+    const bend = roadWheel(course, spec, car, aim, moving);
+    return Math.abs(steerTick(car.steer, aim, car.u, bend) - desired);
+  };
+  let rightError = Infinity;
+  if (desired > neutral) {
+    rightError = error(1);
+    if (rightError < neutralError - 1e-9) return CONTROL.right;
+  }
+  const leftError = error(-1);
+  if (neutralError < leftError - 1e-9) return 0;
+  return rightError < leftError - 1e-9 ? CONTROL.right : CONTROL.left;
+}
+
+interface Memory { braking: BrakeCells; stuckTicks: number; reverseTicks: number; reverseSteer: number; offset: number }
 /** How fast (m/s) a driver moves off the racing line for traffic, and back. The
  * wheel winds on slowly at speed, so a sudden swerve would overshoot into a rail;
  * at 5 m/s a quicker car stayed boxed in behind the pack. */
@@ -138,7 +201,7 @@ export class DriveAI {
     const car = race.cars[slot]!;
     if (car.status !== DriveStatus.Racing || race.done) return 0;
     const course = race.course, spec = race.specs[slot]!, skill = this.#skills[slot] ?? DRIVER_SKILLS.club;
-    const line = racingLine(course), memory = this.#memory.get(slot) ?? { stuckTicks: 0, reverseTicks: 0, reverseSteer: 0, offset: 0 };
+    const line = racingLine(course), memory = this.#memory.get(slot) ?? { braking: newCells(), stuckTicks: 0, reverseTicks: 0, reverseSteer: 0, offset: 0 };
     this.#memory.set(slot, memory);
     // Set back on the road by the marshals: drive on.
     if (race.events.some(event => event.kind === 'recover' && event.slot === slot)) { memory.stuckTicks = 0; memory.reverseTicks = 0; }
@@ -161,9 +224,10 @@ export class DriveAI {
     const mu = spec.grip * effects.grip * (rain ? spec.rainGrip : 1) * skill.corner;
     // Target speed: the slowest corner within braking reach.
     const speed = Math.max(car.u, 0);
-    let target = reachSpeed(spec, mu / skill.corner, skill.corner, skill.brake, speed, line.step, ahead => line.curvature[lineIndex(line, course, car.s + ahead)]!);
+    let target = brakingSpeed(spec, mu / skill.corner, skill.corner, skill.brake, speed, line.step, ahead => line.curvature[lineIndex(line, course, car.s + ahead)]!, memory.braking, lineIndex(line, course, car.s));
     // Grinding along a rail at speed: lift until the tyres can pull the car off it.
-    const railRoom = sampleCourse(course, car.s).halfWidth + course.railOffset - spec.halfWidth - Math.abs(car.d);
+    const road = sampleCourse(course, car.s);
+    const railRoom = road.halfWidth + course.railOffset - spec.halfWidth - Math.abs(car.d);
     const lift = car.wall && railRoom < 0.3 && speed > 20;
     // Choose a line: the racing line, spread a little, moved over for traffic.
     let sharpest = 0;
@@ -212,11 +276,7 @@ export class DriveAI {
     // Pick the input whose steering position after this tick lands nearest, predicted as the race moves
     // the wheel: quickly into a bend (roadWheel). Without that, turning into a bend the guess fell short,
     // the driver picked the wrong key about one tick in twenty-two and lost places in traffic.
-    const moving = Math.sqrt(car.u * car.u + car.v * car.v);
-    const wheelAfter = (aim: number) => steerTick(car.steer, aim, car.u, roadWheel(course, spec, car, aim, moving));
-    const options = [[CONTROL.left, wheelAfter(-1)], [0, wheelAfter(0)], [CONTROL.right, wheelAfter(1)]] as const;
-    let steering = 0, best = Infinity;
-    for (const [bit, next] of options) { const error = Math.abs(next - desired); if (error < best - 1e-9) { best = error; steering = bit; } }
+    const steering = steeringInput(course, spec, car, desired);
     this.targets.set(slot, target);
     let input = steering;
     if (speed > target + 0.6) input |= CONTROL.brake;
@@ -224,7 +284,7 @@ export class DriveAI {
     // With drift charge, drift through each bend while steering into it, banking boost for the straight: only where
     // the front tyres alone could hold the bend, because under power the sliding tail holds almost nothing (on real
     // mountain roads, drifting the bends taken at the limit cost more time than the boost won back).
-    const bend = sampleCourse(course, car.s).kappa;
+    const bend = road.kappa;
     const front = spec.cgToRear / (spec.cgToFront + spec.cgToRear);
     const charging = skill.drift && spec.driftCharge > 0 && !car.boosting && car.energy < 1000 - spec.boostRecharge && speed > 25
       && Math.abs(bend) >= DRIFT_BEND && Math.sign(desired) === Math.sign(bend) && !blocked && (input & CONTROL.throttle) !== 0

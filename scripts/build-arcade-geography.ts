@@ -1,9 +1,10 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { TRACKS } from '../src/game/rules';
+import { traceShinkoPier, type TracedRoad, type ShinkoTrace } from './lib/shinko-trace';
 
 /** The Arcade courses' roads, from the real roads they are set on (world/research/arcade/README.md). Each course is
  * three laps drawn end to end, so its whole length follows one stretch of real road at true scale: progress p on the
- * course is `startM + p` metres along the traced road. Writes src/game/generated/arcade-roads.json, which the driving
+ * course is `startM + p` metres along the traced road. Writes the archived profiles and the local 1986 Shinkō profile, which the driving
  * model and the 3D world both read (src/game/arcade-geography.ts): the road's height every 20 m and its plan (its
  * heading every 5 m), so the local races take the real road's bends and hairpins as well as its hills.
  *
@@ -25,8 +26,6 @@ const PLAN_STEP = 5, PLAN_SIGMA = 7.5, MIN_RADIUS = 15;
 const LEG_CLEARANCE = 24;
 const OUTPUT = 'src/game/generated/arcade-roads.json';
 const EARTH = 6371008.8, RAD = Math.PI / 180, TAU = Math.PI * 2;
-
-interface TracedRoad { id: string; lengthM: number; stations: [number, number, number, number][] }
 
 /** A graded road surface from ground heights sampled every 5 m along a mapped centreline. The mapped line strays a
  * few metres onto cut walls and fills, and the elevation model shows the river bed under a bridge, not its deck
@@ -85,11 +84,9 @@ function headings(traced: TracedRoad): number[] {
   return smooth;
 }
 
-const courses = [];
-for (const { track, road, startM } of COURSES) {
-  const traced = JSON.parse(await readFile(`world/research/arcade/${road}.road.json`, 'utf8')) as TracedRoad;
+function buildCourse(track: number, road: string, startM: number, traced: TracedRoad, length = TRACKS[track]!.length / 1000 * 3) {
   const surface = graded(traced.stations.map(station => station[3]));
-  const length = TRACKS[track]!.length / 1000 * 3, available = (traced.stations.length - 1) * 5 - startM - length;
+  const available = (traced.stations.length - 1) * 5 - startM - length;
   const runoff = Math.min(RUNOFF, Math.floor(available / STEP) * STEP);
   if (runoff < 200 || startM < LEAD) throw new Error(`${road}: the traced road must run ${LEAD} m before the line and 200 m past the finish`);
   // Linear between 5 m stations; held level beyond either end of the traced road.
@@ -128,15 +125,37 @@ for (const { track, road, startM } of COURSES) {
     axis.push([p, station[1], station[2]]);
   }
   const origin = traced.stations[start]!;
-  courses.push({ track, road, startM, lengthM: length, runoffM: runoff, startElevationM: +base.toFixed(1), finishElevationM: +(at(startM + length)).toFixed(1),
+  const course = { track, road, startM, lengthM: length, runoffM: runoff, startElevationM: +base.toFixed(1), finishElevationM: +(at(startM + length)).toFixed(1),
     steepestGrade: +steepest.toFixed(4), heightsCm, origin: [origin[1], origin[2]], bearingDeg: +((zero / RAD % 360 + 360) % 360).toFixed(2),
-    tightestRadiusM: +tightest.toFixed(1), turningDeg: Math.round(turning / RAD), closestLegsM: +closest.toFixed(1), headingsE5, axis });
+    tightestRadiusM: +tightest.toFixed(1), turningDeg: Math.round(turning / RAD), closestLegsM: +closest.toFixed(1), headingsE5, axis };
   console.log(`${TRACKS[track]!.name}: ${road} from ${startM} m, ${base.toFixed(0)} m → ${at(startM + length).toFixed(0)} m, steepest `
     + `${(steepest * 100).toFixed(1)}% over ${STEP} m; bends ${Math.round(turning / RAD)}°, tightest ${tightest.toFixed(1)} m radius, `
     + `nearest other stretch ${closest.toFixed(0)} m (at ${closestAt} m); run-off ${runoff} m`);
+  return course;
 }
-const text = `${JSON.stringify({ version: 2, stepM: STEP, firstM: -LEAD, planStepM: PLAN_STEP, courses })}\n`;
-if (process.argv.includes('--check')) {
-  if (await readFile(OUTPUT, 'utf8').catch(() => '') !== text) throw new Error(`${OUTPUT} is out of date: run tsx scripts/build-arcade-geography.ts`);
-  console.log(`${OUTPUT} is current.`);
-} else { await writeFile(OUTPUT, text); console.log(`wrote ${OUTPUT}`); }
+
+async function save(path: string, data: unknown) {
+  const text = `${JSON.stringify(data)}\n`;
+  if (process.argv.includes('--check')) {
+    if (await readFile(path, 'utf8').catch(() => '') !== text) throw new Error(`${path} is out of date: run tsx scripts/build-arcade-geography.ts`);
+    console.log(`${path} is current.`);
+  } else {
+    await writeFile(path, text);
+    console.log(`wrote ${path}`);
+  }
+}
+
+const courses = [];
+for (const { track, road, startM } of COURSES) {
+  const traced = JSON.parse(await readFile(`world/research/arcade/${road}.road.json`, 'utf8')) as TracedRoad;
+  courses.push(buildCourse(track, road, startM, traced));
+  if (road === 'yokohama-waterfront') {
+    const survey: ShinkoTrace = JSON.parse(await readFile('world/research/arcade/shinko-1986.json', 'utf8'));
+    const { revised, stationMap } = traceShinkoPier(traced, startM, survey);
+    // Keep the Honmoku finish and run-off on the same physical road. Round the finish to
+    // the nearest vertical-profile station instead of stretching the port to 7.2 km.
+    const finish = Math.round((courses.at(-1)!.lengthM + revised.lengthM - traced.lengthM) / STEP) * STEP;
+    await save('src/game/generated/shinko-1986.json', { ...buildCourse(track, 'shinko-1986', startM, revised, finish), stationMap });
+  }
+}
+await save(OUTPUT, { version: 2, stepM: STEP, firstM: -LEAD, planStepM: PLAN_STEP, courses });

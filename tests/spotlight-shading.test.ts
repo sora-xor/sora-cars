@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
+import { runnerImport } from 'vite';
 import { installSpotlightEarlyOut } from '../src/game/three/spotlight-shading';
 
 const directCall = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
@@ -45,6 +47,21 @@ test('light guards preserve the entire Three light chunk except the spot BRDF an
   assert.equal(THREE.ShaderChunk.lights_fragment_begin, original);
 });
 
+test('one directional shadow reads its live matrix and multiple shadows keep the array path', () => {
+  const f = fixture(), material = new THREE.MeshStandardMaterial();
+  installSpotlightEarlyOut(f.renderer); f.submit(material);
+  const shader = f.shader(), first = new THREE.Matrix4(), next = new THREE.Matrix4().makeTranslation(1, 2, 3);
+  shader.vertexShader = THREE.ShaderLib.standard.vertexShader;
+  shader.uniforms.directionalShadowMatrix = { value: [first] };
+  material.onBeforeCompile(shader, f.renderer);
+  assert.match(shader.vertexShader, /#if NUM_DIR_LIGHT_SHADOWS == 1\s+uniform mat4 soraDirectionalShadow;/);
+  assert.match(shader.vertexShader, /soraDirectionalShadow \* shadowWorldPosition;/);
+  assert.match(shader.vertexShader, /#else\s+#include <shadowmap_vertex>/);
+  assert.equal(shader.uniforms.soraDirectionalShadow!.value, first);
+  shader.uniforms.directionalShadowMatrix.value = [next];
+  assert.equal(shader.uniforms.soraDirectionalShadow!.value, next);
+});
+
 test('late materials preserve their existing hooks and keys, decorate once, and remain renderer scoped', () => {
   const f = fixture(), other = fixture(), material = new THREE.MeshStandardMaterial();
   let compiled = 0;
@@ -75,6 +92,36 @@ test('late materials preserve their existing hooks and keys, decorate once, and 
   material.onBeforeCompile(elsewhere, other.renderer);
   assert.ok(elsewhere.fragmentShader.endsWith('#include <lights_fragment_begin>'));
   assert.ok(!elsewhere.fragmentShader.includes(guard));
+});
+
+test('the detailed coupe caps incident light and keeps the zero-light guards in its physical paint', async () => {
+  const { module: { addDissolve, CAR_SPOT_CAP } } = await runnerImport<typeof import('../src/game/three/asset-car')>(
+    fileURLToPath(new URL('../src/game/three/asset-car.ts', import.meta.url)));
+  const f = fixture(), opacity = { value: .5 };
+  installSpotlightEarlyOut(f.renderer);
+  for (const [material, source] of [[new THREE.MeshPhysicalMaterial({ clearcoat: 1 }), THREE.ShaderLib.physical],
+    [new THREE.MeshBasicMaterial(), THREE.ShaderLib.basic]] as const) {
+    addDissolve(material, opacity);
+    f.submit(material);
+    const shader = f.shader();
+    shader.fragmentShader = source.fragmentShader;
+    material.onBeforeCompile(shader, f.renderer);
+    assert.equal(shader.uniforms.soraAssetOpacity, opacity);
+    assert.ok(shader.fragmentShader.includes('soraBayer4(gl_FragCoord.xy) >= soraAssetOpacity'));
+    if (material instanceof THREE.MeshBasicMaterial) {
+      assert.ok(!shader.fragmentShader.includes('soraCarSpotInfo'));
+      continue;
+    }
+    assert.equal(shader.uniforms.soraCarSpotCap, CAR_SPOT_CAP);
+    const wrapper = shader.fragmentShader.indexOf('void soraCarSpotInfo(');
+    const original = shader.fragmentShader.indexOf('getSpotLightInfo( spot, position, light );', wrapper);
+    const limit = shader.fragmentShader.indexOf('light.color *= soraCarSpotCap / luma;', original);
+    const macro = shader.fragmentShader.indexOf('#define getSpotLightInfo(');
+    const guarded = shader.fragmentShader.indexOf(guard, macro);
+    const restore = shader.fragmentShader.indexOf('#undef getSpotLightInfo', macro);
+    assert.ok(wrapper >= 0 && wrapper < original && original < limit && limit < macro && macro < guarded && guarded < restore);
+    assert.ok(shader.fragmentShader.includes(rectAreaGuard));
+  }
 });
 
 test('depth, basic, and custom shader passes retain their original material behavior', () => {

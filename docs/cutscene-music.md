@@ -37,6 +37,8 @@ Each street-race chapter has its own cutscene theme. The five themes are written
 | Canal Current (疏水の流れ) | 104 BPM, F lydian; motorik pulse, sequenced bass and running arpeggios | Keage's canal and power station, and the notices in Gion |
 | A Handful of Earth (一把の土) | 90 BPM, A♭ major; FM reed over electric piano and voice pads | Nara: the deer, the drummer's coffee shop and Wakakusa-yama |
 
+“Two Places Set” adds a sixth road theme. The electric piano plays a pair of short pickups over a 112 BPM pulse in E major. The tune starts with the promised workbench, returns while Aki drives the bread round and drops out when she sees the clean bowls. It re-enters in its middle section when Daichi finds the piece of omelette his brother saved. The same score supplies the driving mix and SORA RECORDS single SR-031. Its two collectible jackets show the brothers’ kitchen before and after the bread round. [Driving mix](../public/assets/music/two-places-set.m4a)
+
 The street chapters' cue sheets also bring back story themes where a scene answers them:
 
 - Glass Permission as Ren hands away the microphone in Tokyo;
@@ -46,7 +48,7 @@ The street chapters' cue sheets also bring back story themes where a scene answe
 
 ## Scoring behavior
 
-`src/game/music-cues.ts` contains explicit dialogue positions for all 17 introductions and 17 victory scenes, plus the retry scene. Cue sheets are in chapter-id order. A cue's name describes the actual dramatic event. Music is not selected by chapter modulo, random index, or speaker identity.
+`src/game/music-cues.ts` contains explicit dialogue positions for all 18 introductions and 18 aftermaths, plus the retry scene. Cue sheets are in chapter-id order. A cue's name describes the actual dramatic event. Music is not selected by chapter modulo, random index, or speaker identity.
 
 Camera direction changes the arrangement while the song keeps its place:
 
@@ -72,10 +74,11 @@ A cue with no composition is a deliberate silence: nothing plays until the next 
 
 | Story event | Score |
 | --- | --- |
-| Ch. 1: “This is less sweet” — the bank's notice | Cut to Three Weeks of Paper |
+| Opening chapter, the bank’s notice | Cut to Three Weeks of Paper |
 | Ch. 5: Rain begins once Aki and Ren are alone | Slow fade into One Umbrella, Two Chairs |
 | Ch. 5: The sponsor's call interrupts Ren's confession | Cut to Glass Permission |
 | Ch. 6: Celeste calls about Ren's list of relay hosts | Cut to Glass Permission |
+| Drive back from Hakone | One Umbrella, Two Chairs continues quietly while Ren tries to speak. The same phrase comes back up when he reaches for the dial. |
 | Ch. 7: Two o'clock — the broadcast power is gone | Power-down into dead air for two lines, then Dead Air Confession swells in slowly as Aki asks how they knew |
 | Ch. 8: Her father's notebook | Slow fade into Borrowed Power Waltz |
 | Ch. 8: Aki gives up the recovery key she kept | No Master Key, full statement (it was Open Circuit Breakfast) |

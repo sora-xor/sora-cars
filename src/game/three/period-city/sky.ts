@@ -91,7 +91,6 @@ function airship(print: THREE.Texture, materials: THREE.Material[]): { group: TH
   };
   lamp('#ff3020', 4, -1, radius(4) + .3); lamp('#30ff60', 4, -1, -radius(4) - .3);
   const strobe = lamp('#ffffff', -30.5, radius(-29) + 5.8, 0);
-  group.traverse(object => { object.frustumCulled = false; });
   return { group, strobe, prints, windows };
 }
 
@@ -216,7 +215,7 @@ export class PeriodSky {
     this.materials.push(this.beam);
     const cone = beamGeometry(); this.geometries.push(cone);
     for (const lot of anchors(layout, SEARCHLIGHT_DISTRICTS, 3, 450, 41, 4)) {
-      const beams = [0, 1].map(() => { const mesh = new THREE.Mesh(cone, this.beam); mesh.frustumCulled = false; mesh.visible = false; this.group.add(mesh); return mesh; });
+      const beams = [0, 1].map(() => { const mesh = new THREE.Mesh(cone, this.beam); mesh.visible = false; this.group.add(mesh); return mesh; });
       this.lights.push({ base: roof(lot).add(new THREE.Vector3(0, 1.5, 0)), beams, phase: seeded(hashInts(lot.seed, 42))() * 10 });
     }
   }
@@ -274,6 +273,8 @@ export class PeriodSky {
   }
 
   dispose(): void {
+    // Both maps on the airship material reference the same course-owned print.
+    this.ship?.prints.map?.dispose();
     this.group.traverse(object => { if (object instanceof THREE.Mesh && !this.geometries.includes(object.geometry)) object.geometry.dispose(); });
     for (const geometry of this.geometries) geometry.dispose();
     for (const material of this.materials) material.dispose();

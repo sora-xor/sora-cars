@@ -60,6 +60,17 @@ try {
       songs.push({ file: MUSIC_LIBRARY[track].file, title: MUSIC_LIBRARY[track].name, ...metrics(pcm), wav: wav(pcm) });
     }
     const cue = (chapter, phase, line, scene, shot) => resolveCutsceneCue(chapter, phase, line, { scene, shot });
+    const departure = await render(8, audio => audio.setCutsceneCue(cue(17, 'intro', 0, 'harbor', 'detail')));
+    const breakfast = await render(8, audio => audio.setCutsceneCue(cue(17, 'victory', 3, 'harbor', 'detail')),
+      [{ at: 2, run: audio => audio.setCutsceneCue(cue(17, 'victory', 4, 'harbor', 'detail')) }], false, .1);
+    const media = await fetch('/assets/music/two-places-set.m4a');
+    if (!media.ok) throw new Error('Missing delivery run recording');
+    const decoder = new OfflineAudioContext(2, 1, rate);
+    const recording = await decoder.decodeAudioData(await media.arrayBuffer());
+    const delivery = { seconds: recording.duration, channels: recording.numberOfChannels,
+      recording: metrics(recording.getChannelData(0), 20, 28), departure: metrics(departure.pcm),
+      washedBowls: metrics(breakfast.pcm, .2, 1.8), omelette: metrics(breakfast.pcm, 5, 8),
+      title: departure.states[0].title, returnedAt: breakfast.states[1].entryBeat };
     const wide = cue(0, 'intro', 0, 'garage', 'wide'), left = cue(0, 'intro', 1, 'garage', 'left');
     const steady = await render(4, audio => audio.setCutsceneCue(wide));
     const angle = await render(4, audio => audio.setCutsceneCue(wide), [{ at: 2, run: audio => audio.setCutsceneCue(left) }]);
@@ -90,7 +101,7 @@ try {
       { at: 3, run: audio => audio.setCutsceneCue(left) },
       { at: 6, run: audio => audio.setCutsceneCue(cue(0, 'intro', 3, 'ledger', 'wide')) },
       { at: 10, run: audio => audio.setCutsceneCue(cue(4, 'intro', 6, 'radio', 'left')) },
-      { at: 14, run: audio => audio.setCutsceneCue(cue(6, 'victory', 3, 'radio', 'left')) },
+      { at: 14, run: audio => audio.setCutsceneCue(cue(6, 'victory', 7, 'radio', 'left')) },
       { at: 18, run: audio => audio.setCutsceneCue(cue(11, 'victory', 3, 'radio', 'wide')) },
       { at: 23, run: audio => audio.setCutsceneCue(cue(11, 'victory', 7, 'sunrise', 'right')) },
     ]);
@@ -107,7 +118,7 @@ try {
       return Math.sqrt(power / ((to - from) * rate));
     }
     const treble = (pcm, from, to) => band(pcm, from, to, 2500) / band(pcm, from, to, 400);
-    const umbrella = cue(4, 'victory', 4, 'radio', 'right'), deadAir = cue(6, 'victory', 0, 'radio', 'wide');
+    const umbrella = cue(4, 'victory', 4, 'radio', 'right'), deadAir = cue(6, 'victory', 4, 'radio', 'wide');
     const quiet = transition => ({ ...deadAir, key: `quiet-${transition}`, transition });
     const live = .1;
     const toCut = await render(4, audio => audio.setCutsceneCue(umbrella), [{ at: 2, run: audio => audio.setCutsceneCue(quiet('cut')) }], false, live);
@@ -115,14 +126,23 @@ try {
     const relay = cue(6, 'intro', 13, 'garage', 'wide');
     const powerdown = await render(6, audio => audio.setCutsceneCue(relay), [{ at: 3, run: audio => audio.setCutsceneCue(deadAir) }], false, live);
     const plainOut = await render(6, audio => audio.setCutsceneCue(relay), [{ at: 3, run: audio => audio.setCutsceneCue(quiet('fade')) }], false, live);
-    const betrayal = cue(6, 'victory', 2, 'radio', 'right');
+    const betrayal = cue(6, 'victory', 6, 'radio', 'right');
     const swell = await render(6, audio => audio.setCutsceneCue(deadAir), [{ at: 1, run: audio => audio.setCutsceneCue(betrayal) }], false, live);
     const plainIn = await render(6, audio => audio.setCutsceneCue(deadAir), [{ at: 1, run: audio => audio.setCutsceneCue({ ...betrayal, key: 'betrayal-fade', transition: 'fade' }) }], false, live);
     // Ren's silence: Jun's song must keep playing while it fades, not stop where the cue changed.
     const recordedQuiet = cue(11, 'victory', 5, 'sunrise', 'right');
     const keepPlaying = await render(9, audio => audio.setCutsceneCue(premiereCue), [], false, live);
     const fadeOut = await render(9, audio => audio.setCutsceneCue(premiereCue), [{ at: 6, run: audio => audio.setCutsceneCue(recordedQuiet) }], false, live);
+    const carCue = index => cue(6, 'victory', index, 'harbor', 'detail');
+    const radio = await render(10, audio => audio.setCutsceneCue(carCue(0)), [
+      { at: 2, run: audio => audio.setCutsceneCue(carCue(1)) },
+      { at: 4, run: audio => audio.setCutsceneCue(carCue(2)) },
+      { at: 5, run: audio => audio.setCutsceneCue(carCue(3)) },
+      { at: 8, run: audio => audio.setCutsceneCue(deadAir) },
+    ], false, live);
     const transitions = {
+      dial: { playing: level(radio.pcm, .9, 1.9), lowered: level(radio.pcm, 3.4, 4.8),
+        raised: level(radio.pcm, 6.2, 7.8), blackout: level(radio.pcm, 9.4, 9.9), states: radio.states },
       fadeOut: { natural: level(keepPlaying.pcm, 6, 6.5), early: level(fadeOut.pcm, 6, 6.5), naturalMid: level(keepPlaying.pcm, 7, 7.5), mid: level(fadeOut.pcm, 7, 7.5),
         end: level(fadeOut.pcm, 8.7, 9), states: fadeOut.states },
       cut: { before: level(toCut.pcm, 1.4, 1.9), after: level(toCut.pcm, 2.1, 2.5), crossfadeAfter: level(toFade.pcm, 2.1, 2.5), states: toCut.states },
@@ -143,7 +163,7 @@ try {
     ], false, live);
     const external = await render(4, audio => audio.setCutsceneCue(wide), [{ at: 1.5, run: audio => audio.setExternalMusic(true) }]);
     const muted = await render(4, audio => audio.setCutsceneCue(wide), [{ at: 1.5, run: audio => { audio.musicEnabled = false; audio.setVolumes(.75, 0); } }]);
-    return { songs, angle: { differenceRms: Math.sqrt(changed / (rate * 1.2)), states: angle.states },
+    return { songs, delivery, angle: { differenceRms: Math.sqrt(changed / (rate * 1.2)), states: angle.states },
       entrances: { requested: premiereCue.entryBeat, differenceRms: Math.sqrt(entranceDifference / (rate * 7)),
         premiere: { wav: wav(premiere.pcm), ...metrics(premiere.pcm), states: premiere.states, schedule: checkSchedule(premiere, premiereCue, 8) },
         cameraStates: developedAngle.states, wrap: { ...metrics(tail.pcm), schedule: checkSchedule(tail, tailCue, 5) } },
@@ -161,6 +181,14 @@ try {
     await writeFile(`${output}/${song.file}.wav`, bytes);
   }
   assert.equal(hashes.size, 16);
+  assert.equal(report.delivery.title, 'Two Places Set');
+  assert.equal(report.delivery.channels, 2);
+  assert.ok(Math.abs(report.delivery.seconds - 138.223) < .05, 'the whole race recording decodes in Chromium');
+  assert.ok(report.delivery.recording.rms > .02 && report.delivery.recording.peak < 1, 'race recording is audible and unclipped');
+  assert.ok(report.delivery.departure.rms > .001);
+  assert.equal(report.delivery.washedBowls.peak, 0);
+  assert.equal(report.delivery.returnedAt, 128);
+  assert.ok(report.delivery.omelette.rms > .001, 'the tune returns under the saved breakfast');
   assert.ok(report.angle.differenceRms > .002, 'a camera cut changes actual PCM, not only metadata');
   assert.equal(report.angle.states[0].startedAt, report.angle.states[1].startedAt, 'angle holds score transport');
   assert.equal(report.angle.states[0].transitions, report.angle.states[1].transitions, 'angle never restarts the song');
@@ -176,7 +204,11 @@ try {
   assert.ok(afterAngle.transportBeat > beforeAngle.transportBeat, 'a camera cut continues through the developed phrase');
   assert.ok(report.demo.peak < .95, 'crossfades stay below clipping');
   assert.ok(report.demo.cuts.every(cut => cut.maxStep < .15), 'cue boundaries have no abrupt full-level step');
-  const { cut, powerdown, swell, fadeOut } = report.transitions;
+  const { cut, powerdown, swell, fadeOut, dial } = report.transitions;
+  assert.ok(dial.playing > .001 && dial.raised > .001, 'the radio is audible on both sides of Ren’s hesitation');
+  assert.ok(dial.lowered < Math.min(dial.playing, dial.raised) * .15, 'Aki gives him a quiet space to speak');
+  assert.ok(dial.blackout < dial.raised * .05, 'the radio phrase gives way to the blackout');
+  assert.ok(dial.states.slice(0, 4).every(state => state.file === 'one-umbrella-two-chairs' && state.startedAt === dial.states[0].startedAt), 'turning the dial preserves the playing phrase');
   assert.ok(fadeOut.early > fadeOut.natural * .75, 'a slow fade-out keeps the song playing as it starts to fade');
   assert.ok(fadeOut.mid > fadeOut.naturalMid * .3 && fadeOut.mid < fadeOut.naturalMid * .75, 'halfway through, the song is still there at a lower level');
   assert.ok(fadeOut.end < fadeOut.natural * .05, 'and then the silence is real');

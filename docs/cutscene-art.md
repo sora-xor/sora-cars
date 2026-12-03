@@ -1,6 +1,12 @@
 # SORA CARS — cutscene artwork
 
-The campaign now assigns one distinct illustration to every authored camera cut. The sequence-specific mapping lives in `src/game/story-cut-art.json`: each `scene`, `shot`, or `art` direction after a sequence opens advances to a new entry. Dialogue without a direction holds the current frame. The eight-location angle library and location posters remain available for menus, references, and scripts outside the campaign.
+The campaign now assigns one distinct illustration to every authored camera cut. The sequence-specific mapping lives in `src/game/story-cut-art.json`: each `scene`, `shot`, or `art` direction after a sequence opens advances to a new entry. Dialogue without a direction holds the current frame. The thirteen-location angle library and location posters remain available for menus, references, and scripts outside the campaign.
+
+The credit files, the workbench promise, Ren’s mother, the bread round and the hearing have thirteen new paintings. The bench and the hearing feature the same apprentice. The older brother’s red headband identifies Daichi both at the van door and in the passenger seat. The in-game portraits of the apprentice, the panel beater and Ren’s mother use crops from their scenes. The drive home from Hakone adds a four-line hold on Ren’s hand at the radio dial. The low sheds and cranes through the windshield show Yokohama before the later Minato Mirai skyline. The campaign displays 285 distinct cuts. [Generation prompts and source hashes](art-prompts/cutscene-bubble-campaign.json) · [Visual review](../artifacts/story-bubble-emblem-audit.json)
+
+The twenty-two revised harbor paintings use the working waterfront in both exterior shots and glimpses through windows. Daichi can see a freighter from Tensai’s boardroom. The brothers look out over low sheds at breakfast, and Ren’s studio looks across the quay. The racing backdrops carry the same piers, cranes and lamps. [Port history](https://www.city.yokohama.lg.jp/lang/overseas/port/about_us/history/history.html) · [Skyline chronology](https://www.yokohamajapan.com/en/article/yokohama-skyline/)
+
+At Nikkō, the August overlook, its chapter poster and Aki’s cassette scene show leafy cherry branches in the dawn or sunset light. At the same overlook, Mei holds a print of the open fish shop against green ridges at dawn. The petals on the Sakura Express record sleeve belong to the sleeve illustration.
 
 Every artwork must include the user's supplied SORA emblem, retained at
 `public/assets/branding/sora-emblem-source.png` (SHA-256

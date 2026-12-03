@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 
 /** Three r186 exposes completion per program, including multiple variants of one material. */
-export interface ReadyShaderProgram { isReady(): boolean }
+export interface ReadyShaderProgram { readonly usedTimes?: number; isReady(): boolean }
 
 /** Do not query link logs/uniforms until every compiled variant reports completion. */
 export async function waitForShaderPrograms(programs: readonly ReadyShaderProgram[]): Promise<void> {
   const pending = new Set(programs);
   while (pending.size) {
-    for (const program of pending) if (program.isReady()) pending.delete(program);
+    // Releasing the final material deletes the GL program, even while a previous course is warming.
+    for (const program of pending) if (program.usedTimes === 0 || program.isReady()) pending.delete(program);
     if (pending.size) await new Promise(resolve => setTimeout(resolve, 10));
   }
 }
@@ -119,6 +120,9 @@ export function materialTextures(root: THREE.Object3D, near?: THREE.Sphere): THR
     if (!material || near && !reaches(object)) return;
     for (const surface of Array.isArray(material) ? material : [material]) {
       Object.values(surface).forEach(add);
+      // Textures a material binds only through onBeforeCompile uniforms (the street people's size ladder).
+      const warm = (surface as THREE.Material).userData?.warmTextures;
+      if (Array.isArray(warm)) warm.forEach(add);
       const uniforms = (surface as THREE.ShaderMaterial).uniforms;
       if (uniforms) for (const uniform of Object.values(uniforms)) add(uniform?.value);
     }

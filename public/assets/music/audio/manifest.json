@@ -1549,10 +1549,79 @@
         "differenceDb": -31.26
       },
       "index": 29
+    },
+    {
+      "file": "two-places-set",
+      "route": "yokohama-delivery-1986",
+      "title": "Two Places Set",
+      "japanese": "二人ぶんの朝ごはん",
+      "bpm": 112,
+      "bars": 64,
+      "beats": 256,
+      "sections": 8,
+      "noteCount": 2293,
+      "durationSeconds": 138.22285714285715,
+      "scoreSeconds": 137.14285714285714,
+      "sampleRate": 44100,
+      "channels": 2,
+      "bitsPerSample": 16,
+      "integratedLufs": -16,
+      "truePeakDbtp": -3.1,
+      "loudnessRangeLu": 9.1,
+      "peak": 0.696136474609375,
+      "rms": 0.14536744154418643,
+      "wav": {
+        "path": "/assets/music/audio/two-places-set.wav",
+        "bytes": 24382752,
+        "sha256": "e9b49dac460da1f5a2749208a801894ac267f9c58fcb02c83a439fd4b000aeea"
+      },
+      "mp3": {
+        "path": "/assets/music/audio/two-places-set.mp3",
+        "bytes": 5531953,
+        "sha256": "f7f4f2697f35f8092b89633469439782ed424dee767872f7bbc2e691a06fbec9"
+      },
+      "preview": {
+        "path": "/assets/music/audio/two-places-set-preview.mp3",
+        "bytes": 721827,
+        "sha256": "99e03ac334bbb9e28f46fc50d612617b04495bc7829b87feb4ba5e7797df8e09",
+        "durationSeconds": 30,
+        "startSeconds": 17.22285714285714
+      },
+      "mastering": {
+        "gainDb": 14.559999999999999,
+        "targetLufs": -16,
+        "ceilingDbtp": -1.5,
+        "input": {
+          "integratedLufs": -30.56,
+          "truePeakDbtp": -17.66,
+          "loudnessRangeLu": 9
+        },
+        "ending": "Eight-bar fade to the finish line with the natural release tail, as the race plays it."
+      },
+      "routeRecording": {
+        "path": "public/assets/music/two-places-set.m4a",
+        "bytes": 3317927,
+        "sha256": "85acd5c10da1bb51548a309e86492c93f9afe323f260ab2dfc0079517bd693ad",
+        "differenceDb": -42.46
+      },
+      "renderSource": {
+        "source": "Route scores rendered through GameAudio in Chromium OfflineAudioContext, mastered as the routes' AAC",
+        "ffmpegVersion": "ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+        "chromiumVersion": "153.0.8010.12",
+        "sourceHashes": {
+          "src/game/audio.ts": "2af35017dc0f82f16ce8d8c86a8ed75161bff542d897e3d20fa2208d5d66dbfc",
+          "src/game/music-synth.ts": "cc19adeaeaef2f02ee9945ec332e05b58b6778ae81f56e081953ccc76485405e",
+          "src/game/music-composer.ts": "278af14860031f8953ee052b02563cadc3cd368a76cdd094253b3763fd72341b",
+          "src/game/story-place-themes.ts": "25a628ecaa2af3e2477c7cedf1d221f1c351502dddf892a616b60460c77d076e",
+          "src/game/street/route-songs.ts": "e345d2552f4d02dd942c786cadf36b820e1862c520052b8438c171260a7ac3d0",
+          "scripts/export-street-songs.mjs": "883139c0cc6bbe2e490e8c17469285e05bdb9088228dfcc9462d99ce35b6983f"
+        }
+      },
+      "index": 30
     }
   ],
   "synthesizedSource": "Original MUSIC_LIBRARY scores rendered through GameAudio in Chromium OfflineAudioContext",
-  "catalogUpdatedAt": "2026-10-29T12:49:50.815Z",
+  "catalogUpdatedAt": "2026-12-02T11:14:17.817Z",
   "artist": "SORA Cars",
   "suppliedFfmpegVersion": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
   "suppliedSourceHashes": {

@@ -11,8 +11,8 @@
   },
   "reviewedCurrentSources": {
     "src/game/audio.ts": "2af35017dc0f82f16ce8d8c86a8ed75161bff542d897e3d20fa2208d5d66dbfc",
-    "src/game/music-cues.ts": "53ec77cd42598faa0e8c468105b0d6dcdcb1d8e98e99fa3b924c037ada646dbc",
-    "src/game/story-place-themes.ts": "06fcb8c4e65e929b8c9d4046a56b250be2e5a71b3e6457fc6a95001303bd1684"
+    "src/game/music-cues.ts": "c430d37a79da509814d0fe25fb5404127688acfca26c9d48f7e987b71ca87aa4",
+    "src/game/story-place-themes.ts": "25a628ecaa2af3e2477c7cedf1d221f1c351502dddf892a616b60460c77d076e"
   },
   "reviewedChanges": [
     "The current audio source adds cutscene silence, transition modes, continuing outgoing transports, diagnostics and setScore. Its default fade remains out=.72/in=.78/lead=.08. The single-score export invokes none of the new cutscene/diagnostic/audition entry points.",
@@ -20,6 +20,8 @@
     "Only redundant time-zero same-value AudioParam writes after cancelAndHoldAtTime are normalized. These were added by glide when retiring the unvoiced initial layer. This comparison is an API scheduling qualification, not a claim of newly rendered PCM or browser DSP bit identity.",
     "music-cues.ts is imported only as types by the renderer. Its historical hash stays in the immutable manifest; revised transitions, dialogue and street cue sheets are separately pinned here.",
     "The added runtime story-place-themes import contains declarations and an empty private Map at module evaluation; its functions are not called by the export path. Its imports are the already pinned music-composer and music-score. This new module is separately pinned to prevent unreviewed side effects.",
-    "2026-11-13 race mix: while the driving voices sound, the music bus target is the slider times four (RACE_MUSIC_LIFT) with a 0.3 s time constant, the driving voices' output level is 0.3 instead of 0.64, musicState reports raceMix and level, and dispose clears the racing flag. The racing flag is written only by drive and stopDrive, which no exporter and no trace call; with it clear the music bus writes are unchanged (0 at construction, then the slider, both with the 0.04 s constant). No import, runtime export or graph construction changed. The comparison against the manifest-pinned historical source was repeated on these exact bytes for all 25 complete scores and is identical; an independent reviewer repeated it, adding the four street songs through setScore, and confirmed that forcing the flag or adding one drive call is detected. This remains an API scheduling qualification; no audio asset or export record was regenerated."
+    "2026-11-13 race mix: while the driving voices sound, the music bus target is the slider times four (RACE_MUSIC_LIFT) with a 0.3 s time constant, the driving voices' output level is 0.3 instead of 0.64, musicState reports raceMix and level, and dispose clears the racing flag. The racing flag is written only by drive and stopDrive, which no exporter and no trace call; with it clear the music bus writes are unchanged (0 at construction, then the slider, both with the 0.04 s constant). No import, runtime export or graph construction changed. The comparison against the manifest-pinned historical source was repeated on these exact bytes for all 25 complete scores and is identical; an independent reviewer repeated it, adding the four street songs through setScore, and confirmed that forcing the flag or adding one drive call is detected. This remains an API scheduling qualification; no audio asset or export record was regenerated.",
+    "The December 2026 harbor campaign adds the in-game composition Two Places Set at cue track 105 and revises scene spotting. It appends a SongSpec to PLACE_THEMES. Released indices resolve through MUSIC_LIBRARY, and the soundtrack exporter still invokes the same GameAudio.setTrack path.",
+    "The SR-031 catalog and its Node manifest builder read the Yokohama theme from the shared score definition. The explicit .ts import resolves to the same music-score module and the revised module comment describes its release."
   ]
 }

@@ -632,9 +632,9 @@ export function periodFarLandmarks(course: PeriodCityCourse, landmarks: readonly
 function landmark(b: CityMeshBuilder, layout: PeriodCityLayout, l: PeriodLandmark): void {
   const f = landmarkFootprint(layout.course, l), pose = poseAt(layout.course, l.p);
   if (isBuildingLandmark(l.kind)) {
-    const lateral = l.side * (pose.width + l.clearance);
-    b.frame(pose.x + Math.cos(pose.heading) * lateral, pose.y - .08, pose.z - Math.sin(pose.heading) * lateral, f.yaw);
-    buildLandmark(b, l.kind, seeded(hashInts(Math.round(l.p), l.side, 1986)));
+    // Landmark models start at the middle of their long facade, even when a short gable faces the road.
+    b.frame(f.x - Math.sin(f.yaw) * l.depth / 2, pose.y - .08, f.z - Math.cos(f.yaw) * l.depth / 2, f.yaw);
+    buildLandmark(b, l.kind, seeded(hashInts(Math.round(l.p), l.side, 1986)), l.gableToRoad);
   } else if (l.kind === 'nijubashi') {
     const moatRun = { district: 'moat' as const, side: l.side, start: l.p, end: l.p }, reach = MOAT.water + 48 + MOAT.batter + MOAT.platform + 4;
     const s = sections(layout, moatRun, l.p, l.p, reach)[0]!, edge = at(s, 0, -.05);

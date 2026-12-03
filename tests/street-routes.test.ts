@@ -5,6 +5,8 @@ import { compileStreetTrack, type AuthoredStreetTrack } from '../scripts/lib/str
 import { compileStreetObjects, type AuthoredStreetObjects } from '../scripts/lib/street-object-compiler';
 import { LEDGER_STREET_ROUTE, STREET_ROUTE_IDS, streetRouteAuthoring, streetRoutePackage } from '../scripts/lib/street-routes';
 import { STREET_ASSET_MANIFEST } from '../src/game/street/asset-manifest';
+import { CHAPTERS, storyStreetGrid, usesStoryStreetScenery } from '../src/game/story';
+import { buildLandmark } from '../src/game/three/period-city/landmarks';
 import { streetPresentation } from '../src/game/street/presentation';
 import { STREET_ROUTE_STYLES, streetRouteStyle } from '../src/game/street/routes';
 import { STREET_ROUTE_SONGS, composeStreetSong, streetSongSectionsMs } from '../src/game/street/route-songs';
@@ -70,6 +72,58 @@ test('every route has a scene that dresses each of its sectors', () => {
     for (const landmark of scene.landmarks) assert.ok(landmark.p >= 0 && landmark.p <= track.lengthMm / 1000, `${id} ${landmark.kind} lies on the route`);
     for (const marker of scene.street?.markers ?? []) assert.ok(IROHA.includes(marker.text), `${id} curve board ${marker.text}`);
     if (scene.mood.daylight !== 'dawn-arc') assert.equal(scene.mood.daylight.length, track.sound.cuesMs.length + 1, `${id} daylight keys`);
+  }
+});
+
+test('summer story races keep their free-drive routes and use summer scenery and captions', () => {
+  for (const { id, track } of routes) {
+    const solo = streetRouteStyle(id), story = streetRouteStyle(id, true);
+    assert.equal(story.path, solo.path);
+    assert.equal(story.atmosphere, null);
+    assert.ok(solo.atmosphere);
+    assert.doesNotMatch(story.facts.en, /autumn/i);
+    assert.doesNotMatch(story.facts.ja, /秋/);
+    const scene = streetScene(id, true)!;
+    const freeDrive = streetScene(id)!;
+    if (id === 'kyoto-1986') {
+      assert.deepEqual(scene.landmarks.map(site => site.kind === 'minamiza-summer' ? { ...site, kind: 'minamiza' } : site), freeDrive.landmarks);
+      assert.ok(scene.landmarks.some(site => site.kind === 'minamiza-summer'));
+    } else assert.equal(scene.landmarks, freeDrive.landmarks);
+    assert.equal(scene.street?.litter, undefined);
+    assert.ok(scene.distant.every(item => !item.land?.autumn && !item.land?.relief?.snow));
+    if (id === 'irohazaka-1986') {
+      const tick = Math.ceil(track.sound.cuesMs[2]! * 30 / 1000);
+      assert.equal(streetPresentation(track, tick, true).english, 'GREEN MAPLES');
+      assert.equal(streetPresentation(track, tick).english, 'WALLS OF MAPLE');
+    }
+  }
+  assert.equal(streetRouteStyle('nara-1986').chapters[2]!.english, 'DAIBUTSU POND');
+});
+
+test('only the November Kyoto theatre facade carries the twelve kaomise nameboards', () => {
+  const frame = (kind: 'minamiza' | 'minamiza-summer') => {
+    const mesh = new CityMeshBuilder(0, 0);
+    buildLandmark(mesh, kind, () => .5);
+    return mesh.finish();
+  };
+  const november = frame('minamiza'), august = frame('minamiza-summer');
+  // Twelve boards, each with five exposed quad faces.
+  assert.equal(november.get('wall')!.getAttribute('position').count - august.get('wall')!.getAttribute('position').count, 12 * 5 * 4);
+  for (const [key, geometry] of november) {
+    if (key !== 'wall') assert.deepEqual(august.get(key)!.getAttribute('position').array, geometry.getAttribute('position').array);
+  }
+});
+
+test('a history replay uses campaign scenery only for a complete ordered chapter grid on its own road', () => {
+  const practice = ['YOU · 空本アキ', '空井レン', '天羽メイ', '雲野ダイチ', '空木ユイ', '天野ジュン', '空城レイ', 'SORA ゲスト'];
+  for (const [index, chapter] of CHAPTERS.entries()) {
+    if (!chapter.route) continue;
+    const grid = storyStreetGrid(index);
+    assert.equal(usesStoryStreetScenery(chapter.route, grid), true);
+    assert.equal(usesStoryStreetScenery(chapter.route, practice), false);
+    assert.equal(usesStoryStreetScenery(chapter.route, grid.slice(1)), false);
+    if (grid.length > 1) assert.equal(usesStoryStreetScenery(chapter.route, [...grid].reverse()), false);
+    assert.equal(usesStoryStreetScenery('another-road', grid), false);
   }
 });
 
@@ -218,14 +272,14 @@ test('the autumn wood, fallen leaves and shrubs lie only along a route\u2019s au
   const build = (l: ReturnType<typeof layout>, from: number, to: number) => {
     const b = new CityMeshBuilder(0, 0); buildStreet(b, l, from, to);
     // Shrubs lie in the ground's mesh; the fallen leaves in their own (finish pass, round nine).
-    const meshes = b.finish(), ground = meshes.get('ground'), leaves = meshes.get('leaf');
+    const meshes = b.finish(), ground = meshes.get('ground')?.toNonIndexed(), leaves = meshes.get('leaf')?.toNonIndexed();
     const positions = [ground, leaves].flatMap(mesh => mesh ? [mesh.getAttribute('position')] : []);
     const position = positions.length ? { count: positions.reduce((sum, a) => sum + a.count, 0),
       getY: (i: number) => { for (const a of positions) { if (i < a.count) return a.getY(i); i -= a.count; } return 0; } } : undefined;
     const plants = Array.from({ length: b.flora.length / FLORA_STRIDE }, (_, i) => ({ kind: b.flora[i * FLORA_STRIDE]!, x: b.flora[i * FLORA_STRIDE + 1]!,
       y: b.flora[i * FLORA_STRIDE + 2]!, z: b.flora[i * FLORA_STRIDE + 3]! }));
     return { triangles: (position?.count ?? 0) / 3, low: position ? Math.min(...Array.from({ length: position.count }, (_, i) => position.getY(i))) : 0, plants,
-      stone: (meshes.get('stone')?.getAttribute('position').count ?? 0) / 3, leaves };
+      stone: (meshes.get('stone')?.index?.count ?? 0) / 3, leaves };
   };
   const autumn = { litter: [[start, start + 600]] }, littered = layout(autumn), bare = layout({});
   const before = build(littered, start - 160, start - 80);
@@ -465,7 +519,7 @@ test('Kyoto draws the Biwa canal at Okazaki on its real course: water under Keir
     buildOpenGround(b, layout, p, p + layout.chunkLength); buildStreet(b, layout, p, p + layout.chunkLength);
     for (let i = 0; i < b.flora.length; i += FLORA_STRIDE)
       if (canalDistance(canals, b.flora[i + 1]!, b.flora[i + 3]!) < CANAL_COPING) plantsIn++;
-    const meshes = b.finish(), w = meshes.get('water'), stone = meshes.get('stone');
+    const meshes = b.finish(), w = meshes.get('water')?.toNonIndexed(), stone = meshes.get('stone')?.toNonIndexed();
     if (w) for (let i = 0; i < w.getAttribute('position').count; i++) {
       const at = w.getAttribute('position');
       if (canalDistance(canals, at.getX(i), at.getZ(i)) < .01) water++;

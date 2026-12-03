@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import { projectCarDecal } from '../src/game/three/car-decal';
 import {
   BODY_IDS, BONNETS, EXHAUSTS, FENDERS, FRONT_AERO, LAMPS, MIRRORS, NEONS, ROOFS, SPOILERS, STANCES, STRIPES, TINTS, WHEEL_STYLES, rivalCar, stockBuild,
   validateCarBuild, type CarBuild,
@@ -45,6 +47,32 @@ test('each body carries glass, plates and tail lamps named as the detailed model
   for (const body of PROCEDURAL) {
     const names = new Set(meshes(car(body).group).map(materialName));
     for (const name of ['Primary', 'Secondary', 'Windows', 'LicensePlate', 'TailightFrame', 'LampCovers', 'TireMaterial', 'RimMaterial']) assert.ok(names.has(name), `${body} has ${name}`);
+  }
+});
+
+test('car decals preserve clipped vertices where triangles cross or touch the projector', () => {
+  const surface = new THREE.BufferGeometry();
+  surface.setAttribute('position', new THREE.Float32BufferAttribute([
+    -4, -3, 0, 4, -3, 0, 0, 4, 0, // Crosses the whole projector with all vertices outside.
+    -0.5, -0.5, 0.5, 0.5, -0.5, 0.5, 0, 0.5, 0.5, // Lies on its front plane.
+    4, 1, 1, 5, 1, 1, 4, 2, 1,
+  ], 3));
+  surface.setIndex([6, 7, 8, 3, 4, 5, 0, 1, 2]);
+  surface.computeVertexNormals(); surface.computeBoundingBox();
+  const unit = new THREE.Vector3(1, 1, 1);
+  for (const target of [surface, surface.toNonIndexed()]) {
+    for (const at of [new THREE.Vector3(), new THREE.Vector3(8, 0, 0)]) {
+      for (const rotation of [new THREE.Euler(), new THREE.Euler(0.45, -0.62, 0.2)]) {
+        const reference = new DecalGeometry(new THREE.Mesh(target, []), at, rotation, unit);
+        const actual = projectCarDecal(target, at, rotation, unit);
+        assert.deepEqual(Object.keys(actual.attributes), Object.keys(reference.attributes));
+        for (const [name, attribute] of Object.entries(reference.attributes)) {
+          assert.deepEqual(actual.getAttribute(name).array, attribute.array);
+        }
+        if (at.x === 0) assert.ok(actual.getAttribute('position').count > 0);
+        reference.dispose(); actual.dispose();
+      }
+    }
   }
 });
 

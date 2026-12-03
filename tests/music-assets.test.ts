@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { MUSIC_ITEMS, MUSIC_LICENSE, MUSIC_SONGS, musicCoverPath, musicItemMetadata, musicSleeves } from '../src/game/music-catalog';
-import { STREET_ROUTE_SONGS } from '../src/game/street/route-songs';
+import { RELEASED_ROUTE_SONGS } from '../src/game/street/route-songs';
+import { DELIVERY_THEME_TRACK, storySong } from '../src/game/story-place-themes';
 import sleeves from '../docs/art-prompts/soundtrack-covers-v2.json';
+import deliveryEditions from '../artifacts/music-sr031-unsigned-editions.json';
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 test('Every released recording binds real audio, artwork and the exact license', () => {
-  assert.equal(MUSIC_SONGS.length, 30);
-  assert.equal(MUSIC_ITEMS.length, 60, 'Each song sells as a 表 OMOTE and a 裏 URA NFT');
+  assert.equal(MUSIC_SONGS.length, 31);
+  assert.equal(MUSIC_ITEMS.length, MUSIC_SONGS.length * 2, 'Each song sells as a 表 OMOTE and a 裏 URA NFT');
   assert.ok(MUSIC_ITEMS.some(item => item.file === 'meet-me-at-yasukuni'), 'Approved supplied Tokyo recording is included');
   const coverHashes = new Set<string>();
   for (const item of MUSIC_ITEMS) {
@@ -31,7 +33,7 @@ test('Every released recording binds real audio, artwork and the exact license',
 });
 
 test('表 keeps the original sleeve and SKU; 裏 is a distinct back-jacket NFT with the same recording and license', () => {
-  assert.equal(new Set(MUSIC_ITEMS.map(item => item.sku)).size, 60);
+  assert.equal(new Set(MUSIC_ITEMS.map(item => item.sku)).size, MUSIC_ITEMS.length);
   for (const song of MUSIC_SONGS) {
     const [omote, ura] = musicSleeves(song.sku);
     assert.deepEqual([omote?.sleeve, ura?.sleeve], ['omote', 'ura']);
@@ -91,11 +93,11 @@ test('Tokyo metadata binds supplied AAC provenance and the same artist, price an
 });
 
 test("Each street race's own song sells after Tokyo's, rendered by the game synthesizer at the race's length", () => {
-  const routes = MUSIC_SONGS.slice(-STREET_ROUTE_SONGS.length);
-  assert.deepEqual(routes.map(song => song.file), STREET_ROUTE_SONGS.map(song => song.file));
-  assert.equal(MUSIC_SONGS[MUSIC_SONGS.length - STREET_ROUTE_SONGS.length - 1]!.file, 'meet-me-at-yasukuni', 'They follow the Tokyo route recording');
+  const routes = MUSIC_SONGS.slice(-RELEASED_ROUTE_SONGS.length);
+  assert.deepEqual(routes.map(song => song.file), RELEASED_ROUTE_SONGS.map(song => song.file));
+  assert.equal(MUSIC_SONGS[MUSIC_SONGS.length - RELEASED_ROUTE_SONGS.length - 1]!.file, 'meet-me-at-yasukuni', 'They follow the Tokyo route recording');
   routes.forEach((song, index) => {
-    const route = STREET_ROUTE_SONGS[index]!;
+    const route = RELEASED_ROUTE_SONGS[index]!;
     assert.deepEqual(song.name, { ja: route.japanese, en: route.name });
     assert.equal(song.collection, 'Japan Routes'); assert.equal(song.artist, 'SORA Cars');
     assert.deepEqual(song.provenance, { kind: 'game-synthesizer-score' });
@@ -103,6 +105,22 @@ test("Each street race's own song sells after Tokyo's, rendered by the game synt
     // The race's score plus the render's lead-in and release tail.
     assert.ok(Math.abs(song.durationSeconds - (route.seconds + 1.08)) < .01, `${song.file} is the race's full song`);
     assert.ok(song.description.ja && song.description.en, `${song.file} has liner notes`);
+  });
+});
+
+test('SR-031 gives the Yokohama bread-round theme both sleeve editions', () => {
+  const song = MUSIC_SONGS[30]!, score = storySong(DELIVERY_THEME_TRACK);
+  assert.equal(song.file, score.file);
+  assert.deepEqual(song.name, { ja: score.japanese, en: score.name });
+  assert.equal(song.bpm, score.bpm);
+  const editions = musicSleeves(song.sku);
+  assert.deepEqual(editions.map(item => item.sku), ['music-two-places-set', 'music-two-places-set-ura']);
+  assert.deepEqual(deliveryEditions.editions.map(edition => edition.sku), editions.map(item => item.sku));
+  deliveryEditions.editions.forEach((edition, index) => {
+    assert.deepEqual(edition.new_nft.content, musicItemMetadata(editions[index]!, deliveryEditions.application_id, deliveryEditions.collection.licensor));
+    assert.equal(edition.expected_offer.nft_id, edition.new_nft.id);
+    assert.equal(edition.expected_offer.metadata_hash, edition.content_hash);
+    assert.equal(edition.expected_offer.price, '1');
   });
 });
 

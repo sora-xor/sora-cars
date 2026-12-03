@@ -4,8 +4,10 @@ import { scannedSurface } from '../surfaces';
 import { awningAtlas } from './awnings';
 import { neonAtlasTexture, signAtlas, VNEON_BOTTOM_V, VNEON_TOP_V } from './signs';
 import { HALL_BAY, type CityMaterialKey } from './geometry';
+import { SHOP_TILE_GRID } from './shop-tiles';
 import { sharePavingUniforms } from '../paving-joints';
 import { MAPLE_LEAF_GLSL } from '../maple-leaf-glsl';
+import { decorateWorldGi, shareWorldGiUniforms, WORLD_GI_GLSL } from '../world-gi';
 
 /**
  * Lighting shared by every city material, set once per frame from the race
@@ -117,6 +119,29 @@ const wallAmbient = { value: new THREE.Vector3(.07, .075, .125) };
 const wallSlate = { value: .9 };
 /** The share of their albedo the facades lose after dark. */
 const wallNightCut = { value: .6 };
+/**
+ * Round 23, the facades' share of the world's bounce light (world-gi.ts), live: x the reflectance a dark pigment is
+ * raised to under the night fill (a brown tile or charcoal curtain wall read black beside a mortar one, where the
+ * repaints paint every unlit facade a dim blue-violet); y the lit windows' spill at the opening's edge (linear light,
+ * times the windows' gain); z the same for a lit shop front's reveals; w the share of its warm pigment a lit wall
+ * shows (the rest stays the night's slate).
+ */
+export const wallGi = { value: new THREE.Vector4(.3, .22, .5, .85) };
+/**
+ * Whether a pane is lit, as the glass shader decides it (seed and WINDOW_KIND against the night's lit shares), and its
+ * light's tone: the wall round a window glows only while the window does.
+ */
+const WINDOW_LIT_GLSL = /* glsl */ `
+float cityWindowLit(float seed, float kind) {
+  float hall = step(4.5, kind), lobby = step(3.5, kind) * (1. - hall);
+  float share = lobby > .5 ? min(1., cityWindows.w * cityLobbyShare) : kind > 1.5 ? cityWindows.w : kind > .5 ? min(1., cityWindows.x * 1.2) : cityWindows.x;
+  return (kind < 2.5 || kind > 3.5) && cityWindows.y > 0. && seed < share ? 1. : 0.;
+}
+vec3 cityWindowTone(float seed, float kind) {
+  float level = fract(seed * 7.31 + .37), hue = fract(seed * 13.71 + .11);
+  vec3 warm = level < .4 ? vec3(1., .4, .11) : level < .8 ? vec3(1., .46, .15) : vec3(1., .53, .21);
+  return kind > .5 && kind < 1.5 && hue < .3 ? vec3(1., .58, .3) : kind < .5 && hue < cityWindows.z * .5 ? vec3(.4, .45, .9) * .7 : warm;
+}`;
 /** Place the street-lamp heads whose light washes the facades beside them after dark (world.ts, every frame). */
 export function setPeriodCityLampHeads(heads: readonly THREE.Vector3[]): void {
   cityLampHeads.value.forEach((head, i) => { const at = heads[i]; if (at) head.set(at.x, at.y, at.z, 1); else head.w = 0; });
@@ -124,16 +149,19 @@ export function setPeriodCityLampHeads(heads: readonly THREE.Vector3[]): void {
 function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number, number, number], name: string): THREE.MeshStandardMaterial {
   material.name = name;
   material.userData.wallDirectCut = wallDirectCut; material.userData.lampWash = lampWash; material.userData.wallAmbient = wallAmbient; material.userData.wallSlate = wallSlate; material.userData.wallNightCut = wallNightCut;
+  material.userData.wallGi = wallGi;
   material.onBeforeCompile = shader => {
     shader.uniforms.cityNight = cityNight; shader.uniforms.citySheetRust = sheetRust;
+    shareWorldGiUniforms(shader); shader.uniforms.cityWallGi = wallGi; shader.uniforms.cityWindows = windows; shader.uniforms.cityLobbyShare = lobbyShare;
     shader.uniforms.cityWallDirectCut = wallDirectCut; shader.uniforms.cityWallGoldenCut = wallGoldenCut;
     shader.uniforms.cityLampHeads = cityLampHeads; shader.uniforms.cityLampWash = lampWash; shader.uniforms.cityGroundLights = cityGroundLights;
     shader.uniforms.cityWallAmbient = wallAmbient; shader.uniforms.cityWallSlate = wallSlate; shader.uniforms.cityWallNightCut = wallNightCut;
     shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'attribute float cityPattern; varying float vCityPattern; varying vec3 vCityWorld; varying vec3 vCityWorldNormal;\nvoid main() {')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityPattern = cityPattern;\nvCityWorld = (modelMatrix * vec4(transformed, 1.)).xyz; vCityWorldNormal = normalize(mat3(modelMatrix) * objectNormal);');
+      .replace('void main() {', 'attribute float cityPattern; attribute vec4 citySpill; varying float vCityPattern; varying vec4 vCitySpill; varying vec3 vCityWorld; varying vec3 vCityWorldNormal;\nvoid main() {')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityPattern = cityPattern; vCitySpill = citySpill;\nvCityWorld = (modelMatrix * vec4(transformed, 1.)).xyz; vCityWorldNormal = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform float cityNight; uniform float cityWallDirectCut; uniform float cityWallGoldenCut; uniform vec4 cityLampHeads[6]; uniform float cityLampWash; uniform float cityGroundLights; uniform vec3 cityWallAmbient; uniform float cityWallSlate; uniform float cityWallNightCut; uniform float citySheetRust;\nvarying float vCityPattern; varying vec3 vCityWorld; varying vec3 vCityWorldNormal;\n'
+      .replace('void main() {', 'uniform float cityNight; uniform float cityWallDirectCut; uniform float cityWallGoldenCut; uniform vec4 cityLampHeads[6]; uniform float cityLampWash; uniform float cityGroundLights; uniform vec3 cityWallAmbient; uniform float cityWallSlate; uniform float cityWallNightCut; uniform float citySheetRust;\nvarying float vCityPattern; varying vec4 vCitySpill; varying vec3 vCityWorld; varying vec3 vCityWorldNormal;\n'
+        + 'uniform vec4 cityWallGi; uniform vec4 cityWindows; uniform float cityLobbyShare; vec3 cityGiPigment;\n' + WORLD_GI_GLSL + WINDOW_LIT_GLSL + '\n'
         + 'float cityWallHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }\n'
         + 'float cityWallNoise(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);'
         + ' return mix(mix(cityWallHash(i), cityWallHash(i + vec2(1., 0.)), u.x), mix(cityWallHash(i + vec2(0., 1.)), cityWallHash(i + vec2(1., 1.)), u.x), u.y); }\nvoid main() {')
@@ -232,6 +260,8 @@ function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number,
           // the warmth back only where they shine. Refine round 4: a cutscene-style repaint of a race frame paints
           // unlit facades indigo-slate (OKLab hue about 285); half desaturated toward grey-brown, ours turned plum.
           float night = clamp(cityNight, 0., 1.);
+          // Round 23: the pigment as the day shows it, which a shop's or a window's spill lights (world-gi.ts).
+          cityGiPigment = diffuseColor.rgb * vColor.rgb;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.3, .55, .15))) * vec3(.8, .86, 1.22), night * cityWallSlate);
           diffuseColor.rgb *= 1. - night * cityWallNightCut;
         }`))
@@ -259,9 +289,24 @@ function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number,
               * clamp(1. - (vCityWorld.y - head.y + .5) / 3.5, 0., 1.);
           }
           reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .7, .42) * min(wash, 1.) * cityLampWash * cityGroundLights;
+        }
+        // Round 23, the world's bounce light on the facades (world-gi.ts). The night fill over the wall's own ambient,
+        // dark pigments raised to a floor so their tile reads too; then the warm spill of each lit window on the wall
+        // round it and of each lit shop front on its reveals (the ring, reveals and sill built with the opening carry
+        // its seed and their place in its reach), lighting the wall's own pigment. No loop over emitters: the light is
+        // in the geometry.
+        {
+          float cityGiLift = max(1., cityWallGi.x / max(dot(vColor.rgb, vec3(.3, .55, .15)), .03));
+          totalEmissiveRadiance += diffuseColor.rgb * cityGiLift * soraGiFill * soraGiLevel.y;
+          if (vCitySpill.z > .5 && soraGiLevel.z > 0.) {
+            float cityGiKind = vCitySpill.z - 1., cityGiReach = max(1. - length(vCitySpill.xy), 0.);
+            vec3 cityGiSpilled = cityWindowTone(vCitySpill.w, cityGiKind) * (cityWindowLit(vCitySpill.w, cityGiKind) * cityGiReach * cityGiReach
+              * soraGiLevel.z * (cityGiKind > 1.5 && cityGiKind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * .5);
+            totalEmissiveRadiance += mix(diffuseColor.rgb, cityGiPigment, cityWallGi.w) * cityGiSpilled;
+          }
         }`);
   };
-  material.customProgramCacheKey = () => `${name}-v17`;
+  material.customProgramCacheKey = () => `${name}-v19`;
   return material;
 }
 
@@ -527,18 +572,20 @@ function neonSignMaterial(texture: THREE.Texture): THREE.MeshStandardMaterial {
   material.onBeforeCompile = shader => {
     shader.uniforms.cityTime = time;
     shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'attribute vec3 color; varying vec2 vNeon;\nvoid main() {')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvNeon = color.rg;');
+      .replace('void main() {', 'attribute vec3 color; varying vec3 vNeon;\nvoid main() {')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvNeon = color.rgb;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform float cityTime; varying vec2 vNeon;\nvoid main() {')
+      .replace('void main() {', 'uniform float cityTime; varying vec3 vNeon;\nvoid main() {')
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
       {
         float phase = vNeon.x * 97.;
         float flicker = .9 + .1 * sin(cityTime * 23. + phase);
         float dropout = step(.05, fract(sin(floor(cityTime * 9. + phase) * 12.9898) * 43758.5453));
         float lit = 1.;
-        // Mode 4: paper lanterns and lit box signs burn steadily, as lamps do (no tube flicker or dropout).
-        if (vNeon.y > 3.5) { flicker = 1.; dropout = 1.; }
+        // Mode 4: paper lanterns and lit box signs burn steadily, as lamps do (no tube flicker or dropout). The vertex
+        // colour's blue withholds that share of a lantern's light (round 21: a white paper lantern at a red one's level
+        // burnt out to a blank square, its emblem gone).
+        if (vNeon.y > 3.5) { flicker = 1.; dropout = 1.; lit = 1. - vNeon.z; }
         else if (vNeon.y > .5 && vNeon.y < 1.5) lit = step(.3, fract(cityTime * .7 + vNeon.x));
         else if (vNeon.y > 1.5) {
           // Where this texel sits along the sign (0-1), across a horizontal board or down a vertical one.
@@ -549,7 +596,7 @@ function neonSignMaterial(texture: THREE.Texture): THREE.MeshStandardMaterial {
         totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;
       }`);
   };
-  material.customProgramCacheKey = () => 'period-city-neon-v2';
+  material.customProgramCacheKey = () => 'period-city-neon-v3';
   return material;
 }
 
@@ -764,9 +811,118 @@ function fallenLeafMaterial(): THREE.MeshStandardMaterial {
   return material;
 }
 
+/**
+ * The painted shop fronts' light (graphics round 21), live: x the painting's own light after dark (its lit parts glow at
+ * this times the windows' gain), y how much more its white-hot cores (tubes, bulbs, lantern bellies) give, so they
+ * reach the pixel pass's emitter halos while the goods and walls they light stay mid-tones; z the share of the street
+ * lamps' direct light the front loses after dark (the painting carries its own shadows); w the atlas's mip bias.
+ */
+export const shopTileLight = { value: new THREE.Vector4(.75, 1.8, .6, -.5) };
+/**
+ * The painted shop fronts by day (graphics round 22), live: x how far the daylight painting takes over as the city's
+ * lights go off (0: the night painting at every hour, as round 21 drew it); y the share of the lit room's light kept
+ * in full daylight (the lamps' own cores keep all of theirs: a lantern stays luminous while a lit paper screen falls
+ * back and shows its timber); z the daylight painting's albedo gain;
+ * w the share of the direct light the daylight painting loses in a late-day route's golden hours, as the walls do.
+ */
+export const shopTileDay = { value: new THREE.Vector4(1, .5, 1, 0) };
+/** A painted side wall's light (round 22), live: x how far its lit plaster fades out toward the tile's edges (0: lit to a ruled line), y its
+ * light against a shop front's, z the share of the lamp cores' boost its cores take. */
+export const shopWallLight = { value: new THREE.Vector3(1, .5, .4) };
+/** The share of the daylight painting an office hall takes (round 22): 0, a hall keeps its lamp-lit night painting at every hour. */
+export const shopHallDay = { value: 0 };
+/** The share of a lit sign's own light an enamel or painted wall sign keeps (round 21): 1 as before, when they glowed like lightboxes. */
+export const enamelSignGlow = { value: .25 };
+/** 1 once the daylight shop-front atlas has loaded (round 22); until then, and if it fails, the night painting serves. */
+const shopDayLoaded = { value: 0 };
+/** Set when the shop-front atlas cannot be loaded: the city then builds its ground floors without it (index.ts). */
+export const shopTilesFailed = { value: false };
+/**
+ * Painted street-level shop fronts (shop-tiles.ts): each face shows one tile of the atlas, a shop drawn front-on and
+ * lit from inside. The painting is the albedo; where it is light (the lit room, its goods, lamps and lanterns) it is
+ * also the shop's own light, on whenever a shop window with the face's seed is (the vertex colour's red, as the glass
+ * takes it; green scales it, blue warms it), with the white-hot cores well above the rest. Hidden until the atlas has loaded.
+ */
+function shopTileMaterial(url: string | undefined, dayUrl?: string): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, metalness: 0 });
+  material.name = 'period-city-shop-fronts'; material.visible = false;
+  material.userData.ready = Promise.resolve();
+  if (!url) return material;
+  let settle!: () => void;
+  const night = new Promise<void>(resolve => { settle = resolve; });
+  const texture = new ManagedTextureLoader().load(url, () => { material.visible = true; settle(); }, undefined,
+    () => { shopTilesFailed.value = true; settle(); });
+  texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8; texture.name = 'SORA period shop fronts';
+  material.map = texture;
+  // Round 22: the same tiles painted in daylight. Without them (no file, or a failed download) the night painting
+  // serves at every hour, as in round 21.
+  let day: THREE.Texture | null = null, settleDay!: () => void;
+  const dayReady = new Promise<void>(resolve => { settleDay = resolve; });
+  if (dayUrl) {
+    day = new ManagedTextureLoader().load(dayUrl, () => { shopDayLoaded.value = 1; settleDay(); }, undefined, () => settleDay());
+    day.colorSpace = THREE.SRGBColorSpace; day.anisotropy = 8; day.name = 'SORA period shop fronts by day';
+    // Bound only through the shader's uniforms: named here so the race's warm-up uploads it (shader-warmup.ts).
+    material.userData.warmTextures = [day];
+  } else settleDay();
+  material.userData.ready = Promise.all([night, dayReady]).then(() => undefined);
+  material.onBeforeCompile = shader => {
+    shader.uniforms.cityWindows = windows; shader.uniforms.cityNight = cityNight; shader.uniforms.cityShopLight = shopTileLight;
+    shader.uniforms.cityShopDayMap = { value: day }; shader.uniforms.cityShopDay = shopTileDay; shader.uniforms.cityShopDayLoaded = shopDayLoaded;
+    shader.uniforms.cityWallGoldenCut = wallGoldenCut; shader.uniforms.cityShopHall = shopHallDay; shader.uniforms.cityShopWall = shopWallLight;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', `uniform vec4 cityWindows; uniform float cityNight; uniform vec4 cityShopLight;
+uniform sampler2D cityShopDayMap; uniform vec4 cityShopDay; uniform float cityShopDayLoaded; uniform float cityWallGoldenCut; uniform float cityShopHall;
+uniform vec3 cityShopWall;\nvoid main() {`)
+      .replace('#include <map_fragment>', '')
+      .replace('#include <color_fragment>', /* glsl */ `
+      vec4 shopPaint = texture2D(map, vMapUv, cityShopLight.w);
+      float shopLum = dot(shopPaint.rgb, vec3(.2126, .7152, .0722));
+      // The painting's light parts are the shop's own light; its darks are the unlit front and every silhouette.
+      float shopGlow = smoothstep(.02, .2, shopLum), shopCore = smoothstep(.72, .95, shopLum);
+      // The vertex colour's red is the seed that lights the face, as a shop window's; from 2 up it marks a side wall
+      // (round 22), whose light fades toward the tile's edges and is held lower.
+      float shopWall = step(1.5, vColor.r);
+      float shopLit = cityWindows.y > 0. && vColor.r - 2. * shopWall < cityWindows.w ? 1. : 0.;
+      // Under the scene's own light the lit parts count for less (they glow), and a dark shop's room is dim.
+      diffuseColor.rgb = shopPaint.rgb * mix(1., mix(.25, .45, shopLit), shopGlow);
+      // Round 22: by day the front is the same tile painted in daylight, lit by the scene's own sun and sky; it gives way
+      // to the night painting as the city's lights come on (at night the weight is 0 and the frame is round 21's).
+      float shopDayWeight = cityShopDay.x * cityShopDayLoaded * (1. - clamp(cityNight, 0., 1.));
+      // An office hall lies behind its glass, out of the sun, lit by its own lamps at every hour: it keeps its night
+      // painting by day (cityShopHall 0; a hall is marked by the vertex colour's blue, which warms its light). In the
+      // daylight painting its pale stone stood lilac-white in a shaded wall at sunrise, where the repaints' halls glow warm.
+      float shopDayness = shopDayWeight * mix(1., cityShopHall, clamp(vColor.b * 1.4286, 0., 1.));
+      // The daylight atlas is read only while its weight is above 0: the weight comes from uniforms alone, so the branch
+      // is the same for every fragment of the frame, and at full night no fragment samples the second atlas (review of
+      // round 22: every shop fragment read it at zero weight).
+      if (shopDayWeight > 0.) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb * cityShopDay.z, shopDayness);`)
+      .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
+      // The vertex colour's blue warms the light toward the street's amber (an office hall's white stone and ceiling panels).
+      // cityShopDay.y: the share of the lit room's light kept in daylight; the lamps' own cores keep all of theirs.
+      // A side wall's lit plaster fades out before the tile's edges (its side and top margins, from the tile's own
+      // coordinates in the atlas), so the light dies on the wall and not at a ruled line; its bulbs and panes stay.
+      vec2 shopLocal = (fract(vMapUv * vec2(${SHOP_TILE_GRID.columns}., ${SHOP_TILE_GRID.rows}.)) * vec2(${SHOP_TILE_GRID.width + SHOP_TILE_GRID.pad * 2}., ${SHOP_TILE_GRID.height + SHOP_TILE_GRID.pad * 2}.) - ${SHOP_TILE_GRID.pad}.)
+        / vec2(${SHOP_TILE_GRID.width}., ${SHOP_TILE_GRID.height}.);
+      float shopEdge = smoothstep(0., .16, shopLocal.x) * smoothstep(0., .16, 1. - shopLocal.x) * smoothstep(0., .22, 1. - shopLocal.y);
+      float shopRoom = cityShopLight.x * mix(1., cityShopDay.y, shopDayness) * mix(1., mix(1., shopEdge, cityShopWall.x), shopWall);
+      // On a side wall the cores (a bulb, but also a vending machine's whole white front) take a share of their boost
+      // (cityShopWall.z): at a shop lamp's level a row of machines outshone the shop beside it.
+      totalEmissiveRadiance += shopPaint.rgb * mix(vec3(1.), vec3(1., .78, .5), vColor.b) * shopGlow * (shopRoom + cityShopLight.y * shopCore * mix(1., cityShopWall.z, shopWall))
+        * cityWindows.y * vColor.g * shopLit * mix(1., cityShopWall.y, shopWall);`)
+      // As on the walls: after dark the street lamps and the sky map light the front less than its own light does; in a
+      // late-day route's golden hours the low key lights the daylight painting less (cityShopDay.w of the walls' cut).
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+reflectedLight.directDiffuse *= (1. - clamp(cityNight, 0., 1.) * cityShopLight.z) * (1. - cityWallGoldenCut * cityShopDay.w * shopDayness);
+reflectedLight.indirectDiffuse *= 1. - clamp(cityNight, 0., 1.) * .7;`);
+  };
+  material.customProgramCacheKey = () => 'period-city-shop-fronts-v10';
+  return material;
+}
+
 let shared: Record<CityMaterialKey, THREE.Material> | undefined;
-/** One set of materials for every chunk; `interiorsUrl` gives the lit windows their rooms. */
-export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string): Record<CityMaterialKey, THREE.Material> {
+/** One set of materials for every chunk; `interiorsUrl` gives the lit windows their rooms, `shopfrontsUrl` the painted shop fronts and
+ * `shopfrontsDayUrl` the same fronts painted in daylight. */
+export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, shopfrontsUrl?: string, shopfrontsDayUrl?: string): Record<CityMaterialKey, THREE.Material> {
   if (shared) return shared;
   const wall = pigmented(new THREE.MeshStandardMaterial({ vertexColors: true, ...scannedSurface('beige_wall_001'),
     normalScale: new THREE.Vector2(.8, .8), roughness: .96, metalness: 0 }), [0.339758, 0.262138, 0.188094], 'period-city-wall');
@@ -804,9 +960,19 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string): R
   const metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .5 });
   metal.name = 'period-city-metal';
   const { texture } = signAtlas(emblemUrl);
-  signMaterial = new THREE.MeshStandardMaterial({ map: texture, emissiveMap: texture, emissive: '#ffffff', emissiveIntensity: 0, roughness: .55 });
+  signMaterial = new THREE.MeshStandardMaterial({ map: texture, emissiveMap: texture, emissive: '#ffffff', emissiveIntensity: 0, roughness: .55, vertexColors: true });
   signMaterial.name = 'period-city-signs';
-  sharpPrints(signMaterial, 'period-city-signs-v2');
+  // Round 21: enamel strips and painted boards nailed flat to a wall (buildings.ts tinSigns, marked by ENAMEL_SIGN in
+  // the vertex colour) are paint, lit by the street like the wall they hang on: they keep only `enamelSignGlow` of the
+  // lit boxes' own light. Nothing else reads the vertex colour (no tint), so every other sign is as it was.
+  signMaterial.onBeforeCompile = shader => {
+    shader.uniforms.cityEnamelGlow = enamelSignGlow;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform float cityEnamelGlow;\nvoid main() {')
+      .replace('#include <color_fragment>', '')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  if (vColor.b > .99 && vColor.r + vColor.g < .01) totalEmissiveRadiance *= cityEnamelGlow;');
+  };
+  sharpPrints(signMaterial, 'period-city-signs-v3');
   // Deep, dark moat water. The pixel pass draws its reflections and lamp
   // columns; the dusk HDR's warm band would otherwise mirror as a pink sheet.
   // Refine round 4: half rough with a fifth of the environment. At roughness
@@ -828,8 +994,15 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string): R
   const neon = neonAtlasTexture(emblemUrl).texture;
   neonMaterial = neonSignMaterial(neon);
   sharpPrints(neonMaterial, 'period-city-neon-v3');
+  // Round 23: the world's bounce light on the city's other lit surfaces (world-gi.ts); the walls carry their own.
+  // Scanned stone and soil are dark, so they take more of the fill than a wall's pigment does.
+  // Roofs and metalwork take the fill alone (no gather); stone and soil also the shops' and the lamps' spill.
+  decorateWorldGi(stone, { fill: 2.4, shops: 1, lamps: 1, floor: .04, key: 'stone-v2' });
+  decorateWorldGi(roof, { fill: 1.6, key: 'roof-v2' });
+  decorateWorldGi(metal, { fill: 1, key: 'metal-v2' });
+  decorateWorldGi(ground, { fill: 1.2, shops: 1, lamps: 1, key: 'ground-v2' });
   shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
     floodlit: floodlitMaterial(), neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
-    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial() };
+    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(shopfrontsUrl, shopfrontsDayUrl) };
   return shared;
 }

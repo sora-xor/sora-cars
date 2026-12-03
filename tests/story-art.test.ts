@@ -76,20 +76,36 @@ test('each authored camera cut uses a fresh, distinct illustration across the ca
       previous = frame;
     }
   }
-  assert.equal(cuts, 275);
+  assert.equal(cuts, 285);
+});
+
+test('the campaign uses the reviewed 1986 waterfront paintings for the corrected cuts', () => {
+  const notes = JSON.parse(readFileSync(new URL('../docs/art-prompts/cutscene-bubble-campaign.json', import.meta.url), 'utf8')) as {
+    assets: { file: string; history: { prefix: string; references: string[] }[] }[];
+  };
+  const active = new Set(Object.values(STORY_CUT_ART).flat().map(file => `public/assets/story/${file}`));
+  const corrected = notes.assets.filter(asset => asset.file.endsWith('-1986.png'));
+  assert.ok(corrected.length >= 22, 'all twenty-two reviewed waterfront paintings retain their provenance');
+  for (const asset of corrected) {
+    const original = asset.history.find(step => step.prefix === 'period skyline correction')?.references[0];
+    assert.ok(original && active.has(asset.file), asset.file);
+    assert.ok(!active.has(original), `retired waterfront still selected: ${original}`);
+  }
 });
 
 test('special illustrations hold for dialogue and reset at explicit cuts, including back navigation', () => {
   const lines = byId(6).victory;
-  assert.equal(resolveStoryFrame(lines, 0).beat, 'radio-blackout');
-  assert.equal(resolveStoryFrame(lines, 1).beat, 'garage-blackout-detail');
-  assert.equal(resolveStoryFrame(lines, 2).beat, 'radio-betrayal');
-  assert.equal(resolveStoryFrame(lines, 3).beat, 'radio-betrayal-reverse');
-  assert.deepEqual(resolveStoryFrame(lines, 5), resolveStoryFrame(lines, 3));
+  assert.equal(resolveStoryFrame(lines, 0, 'ch07-victory').art, 'scenes/bubble-radio-dial.png');
+  assert.deepEqual(resolveStoryFrame(lines, 3, 'ch07-victory'), resolveStoryFrame(lines, 0, 'ch07-victory'));
+  assert.equal(resolveStoryFrame(lines, 4).beat, 'radio-blackout');
+  assert.equal(resolveStoryFrame(lines, 5).beat, 'garage-blackout-detail');
   assert.equal(resolveStoryFrame(lines, 6).beat, 'radio-betrayal');
-  assert.equal(resolveStoryFrame(lines, 7).beat, 'radio-contract');
-  assert.equal(resolveStoryFrame(lines, 8).beat, undefined);
-  assert.equal(resolveStoryFrame(lines, 3).beat, 'radio-betrayal-reverse');
+  assert.equal(resolveStoryFrame(lines, 7).beat, 'radio-betrayal-reverse');
+  assert.deepEqual(resolveStoryFrame(lines, 9), resolveStoryFrame(lines, 7));
+  assert.equal(resolveStoryFrame(lines, 10).beat, 'radio-betrayal');
+  assert.equal(resolveStoryFrame(lines, 11).beat, 'radio-contract');
+  assert.equal(resolveStoryFrame(lines, 12).beat, undefined);
+  assert.equal(resolveStoryFrame(lines, 7).beat, 'radio-betrayal-reverse');
   const ending = byId(11).victory;
   assert.equal(resolveStoryFrame(ending, 8).beat, undefined, 'consent precedes the kiss illustration');
   assert.equal(resolveStoryFrame(ending, 9).beat, 'sunrise-kiss');
@@ -103,6 +119,7 @@ test('explicit repeated shot directions return from beat artwork to the normal c
 });
 
 test('accountability, returned key and completed song have dedicated action and reverse illustrations', () => {
+  assert.equal(resolveStoryFrame(byId(8).victory, 2, 'ch09-victory').art, 'scenes/ch09-victory-cut03-logo-v3-summer.png', 'Mei holds the open fish shop print at the August overlook');
   const publicScene = byId(7).victory;
   assert.equal(resolveStoryFrame(publicScene, 0).beat, 'public-confession');
   assert.equal(resolveStoryFrame(publicScene, 1).beat, 'public-confession');

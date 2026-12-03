@@ -1,8 +1,8 @@
 {
   "passed": true,
-  "checked_at": "2026-10-29T13:34:34.345Z",
+  "checked_at": "2026-12-02T11:39:02.815Z",
   "checks": [
-    "Actual 30-track desktop and 390px/320px mobile storefront is readable without horizontal overflow",
+    "Actual 31-track desktop and 390px/320px mobile storefront is readable without horizontal overflow",
     "Bilingual checkout remains horizontally contained and the wallet button is reachable at desktop, 390px and 320px",
     "1 XOR checkout shows exact license issuer and separate fee; consent required; receipt alone grants no download",
     "Qualification loss and malformed fee cannot reach mocked wallet purchase",
@@ -15,7 +15,8 @@
     "Ownership still loads when sale listings fail, while an inventory failure removes download access",
     "Real MP3, WAV and artwork bytes download with exact hashes; license certificate retains the pinned grant and issuer",
     "Supplied Tokyo recording previews its own cover/audio, purchases for one XOR in the fixture, and delivers all four exact downloads",
-    "裏 URA back-jacket NFT sells separately for one XOR, shows its own sleeve, and unlocks the same recording with its own artwork",
+    "Two Places Set 裏 URA back-jacket NFT sells separately for one XOR, shows its own sleeve, and unlocks the same recording with its own artwork",
+    "Owning the front of Two Places Set keeps the back sleeve purchasable and its artwork unlocks after delivery",
     "Corrupted or oversized assets cannot become downloads",
     "Ownership loss after fetching a valid master blocks the final download",
     "Refreshing unchanged inventory during an owned download preserves delivery and file integrity",
@@ -24,15 +25,15 @@
   ],
   "errors": [],
   "sources": {
-    "src/ui/music-store.ts": "39221743ec1408f01d28cb2ca1fc432108b47ffc825bb4250c5667c04817b83f",
+    "src/ui/music-store.ts": "3d3d91834bdbd56b2dfd1eaf0113c782036138ef9466620cfe9c789863475ae7",
     "src/ui/music-store.css": "592bd92224269a48fa061a2f457feed8bc95bd853bb46704e24c99888baa7839",
-    "src/game/music-catalog.ts": "97cc79f639e182d61ebc3f53c25711e5734a6ed7eb88bb633ed3543ae9f19ac3",
-    "src/game/music-assets.generated.json": "3e23d5b78848c4e9abf85d0de2e43a85099900feb63ef7cce762bca14a09c4eb",
+    "src/game/music-catalog.ts": "4fe9c69743e6a103e678aaeed734f93640862a9bcaba960a52a36b7a7e4b9bb4",
+    "src/game/music-assets.generated.json": "c3a9304ec37f4ffd81019ae82f1047b40d6b08a0e7d1be09fcf972bf94597cba",
     "src/chain/inventory.ts": "79748630e93e95a4a01368052ed22d830b50036729d9a618172cefa0b91a06a5",
-    "src/chain/client.ts": "537d68336eeafad7e20a09fd5fc07091e37e88579e446d1072268a86e0ded1c3",
-    "tmp/music-store-qa/fixture.ts": "7194c19aea621b99f9faf545be48e20b1da498b848d4e0d9da5a6a48046268ae",
+    "src/chain/client.ts": "bd53b53021d4dbde38cd4511210800308e3f653624e454d0b747140bf285f963",
+    "tmp/music-store-qa/fixture.ts": "2c1909089c954542ddd0066abf9809c44eabdb6284e4f9e7a432686deb9f748e",
     "tmp/music-store-qa/fixture.html": "8dc2a99f6352d0147fa2904bafc290c92bf1147c8bed20a80dd86d80aac961f1",
-    "scripts/test-music-store.mjs": "e49cae4fdbb6905b30c566b5494d73688d4ff984ad7c98319d6a403cd3b1233b"
+    "scripts/test-music-store.mjs": "5dba188b578564e25a86908b74be5d86a079d60c9023af189c900143651baeb6"
   },
   "scope": "Actual MusicStore/controller/styles and real rendered asset bytes. Explicit synthetic issuer/NFTs/ledger/wallet transport; does not certify live network issuance or wallet settlement."
 }

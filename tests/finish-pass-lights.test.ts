@@ -151,7 +151,7 @@ test('a hall’s glazing carries its bays and height to the glass shader, which 
   b.window = [.3, WINDOW_KIND.hall]; b.front('glass', -2.3, 2.3, .5, 3.7, 0);
   b.face('glass', [[-5, 4.9, 0], [5, 4.9, 0], [0, 9.4, 0]], [0, 0, -1]);
   b.window = [.3, WINDOW_KIND.shop]; b.front('glass', -2.3, 2.3, .5, 3.7, 0);
-  const kinds = b.finish().get('glass')!.getAttribute('cityWindow');
+  const kinds = b.finish().get('glass')!.toNonIndexed().getAttribute('cityWindow');
   for (let i = 0; i < 6; i++) assert.deepEqual(unpack(kinds.getY(i)), { bays: 4, tall: 3 });
   for (let i = 6; i < 9; i++) assert.equal(kinds.getY(i), WINDOW_KIND.hall);
   for (let i = 9; i < 15; i++) assert.equal(kinds.getY(i), WINDOW_KIND.shop);
@@ -174,7 +174,7 @@ test('round lamps deepen toward their limb, and a canopy’s underside is a warm
   b.animation = [.5, 1]; b.cylinder('lamp', 2, 3.55, 0, .2, .38, 10, false);
   assert.deepEqual(b.animation, [.5, 1], 'the builder keeps its own animation');
   b.animation = [0, 0]; b.box('lamp', 4, 4.4, 4.6, 4.75, -.07, .07);
-  let lamps = b.finish().get('lamp')!.getAttribute('uv');
+  const lamps = b.finish().get('lamp')!.toNonIndexed().getAttribute('uv');
   // A steady cylinder is round; a chasing bulb keeps its phase; a lamp box stays plain.
   for (let i = 0; i < 60; i++) assert.deepEqual([lamps.getX(i), lamps.getY(i)], [ROUND_LAMP, 0]);
   for (let i = 60; i < 120; i++) assert.deepEqual([lamps.getX(i), lamps.getY(i)], [.5, 1]);
@@ -185,7 +185,7 @@ test('round lamps deepen toward their limb, and a canopy’s underside is a warm
     c.colour.set('#ffe2b6'); const light = c.colour.clone();
     c.soffit(x0, x1, z0, z1, 3.89);
     assert.ok(c.colour.equals(light), 'the builder keeps its colour');
-    const mesh = c.finish().get('lamp')!, colour = mesh.getAttribute('color'), at = mesh.getAttribute('position'), normal = mesh.getAttribute('normal');
+    const mesh = c.finish().get('lamp')!.toNonIndexed(), colour = mesh.getAttribute('color'), at = mesh.getAttribute('position'), normal = mesh.getAttribute('normal');
     assert.equal(at.count, 6 * (1 + tubes));
     const luminance = (i: number) => .2126 * colour.getX(i) + .7152 * colour.getY(i) + .0722 * colour.getZ(i), lit = .2126 * light.r + .7152 * light.g + .0722 * light.b;
     assert.ok(luminance(0) < lit * .4 && luminance(6) > lit * 1.4, 'a ceiling well under its lamps’ light, the tubes over it');

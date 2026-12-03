@@ -6,7 +6,7 @@ import { RACE_ROAD, raceRoadCoefficients } from '../src/game/race-roads-table';
 import { HELD_DRIFT_PUSH, HELD_WHEEL_PUSH, RACE_RAIL_MM, bendForce, bendSpeedLimit, raceRoad } from '../src/game/race-roads';
 import { arcadePlan } from '../src/game/arcade-geography';
 
-test('live races run the road the local races drive: the native table is the plan\'s own bends', () => {
+test('native RaceV1 uses the bends of the original Arcade road profiles', () => {
   const environment = (kernels as unknown as { environment: { road: number[] }[] }).environment;
   for (let track = 0; track < 3; track++) {
     const derived = raceRoadCoefficients(roads, track);

@@ -42,3 +42,30 @@ test('native pavement exclusions remain holes in the decoration height sampler',
   ground.traverse(object => { if (object instanceof THREE.Mesh) object.geometry.dispose(); });
   material.dispose();
 });
+
+test('height lookup preserves edge tolerance and the top surface across cell boundaries', () => {
+  const root = new THREE.Group(), material = new THREE.MeshBasicMaterial();
+  for (const [edge, height] of [[16, 7], [16, 11], [32, 9]] as const) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+      edge, height, 0, edge + 8, height, 0, edge, height, 8,
+    ], 3));
+    if (height === 7) geometry.setIndex([2, 1, 0]);
+    root.add(new THREE.Mesh(geometry, material));
+  }
+  const sample = createGroundHeightSampler(root);
+  // At an interior edge the barycentric tolerance admits a point just outside
+  // the triangle. At the outer 32 m bucket edge the triangle is absent.
+  assert.equal(sample(16 - 2e-7, 1), 11);
+  assert.equal(sample(16 - 2e-6, 1), null);
+  assert.equal(sample(32 - 2e-7, 1), null);
+  assert.equal(sample(32, 1), 9);
+  root.position.y = 100;
+  root.updateMatrixWorld(true);
+  for (const mesh of root.children as THREE.Mesh[]) {
+    mesh.geometry.getAttribute('position').setY(0, -100);
+    mesh.geometry.dispose();
+  }
+  assert.equal(sample(16, 0), 11);
+  material.dispose();
+});

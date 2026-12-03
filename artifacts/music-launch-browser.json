@@ -1,8 +1,9 @@
 {
   "passed": true,
-  "checked_at": "2026-10-28T13:31:07.339Z",
+  "checked_at": "2026-12-02T11:39:05.062Z",
   "checks": [
-    "All 52 表/裏 exact local metadata bindings and open one-XOR editions satisfy launch coverage",
+    "All 表/裏 exact local metadata bindings and open one-XOR fixture editions satisfy launch coverage",
+    "Launch coverage includes both Two Places Set editions",
     "Launch coverage includes the supplied Tokyo recording in both sleeves",
     "Front sleeves alone cannot launch the 表/裏 collection",
     "Success retains explicit endpoint-reported scope without freshness or finality claim",
@@ -48,11 +49,11 @@
     "src/chain/inventory.ts": "79748630e93e95a4a01368052ed22d830b50036729d9a618172cefa0b91a06a5",
     "src/chain/catalog.ts": "4508e2154f6f8ca7af98c316bf65da394485a970900e819d256cf9a3aac8b285",
     "src/chain/music-release.ts": "533088bb063901fe6b36730e446ca89c9870a60f00b75a1143f6faaa3a18be55",
-    "src/game/music-catalog.ts": "ac52a64fe0ffd4053ed1508e96a522677ac893543a1620ca2701a389adbe1d6c",
-    "src/game/music-assets.generated.json": "99340f8acb8ed099746fffcf7ffcf760c0e4e20f2486e03129e95daa0d693651",
+    "src/game/music-catalog.ts": "4fe9c69743e6a103e678aaeed734f93640862a9bcaba960a52a36b7a7e4b9bb4",
+    "src/game/music-assets.generated.json": "c3a9304ec37f4ffd81019ae82f1047b40d6b08a0e7d1be09fcf972bf94597cba",
     "tests/fixtures/music-launch.ts": "5410e3ac80079791cec322530c369aaf290e5e2bc93bbd266c036a3461e9add0",
     "scripts/check-music-launch.ts": "6ae4a53b758866d99690b005a3340847be3654b8106c2775b8070711918a4c13",
-    "scripts/test-music-launch.mjs": "273c36e6e04949496911a87709801f32646b5fa545e7f3cd85022e561357397c"
+    "scripts/test-music-launch.mjs": "b62022f45372dd7b09f6b76d0835c12ff6e5eaf63b264464c4048ebbd435c75c"
   },
   "readyReport": {
     "version": 1,
@@ -62,8 +63,8 @@
     "scope": "Local review of supplied endpoint observations only. No independent finality, freshness, issuance, transaction submission or publication is established.",
     "networkId": "hash:AB3913667610E8ADEA6DF0D8788881C59346F5AED67E32164A010FD3AA0CDDFB#C188",
     "observedHeight": "20",
-    "requiredSkus": 52,
-    "coveredSkus": 52,
+    "requiredSkus": 62,
+    "coveredSkus": 62,
     "coverage": [
       {
         "sku": "music-midnight-transistor",
@@ -531,6 +532,96 @@
         ],
         "offerIds": [
           "hash:14385F6C322745FBB7424B38AE5F6FDAA5BAB222A515F9B3E0160108BAD0492D#3619"
+        ]
+      },
+      {
+        "sku": "music-forty-eight-turns",
+        "nftIds": [
+          "music_launch_53_1$sora_cars.universal"
+        ],
+        "offerIds": [
+          "hash:55CF61C8874C8B8FD3B897C8CF0F8BAE624042AF91D10983E95998C3F6C2A01F#B29E"
+        ]
+      },
+      {
+        "sku": "music-forty-eight-turns-ura",
+        "nftIds": [
+          "music_launch_54_1$sora_cars.universal"
+        ],
+        "offerIds": [
+          "hash:5E0C56ABD1725EDF0D51DB0DEFB78A7EF0B21CE70869DF46B4E6210F00945A87#A5F7"
+        ]
+      },
+      {
+        "sku": "music-evening-over-tsuruga",
+        "nftIds": [
+          "music_launch_55_1$sora_cars.universal"
+        ],
+        "offerIds": [
+          "hash:1AE8676E058147C55B5D1B947D397F7D4908717C9BFA700AD783C346E9EF1B69#C950"
+        ]
+      },
+      {
+        "sku": "music-evening-over-tsuruga-ura",
+        "nftIds": [
+          "music_launch_56_1$sora_cars.universal"
+        ],
+        "offerIds": [
+          "hash:8D12C3D510CE8D73A77560BE42ECA5367D3084BAB8B4FE7D6987844036B8F0E1#19F5"
+        ]
+      },
+      {
+        "sku": "music-kamogawa-lights",
+        "nftIds": [
+          "music_launch_57_1$sora_cars.universal"
+        ],
+        "offerIds": [
+          "hash:0BEDB2E98562CE53B61329010FBBB9B919517A5EA2E73748C0F5F404C419B04F#C0EA"
+        ]
+      },
+      {
+        "sku": "music-kamogawa-lights-ura",
+        "nftIds": [
+          "music_launch_58_1$sora_cars.universal"
+        ],
+        "offerIds": [
+          "hash:F8E55EE1926629289066FC07874EAEF68C79808EB42A61B40AC604EABDE1B98D#7EE9"
+        ]
+      },
+      {
+        "sku": "music-deer-park-afterglow",
+        "nftIds": [
+          "music_launch_59_1$sora_cars.universal"
+        ],
+        "offerIds": [
+          "hash:E322DAD501F1AC815200FA0DBF60715BFCC759A877B9F31CF6C88B8BCD11A259#0717"
+        ]
+      },
+      {
+        "sku": "music-deer-park-afterglow-ura",
+        "nftIds": [
+          "music_launch_60_1$sora_cars.universal"
+        ],
+        "offerIds": [
+          "hash:0A190693425E473DFDE524A599524F660B3D8222778E644DDBC69DFE0BFB5A73#2C3B"
+        ]
+      },
+      {
+        "sku": "music-two-places-set",
+        "nftIds": [
+          "music_launch_61_1$sora_cars.universal"
+        ],
+        "offerIds": [
+          "hash:CAD32089A53F7A89AE4A79E0F4934C5F4EE38CBCFB766E5718BADCA5279058BB#5037"
+        ]
+      },
+      {
+        "sku": "music-two-places-set-ura",
+        "nftIds": [
+          "music_launch_62_1$sora_cars.universal"
+        ],
+        "offerIds": [
+          "hash:8D17959EE52FE63C0C16B9ED6D135FEBF060A6E77B101B05C65493C8308AE561#43A7"
         ]
       }
     ],

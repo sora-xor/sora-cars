@@ -386,25 +386,61 @@ export interface SlopeTerrain {
  * grass rather than leaf litter; the nearest road station decides. Presentation only.
  */
 export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly { x: number; z: number; radius: number; depth: number }[] = [],
-  keep: (p: number) => boolean = () => true, autumn = 0, lawn?: (p: number, side: -1 | 1) => boolean): SlopeTerrain {
+  keep?: (p: number) => boolean, autumn = 0, lawn?: (p: number, side: -1 | 1) => boolean): SlopeTerrain {
   const group = new THREE.Group(); group.name = 'SORA switchback hillside';
-  const cellSize = 25, reach = 130, step = 6, stations: SlopeStation[] = [], grid = new Map<string, SlopeStation[]>();
+  const cellSize = 25, reach = 130, influence = reach + 20, step = 6, stations: SlopeStation[] = [];
+  const cells = new Map<string, { x: number; z: number; stations: SlopeStation[] }>();
   let last = -Infinity;
   for (const pose of poses) if (pose.p - last >= 5) {
     last = pose.p; const station = { x: pose.x, y: pose.y, z: pose.z, width: pose.width, p: pose.p, heading: pose.heading, index: stations.length };
     stations.push(station);
-    const key = `${Math.floor(pose.x / cellSize)},${Math.floor(pose.z / cellSize)}`;
-    (grid.get(key) ?? grid.set(key, []).get(key)!).push(station);
+    const x = Math.floor(pose.x / cellSize), z = Math.floor(pose.z / cellSize), key = `${x},${z}`;
+    let cell = cells.get(key);
+    if (!cell) { cell = { x, z, stations: [] }; cells.set(key, cell); }
+    cell.stations.push(station);
   }
-  const near = (x: number, z: number, radius: number, visit: (station: SlopeStation, distance: number) => void) => {
-    const span = Math.ceil(radius / cellSize), ix = Math.floor(x / cellSize), iz = Math.floor(z / cellSize);
-    for (let dx = -span; dx <= span; dx++) for (let dz = -span; dz <= span; dz++) {
-      for (const station of grid.get(`${ix + dx},${iz + dz}`) ?? []) {
-        const distance = Math.hypot(x - station.x, z - station.z);
-        if (distance <= radius) visit(station, distance);
+  // Index the finite support of each station's interpolation kernel. Every point in a cell can now sample its
+  // candidates directly. Keep the original x-cell, z-cell, road order for sums and equidistant stations.
+  const byCell = [...cells.values()].sort((a, b) => a.x - b.x || a.z - b.z);
+  // Scenery asks for clearances of up to 9 m. Its 20 m search radius plus that margin
+  // intersects at most two 25 m cells on either side, much less than the hillside kernel.
+  const clearanceReach = 30, clearanceSpan = Math.ceil(clearanceReach / cellSize);
+  type Neighborhood = { hillside: SlopeStation[][]; clearance: SlopeStation[][]; nearest?: SlopeStation[] };
+  const influenceGrid = new Map<number, Map<number, Neighborhood>>();
+  const span = Math.ceil(influence / cellSize);
+  for (const cell of byCell) {
+    for (let ix = cell.x - span; ix <= cell.x + span; ix++) {
+      let column = influenceGrid.get(ix);
+      if (!column) { column = new Map(); influenceGrid.set(ix, column); }
+      for (let iz = cell.z - span; iz <= cell.z + span; iz++) {
+        let bucket = column.get(iz);
+        if (!bucket) { bucket = { hillside: [], clearance: [] }; column.set(iz, bucket); }
+        bucket.hillside.push(cell.stations);
+        if (Math.abs(ix - cell.x) <= clearanceSpan && Math.abs(iz - cell.z) <= clearanceSpan) bucket.clearance.push(cell.stations);
       }
     }
-  };
+  }
+  // From the cell centre to any query in the cell, each station's distance changes by at most
+  // the half-diagonal r. If one station is D from the centre, only stations within D + 2r
+  // can win a nearest query. Only those within reach + r can participate in the hillside mask.
+  if (keep) for (const [ix, column] of influenceGrid) for (const [iz, bucket] of column) {
+    const x = (ix + .5) * cellSize, z = (iz + .5) * cellSize;
+    // Round the bound outwards, including the precision of the world-space cell centre.
+    const radius = cellSize * Math.SQRT1_2 + 4 * Number.EPSILON * (Math.abs(x) + Math.abs(z) + influence);
+    let upperSquared = Infinity;
+    for (const source of bucket.hillside) {
+      const s = source[0]!, dx = x - s.x, dz = z - s.z;
+      upperSquared = Math.min(upperSquared, dx * dx + dz * dz);
+    }
+    const bound = Math.min(reach + radius, Math.sqrt(upperSquared) + 2 * radius);
+    bucket.nearest = [];
+    for (const source of bucket.hillside) for (const station of source) {
+      const dx = x - station.x, dz = z - station.z;
+      if (dx * dx + dz * dz <= bound * bound) bucket.nearest.push(station);
+    }
+  }
+  const empty: readonly SlopeStation[][] = [];
+  const cellAt = (x: number, z: number) => influenceGrid.get(Math.floor(x / cellSize))?.get(Math.floor(z / cellSize));
   /** The road under a point near station `s`: its height and half-width at the point's projection onto the leg on
    * either side of the station, and the distance to it. Stations stand 5 m apart, so on a 10% grade the nearest
    * station's own height is up to a quarter metre off the asphalt beside it, enough to lift the ground through it. */
@@ -420,13 +456,26 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
   };
   /** The ground at a point: its height (NaN beyond the hillside's reach) and the road station nearest it. */
   const ground = (x: number, z: number): { height: number; station: SlopeStation | null } => {
-    let sum = 0, weight = 0, nearest = Infinity, nearestP = 0, closest: SlopeStation | null = null;
-    near(x, z, reach + 20, (station, distance) => {
+    const cell = cellAt(x, z);
+    if (!cell) return { height: NaN, station: null };
+    let sum = 0, weight = 0, nearest = Infinity, closest: SlopeStation | null = null;
+    if (keep) {
+      // Test the mask before calculating the inverse-distance blend on excluded stretches.
+      for (const station of cell.nearest!) {
+        const dx = x - station.x, dz = z - station.z;
+        if (Math.abs(dx) > nearest || Math.abs(dz) > nearest) continue;
+        const distance = Math.hypot(dx, dz);
+        if (distance < nearest) { nearest = distance; closest = station; }
+      }
+      if (!closest || nearest > reach || !keep(closest.p)) return { height: NaN, station: null };
+    }
+    for (const bucket of cell.hillside) for (const station of bucket) {
+      const distance = Math.hypot(x - station.x, z - station.z);
+      if (distance > influence) continue;
       const w = 1 / (distance * distance + 16) ** 1.5; sum += w * station.y; weight += w;
-      if (distance < nearest) { nearest = distance; nearestP = station.p; closest = station; }
-    });
-    // `keep` limits the hillside to the stretches it dresses (a city route's wooded climb).
-    if (!weight || !closest || nearest > reach || !keep(nearestP)) return { height: NaN, station: null };
+      if (distance < nearest) { nearest = distance; closest = station; }
+    }
+    if (!weight || !closest || nearest > reach) return { height: NaN, station: null };
     const road = roadNear(x, z, closest, nearest), nearestY = road.y, edge = road.width;
     nearest = road.distance;
     // Within a leg's own width the ground sits just under its asphalt; beyond,
@@ -442,9 +491,17 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
   };
   const heightAt = (x: number, z: number): number => ground(x, z).height;
   const clearOfOtherLegs = (x: number, z: number, p: number, margin: number) => {
-    let clear = true;
-    near(x, z, 20 + margin, (station, distance) => { if (Math.abs(station.p - p) > 30 && distance < station.width + margin) clear = false; });
-    return clear;
+    const radius = 20 + margin;
+    const cell = cellAt(x, z);
+    const buckets = radius <= clearanceReach ? cell?.clearance : radius <= influence ? cell?.hillside : [stations];
+    for (const bucket of buckets ?? empty) for (const station of bucket) {
+      const dx = x - station.x, dz = z - station.z;
+      const width = station.width + margin;
+      if (Math.abs(dx) >= width || Math.abs(dz) >= width || !(Math.abs(station.p - p) > 30)) continue;
+      const distance = Math.hypot(dx, dz);
+      if (distance <= radius && distance < width) return false;
+    }
+    return true;
   };
   const material = groundMaterial(autumn);
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -463,29 +520,33 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
       if (lawn && station && lawn(station.p, roadSide(x, z, station))) lawns[i * depth + j] = 1;
     }
     if (!any) continue;
-    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], colors: number[] = [], blends: number[] = [], indices: number[] = [];
-    for (let i = 0; i < width; i++) for (let j = 0; j < depth; j++) {
-      const x = x0 + (ti + i) * step, z = z0 + (tj + j) * step, h = heights[i * depth + j]!;
-      const at = (a: number, b: number) => { const v = heights[Math.min(width - 1, Math.max(0, a)) * depth + Math.min(depth - 1, Math.max(0, b))]!; return Number.isFinite(v) ? v : h; };
-      const normal = new THREE.Vector3(at(i - 1, j) - at(i + 1, j), 2 * step, at(i, j - 1) - at(i, j + 1)).normalize();
-      positions.push(x, Number.isFinite(h) ? h : 0, z); normals.push(normal.x, normal.y, normal.z);
-      uvs.push((x * .9323 + z * .3616) / 15, (-x * .3616 + z * .9323) / 15);
-      const shade = .8 + noise(x * .055, z * .055) * .14 + noise(x * .19 + 63, z * .19 - 19) * .08;
-      colors.push(shade * 1.015, shade, shade * .97);
-      blends.push(.25 + noise(x * .12 - 83, z * .12 + 27) * .35, .12 + noise(x * .25 + 17, z * .25 - 91) * .76);
-    }
+    const indices: number[] = [];
     for (let i = 0; i < width - 1; i++) for (let j = 0; j < depth - 1; j++) {
       const a = i * depth + j, b = a + depth, c = a + 1, d = b + 1;
-      if (![a, b, c, d].every(k => Number.isFinite(heights[k]!))) continue;
-      indices.push(a, c, b, b, c, d);
+      if (Number.isFinite(heights[a]) && Number.isFinite(heights[b]) && Number.isFinite(heights[c]) && Number.isFinite(heights[d])) {
+        indices.push(a, c, b, b, c, d);
+      }
     }
     if (!indices.length) continue;
+    const count = heights.length;
+    const positions = new THREE.Float32BufferAttribute(count * 3, 3), normals = new THREE.Float32BufferAttribute(count * 3, 3);
+    const uvs = new THREE.Float32BufferAttribute(count * 2, 2), colors = new THREE.Float32BufferAttribute(count * 3, 3);
+    const blends = new THREE.Float32BufferAttribute(count * 2, 2), normal = new THREE.Vector3();
+    for (let i = 0; i < width; i++) for (let j = 0; j < depth; j++) {
+      const k = i * depth + j, x = x0 + (ti + i) * step, z = z0 + (tj + j) * step, h = heights[k]!;
+      const left = heights[Math.max(0, i - 1) * depth + j]!, right = heights[Math.min(width - 1, i + 1) * depth + j]!;
+      const down = heights[i * depth + Math.max(0, j - 1)]!, up = heights[i * depth + Math.min(depth - 1, j + 1)]!;
+      normal.set((Number.isFinite(left) ? left : h) - (Number.isFinite(right) ? right : h), 2 * step,
+        (Number.isFinite(down) ? down : h) - (Number.isFinite(up) ? up : h)).normalize();
+      positions.setXYZ(k, x, Number.isFinite(h) ? h : 0, z); normals.setXYZ(k, normal.x, normal.y, normal.z);
+      uvs.setXY(k, (x * .9323 + z * .3616) / 15, (-x * .3616 + z * .9323) / 15);
+      const shade = .8 + noise(x * .055, z * .055) * .14 + noise(x * .19 + 63, z * .19 - 19) * .08;
+      colors.setXYZ(k, shade * 1.015, shade, shade * .97);
+      blends.setXY(k, .25 + noise(x * .12 - 83, z * .12 + 27) * .35, .12 + noise(x * .25 + 17, z * .25 - 91) * .76);
+    }
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    geometry.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(blends, 2));
+    geometry.setAttribute('position', positions); geometry.setAttribute('normal', normals); geometry.setAttribute('uv', uvs);
+    geometry.setAttribute('color', colors); geometry.setAttribute('terrainBlend', blends);
     geometry.setAttribute('terrainLawn', new THREE.Float32BufferAttribute(lawns, 1));
     geometry.setIndex(indices); geometry.computeBoundingBox(); geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, material); mesh.name = `Switchback hillside ${ti},${tj}`; mesh.receiveShadow = true;

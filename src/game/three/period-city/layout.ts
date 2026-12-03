@@ -9,17 +9,18 @@
  * mixed blocks, the palace moat, Kasumigaseki's ministries, Marunouchi's
  * 31 m office line); routes without a district table get Kanda.
  */
+import { originalHarborStation, SHINKO_1986, shinkoStation, type ArcadeRoadRevision } from '../../arcade-geography';
 import type { PeriodLandmarkKind } from './landmarks';
 
 export type PeriodSide = -1 | 1;
 export type PeriodDistrict = 'kanda' | 'residential' | 'town' | 'office' | 'government' | 'moat' | 'park' | 'shrine' | 'temple' | 'pond'
-  | 'onsen' | 'rural' | 'nikko' | 'harbour' | 'forest' | 'quay';
+  | 'onsen' | 'rural' | 'nikko' | 'harbour' | 'freight-yard' | 'forest' | 'quay';
 /** People and animals found on one route only (street-scenes.ts): Gion's maiko, Nara's deer, the Irohazaka monkeys. */
 export type PeriodLocal = 'maiko' | 'deer' | 'monkeys';
 /** Locals at a place: who, and how thick (maiko: their share of the walkers; deer and monkeys: a herd's or troop's chance per 6 m station). */
 export interface PeriodLocals { readonly kind: PeriodLocal; readonly density: number }
 export type PeriodTypology = 'shophouse' | 'machiya' | 'zakkyo' | 'office' | 'mansion' | 'ministry'
-  | 'pachinko' | 'station' | 'parking' | 'ryokan' | 'hotel' | 'house' | 'warehouse' | 'containers';
+  | 'pachinko' | 'station' | 'parking' | 'ryokan' | 'hotel' | 'house' | 'warehouse' | 'containers' | 'port-office';
 export interface PeriodCityPose { readonly p: number; readonly x: number; readonly y: number; readonly z: number; readonly heading: number; readonly width: number }
 export interface PeriodCityCourse { readonly length: number; readonly circuit: boolean; readonly poses: readonly PeriodCityPose[] }
 /** An oriented rectangle: local +X is (cos yaw, -sin yaw), local +Z (the depth, away from the road) is (sin yaw, cos yaw). */
@@ -29,6 +30,8 @@ export interface PeriodLot {
   readonly seed: number;
   readonly typology: PeriodTypology;
   readonly district: PeriodDistrict;
+  /** This warehouse repeats its operator’s fascia on its approach-facing side. */
+  readonly warehouseFlankName?: boolean;
   /** 1 is the street frontage; 2-4 stand progressively farther back. */
   readonly row: 1 | 2 | 3 | 4;
   readonly side: PeriodSide;
@@ -93,9 +96,15 @@ export interface PeriodLandmark {
   readonly kind: 'marine-tower' | 'liner' | 'sakurada-gate' | 'hanzo-gate' | 'nijubashi' | PeriodLandmarkKind;
   /** Metres from the road edge to the near face, and the footprint along and across the road. */
   readonly clearance: number; readonly length: number; readonly depth: number;
+  /** A warehouse approached at its short end, with its long side extending away from the road. */
+  readonly gableToRoad?: boolean;
 }
 /** Route furniture placed by hand: footbridges (歩道橋) and blue guide signs (`guide` atlas index), by progress. */
 export interface PeriodStreetPlan {
+  /** Club meets have supporters by the start line. Working streets keep their regular pedestrians. */
+  readonly raceCrowds?: boolean;
+  /** Position of a street-facing warehouse with its name painted on its flank. */
+  readonly namedWarehouse?: { readonly p: number; readonly side: PeriodSide };
   readonly footbridges: readonly number[]; readonly guides: readonly { readonly p: number; readonly sign: number }[];
   /** Great structures that straddle the road: Heian Jingū's torii over Jingū-michi, a concrete tied-arch bridge of
    * `span` metres (Hakone's Asahi-bashi and Chitose-bashi), or a railway's girder crossing overhead (Deyama). */
@@ -116,7 +125,7 @@ export interface PeriodStreetPlan {
   /** Structures that run along the road (road-structures.ts): a rock shed over it, open to `side` (Kanrei-dōmon); a
    * railway viaduct beside it on `side`, `clearance` metres beyond the road edge (the Yamashita Rinkō line); or a
    * street tramway's double track down the middle of it under its trolley wires (the Keishin line on Sanjō-dōri). */
-  readonly galleries?: readonly { readonly from: number; readonly to: number; readonly kind: 'rock-shed' | 'viaduct' | 'tram-track'; readonly side: PeriodSide; readonly clearance?: number }[];
+  readonly galleries?: readonly { readonly from: number; readonly to: number; readonly kind: 'rock-shed' | 'viaduct' | 'tram-track' | 'freight-sidings'; readonly side: PeriodSide; readonly clearance?: number }[];
   /** Small roadside boards, such as Irohazaka's numbered kana at each curve. */
   readonly markers?: readonly { readonly p: number; readonly side: PeriodSide; readonly text: string }[];
   /** Progress ranges (metres, start and end) carpeted with fallen maple leaves, their open verges thick with autumn
@@ -405,6 +414,47 @@ export function arcadeBankAt(style: number, p: number, side: PeriodSide): number
   if (i > 0 && p < stretches[i - 1]!.to + 80) return ease(value(i - 1), value(i), stretches[i - 1]!.to);
   return value(i);
 }
+// The island begins at the far abutment of Bankoku-bashi and ends at the near abutment of Shinkō-bashi.
+export const SHINKO_FREIGHT_YARD = { from: shinkoStation(965) + 15, to: shinkoStation(1595) - 25 } as const;
+
+/** The painted shore beyond the freight sheds eases down over 45 m inside each bridge landing. */
+export function shinkoYardSky(progress: number): number {
+  const inside = Math.min(progress - SHINKO_FREIGHT_YARD.from, SHINKO_FREIGHT_YARD.to - progress);
+  const t = Math.min(1, Math.max(0, inside / 45));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * The harbor's original furniture was measured along the Arcade road. On the 1986 pier, map each structure to its
+ * corresponding station and look up each side's district and terrain in the authored distances.
+ */
+export function arcadePeriodScenery(style: number, revision?: ArcadeRoadRevision) {
+  const revised = style === 1 && revision === SHINKO_1986;
+  const authored = (p: number) => revised ? originalHarborStation(p) : p;
+  const districtAt = (p: number, side: PeriodSide): PeriodDistrict =>
+    revised && p >= SHINKO_FREIGHT_YARD.from && p < SHINKO_FREIGHT_YARD.to ? 'freight-yard' : arcadeDistrictAt(style, authored(p), side);
+  const bankAt = (p: number, side: PeriodSide) => arcadeBankAt(style, authored(p), side);
+  const crossings = ARCADE_1986_CROSSINGS[style] ?? [], landmarks = ARCADE_1986_LANDMARKS[style] ?? [];
+  const street = ARCADE_1986_STREET[style];
+  if (!revised || !street) return { districtAt, bankAt, crossings, landmarks, street };
+
+  const movePoint = <T extends { readonly p: number }>(item: T) => ({ ...item, p: shinkoStation(item.p) });
+  const moveRange = <T extends { readonly from: number; readonly to: number }>(item: T) =>
+    ({ ...item, from: shinkoStation(item.from), to: shinkoStation(item.to) });
+  return {
+    districtAt, bankAt, crossings: crossings.map(movePoint),
+    landmarks: landmarks.map(item => item.kind === 'red-brick'
+      ? { ...movePoint(item), gableToRoad: true, clearance: 17 } : movePoint(item)),
+    street: { ...street, footbridges: street.footbridges.map(shinkoStation), guides: street.guides.map(movePoint),
+      // The first cargo warehouse on the mainland approach, facing the driver coming off Shinkō Bridge.
+      namedWarehouse: { p: 1462, side: -1 as const },
+      // The truck lane follows the landward edge of the yard. The tracks lie alongside it until the warehouse turn.
+      arches: street.arches?.filter(arch => arch.kind !== 'level-crossing').map(movePoint),
+      galleries: [{ from: 1050, to: 1215, side: 1, clearance: 10, kind: 'freight-sidings' } as const,
+        ...(street.galleries ?? []).map(moveRange)], markers: street.markers?.map(movePoint),
+      seaPark: street.seaPark && moveRange(street.seaPark) }
+  };
+}
 /** The real place an Arcade course is passing, for notes and the HUD. */
 export function arcadePlaceAt(style: number, p: number): string {
   const stretches = ARCADE_1986_STRETCHES[style] ?? [];
@@ -429,11 +479,12 @@ const TYPOLOGIES: Readonly<Record<PeriodTypology, TypologySpec>> = {
   ryokan: { width: [12, 24], depth: [10, 14], storeys: [2, 4], setback: [3.6, 6] },
   hotel: { width: [16, 30], depth: [11, 15], storeys: [4, 8], setback: [4, 7] },
   house: { width: [7, 11], depth: [7, 10], storeys: [1, 2], setback: [4.5, 7.5] },
+  'port-office': { width: [10, 19], depth: [8, 13], storeys: [1, 2], setback: [4, 8] },
   warehouse: { width: [14, 36], depth: [16, 28], storeys: [1, 3], setback: [3.6, 8] },
   containers: { width: [18, 36], depth: [14, 24], storeys: [1, 4], setback: [4, 8] },
 };
 /** Typologies whose storeys always come from their own envelope, never a tall back row's. */
-const LOW: ReadonlySet<PeriodTypology> = new Set(['shophouse', 'machiya', 'station', 'parking', 'pachinko', 'ryokan', 'house', 'warehouse', 'containers']);
+const LOW: ReadonlySet<PeriodTypology> = new Set(['shophouse', 'machiya', 'station', 'parking', 'pachinko', 'ryokan', 'house', 'warehouse', 'containers', 'port-office']);
 type Weights = Partial<Record<PeriodTypology, number>>;
 interface RowSpec { readonly weights: Weights; readonly clearance: Range; readonly storeys?: Range; readonly scale?: number }
 interface DistrictSpec { readonly alley: number; readonly rows: readonly RowSpec[] }
@@ -482,6 +533,12 @@ const DISTRICTS: Readonly<Record<PeriodDistrict, DistrictSpec>> = {
     { weights: { machiya: 34, shophouse: 28, ryokan: 20, house: 10, parking: 5, station: 3 }, clearance: [0, 0] },
     { weights: { ryokan: 40, house: 40, machiya: 20 }, clearance: [15, 20] },
   ] },
+  // Shinkō's freight station and bonded warehouses. The yards continue behind the sheds on both sides of the lane.
+  'freight-yard': { alley: .6, rows: [
+    { weights: { warehouse: 74, containers: 12, 'port-office': 7, parking: 7 }, clearance: [0, 0] },
+    { weights: { warehouse: 72, containers: 28 }, clearance: [28, 44] },
+    { weights: { warehouse: 82, containers: 18 }, clearance: [55, 82] },
+  ] },
   harbour: { alley: .2, rows: [
     { weights: { warehouse: 56, containers: 22, office: 8, parking: 8, station: 3, zakkyo: 3 }, clearance: [0, 0] },
     { weights: { warehouse: 60, containers: 40 }, clearance: [26, 44] },
@@ -526,38 +583,68 @@ function pick<T extends string>(random: () => number, weights: Partial<Record<T,
 
 type Box = { minX: number; maxX: number; minZ: number; maxZ: number };
 type Segment = { a: PeriodCityPose; b: PeriodCityPose };
+const GRID_SIZE = 32;
 class Grid<T> {
-  private readonly cells = new Map<string, T[]>();
-  private visit(box: Box, fn: (key: string) => void): void {
-    for (let x = Math.floor(box.minX / 32); x <= Math.floor(box.maxX / 32); x++)
-      for (let z = Math.floor(box.minZ / 32); z <= Math.floor(box.maxZ / 32); z++) fn(`${x}:${z}`);
+  private readonly columns = new Map<number, Map<number, T[]>>();
+
+  add(value: T, box: Box): void {
+    const maxX = Math.floor(box.maxX / GRID_SIZE), minZ = Math.floor(box.minZ / GRID_SIZE), maxZ = Math.floor(box.maxZ / GRID_SIZE);
+    for (let x = Math.floor(box.minX / GRID_SIZE); x <= maxX; x++) {
+      let column = this.columns.get(x);
+      if (!column) this.columns.set(x, column = new Map());
+      for (let z = minZ; z <= maxZ; z++) {
+        const cell = column.get(z);
+        if (cell) cell.push(value);
+        else column.set(z, [value]);
+      }
+    }
   }
-  add(value: T, box: Box): void { this.visit(box, key => { const values = this.cells.get(key) ?? []; values.push(value); this.cells.set(key, values); }); }
-  query(box: Box): T[] { const values = new Set<T>(); this.visit(box, key => { for (const item of this.cells.get(key) ?? []) values.add(item); }); return [...values]; }
+
+  at(x: number, z: number): readonly T[] {
+    return this.columns.get(Math.floor(x / GRID_SIZE))?.get(Math.floor(z / GRID_SIZE)) ?? [];
+  }
+
+  /** Test candidates in place. A shape spanning cells can be visited more than once, so the predicate must be pure. */
+  some(box: Box, intersects: (item: T) => boolean): boolean {
+    const maxX = Math.floor(box.maxX / GRID_SIZE), minZ = Math.floor(box.minZ / GRID_SIZE), maxZ = Math.floor(box.maxZ / GRID_SIZE);
+    for (let x = Math.floor(box.minX / GRID_SIZE); x <= maxX; x++) {
+      const column = this.columns.get(x);
+      if (!column) continue;
+      for (let z = minZ; z <= maxZ; z++) {
+        const cell = column.get(z);
+        if (!cell) continue;
+        for (const item of cell) if (intersects(item)) return true;
+      }
+    }
+    return false;
+  }
 }
 const indices = new WeakMap<PeriodCityLayout, Grid<PeriodFootprint>>();
 /** Each layout's canal channels (PeriodCanal): lots keep off them; trees keep only their trunks off them. */
 const canalIndices = new WeakMap<PeriodCityLayout, Grid<PeriodFootprint>>();
 const roadIndices = new WeakMap<PeriodCityLayout, Grid<Segment>>();
 
-function boxOf(f: PeriodFootprint, margin = 0): Box {
-  const c = Math.abs(Math.cos(f.yaw)), s = Math.abs(Math.sin(f.yaw));
+function boxOf(f: PeriodFootprint, margin = 0, cos = Math.cos(f.yaw), sin = Math.sin(f.yaw)): Box {
+  const c = Math.abs(cos), s = Math.abs(sin);
   const x = c * f.halfX + s * f.halfZ + margin, z = s * f.halfX + c * f.halfZ + margin;
   return { minX: f.x - x, maxX: f.x + x, minZ: f.z - z, maxZ: f.z + z };
 }
 /** A world point in the footprint's local frame. */
-function local(x: number, z: number, f: PeriodFootprint): { x: number; z: number } {
-  const dx = x - f.x, dz = z - f.z, c = Math.cos(f.yaw), s = Math.sin(f.yaw);
+function local(x: number, z: number, f: PeriodFootprint, c = Math.cos(f.yaw), s = Math.sin(f.yaw)): { x: number; z: number } {
+  const dx = x - f.x, dz = z - f.z;
   return { x: dx * c - dz * s, z: dx * s + dz * c };
 }
-function overlaps(a: PeriodFootprint, b: PeriodFootprint, margin: number): boolean {
+function overlaps(a: PeriodFootprint, b: PeriodFootprint, margin: number, cosA: number, sinA: number): boolean {
   const dx = b.x - a.x, dz = b.z - a.z;
-  for (const yaw of [a.yaw, b.yaw]) for (const axis of [[Math.cos(yaw), -Math.sin(yaw)], [Math.sin(yaw), Math.cos(yaw)]] as const) {
-    const radius = (f: PeriodFootprint) => Math.abs(axis[0] * Math.cos(f.yaw) - axis[1] * Math.sin(f.yaw)) * f.halfX
-      + Math.abs(axis[0] * Math.sin(f.yaw) + axis[1] * Math.cos(f.yaw)) * f.halfZ;
-    if (Math.abs(dx * axis[0] + dz * axis[1]) >= radius(a) + radius(b) + margin) return false;
-  }
-  return true;
+  const cosB = Math.cos(b.yaw), sinB = Math.sin(b.yaw);
+  // Both rectangles are orthogonal. The four separating axes share the same two absolute cross-frame projections.
+  // Keep the measured squared axis lengths so nearly touching lots round as they do in a full projection.
+  const lengthA2 = cosA * cosA + sinA * sinA, lengthB2 = cosB * cosB + sinB * sinB;
+  const dot = Math.abs(cosA * cosB + sinA * sinB), cross = Math.abs(cosA * sinB - sinA * cosB);
+  return !(Math.abs(dx * cosA - dz * sinA) >= lengthA2 * a.halfX + (dot * b.halfX + cross * b.halfZ) + margin
+    || Math.abs(dx * sinA + dz * cosA) >= lengthA2 * a.halfZ + (cross * b.halfX + dot * b.halfZ) + margin
+    || Math.abs(dx * cosB - dz * sinB) >= (dot * a.halfX + cross * a.halfZ) + lengthB2 * b.halfX + margin
+    || Math.abs(dx * sinB + dz * cosB) >= (cross * a.halfX + dot * a.halfZ) + lengthB2 * b.halfZ + margin);
 }
 function segmentHitsBox(a: { x: number; z: number }, b: { x: number; z: number }, halfX: number, halfZ: number): boolean {
   let low = 0, high = 1;
@@ -570,12 +657,11 @@ function segmentHitsBox(a: { x: number; z: number }, b: { x: number; z: number }
   return true;
 }
 /** Conservative: the road capsule plus its 1.67 m sidewalk never meets a lot. */
-function hitsRoad(f: PeriodFootprint, roads: Grid<Segment>): boolean {
-  for (const { a, b } of roads.query(boxOf(f, 10))) {
+function hitsRoad(f: PeriodFootprint, roads: Grid<Segment>, c: number, s: number): boolean {
+  return roads.some(boxOf(f, 10, c, s), ({ a, b }) => {
     const radius = Math.max(a.width, b.width) + 1.75;
-    if (segmentHitsBox(local(a.x, a.z, f), local(b.x, b.z, f), f.halfX + radius, f.halfZ + radius)) return true;
-  }
-  return false;
+    return segmentHitsBox(local(a.x, a.z, f, c, s), local(b.x, b.z, f, c, s), f.halfX + radius, f.halfZ + radius);
+  });
 }
 export function poseAt(course: PeriodCityCourse, value: number): PeriodCityPose {
   const poses = course.poses, p = course.circuit ? mod(value, course.length) : clamp(value, poses[0]!.p, poses.at(-1)!.p);
@@ -618,17 +704,24 @@ export function periodCityRouteFrame(course: PeriodCityCourse, reach: number): (
     segments.add({ a, b }, { minX: Math.min(a.x, b.x) - r, maxX: Math.max(a.x, b.x) + r, minZ: Math.min(a.z, b.z) - r, maxZ: Math.max(a.z, b.z) + r });
   }
   return (x, z) => {
-    let best: { p: number; lateral: number; width: number; distance: number } | null = null;
-    for (const { a, b } of segments.query({ minX: x, maxX: x, minZ: z, maxZ: z })) {
+    let nearest: Segment | null = null, bestDistance = Infinity, bestT = 0, offsetX = 0, offsetZ = 0;
+    for (const segment of segments.at(x, z)) {
+      const { a, b } = segment;
       const dx = b.x - a.x, dz = b.z - a.z, length2 = dx * dx + dz * dz || 1;
       const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / length2, 0, 1), px = a.x + dx * t, pz = a.z + dz * t;
-      const distance = Math.hypot(x - px, z - pz);
-      if (best && distance >= best.distance) continue;
-      const heading = a.heading + (mod(b.heading - a.heading + Math.PI, TAU) - Math.PI) * t;
-      best = { p: a.p + (b.p - a.p) * t, lateral: (x - px) * Math.cos(heading) - (z - pz) * Math.sin(heading),
-        width: a.width + (b.width - a.width) * t, distance };
+      const ox = x - px, oz = z - pz;
+      // Each component bounds the distance from below. Equality keeps the earlier leg at a crossing.
+      if (nearest && (Math.abs(ox) >= bestDistance || Math.abs(oz) >= bestDistance)) continue;
+      const distance = Math.hypot(ox, oz);
+      if (nearest && distance >= bestDistance) continue;
+      nearest = segment; bestDistance = distance; bestT = t; offsetX = ox; offsetZ = oz;
     }
-    return best ? { p: best.p, side: best.lateral < 0 ? -1 : 1, beyond: Math.abs(best.lateral) - best.width } : null;
+    if (!nearest) return null;
+    const { a, b } = nearest;
+    const heading = a.heading + (mod(b.heading - a.heading + Math.PI, TAU) - Math.PI) * bestT;
+    const lateral = offsetX * Math.cos(heading) - offsetZ * Math.sin(heading);
+    const width = a.width + (b.width - a.width) * bestT;
+    return { p: a.p + (b.p - a.p) * bestT, side: lateral < 0 ? -1 : 1, beyond: Math.abs(lateral) - width };
   };
 }
 
@@ -709,8 +802,9 @@ export function crossingFootprint(course: PeriodCityCourse, crossing: PeriodCros
 
 /** A landmark's reserved footprint (local X along the road, local -Z toward it). */
 export function landmarkFootprint(course: PeriodCityCourse, landmark: PeriodLandmark): PeriodFootprint {
-  const at = poseAt(course, landmark.p), yaw = at.heading + (landmark.side < 0 ? -Math.PI / 2 : Math.PI / 2);
-  const lateral = landmark.side * (at.width + landmark.clearance + landmark.depth / 2);
+  const at = poseAt(course, landmark.p), front = at.heading + landmark.side * Math.PI / 2;
+  const yaw = landmark.gableToRoad ? front + Math.PI / 2 : front;
+  const lateral = landmark.side * (at.width + landmark.clearance + (landmark.gableToRoad ? landmark.length : landmark.depth) / 2);
   return { x: at.x + Math.cos(at.heading) * lateral, z: at.z - Math.sin(at.heading) * lateral, yaw, halfX: landmark.length / 2, halfZ: landmark.depth / 2 };
 }
 
@@ -727,31 +821,35 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
   const start = course.circuit ? 0 : course.poses[0]!.p, end = course.circuit ? course.length : course.poses.at(-1)!.p;
   const lots: PeriodLot[] = [], open: PeriodOpenRun[] = [];
   const stats = { attempts: 0, placed: 0, road: 0, occupied: 0, grade: 0 };
+  const namedWarehouse = options.street?.namedWarehouse;
   let forestVerge: (x: number, z: number) => boolean = () => false;
   const place = (row: 1 | 2 | 3 | 4, side: PeriodSide, p: number, typology: PeriodTypology, district: PeriodDistrict,
     width: number, depth: number, storeys: number, clearances: readonly number[], seed: number): boolean => {
     stats.attempts++;
     const at = poseAt(course, p), yaw = at.heading + (side < 0 ? -Math.PI / 2 : Math.PI / 2);
+    const cos = Math.cos(yaw), sin = Math.sin(yaw);
     for (const clearance of clearances) {
       const lateral = side * (at.width + clearance);
       const x = at.x + Math.cos(at.heading) * lateral, z = at.z - Math.sin(at.heading) * lateral;
       // The footprint centre is half a depth behind the facade.
-      const footprint = { x: x + Math.sin(yaw) * depth / 2, z: z + Math.cos(yaw) * depth / 2, yaw, halfX: width / 2, halfZ: depth / 2 };
-      if (hitsRoad(footprint, roads)) { stats.road++; continue; }
-      if (occupied.query(boxOf(footprint, .3)).some(other => overlaps(footprint, other, .3))
-        || canals.query(boxOf(footprint, .3)).some(other => overlaps(footprint, other, .3))) { stats.occupied++; continue; }
+      const footprint = { x: x + sin * depth / 2, z: z + cos * depth / 2, yaw, halfX: width / 2, halfZ: depth / 2 };
+      if (hitsRoad(footprint, roads, cos, sin)) { stats.road++; continue; }
+      const bounds = boxOf(footprint, .3, cos, sin), intersects = (other: PeriodFootprint) => overlaps(footprint, other, .3, cos, sin);
+      if (occupied.some(bounds, intersects) || canals.some(bounds, intersects)) { stats.occupied++; continue; }
       let low = Infinity, high = -Infinity, missing = false;
       for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0], [0, -1]] as const) {
-        const gx = footprint.x + Math.cos(yaw) * u * width / 2 * .96 + Math.sin(yaw) * v * depth / 2 * .96;
-        const gz = footprint.z - Math.sin(yaw) * u * width / 2 * .96 + Math.cos(yaw) * v * depth / 2 * .96;
+        const gx = footprint.x + cos * u * width / 2 * .96 + sin * v * depth / 2 * .96;
+        const gz = footprint.z - sin * u * width / 2 * .96 + cos * v * depth / 2 * .96;
         const y = forestVerge(gx, gz) ? null : options.groundHeightAt(gx, gz);
         if (y === null) { missing = true; break; }
         low = Math.min(low, y); high = Math.max(high, y);
       }
       if (missing || high - low > (row === 1 ? 2.6 : 4)) { stats.grade++; continue; }
-      const lot: PeriodLot = { id: `${row}:${side}:${Math.round(p * 10)}`, seed, typology, district, row, side,
+      const named = namedWarehouse && row === 1 && side === namedWarehouse.side && typology === 'warehouse'
+        && Math.abs(p - namedWarehouse.p) < width / 2;
+      const lot: PeriodLot = { id: `${row}:${side}:${Math.round(p * 10)}`, seed, typology, district, row, side, ...(named ? { warehouseFlankName: true } : {}),
         p: course.circuit ? mod(p, course.length) : p, x, z, yaw, clearance, width, depth, storeys, base: low, rise: high - low, footprint };
-      lots.push(lot); occupied.add(footprint, boxOf(footprint)); stats.placed++;
+      lots.push(lot); occupied.add(footprint, boxOf(footprint, 0, cos, sin)); stats.placed++;
       return true;
     }
     return false;
@@ -774,6 +872,7 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
   for (const gallery of options.street?.galleries ?? []) for (let p = gallery.from; p < gallery.to; p += 10) {
     const width = poseAt(course, p + 5).width;
     if (gallery.kind === 'rock-shed') reserve(p + 5, 0, 5.2, width + 21);
+    else if (gallery.kind === 'freight-sidings') reserve(p + 5, gallery.side * (width + (gallery.clearance ?? 10)), 5.2, 3.7);
     else if (gallery.kind === 'viaduct') reserve(p + 5, gallery.side * (width + (gallery.clearance ?? 6)), 5.2, 2.7);
   }
   for (const arch of options.street?.arches ?? []) {
@@ -847,12 +946,12 @@ export function periodCityReach(layout: PeriodCityLayout, p: number, side: Perio
   const cx = Math.cos(at.heading) * side, cz = -Math.sin(at.heading) * side;
   for (let e = 6; e <= max; e += 3) {
     const x = at.x + cx * (at.width + e), z = at.z + cz * (at.width + e);
-    for (const { a, b } of roads.query({ minX: x - 1, maxX: x + 1, minZ: z - 1, maxZ: z + 1 })) {
+    if (roads.some({ minX: x - 1, maxX: x + 1, minZ: z - 1, maxZ: z + 1 }, ({ a, b }) => {
       const near = layout.course.circuit ? Math.abs(mod(a.p - at.p + layout.course.length / 2, layout.course.length) - layout.course.length / 2) : Math.abs(a.p - at.p);
-      if (near < 40) continue;
+      if (near < 40) return false;
       const dx = b.x - a.x, dz = b.z - a.z, t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-      if (Math.hypot(x - a.x - dx * t, z - a.z - dz * t) < Math.max(a.width, b.width) + 5) return Math.max(0, e - 6);
-    }
+      return Math.hypot(x - a.x - dx * t, z - a.z - dz * t) < Math.max(a.width, b.width) + 5;
+    })) return Math.max(0, e - 6);
   }
   return max;
 }
@@ -866,14 +965,14 @@ export function periodCityOpenAt(layout: PeriodCityLayout, p: number, side: Peri
 /** Keep trees, understory and lamps out of every placed building. */
 export function periodCityPlantingClear(layout: PeriodCityLayout, x: number, z: number, radius: number): boolean {
   const grid = indices.get(layout), reach = radius + .4;
-  const nearby = grid?.query({ minX: x - reach, maxX: x + reach, minZ: z - reach, maxZ: z + reach }) ?? layout.lots.map(lot => lot.footprint);
+  const area = (r: number): Box => ({ minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r });
   const clear = (f: PeriodFootprint, r: number) => {
     const point = local(x, z, f);
     return Math.hypot(Math.max(0, Math.abs(point.x) - f.halfX), Math.max(0, Math.abs(point.z) - f.halfZ)) >= r;
   };
-  if (!nearby.every(f => clear(f, reach))) return false;
+  if (grid ? grid.some(area(reach), f => !clear(f, reach)) : layout.lots.some(lot => !clear(lot.footprint, reach))) return false;
   // A canal keeps only a tree's trunk off its channel: on its banks the crowns lean over the water, as the cherries along
   // the Biwa canal do.
   const trunk = Math.min(radius, 1.1) + .4, canals = canalIndices.get(layout);
-  return !canals || canals.query({ minX: x - trunk, maxX: x + trunk, minZ: z - trunk, maxZ: z + trunk }).every(f => clear(f, trunk));
+  return !canals?.some(area(trunk), f => !clear(f, trunk));
 }

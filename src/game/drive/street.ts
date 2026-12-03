@@ -78,9 +78,9 @@ export class DriveStreetSession {
   readonly roster: number;
   readonly #actions: number[][] = [];
   readonly #skins: readonly number[];
-  constructor(track: CompiledStreetTrack, objects: readonly StreetObject[], roster: number, skins: readonly number[]) {
+  constructor(track: CompiledStreetTrack, objects: readonly StreetObject[], roster: number, skins: readonly number[], race = streetDriveRace(track, objects, roster)) {
     this.track = track; this.roster = roster; this.#skins = skins;
-    this.race = streetDriveRace(track, objects, roster);
+    this.race = race;
   }
   get state(): DriveStreetState { return driveStreetState(this.race, this.track, this.#skins); }
   get actions(): readonly (readonly number[])[] { return this.#actions; }

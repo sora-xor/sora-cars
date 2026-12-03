@@ -7,7 +7,7 @@ import { resolveStoryShot } from '../src/game/story-scenes';
 import { CUTSCENE_CUE_SHEETS, resolveCutsceneCue } from '../src/game/music-cues';
 import { MUSIC_LIBRARY, makeScore } from '../src/game/music-score';
 import { STORY_THEMES } from '../src/game/music-themes';
-import { PLACE_THEMES, PLACE_THEME_BASE, storyScore, storySong } from '../src/game/story-place-themes';
+import { DELIVERY_THEME_TRACK, PLACE_THEMES, PLACE_THEME_BASE, storyScore, storySong } from '../src/game/story-place-themes';
 
 /** Cue sheets and cue tests address chapters by stable id, not by place in play order. */
 const byId = (id: number) => CHAPTERS.find(chapter => chapter.id === id)!;
@@ -29,7 +29,7 @@ test('sixteen new compositions have distinct written melodic, harmonic and rhyth
   assert.equal(melodicFingerprints.size, 16, 'the playable themes are not transpositions of each other');
 });
 
-test('all 34 screenplay sequences have deliberate cues and every camera cut changes arrangement', () => {
+test('all screenplay sequences have deliberate cues and every camera cut changes arrangement', () => {
   assert.equal(CUTSCENE_CUE_SHEETS.length, CHAPTERS.length);
   const used = new Set<number>();
   for (const chapter of CHAPTERS) for (const phase of ['intro', 'victory'] as const) {
@@ -55,10 +55,10 @@ test('all 34 screenplay sequences have deliberate cues and every camera cut chan
   assert.deepEqual([...used].sort((a, b) => a - b), [...Array.from({ length: 16 }, (_, i) => i + 9), ...PLACE_THEMES.map((_, i) => PLACE_THEME_BASE + i)]);
 });
 
-test('each street-race chapter has its own town theme, outside the released soundtrack', () => {
-  assert.equal(PLACE_THEMES.length, 5);
-  assert.equal(MUSIC_LIBRARY.length, 25, 'the downloadable soundtrack is unchanged');
-  for (const key of ['hookA', 'hookB', 'verse', 'chorus'] as const) assert.equal(new Set([...STORY_THEMES, ...PLACE_THEMES].map(theme => JSON.stringify(theme[key]))).size, 21, `every ${key} is its own`);
+test('each road chapter has its own score in the story cue numbering', () => {
+  assert.equal(PLACE_THEMES.length, 6);
+  assert.equal(MUSIC_LIBRARY.length, 25, 'the original 25 tracks retain their cue numbers');
+  for (const key of ['hookA', 'hookB', 'verse', 'chorus'] as const) assert.equal(new Set([...STORY_THEMES, ...PLACE_THEMES].map(theme => JSON.stringify(theme[key]))).size, STORY_THEMES.length + PLACE_THEMES.length, `every ${key} is its own`);
   for (const [index, theme] of PLACE_THEMES.entries()) {
     const score = storyScore(PLACE_THEME_BASE + index);
     assert.equal(score.beats, 256, `${theme.name} is a full 64-bar composition`); assert.equal(score.patches?.length, 4);
@@ -66,10 +66,28 @@ test('each street-race chapter has its own town theme, outside the released soun
     assert.ok(!MUSIC_LIBRARY.some(song => song.file === theme.file));
   }
   // Each town's introduction opens on its own theme or the story theme it answers.
-  for (const [id, theme] of [[12, 0], [13, 1], [14, 2], [16, 4]] as const) assert.equal(CUTSCENE_CUE_SHEETS[id]!.intro[0]!.track, PLACE_THEME_BASE + theme);
+  for (const [id, theme] of [[12, 0], [13, 1], [14, 2], [16, 4], [17, 5]] as const) assert.equal(CUTSCENE_CUE_SHEETS[id]!.intro[0]!.track, PLACE_THEME_BASE + theme);
   const audio = new GameAudio(), shot = resolveStoryShot(byId(13).intro, 0);
   audio.setCutsceneCue(resolveCutsceneCue(13, 'intro', 0, shot));
   assert.equal(audio.musicState.title, 'Kudan Before Dawn'); assert.equal(audio.musicState.file, 'kudan-before-dawn');
+});
+
+test('Daichi’s breakfast tune returns from the promise through the delivery and the missed meal', () => {
+  const cue = (chapter: number, phase: 'intro' | 'victory', line: number) =>
+    resolveCutsceneCue(chapter, phase, line, resolveStoryShot(byId(chapter)[phase], line));
+  assert.equal(cue(3, 'intro', 16).track, DELIVERY_THEME_TRACK);
+  assert.equal(cue(3, 'victory', 16).track, null);
+  assert.equal(cue(17, 'intro', 0).track, DELIVERY_THEME_TRACK);
+  assert.equal(cue(17, 'victory', 3).track, null);
+  const audio = new GameAudio();
+  audio.setCutsceneCue(cue(17, 'victory', 3));
+  audio.setCutsceneCue(cue(17, 'victory', 4));
+  assert.equal(audio.musicState.file, 'two-places-set');
+  assert.equal(audio.musicState.entryBeat, 128);
+  assert.equal(audio.musicState.mood, 'tender');
+  assert.equal(cue(9, 'victory', 5).track, DELIVERY_THEME_TRACK);
+  assert.equal(cue(10, 'victory', 7).entryBeat, 192);
+  assert.equal(cue(7, 'victory', 10).track, null);
 });
 
 test('returning themes enter developed phrases while Jun’s song grows from first note to premiere', () => {
@@ -99,12 +117,30 @@ test('returning themes enter developed phrases while Jun’s song grows from fir
   assert.equal(audio.musicState.entryBeat, 0); assert.equal(audio.musicState.requestedEntryBeat, 0, 'the music library plays complete songs');
 });
 
+test('the dial changes the level of one continuous song on the ride from Hakone', () => {
+  const audio = new GameAudio(), lines = byId(6).victory;
+  const states = [0, 1, 2, 3, 4].map(index => {
+    audio.setCutsceneCue(resolveCutsceneCue(6, 'victory', index, resolveStoryShot(lines, index)));
+    return audio.musicState;
+  });
+  const [radio, low, waiting, up, blackout] = states;
+  assert.equal(radio!.file, 'one-umbrella-two-chairs');
+  assert.deepEqual(waiting, low);
+  assert.ok(low!.stems.every((gain, index) => gain < radio!.stems[index]! / 10));
+  assert.deepEqual(up!.stems, radio!.stems);
+  assert.equal(up!.file, radio!.file);
+  assert.equal(up!.transitions, radio!.transitions);
+  assert.equal(up!.startedAt, radio!.startedAt);
+  assert.equal(blackout!.silent, true);
+  assert.equal(blackout!.transition, 'powerdown');
+});
+
 test('betrayal, intimate rain, public repair and consensual confession have separate intended music', () => {
   const cue = (chapter: number, phase: 'intro' | 'victory', line: number) => resolveCutsceneCue(chapter, phase, line, resolveStoryShot(byId(chapter)[phase], line));
   assert.equal(MUSIC_LIBRARY[cue(4, 'intro', 6).track!]!.file, 'one-umbrella-two-chairs');
-  assert.equal(MUSIC_LIBRARY[cue(6, 'victory', 3).track!]!.file, 'dead-air-confession');
-  assert.equal(cue(6, 'victory', 3).mood, 'tense');
-  assert.equal(cue(6, 'victory', 6).mood, 'grief');
+  assert.equal(MUSIC_LIBRARY[cue(6, 'victory', 7).track!]!.file, 'dead-air-confession');
+  assert.equal(cue(6, 'victory', 7).mood, 'tense');
+  assert.equal(cue(6, 'victory', 10).mood, 'grief');
   assert.equal(MUSIC_LIBRARY[cue(7, 'intro', 2).track!]!.file, 'borrowed-power-waltz');
   assert.equal(MUSIC_LIBRARY[cue(11, 'victory', 3).track!]!.file, 'jun-the-first-light');
   assert.equal(MUSIC_LIBRARY[cue(11, 'victory', 7).track!]!.file, 'side-b-press-record');
@@ -115,9 +151,9 @@ test('betrayal, intimate rain, public repair and consensual confession have sepa
 test('the score cuts on interruptions, swells into intimacy and falls silent where the story does', () => {
   const cue = (chapter: number, phase: 'intro' | 'victory', line: number) => resolveCutsceneCue(chapter, phase, line, resolveStoryShot(byId(chapter)[phase], line));
   // Two a.m.: the broadcast power dies, the room is dead air, then the betrayal creeps in.
-  assert.equal(cue(6, 'victory', 0).track, null); assert.equal(cue(6, 'victory', 0).transition, 'powerdown');
-  assert.equal(cue(6, 'victory', 1).track, null);
-  assert.equal(MUSIC_LIBRARY[cue(6, 'victory', 2).track!]!.file, 'dead-air-confession'); assert.equal(cue(6, 'victory', 2).transition, 'slow');
+  assert.equal(cue(6, 'victory', 4).track, null); assert.equal(cue(6, 'victory', 4).transition, 'powerdown');
+  assert.equal(cue(6, 'victory', 5).track, null);
+  assert.equal(MUSIC_LIBRARY[cue(6, 'victory', 6).track!]!.file, 'dead-air-confession'); assert.equal(cue(6, 'victory', 6).transition, 'slow');
   assert.equal(cue(4, 'victory', 5).transition, 'cut', 'the sponsor’s call interrupts the umbrella scene');
   assert.equal(cue(9, 'intro', 8).transition, 'cut', 'returning the key is decisive');
   // Ren leaves silence after Jun's song; Aki speaks into it, and the love theme answers.
@@ -126,14 +162,14 @@ test('the score cuts on interruptions, swells into intimacy and falls silent whe
   assert.equal(MUSIC_LIBRARY[cue(11, 'victory', 6).track!]!.file, 'side-b-press-record'); assert.equal(cue(11, 'victory', 6).transition, 'slow');
   const audio = new GameAudio();
   audio.setCutsceneCue(cue(6, 'intro', 13)); const playing = audio.musicState;
-  audio.setCutsceneCue(cue(6, 'victory', 0));
+  audio.setCutsceneCue(cue(6, 'victory', 4));
   assert.equal(audio.musicState.silent, true); assert.equal(audio.musicState.track, null);
   assert.equal(audio.musicState.transitions, playing.transitions + 1);
-  audio.setCutsceneCue(cue(6, 'victory', 1));
+  audio.setCutsceneCue(cue(6, 'victory', 5));
   assert.equal(audio.musicState.silent, true); assert.equal(audio.musicState.transitions, playing.transitions + 1, 'a held silence changes nothing');
-  audio.setCutsceneCue(cue(6, 'victory', 2));
+  audio.setCutsceneCue(cue(6, 'victory', 6));
   assert.equal(audio.musicState.silent, false); assert.equal(audio.musicState.file, 'dead-air-confession'); assert.equal(audio.musicState.transition, 'slow');
-  audio.setCutsceneCue(cue(6, 'victory', 0)); audio.endCutscene();
+  audio.setCutsceneCue(cue(6, 'victory', 4)); audio.endCutscene();
   assert.equal(audio.musicState.silent, false, 'skipping out of a silence brings the last song back');
   assert.equal(audio.musicState.source, 'song');
 });

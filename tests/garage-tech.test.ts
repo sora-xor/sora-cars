@@ -160,6 +160,17 @@ test('no build reaches an engine bound, so no purchase is silently wasted', () =
   }
 });
 
+test('the opening purse buys sport tyres or a cage with either starter power part', () => {
+  const start = newGarage();
+  assert.equal(buyPart(start, 'chassis-tyres').money, 0);
+  for (const power of ['engine-intake', 'turbo-controller']) {
+    const cageFirst = buyPart(buyPart(start, 'body-cage'), power);
+    const cageLast = buyPart(buyPart(start, power), 'body-cage');
+    assert.equal(cageFirst.money, 0);
+    assert.deepEqual(cageFirst, cageLast);
+  }
+});
+
 test('buying spends prize money, a fork’s second option goes into storage and swaps in free, and the equal-cars switch restores stock', () => {
   const cost = (id: string) => techNode(id)!.cost, top = (id: string) => techNode(id)!.effects.topSpeed!;
   let save = newGarage();

@@ -1,20 +1,24 @@
 # Harbor Run — Yokohama's waterfront, Sakuragichō to Honmoku Pier, August 1986
 
-Research of 2026-11-11 for the Arcade course's real setting. The course is 7.2 km (three 2.4 km laps drawn end to
-end); course progress `p` is `100 + p` metres along the traced road (`yokohama-waterfront.road.json`): Sakuragichō
-station, Honchō-dōri over Benten-bashi (p ≈ 270), Bankoku-bashi (965) onto Shinkō Pier and its red-brick warehouses
-(1,445), back over Shinkō-bashi (1,595), past the Customs (1,875, back across the block on the right) to Kaigan-dōri
-and the Prefectural Office (1,930), Ōsanbashi (2,134), Yamashita Park-dōri (2,190–3,030), Yamashita-bashi (3,100),
-Shin-Yamashita under the Yamate bluff, a sharp left at Kominato (4,700), Honmoku Pier, and the Symbol Tower (7,439, in
-the run-off). Past Bankoku-bashi the sea is on the driver's left. GSI has no 1984–86 aerial layer here; the 1974–78
-and 1988–90 layers bracket the year. Nothing here is surveyed.
+Local practice and campaign races follow a 7.0 km course from Sakuragichō Station to Honmoku D Pier. Daichi’s brother knows Bankoku Bridge as the place where he gets to call the turns. After crossing the bridge, drivers turn along the southern edge of the Yokohama Port Station freight yard, pass the west end of Red Brick Warehouse No. 2, and head out over Shinkō Bridge. The rest of the route follows Kaigan-dōri, Yamashita Park-dōri and the road to Honmoku. [Period photographs and eyewitness account of the entrance](https://hama80s.exblog.jp/19199559/) · [Photographs and plan of the triangle between the two bridges](https://hama80s.exblog.jp/24795902/)
 
-The first trace (from just past Bankoku-bashi, `startM` 345) was routed by length alone and ran down two side streets
-and back (to the Customs, and at Yamashita-bashi) and along a residential lane parallel to Yamashita Park-dōri; that
-was harmless while the course kept RaceV1's bends, not once it took the real ones. The second trace keeps to the main
-roads and follows one-way carriageways; without its detours the road from Bankoku-bashi to D pier is 700 m shorter,
-so the course starts at Sakuragichō instead. Today's Shinkō Pier roads (Bankoku-bashi-dōri, Kokusai-ōdōri) were
-rebuilt for Minato Mirai and stand in for the pier's 1986 roads, which ran between sheds and rail sidings.
+## Reconstructing the pier road
+
+![North-up comparison of the reconstructed truck road, the old game alignment and the freight sidings](shinko-pier-alignment.png)
+
+The pale vehicle aisle, the fan of sidings immediately north of it and the short end of Warehouse No. 2 can be distinguished on GSI’s 1970s and late-1980s aerial layers. The photographer’s 1964 city-map overlay and ground-level pictures identify which arms of the junction carried trucks. The city archive lists August and December 1986 flights. Its public catalog does not specify which flight photographed these bridges. [Earlier GSI aerial](https://maps.gsi.go.jp/#17/35.4522/139.6408/&base=gazo1&ls=gazo1&disp=1) · [Later GSI aerial](https://maps.gsi.go.jp/#17/35.4522/139.6408/&base=gazo4&ls=gazo4&disp=1) · [GSI local flight index](https://cyberjapandata.gsi.go.jp/xyz/pp/14/14547/6464.geojson) · [Yokohama aerial catalog](https://net.jmc.or.jp/photo/aerialphotograph/yokohama.html)
+
+The reconstructed centreline carries roughly 10–15 m of horizontal uncertainty. Heights come from the modern GSI elevation model. On the eastern turn the western gable of Warehouse No. 2 stands about 23 m from the road centre. Two representative sidings on the driver’s left mark the yard. The aerials do not resolve a short spur crossing the turn. A 1982 photograph shows the piers and doors on the warehouse end facing the approach. [Warehouse No. 2 photographs](https://hama80s.exblog.jp/20725427/)
+
+| Place | Local race progress | Earlier course progress |
+|---|---:|---:|
+| Bankoku Bridge | 965 m | 965 m |
+| Yard entrance | 1,031 m | 1,025 m |
+| Warehouse No. 2 | 1,257 m | 1,445 m |
+| Shinkō Bridge | 1,411 m | 1,595 m |
+| Honmoku finish | 7,000 m | 7,200 m |
+
+The research file records the individual control points and their GSI ground heights. The build splices the pier into the existing trace, samples every 5 m and carries the change in distance downstream. Between the two joins, the older route measured 650 m and the reconstructed road measures about 460 m. The finish is rounded to the nearest 20 m profile station. RaceV1 and older driving-model recordings use the earlier 7.2 km route. The historical inventory below uses the earlier course stations as reference positions. [Control points](shinko-1986.json) · [Original waterfront trace](yokohama-waterfront.road.json)
 
 ## Sakuragichō to Bankoku-bashi in August 1986
 
@@ -31,7 +35,7 @@ Researched the same day for the new start (GSI `gazo1` and `gazo4` bracket the y
 | Honchō 4-chōme junction | 630–645 | A footbridge over it in the 1980s; the old Fuji Bank (1929) on the far corner [S22][S19] |
 | Silk Conditioning House ("Kiiken") | 685–805, left | 1926 (demolished 1990, façade replicated 1993): four storeys, cream window bays between dark brick-faced piers, a taller crested centre [S17][S18][S21] |
 | Bankoku-bashi | 950–980 | Second bridge, 1940, a low reinforced-concrete arch about 50 m long, deck renewed 1974; lighters in the canal [S10][S22] |
-| Shinkō landing | 1,050 | The Kisha-michi freight line crossed the road at grade into Shinkō's yard (freight to Yamashita ran until 1 November 1986) [S5][S6][S28] |
+| Shinkō landing | 1,050 | The Kisha-michi freight line fed the yard. The earlier game trace crossed the sidings here. The reconstructed truck aisle follows their south side. Freight to Yamashita ran until 1 November 1986 [S5][S6][S28] |
 
 No freight line crossed Honchō-dōri. Route 82 through Shin-Yamashita (Yamashita-bashi 1961) and the road from
 Kominato round to Honmoku Pier both existed; the Miharashi tunnel is a side link off the route. Not to be drawn for
@@ -65,8 +69,7 @@ Sources for this section: [S1] https://kanagawashimbun-archives.jp/kanaloco/phot
 - **Yamashita Rinkō freight line** (1965): from Shinkō Pier over the Shinkō-bashi rail truss, a viaduct past Customs and
   over the Ōsanbashi entrance, then a viaduct along the road-side edge of Yamashita Park to Yamashita Pier. Freight
   ended 1 Nov 1986, so it was still open; the park viaduct was removed in 2000 [13][14][16].
-- **Shinkō Pier**: the red-brick warehouses (No. 2 1911, No. 1 1913) were bonded warehouses until 1989; rails ran in the
-  roadway [17][18]. Shinkō-bashi: 1912 rail Warren truss beside the road bridge [19]. Bankoku-bashi: RC arch, 1940 [21].
+- **Shinkō Pier**: the red-brick warehouses (No. 2 1911, No. 1 1913) were bonded warehouses until 1989; rails served the cargo apron and ran beside the truck aisle on this course [17][18]. Shinkō-bashi: 1912 rail Warren truss beside the road bridge [19]. Bankoku-bashi: RC arch, 1940 [21].
   Minato Mirai 21 was an open reclamation site; Nippon Maru had been in her dock since 1985 [22].
 - **Shuto Expressway**: the Kariba Line ran from Ishikawachō JCT to the Shin-Yamashita ramps (2 Feb 1984) on a viaduct
   over the Nakamura and Hori rivers; nothing beyond until 1989 [23][24]. Yamashita-bashi dates from 1961 [25].

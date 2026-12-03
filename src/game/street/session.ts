@@ -85,6 +85,74 @@ function catalogConstants(objects: readonly StreetObject[]): Readonly<Record<str
   return Object.freeze(result);
 }
 
+// Only fully checked, detached bundle snapshots are keys. Keep the executor weakly
+// so a route used solely by the driving model does not retain native instruction buffers.
+interface PreparedRace {
+  readonly ports: readonly string[];
+  readonly initial: Readonly<Record<string, number>>;
+  executor: WeakRef<StreetGraphExecutor>;
+}
+const preparedRaces = new WeakMap<StreetRaceBundle, PreparedRace>();
+
+/** Capture the immutable data shared by sessions and local replay verification. */
+export function prepareStreetRace(bundle: StreetRaceBundle) {
+  const prepared = preparedRaces.get(bundle);
+  if (prepared) {
+    let execute = prepared.executor.deref();
+    if (!execute) {
+      execute = createStreetGraphExecutor(bundle.graph, bundle.track);
+      prepared.executor = new WeakRef(execute);
+    }
+    return { bundle, execute, ports: prepared.ports, initial: prepared.initial };
+  }
+  bundle = snapshotBundle(bundle);
+  streetObjectRecord(bundle, ['version', 'domain', 'roster', 'track', 'objects', 'graph', 'initialInputs', 'initialOutputs', 'sources', 'qualification']);
+  streetObjectRecord(bundle.qualification, ['proof', 'consensus', 'playability']);
+  if (bundle.version !== 1 || bundle.domain !== 'sora-cars.street-race-draft.v1'
+    || !Number.isInteger(bundle.roster) || bundle.roster < 2 || bundle.roster > 8
+    || bundle.qualification.proof !== false || bundle.qualification.consensus !== false
+    || bundle.qualification.playability !== false) throw new Error('Not a local draft street bundle.');
+  const catalog = snapshotStreetObjectCatalog(bundle.track, { version: 1, trackId: bundle.track.id, objects: bundle.objects });
+  bundle = Object.freeze({ ...bundle, objects: catalog.objects });
+  const execute = createStreetGraphExecutor(bundle.graph, bundle.track);
+  const catalogValues = catalogConstants(catalog.objects);
+  const expectedOutputs = [...STREET_STATE_HEADER_FIELDS, 'rain', 'windMmPerTick', 'refundAllForfeit', 'technicalWin',
+    ...Object.keys(catalogValues), ...Array.from({ length: bundle.roster }, (_, slot) =>
+      [...STREET_CAR_FIELDS, ...FEEDBACK, 'slipMicroturn', 'gatesCrossed', 'justFinished'].map(name => `c${slot}.${name}`)).flat()];
+  if (JSON.stringify(bundle.graph.outputs.map(port => port.name).sort()) !== JSON.stringify(expectedOutputs.sort())) {
+    throw new Error('Street output/catalog layout mismatch.');
+  }
+  for (const port of bundle.graph.outputs) if (Object.hasOwn(catalogValues, port.name)) {
+    const node = bundle.graph.nodes[port.node]!, expected = catalogValues[port.name]!;
+    if (node.op !== 'constant' || node.value !== expected || node.low !== expected || node.high !== expected) {
+      throw new Error(`Street native catalog metadata mismatch: ${port.name}`);
+    }
+  }
+  const expected = [...STREET_STATE_HEADER_FIELDS, ...Array.from({ length: bundle.roster }, (_, slot) => [
+    ...STREET_CAR_FIELDS.map(name => `c${slot}.${name}`), `c${slot}.controls`, `c${slot}.consensusForfeit`,
+  ]).flat()];
+  const ports = Object.freeze(bundle.graph.inputs.map(port => port.name));
+  if (JSON.stringify(ports) !== JSON.stringify(expected)) throw new Error('Street action/state layout mismatch.');
+  // Native canonical genesis assertions execute before a session is admitted
+  // to this lab. Metadata cannot silently substitute an alternate grid.
+  const first = execute(bundle.initialInputs);
+  const initial = Object.fromEntries(expected.map((name, i) => [name, bundle.initialInputs[i]!])) as Record<string, number>;
+  if (initial.tick !== 0 || initial.done !== 0 || initial.worldBrokenMask !== 0) throw new Error('Street genesis clock mismatch.');
+  for (const name of expected.filter(n => n.endsWith('.controls') || n.endsWith('.consensusForfeit'))) {
+    if (initial[name] !== 0) throw new Error('Street genesis actions must be zero.');
+  }
+  for (const name of expected.filter(n => n !== 'tick' && !n.endsWith('.controls') && !n.endsWith('.consensusForfeit'))) {
+    if (first[name] !== initial[name]) throw new Error(`Street genesis must be stationary: ${name}`);
+  }
+  const nativeInitial = { ...first, tick: 0 };
+  if (JSON.stringify(Object.entries(nativeInitial).sort()) !== JSON.stringify(Object.entries(bundle.initialOutputs).sort())) {
+    throw new Error('Street native genesis metadata mismatch.');
+  }
+  const initialValues = Object.freeze(nativeInitial);
+  preparedRaces.set(bundle, { ports, initial: initialValues, executor: new WeakRef(execute) });
+  return { bundle, execute, ports, initial: initialValues };
+}
+
 export class StreetRaceSession {
   readonly #execute: StreetGraphExecutor;
   readonly #ports: readonly string[];
@@ -94,53 +162,10 @@ export class StreetRaceSession {
   readonly #actions: number[][] = [];
   #values: Readonly<Record<string, number>>;
 
-  constructor(bundle: StreetRaceBundle) {
-    bundle = snapshotBundle(bundle);
-    streetObjectRecord(bundle, ['version', 'domain', 'roster', 'track', 'objects', 'graph', 'initialInputs', 'initialOutputs', 'sources', 'qualification']);
-    streetObjectRecord(bundle.qualification, ['proof', 'consensus', 'playability']);
-    if (bundle.version !== 1 || bundle.domain !== 'sora-cars.street-race-draft.v1'
-      || !Number.isInteger(bundle.roster) || bundle.roster < 2 || bundle.roster > 8
-      || bundle.qualification.proof !== false || bundle.qualification.consensus !== false
-      || bundle.qualification.playability !== false) throw new Error('Not a local draft street bundle.');
-    const catalog = snapshotStreetObjectCatalog(bundle.track, { version: 1, trackId: bundle.track.id, objects: bundle.objects });
-    this.#bundle = Object.freeze({ ...bundle, objects: catalog.objects });
-    this.#roster = bundle.roster;
-    this.#execute = createStreetGraphExecutor(bundle.graph, bundle.track);
-    const catalogValues = catalogConstants(catalog.objects);
-    const expectedOutputs = [...STREET_STATE_HEADER_FIELDS, 'rain', 'windMmPerTick', 'refundAllForfeit', 'technicalWin',
-      ...Object.keys(catalogValues), ...Array.from({ length: this.roster }, (_, slot) =>
-        [...STREET_CAR_FIELDS, ...FEEDBACK, 'slipMicroturn', 'gatesCrossed', 'justFinished'].map(name => `c${slot}.${name}`)).flat()];
-    if (JSON.stringify(bundle.graph.outputs.map(port => port.name).sort()) !== JSON.stringify(expectedOutputs.sort())) {
-      throw new Error('Street output/catalog layout mismatch.');
-    }
-    for (const port of bundle.graph.outputs) if (Object.hasOwn(catalogValues, port.name)) {
-      const node = bundle.graph.nodes[port.node]!, expected = catalogValues[port.name]!;
-      if (node.op !== 'constant' || node.value !== expected || node.low !== expected || node.high !== expected) {
-        throw new Error(`Street native catalog metadata mismatch: ${port.name}`);
-      }
-    }
-    const expected = [...STREET_STATE_HEADER_FIELDS, ...Array.from({ length: this.roster }, (_, slot) => [
-      ...STREET_CAR_FIELDS.map(name => `c${slot}.${name}`), `c${slot}.controls`, `c${slot}.consensusForfeit`,
-    ]).flat()];
-    this.#ports = Object.freeze(bundle.graph.inputs.map(port => port.name));
-    if (JSON.stringify(this.#ports) !== JSON.stringify(expected)) throw new Error('Street action/state layout mismatch.');
-    // Native canonical genesis assertions execute before a session is admitted
-    // to this lab. Metadata cannot silently substitute an alternate grid.
-    const first = this.#execute(bundle.initialInputs);
-    const initial = Object.fromEntries(expected.map((name, i) => [name, bundle.initialInputs[i]!])) as Record<string, number>;
-    if (initial.tick !== 0 || initial.done !== 0 || initial.worldBrokenMask !== 0) throw new Error('Street genesis clock mismatch.');
-    for (const name of expected.filter(n => n.endsWith('.controls') || n.endsWith('.consensusForfeit'))) {
-      if (initial[name] !== 0) throw new Error('Street genesis actions must be zero.');
-    }
-    for (const name of expected.filter(n => n !== 'tick' && !n.endsWith('.controls') && !n.endsWith('.consensusForfeit'))) {
-      if (first[name] !== initial[name]) throw new Error(`Street genesis must be stationary: ${name}`);
-    }
-    const nativeInitial = { ...first, tick: 0 };
-    if (JSON.stringify(Object.entries(nativeInitial).sort()) !== JSON.stringify(Object.entries(bundle.initialOutputs).sort())) {
-      throw new Error('Street native genesis metadata mismatch.');
-    }
-    this.#initial = Object.freeze(nativeInitial);
-    this.#values = this.#initial;
+  constructor(source: StreetRaceBundle) {
+    const { bundle, execute, ports, initial } = prepareStreetRace(source);
+    this.#bundle = bundle; this.#roster = bundle.roster; this.#execute = execute;
+    this.#ports = ports; this.#initial = initial; this.#values = initial;
     // Private state remains mutable; public metadata bindings cannot be
     // reassigned or shadowed by JavaScript callers after admission.
     Object.freeze(this);

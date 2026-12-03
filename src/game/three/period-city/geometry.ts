@@ -3,9 +3,11 @@ import type { SignPools } from './signs';
 
 /** Shared city materials; every chunk merges each into one mesh. `tsuiji`: a temple's plastered earthen wall (築地塀), the
  * floodlit plaster with leaf shade over it in a late-day route's golden hours (materials.ts). `leaf`: fallen maple
- * leaves, each a square whose maple outline the material cuts (its corners carry the leaf's own coordinates). */
+ * leaves, each a square whose maple outline the material cuts (its corners carry the leaf's own coordinates). `shop`:
+ * painted street-level shop fronts (shop-tiles.ts): the current print is the tile's atlas rectangle, the current colour
+ * its light (red: the seed that decides when it is lit, as a window's; green: its light's level; blue: how far it is warmed). */
 export type CityMaterialKey = 'wall' | 'stone' | 'roof' | 'metal' | 'glass' | 'sign' | 'lamp' | 'water' | 'ground' | 'floodlit' | 'neon' | 'flag' | 'awning'
-  | 'tsuiji' | 'leaf';
+  | 'shop' | 'tsuiji' | 'leaf';
 /** World-scale texture size per material; glass and print use their own UVs. */
 const SURFACE_METRES: Partial<Record<CityMaterialKey, number>> = { wall: 3, stone: 2, roof: 2, metal: 1.5, water: 6, ground: 4, floodlit: 3, tsuiji: 3 };
 export type Vec3 = readonly [number, number, number];
@@ -34,13 +36,40 @@ export const HALL_PLAIN = WINDOW_KIND.hall + 1 / 16384;
  * lamp's unused phase. */
 export const ROUND_LAMP = 2;
 
+const FACE_UV = [[0, 0], [1, 0], [1, 1], [0, 1]] as const;
+
 class Stream {
+  // The sign records winding and the magnitude is the number of corners.
+  readonly faceSizes: number[] = [];
   readonly positions: number[] = [];
   readonly normals: number[] = [];
   readonly uvs: number[] = [];
   readonly colors: number[] = [];
   readonly windows: number[] = [];
   readonly patterns: number[] = [];
+  /** Wall corners only (round 23): four floats a corner, the lit opening a wall face glows with (CityMeshBuilder.spill). */
+  readonly spills: number[] = [];
+}
+/**
+ * A lit opening whose light the wall faces built meanwhile take (round 23, world-gi.ts): its seed and WINDOW_KIND, its
+ * rectangle on the facade (local x and y) and how far its spill reaches on each side (m; a face inside the rectangle,
+ * a reveal or a sill, takes it in full).
+ */
+export interface WallSpill { readonly seed: number; readonly kind: number; readonly x0: number; readonly x1: number; readonly y0: number; readonly y1: number;
+  readonly left: number; readonly right: number; readonly down: number; readonly up: number }
+/** Window light reaches this far over its own wall (metres). Setting the reach rebuilds the city's chunks. */
+export const wallSpillReach = { value: .6 };
+/** A corner's place in a spill on a side with no reach: far outside it. */
+const NO_REACH = 1e3;
+/**
+ * A wall corner's place in an opening's spill, along and up the wall: 0 at the opening's edge (and inside it), 1 at
+ * the reach, and on beyond it in the same measure (not clamped: a face that runs past the reach then interpolates the
+ * true distance, and the shader ends the light at 1).
+ */
+export function spillReach(spill: WallSpill, x: number, y: number): readonly [number, number] {
+  const part = (before: number, after: number, reachBefore: number, reachAfter: number) =>
+    before > 0 ? (reachBefore > 0 ? before / reachBefore : NO_REACH) : after > 0 ? (reachAfter > 0 ? after / reachAfter : NO_REACH) : 0;
+  return [part(spill.x0 - x, x - spill.x1, spill.left, spill.right), part(spill.y0 - y, y - spill.y1, spill.down, spill.up)];
 }
 /**
  * Wall finishes the wall shader draws as joints (materials.ts): plain, tile
@@ -66,6 +95,8 @@ export class CityMeshBuilder {
   window: [number, number] = [0, WINDOW_KIND.dark];
   /** Current wall finish (WALL_PATTERN), drawn on wall faces. */
   pattern: number = WALL_PATTERN.plain;
+  /** The lit opening the wall faces built meanwhile glow with (round 23), or null: an ordinary wall. */
+  spill: WallSpill | null = null;
   /** Current print rectangle in the sign atlas (u0, v0, u1, v1). */
   print: [number, number, number, number] = [0, 0, 1, 1];
   /** Lying snow (0-1) on upward faces: roofs, slabs, awnings, sills and parked cars. */
@@ -76,6 +107,9 @@ export class CityMeshBuilder {
    * 3 lit by day too: a stone lantern's firebox, glowing in a late-day route's golden hours as its repaints draw it). */
   animation: [number, number] = [0, 0];
   triangles = 0;
+  /** While set, faces, beacons and plants are dropped: a builder runs for its random draws alone (round 22: modelled
+   * clutter is left out before painted clutter, and the lot's streams stay as they were). */
+  mute = false;
   /** Far lights (far-lights.ts): BEACON_STRIDE floats per light, in the chunk's frame. */
   readonly beacons: number[] = [];
   /** Overhead wires (wires.ts): WIRE_STRIDE floats per segment, in the chunk's frame. */
@@ -83,7 +117,10 @@ export class CityMeshBuilder {
   /** Modelled plants (flora.ts): FLORA_STRIDE floats per plant, in the chunk's frame. */
   readonly flora: number[] = [];
 
-  constructor(readonly originX: number, readonly originZ: number) {}
+  readonly windowSpill: boolean;
+  constructor(readonly originX: number, readonly originZ: number, worldGiEnabled = true) {
+    this.windowSpill = worldGiEnabled && wallSpillReach.value > 0;
+  }
 
   /** Lot frame: the facade's front-centre at grade and the world yaw of local +Z. */
   frame(x: number, y: number, z: number, yaw: number): void {
@@ -98,25 +135,30 @@ export class CityMeshBuilder {
 
   /** A modelled plant (flora.ts) at a local point: its kind, turn, scale, leaf tint (linear) and variant seed. */
   plant(kind: number, x: number, y: number, z: number, yaw: number, scale: number, r: number, g: number, b: number, seed: number): void {
+    if (this.mute) return;
     this.flora.push(kind, this.ox + x * this.c + z * this.s, this.oy + y, this.oz - x * this.s + z * this.c, yaw, scale, r, g, b, seed);
   }
 
   /** A light the far street keeps as a glowing point (far-lights.ts): local point, linear HDR colour, its size in metres. */
   beacon(x: number, y: number, z: number, r: number, g: number, b: number, size: number): void {
+    if (this.mute) return;
     this.beacons.push(this.ox + x * this.c + z * this.s, this.oy + y, this.oz - x * this.s + z * this.c, r, g, b, size);
   }
 
   /** A planar polygon (3 or 4 points), wound to face `normal` (local). */
   face(key: CityMaterialKey, points: readonly Vec3[], normal: Vec3): void {
-    const stream = this.streams.get(key) ?? new Stream(); this.streams.set(key, stream);
+    if (this.mute) return;
+    let stream = this.streams.get(key);
+    if (!stream) { stream = new Stream(); this.streams.set(key, stream); }
     const [a, b, c] = points as [Vec3, Vec3, Vec3];
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const forward = (uy * vz - uz * vy) * normal[0] + (uz * vx - ux * vz) * normal[1] + (ux * vy - uy * vx) * normal[2] >= 0;
-    const order = points.length === 4 ? forward ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2] : forward ? [0, 1, 2] : [0, 2, 1];
+    const corners = points.length === 4 ? 4 : 3;
+    stream.faceSizes.push(forward ? corners : -corners);
     const metres = SURFACE_METRES[key];
     const nx = normal[0] * this.c + normal[2] * this.s, nz = -normal[0] * this.s + normal[2] * this.c;
     const ax = Math.abs(normal[0]), ay = Math.abs(normal[1]), az = Math.abs(normal[2]);
-    const corner = [[0, 0], [1, 0], [1, 1], [0, 1]] as const;
+    const horizontal = ay > Math.max(ax, az), uAxis = !horizontal && ax > az ? 2 : 0, vAxis = horizontal ? 2 : 1;
     let r = this.colour.r, g = this.colour.g, bl = this.colour.b, kind = this.window[1];
     if (key === 'glass' && kind === WINDOW_KIND.hall && points.length === 4) {
       const [p0, p1, p2] = points as [Vec3, Vec3, Vec3];
@@ -126,28 +168,33 @@ export class CityMeshBuilder {
       const k = this.snow * Math.min(1, (normal[1] - .35) / .45);
       r += (SNOW.r - r) * k; g += (SNOW.g - g) * k; bl += (SNOW.b - bl) * k;
     }
-    for (const index of order) {
+    // A flat face carries one normal, colour, window and finish for all of its corners.
+    stream.normals.push(nx, normal[1], nz);
+    stream.colors.push(r, g, bl);
+    if (key === 'glass') stream.windows.push(this.window[0], kind);
+    if (key === 'wall') stream.patterns.push(this.pattern);
+    for (let index = 0; index < corners; index++) {
       const p = points[index]!;
       stream.positions.push(this.ox + p[0] * this.c + p[2] * this.s, this.oy + p[1], this.oz - p[0] * this.s + p[2] * this.c);
-      stream.normals.push(nx, normal[1], nz);
+      if (key === 'wall' && this.windowSpill) {
+        // (along, up, kind + 1, seed): a wall with no opening carries zeros, as a geometry without the attribute reads.
+        const spill = this.spill;
+        if (spill) { const [u, v] = spillReach(spill, p[0], p[1]); stream.spills.push(u, v, spill.kind + 1, spill.seed); }
+        else stream.spills.push(0, 0, 0, 0);
+      }
       if (metres) {
         // Planar, metre-scale mapping in the building's own frame.
-        const u = ay > Math.max(ax, az) ? p[0] : ax > az ? p[2] : p[0];
-        const v = ay > Math.max(ax, az) ? p[2] : p[1];
-        stream.uvs.push(u / metres, v / metres);
+        stream.uvs.push(p[uAxis] / metres, p[vAxis] / metres);
       } else if (key === 'lamp') {
         stream.uvs.push(this.animation[0], this.animation[1]);
-      } else if (key === 'sign' || key === 'neon' || key === 'flag' || key === 'awning') {
-        const [u0, v0, u1, v1] = this.print, k = corner[index]!;
+      } else if (key === 'sign' || key === 'neon' || key === 'flag' || key === 'awning' || key === 'shop') {
+        const [u0, v0, u1, v1] = this.print, k = FACE_UV[index]!;
         stream.uvs.push(u0 + (u1 - u0) * k[0], v0 + (v1 - v0) * k[1]);
       } else {
-        const k = corner[index] ?? corner[0]; stream.uvs.push(k[0], k[1]);
+        const k = FACE_UV[index]!; stream.uvs.push(k[0], k[1]);
       }
-      stream.colors.push(r, g, bl);
-      if (key === 'glass') stream.windows.push(this.window[0], kind);
-      if (key === 'wall') stream.patterns.push(this.pattern);
     }
-    this.triangles += order.length / 3;
+    this.triangles += corners - 2;
   }
 
   /** A rectangle in the plane z = const facing -Z (toward the street) or +Z. */
@@ -229,13 +276,64 @@ export class CityMeshBuilder {
     for (const [key, stream] of this.streams) {
       if (!stream.positions.length) continue;
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(stream.positions, 3));
-      geometry.setAttribute('normal', new THREE.Float32BufferAttribute(stream.normals, 3));
+      // Each face with n corners contributes n - 2 triangles.
+      const count = stream.positions.length / 3, indexCount = (count - 2 * stream.faceSizes.length) * 3;
+      // 65535 is the restart marker for an unsigned 16-bit index.
+      const index = count > 65535 ? new THREE.Uint32BufferAttribute(indexCount, 1) : new THREE.Uint16BufferAttribute(indexCount, 1);
+      const normal = new THREE.Float32BufferAttribute(count * 3, 3), color = new THREE.Float32BufferAttribute(count * 3, 3);
+      const window = key === 'glass' ? new THREE.Float32BufferAttribute(count * 2, 2) : null;
+      const pattern = key === 'wall' ? new THREE.Float32BufferAttribute(count, 1) : null;
+      const indices = index.array;
+      let vertex = 0, element = 0;
+      for (let face = 0; face < stream.faceSizes.length; face++) {
+        const size = stream.faceSizes[face]!, forward = size > 0, corners = Math.abs(size);
+        indices[element++] = vertex;
+        indices[element++] = vertex + (forward ? 1 : 2);
+        indices[element++] = vertex + (forward ? 2 : 1);
+        if (corners === 4) {
+          indices[element++] = vertex;
+          indices[element++] = vertex + (forward ? 2 : 3);
+          indices[element++] = vertex + (forward ? 3 : 2);
+        }
+        const offset = face * 3;
+        const nx = stream.normals[offset]!, ny = stream.normals[offset + 1]!, nz = stream.normals[offset + 2]!;
+        const r = stream.colors[offset]!, g = stream.colors[offset + 1]!, b = stream.colors[offset + 2]!;
+        for (let corner = 0; corner < corners; corner++, vertex++) {
+          const i = vertex * 3;
+          normal.array[i] = nx; normal.array[i + 1] = ny; normal.array[i + 2] = nz;
+          color.array[i] = r; color.array[i + 1] = g; color.array[i + 2] = b;
+          if (window) window.setXY(vertex, stream.windows[face * 2]!, stream.windows[face * 2 + 1]!);
+          if (pattern) pattern.setX(vertex, stream.patterns[face]!);
+        }
+      }
+      const position = new THREE.Float32BufferAttribute(count * 3, 3), positions = position.array;
+      let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      // Bound the coordinates as they are packed. The GPU sees the rounded float32 positions.
+      for (let i = 0; i < positions.length; i += 3) {
+        const x = Math.fround(stream.positions[i]!), y = Math.fround(stream.positions[i + 1]!), z = Math.fround(stream.positions[i + 2]!);
+        positions[i] = x; positions[i + 1] = y; positions[i + 2] = z;
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+      }
+      geometry.setIndex(index);
+      geometry.setAttribute('position', position);
+      geometry.setAttribute('normal', normal);
       geometry.setAttribute('uv', new THREE.Float32BufferAttribute(stream.uvs, 2));
-      geometry.setAttribute('color', new THREE.Float32BufferAttribute(stream.colors, 3));
-      if (key === 'glass') geometry.setAttribute('cityWindow', new THREE.Float32BufferAttribute(stream.windows, 2));
-      if (key === 'wall') geometry.setAttribute('cityPattern', new THREE.Float32BufferAttribute(stream.patterns, 1));
-      geometry.computeBoundingBox(); geometry.computeBoundingSphere();
+      geometry.setAttribute('color', color);
+      if (window) geometry.setAttribute('cityWindow', window);
+      if (pattern) geometry.setAttribute('cityPattern', pattern);
+      if (stream.spills.length) geometry.setAttribute('citySpill', new THREE.Float32BufferAttribute(stream.spills, 4));
+      geometry.boundingBox = new THREE.Box3(new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ));
+      // Three centres the sphere on the float32 position bounds. Reuse those
+      // bounds and visit the vertices once to find the same farthest distance.
+      const center = geometry.boundingBox.getCenter(new THREE.Vector3());
+      let radiusSq = 0;
+      for (let i = 0; i < positions.length; i += 3) {
+        const dx = center.x - positions[i]!, dy = center.y - positions[i + 1]!, dz = center.z - positions[i + 2]!;
+        radiusSq = Math.max(radiusSq, dx * dx + dy * dy + dz * dz);
+      }
+      geometry.boundingSphere = new THREE.Sphere(center, Math.sqrt(radiusSq));
       result.set(key, geometry);
     }
     this.streams.clear();

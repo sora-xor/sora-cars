@@ -1,7 +1,7 @@
 import { MUSIC_LIBRARY } from './music-score';
 import generated from './music-assets.generated.json';
 import suppliedRecordings from './music-supplied-recordings.json';
-import { STREET_ROUTE_SONGS } from './street/route-songs';
+import { RELEASED_ROUTE_SONGS } from './street/route-songs';
 
 export interface MusicFile { path: string; bytes: number; sha256: string; }
 export type MusicProvenance = { kind: 'game-synthesizer-score' } | {
@@ -60,6 +60,7 @@ const routeDescriptions: Readonly<Record<string, readonly [string, string]>> = {
   'aizu-wakamatsu-1986': ['会津の町を抜けて、鶴ヶ城の夕暮れへ。', 'Through the streets of Aizu into evening at Tsuruga Castle.'],
   'kyoto-1986': ['鴨川の灯をくぐり、四条から東山へ。', 'Under the lights of the Kamo, from Shijō to Higashiyama.'],
   'nara-1986': ['鹿の眠る公園から、若草山の夕映えへ。', "From the sleeping deer park up into Wakakusa-yama's afterglow."],
+  'yokohama-delivery-1986': ['横浜、朝のパン便。弟は卵焼きの端を兄に残して、仕事に出た。', 'On the Yokohama bread round, Daichi misses breakfast. His brother saves him the end of the omelet.'],
 };
 const assets = generated as Record<string, MusicAssets>;
 export const MUSIC_ARTIST = 'SORA Cars';
@@ -76,7 +77,7 @@ const songs: readonly MusicSong[] = [...MUSIC_LIBRARY.map((song, track): MusicSo
   bpm: song.bpm, durationSeconds: assets[song.file]?.durationSeconds ?? song.source.durationSeconds,
   collection: 'Tokyo Routes', assets: assets[song.file], license: MUSIC_LICENSE,
   provenance: { kind: 'supplied-lossy-recording', source: song.source, note: 'User-supplied AAC recording. WAV is a decoded and resampled distribution copy of a lossy source, not an original lossless master. MP3 and preview are derived from that copy; no new composition or synthesized score is claimed.' },
-})), ...STREET_ROUTE_SONGS.map((song, index): MusicSong => ({
+})), ...RELEASED_ROUTE_SONGS.map((song, index): MusicSong => ({
   // Each street race's own song, sold after Tokyo's: a fresh render of the route's score through the
   // game synthesizer, mastered as the race plays it (scripts/export-street-songs.mjs --store).
   kind: 'music', track: MUSIC_LIBRARY.length + suppliedRecordings.length + index, file: song.file,
@@ -85,7 +86,7 @@ const songs: readonly MusicSong[] = [...MUSIC_LIBRARY.map((song, track): MusicSo
   bpm: Math.round(song.sections * 32 * 60 / song.seconds), durationSeconds: assets[song.file]?.durationSeconds ?? song.seconds + 1.08,
   collection: 'Japan Routes', assets: assets[song.file], license: MUSIC_LICENSE, provenance: { kind: 'game-synthesizer-score' },
 }))];
-/** 60 purchasable items in catalog order: each song's 表 followed by its 裏. */
+/** Each song's 表 followed by its 裏, in catalog order. */
 export const MUSIC_ITEMS: readonly MusicItem[] = songs.flatMap(song => MUSIC_SLEEVES.map(({ id }): MusicItem => ({
   ...song, sku: musicSku(song.file, id), sleeve: id, artwork: id === 'omote' ? song.assets?.cover : song.assets?.coverUra,
 })));

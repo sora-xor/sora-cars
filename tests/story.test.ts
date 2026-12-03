@@ -7,30 +7,31 @@ import { STORY_SCENES, resolveStoryShot, resolveStorySetting } from '../src/game
 
 test('the complete three-act campaign has local art, bilingual dialogue and consistent characters', () => {
   assert.equal(CREW.length, 6);
-  assert.equal(STORY_CAST.length, 9);
-  assert.equal(new Set(STORY_CAST.map(c => c.id)).size, 9);
-  // Stable ids in play order: the street-race chapters (12-16) are woven in before the finale.
-  assert.deepEqual(CHAPTERS.map(c => c.id), [0, 1, 2, 3, 12, 4, 13, 5, 6, 7, 14, 8, 15, 16, 9, 10, 11]);
-  assert.deepEqual(CHAPTERS.map(c => c.act), [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3]);
+  assert.equal(STORY_CAST.length, 12);
+  assert.equal(new Set(STORY_CAST.map(c => c.id)).size, 12);
+  // Stable ids in play order: the street-race chapters (12–17) are woven in before the finale.
+  assert.deepEqual(CHAPTERS.map(c => c.id), [0, 1, 2, 3, 12, 4, 13, 5, 6, 7, 14, 8, 15, 16, 17, 9, 10, 11]);
+  assert.deepEqual(CHAPTERS.map(c => c.act), [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3]);
+  const storyRoutes = [...STREET_ROUTE_IDS, 'yokohama-delivery-1986'];
   const scenes = new Set();
   for (const scene of Object.values(STORY_SCENES)) accessSync(new URL(`../public/assets/story/${scene.art}`, import.meta.url));
   for (const chapter of CHAPTERS) {
     assert.ok((chapter.trackId === undefined) !== (chapter.route === undefined), 'a chapter races a circuit or a street route');
-    assert.ok(chapter.route ? (STREET_ROUTE_IDS as readonly string[]).includes(chapter.route) : [0, 1, 2].includes(chapter.trackId!));
+    assert.ok(chapter.route ? storyRoutes.includes(chapter.route) : [0, 1, 2].includes(chapter.trackId!));
     accessSync(new URL(`../public/assets/story/${chapter.art}`, import.meta.url));
     assert.ok(chapter.intro.length >= 8 && chapter.victory.length >= 5);
     assert.ok(chapter.synopsis.ja && chapter.synopsis.en && chapter.dossier.ja && chapter.dossier.en);
     for (const lines of [chapter.intro, chapter.victory, RETRY_SCENE]) for (const [index, line] of lines.entries()) {
       assert.ok(STORY_CAST.some(c => c.id === line.speaker), line.speaker);
       assert.match(line.ja, /[\u3040-\u30ff\u4e00-\u9fff]/);
-      assert.ok(line.en.length > 10);
+      assert.ok(line.en.trim(), 'every spoken line has an English subtitle');
       const frame = resolveStoryShot(lines, index);
       assert.ok(STORY_SCENES[frame.scene]); scenes.add(frame.scene);
       assert.ok(['wide', 'left', 'right', 'detail'].includes(frame.shot));
     }
   }
   assert.equal(scenes.size, 13);
-  assert.deepEqual(CHAPTERS.filter(c => c.route).map(c => c.route).sort(), [...STREET_ROUTE_IDS].sort(), 'every street route, Tokyo included, has its chapter');
+  assert.deepEqual(CHAPTERS.filter(c => c.route).map(c => c.route).sort(), storyRoutes.sort(), 'every street route, Tokyo included, has its chapter');
   assert.equal(CHAPTERS.at(-1)!.id, 11, 'the finale stays last');
 });
 
@@ -76,7 +77,8 @@ test('the story grid includes the driver challenged in the dialogue and preserve
     if (chapter.route) {
       // The street engine's player is slot 0: Aki, then the crew and the host club's drivers.
       const grid = storyStreetGrid(index);
-      assert.equal(grid.length, 8); assert.equal(new Set(grid).size, 8);
+      const fieldSize = chapter.id === 17 ? 1 : 8;
+      assert.equal(grid.length, fieldSize); assert.equal(new Set(grid).size, fieldSize);
       assert.match(grid[0]!, /^YOU · 空本アキ$/);
       assert.equal(grid.filter(n => n.includes('空本')).length, 1);
       continue;

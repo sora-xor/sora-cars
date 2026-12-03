@@ -179,8 +179,9 @@ export interface BalanceReport {
 /** Everything besides the model's code that the measurements depend on (not the cards' wording). */
 export function balanceInputs(plan: BalancePlan): string {
   const parts = TECH_NODES.map(({ id, tier, fork, cost, requires, requiresAny, bestFor, effects }) => ({ id, tier, fork, cost, requires, requiresAny, bestFor, effects }));
-  const text = JSON.stringify({ plan, parts, fields: PRACTICE_FIELDS.map(({ id, prize, budget, skills, styles }) => ({ id, prize, budget, skills, styles })), STORY_REI, STORY_TORU, PURSE, CLEAN_BONUS, STARTING_FUNDS, clear: CHAPTERS.map(c => storyClearBonus(c.id)),
-    chapters: CHAPTERS.map(c => [c.id, c.trackId ?? null]), plans: COURSE_TIPS.map(tip => tip.plan), builds: FIELD_BUILDS, rescue: RESCUE, visits: PLAN_VISITS, HUMAN_STYLES, DRIVER_SKILLS, AUDIENCE_PROFILES,
+  const arcade = CHAPTERS.filter(chapter => chapter.trackId !== undefined);
+  const text = JSON.stringify({ plan, parts, fields: PRACTICE_FIELDS.map(({ id, prize, budget, skills, styles }) => ({ id, prize, budget, skills, styles })), STORY_REI, STORY_TORU, PURSE, CLEAN_BONUS, STARTING_FUNDS, clear: arcade.map(chapter => storyClearBonus(chapter.id)),
+    chapters: arcade.map(chapter => [chapter.id, chapter.trackId]), plans: COURSE_TIPS.map(tip => tip.plan), builds: FIELD_BUILDS, rescue: RESCUE, visits: PLAN_VISITS, HUMAN_STYLES, DRIVER_SKILLS, AUDIENCE_PROFILES,
     rivals: PRACTICE_FIELDS.map(field => fieldRivals(field.id, 8, 6)) });
   return createHash('sha256').update(text).digest('hex').slice(0, 16);
 }

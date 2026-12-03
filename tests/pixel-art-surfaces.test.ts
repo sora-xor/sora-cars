@@ -10,7 +10,7 @@ import {
   createCameraTravel, createMovers, createSurfaces, MAX_MOVERS, SPARKLE_COLOURS, SURFACE_DEFAULTS, surfaceOptionsFromQuery,
   type GroundEmitter,
 } from '../src/game/three/pixel-art/surfaces';
-import { createSharedUniforms, type PixelArtFrame } from '../src/game/three/pixel-art/stages';
+import { createResolveStage, createSharedUniforms, type PixelArtFrame } from '../src/game/three/pixel-art/stages';
 
 const lchOf = (index: number) => oklch(Array.from(PIXEL_PALETTE.oklab.subarray(index * 4, index * 4 + 3)));
 
@@ -33,11 +33,63 @@ function captureSurfacePrograms() {
     surfaces.stages.reflect.render(frame);
     surfaces.stages.sparkle.render(frame);
   };
-  return { surfaces, materials, render, dispose() {
+  return { frame, surfaces, materials, render, dispose() {
     for (const stage of Object.values(surfaces.stages)) stage.dispose();
     imageTarget.dispose();
   } };
 }
+
+test('reflection source rows follow the current trace and skip dry or short gathers after initialization', t => {
+  const capture = captureSurfacePrograms(); t.after(capture.dispose);
+  const { frame, surfaces, materials } = capture;
+  const rowsName = 'SORA pixel-art reflection source rows';
+  let grid = frame.grid;
+  let rowDraws = 0;
+  frame.draw = (material, target) => {
+    materials.set(material.name, material);
+    if (material.name === rowsName) {
+      rowDraws++;
+      assert.ok(target);
+      assert.equal(target.width, grid.artWidth);
+      assert.equal(target.height, Math.ceil(grid.artHeight / 32));
+      assert.equal(target.texture.format, THREE.RedIntegerFormat);
+      assert.equal(target.texture.type, THREE.UnsignedIntType);
+    }
+  };
+  surfaces.stages.surface.setSize(frame.grid);
+  surfaces.configure(SURFACE_DEFAULTS);
+  surfaces.setWetness(0, 0);
+  capture.render();
+  const composite = materials.get('SORA pixel-art wet composite')!;
+  const rows = materials.get(rowsName)!;
+  assert.equal(rowDraws, 1);
+  assert.equal(composite.uniforms.useEmitterRows!.value, false);
+  capture.render();
+  assert.equal(rowDraws, 1);
+  surfaces.setWetness(1, 0);
+  for (const spread of [0, 2]) {
+    // Round twenty-one: the painted wet road widens the trace in the spread pass itself; off, wetSpread alone decides.
+    surfaces.configure({ ...SURFACE_DEFAULTS, wetPaint: 0, wetSpread: spread });
+    capture.render();
+    assert.equal(composite.uniforms.useEmitterRows!.value, true);
+    for (const name of ['wetTrace', 'columnSource', 'columnDay', 'surfaceExposure']) {
+      assert.equal(rows.uniforms[name], composite.uniforms[name], name);
+    }
+    assert.match(rows.uniforms.wetTrace!.value.name, spread ? /ripple spread/ : /reflection trace/);
+  }
+  assert.equal(rowDraws, 3);
+  surfaces.configure({ ...SURFACE_DEFAULTS, wetColumnDown: 31 });
+  capture.render();
+  assert.equal(composite.uniforms.useEmitterRows!.value, false);
+  assert.equal(rowDraws, 3);
+  grid = pixelArtGrid(1200, 650);
+  surfaces.stages.surface.setSize(grid);
+  const resized = { ...frame, grid };
+  surfaces.stages.surface.beginFrame?.(resized);
+  surfaces.stages.surface.render(resized);
+  surfaces.stages.reflect.render(resized);
+  assert.equal(rowDraws, 4);
+});
 
 test('road relief updates the live trace, composite and sparkle programs together with finite bounds', t => {
   const capture = captureSurfacePrograms(); t.after(capture.dispose);
@@ -77,18 +129,23 @@ test('reflection programs select the source asphalt tag, exclude water and reuse
   assert.ok(tag, 'the opaque source supplies an asphalt material tag');
   const sourceAlpha = Number(tag[1]);
   assert.ok(source.fragmentShader.includes(ROAD_RELIEF_GLSL));
+  const resolve = createResolveStage(capture.frame.uniforms);
+  t.after(() => resolve.stage.dispose());
+  resolve.stage.render(capture.frame);
+  const resolveShader = capture.materials.get('SORA pixel-art cell resolve')!.fragmentShader;
+  const mask = resolveShader.match(/step\(([\d.]+), sampleColor\.a\) \* step\(sampleColor\.a, ([\d.]+)\)/);
+  assert.ok(mask, 'the resolve counts asphalt samples within a source alpha interval');
+  const lower = Number(mask[1]), upper = Number(mask[2]);
+  const accepts = (alpha: number) => alpha >= lower && alpha <= upper;
+  assert.ok(accepts(sourceAlpha), 'the resolve accepts the actual source tag');
+  assert.ok(!accepts(.5) && !accepts(0) && !accepts(1), 'water, clear and untagged samples are excluded');
+  assert.match(resolveShader, /16\. \* step\(sampleColor\.a, \.75\)/, 'water occupies the high nibble');
   for (const name of ['SORA pixel-art wet trace', 'SORA pixel-art wet composite', 'SORA pixel-art wet sparkles']) {
     const shader = capture.materials.get(name)!.fragmentShader;
     assert.ok(shader.includes(ROAD_RELIEF_GLSL), `${name} uses the same physical height field as the source`);
-    const mask = shader.match(/road\s*\+=\s*step\(([\d.]+), a\)\s*\*\s*step\(a, ([\d.]+)\)/);
-    assert.ok(mask, `${name} reads an interval from source alpha rather than treating all ground as asphalt`);
-    const lower = Number(mask[1]), upper = Number(mask[2]);
-    const accepts = (alpha: number) => alpha >= lower && alpha <= upper;
-    assert.ok(accepts(sourceAlpha), `${name} accepts the actual source tag`);
-    assert.ok(!accepts(.5), `${name} excludes water`);
-    assert.ok(!accepts(1), `${name} excludes untagged opaque paving, cars and foliage`);
-    assert.ok(!accepts(0), `${name} excludes clear scene samples`);
-    assert.match(shader, /return road \/ float\(count\)/, 'the mask measures supersampled coverage');
+    assert.equal(capture.materials.get(name)!.uniforms.materialCoverage, capture.frame.uniforms.materialCoverage);
+    assert.match(shader, /float\(artMaterialCounts\(cell\) & 15\) \/ float\(artSupersample \* artSupersample\)/,
+      'reflection uses the asphalt fraction from the low nibble');
     assert.match(shader, /share < \.5/, 'a minority of road samples does not bend a neighbouring surface');
   }
 });
@@ -187,7 +244,7 @@ test('every surface program fits WebGL 2\u2019s guaranteed 224 fragment uniform 
   // raised the wet composite's emitters from 16 to 28 (155 to 191 vectors).
   const capture = captureSurfacePrograms(); t.after(capture.dispose);
   capture.surfaces.configure(SURFACE_DEFAULTS); capture.render();
-  const size: Record<string, number> = { float: 1, int: 1, bool: 1, uint: 1, vec2: 1, vec3: 1, vec4: 1, ivec2: 1, ivec3: 1, ivec4: 1, mat2: 2, mat3: 3, mat4: 4 };
+  const size: Record<string, number> = { float: 1, int: 1, bool: 1, uint: 1, vec2: 1, vec3: 1, vec4: 1, ivec2: 1, ivec3: 1, ivec4: 1, uvec4: 1, mat2: 2, mat3: 3, mat4: 4 };
   assert.ok(capture.materials.size >= 3);
   for (const [name, material] of capture.materials) {
     const source = material.fragmentShader.replace(/\/\/.*$/gm, '');

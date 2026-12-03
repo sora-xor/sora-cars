@@ -853,5 +853,33 @@
       "sha256": "ea1e20f465113390d8a2ae63bba0d8379465645cf11c9ed0eb094eaff0380689"
     },
     "durationSeconds": 179.08002267573696
+  },
+  "two-places-set": {
+    "wav": {
+      "path": "assets/music/audio/two-places-set.wav",
+      "bytes": 24382752,
+      "sha256": "e9b49dac460da1f5a2749208a801894ac267f9c58fcb02c83a439fd4b000aeea"
+    },
+    "mp3": {
+      "path": "assets/music/audio/two-places-set.mp3",
+      "bytes": 5531953,
+      "sha256": "f7f4f2697f35f8092b89633469439782ed424dee767872f7bbc2e691a06fbec9"
+    },
+    "preview": {
+      "path": "assets/music/audio/two-places-set-preview.mp3",
+      "bytes": 721827,
+      "sha256": "99e03ac334bbb9e28f46fc50d612617b04495bc7829b87feb4ba5e7797df8e09"
+    },
+    "cover": {
+      "path": "assets/music/covers/two-places-set-v1.png",
+      "bytes": 2389025,
+      "sha256": "f56d1655ec206a9b945b7cc13fba4c14eb860a99153f4fad6127042cf77f5dd8"
+    },
+    "coverUra": {
+      "path": "assets/music/covers/two-places-set-v2.png",
+      "bytes": 5661255,
+      "sha256": "00851cdfa0579e2f03ae7df54b04fde8d9224858c583889772590c681194e843"
+    },
+    "durationSeconds": 138.22285714285715
   }
 }

@@ -367,11 +367,28 @@ const NARA: StreetScene = {
     ridgeHeight: 1.6, ridges: '#5e4470' },
 };
 
-const SCENES: Readonly<Record<string, StreetScene>> = { 'tokyo-1986': TOKYO, 'irohazaka-1986': IROHAZAKA, 'aizu-wakamatsu-1986': AIZU, 'kyoto-1986': KYOTO, 'nara-1986': NARA };
+const DELIVERY: StreetScene = {
+  style: 3, districts: [{ right: 'harbour', left: 'residential' }, { right: 'town', left: 'residential' },
+    { right: 'harbour', left: 'quay' }, { right: 'quay', left: 'harbour' }],
+  crossings: [], landmarks: [], street: { raceCrowds: false, footbridges: [820], guides: [], markers: [{ p: 962, side: 1, text: 'パン積込' }, { p: 2662, side: 1, text: '外ふ頭受付' }, { p: 4760, side: 1, text: '港配達所' }], arches: [{ p: 2010, kind: 'rail-girder', span: 16 }] },
+  distant: [], tokyoSkyline: false, snow: 0,
+  mood: { night: 'harbor', stars: .1, damp: .14, lamp: '#efbd83', daylight: [.8, .92] },
+};
+const SCENES: Readonly<Record<string, StreetScene>> = { 'yokohama-delivery-1986': DELIVERY, 'tokyo-1986': TOKYO, 'irohazaka-1986': IROHAZAKA, 'aizu-wakamatsu-1986': AIZU, 'kyoto-1986': KYOTO, 'nara-1986': NARA };
+
+// Keep the same quays, groves and roads in the campaign. The autumn litter, snowline
+// and orange forest canopy belong to the standalone routes.
+const SUMMER_SCENES: Readonly<Record<string, StreetScene>> = Object.fromEntries(Object.entries(SCENES).map(([id, scene]) => [
+  id, { ...scene, landmarks: scene === KYOTO
+    ? scene.landmarks.map(site => site.kind === 'minamiza' ? { ...site, kind: 'minamiza-summer' as const } : site)
+    : scene.landmarks,
+    street: scene.street && { ...scene.street, litter: undefined, autumn: false, afternoonLeaves: undefined },
+    distant: scene.distant.map(item => item.land ? farLand({ ...item.land, autumn: 0, relief: item.land.relief && {} }) : item) },
+]));
 
 /** The scene for a street route, if it has one. */
-export function streetScene(id: string): StreetScene | undefined {
-  return SCENES[id];
+export function streetScene(id: string, storySummer = false): StreetScene | undefined {
+  return (storySummer ? SUMMER_SCENES : SCENES)[id];
 }
 
 /** Metres west (x) and north (z) of `origin` for a real place, as the skyline places Tokyo's towers. */

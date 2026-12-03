@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { makeScore, MUSIC_LIBRARY } from '../src/game/music-score.ts';
 import suppliedRecordings from '../src/game/music-supplied-recordings.json';
-import { composeStreetSong, STREET_ROUTE_SONGS } from '../src/game/street/route-songs.ts';
+import { composeStreetSong, RELEASED_ROUTE_SONGS } from '../src/game/street/route-songs.ts';
+import { storyScore } from '../src/game/story-place-themes.ts';
 import qualification from './fixtures/soundtrack-export-2026-10-28/qualification.json';
 import { compileAudioSource, traceSoundtrack } from './helpers/soundtrack-renderer-trace.ts';
 
@@ -36,7 +37,7 @@ test('downloadable soundtrack covers all 25 current compositions, the approved s
   assert.equal(manifest.schema, 'sora-cars-soundtrack-audio-v1');
   assert.equal(MUSIC_LIBRARY.length, 25, 'The supplied recording does not invent a synthesized score');
   assert.equal(suppliedRecordings.length, 1);
-  assert.equal(manifest.tracks.length, MUSIC_LIBRARY.length + suppliedRecordings.length + STREET_ROUTE_SONGS.length);
+  assert.equal(manifest.tracks.length, MUSIC_LIBRARY.length + suppliedRecordings.length + RELEASED_ROUTE_SONGS.length);
   assert.equal(new Set(manifest.tracks.map((track: { file: string }) => track.file)).size, manifest.tracks.length);
   MUSIC_LIBRARY.forEach((song, index) => {
     const track = manifest.tracks[index], score = makeScore(index);
@@ -57,9 +58,9 @@ test('downloadable soundtrack covers all 25 current compositions, the approved s
 
 test("each street race's song is a full render of its score, mastered as the race plays it and matched to the route's recording", () => {
   const tracks = manifest.tracks.filter((track: { route?: string }) => track.route);
-  assert.deepEqual(tracks.map((track: { file: string }) => track.file), STREET_ROUTE_SONGS.map(song => song.file));
-  STREET_ROUTE_SONGS.forEach((song, offset) => {
-    const track = tracks[offset], score = composeStreetSong(song);
+  assert.deepEqual(tracks.map((track: { file: string }) => track.file), RELEASED_ROUTE_SONGS.map(song => song.file));
+  RELEASED_ROUTE_SONGS.forEach((song, offset) => {
+    const track = tracks[offset], score = 'storyTrack' in song ? storyScore(song.storyTrack) : composeStreetSong(song);
     assert.equal(track.route, song.route); assert.equal(track.title, song.name); assert.equal(track.japanese, song.japanese);
     assert.equal(track.bpm, score.bpm); assert.equal(track.beats, score.beats); assert.equal(track.noteCount, score.notes.length);
     assert.ok(Math.abs(track.durationSeconds - (.08 + song.seconds + 1)) <= 1 / 44100 + 1e-9, `${song.file} is the race's full song`);

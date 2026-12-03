@@ -1,3 +1,4 @@
+import { SHINKO_1986, type ArcadeRoadRevision } from '../arcade-geography';
 import { validateClubAppearance, type ClubAppearance } from '../catalog';
 import { validateReplayBuilds, type CarBuild } from '../car-builds';
 import { createRace, type RaceState } from '../engine';
@@ -15,6 +16,8 @@ import { arcadeCourse, arcadeDriveRace } from './setup';
  */
 export interface DriveReplayV1 {
   version: 1; rules: typeof DRIVE_RULES; trackId: number;
+  /** Local Harbor Run road as driven. Earlier recordings use the native alignment. */
+  roadRevision?: ArcadeRoadRevision;
   names: string[]; skins: number[]; tunes: CarTune[]; inputs: number[][]; savedAt: string; source: 'practice';
   appearances?: ClubAppearance[];
   /** Each car's body and parts as raced (car-builds.ts); presentation only, absent in earlier replays. */
@@ -25,24 +28,25 @@ export const isDriveReplay = (replay: { rules: string }): replay is DriveReplayV
 export function validateDriveReplay(value: unknown): DriveReplayV1 {
   if (!value || typeof value !== 'object') throw new TypeError('Invalid replay');
   const r = value as DriveReplayV1, cars = Array.isArray(r.names) ? r.names.length : 0;
-  if (r.version !== 1 || r.rules !== DRIVE_RULES || !TRACKS[r.trackId] || cars < 2 || cars > 8
+  if (r.version !== 1 || r.rules !== DRIVE_RULES || !Number.isInteger(r.trackId) || !TRACKS[r.trackId]
+    || (r.roadRevision !== undefined && (r.trackId !== 1 || r.roadRevision !== SHINKO_1986)) || cars < 2 || cars > 8
     || r.names.some(name => typeof name !== 'string' || name.length > 64) || !Array.isArray(r.skins) || r.skins.length !== cars
     || r.skins.some(n => !Number.isInteger(n) || n < 0 || n > 5) || !Array.isArray(r.tunes) || r.tunes.length !== cars
-    || !Array.isArray(r.inputs) || r.inputs.length > arcadeCourse(r.trackId).maxTicks
+    || !Array.isArray(r.inputs) || r.inputs.length > arcadeCourse(r.trackId, r.roadRevision).maxTicks
     || r.inputs.some(row => !Array.isArray(row) || row.length !== cars || row.some(v => !Number.isInteger(v) || v < 0 || v > 63))
     || r.source !== 'practice' || typeof r.savedAt !== 'string' || !Number.isFinite(Date.parse(r.savedAt))) throw new TypeError('Invalid or unsupported driving replay');
   const tunes = r.tunes.map(validateTune);
   if (r.appearances !== undefined && (!Array.isArray(r.appearances) || r.appearances.length !== cars)) throw new TypeError('Cosmetic replay roster mismatch');
   r.appearances?.forEach(validateClubAppearance);
   const builds = validateReplayBuilds(r.builds, cars);
-  const race = arcadeDriveRace(r.trackId, tunes);
+  const race = arcadeDriveRace(r.trackId, tunes, arcadeCourse(r.trackId, r.roadRevision));
   for (const row of r.inputs) { if (race.done) throw new TypeError('Replay contains trailing terminal frames'); race.step(row); }
   return structuredClone({ ...r, tunes, ...(builds ? { builds } : {}) });
 }
 
 /** Re-execute a replay to its final frame. */
 export function driveReplayRace(replay: DriveReplayV1): DriveRace {
-  const race = arcadeDriveRace(replay.trackId, replay.tunes);
+  const race = arcadeDriveRace(replay.trackId, replay.tunes, arcadeCourse(replay.trackId, replay.roadRevision));
   for (const row of replay.inputs) race.step(row);
   return race;
 }

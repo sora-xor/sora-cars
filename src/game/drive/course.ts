@@ -1,4 +1,4 @@
-import { arcadePlan, arcadeRoadHeight } from '../arcade-geography';
+import { arcadePlan, arcadeRoadHeight, type ArcadeRoadRevision } from '../arcade-geography';
 import { TRACKS } from '../rules';
 import type { CompiledStreetTrack } from '../street/track';
 import { TAU, clamp } from './dmath';
@@ -12,6 +12,7 @@ import { TAU, clamp } from './dmath';
  */
 export interface DriveCourse {
   readonly id: string;
+  readonly roadRevision?: ArcadeRoadRevision;
   readonly topology: 'circuit' | 'sprint';
   /** Street circuits loop back on themselves, so cars a lap apart can touch.
    * Arcade courses are drawn unrolled: each lap is a new stretch of road. */
@@ -50,13 +51,13 @@ export const ARCADE_REAL_MAX_TICKS = 9000;
 /** An Arcade course for the driving model: one stretch of its real road from 100 m before the start line to the end of
  * the run-off beyond the finish, with the road's own plan and heights every 5 m (arcade-geography.ts). Its three laps
  * are distances along it. The 3D world draws the course the race runs on. */
-export function arcadeDriveCourse(trackId: number): DriveCourse {
-  const track = TRACKS[trackId], plan = arcadePlan(trackId);
-  if (!track || !plan) throw new RangeError('Unknown arcade track');
-  const lap = track.length / 1000, count = plan.headings.length, stations = Float64Array.from({ length: count }, (_, i) => plan.first + i * plan.step);
-  return Object.freeze({ id: `arcade-${trackId}`, topology: 'sprint', wraps: false, lapLength: lap, laps: 3, finish: lap * 3,
+export function arcadeDriveCourse(trackId: number, roadRevision?: ArcadeRoadRevision): DriveCourse {
+  const track = TRACKS[trackId], plan = arcadePlan(trackId, roadRevision);
+  if (!track || !plan || (roadRevision && trackId !== 1)) throw new RangeError('Unknown arcade track or road revision');
+  const count = plan.headings.length, stations = Float64Array.from({ length: count }, (_, i) => plan.first + i * plan.step);
+  return Object.freeze({ id: `arcade-${trackId}`, roadRevision, topology: 'sprint', wraps: false, lapLength: plan.length / 3, laps: 3, finish: plan.length,
     maxTicks: ARCADE_REAL_MAX_TICKS, stations, heading: plan.headings, halfWidth: new Float64Array(count).fill(6),
-    elevation: Float64Array.from(stations, s => arcadeRoadHeight(trackId, s)), winding: plan.headings[count - 1]! - plan.headings[0]!,
+    elevation: Float64Array.from(stations, s => arcadeRoadHeight(trackId, s, roadRevision)), winding: plan.headings[count - 1]! - plan.headings[0]!,
     railOffset: RAIL_OFFSET });
 }
 
@@ -82,6 +83,12 @@ export function streetDriveCourse(track: CompiledStreetTrack): DriveCourse {
 function interval(course: DriveCourse, position: number): number {
   const stations = course.stations;
   let low = 0, high = stations.length - 1;
+  // Arcade stations are evenly spaced and street stations are rounded to millimetres.
+  // Check the interpolated index against the actual, half-open station interval.
+  const first = stations[0]!, last = stations[high]!;
+  const guess = Math.floor((position - first) * high / (last - first));
+  if (stations[guess]! <= position && position < stations[guess + 1]!) return guess;
+  // Irregular spacing and the final endpoint use the same upper-bound search.
   while (low + 1 < high) {
     const middle = (low + high) >> 1;
     if (stations[middle]! <= position) low = middle; else high = middle;
@@ -111,6 +118,52 @@ export function sampleCourse(course: DriveCourse, s: number): CourseSample {
     halfWidth: course.halfWidth[i]! + (course.halfWidth[i + 1]! - course.halfWidth[i]!) * t,
     grade: beyond ? 0 : (course.elevation[i + 1]! - course.elevation[i]!) / span,
   };
+}
+
+/** Piecewise-constant curvature between two stations. Sprints extend straight past their road. */
+export function courseCurvature(course: DriveCourse, s: number): number {
+  const sprint = course.topology === 'sprint';
+  if (sprint && (s < courseFirst(course) || s > courseLast(course))) return 0;
+  const position = sprint ? s : s - Math.floor(s / course.lapLength) * course.lapLength;
+  const i = interval(course, position);
+  return (course.heading[i + 1]! - course.heading[i]!) / (course.stations[i + 1]! - course.stations[i]!);
+}
+
+/** Conservative wall test over the car's longitudinal span. On a lap seam, test the contact points individually. */
+export function mayReachRail(course: DriveCourse, from: number, to: number, lateralReach: number): boolean {
+  const start = locate(course, from), end = locate(course, to);
+  if (start.lap !== end.lap) return true;
+  const { stations, halfWidth, railOffset } = course;
+  let i = interval(course, start.position);
+  do {
+    // Width is linear on this interval. Evaluate its narrower endpoint with the same rounding as sampleCourse.
+    const a = halfWidth[i]!, narrowest = a + Math.min(0, halfWidth[i + 1]! - a);
+    if (lateralReach > narrowest + railOffset) return true;
+    i++;
+  } while (i < stations.length - 1 && stations[i]! <= end.position);
+  return false;
+}
+
+/** A bound on the nearest rail for a run of car centres. The centre line's
+ * curvature and width are piecewise constant and linear respectively. Contact
+ * points can extend another five chassis radii along the road because the
+ * Frenet stretch in the contact solver is at least 0.2. */
+export function railClearance(course: DriveCourse, from: number, to: number, radius: number): number {
+  const span = radius / 0.2;
+  const start = locate(course, from - span), end = locate(course, to + span);
+  if (start.lap !== end.lap) return -Infinity;
+  const { stations, halfWidth, heading } = course;
+  let i = interval(course, start.position), minWidth = Infinity, maxCurvature = 0;
+  do {
+    const width = halfWidth[i]!;
+    minWidth = Math.min(minWidth, width + Math.min(0, halfWidth[i + 1]! - width));
+    maxCurvature = Math.max(maxCurvature, Math.abs((heading[i + 1]! - heading[i]!) / (stations[i + 1]! - stations[i]!)));
+    i++;
+  } while (i < stations.length - 1 && stations[i]! <= end.position);
+  const rail = minWidth + course.railOffset, sweep = radius + maxCurvature * radius * radius / 2;
+  // The contact solver adds the lateral terms in a different order. Leave its
+  // last few rounding units to the point-by-point test.
+  return rail - sweep - 8 * Number.EPSILON * (Math.abs(rail) + sweep);
 }
 
 /** Road height (m) at a distance along the course, linear between stations as the model's grade is; a circuit's

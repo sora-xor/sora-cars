@@ -1,7 +1,29 @@
 import * as THREE from 'three';
 
 interface Source { mesh: THREE.Mesh; mask: number }
-interface Batch { beauty: THREE.InstancedMesh; shadow: THREE.InstancedMesh; sources: Source[] }
+interface Batch {
+  beauty: THREE.InstancedMesh; shadow: THREE.InstancedMesh; sources: Source[];
+  uncullablePrefix: number;
+}
+
+/** Keep each camera's instance order and publish only the Float32 matrices that changed. */
+function appendTree(mesh: THREE.InstancedMesh, matrix: THREE.Matrix4): void {
+  const slot = mesh.count++, start = slot * 16;
+  const attribute = mesh.instanceMatrix;
+  for (let i = 0; i < 16; i++) {
+    if (Object.is(attribute.array[start + i], Math.fround(matrix.elements[i]!))) continue;
+    mesh.setMatrixAt(slot, matrix);
+    // A hidden or undrawn batch may still have an upload pending from an earlier frame.
+    const pending = attribute.updateRanges[0];
+    if (pending) {
+      const end = Math.max(pending.start + pending.count, start + 16);
+      pending.start = Math.min(start, pending.start);
+      pending.count = end - pending.start;
+    } else attribute.addUpdateRange(start, 16);
+    attribute.needsUpdate = true;
+    break;
+  }
+}
 
 /** Instance repeated source trees without changing their meshes, LODs or leaf cutouts. */
 export class TreeBatch {
@@ -13,6 +35,9 @@ export class TreeBatch {
   private readonly shadowView = new THREE.Frustum();
   private readonly projection = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere();
+  private readonly instance = new THREE.Matrix4();
+  private readonly captureView = new THREE.Frustum();
+  private readonly captureCenter = new THREE.Vector3();
   private enabled = true;
 
   constructor(private readonly trees: readonly THREE.Group[]) {
@@ -47,7 +72,7 @@ export class TreeBatch {
         }
         this.group.add(mesh); return mesh;
       };
-      const batch = { beauty: create(false), shadow: create(true), sources };
+      const batch = { beauty: create(false), shadow: create(true), sources, uncullablePrefix: 0 };
       this.batches.push(batch);
       for (const { mesh } of sources) this.sourceBatch.set(mesh, batch);
     }
@@ -68,20 +93,66 @@ export class TreeBatch {
     light.shadow.updateMatrices(light);
     this.shadowView.copy(light.shadow.getFrustum());
     for (const lod of this.lods) lod.update(camera);
-    for (const batch of this.batches) batch.beauty.count = batch.shadow.count = 0;
+    for (const batch of this.batches) batch.beauty.count = batch.shadow.count = batch.uncullablePrefix = 0;
     for (const tree of this.trees) tree.traverseVisible(object => {
       const mesh = object as THREE.Mesh, batch = this.sourceBatch.get(mesh);
       if (!batch) return;
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
       this.sphere.copy(mesh.geometry.boundingSphere!).applyMatrix4(mesh.matrixWorld);
-      if (!mesh.frustumCulled || this.view.intersectsSphere(this.sphere))
-        batch.beauty.setMatrixAt(batch.beauty.count++, mesh.matrixWorld);
+      if (!mesh.frustumCulled || this.view.intersectsSphere(this.sphere)) {
+        appendTree(batch.beauty, mesh.matrixWorld);
+        if (!mesh.frustumCulled) batch.uncullablePrefix = batch.beauty.count;
+      }
       if (mesh.castShadow && (!mesh.frustumCulled || this.shadowView.intersectsSphere(this.sphere)))
-        batch.shadow.setMatrixAt(batch.shadow.count++, mesh.matrixWorld);
+        appendTree(batch.shadow, mesh.matrixWorld);
     });
     for (const batch of this.batches) for (const mesh of [batch.beauty, batch.shadow]) {
-      mesh.visible = mesh.count > 0; mesh.instanceMatrix.needsUpdate = true;
+      mesh.visible = mesh.count > 0;
     }
+  }
+
+  /** The full buffer stays on the GPU. A cube face only needs the prefix through its last possible tree. */
+  renderReflectionFace(camera: THREE.PerspectiveCamera, draw: () => void): void {
+    if (!this.enabled) { draw(); return; }
+    const saved = this.batches.map(({ beauty, shadow }) => ({ count: beauty.count, beauty: beauty.visible, shadow: shadow.visible }));
+    try {
+      for (const batch of this.batches) {
+        batch.shadow.visible = false; // The probe reuses the race camera's completed shadow map.
+        const mesh = batch.beauty;
+        if (!mesh.visible) continue;
+        this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+        this.captureView.setFromProjectionMatrix(this.projection, camera.coordinateSystem, camera.reversedDepth);
+        const sphere = mesh.geometry.boundingSphere!;
+        while (mesh.count > batch.uncullablePrefix) {
+          mesh.getMatrixAt(mesh.count - 1, this.instance);
+          if (this.intersectsCapture(sphere)) break;
+          mesh.count--;
+        }
+        mesh.visible = mesh.count > 0;
+      }
+      draw();
+    } finally {
+      this.batches.forEach(({ beauty, shadow }, i) => {
+        const state = saved[i]!;
+        beauty.count = state.count; beauty.visible = state.beauty; shadow.visible = state.shadow;
+      });
+    }
+  }
+
+  private intersectsCapture(sphere: THREE.Sphere): boolean {
+    const center = this.captureCenter.copy(sphere.center).applyMatrix4(this.instance), m = this.instance.elements;
+    // Allow for float32 vertex and camera arithmetic, including translated courses.
+    const margin = .001 + 1e-6 * (Math.abs(center.x) + Math.abs(center.y) + Math.abs(center.z));
+    for (const plane of this.captureView.planes) {
+      const distance = plane.distanceToPoint(center) + margin;
+      if (distance >= 0) continue;
+      // A sphere transformed by A has radius r |Aᵀ n| along the plane normal n, even under shear.
+      const { x, y, z } = plane.normal;
+      const a = m[0] * x + m[1] * y + m[2] * z, b = m[4] * x + m[5] * y + m[6] * z;
+      const c = m[8] * x + m[9] * y + m[10] * z;
+      if (distance * distance > sphere.radius * sphere.radius * (a * a + b * b + c * c)) return false;
+    }
+    return true;
   }
 
   dispose(): void {

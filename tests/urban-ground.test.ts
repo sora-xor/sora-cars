@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { publishedStreetBundle } from './helpers/published-street';
 import * as THREE from 'three';
-import { createUrbanGround } from '../src/game/three/urban-ground';
+import { area2, clipGroundTile, createUrbanGround, type Cut } from '../src/game/three/urban-ground';
 
 interface Pose { x: number; y: number; z: number; heading: number; width: number; p: number }
 type Point = { x: number; y: number; z: number };
@@ -216,12 +216,60 @@ function crossing(): Pose[] {
   return points;
 }
 
+test('tile clipping preserves tangent edges and subtracts the union of overlapping roads once', () => {
+  const rectangle = (minX: number, maxX: number, minZ: number, maxZ: number): Cut => ({
+    minX, maxX, minZ, maxZ, lines: [
+      { a: 1, b: 0, c: -minX }, { a: 0, b: 1, c: -minZ },
+      { a: -1, b: 0, c: maxX }, { a: 0, b: -1, c: maxZ },
+    ],
+  });
+  const tile = [{ x: 0, z: 0 }, { x: 8, z: 0 }, { x: 8, z: 8 }, { x: 0, z: 8 }];
+  const tangent = rectangle(8, 10, 1, 7);
+  assert.deepEqual(clipGroundTile(tile, [tangent]), [tile]);
+  const vertical = rectangle(2, 6, -1, 9), horizontal = rectangle(-1, 9, 2, 6);
+  const corners = clipGroundTile(tile, [vertical, horizontal, vertical, tangent]);
+  assert.deepEqual(corners.map(polygon => area2(polygon) / 2), [4, 4, 4, 4]);
+  assert.deepEqual(clipGroundTile(tile, [vertical, rectangle(0, 8, 0, 8), tangent]), []);
+});
+
 test('Tokyo ground leaves every native road triangle and every drivable sample uncovered', () => {
   assert.equal(tokyo.length, 1404, 'use the full published Tokyo route');
   const { ground, dispose } = checkGround(tokyo);
   try {
     assertNoRoadOverlap(ground, ribbonTriangles(tokyo, pose => pose.width));
     assert.deepEqual(roadSampleHits(ground, tokyo), [], 'vertical rays through all road samples and both lane edges must miss ground');
+  } finally { dispose(); }
+});
+
+test('a coarse cell preserves competing road grades and the inclusive 110 m terrain edge', () => {
+  // At (32, 0) the two parallel roads are equally near. At the centre of its
+  // 32 m cell they differ by 32 m, well beyond the 12 m blend radius.
+  const roads = [[2, -160, 0], [2, 160, 0], [62, 160, 64], [62, -160, 64]] as const;
+  const poses = roads.map(([x, z, y], i) => ({ x, z, y, p: i * 320, heading: i < 2 ? 0 : Math.PI, width: 4 }));
+  const { ground, dispose } = checkGround(poses);
+  try {
+    const grid = new TriangleGrid(ground);
+    const blended = rayHits(grid, 32, 0, 100);
+    assert.ok(blended.length && blended.every(hit => Math.abs(hit.y - 31.92) < 1e-5));
+    assert.ok(rayHits(grid, -108, 4, 100).length, 'cell centre at exactly 110 m is included');
+    assert.equal(rayHits(grid, -116, 4, 100).length, 0, 'the following cell is outside the radius');
+  } finally { dispose(); }
+});
+
+test('a nearer road late in the route retains exactly the grades within its blend radius', () => {
+  const poses: Pose[] = [];
+  for (const [x, y] of [[26, 200], [-22, 160], [15, 40], [-10, 7]] as const) {
+    const z = poses.length % 4 === 0 ? -180 : 180;
+    for (const endpoint of [z, -z]) poses.push({ x, y, z: endpoint, p: poses.length * 400, width: 2, heading: 0 });
+  }
+  const { ground, dispose } = checkGround(poses);
+  try {
+    // From the origin the third road lies 5 m beyond the nearest. The
+    // second sits exactly at the 12 m support boundary and has zero weight.
+    const near = 1 / 100, other = (1 - 5 / 12) ** 3 / 225;
+    const expected = (7 * near + 40 * other) / (near + other) - 0.08;
+    const hits = rayHits(new TriangleGrid(ground), 0, 0, 300);
+    assert.ok(hits.length && hits.every(hit => Math.abs(hit.y - expected) < 1e-5));
   } finally { dispose(); }
 });
 

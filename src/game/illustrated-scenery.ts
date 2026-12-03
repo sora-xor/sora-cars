@@ -13,6 +13,29 @@ function polygon(ctx: CanvasRenderingContext2D, points: readonly number[], fill:
   ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
 }
 
+/** Bonded sheds, cargo cranes and quay lights across the water in 1986 Yokohama. */
+export function drawHarborShore(ctx: CanvasRenderingContext2D, width: number, horizon: number, pan: number): void {
+  ctx.save();
+  const water = ctx.createLinearGradient(0, horizon, 0, horizon + 80);
+  water.addColorStop(0, '#71818e'); water.addColorStop(.6, '#526976'); water.addColorStop(1, '#3e535f00');
+  ctx.fillStyle = water; ctx.fillRect(0, horizon, width, 80);
+  for (let x = -350 - wrap(pan, 350); x < width; x += 350) {
+    for (const offset of [0, 58, 248]) {
+      const wall = x + offset;
+      ctx.fillStyle = '#695d64'; ctx.fillRect(wall, horizon - 8, 48, 8);
+      polygon(ctx, [wall - 1, horizon - 8, wall + 8, horizon - 12, wall + 47, horizon - 12, wall + 50, horizon - 8], '#505464');
+      ctx.fillStyle = '#c6ab8d'; ctx.fillRect(wall + 9, horizon - 5, 2, 2); ctx.fillRect(wall + 38, horizon - 5, 2, 2);
+    }
+    const mast = x + 162;
+    ctx.fillStyle = '#555c69'; ctx.fillRect(mast, horizon - 38, 3, 38); ctx.fillRect(mast + 13, horizon - 24, 2, 24);
+    ctx.fillRect(mast - 11, horizon - 25, 63, 3); ctx.fillRect(mast + 46, horizon - 22, 1, 11);
+    ctx.beginPath(); ctx.moveTo(mast, horizon - 37); ctx.lineTo(mast + 51, horizon - 24);
+    ctx.strokeStyle = '#555c69'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#a4b1b3'; ctx.fillRect(x + 29, horizon + 4, 11, 1); ctx.fillRect(x + 225, horizon + 11, 28, 1);
+  }
+  ctx.restore();
+}
+
 function ellipse(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, fill: string): void {
   ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill();
 }

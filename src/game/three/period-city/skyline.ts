@@ -268,8 +268,7 @@ export class PeriodSkyline {
       item.build(b, seeded(hashInts(index, 1986)));
       const mesh = new THREE.Group();
       for (const [key, geometry] of b.finish()) {
-        const part = new THREE.Mesh(geometry, key === 'lamp' ? this.lights : this.silhouette);
-        part.frustumCulled = false; mesh.add(part);
+        mesh.add(new THREE.Mesh(geometry, key === 'lamp' ? this.lights : this.silhouette));
       }
       this.group.add(mesh);
       this.towers.push({ mesh, x: item.x, z: item.z, y: item.y ?? 10, hideWithin: item.hideWithin ?? 0 });

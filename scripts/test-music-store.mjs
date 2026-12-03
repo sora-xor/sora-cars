@@ -10,8 +10,9 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const before = Object.fromEntries(await Promise.all(sources.map(async path => [path, hash(await readFile(path))])));
 const manifest = JSON.parse(await readFile('src/game/music-assets.generated.json', 'utf8'));
 const trackCount = Object.keys(manifest).length;
-assert.equal(trackCount, 30, 'Generate the actual audio/cover manifest including the supplied Tokyo recording and the street races\' songs before testing the storefront.');
+assert.equal(trackCount, 31);
 assert.ok(manifest['meet-me-at-yasukuni']);
+assert.ok(manifest['two-places-set']);
 await mkdir(out, { recursive: true });
 const server = await createServer({ cacheDir: 'node_modules/.vite-music-store-test', server: { host: '127.0.0.1', port: 0, strictPort: false } });
 await server.listen();
@@ -61,9 +62,11 @@ async function checkDownloads(p) {
 }
 async function complete(label, operation) { await operation(); checks.push(label); console.log(`PASS: ${label}`); }
 try {
-  await complete('Actual 30-track desktop and 390px/320px mobile storefront is readable without horizontal overflow', async () => {
+  await complete(`Actual ${trackCount}-track desktop and 390px/320px mobile storefront is readable without horizontal overflow`, async () => {
     const p = await page();
     assert.equal(await p.locator('.record-row').count(), trackCount);
+    assert.equal((await view(p)).state.selected, 'music-two-places-set');
+    assert.match(await p.locator('.record-feature h2').innerText(), /Two Places Set/i);
     for (const [name, width, height] of [['desktop', 1440, 1000], ['mobile-390', 390, 844], ['mobile-320', 320, 740]]) {
       await p.setViewportSize({ width, height });
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${name} overflow`);
@@ -163,7 +166,9 @@ try {
     await p.waitForFunction(n => window.musicStoreHarness.view().finished === n, finished + 1);
     const state = await view(p);
     assert.equal(state.state.purchase, null); assert.equal(state.notifications.length, 0); assert.equal(state.errors.length, 0);
-    assert.equal(await p.locator('.record-row').count(), trackCount); await p.close();
+    assert.equal(await p.locator('.record-row').count(), trackCount);
+    assert.equal((await view(p)).state.selected, 'music-two-places-set');
+    assert.match(await p.locator('.record-feature h2').innerText(), /Two Places Set/i); await p.close();
   });
   await complete('Reconnecting the same account invalidates the previous session purchase completion', async () => {
     const p = await page(), id = await review(p); await p.locator('#record-license-consent').check();
@@ -206,10 +211,10 @@ try {
     assert.equal(await p.locator('[data-record^="download:"]').count(), 4);
     await checkDownloads(p); await p.screenshot({ path: `${out}/tokyo-owned-mobile.png` }); await p.close();
   });
-  await complete('裏 URA back-jacket NFT sells separately for one XOR, shows its own sleeve, and unlocks the same recording with its own artwork', async () => {
-    const p = await page({ width: 1440, height: 1000 }, 'one-umbrella-two-chairs', 'ura');
+  await complete('Two Places Set 裏 URA back-jacket NFT sells separately for one XOR, shows its own sleeve, and unlocks the same recording with its own artwork', async () => {
+    const p = await page({ width: 1440, height: 1000 }, 'two-places-set', 'ura');
     const song = await p.evaluate(() => window.musicStoreHarness.song);
-    assert.equal(song.sku, 'music-one-umbrella-two-chairs-ura'); assert.equal(song.sleeve, 'ura');
+    assert.equal(song.sku, 'music-two-places-set-ura'); assert.equal(song.sleeve, 'ura');
     await p.waitForFunction(() => { const image = document.querySelector('.record-sleeve img'); return image.complete && image.naturalWidth >= 1024; });
     assert.ok((await p.locator('.record-sleeve img').getAttribute('src')).endsWith(song.artwork.path));
     assert.equal(await p.locator('.record-sleeve-choice').count(), 2);
@@ -224,10 +229,30 @@ try {
     await checkDownloads(p);
     // Owning 裏 already unlocks the recording; the 表 sleeve stays separately purchasable.
     await run(p, 'sleeve:omote');
-    assert.equal((await view(p)).state.selected, 'music-one-umbrella-two-chairs');
+    assert.equal((await view(p)).state.selected, 'music-two-places-set');
     assert.equal(await p.locator('[data-record="download:mp3"]').count(), 1);
     assert.deepEqual(await p.locator('[data-record^="download:cover"]').evaluateAll(nodes => nodes.map(n => n.dataset.record)), ['download:cover:ura'], 'Only the owned sleeve artwork downloads');
     await p.screenshot({ path: `${out}/ura-owned.png`, fullPage: true }); await p.close();
+  });
+  await complete('Owning the front of Two Places Set keeps the back sleeve purchasable and its artwork unlocks after delivery', async () => {
+    const p = await page({ width: 390, height: 844 }, 'two-places-set', 'ura');
+    await p.evaluate(() => window.musicStoreHarness.deliverOtherSleeve());
+    await run(p, 'refresh');
+    const offer = p.locator('[data-record^="review:"]');
+    assert.equal(await offer.count(), 1);
+    assert.equal(await p.locator('[data-record="download:cover:omote"]').count(), 1);
+    assert.equal(await p.locator('[data-record="download:cover:ura"]').count(), 0);
+    await offer.click();
+    await p.waitForSelector('#record-license-consent');
+    assert.match(await p.locator('.record-checkout').innerText(), /裏 URA/);
+    await p.locator('#record-license-consent').check();
+    await p.locator('#record-fee-cap').fill('0.025');
+    await p.locator('[data-record^="buy:"]').click();
+    await p.waitForFunction(() => window.musicStoreHarness.view().state.purchase?.received === false);
+    await owned(p);
+    assert.deepEqual(await p.locator('[data-record^="download:cover:"]').evaluateAll(nodes => nodes.map(node => node.dataset.record)), ['download:cover:omote', 'download:cover:ura']);
+    assert.equal((await view(p)).state.owned.length, 2);
+    await p.close();
   });
   await complete('Corrupted or oversized assets cannot become downloads', async () => {
     for (const oversized of [false, true]) {

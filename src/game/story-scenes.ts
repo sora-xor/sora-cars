@@ -9,7 +9,7 @@ export const STORY_SCENES = {
   office: { art: 'credit-office-v2.png', effect: 'rain', place: '融資相談室', english: 'CREDIT OFFICE' },
   community: { art: 'community-dawn-v1.png', effect: 'dawn', place: 'SORA 商店街', english: 'SORA SHOPPING STREET' },
   harbor: { art: 'harbor-1986-v1.png', effect: 'rain', place: '横浜・港の集会所', english: 'YOKOHAMA · HARBOR MEET' },
-  sunrise: { art: 'sunrise-crew-branded-v2-centered-v2.png', effect: 'dawn', place: '日光・峠の展望台', english: 'NIKKO · MOUNTAIN OVERLOOK' },
+  sunrise: { art: 'sunrise-crew-branded-v2-centered-v2-summer.png', effect: 'dawn', place: '日光・峠の展望台', english: 'NIKKO · MOUNTAIN OVERLOOK' },
   // The street-race chapters' places.
   iroha: { art: 'angles/iroha-wide-v1.png', effect: 'none', place: '日光・いろは坂', english: 'NIKKO · IROHAZAKA' },
   kudan: { art: 'angles/kudan-wide-v1.png', effect: 'dawn', place: '東京・九段', english: 'TOKYO · KUDAN' },
@@ -28,6 +28,7 @@ const STORY_ANGLE_OVERRIDES: Partial<Record<StorySceneId, Partial<Record<StorySh
     "left": "angles/garage-left-v2-centered-oct23-v1.png"
   },
   "sunrise": {
+    "wide": "angles/sunrise-wide-v3-summer.png",
     "detail": "angles/sunrise-detail-v3-centered-v2.png"
   }
 };

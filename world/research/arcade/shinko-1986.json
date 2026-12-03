@@ -1,0 +1,102 @@
+{
+  "description": "Reconstructed truck road along the southern edge of the Yokohama Port Station yard, then past the west gable of Red Brick Warehouse No. 2 to Shinkō Bridge. Coordinates are estimated from historical imagery, approximately 10–15 m horizontally. Ground is the modern GSI elevation model. The two joins retain their existing bridge approaches.",
+  "sources": [
+    "https://maps.gsi.go.jp/#17/35.4522/139.6408/&base=gazo1&ls=gazo1&disp=1",
+    "https://maps.gsi.go.jp/#17/35.4522/139.6408/&base=gazo4&ls=gazo4&disp=1",
+    "https://hama80s.exblog.jp/24795902/",
+    "https://hama80s.exblog.jp/19199559/"
+  ],
+  "joinFrom": 975,
+  "joinTo": 1625,
+  "points": [
+    {
+      "lat": 35.4523549,
+      "lon": 139.6392517,
+      "ground": 3.88
+    },
+    {
+      "lat": 35.4525227,
+      "lon": 139.6393661,
+      "ground": 3.27
+    },
+    {
+      "lat": 35.4525972,
+      "lon": 139.6394348,
+      "originalProgress": 1025,
+      "ground": 2.96
+    },
+    {
+      "lat": 35.4526345,
+      "lon": 139.6395721,
+      "ground": 2.88
+    },
+    {
+      "lat": 35.4526159,
+      "lon": 139.6399612,
+      "ground": 2.44
+    },
+    {
+      "lat": 35.4525786,
+      "lon": 139.6404877,
+      "ground": 2.64
+    },
+    {
+      "lat": 35.4525413,
+      "lon": 139.6410599,
+      "ground": 2.97
+    },
+    {
+      "lat": 35.452504,
+      "lon": 139.6414948,
+      "ground": 2.86
+    },
+    {
+      "lat": 35.4524854,
+      "lon": 139.641655,
+      "ground": 3
+    },
+    {
+      "lat": 35.4524294,
+      "lon": 139.6417465,
+      "ground": 3.25
+    },
+    {
+      "lat": 35.4523176,
+      "lon": 139.6417923,
+      "originalProgress": 1445,
+      "ground": 3.28
+    },
+    {
+      "lat": 35.4520752,
+      "lon": 139.641861,
+      "ground": 3.21
+    },
+    {
+      "lat": 35.4518142,
+      "lon": 139.6419525,
+      "ground": 3.3
+    },
+    {
+      "lat": 35.4515531,
+      "lon": 139.6420441,
+      "ground": 3.45
+    },
+    {
+      "lat": 35.4513294,
+      "lon": 139.6421127,
+      "originalProgress": 1560,
+      "ground": 3.87
+    },
+    {
+      "lat": 35.4511429,
+      "lon": 139.6421585,
+      "ground": 1.25
+    },
+    {
+      "lat": 35.4509751,
+      "lon": 139.6422043,
+      "originalProgress": 1595,
+      "ground": 1.13
+    }
+  ]
+}

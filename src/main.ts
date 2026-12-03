@@ -45,7 +45,7 @@ import QRCode from 'qrcode';
 import { StreetPractice, downloadStreetReplay, type StreetStoryResult } from './ui/street-practice';
 import { DRIVE_RULES, DriveStatus, type DriveEvent, type DriveRace } from './game/drive/race';
 import { DRIVER_SKILLS, DriveAI, type DriverSkill } from './game/drive/ai';
-import { arcadeCourse, arcadeDriveRace } from './game/drive/setup';
+import { arcadeCourse, arcadeDriveRace, localArcadeCourse } from './game/drive/setup';
 import type { DriveCourse } from './game/drive/course';
 import { driveBrokenObjects, driveContacts, isDriveReplay, syncDriveState } from './game/drive/arcade';
 import { drivePhysics } from './game/drive/mode';
@@ -53,6 +53,7 @@ import { decodeStreetReplay, encodeStreetReplay, STREET_REPLAY_TYPE, MAX_STREET_
 import { STREET_ROUTES } from './game/street/assets';
 import { BODIES, PAINTS, bodyInfo, liveryPaint, paintInfo, practiceCars, readCarBuild, stockBuild, storedCarBuild, storyCar, type CarBuild } from './game/car-builds';
 import { CarBuilder } from './ui/car-builder';
+import { DELIVERY_ROUTE } from './game/street/harbor-delivery';
 import { streetRouteStyle } from './game/street/routes';
 
 type View = 'soundtrack' | 'street' | 'home' | 'prove' | 'proofs' | 'story' | 'cutscene' | 'pit' | 'garage' | 'custom' | 'tuning' | 'shop' | 'lobby' | 'room' | 'history' | 'settings' | 'race' | 'results';
@@ -67,12 +68,13 @@ const storyKey = 'sora-cars:story:sky-1986', storyOrderKey = 'sora-cars:story:or
  * its next chapter's new place; the street-race chapters woven in before it stay open to play. */
 function loadStoryProgress(): number {
   const saved = storyProgress(storageRead(storyKey, 0));
-  if (storageRead(storyOrderKey, 1) >= 2) return saved;
-  const migrated = migrateStoryProgress(saved);
-  try { localStorage.setItem(storyKey, JSON.stringify(migrated)); localStorage.setItem(storyOrderKey, '2'); } catch { /* Offline story remains playable. */ }
+  const order = storageRead(storyOrderKey, 1);
+  if (order >= 3) return saved;
+  const migrated = migrateStoryProgress(saved, order);
+  try { localStorage.setItem(storyKey, JSON.stringify(migrated)); localStorage.setItem(storyOrderKey, '3'); } catch { /* Offline story remains playable. */ }
   return migrated;
 }
-function saveStoryProgress(): void { try { localStorage.setItem(storyKey, JSON.stringify(unlockedChapter)); localStorage.setItem(storyOrderKey, '2'); } catch { /* Offline story remains playable. */ } }
+function saveStoryProgress(): void { try { localStorage.setItem(storyKey, JSON.stringify(unlockedChapter)); localStorage.setItem(storyOrderKey, '3'); } catch { /* Offline story remains playable. */ } }
 let unlockedChapter = loadStoryProgress(), storyRun: number | null = null;
 let storyResult: number | null = null;
 /** The last street-race chapter's finishing order, for its results view. */
@@ -190,7 +192,7 @@ function getStreetHistory(): StreetReplay[] {
 }
 function syncStreetTools(): void {
   if (view !== 'street') return;
-  document.querySelector<HTMLElement>('#race-tools')!.hidden = !['countdown', 'driving', 'paused'].includes(street.state.phase);
+  document.querySelector<HTMLElement>('#race-tools')!.hidden = !['countdown', 'driving', 'paused'].includes(street.phase);
   document.querySelector<HTMLElement>('#touch-controls')!.hidden = !street.activeInput;
   if (street.activeInput) return;
   touch.clear(); document.querySelectorAll('[data-control].pressed').forEach(button => button.classList.remove('pressed'));
@@ -208,7 +210,7 @@ const street = new StreetPractice({ canvas, screen, audio, notify: toast, onChan
     catch { toast('記録の保存領域がいっぱいです。ダウンロードできます。 / Storage is full. Download this replay from the results.'); }
   },
 });
-async function startStreet(imported?: StreetReplay, routeId = streetRoute): Promise<void> {
+async function startStreet(imported?: StreetReplay, routeId = streetRoute === DELIVERY_ROUTE ? 'tokyo-1986' : streetRoute): Promise<void> {
   if (networkRace && !['finished', 'stopped'].includes(networkRace.status.phase)) throw new Error('ライブ対戦を終了してから街道へ。 / Leave your live race before starting a street run.');
   spectator?.close(); spectator = null; networkRace?.stop(); networkRace = null; predictedRace = null;
   replay = null; storyRun = null; storyResult = null; storyStreet = null; audio.stopDrive();
@@ -260,7 +262,7 @@ function setView(next: View, shopChapter: number | null = null): void {
   if (!['room', 'race', 'results', 'cutscene', 'pit'].includes(next)) history.replaceState(null, '', `#/${next === 'home' ? '' : next === 'shop' && shopChapter !== null ? `shop/story/${shopChapter}` : next}`);
   // Each view opens at its top: #screen scrolls on the phone home screen, and views that hide its overflow must not inherit that offset.
   if (previousView !== view) screen.scrollTop = 0;
-  root.dataset.view = view; if (view === 'street') { history.replaceState(null, '', `#/street/${streetRoute}`); street.resize(); } else renderer.resize();
+  root.dataset.view = view; if (view === 'street') { history.replaceState(null, '', streetRoute === DELIVERY_ROUTE ? '#/story' : `#/street/${streetRoute}`); street.resize(); } else renderer.resize();
   document.querySelector<HTMLElement>('#race-tools')!.hidden = view !== 'race' || localScenePreparing;
   document.querySelector<HTMLElement>('#touch-controls')!.hidden = view !== 'race' || localScenePreparing || replay !== null || spectator !== null;
   renderScreen(); if (view === 'street') syncStreetTools();
@@ -282,7 +284,7 @@ function renderScreen(): void {
   if (view === 'street') { street.render(); return; }
   if (view === 'home') screen.innerHTML = `<div class="hero-copy"><p class="eyebrow"><span class="tiny-flag">天</span> THE JAPANESE ARCADE RACING CLUB</p><h1><span class="hero-glitch">SORA<span class="hero-glitch-layer hero-glitch-red" aria-hidden="true">SORA</span><span class="hero-glitch-layer hero-glitch-cyan" aria-hidden="true">SORA</span></span><br><em>CARS<span class="title-dot">®</span></em></h1><p class="hero-japanese" lang="ja">次のカーブで、会おう。</p><p class="hero-description">8人の仲間。ひとつのゴール。<br>遠回りして、帰ろう。<span class="english-subtitle" lang="en">Eight drivers. One finish line. Take the long way home.</span></p><div class="hero-actions"><button class="primary" id="start-btn" data-action="practice">走り出そう <small lang="en">START YOUR ENGINE ↗</small></button><button class="text-button" data-action="lobby">XORをかけて対戦 <small lang="en">RACE FOR XOR →</small></button></div><p class="hero-hint">無料練習 · ウォレット不要 <span lang="en">FREE PRACTICE</span></p><button class="story-home-link" data-action="story">物語を始める <span lang="en">JAPAN 1986 · STORY MODE →</span></button></div>
     <div class="hero-side"><span lang="ja">走ることが、自由になる。</span><b>JAPAN 1986</b></div>
-    <div class="circuit-picker"><span class="micro">TONIGHT’S CIRCUIT / ${String(trackId + 1).padStart(2, '0')}</span><div class="circuit-name"><button data-action="track-prev" aria-label="Previous track">←</button><div><h2>${track.japanese}<small lang="en">${track.name}</small></h2><p>${track.location} <span>· ${(track.length / 1_000_000).toFixed(1)} KM</span></p></div><button data-action="track-next" aria-label="Next track">→</button></div><div class="track-dots">${TRACKS.map(t => `<button data-action="track-${t.id}" class="${t.id === trackId ? 'active' : ''}" aria-label="Select ${t.name}"></button>`).join('')}</div>${fieldPicker()}${streetEntry()}</div>
+    <div class="circuit-picker"><span class="micro">TONIGHT’S CIRCUIT / ${String(trackId + 1).padStart(2, '0')}</span><div class="circuit-name"><button data-action="track-prev" aria-label="Previous track">←</button><div><h2>${track.japanese}<small lang="en">${track.name}</small></h2><p>${track.location} <span>· ${((drivePhysics() ? localArcadeCourse(trackId).lapLength : track.length / 1000) / 1000).toFixed(1)} KM</span></p></div><button data-action="track-next" aria-label="Next track">→</button></div><div class="track-dots">${TRACKS.map(t => `<button data-action="track-${t.id}" class="${t.id === trackId ? 'active' : ''}" aria-label="Select ${t.name}"></button>`).join('')}</div>${fieldPicker()}${streetEntry()}</div>
     <div class="edition-stamp"><img src="${flag}" alt="SORA"><span>峠<br><small>STREET SPEC / VOL. 01</small></span></div>`;
   else if (view === 'proofs') proofWorkshop.render();
   else if (view === 'prove') nativeProof.render();
@@ -320,6 +322,11 @@ function renderScreen(): void {
 function streetStoryResults(result: StreetStoryResult): string {
   const { chapter, place, ranking } = result, cleared = storyObjectiveMet(chapter, place), objective = storyObjective(chapter);
   const route = STREET_ROUTES.find(item => item.id === CHAPTERS[chapter]!.route), player = ranking.find(row => row.player), pad = (value: number) => String(value).padStart(2, '0');
+  if (CHAPTERS[chapter]!.route === DELIVERY_ROUTE) {
+    return `<div class="results-panel"><p class="eyebrow">CH. ${pad(chapter + 1)} · 配達記録 / DELIVERY SLIP</p><h1>${cleared ? '港へ帰着 / BACK AT THE DEPOT' : '未完走 / ROUND UNFINISHED'}</h1>
+      ${cleared ? '<p>旧経路 2.4 km ／ 移転案 4.8 km<br>Previous round 2.4 km · Proposed round 4.8 km</p><p>外ふ頭受付印 06:30 / Outer-quay receiving stamp 06:30</p>' : '<p>荷物と伝票を配達所へ。 / Bring the bread and the stamped slip home.</p>'}
+      <div class="result-actions">${storyResultActions(chapter, cleared)}<button class="text-button" data-action="story">物語へ / STORY →</button></div></div>`;
+  }
   return `<div class="results-panel"><p class="eyebrow">CH. ${pad(chapter + 1)} · ${cleared ? '章クリア / CHAPTER CLEARED' : '目標未達 / OBJECTIVE MISSED'}</p><div class="result-title"><span>${pad(place)}<small>/${ranking.length}</small></span><div><h1>${cleared ? 'いい走りだった。' : 'もう一度、走ろう。'}</h1><p>${escape(route?.name ?? '')} · ${escape(player?.time ?? '')}</p><p>目標：${escape(objective.ja)} / ${escape(objective.en)}</p></div></div>`
     + `<div class="results-list">${ranking.map(row => `<div class="result-row ${row.player ? 'you' : ''}"><span>${pad(row.rank)}</span><i style="background:${LIVERIES[row.skin]?.color ?? '#f3ede2'}"></i><strong>${escape(row.name)}</strong><span>${escape(row.time)}</span></div>`).join('')}</div>`
     + `<div class="result-actions">${storyResultActions(chapter, cleared)}<button class="text-button" data-action="story-workshop-${Math.min(unlockedChapter, CHAPTERS.length - 1)}">工房で一息 <span lang="en">VISIT THE WORKSHOP →</span></button><button class="text-button" data-action="street-history-0">走りを再生 <span lang="en">VERIFY & REPLAY →</span></button><button class="text-button" data-action="home">ガレージへ <span lang="en">GARAGE</span></button><button class="text-button" data-action="story">物語へ <span lang="en">STORY →</span></button></div><p class="fine-print">物語の街道レース・同じ車で走り、賞金とXORの授受はありません。 / Story street race · Equal cars, no prize money or XOR.</p></div>`;
@@ -375,7 +382,8 @@ function startPractice(imported?: LocalReplay): void {
   if (imported ? isDriveReplay(imported) : drivePhysics()) {
     driveTunes = imported && isDriveReplay(imported) ? imported.tunes.map(tune => ({ ...tune })) : tunes!.map(tune => ({ ...tune }));
     raceTunes = driveTunes.some(tune => !isStockTune(tune)) ? driveTunes : null;
-    driveRace = arcadeDriveRace(trackId, driveTunes);
+    const course = imported && isDriveReplay(imported) ? arcadeCourse(trackId, imported.roadRevision) : localArcadeCourse(trackId);
+    driveRace = arcadeDriveRace(trackId, driveTunes, course);
     driveAI = new DriveAI(currentRace.cars.map(c => ({ ...(raceRivals[c.slot] ? DRIVER_SKILLS[raceRivals[c.slot]!.skill] : PRACTICE_SKILLS[c.slot]!), lane: LANES[c.slot]! })));
     syncDriveState(currentRace, driveRace);
   }
@@ -494,7 +502,7 @@ function draw(): void {
   }
   if (view === 'street') {
     street.draw(elapsed);
-    const state = readSceneReadiness(canvas), phase = street.state.phase;
+    const state = readSceneReadiness(canvas), phase = street.phase;
     sceneCover.update(phase === 'loading' || phase === 'error' ? { ...state, status: phase === 'error' ? 'failed' : 'loading' } : state.status === 'ready' ? null : state);
     return;
   }
@@ -502,7 +510,7 @@ function draw(): void {
   if (view === 'cutscene') { sceneCover.update(null); cutscene.draw(elapsed); return; }
   // The garage's car turns on its own pixel-art turntable (car-viewer.ts) over the showroom floor.
   if (view === 'garage' || view === 'custom') { sceneCover.update(null); renderer.drawShowroom(carId, elapsed, garage.appearance, false, bodyInfo(carBuild.body).mark); return; }
-  else renderer.draw(presentation.sample(networkRace && predictedRace && view === 'race' ? predictedRace : currentRace, performance.now(), manualClock || paused), { camera: replay ? replayCameras[replayCamera] : 'chase', contacts: environmentContacts(currentRace), broken: driveRace && view === 'race' ? driveBrokenObjects(driveRace, currentRace.trackId) : undefined, events: driveRace && view === 'race' ? driveEvents : undefined, playerSlot, names: raceNames, skins, appearances: networkRace ? networkRace.appearances : spectator ? spectator.appearances : replay ? replay.appearances : { [playerSlot]: garage.appearance }, builds: drawnBuilds(), course: drawnCourse(), controls: networkRace ? playerControls() : controls, attract: view !== 'race', hud: view === 'race', countdown: view === 'race' && !replay && !networkRace && !spectator ? countdown : undefined, raceMode: spectator ? '観戦 / SPECTATING' : replay ? '再生 / REPLAY' : networkRace ? '対戦 / LIVE' : storyRun !== null ? `物語 / STORY ${storyRun + 1}` : '練習 / PRACTICE' }, elapsed);
+  else renderer.draw(presentation.sample(networkRace && predictedRace && view === 'race' ? predictedRace : currentRace, performance.now(), manualClock || paused), { storySummer: view === 'race' && storyRun !== null, camera: replay ? replayCameras[replayCamera] : 'chase', contacts: environmentContacts(currentRace), broken: driveRace && view === 'race' ? driveBrokenObjects(driveRace, currentRace.trackId) : undefined, events: driveRace && view === 'race' ? driveEvents : undefined, playerSlot, names: raceNames, skins, appearances: networkRace ? networkRace.appearances : spectator ? spectator.appearances : replay ? replay.appearances : { [playerSlot]: garage.appearance }, builds: drawnBuilds(), course: drawnCourse(), controls: networkRace ? playerControls() : controls, attract: view !== 'race', hud: view === 'race', countdown: view === 'race' && !replay && !networkRace && !spectator ? countdown : undefined, raceMode: spectator ? '観戦 / SPECTATING' : replay ? '再生 / REPLAY' : networkRace ? '対戦 / LIVE' : storyRun !== null ? `物語 / STORY ${storyRun + 1}` : '練習 / PRACTICE' }, elapsed);
   driveEvents = [];
   const state = readSceneReadiness(canvas);
   // Asset preparation is presentation-only; an authoritative live race or
@@ -550,9 +558,7 @@ function updateDrivingSound(input: number): void {
     impact,
   });
 }
-/** The Arcade road the world draws: always the real road. A local race or its replay runs the driving model on it;
- * live races, spectating, RaceV1 replays and `?physics=native` run RaceV1, whose progress and lateral position are the
- * same road's (race-roads.ts). Between races the home screen shows it too. */
+/** Draw the geometry driving this race. Native play, its replays and the home-screen demo use the native road table. */
 function drawnCourse(): DriveCourse {
   if (driveRace) return driveRace.course;
   return arcadeCourse(networkRace || spectator || replay ? currentRace.trackId : trackId);
@@ -563,7 +569,7 @@ function finishSession(): void {
     const appearances = currentRace.cars.map(c => c.slot === playerSlot ? garage.appearance : { skin: null, upgrade: null });
     const builds = raceBuilds && !networkRace ? { builds: raceBuilds.map(build => build && { ...build }) } : {};
     const record: LocalReplay = networkRace?.exportReplay() ?? (driveRace
-      ? { version: 1, rules: DRIVE_RULES, trackId, names: [...raceNames], skins: [...skins], tunes: driveTunes.map(tune => ({ ...tune })), appearances, ...builds, inputs: inputs.map(r => [...r]), savedAt: new Date().toISOString(), source: 'practice' }
+      ? { version: 1, rules: DRIVE_RULES, trackId, roadRevision: driveRace.course.roadRevision, names: [...raceNames], skins: [...skins], tunes: driveTunes.map(tune => ({ ...tune })), appearances, ...builds, inputs: inputs.map(r => [...r]), savedAt: new Date().toISOString(), source: 'practice' }
       : raceTunes
       ? { version: 1, rules: GARAGE_RULES, baseRulesHash: RACE_RULES_HASH, trackId, names: [...raceNames], skins: [...skins], tunes: raceTunes.map(tune => ({ ...tune })), appearances, ...builds, inputs: inputs.map(r => [...r]), savedAt: new Date().toISOString(), source: 'practice' }
       : { version: 1, rules: 'RaceV1', rulesHash: RACE_RULES_HASH, trackId, names: [...raceNames], skins: [...skins], appearances, inputs: inputs.map(r => [...r]), savedAt: new Date().toISOString(), source: 'practice' });
@@ -632,7 +638,8 @@ function finishStreetChapter(result: StreetStoryResult): void {
   storyRun = null; storyResult = chapter; storyStreet = result;
   playCutscene(chapter, cleared ? CHAPTERS[chapter]!.victory : RETRY_SCENE, () => setView('results'), {
     continueLabel: { ja: '結果を見る', en: 'SEE THE RESULTS' },
-    status: cleared ? { ja: `${result.place}位・章クリア`, en: `P${result.place} · CHAPTER CLEARED` } : { ja: `${result.place}位・目標は${objective.ja}`, en: `P${result.place} · NEEDED: ${objective.en}` },
+    status: CHAPTERS[chapter]!.route === DELIVERY_ROUTE ? (cleared ? { ja: '配達完了・章クリア', en: 'DELIVERY COMPLETE · CHAPTER CLEARED' }
+      : { ja: '配達未完了', en: 'DELIVERY INCOMPLETE' }) : cleared ? { ja: `${result.place}位・章クリア`, en: `P${result.place} · CHAPTER CLEARED` } : { ja: `${result.place}位・目標は${objective.ja}`, en: `P${result.place} · NEEDED: ${objective.en}` },
   });
 }
 /** After the chapter's cutscenes, before its race: spend prize money with the crew. */
@@ -860,6 +867,30 @@ declare global {
     soraCars: { startStreet: () => Promise<void>; finishStreetPractice: () => Promise<void>; state: () => RaceState; startPractice: () => void; setTrack: (id: number) => void; finishPractice: () => void; };
   }
 }
-window.render_game_to_text = () => JSON.stringify({ mode: view, graphics: { ...readSceneReadiness(canvas), downloads: assetDownloadProgress(), preparing: localScenePreparing || view === 'street' && street.state.phase === 'loading' }, nativeProof: view === 'prove' ? nativeProof.state : null, proofWorkshop: view === 'proofs' ? proofWorkshop.state : null, garage: garage.state, garageTech: { ...tuning.state, raceTuned: raceTunes !== null, raceField, award: lastAward }, soundtrack: records.state, story: { unlockedChapter, activeChapter: storyRun, resultChapter: storyResult, cutscene: view === 'cutscene' ? cutscene.state : null }, paused, replay: !!replay, replayCamera: replay ? replayCameras[replayCamera] : null, spectating: !!spectator, track: TRACKS[trackId]!.name, tick: currentRace.tick, countdown: Math.max(0, countdown), coordinates: 'progress:mm along track; x:mm rightward from road center; speed:mm/tick;30Hz', names: raceNames, playerSlot, player: currentRace.cars[playerSlot], cars: currentRace.cars, position: raceResultPlaces(currentRace).get(playerSlot), controls, gamepadActive, music: audio.musicEnabled, musicState: audio.musicState, drivingSound: audio.driveState, environment: { rain: arcadeEnvironmentAt(currentRace.trackId, currentRace.tick).rain, wind: arcadeEnvironmentAt(currentRace.trackId, currentRace.tick).wind, contacts: environmentContacts(currentRace), nearby: arcadeEnvironmentAt(currentRace.trackId, currentRace.tick).objects.filter(object => Math.abs(object.progress - currentRace.cars[playerSlot]!.progress) < 100000) }, network: chain.state.phase, stakeEnabled: chain.canStake, previousView, street: view === 'street' ? street.state : null, ...(view === 'street' ? { tick: street.state.fullStreetState?.tick ?? 0, track: STREET_ROUTES.find(route => route.id === streetRoute)?.name ?? streetRoute, replay: street.state.replay, replayCamera: street.state.replay ? street.state.camera : null, playerSlot: street.state.playerSlot, names: street.state.names, coordinates: 'progressMm/lateralMm:mm; speedMmPerTick:mm/tick at30Hz; body/velocity yaw:microturn', position: street.state.fullStreetState?.cars[street.state.playerSlot]?.rank ?? null, player: street.state.fullStreetState?.cars[street.state.playerSlot] ?? null, cars: street.state.fullStreetState?.cars ?? [], paused: street.state.phase === 'paused', countdown: street.state.countdown, environment: null, stakeEnabled: false } : {}) });
+window.render_game_to_text = () => {
+  const streetState = view === 'street' ? street.state : null;
+  const environment = arcadeEnvironmentAt(currentRace.trackId, currentRace.tick);
+  return JSON.stringify({
+    mode: view, graphics: { ...readSceneReadiness(canvas), downloads: assetDownloadProgress(), preparing: localScenePreparing || streetState?.phase === 'loading' },
+    nativeProof: view === 'prove' ? nativeProof.state : null, proofWorkshop: view === 'proofs' ? proofWorkshop.state : null,
+    garage: garage.state, garageTech: { ...tuning.state, raceTuned: raceTunes !== null, raceField, award: lastAward },
+    soundtrack: records.state, story: { unlockedChapter, activeChapter: storyRun, resultChapter: storyResult, cutscene: view === 'cutscene' ? cutscene.state : null },
+    paused, replay: !!replay, replayCamera: replay ? replayCameras[replayCamera] : null, spectating: !!spectator,
+    track: TRACKS[trackId]!.name, tick: currentRace.tick, countdown: Math.max(0, countdown),
+    coordinates: 'progress:mm along track; x:mm rightward from road center; speed:mm/tick;30Hz',
+    names: raceNames, playerSlot, player: currentRace.cars[playerSlot], cars: currentRace.cars, position: raceResultPlaces(currentRace).get(playerSlot),
+    controls, gamepadActive, music: audio.musicEnabled, musicState: audio.musicState, drivingSound: audio.driveState,
+    environment: { rain: environment.rain, wind: environment.wind, contacts: environmentContacts(currentRace),
+      nearby: environment.objects.filter(object => Math.abs(object.progress - currentRace.cars[playerSlot]!.progress) < 100000) },
+    network: chain.state.phase, stakeEnabled: chain.canStake, previousView, street: streetState,
+    ...(streetState ? {
+      tick: streetState.fullStreetState?.tick ?? 0, track: STREET_ROUTES.find(route => route.id === streetRoute)?.name ?? streetRoute,
+      replay: streetState.replay, replayCamera: streetState.replay ? streetState.camera : null, playerSlot: streetState.playerSlot, names: streetState.names,
+      coordinates: 'progressMm/lateralMm:mm; speedMmPerTick:mm/tick at30Hz; body/velocity yaw:microturn',
+      position: streetState.fullStreetState?.cars[streetState.playerSlot]?.rank ?? null, player: streetState.fullStreetState?.cars[streetState.playerSlot] ?? null,
+      cars: streetState.fullStreetState?.cars ?? [], paused: streetState.phase === 'paused', countdown: streetState.countdown, environment: null, stakeEnabled: false,
+    } : {}),
+  });
+};
 window.advanceTime = ms => { manualClock = true; const steps = Math.max(1, Math.ceil(ms / (1000 / 60))); for (let i = 0; i < steps; i++) update(ms / 1000 / steps); draw(); };
 window.soraCars = { startStreet: () => startStreet(), finishStreetPractice: () => street.finishPractice(), state: () => copyRace(currentRace), startPractice: () => startPractice(), setTrack: chooseTrack, finishPractice: () => { if (view !== 'race' || replay || networkRace || spectator) return; countdown = -1; while (!raceOver()) { const row = currentRace.cars.map(c => c.slot === playerSlot && !driveAI ? botControl(currentRace, c.slot) : aiControl(c.slot)); inputs.push(row); advanceRace(row); } finishSession(); } };
