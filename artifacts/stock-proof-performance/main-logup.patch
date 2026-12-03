@@ -1,0 +1,855 @@
+diff --git a/crates/iroha_execution_stark/README.md b/crates/iroha_execution_stark/README.md
+index 635ef8d5f7..bc40e51ebf 100644
+--- a/crates/iroha_execution_stark/README.md
++++ b/crates/iroha_execution_stark/README.md
+@@ -67,9 +67,10 @@ Where the speed comes from, in order of effect:
+ 4. **Engine.** The prover evaluates the degree-3 constraints on a 2n domain and the degree-5
+    helpers on a 4n domain. On helper-only cosets it gathers just the referenced columns. It
+    computes lookup witnesses in column order, batches inverse hints, and combines equal main
+-   polynomials before DEEP composition. Trace commitments reuse identical columns and extend
+-   single-interval columns by rotating a shared ramp. On AArch64 NEON, pairs of rows and
+-   consecutive grinding nonces use independent lanes of BLAKE2b-384.
++   polynomials before DEEP composition. It interpolates each distinct main column once and
++   extends columns with up to four constant runs differing from a common base by rotating a shared ramp.
++   Main and LogUp commitments reuse the hash state for leading constant columns. On AArch64 NEON,
++   pairs of Merkle leaves, interior nodes and consecutive grinding nonces use independent BLAKE2b-384 lanes.
+ 
+ ## Fixed tables
+ 
+diff --git a/crates/iroha_execution_stark/src/hash.rs b/crates/iroha_execution_stark/src/hash.rs
+index 280aaf2170..7220b3e63b 100644
+--- a/crates/iroha_execution_stark/src/hash.rs
++++ b/crates/iroha_execution_stark/src/hash.rs
+@@ -45,6 +45,26 @@ impl FramedHash {
+     }
+ }
+ 
++/// A portable Merkle leaf hash after the length of the whole row and its constant prefix.
++pub(crate) struct LeafPrefix(Blake2b<U48>);
++
++impl LeafPrefix {
++    pub(crate) fn new(row_bytes: usize, prefix: impl Iterator<Item = crate::field::Fp>) -> Self {
++        let mut frame = FramedHash::new(crate::merkle::LEAF_CONTEXT);
++        frame.begin_item(row_bytes);
++        for x in prefix {
++            frame.0.update(x.to_le_bytes());
++        }
++        Self(frame.0)
++    }
++
++    pub(crate) fn finish(&self, suffix: &[u8]) -> Digest {
++        let mut state = self.0.clone();
++        state.update(suffix);
++        state.finalize().into()
++    }
++}
++
+ /// Hashes an ordered sequence of complete items in a separately framed domain.
+ pub fn hash(domain: &[u8], items: &[&[u8]]) -> Digest {
+     let mut hasher = FramedHash::new(domain);
+@@ -100,6 +120,19 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn portable_leaf_prefix_matches_whole_framed_rows() {
++        use crate::{field::Fp, merkle::hash_leaf};
++        for width in [0, 1, 7, 8, 9, 23, 24, 25, 41] {
++            let row: Vec<_> = (0..width).map(|i| -Fp::new(i as u64 + 1)).collect();
++            let bytes: Vec<_> = row.iter().flat_map(|v| v.to_le_bytes()).collect();
++            for split in 0..=width {
++                let prefix = LeafPrefix::new(bytes.len(), row[..split].iter().copied());
++                assert_eq!(prefix.finish(&bytes[split * 8..]), hash_leaf(&bytes));
++            }
++        }
++    }
++
+     #[test]
+     fn protocol_framing_matches_independent_vector() {
+         let payload: Vec<u8> = (0..=255).collect();
+@@ -124,7 +157,7 @@ mod tests {
+ }
+ 
+ #[cfg(any(test, all(target_arch = "aarch64", target_feature = "neon")))]
+-pub(crate) use pairs::{GrindingPairs, LeafPairs};
++pub(crate) use pairs::{GrindingPairs, LeafPairs, NodePairs};
+ 
+ #[cfg(any(test, all(target_arch = "aarch64", target_feature = "neon")))]
+ #[allow(
+@@ -260,6 +293,8 @@ mod pairs {
+     pub(crate) struct LeafPairs {
+         byte_len: usize,
+         header: [Pair; 8],
++        prefix_state: [Pair; 8],
++        prefix_columns: usize,
+     }
+ 
+     impl LeafPairs {
+@@ -271,7 +306,38 @@ mod pairs {
+                 buffer.get_data().try_into().expect("leaf header");
+             let (words, _) = bytes.as_chunks::<8>();
+             let header = std::array::from_fn(|i| Pair::splat(u64::from_le_bytes(words[i])));
+-            Self { byte_len, header }
++            Self {
++                byte_len,
++                header,
++                prefix_state: initial_hash(),
++                prefix_columns: 0,
++            }
++        }
++
++        /// Every evaluation of a constant polynomial is its constant coefficient. Absorb whole
++        /// shared, nonfinal blocks once; the final compression always runs inside the row loop.
++        pub(crate) fn with_constant_prefix(mut self, prefix: &[Fp]) -> Self {
++            // A full final block must be compressed individually with the finalization flag.
++            let nonfinal = self.byte_len.saturating_sub(1) / size_of::<u64>();
++            let mut available = &prefix[..prefix.len().min(nonfinal)];
++            while available.len() >= if self.prefix_columns == 0 { 8 } else { 16 } {
++                let mut block = [Pair::ZERO; 16];
++                let words = if self.prefix_columns == 0 {
++                    block[..8].copy_from_slice(&self.header);
++                    &mut block[8..]
++                } else {
++                    &mut block[..]
++                };
++                let (values, rest) = available.split_at(words.len());
++                for (word, value) in words.iter_mut().zip(values) {
++                    *word = Pair::splat(value.as_u64());
++                }
++                self.prefix_columns += values.len();
++                let bytes = LEAF_HEADER_BYTES + self.prefix_columns * size_of::<u64>();
++                self.prefix_state = compress_pair(self.prefix_state, &block, bytes as u64, false);
++                available = rest;
++            }
++            self
+         }
+ 
+         /// Hash 64 consecutive physical rows in the logical column order. Each BLAKE2b
+@@ -289,22 +355,30 @@ mod pairs {
+                     .try_into()
+                     .expect("full row tile")
+             };
+-            let mut states = [initial_hash(); 32];
+-            let first = indices.len().min(8);
+             let mut columns = [&[Fp::ZERO; 64]; 16];
+-            for (dest, &index) in columns.iter_mut().zip(&indices[..first]) {
+-                *dest = column(index);
+-            }
+-            let mut block = [Pair::ZERO; 16];
+-            block[..8].copy_from_slice(&self.header);
+-            let mut bytes = LEAF_HEADER_BYTES + first * 8;
+-            for (pair, state) in states.iter_mut().enumerate() {
+-                for (word, col) in block[8..].iter_mut().zip(&columns[..first]) {
+-                    *word = pair_word(col, pair);
++            let mut states = [self.prefix_state; 32];
++            let (mut bytes, first) = if self.prefix_columns > 0 {
++                (
++                    LEAF_HEADER_BYTES + self.prefix_columns * 8,
++                    self.prefix_columns,
++                )
++            } else {
++                let first = indices.len().min(8);
++                for (dest, &index) in columns.iter_mut().zip(&indices[..first]) {
++                    *dest = column(index);
++                }
++                let mut block = [Pair::ZERO; 16];
++                block[..8].copy_from_slice(&self.header);
++                let bytes = LEAF_HEADER_BYTES + first * 8;
++                for (pair, state) in states.iter_mut().enumerate() {
++                    for (word, col) in block[8..].iter_mut().zip(&columns[..first]) {
++                        *word = pair_word(col, pair);
++                    }
++                    *state = compress_pair(*state, &block, bytes as u64, first == indices.len());
+                 }
+-                *state = compress_pair(*state, &block, bytes as u64, first == indices.len());
+-            }
+ 
++                (bytes, first)
++            };
+             // Load each group of column pointers once for all 32 independent row pairs.
+             let (full, tail) = indices[first..].as_chunks::<16>();
+             let total_bytes = LEAF_HEADER_BYTES + self.byte_len;
+@@ -312,8 +386,7 @@ mod pairs {
+                 let columns = indices.map(column);
+                 bytes += BLOCK_BYTES;
+                 for (pair, state) in states.iter_mut().enumerate() {
+-                    let block = columns.map(|col| pair_word(col, pair));
+-                    *state = compress_pair(*state, &block, bytes as u64, bytes == total_bytes);
++                    compress_columns(state, &columns, pair, bytes as u64, bytes == total_bytes);
+                 }
+             }
+             if !tail.is_empty() {
+@@ -343,6 +416,21 @@ mod pairs {
+         Pair::new([col[2 * pair].as_u64(), col[2 * pair + 1].as_u64()])
+     }
+ 
++    // Load the sixteen message words in the compression routine to avoid passing a
++    // 256-byte vector block across its call boundary for every pair of rows.
++    #[inline(never)]
++    fn compress_columns(
++        state: &mut [Pair; 8],
++        columns: &[&[Fp; 64]; 16],
++        pair: usize,
++        bytes: u64,
++        last: bool,
++    ) {
++        let block = std::array::from_fn(|i| pair_word(columns[i], pair));
++        *state = compress_pair(*state, &block, bytes, last);
++    }
++
++    #[inline(always)]
+     fn compress_pair(h: [Pair; 8], block: &[Pair; 16], bytes: u64, last: bool) -> [Pair; 8] {
+         let mut v = initialize(h, bytes, last);
+         round(&mut v, block, &SIGMA[0]);
+@@ -350,6 +438,54 @@ mod pairs {
+         feed_forward(h, v)
+     }
+ 
++    /// Two independent interior nodes. The right child's framed length follows its left sibling.
++    pub(crate) struct NodePairs {
++        header: [Pair; 8],
++    }
++
++    impl NodePairs {
++        pub(crate) fn new() -> Self {
++            let mut frame = FramedHash::new(crate::merkle::NODE_CONTEXT);
++            frame.begin_item(DIGEST_BYTES);
++            let (_, buffer) = frame.0.decompose();
++            let header: &[u8; 64] = buffer.get_data().try_into().expect("node header");
++            let (words, _) = header.as_chunks::<8>();
++            Self {
++                header: std::array::from_fn(|i| Pair::splat(u64::from_le_bytes(words[i]))),
++            }
++        }
++
++        pub(crate) fn hash(&self, children: &[Digest; 4]) -> [Digest; 2] {
++            let words = children.each_ref().map(|child| child.as_chunks::<8>().0);
++            let pair = |i: usize, word: usize| {
++                Pair::new([
++                    u64::from_le_bytes(words[i][word]),
++                    u64::from_le_bytes(words[i + 2][word]),
++                ])
++            };
++            let mut first = [Pair::ZERO; 16];
++            first[..8].copy_from_slice(&self.header);
++            for (i, entry) in first[8..14].iter_mut().enumerate() {
++                *entry = pair(0, i);
++            }
++            first[14] = Pair::splat(DIGEST_BYTES as u64);
++            first[15] = pair(1, 0);
++            let h = compress_pair(initial_hash(), &first, BLOCK_BYTES as u64, false);
++            let mut last = [Pair::ZERO; 16];
++            for (i, entry) in last[..5].iter_mut().enumerate() {
++                *entry = pair(1, i + 1);
++            }
++            let h = compress_pair(h, &last, (BLOCK_BYTES + 40) as u64, true);
++            let mut outputs = [[0; DIGEST_BYTES]; 2];
++            for (i, word) in h[..DIGEST_BYTES / 8].iter().enumerate() {
++                for (out, part) in outputs.iter_mut().zip(word.to_array()) {
++                    out[i * 8..(i + 1) * 8].copy_from_slice(&part.to_le_bytes());
++                }
++            }
++            outputs
++        }
++    }
++
+     /// The two-block proof-of-work frame, with the first round evaluated up to the nonce.
+     pub(crate) struct GrindingPairs {
+         first_block: [Pair; 16],
+@@ -444,6 +580,77 @@ mod pairs {
+             }
+         }
+ 
++        #[test]
++        fn paired_internal_nodes_match_individually_framed_children() {
++            use crate::merkle::hash_node;
++
++            let plan = super::NodePairs::new();
++            for seed in 0..64u8 {
++                let children = std::array::from_fn(|c| {
++                    std::array::from_fn(|i| {
++                        seed.wrapping_add((c as u8).wrapping_mul(79))
++                            .wrapping_mul((i + 1) as u8)
++                    })
++                });
++                let actual = plan.hash(&children);
++                assert_eq!(
++                    actual,
++                    [
++                        hash_node(&children[0], &children[1]),
++                        hash_node(&children[2], &children[3])
++                    ]
++                );
++            }
++        }
++
++        #[test]
++        fn constant_prefix_preserves_leaf_framing_and_final_block() {
++            use crate::field::Fp;
++
++            let polynomials = [
++                [Fp::ZERO, Fp::ZERO, Fp::ZERO],
++                [Fp::new(12345), Fp::ZERO, Fp::ZERO],
++                [Fp::new(12345), Fp::ZERO, Fp::ONE],
++            ];
++            let columns: Vec<Vec<Fp>> = polynomials
++                .iter()
++                .map(|p| {
++                    (0..64)
++                        .map(|r| {
++                            let x = Fp::new(3 + r);
++                            p[0] + x * (p[1] + x * p[2])
++                        })
++                        .collect()
++                })
++                .collect();
++            for width in [0, 1, 7, 8, 9, 23, 24, 25, 40, 41, 55, 56, 57] {
++                for prefix in [0, 7, 8, 9, 23, 24, 25, width] {
++                    let logical: Vec<_> = (0..width)
++                        .map(|i| if i == prefix { 2 } else { i % 2 })
++                        .collect();
++                    let constants: Vec<_> = logical
++                        .iter()
++                        .take_while(|&&i| i != 2)
++                        .map(|&i| polynomials[i][0])
++                        .collect();
++                    let plan = LeafPairs::new(width * 8).with_constant_prefix(&constants);
++                    let mut leaves = [[0; DIGEST_BYTES]; 64];
++                    plan.hash_tile(&columns, &logical, 0, &mut leaves);
++                    for (r, digest) in leaves.iter().enumerate() {
++                        let bytes: Vec<_> = logical
++                            .iter()
++                            .flat_map(|&i| columns[i][r].to_le_bytes())
++                            .collect();
++                        assert_eq!(
++                            *digest,
++                            hash_leaf(&bytes),
++                            "width={width}, prefix={prefix}, row={r}"
++                        );
++                    }
++                }
++            }
++        }
++
+         #[test]
+         fn both_lanes_match_all_48_digest_bytes() {
+             let mut seed = 0x9b42_36d1_371e_104au64;
+diff --git a/crates/iroha_execution_stark/src/merkle.rs b/crates/iroha_execution_stark/src/merkle.rs
+index f8b9e5e35b..7db286d55a 100644
+--- a/crates/iroha_execution_stark/src/merkle.rs
++++ b/crates/iroha_execution_stark/src/merkle.rs
+@@ -10,7 +10,7 @@ pub use crate::hash::Digest;
+ use crate::hash::hash;
+ 
+ pub(crate) const LEAF_CONTEXT: &[u8] = b"merkle leaf";
+-const NODE_CONTEXT: &[u8] = b"merkle node";
++pub(crate) const NODE_CONTEXT: &[u8] = b"merkle node";
+ 
+ /// Hashes one leaf's canonical bytes.
+ pub fn hash_leaf(bytes: &[u8]) -> Digest {
+@@ -39,9 +39,31 @@ impl MerkleTree {
+             leaves.len().is_power_of_two(),
+             "leaf count must be a power of two"
+         );
++        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
++        let nodes = crate::hash::NodePairs::new();
+         let mut levels = vec![leaves];
+         while levels.last().expect("nonempty").len() > 1 {
+             let below = levels.last().expect("nonempty");
++            #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
++            if below.len() >= 4 {
++                let (children, tail) = below.as_chunks::<4>();
++                debug_assert!(tail.is_empty());
++                let mut parents = vec![[0; crate::hash::DIGEST_BYTES]; below.len() / 2];
++                if below.len() >= 1024 {
++                    parents
++                        .par_chunks_exact_mut(2)
++                        .zip(children.par_iter())
++                        .for_each(|(out, group)| {
++                            out.copy_from_slice(&nodes.hash(group));
++                        });
++                } else {
++                    for (out, group) in parents.chunks_exact_mut(2).zip(children) {
++                        out.copy_from_slice(&nodes.hash(group));
++                    }
++                }
++                levels.push(parents);
++                continue;
++            }
+             let above: Vec<Digest> = if below.len() >= 1024 {
+                 below
+                     .par_chunks_exact(2)
+diff --git a/crates/iroha_execution_stark/src/ntt.rs b/crates/iroha_execution_stark/src/ntt.rs
+index e546a3caae..f2edfaa4f0 100644
+--- a/crates/iroha_execution_stark/src/ntt.rs
++++ b/crates/iroha_execution_stark/src/ntt.rs
+@@ -206,7 +206,7 @@ impl CosetTransforms {
+     }
+ }
+ 
+-/// Extension of the trace whose value at ω^k is k. A cyclic shift of the trace
++/// Extension of the trace whose value at ω^k is k/n. A cyclic shift of the trace
+ /// rotates every LDE coset by the same number of positions.
+ pub(crate) struct IntervalExtension<'a> {
+     domain: &'a Domain,
+@@ -223,47 +223,73 @@ impl<'a> IntervalExtension<'a> {
+         }
+     }
+ 
+-    /// Extend a constant trace with a single interval at a second value.
++    /// Extend a trace given by a constant plus a few disjoint constant runs.
+     pub(crate) fn try_extend(&self, trace: &[Fp], out: &mut [Fp]) -> bool {
++        const MAX_RUNS: usize = 4;
+         let n = self.domain.size();
+         assert_eq!(trace.len(), n);
+         assert_eq!(out.len(), n * self.cosets.blowup());
+         let base = trace[0];
+-        let Some(start) = trace.iter().position(|&value| value != base) else {
+-            out.fill(base);
++        let mut runs = [(0, 0, Fp::ZERO); MAX_RUNS];
++        let mut count = 0;
++        let mut area = Fp::ZERO;
++        let mut cursor = 0;
++        while let Some(offset) = trace[cursor..].iter().position(|&x| x != base) {
++            if count == MAX_RUNS {
++                return false;
++            }
++            let start = cursor + offset;
++            let high = trace[start];
++            let end = trace[start..]
++                .iter()
++                .position(|&x| x != high)
++                .map_or(n, |k| start + k);
++            let delta = high - base;
++            runs[count] = (start, end, delta);
++            count += 1;
++            area += delta * Fp::new((end - start) as u64);
++            cursor = end;
++        }
++        let mean = base + area * self.domain.n_inverse;
++        out.fill(mean);
++        if count == 0 {
+             return true;
+-        };
+-        let high = trace[start];
+-        let end = trace[start..]
+-            .iter()
+-            .position(|&v| v != high)
+-            .map_or(n, |i| start + i);
+-        if trace[end..].iter().any(|&value| value != base) {
+-            return false;
+         }
++        // For R(ω^k) = k/n, the indicator of [a,b) at X is
++        // (b-a)/n + R(ω^-b X) - R(ω^-a X). Add one such polynomial per run.
+         let ramp = self.ramp.get_or_init(|| {
+-            let mut coefficients: Vec<_> = (0..n).map(|i| Fp::new(i as u64)).collect();
++            let mut coefficients: Vec<_> = (0..n).map(|k| Fp::new(k as u64)).collect();
+             self.domain.inverse(&mut coefficients);
++            for x in &mut coefficients {
++                *x *= self.domain.n_inverse;
++            }
+             let mut values = vec![Fp::ZERO; n * self.cosets.blowup()];
+             self.cosets.extend_into(&coefficients, &mut values);
+             values
+         });
+-        let scale = (high - base) * self.domain.n_inverse;
+-        let mean = base + Fp::new((end - start) as u64) * scale;
+-        // On the subgroup R(ω^k) = k. R(ω^(k-end)) - R(ω^(k-start))
+-        // equals start-end plus n times the indicator of [start,end).
+-        // The degree-<n interpolants therefore agree on the full LDE as well.
+         for (source, dest) in ramp.chunks_exact(n).zip(out.chunks_exact_mut(n)) {
+-            for (lo, hi) in [(0, start), (start, end), (end, n)] {
+-                let left = lo.wrapping_sub(end) & (n - 1);
+-                let right = lo.wrapping_sub(start) & (n - 1);
+-                let len = hi - lo;
+-                for ((value, &a), &b) in dest[lo..hi]
+-                    .iter_mut()
+-                    .zip(&source[left..left + len])
+-                    .zip(&source[right..right + len])
+-                {
+-                    *value = mean + scale * (a - b);
++            for &(start, end, delta) in &runs[..count] {
++                for (lo, hi) in [(0, start), (start, end), (end, n)] {
++                    let left = lo.wrapping_sub(end) & (n - 1);
++                    let right = lo.wrapping_sub(start) & (n - 1);
++                    let len = hi - lo;
++                    let cells = dest[lo..hi]
++                        .iter_mut()
++                        .zip(&source[left..left + len])
++                        .zip(&source[right..right + len]);
++                    if delta == Fp::ONE {
++                        for ((value, &a), &b) in cells {
++                            *value += a - b;
++                        }
++                    } else if delta == -Fp::ONE {
++                        for ((value, &a), &b) in cells {
++                            *value += b - a;
++                        }
++                    } else {
++                        for ((value, &a), &b) in cells {
++                            *value += delta * (a - b);
++                        }
++                    }
+                 }
+             }
+         }
+@@ -594,11 +620,29 @@ mod tests {
+                     }
+                 }
+             }
+-            if n >= 4 {
+-                for values in [[1, 2, 3, 1], [1, 2, 1, 2]] {
+-                    let mut trace = vec![Fp::ONE; n];
+-                    trace[..4].copy_from_slice(&values.map(Fp::new));
+-                    assert!(!intervals.try_extend(&trace, &mut actual));
++        }
++    }
++
++    #[test]
++    fn sparse_runs_match_dense_extension_through_the_cutoff() {
++        let domain = Domain::new(5);
++        let n = domain.size();
++        let cosets = CosetTransforms::new(&domain, 8, Fp::new(7));
++        let intervals = IntervalExtension::new(&domain, &cosets);
++        for count in 1..=5 {
++            for gap in [0, 1, 3] {
++                let mut trace = vec![Fp::TWO; n];
++                for i in 0..count {
++                    let end = n - i * (2 + gap);
++                    trace[end - 2..end].fill([Fp::ONE, Fp::new(3), -Fp::TWO][i % 3]);
++                }
++                let mut actual = vec![Fp::ZERO; n * 8];
++                assert_eq!(intervals.try_extend(&trace, &mut actual), count <= 4);
++                if count <= 4 {
++                    domain.inverse(&mut trace);
++                    let mut expected = vec![Fp::ZERO; n * 8];
++                    cosets.extend_into(&trace, &mut expected);
++                    assert_eq!(actual, expected);
+                 }
+             }
+         }
+diff --git a/crates/iroha_execution_stark/src/prover.rs b/crates/iroha_execution_stark/src/prover.rs
+index 22e01c7511..d376275cad 100644
+--- a/crates/iroha_execution_stark/src/prover.rs
++++ b/crates/iroha_execution_stark/src/prover.rs
+@@ -7,7 +7,7 @@ use crate::circuit::{Circuit, Lin, Var};
+ use crate::field::{Fp, Fp4, GENERATOR, batch_inverse_ext};
+ use crate::fri::FriCommitment;
+ use crate::hash::{DIGEST_BYTES, FramedHash, hash};
+-use crate::merkle::{Digest, MerkleTree, hash_leaf};
++use crate::merkle::{Digest, MerkleTree};
+ use crate::ntt::{CosetTransforms, Domain, IntervalExtension, evaluate_with_weights};
+ use crate::params::Params;
+ use crate::proof::{Proof, Statement};
+@@ -201,29 +201,23 @@ fn pack_quotient_rows(columns: &[&[Fp]], start: usize, rows: usize, n: usize, ti
+     }
+ }
+ 
+-fn commit_columns(
+-    coefficients: &[Vec<Fp>],
+-    domain: &Domain,
+-    cosets: &CosetTransforms,
+-    trace: Option<&[Vec<Fp>]>,
+-) -> Committed {
+-    let n = domain.size();
+-    let blowup = cosets.blowup();
+-    // Most distinct polynomials already differ at these two coefficients. Confirm every match
+-    // on the full slice. If distinct polynomials share the pair, key the remainder by full slice.
++/// Find exact duplicates in either evaluation or coefficient form and retain the logical order.
++fn distinct_columns(columns: &[Vec<Fp>]) -> (Vec<usize>, Vec<usize>) {
++    // Sample four positions to partition candidates, then confirm equality on the full slice.
+     let mut unique: Vec<usize> = Vec::new();
+-    let mut by_endpoints = std::collections::HashMap::new();
++    let mut by_sample = std::collections::HashMap::new();
+     let mut collisions = std::collections::HashMap::new();
+-    let column_indices: Vec<usize> = coefficients
++    let column_indices: Vec<usize> = columns
+         .iter()
+         .enumerate()
+         .map(|(index, column)| {
+-            let endpoints = (column[0], column[n - 1]);
+-            let first = by_endpoints.entry(endpoints).or_insert(unique.len());
++            let n = column.len();
++            let sample = (column[0], column[n / 3], column[2 * (n / 3)], column[n - 1]);
++            let first = by_sample.entry(sample).or_insert(unique.len());
+             if *first == unique.len() {
+                 unique.push(index);
+                 *first
+-            } else if coefficients[unique[*first]] == *column {
++            } else if columns[unique[*first]] == *column {
+                 *first
+             } else {
+                 *collisions.entry(column.as_slice()).or_insert_with(|| {
+@@ -233,13 +227,58 @@ fn commit_columns(
+             }
+         })
+         .collect();
++    (unique, column_indices)
++}
++
++fn commit_columns(
++    coefficients: &[Vec<Fp>],
++    domain: &Domain,
++    cosets: &CosetTransforms,
++) -> Committed {
++    let (unique, indices) = distinct_columns(coefficients);
++    let distinct: Vec<_> = unique.iter().map(|&i| coefficients[i].as_slice()).collect();
++    commit_distinct(&distinct, indices, domain, cosets, None)
++}
++
++fn commit_main(
++    trace: &[Vec<Fp>],
++    domain: &Domain,
++    cosets: &CosetTransforms,
++) -> (Committed, Vec<Vec<Fp>>) {
++    // Interpolation is bijective, so equal evaluation vectors share all coefficients and openings.
++    let (unique, indices) = distinct_columns(trace);
++    let rows: Vec<_> = unique.iter().map(|&i| trace[i].as_slice()).collect();
++    let coefficients: Vec<_> = rows
++        .par_iter()
++        .map(|values| {
++            let mut column = values.to_vec();
++            domain.inverse(&mut column);
++            column
++        })
++        .collect();
++    let distinct: Vec<_> = coefficients.iter().map(Vec::as_slice).collect();
++    (
++        commit_distinct(&distinct, indices, domain, cosets, Some(&rows)),
++        coefficients,
++    )
++}
++
++fn commit_distinct(
++    coefficients: &[&[Fp]],
++    column_indices: Vec<usize>,
++    domain: &Domain,
++    cosets: &CosetTransforms,
++    trace: Option<&[&[Fp]]>,
++) -> Committed {
++    let n = domain.size();
++    let blowup = cosets.blowup();
+     let intervals = IntervalExtension::new(domain, cosets);
+-    let lde: Vec<Vec<Fp>> = unique
++    let lde: Vec<Vec<Fp>> = coefficients
+         .par_iter()
+-        .map(|&index| {
+-            let coeffs = &coefficients[index];
++        .enumerate()
++        .map(|(index, coeffs)| {
+             let mut flat = vec![Fp::ZERO; n * blowup];
+-            if !trace.is_some_and(|rows| intervals.try_extend(&rows[index], &mut flat)) {
++            if !trace.is_some_and(|rows| intervals.try_extend(rows[index], &mut flat)) {
+                 cosets.extend_into(coeffs, &mut flat);
+             }
+             flat
+@@ -248,8 +287,25 @@ fn commit_columns(
+     drop(intervals);
+     let width = column_indices.len();
+     let row_bytes = width * size_of::<u64>();
++    let mut constant = vec![None; coefficients.len()];
++    let prefix: Vec<_> = column_indices
++        .iter()
++        .map_while(|&i| {
++            *constant[i].get_or_insert_with(|| {
++                let polynomial = coefficients[i];
++                polynomial[1..]
++                    .iter()
++                    .all(|v| v.is_zero())
++                    .then_some(polynomial[0])
++            })
++        })
++        .collect();
+     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+-    let leaf_pairs = crate::hash::LeafPairs::new(row_bytes);
++    let leaf_pairs = crate::hash::LeafPairs::new(row_bytes).with_constant_prefix(&prefix);
++    // RustCrypto buffers the last block, including when the entire row is constant.
++    let scalar_prefix = crate::hash::LeafPrefix::new(row_bytes, prefix.iter().copied());
++    let suffix = &column_indices[prefix.len()..];
++    let suffix_bytes = suffix.len() * size_of::<u64>();
+     let mut digests = vec![[0u8; DIGEST_BYTES]; n * blowup];
+     // Output index j + blowup*k is position k in coset j. Each worker owns all cosets for a
+     // block of positions. The portable path reuses one row-byte buffer per task.
+@@ -269,10 +325,10 @@ fn commit_columns(
+                     }
+                     continue;
+                 }
+-                tile.resize(rows * row_bytes, 0);
+-                pack_commitment_rows(&lde, &column_indices, base, rows, tile);
++                tile.resize(rows * suffix_bytes, 0);
++                pack_commitment_rows(&lde, suffix, base, rows, tile);
+                 for (r, row) in output.chunks_exact_mut(blowup).enumerate() {
+-                    row[j] = hash_leaf(&tile[r * row_bytes..(r + 1) * row_bytes]);
++                    row[j] = scalar_prefix.finish(&tile[r * suffix_bytes..(r + 1) * suffix_bytes]);
+                 }
+             }
+         });
+@@ -745,14 +801,7 @@ fn prove_inner(
+ 
+     // Main trace.
+     // The lookup helpers still need the original evaluations after the main commitment.
+-    let mut main_coefficients: Vec<_> = main_trace.columns.par_iter().cloned().collect();
+-    interpolate_columns(&mut main_coefficients, &domain);
+-    let main = commit_columns(
+-        &main_coefficients,
+-        &domain,
+-        &cosets,
+-        Some(&main_trace.columns),
+-    );
++    let (main, main_coefficients) = commit_main(&main_trace.columns, &domain, &cosets);
+     transcript.absorb_digest(b"main-root", &main.tree.root());
+     phases.mark("main commit (LDE+Merkle)");
+ 
+@@ -791,7 +840,7 @@ fn prove_inner(
+     debug_assert_eq!(aux_coefficients.len(), 4 * aux_width);
+     interpolate_columns(&mut aux_coefficients, &domain);
+     phases.mark("logup columns");
+-    let aux = has_lookups.then(|| commit_columns(&aux_coefficients, &domain, &cosets, None));
++    let aux = has_lookups.then(|| commit_columns(&aux_coefficients, &domain, &cosets));
+     if let Some(aux) = &aux {
+         transcript.absorb_digest(b"aux-root", &aux.tree.root());
+     }
+@@ -956,7 +1005,7 @@ fn prove_inner(
+     }
+     let chunks = low_chunks + high_chunks;
+     debug_assert!(quotient_polys.iter().all(|column| column.len() == n));
+-    let quotient = commit_columns(&quotient_polys, &domain, &cosets, None);
++    let quotient = commit_columns(&quotient_polys, &domain, &cosets);
+     transcript.absorb_digest(b"quotient-root", &quotient.tree.root());
+     phases.mark("quotient commit");
+ 
+@@ -973,14 +1022,24 @@ fn prove_inner(
+     }
+     let powers_z = coefficient_powers(z, n);
+     let powers_wz = coefficient_powers(wz, n);
+-    let ood_main: Vec<Fp4> = main_coefficients
++    let distinct_ood: Vec<Fp4> = main_coefficients
+         .par_iter()
+         .map(|column| evaluate_with_weights(column, &powers_z))
+         .collect();
++    let ood_main: Vec<_> = main
++        .column_indices
++        .iter()
++        .map(|&i| distinct_ood[i])
++        .collect();
+     let next_columns = circuit.next_columns();
+     let ood_main_next: Vec<Fp4> = next_columns
+         .iter()
+-        .map(|c| evaluate_with_weights(&main_coefficients[*c as usize], &powers_wz))
++        .map(|c| {
++            evaluate_with_weights(
++                &main_coefficients[main.column_indices[*c as usize]],
++                &powers_wz,
++            )
++        })
+         .collect();
+     let ext_eval = |base: &[Vec<Fp>], weights: &[Fp4], index: usize| -> Fp4 {
+         (0..4).fold(Fp4::ZERO, |acc, c| {
+@@ -1013,7 +1072,7 @@ fn prove_inner(
+     // DEEP composition polynomial F, built in coefficient form then evaluated on the LDE domain.
+     let gamma = transcript.challenge_fp4(b"deep-gamma");
+     let deep = DeepLayout {
+-        main: main_coefficients.len(),
++        main: main.column_indices.len(),
+         aux_ext: aux_width,
+         quotient_ext: chunks,
+         next_main: next_columns.clone(),
+@@ -1022,16 +1081,15 @@ fn prove_inner(
+     let (gamma_z, gamma_wz) = deep.coefficients(gamma);
+     // The commitment established exact equality of columns with the same index. Combine
+     // their assigned powers of gamma before reading their coefficients.
+-    let mut main_terms = vec![None; main.lde.len()];
+-    for ((column, &index), &weight) in main_coefficients
+-        .iter()
+-        .zip(&main.column_indices)
+-        .zip(&gamma_z)
+-    {
+-        let (_, total) = main_terms[index].get_or_insert((column.as_slice(), Fp4::ZERO));
+-        *total += weight;
++    let mut main_weights = vec![Fp4::ZERO; main_coefficients.len()];
++    for (&index, &weight) in main.column_indices.iter().zip(&gamma_z) {
++        main_weights[index] += weight;
+     }
+-    let mut z_terms: Vec<_> = main_terms.into_iter().flatten().collect();
++    let mut z_terms: Vec<_> = main_coefficients
++        .iter()
++        .map(Vec::as_slice)
++        .zip(main_weights)
++        .collect();
+     for a in 0..aux_width {
+         for c in 0..4 {
+             z_terms.push((
+@@ -1050,7 +1108,10 @@ fn prove_inner(
+     }
+     let mut wz_terms: Vec<(&[Fp], Fp4)> = Vec::new();
+     for (i, c) in next_columns.iter().enumerate() {
+-        wz_terms.push((&main_coefficients[*c as usize], gamma_wz[i]));
++        wz_terms.push((
++            &main_coefficients[main.column_indices[*c as usize]],
++            gamma_wz[i],
++        ));
+     }
+     if has_lookups {
+         let last = aux_width - 1;
+@@ -1235,6 +1296,7 @@ fn process_cpu_clock_advances_with_work() {
+ #[cfg(test)]
+ mod hash_binding_tests {
+     use super::*;
++    use crate::merkle::hash_leaf;
+ 
+     #[test]
+     fn column_lookup_witness_matches_row_helpers_and_cyclic_accumulator() {
+@@ -1397,7 +1459,7 @@ mod hash_binding_tests {
+                 column[1] = Fp::new(c as u64);
+                 columns.push(column);
+             }
+-            let matrix = commit_columns(&columns, &domain, &cosets, None);
++            let matrix = commit_columns(&columns, &domain, &cosets);
+             let mut x = shift;
+             let mut expected_leaves = Vec::new();
+             for i in 0..n * blowup {
+@@ -1411,7 +1473,7 @@ mod hash_binding_tests {
+                 x *= root;
+             }
+             assert_eq!(matrix.tree.root(), MerkleTree::new(expected_leaves).root());
+-            let empty = commit_columns(&[], &domain, &cosets, None);
++            let empty = commit_columns(&[], &domain, &cosets);
+             assert!(empty.row(0, n, blowup).is_empty());
+             assert_eq!(
+                 empty.tree.root(),
+@@ -1420,6 +1482,20 @@ mod hash_binding_tests {
+         }
+     }
+ 
++    #[test]
++    fn distinct_columns_preserve_order_when_all_sample_positions_collide() {
++        let a = vec![Fp::ZERO; 12];
++        let mut b = a.clone();
++        b[1] = Fp::ONE;
++        let mut c = a.clone();
++        c[9] = -Fp::ONE;
++        let columns = vec![a.clone(), b.clone(), c.clone(), b, a, c];
++        assert_eq!(
++            distinct_columns(&columns),
++            (vec![0, 1, 2], vec![0, 1, 2, 1, 0, 2])
++        );
++    }
++
+     #[test]
+     fn interval_and_dense_trace_columns_commit_in_logical_order() {
+         let domain = Domain::new(6);
+@@ -1431,8 +1507,12 @@ mod hash_binding_tests {
+         let trace = vec![pulse.clone(), dense, vec![Fp::ONE; n], pulse];
+         let mut coefficients = trace.clone();
+         interpolate_columns(&mut coefficients, &domain);
+-        let standard = commit_columns(&coefficients, &domain, &cosets, None);
+-        let optimized = commit_columns(&coefficients, &domain, &cosets, Some(&trace));
++        let standard = commit_columns(&coefficients, &domain, &cosets);
++        let (optimized, distinct) = commit_main(&trace, &domain, &cosets);
++        assert_eq!(distinct.len(), 3);
++        for (logical, &i) in optimized.column_indices.iter().enumerate() {
++            assert_eq!(distinct[i], coefficients[logical]);
++        }
+         assert_eq!(standard.tree.root(), optimized.tree.root());
+         assert_eq!(standard.column_indices, optimized.column_indices);
+         assert_eq!(standard.lde, optimized.lde);

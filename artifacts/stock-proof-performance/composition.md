@@ -38,6 +38,8 @@ For each of the four Goldilocks coordinates, the accumulator represents an exact
 
 The Iroha `optimizations` branch integrates all seven patches at `de9ae2fce1`, retaining its per-call timing API and Windows process clock. On that revision, the two- and eight-driver moving proofs matched the archived BLAKE3 digests and lengths. The retained checkpoint proof matched all 1,775,284 archived bytes. The measurements above were taken on the December 2 study builds. Stock deployment still requires qualification of the source-bound ledger profile. [Iroha integration commit](https://github.com/hyperledger-iroha/iroha/commit/de9ae2fce1a75f4b8c59f15b752c1afa5eb6b80e)
 
+The follow-up study uses the merged revision as its baseline and measures both commitment stages directly. [Main trace and LogUp results](main-logup.md)
+
 ## Verification and reproduction
 
 The native release suite passed 90 unit tests and 20 integration tests. The x86-64 macOS release binary passed 8 focused tests under Rosetta. The x86-64 Linux release library type-checked and five SORA Cars source-catalog tests passed. The focused checks cover signed integer boundaries, zero-containing inversion batches, ordered trace errors, full lookup columns, cyclic closure, quotient-row rotations, and partial coefficient tiles against termwise arithmetic.

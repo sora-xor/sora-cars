@@ -1,0 +1,54 @@
+--- a/crates/iroha_execution_stark/examples/checkpoint_bench.rs
++++ b/crates/iroha_execution_stark/examples/checkpoint_bench.rs
+@@ -6,7 +6,8 @@
+ 
+ use iroha_execution_stark::circuit::{Constraint, Lin, PublicColumn, Quad, Var};
+ use iroha_execution_stark::games::race_v1 as race_circuit;
+-use iroha_execution_stark::{Circuit, Params, Proof, Statement, prove, verify};
++use iroha_execution_stark::{Circuit, Params, Proof, Statement, prove, prove_with_phase_timings, verify};
++#[cfg(unix)]
+ use rustix::time::{ClockId, clock_gettime};
+ 
+ include!(env!("SORA_CHECKPOINT_CIRCUIT"));
+@@ -47,9 +48,25 @@
+     Ok(())
+ }
+ 
++#[cfg(unix)]
+ fn cpu_ns() -> u128 {
+     let time = clock_gettime(ClockId::ProcessCPUTime);
+     time.tv_sec as u128 * 1_000_000_000 + time.tv_nsec as u128
++}
++
++#[cfg(windows)]
++#[allow(unsafe_code, reason = "read kernel and user CPU time for this benchmark process")]
++fn cpu_ns() -> u128 {
++    use windows_sys::Win32::{
++        Foundation::FILETIME,
++        System::Threading::{GetCurrentProcess, GetProcessTimes},
++    };
++    let (mut created, mut exited, mut kernel, mut user) = Default::default();
++    // SAFETY: the pseudo-handle refers to the current process and the output pointers are valid.
++    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) };
++    assert_ne!(ok, 0, "GetProcessTimes failed");
++    let ticks = |f: FILETIME| (u128::from(f.dwHighDateTime) << 32) | u128::from(f.dwLowDateTime);
++    100 * (ticks(kernel) + ticks(user))
+ }
+ 
+ fn main() -> Result<()> {
+@@ -133,9 +150,14 @@
+             );
+         }
+     } else {
++        let prove_checkpoint = if std::env::var_os("IROHA_EXECUTION_STARK_TIMINGS").is_some() {
++            prove_with_phase_timings
++        } else {
++            prove
++        };
+         let wall = Instant::now();
+         let cpu = cpu_ns();
+-        let fresh = prove(&circuit, &params, &statement, &public, &states)?;
++        let fresh = prove_checkpoint(&circuit, &params, &statement, &public, &states)?;
+         let cpu_elapsed = cpu_ns() - cpu;
+         let wall_elapsed = wall.elapsed().as_nanos();
+         if fresh.to_bytes() != retained_proof {

@@ -1,5 +1,7 @@
 # Stock RaceV1 proving performance
 
+The December 3 study measures main-trace and LogUp commitments against the merged Iroha build. [Measurements and reproduction](main-logup.md)
+
 The December study builds on this patch. It measures two- and eight-driver
 moving races and the retained checkpoint proof against the optimized build
 reported here. [December results and reproduction steps](december.md)
