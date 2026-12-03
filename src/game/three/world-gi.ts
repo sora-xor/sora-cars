@@ -243,3 +243,16 @@ export function clearGiEmitters(from = 0, to = GI_EMITTERS): void {
     writeEmitter(1, slot, 0, 0, 0, 0);
   }
 }
+
+/** The period-city pixel finish can substitute the fixture pools while its bounce lighting is enabled. */
+export function giSpotLevel(requested: number, enabled: boolean): 0 | 1 | 2 {
+  if (!enabled || !Number.isFinite(requested) || requested < 1) return 0;
+  return requested >= 2 ? 2 : 1;
+}
+
+/** Three collects lights on camera layers. Wet-ground paint reads the same objects and their live
+ * matrices independently of those layers, including when a pool is absent from the scene shader. */
+export function setGiSpotLayers(level: 0 | 1 | 2, shops: readonly THREE.SpotLight[], lamps: readonly THREE.SpotLight[]): void {
+  for (const light of shops) light.layers.mask = level >= 1 ? 0 : 1;
+  for (const light of lamps) light.layers.mask = level >= 2 ? 0 : 1;
+}
