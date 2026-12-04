@@ -1,0 +1,19 @@
+binary /Users/takemiyamakoto/dev/sora-cars/tmp/proof-performance/commit-next/landed/race_bench blake3 2650923611e0d89d65d532854f367118e671a97717b901d16e7a82f94f528565
+args track=NeonTokyo players=8 throttle=55 seed=42 lookups_per_helper=4
+rayon threads 4
+sora-cars RaceV1 real road NeonTokyo x8 v1: 2^13 rows, 1385 main columns, 49 public, 56 registers, 1217 constraints, 656 lookups (166 helpers), 1 fixed tables of 1221 rows, 8 table lookups
+circuit id d5ca3f6e18f4a01d5de4f14bc016c50119ee3a8b0b5aa343cd2fef28a969e79898d94f989ee50028f9c9eb7bdd89725f
+replay ticks=8100 removals=[] finishers=0 digest=3ecb37893c6f1260fbc2e5d24a7f9939db1eee537518bc65e15660220f0738810ca2692282273013c6273f2e7f1999fc
+params Params { log_blowup: 3, queries: 87, fri_log_arity: 3, fri_log_final_degree: 4, grinding_bits: 20 } reported soundness budget 129.0 bits (rounds sized for 129), hash-capped 129.0, size bound 2157873 bytes
+  witness                      wall   0.095 s  cpu   0.339 s   (total wall   0.095 s)
+  main commit (LDE+Merkle)     wall   1.169 s  cpu   1.811 s   (total wall   1.264 s)
+  logup columns                wall   0.046 s  cpu   0.133 s   (total wall   1.310 s)
+  logup commit (LDE+Merkle)    wall   0.470 s  cpu   0.969 s   (total wall   1.781 s)
+  constraint evaluation        wall   0.416 s  cpu   0.995 s   (total wall   2.197 s)
+  quotient commit              wall   0.036 s  cpu   0.058 s   (total wall   2.233 s)
+  out-of-domain evaluations    wall   0.012 s  cpu   0.041 s   (total wall   2.245 s)
+  DEEP composition             wall   0.020 s  cpu   0.070 s   (total wall   2.265 s)
+  FRI commit                   wall   0.006 s  cpu   0.012 s   (total wall   2.270 s)
+  grinding                     wall   0.008 s  cpu   0.027 s   (total wall   2.278 s)
+  openings                     wall   0.002 s  cpu   0.003 s   (total wall   2.280 s)
+prove 2.281 s (prove only), verify 20.7 ms, proof 1778491 bytes, proof blake3 04a04a47e63707fd51558f4e2f877fd2bbe8a80f4e5fb25af01dd15c0fafa3a1

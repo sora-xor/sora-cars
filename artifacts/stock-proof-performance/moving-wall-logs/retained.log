@@ -1,0 +1,14 @@
+  witness                      wall   0.147 s  cpu   0.398 s   (total wall   0.147 s)
+commitment backend main=cpu
+  main commit (LDE+Merkle)     wall   0.158 s  cpu   0.355 s   (total wall   0.304 s)
+  logup columns                wall   0.039 s  cpu   0.058 s   (total wall   0.343 s)
+commitment backend logup=cpu
+  logup commit (LDE+Merkle)    wall   0.182 s  cpu   0.398 s   (total wall   0.525 s)
+  constraint evaluation        wall   0.418 s  cpu   1.033 s   (total wall   0.942 s)
+  quotient commit              wall   0.031 s  cpu   0.047 s   (total wall   0.974 s)
+  out-of-domain evaluations    wall   0.008 s  cpu   0.018 s   (total wall   0.981 s)
+  DEEP composition             wall   0.006 s  cpu   0.013 s   (total wall   0.988 s)
+  FRI commit                   wall   0.004 s  cpu   0.013 s   (total wall   0.992 s)
+  grinding                     wall   0.094 s  cpu   0.217 s   (total wall   1.086 s)
+  openings                     wall   0.002 s  cpu   0.002 s   (total wall   1.088 s)
+prove cpu_ns 2550703000 wall_ns 1088173958, verified 1775284 identical proof bytes

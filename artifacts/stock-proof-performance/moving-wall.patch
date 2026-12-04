@@ -1,0 +1,796 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 0d0f1349305eac34c984304976f29d963b585c28..5713e42d6533a7af3dcb7aee645565bcf29c3f7b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4818,6 +4818,9 @@ version = "2.0.0-rc.2.0"
+ dependencies = [
+  "blake2",
+  "blake3",
++ "objc2 0.6.5",
++ "objc2-foundation 0.3.2",
++ "objc2-metal 0.3.2",
+  "rayon",
+  "rustix 1.1.6",
+  "thiserror 2.0.21",
+diff --git a/crates/iroha_core_privacy/src/execution_proofs/proof.rs b/crates/iroha_core_privacy/src/execution_proofs/proof.rs
+index b4db7947ec39ea28a68598a38b95bca2d464ea9d..52a2c2ad1edc2a93811aef5e6981232d08a1d3aa 100644
+--- a/crates/iroha_core_privacy/src/execution_proofs/proof.rs
++++ b/crates/iroha_core_privacy/src/execution_proofs/proof.rs
+@@ -124,6 +124,14 @@ pub(super) const RACE_PROFILE_SOURCES_V1: &[(&str, &[u8])] = &[
+         "crates/iroha_execution_stark/src/merkle.rs",
+         include_bytes!("../../../iroha_execution_stark/src/merkle.rs"),
+     ),
++    (
++        "crates/iroha_execution_stark/src/metal.rs",
++        include_bytes!("../../../iroha_execution_stark/src/metal.rs"),
++    ),
++    (
++        "crates/iroha_execution_stark/src/stock_commit.metal",
++        include_bytes!("../../../iroha_execution_stark/src/stock_commit.metal"),
++    ),
+     (
+         "crates/iroha_execution_stark/src/ntt.rs",
+         include_bytes!("../../../iroha_execution_stark/src/ntt.rs"),
+diff --git a/crates/iroha_core_privacy/src/execution_proofs/proof_tests.rs b/crates/iroha_core_privacy/src/execution_proofs/proof_tests.rs
+index 663afaa594e60134cd349c16c2e84523311be626..0097bb5facdca4193d6af7304d0a95dd55ad426c 100644
+--- a/crates/iroha_core_privacy/src/execution_proofs/proof_tests.rs
++++ b/crates/iroha_core_privacy/src/execution_proofs/proof_tests.rs
+@@ -458,7 +458,10 @@ fn profile_commits_every_engine_source() {
+             let path = entry.expect("engine source").path();
+             if path.is_dir() {
+                 collect(root, &path, out);
+-            } else if path.extension().is_some_and(|extension| extension == "rs") {
++            } else if matches!(
++                path.extension().and_then(|ext| ext.to_str()),
++                Some("rs" | "metal")
++            ) {
+                 let relative = path
+                     .strip_prefix(root)
+                     .expect("inside the engine")
+diff --git a/crates/iroha_execution_stark/Cargo.toml b/crates/iroha_execution_stark/Cargo.toml
+index 5cbef514de0cc6d403826c8276ec699241ed0a91..8b1315ccf89df3b51ffa92780c2c3cd4877eb385 100644
+--- a/crates/iroha_execution_stark/Cargo.toml
++++ b/crates/iroha_execution_stark/Cargo.toml
+@@ -16,6 +16,18 @@ workspace = true
+ 
+ # A deliberately small, std-only dependency set so clients, provers and validators
+ # can link the engine without the node, data model or privacy stacks.
++[features]
++default = ["metal"]
++metal = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-metal"]
++
++[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
++objc2 = { version = "0.6.3", optional = true }
++objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSString"] }
++objc2-metal = { version = "0.3.2", optional = true, default-features = false, features = [
++    "std", "MTLAllocation", "MTLBuffer", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue",
++    "MTLComputeCommandEncoder", "MTLComputePipeline", "MTLDevice", "MTLLibrary", "MTLResource", "MTLTypes",
++] }
++
+ [dependencies]
+ # Native 384-bit Merkle commitments, transcript and proof of work.
+ blake2 = { workspace = true }
+diff --git a/crates/iroha_execution_stark/README.md b/crates/iroha_execution_stark/README.md
+index bc40e51ebf8cde34792d6b30e22d8181228eca19..918951e232cf5a70cdc3ea8c8ae7e801ea1d2110 100644
+--- a/crates/iroha_execution_stark/README.md
++++ b/crates/iroha_execution_stark/README.md
+@@ -72,6 +72,13 @@ Where the speed comes from, in order of effect:
+    Main and LogUp commitments reuse the hash state for leading constant columns. On AArch64 NEON,
+    pairs of Merkle leaves, interior nodes and consecutive grinding nonces use independent BLAKE2b-384 lanes.
+ 
++On Apple silicon, the default `metal` feature accelerates wide commitments. The prover dispatches
++a Goldilocks coset transform followed by BLAKE2b-384 row hashing, then reads the evaluations and
++digests back for quotient evaluation and Merkle openings. Narrow or highly repetitive matrices
++use the CPU. A build with `--no-default-features` uses the CPU for all shapes. A missing device,
++unavailable pipeline, allocation failure or failed command also selects the CPU path. The
++per-call phase timing report identifies the backend used for each trace commitment.
++
+ ## Fixed tables
+ 
+ `Builder::fixed_table(label, values)` binds an integer table into the circuit identity, and
+diff --git a/crates/iroha_execution_stark/src/field.rs b/crates/iroha_execution_stark/src/field.rs
+index c8b1bfdb7d729186b06002942c1d099570e97918..be435b33754ef3c565ec544f61ea933818bbe399 100644
+--- a/crates/iroha_execution_stark/src/field.rs
++++ b/crates/iroha_execution_stark/src/field.rs
+@@ -20,6 +20,7 @@ pub const EXTENSION_W: u64 = 7;
+ 
+ /// A canonical Goldilocks field element.
+ #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
++#[repr(transparent)]
+ pub struct Fp(u64);
+ 
+ impl fmt::Debug for Fp {
+@@ -33,6 +34,11 @@ impl fmt::Debug for Fp {
+ pub(crate) struct MontgomeryTwiddle(u64);
+ 
+ impl MontgomeryTwiddle {
++    #[cfg(all(feature = "metal", target_os = "macos", target_arch = "aarch64"))]
++    pub(crate) fn scaled_word(self) -> u64 {
++        self.0
++    }
++
+     pub(crate) fn new(factor: Fp) -> Self {
+         Self((factor * Fp(EPSILON)).0)
+     }
+diff --git a/crates/iroha_execution_stark/src/hash.rs b/crates/iroha_execution_stark/src/hash.rs
+index eac0bcf5ebd6178651b0f9dfd89d0f6bb098d3be..7943a72780a5a27c152d98476b7876f912a616a4 100644
+--- a/crates/iroha_execution_stark/src/hash.rs
++++ b/crates/iroha_execution_stark/src/hash.rs
+@@ -65,6 +65,20 @@ impl LeafPrefix {
+     }
+ }
+ 
++#[cfg(any(
++    test,
++    all(target_arch = "aarch64", target_feature = "neon"),
++    all(feature = "metal", target_os = "macos", target_arch = "aarch64")
++))]
++pub(crate) fn leaf_header(row_bytes: usize) -> [u64; 8] {
++    use blake2::digest::block_api::CoreProxy as _;
++    let mut frame = FramedHash::new(crate::merkle::LEAF_CONTEXT);
++    frame.begin_item(row_bytes);
++    let (_, buffer) = frame.0.decompose();
++    let bytes: &[u8; 64] = buffer.get_data().try_into().expect("leaf header");
++    std::array::from_fn(|i| u64::from_le_bytes(bytes.as_chunks::<8>().0[i]))
++}
++
+ /// Hashes an ordered sequence of complete items in a separately framed domain.
+ pub fn hash(domain: &[u8], items: &[&[u8]]) -> Digest {
+     let mut hasher = FramedHash::new(domain);
+@@ -299,13 +313,7 @@ mod pairs {
+ 
+     impl LeafPairs {
+         pub(crate) fn new(byte_len: usize) -> Self {
+-            let mut frame = FramedHash::new(LEAF_CONTEXT);
+-            frame.begin_item(byte_len);
+-            let (_, buffer) = frame.0.decompose();
+-            let bytes: &[u8; LEAF_HEADER_BYTES] =
+-                buffer.get_data().try_into().expect("leaf header");
+-            let (words, _) = bytes.as_chunks::<8>();
+-            let header = std::array::from_fn(|i| Pair::splat(u64::from_le_bytes(words[i])));
++            let header = super::leaf_header(byte_len).map(Pair::splat);
+             Self {
+                 byte_len,
+                 header,
+diff --git a/crates/iroha_execution_stark/src/lib.rs b/crates/iroha_execution_stark/src/lib.rs
+index c01cfbc49e78af3ebb50f20bb58a55161a1c69ec..5b80ab5c953e4b0f49d27bd4d19b2b969d4f7211 100644
+--- a/crates/iroha_execution_stark/src/lib.rs
++++ b/crates/iroha_execution_stark/src/lib.rs
+@@ -24,8 +24,7 @@
+ //!
+ //! Application circuits live beside the engine; [`games::race_v1`] is the SORA CARS Stock race.
+ //!
+-//! TODO: GPU (Metal/CUDA) LDE and Merkle backends; multi-row step scheduling and separate
+-//! multi-height tables to shrink wide traces' proofs.
++//! Wide dense commitments can use Metal on Apple silicon.
+ 
+ pub mod air;
+ pub mod circuit;
+@@ -34,6 +33,8 @@ pub mod fri;
+ pub mod games;
+ pub mod hash;
+ pub mod merkle;
++#[cfg(all(feature = "metal", target_os = "macos", target_arch = "aarch64"))]
++mod metal;
+ pub mod ntt;
+ pub mod params;
+ pub mod proof;
+diff --git a/crates/iroha_execution_stark/src/metal.rs b/crates/iroha_execution_stark/src/metal.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..06f7b4cf0d7affcbaf49eefa9f181e9c9c08a200
+--- /dev/null
++++ b/crates/iroha_execution_stark/src/metal.rs
+@@ -0,0 +1,318 @@
++//! Dense trace commitment on Apple silicon. One coset at a time bounds shared staging memory.
++//! The host retains the canonical extensions for the quotient and subsequent proof openings.
++
++use crate::{
++    field::Fp,
++    hash::{Digest, leaf_header},
++    ntt::CosetTransforms,
++};
++use objc2::{
++    rc::{Retained, autoreleasepool},
++    runtime::ProtocolObject,
++};
++use objc2_foundation::NSString;
++use objc2_metal::{
++    MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
++    MTLComputeCommandEncoder, MTLComputePipelineState, MTLCreateSystemDefaultDevice, MTLDevice,
++    MTLLibrary, MTLResourceOptions, MTLSize,
++};
++use rayon::prelude::*;
++use std::{ffi::c_void, ptr::NonNull, sync::OnceLock};
++
++type Object<T> = Retained<ProtocolObject<T>>;
++type Matrix = (Vec<Vec<Fp>>, Vec<Digest>);
++
++struct Engine {
++    device: Object<dyn MTLDevice>,
++    queue: Object<dyn MTLCommandQueue>,
++    extend: Object<dyn MTLComputePipelineState>,
++    leaves: Object<dyn MTLComputePipelineState>,
++}
++
++impl Engine {
++    fn new() -> Option<Self> {
++        let device = MTLCreateSystemDefaultDevice()?;
++        let queue = device.newCommandQueue()?;
++        let source = NSString::from_str(include_str!("stock_commit.metal"));
++        let library = device
++            .newLibraryWithSource_options_error(&source, None)
++            .ok()?;
++        let pipeline = |name| {
++            let function = library.newFunctionWithName(&NSString::from_str(name))?;
++            device
++                .newComputePipelineStateWithFunction_error(&function)
++                .ok()
++        };
++        let extend = pipeline("stock_extend")?;
++        let leaves = pipeline("stock_leaves")?;
++        Some(Self {
++            device,
++            queue,
++            extend,
++            leaves,
++        })
++    }
++
++    fn buffer(&self, bytes: usize) -> Option<Object<dyn MTLBuffer>> {
++        if bytes == 0 || bytes > self.device.maxBufferLength() {
++            return None;
++        }
++        self.device
++            .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
++    }
++
++    fn upload<T: Copy>(&self, values: &[T]) -> Option<Object<dyn MTLBuffer>> {
++        if values.is_empty() || size_of_val(values) > self.device.maxBufferLength() {
++            return None;
++        }
++        // SAFETY: Metal copies these initialized integer words before the slice borrow ends.
++        #[allow(unsafe_code)]
++        unsafe {
++            self.device.newBufferWithBytes_length_options(
++                NonNull::new(values.as_ptr().cast_mut().cast::<c_void>())?,
++                size_of_val(values),
++                MTLResourceOptions::StorageModeShared,
++            )
++        }
++    }
++
++    #[allow(
++        unsafe_code,
++        reason = "bounds and shared buffer lifetimes are checked at each dispatch"
++    )]
++    fn evaluate(
++        &self,
++        coeffs: &[&[Fp]],
++        indices: &[usize],
++        n: usize,
++        plan: &CosetTransforms,
++    ) -> Option<Matrix> {
++        let cols = coeffs.len();
++        let blowup = plan.blowup();
++        // These bounds also cover every conversion and address calculation in the shaders.
++        let words = cols.checked_mul(n)?;
++        if n != plan.column_size()
++            || !(2..=8192).contains(&n)
++            || !n.is_power_of_two()
++            || words > u32::MAX as usize
++            || cols == 0
++            || indices.is_empty()
++            || indices.iter().any(|&i| i >= cols)
++            || coeffs.iter().any(|col| col.len() != n)
++        {
++            return None;
++        }
++        let total = n.checked_mul(blowup)?;
++        let bytes = words.checked_mul(size_of::<Fp>())?;
++        let scratch = n / 2 * size_of::<Fp>();
++        if scratch > self.device.maxThreadgroupMemoryLength()
++            || self.extend.maxTotalThreadsPerThreadgroup() < 128
++        {
++            return None;
++        }
++        let coefficients = self.buffer(bytes)?;
++        let evaluations = self.buffer(bytes)?;
++        let hashes = self.buffer(n * size_of::<Digest>())?;
++        let twiddles = self.upload(&plan.metal_twiddles())?;
++        let indices32 = indices
++            .iter()
++            .map(|&i| u32::try_from(i))
++            .collect::<Result<Vec<_>, _>>()
++            .ok()?;
++        let logical = self.upload(&indices32)?;
++        let header = self.upload(&leaf_header(indices.len().checked_mul(8)?))?;
++        let log_n = n.trailing_zeros();
++        let shape = [u32::try_from(n).ok()?, u32::try_from(indices.len()).ok()?];
++        let log_size = self.upload(&[log_n])?;
++        let dimensions = self.upload(&shape)?;
++        let size = |width| MTLSize {
++            width,
++            height: 1,
++            depth: 1,
++        };
++        // SAFETY: each canonical Fp is transparent over u64. The allocated shared buffer
++        // contains exactly cols*n aligned words and no command has been submitted yet.
++        for (i, column) in coeffs.iter().enumerate() {
++            unsafe {
++                coefficients
++                    .contents()
++                    .cast::<Fp>()
++                    .add(i * n)
++                    .as_ptr()
++                    .copy_from_nonoverlapping(column.as_ptr(), n);
++            }
++        }
++        let mut lde: Vec<_> = (0..cols).map(|_| vec![Fp::ZERO; total]).collect();
++        let mut digests = vec![[0; crate::hash::DIGEST_BYTES]; total];
++        for coset in 0..blowup {
++            let cmd = self.queue.commandBuffer()?;
++            let enc = cmd.computeCommandEncoder()?;
++            enc.setComputePipelineState(&self.extend);
++            // SAFETY: the input and output bind disjoint allocations sized for this
++            // coset. Each group gets a half-column of threadgroup memory.
++            unsafe {
++                enc.setBuffer_offset_atIndex(Some(&coefficients), 0, 0);
++                enc.setBuffer_offset_atIndex(Some(&twiddles), coset * n * 8, 1);
++                enc.setBuffer_offset_atIndex(Some(&evaluations), 0, 2);
++                enc.setBuffer_offset_atIndex(Some(&log_size), 0, 3);
++                enc.setThreadgroupMemoryLength_atIndex(scratch, 0);
++            }
++            enc.dispatchThreadgroups_threadsPerThreadgroup(size(2 * cols), size(128));
++            enc.endEncoding();
++
++            let enc = cmd.computeCommandEncoder()?;
++            enc.setComputePipelineState(&self.leaves);
++            // SAFETY: every index denotes a physical column, every column has n words,
++            // the header has eight words, and hashes has one complete digest per row.
++            unsafe {
++                enc.setBuffer_offset_atIndex(Some(&evaluations), 0, 0);
++                enc.setBuffer_offset_atIndex(Some(&logical), 0, 1);
++                enc.setBuffer_offset_atIndex(Some(&header), 0, 2);
++                enc.setBuffer_offset_atIndex(Some(&hashes), 0, 3);
++                enc.setBuffer_offset_atIndex(Some(&dimensions), 0, 4);
++            }
++            let threads = 64.min(self.leaves.maxTotalThreadsPerThreadgroup());
++            enc.dispatchThreadgroups_threadsPerThreadgroup(
++                size(n.div_ceil(threads)),
++                size(threads),
++            );
++            enc.endEncoding();
++            cmd.commit();
++            cmd.waitUntilCompleted();
++            if cmd.status() != MTLCommandBufferStatus::Completed {
++                return None;
++            }
++            // SAFETY: the completed command initialized both shared output buffers. The
++            // shader writes canonical little-endian words. CPU readers finish before reuse.
++            let values = unsafe {
++                std::slice::from_raw_parts(evaluations.contents().cast::<Fp>().as_ptr(), cols * n)
++            };
++            let leaves = unsafe {
++                std::slice::from_raw_parts(hashes.contents().cast::<Digest>().as_ptr(), n)
++            };
++            lde.par_iter_mut()
++                .zip(values.par_chunks_exact(n))
++                .for_each(|(dst, source)| {
++                    dst[coset * n..(coset + 1) * n].copy_from_slice(source);
++                });
++            for (out, leaf) in digests.chunks_exact_mut(blowup).zip(leaves) {
++                out[coset] = *leaf;
++            }
++        }
++        Some((lde, digests))
++    }
++}
++
++fn engine() -> Option<&'static Engine> {
++    static ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
++    ENGINE.get_or_init(Engine::new).as_ref()
++}
++
++pub(super) fn eligible(n: usize, distinct: usize, logical: usize) -> bool {
++    (1024..=8192).contains(&n) && distinct >= 512 && distinct >= logical.div_ceil(2)
++}
++
++/// Initialize the pipeline concurrently with main-column interpolation.
++pub(super) fn prepare() {
++    autoreleasepool(|_| {
++        let _ = engine();
++    });
++}
++
++pub(super) fn commit(
++    coeffs: &[&[Fp]],
++    indices: &[usize],
++    n: usize,
++    cosets: &CosetTransforms,
++) -> Option<Matrix> {
++    // Small and highly repetitive matrices benefit from the CPU's sparse extension.
++    if !eligible(n, coeffs.len(), indices.len()) {
++        return None;
++    }
++    autoreleasepool(|_| engine()?.evaluate(coeffs, indices, n, cosets))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{field::MODULUS, merkle::hash_leaf, ntt::Domain};
++
++    #[test]
++    fn metal_coset_extensions_and_leaf_order_match_cpu() {
++        autoreleasepool(|_| {
++            if MTLCreateSystemDefaultDevice().is_none() {
++                assert!(
++                    std::env::var_os("IROHA_STARK_REQUIRE_METAL").is_none(),
++                    "hardware qualification requires a Metal device"
++                );
++                return;
++            }
++            let engine = Engine::new().expect("compile both production Metal pipelines");
++            // Widths 8 and 24 end on a full BLAKE2b block after the 64-byte leaf header.
++            for (log_n, blowup, width) in [
++                (5, 2_usize, 7_usize),
++                (5, 4, 8),
++                (5, 4, 9),
++                (7, 8, 23),
++                (10, 4, 24),
++                (13, 2, 25),
++            ] {
++                let n = 1_usize << log_n;
++                let domain = Domain::new(log_n);
++                let shift = Fp::new(19);
++                let plan = CosetTransforms::new(&domain, blowup, shift);
++
++                let mut seed = 0x6993_4512_cf6a_7b03_u64;
++                let dense: Vec<_> = (0..n)
++                    .map(|_| {
++                        seed ^= seed << 13;
++                        seed ^= seed >> 7;
++                        seed ^= seed << 17;
++                        Fp::new(seed)
++                    })
++                    .collect();
++                let mut constant = vec![Fp::ZERO; n];
++                constant[0] = Fp::new(MODULUS - 1);
++                let mut monomial = vec![Fp::ZERO; n];
++                monomial[n - 1] = Fp::new(MODULUS - 2);
++                let zero = vec![Fp::ZERO; n];
++                let coeffs = [dense.as_slice(), &constant, &monomial, &zero];
++                let indices: Vec<_> = (0..width).map(|i| [2, 0, 3, 0, 1][i % 5]).collect();
++                let (actual, leaves) = engine
++                    .evaluate(&coeffs, &indices, n, &plan)
++                    .expect("execute Metal extension and leaf hashing");
++                assert_eq!(actual.len(), coeffs.len());
++                assert_eq!(leaves.len(), n * blowup);
++
++                // Independent natural-order transform. Metal receives a table of twisted
++                // butterfly factors, whereas this reference scales coefficients by x^i.
++                let root = Fp::two_adic_generator(log_n + blowup.trailing_zeros());
++                let mut coset_shift = shift;
++                let mut bytes = Vec::with_capacity(width * size_of::<u64>());
++                for coset in 0..blowup {
++                    let expected = coeffs.map(|column| {
++                        let mut values = column.to_vec();
++                        domain.forward_on_coset(&mut values, coset_shift);
++                        values
++                    });
++                    for (gpu, reference) in actual.iter().zip(&expected) {
++                        assert_eq!(gpu.len(), n * blowup);
++                        assert_eq!(&gpu[coset * n..(coset + 1) * n], reference.as_slice());
++                    }
++                    for row in 0..n {
++                        bytes.clear();
++                        for &index in &indices {
++                            bytes.extend_from_slice(&expected[index][row].to_le_bytes());
++                        }
++                        assert_eq!(
++                            leaves[row * blowup + coset],
++                            hash_leaf(&bytes),
++                            "n={n}, width={width}, row={row}, coset={coset}"
++                        );
++                    }
++                    coset_shift *= root;
++                }
++            }
++        });
++    }
++}
+diff --git a/crates/iroha_execution_stark/src/ntt.rs b/crates/iroha_execution_stark/src/ntt.rs
+index f2edfaa4f0119cf49652cbced6778825ef6cae4a..9cbe7b268c30d5500a50e626dd9317fbb955325a 100644
+--- a/crates/iroha_execution_stark/src/ntt.rs
++++ b/crates/iroha_execution_stark/src/ntt.rs
+@@ -147,6 +147,20 @@ impl CosetTransforms {
+         Self { n, factors, swaps }
+     }
+ 
++    #[cfg(all(feature = "metal", target_os = "macos", target_arch = "aarch64"))]
++    pub(crate) fn column_size(&self) -> usize {
++        self.n
++    }
++
++    #[cfg(all(feature = "metal", target_os = "macos", target_arch = "aarch64"))]
++    pub(crate) fn metal_twiddles(&self) -> Vec<u64> {
++        self.factors
++            .iter()
++            .flatten()
++            .map(|factor| factor.scaled_word())
++            .collect()
++    }
++
+     pub(crate) fn blowup(&self) -> usize {
+         self.factors.len()
+     }
+diff --git a/crates/iroha_execution_stark/src/prover.rs b/crates/iroha_execution_stark/src/prover.rs
+index d376275cade426afa59335e9b4939fa3e173fcb7..b22aea05be79c1d697d8dd35a136f3de20741f61 100644
+--- a/crates/iroha_execution_stark/src/prover.rs
++++ b/crates/iroha_execution_stark/src/prover.rs
+@@ -121,6 +121,8 @@ const ROW_BLOCK: usize = 64;
+ 
+ /// A committed matrix: low-degree extensions (coset-major per column) and its row tree.
+ struct Committed {
++    /// Execution backend reported by the optional phase timer.
++    backend: &'static str,
+     /// Each coefficient polynomial is extended once. The map retains the circuit's column order.
+     lde: Vec<Vec<Fp>>,
+     column_indices: Vec<usize>,
+@@ -248,14 +250,23 @@ fn commit_main(
+     // Interpolation is bijective, so equal evaluation vectors share all coefficients and openings.
+     let (unique, indices) = distinct_columns(trace);
+     let rows: Vec<_> = unique.iter().map(|&i| trace[i].as_slice()).collect();
+-    let coefficients: Vec<_> = rows
+-        .par_iter()
+-        .map(|values| {
+-            let mut column = values.to_vec();
+-            domain.inverse(&mut column);
+-            column
+-        })
+-        .collect();
++    let interpolate = || -> Vec<_> {
++        rows.par_iter()
++            .map(|values| {
++                let mut column = values.to_vec();
++                domain.inverse(&mut column);
++                column
++            })
++            .collect()
++    };
++    #[cfg(all(feature = "metal", target_os = "macos", target_arch = "aarch64"))]
++    let coefficients = if crate::metal::eligible(domain.size(), rows.len(), indices.len()) {
++        rayon::join(interpolate, crate::metal::prepare).0
++    } else {
++        interpolate()
++    };
++    #[cfg(not(all(feature = "metal", target_os = "macos", target_arch = "aarch64")))]
++    let coefficients = interpolate();
+     let distinct: Vec<_> = coefficients.iter().map(Vec::as_slice).collect();
+     (
+         commit_distinct(&distinct, indices, domain, cosets, Some(&rows)),
+@@ -272,6 +283,15 @@ fn commit_distinct(
+ ) -> Committed {
+     let n = domain.size();
+     let blowup = cosets.blowup();
++    #[cfg(all(feature = "metal", target_os = "macos", target_arch = "aarch64"))]
++    if let Some((lde, leaves)) = crate::metal::commit(coefficients, &column_indices, n, cosets) {
++        return Committed {
++            backend: "metal",
++            lde,
++            column_indices,
++            tree: MerkleTree::new(leaves),
++        };
++    }
+     let intervals = IntervalExtension::new(domain, cosets);
+     let lde: Vec<Vec<Fp>> = coefficients
+         .par_iter()
+@@ -333,6 +353,7 @@ fn commit_distinct(
+             }
+         });
+     Committed {
++        backend: "cpu",
+         lde,
+         column_indices,
+         tree: MerkleTree::new(digests),
+@@ -802,6 +823,9 @@ fn prove_inner(
+     // Main trace.
+     // The lookup helpers still need the original evaluations after the main commitment.
+     let (main, main_coefficients) = commit_main(&main_trace.columns, &domain, &cosets);
++    if phase_timings {
++        eprintln!("commitment backend main={}", main.backend);
++    }
+     transcript.absorb_digest(b"main-root", &main.tree.root());
+     phases.mark("main commit (LDE+Merkle)");
+ 
+@@ -842,6 +866,9 @@ fn prove_inner(
+     phases.mark("logup columns");
+     let aux = has_lookups.then(|| commit_columns(&aux_coefficients, &domain, &cosets));
+     if let Some(aux) = &aux {
++        if phase_timings {
++            eprintln!("commitment backend logup={}", aux.backend);
++        }
+         transcript.absorb_digest(b"aux-root", &aux.tree.root());
+     }
+     phases.mark("logup commit (LDE+Merkle)");
+diff --git a/crates/iroha_execution_stark/src/stock_commit.metal b/crates/iroha_execution_stark/src/stock_commit.metal
+new file mode 100644
+index 0000000000000000000000000000000000000000..f3fcfd8f1f49337b8ad89d881ecb5cfb6dcc6008
+--- /dev/null
++++ b/crates/iroha_execution_stark/src/stock_commit.metal
+@@ -0,0 +1,175 @@
++#include <metal_stdlib>
++using namespace metal;
++
++namespace stock_lde {
++constant ulong epsilon = 0xfffffffful;
++
++inline ulong sub(ulong a, ulong b) {
++    return a - b - (a < b ? epsilon : 0ul);
++}
++
++inline ulong add(ulong a, ulong b) {
++    const ulong biased = a + epsilon;
++    const ulong sum = biased + b;
++    return sum < biased ? sum : sum - epsilon;
++}
++
++// The host stores each twiddle scaled by 2^64 modulo the Goldilocks prime.
++inline ulong mul_twiddle(ulong value, ulong factor) {
++    const ulong lo = value * factor;
++    const ulong hi = mulhi(value, factor);
++    const ulong m = lo + (lo << 32);
++    const ulong mp_hi = m - (m >> 32) - ulong(m < lo);
++    return sub(hi, mp_hi);
++}
++}
++
++// Dispatch (2 * physical columns, 1, 1) groups with (128 or 256, 1, 1)
++// threads. The host binds n/2 ulong values at threadgroup-memory index zero.
++kernel void stock_extend(
++    device const ulong *coefficients [[buffer(0)]],
++    device const ulong *factors [[buffer(1)]],
++    device ulong *evaluations [[buffer(2)]],
++    constant uint &log_n [[buffer(3)]],
++    threadgroup ulong *scratch [[threadgroup(0)]],
++    uint3 group [[threadgroup_position_in_grid]],
++    uint lane [[thread_index_in_threadgroup]],
++    uint3 group_size [[threads_per_threadgroup]])
++{
++    const uint n = 1u << log_n;
++    const uint side_width = n >> 1;
++    const uint side = group.x & 1u;
++    const size_t column_base = size_t(group.x >> 1) * n;
++    const uint stride = group_size.x;
++
++    // The first split gives two disjoint subproblems after reading their
++    // common input. Each group retains just its own half in local memory.
++    for (uint i = lane; i < side_width; i += stride) {
++        const ulong a = coefficients[column_base + i];
++        const ulong t = stock_lde::mul_twiddle(coefficients[column_base + side_width + i], factors[1]);
++        scratch[i] = side == 0 ? stock_lde::add(a, t) : stock_lde::sub(a, t);
++    }
++
++    for (uint stage = 1; stage < log_n; ++stage) {
++        const uint log_h = log_n - 1u - stage;
++        const uint h = 1u << log_h;
++        const uint groups = 1u << stage;
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        const uint side_factor = groups + side * (groups >> 1);
++        for (uint i = lane; i < (side_width >> 1); i += stride) {
++            const uint block = i >> log_h;
++            const uint k = i + (block << log_h);
++            const ulong a = scratch[k];
++            const ulong t = stock_lde::mul_twiddle(scratch[k + h], factors[side_factor + block]);
++            scratch[k] = stock_lde::add(a, t);
++            scratch[k + h] = stock_lde::sub(a, t);
++        }
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++
++    // The first split selected the low bit of the natural evaluation index.
++    // Reverse the remaining bits locally, including the n=2 single-point case.
++    for (uint k = lane; k < side_width; k += stride) {
++        const uint source = reverse_bits(k << 1) >> (32u - log_n);
++        evaluations[column_base + 2u * k + side] = scratch[source];
++    }
++}
++
++
++namespace stock_leaf {
++constant ulong iv[8] = {
++    0x6a09e667f3bcc908UL, 0xbb67ae8584caa73bUL, 0x3c6ef372fe94f82bUL, 0xa54ff53a5f1d36f1UL,
++    0x510e527fade682d1UL, 0x9b05688c2b3e6c1fUL, 0x1f83d9abfb41bd6bUL, 0x5be0cd19137e2179UL
++};
++
++constant uchar sigma[10][16] = {
++    {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15},
++    {14,10,4,8,9,15,13,6,1,12,0,2,11,7,5,3},
++    {11,8,12,0,5,2,15,13,10,14,3,6,7,1,9,4},
++    {7,9,3,1,13,12,11,14,2,6,5,10,4,0,15,8},
++    {9,0,5,7,2,4,10,15,14,1,11,12,6,8,3,13},
++    {2,12,6,10,0,11,8,3,4,13,7,5,15,14,1,9},
++    {12,5,1,15,14,13,4,10,0,7,6,3,9,2,8,11},
++    {13,11,7,14,12,1,3,9,5,0,15,4,8,6,2,10},
++    {6,15,14,9,11,3,0,8,12,2,13,7,1,4,10,5},
++    {10,2,8,4,7,6,1,5,15,11,9,14,3,12,13,0}
++};
++
++inline ulong ror(ulong x, uint n) { return (x >> n) | (x << (64u - n)); }
++
++inline void mix(thread ulong &a, thread ulong &b, thread ulong &c, thread ulong &d,
++                ulong x, ulong y) {
++    a += b + x;
++    d = ror(d ^ a, 32);
++    c += d;
++    b = ror(b ^ c, 24);
++    a += b + y;
++    d = ror(d ^ a, 16);
++    c += d;
++    b = ror(b ^ c, 63);
++}
++
++// RFC 7693 §3.2. The largest accepted uint width fits in the low counter word.
++inline void compress(thread ulong *h, thread const ulong *m, ulong bytes, bool last) {
++    ulong v[16];
++    #pragma clang loop unroll(full)
++    for (uint i = 0; i < 8; ++i) {
++        v[i] = h[i];
++        v[i + 8] = iv[i];
++    }
++    v[12] ^= bytes;
++    if (last) v[14] = ~v[14];
++    #pragma clang loop unroll(full)
++    for (uint r = 0; r < 12; ++r) {
++        constant uchar *s = sigma[r % 10];
++        mix(v[0],v[4],v[8],v[12],m[s[0]],m[s[1]]);
++        mix(v[1],v[5],v[9],v[13],m[s[2]],m[s[3]]);
++        mix(v[2],v[6],v[10],v[14],m[s[4]],m[s[5]]);
++        mix(v[3],v[7],v[11],v[15],m[s[6]],m[s[7]]);
++        mix(v[0],v[5],v[10],v[15],m[s[8]],m[s[9]]);
++        mix(v[1],v[6],v[11],v[12],m[s[10]],m[s[11]]);
++        mix(v[2],v[7],v[8],v[13],m[s[12]],m[s[13]]);
++        mix(v[3],v[4],v[9],v[14],m[s[14]],m[s[15]]);
++    }
++    #pragma clang loop unroll(full)
++    for (uint i = 0; i < 8; ++i) h[i] ^= v[i] ^ v[i + 8];
++}
++} // namespace stock_leaf
++
++kernel void stock_leaves(device const ulong *values [[buffer(0)]],
++                         device const uint *logical_to_physical [[buffer(1)]],
++                         device const ulong *header [[buffer(2)]],
++                         device ulong *output [[buffer(3)]],
++                         constant uint2 &shape [[buffer(4)]],
++                         uint row [[thread_position_in_grid]]) {
++    const uint n = shape.x, width = shape.y;
++    if (row >= n) return;
++    ulong h[8];
++    #pragma clang loop unroll(full)
++    for (uint i = 0; i < 8; ++i) h[i] = stock_leaf::iv[i];
++    h[0] ^= 0x01010030UL; // Sequential, unkeyed BLAKE2b with a 48-byte digest.
++
++    ulong m[16] = {};
++    #pragma clang loop unroll(full)
++    for (uint i = 0; i < 8; ++i) m[i] = header[i];
++    uint consumed = min(width, 8u);
++    for (uint i = 0; i < consumed; ++i) {
++        m[8+i] = values[ulong(logical_to_physical[i]) * n + row];
++    }
++    stock_leaf::compress(h, m, 64UL + 8UL * consumed, consumed == width);
++    while (width - consumed >= 16) {
++        #pragma clang loop unroll(full)
++        for (uint j = 0; j < 16; ++j)
++            m[j] = values[ulong(logical_to_physical[consumed + j]) * n + row];
++        consumed += 16;
++        stock_leaf::compress(h, m, 64UL + 8UL * consumed, consumed == width);
++    }
++    if (consumed != width) {
++        #pragma clang loop unroll(full)
++        for (uint j = 0; j < 16; ++j)
++            m[j] = j < width - consumed ? values[ulong(logical_to_physical[consumed+j]) * n + row] : 0;
++        stock_leaf::compress(h, m, 64UL + 8UL * width, true);
++    }
++    #pragma clang loop unroll(full)
++    for (uint i = 0; i < 6; ++i) output[ulong(row)*6 + i] = h[i];
++}

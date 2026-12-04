@@ -1,6 +1,8 @@
 # Stock RaceV1 proving performance
 
-The December 3 study measures main-trace and LogUp commitments against the merged Iroha build. [Measurements and reproduction](main-logup.md)
+The eight-driver moving race proved in a median 0.8005 s on an Apple M4 Max, down from 1.1885 s after moving the dense main and LogUp commitments to Metal. [Paired wall-time study and reproduction](moving-wall.md)
+
+The preceding December 3 study measures CPU main-trace and LogUp commitments across moving and retained workloads. [Measurements and reproduction](main-logup.md)
 
 The December study builds on this patch. It measures two- and eight-driver
 moving races and the retained checkpoint proof against the optimized build

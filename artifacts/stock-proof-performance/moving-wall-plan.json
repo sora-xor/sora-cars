@@ -1,0 +1,39 @@
+{
+  "seed": "stock-eight-moving-wall-20261203-v1",
+  "pairs": [
+    [
+      "baseline",
+      "candidate"
+    ],
+    [
+      "baseline",
+      "candidate"
+    ],
+    [
+      "candidate",
+      "baseline"
+    ],
+    [
+      "candidate",
+      "baseline"
+    ],
+    [
+      "candidate",
+      "baseline"
+    ],
+    [
+      "baseline",
+      "candidate"
+    ]
+  ],
+  "rayon_threads": 4,
+  "arguments": [
+    "NeonTokyo",
+    "8",
+    "55",
+    "42"
+  ],
+  "primary_metric": "prove_wall_s",
+  "assignment": "Rank the six pair indices by SHA-256(seed:index), start the first three ranks baseline-first.",
+  "analysis": "Geometric mean of candidate/baseline wall ratios. One-sided exact randomization test over all 20 balanced pair orders, using the log-ratio statistic. No load-based exclusion."
+}

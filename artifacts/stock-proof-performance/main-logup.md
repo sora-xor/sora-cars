@@ -1,5 +1,7 @@
 # Main-trace and LogUp commitments, December 3, 2026
 
+The follow-up study uses this merged CPU build as the baseline for the eight-driver moving race on Apple silicon. [Metal commitment wall times](moving-wall.md)
+
 The baseline is the December 3 Iroha merge at `de9ae2fce1`. Both release builds use Rust 1.99.1 with the same verifier, transcript parameters and archived race inputs. The candidate changes trace interpolation, low-degree extension (LDE) of sparse columns and BLAKE2b-384 Merkle hashing. [Baseline integration](composition.md#iroha-integration-december-3-2026) · [Candidate commit](https://github.com/hyperledger-iroha/iroha/commit/b858178ef016d7668b3835b8f5def5e593164e28) · [Patch against the merged baseline](main-logup.patch)
 
 ## Full-length races
