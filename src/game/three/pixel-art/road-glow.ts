@@ -212,9 +212,9 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   // A cool hue (a blue sign) keeps its colour but only the lowest tone, and darker: the paintings' road is navy there.
   if (warm < .5) { rung = 1; next = 0.; }
   vec3 hue = glow / max(artLuminance(glow), 1e-6);
-  vec3 tone = paintTone(min(rung, 3), hue, warm);
-  if (next > 0.) tone = mix(tone, paintTone(rung + 1, hue, warm), next);
-  return tone * (mix(.6, 1., warm) * fade) / max(surfaceExposure, 1e-4);
+  vec3 dab = paintTone(min(rung, 3), hue, warm);
+  if (next > 0.) dab = mix(dab, paintTone(rung + 1, hue, warm), next);
+  return dab * (mix(.6, 1., warm) * fade) / max(surfaceExposure, 1e-4);
 }
 `;
 
