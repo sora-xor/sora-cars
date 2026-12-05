@@ -8,6 +8,8 @@ The twenty-two revised harbor paintings use the working waterfront in both exter
 
 At Nikkō, the August overlook, its chapter poster and Aki’s cassette scene show leafy cherry branches in the dawn or sunset light. At the same overlook, Mei holds a print of the open fish shop against green ridges at dawn. The petals on the Sakura Express record sleeve belong to the sleeve illustration.
 
+December 5 corrections (provenance `docs/art-prompts/dec05-art2.json`, emblem review `artifacts/story-dec05-art2-emblem-audit.json`) are generated edits of the approved paintings, saved as new versions with the originals kept: the Shōwa 61 receipt reads 工賃 instead of the 1989 consumption tax; Ren has his legs in the chapter 1 hand-off; Toru, not Ren, holds out the circled floor plan; Mei's framed print is her eviction-day shop photograph with the woman shopkeeper outside it; the 2 a.m. radio room is lit only by the battery lantern; Jun holds the flashlight in the blackout garage; three emblems in Aki's confession are exact; the Irohazaka crew stand on the ground; and Aizu-Wakamatsu station is the 1961 JNR building (its castle-style frontage dates from April 2001). Two new cuts were added: Aki pressing RECORD on the bonnet after the kiss (chapter 12 aftermath, line 11) and the panel beater and Aki at the hearing (chapter 10 aftermath, lines 8-9). Both use repeated shot directions, so every line keeps its scene, shot and music cue.
+
 Every artwork must include the user's supplied SORA emblem, retained at
 `public/assets/branding/sora-emblem-source.png` (SHA-256
 `4c9202c9a44065856dc6d954e8afd6a99787b3a45c1ebad8c31a655e75260a69`).

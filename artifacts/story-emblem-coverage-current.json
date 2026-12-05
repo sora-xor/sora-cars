@@ -1,6 +1,6 @@
 {
   "schema": "sora-cars.story-emblem-coverage.v1",
-  "checkedAt": "2026-12-02T20:52:24.495Z",
+  "checkedAt": "2026-12-05T20:23:40.129Z",
   "passed": true,
   "scope": "Current chapter/menu, scene, fallback-angle, story-beat and actual per-cut artwork references. Historical unused images and soundtrack covers are outside this report.",
   "method": "Resolve every authored line; require each referenced file to match a passed individual visual-review audit by path and SHA-256. This script does not recognize logos automatically.",
@@ -33,34 +33,38 @@
     },
     {
       "path": "artifacts/story-bubble-emblem-audit.json",
-      "sha256": "2a5f833c83c3b8e6203552b3ccc25b23659d32223c1d96da6680bff6977af066"
+      "sha256": "090b8e6a574efac5b7fdd12f4d7e15d00040781403fd8868454e25c3179aa44c"
+    },
+    {
+      "path": "artifacts/story-dec05-art2-emblem-audit.json",
+      "sha256": "1dfed191481372c79d095cfdeb63884d4d34076b5aa1f26cb6b1f334f08d05cd"
     }
   ],
   "sourcesUnchanged": true,
   "sourceHashes": {
     "src/game/story-scenes.ts": "b11ec16d3e2299a4ac909520cc6d9dc71957d1ea3d1ebe859a1879afe9476092",
-    "src/game/story-cut-art.json": "c5e5e3568d0acdc95c3751ec19bb119fd42d7872e1d8430cbb4c0119404af834",
+    "src/game/story-cut-art.json": "98e6c224a3df5743fbb60041014eb65d36064c9cf0f9f7ea3b79d021b6e2d7d6",
     "src/game/story.ts": "099ef59fafcaab021b11e4483835f0fa16779f734e642c213b649d82828b5deb",
     "src/game/story-campaign.ts": "e007709ed4e4ae93ab951ba70e49c65d3e0844710969e1ca3a487e3466f56177",
-    "src/game/story-campaign-roads.ts": "660dab5cdefb6e060ef078d5b4d79ccb838d9996161c6ad1e2a649f44d6a6a0c",
-    "src/game/story-campaign-delivery.ts": "91e187192187de1298ab0cdd288a6f85cdfa6114854f69053a81ce0529f2891e",
-    "src/game/story-campaign-act1.ts": "23603acdbdda96ff01141ddee9e2b207d111f1a88021523824ec9fabe169795a",
-    "src/game/story-campaign-act2.ts": "9d78c5c65c11a84e1db1be27daf0e7b54d4f3eadc4f1a5efed488c7f5136732b",
-    "src/game/story-campaign-act3.ts": "6d390f328962212aa2165649e1bfb95b20dbca3ea6f6351d583d7ac58e525aa5"
+    "src/game/story-campaign-roads.ts": "695c84cd7d86ce9d6f2eecb3a01c8c0c6d40a8afb077a02137586b4ad88da2d0",
+    "src/game/story-campaign-delivery.ts": "16e0716c2facdc4b7a42e7524d1e730e69232b7a3b213a8bfb05ff489c98c6df",
+    "src/game/story-campaign-act1.ts": "19a10f7104f4113202dabadcd4e3df334fa21cbcd1f1b3e5f9fb9c78745161c0",
+    "src/game/story-campaign-act2.ts": "16253902b8602255bd202244cf4369ab08d10dc947ea48cf6041a7e8407a3a80",
+    "src/game/story-campaign-act3.ts": "cbd1952f84f7b3441106104c809d3a1ddf7020c628ce39c83e882b4c1bb9969d"
   },
   "finalSourceHashes": {
     "src/game/story-scenes.ts": "b11ec16d3e2299a4ac909520cc6d9dc71957d1ea3d1ebe859a1879afe9476092",
-    "src/game/story-cut-art.json": "c5e5e3568d0acdc95c3751ec19bb119fd42d7872e1d8430cbb4c0119404af834",
+    "src/game/story-cut-art.json": "98e6c224a3df5743fbb60041014eb65d36064c9cf0f9f7ea3b79d021b6e2d7d6",
     "src/game/story.ts": "099ef59fafcaab021b11e4483835f0fa16779f734e642c213b649d82828b5deb",
     "src/game/story-campaign.ts": "e007709ed4e4ae93ab951ba70e49c65d3e0844710969e1ca3a487e3466f56177",
-    "src/game/story-campaign-roads.ts": "660dab5cdefb6e060ef078d5b4d79ccb838d9996161c6ad1e2a649f44d6a6a0c",
-    "src/game/story-campaign-delivery.ts": "91e187192187de1298ab0cdd288a6f85cdfa6114854f69053a81ce0529f2891e",
-    "src/game/story-campaign-act1.ts": "23603acdbdda96ff01141ddee9e2b207d111f1a88021523824ec9fabe169795a",
-    "src/game/story-campaign-act2.ts": "9d78c5c65c11a84e1db1be27daf0e7b54d4f3eadc4f1a5efed488c7f5136732b",
-    "src/game/story-campaign-act3.ts": "6d390f328962212aa2165649e1bfb95b20dbca3ea6f6351d583d7ac58e525aa5"
+    "src/game/story-campaign-roads.ts": "695c84cd7d86ce9d6f2eecb3a01c8c0c6d40a8afb077a02137586b4ad88da2d0",
+    "src/game/story-campaign-delivery.ts": "16e0716c2facdc4b7a42e7524d1e730e69232b7a3b213a8bfb05ff489c98c6df",
+    "src/game/story-campaign-act1.ts": "19a10f7104f4113202dabadcd4e3df334fa21cbcd1f1b3e5f9fb9c78745161c0",
+    "src/game/story-campaign-act2.ts": "16253902b8602255bd202244cf4369ab08d10dc947ea48cf6041a7e8407a3a80",
+    "src/game/story-campaign-act3.ts": "cbd1952f84f7b3441106104c809d3a1ddf7020c628ce39c83e882b4c1bb9969d"
   },
-  "total": 297,
-  "reviewed": 297,
+  "total": 302,
+  "reviewed": 302,
   "pending": [],
   "files": [
     {
@@ -358,12 +362,20 @@
       "contexts": [
         "location:iroha",
         "fallback:iroha/wide",
-        "chapter-menu:13",
+        "chapter-menu:13"
+      ],
+      "reviewedCurrentBytes": true,
+      "audit": "artifacts/story-street-chapters-emblem-audit-2026-10-29.json"
+    },
+    {
+      "path": "public/assets/story/angles/iroha-wide-v2.png",
+      "sha256": "a259609ee95ad89a38fabbfd3fc389752e2524f3c89a10f8ce9631eaaf1e0f69",
+      "contexts": [
         "ch13-intro:1",
         "ch13-intro:2"
       ],
       "reviewedCurrentBytes": true,
-      "audit": "artifacts/story-street-chapters-emblem-audit-2026-10-29.json"
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/angles/kudan-detail-v1.png",
@@ -417,12 +429,20 @@
       "path": "public/assets/story/angles/ledger-detail-v2.png",
       "sha256": "af2a5e69dea2cb1d2bfe560c13712d603e7c1c488ea48e10665a127f875f7109",
       "contexts": [
-        "fallback:ledger/detail",
+        "fallback:ledger/detail"
+      ],
+      "reviewedCurrentBytes": true,
+      "audit": "artifacts/story-emblem-audit-2026-09-26.json"
+    },
+    {
+      "path": "public/assets/story/angles/ledger-detail-v3.png",
+      "sha256": "e8f91f9011b498e9b9170aef4d8a9fd6f4ddd294005a1a1aba6f7fd86b67eed8",
+      "contexts": [
         "ch01-intro:6",
         "ch01-intro:7"
       ],
       "reviewedCurrentBytes": true,
-      "audit": "artifacts/story-emblem-audit-2026-09-26.json"
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/angles/ledger-left-v2.png",
@@ -690,12 +710,20 @@
       "path": "public/assets/story/beats/garage-blackout-v2.png",
       "sha256": "9fe88f465f963a1f031412134b00c65688830f8681fa8d82775333ecbefe8a72",
       "contexts": [
-        "beat:garage-blackout",
+        "beat:garage-blackout"
+      ],
+      "reviewedCurrentBytes": true,
+      "audit": "artifacts/story-emblem-audit-2026-09-26.json"
+    },
+    {
+      "path": "public/assets/story/beats/garage-blackout-v3.png",
+      "sha256": "354d01819106f35f0cbbc4c1dd04732bbcc0f6362028d4a120841718a3066663",
+      "contexts": [
         "ch08-intro:1",
         "ch08-intro:2"
       ],
       "reviewedCurrentBytes": true,
-      "audit": "artifacts/story-emblem-audit-2026-09-26.json"
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/beats/public-confession-reverse-v4.png",
@@ -1115,13 +1143,13 @@
       "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
     },
     {
-      "path": "public/assets/story/scenes/ch01-victory-cut07-logo-v2.png",
-      "sha256": "c68480879c9b9f0fea2cb3726d5c855c3ec616b287baccd17ed085d0bc7a73a5",
+      "path": "public/assets/story/scenes/ch01-victory-cut07-logo-v3.png",
+      "sha256": "829bb8e2e87f2f46641fc417bab7fbd0a02cb9f0ed2a29498b064eaa4d76e930",
       "contexts": [
         "ch01-victory:9"
       ],
       "reviewedCurrentBytes": true,
-      "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/scenes/ch01-victory-cut08-logo-v2.png",
@@ -1565,13 +1593,13 @@
       "audit": "artifacts/story-bubble-emblem-audit.json"
     },
     {
-      "path": "public/assets/story/scenes/ch04-intro-cut13-logo-v3.png",
-      "sha256": "3d3f26c79042f11d5f13f36f6328d7cdd5674591b21a3992823ebb234bba9660",
+      "path": "public/assets/story/scenes/ch04-intro-cut13-logo-v4.png",
+      "sha256": "89b58e0f150b8a038ca2145f963dd8974c70ecedb9b02dd1d0ad7301022442be",
       "contexts": [
         "ch04-intro:15"
       ],
       "reviewedCurrentBytes": true,
-      "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/scenes/ch04-intro-cut14.png",
@@ -1746,15 +1774,15 @@
       "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
     },
     {
-      "path": "public/assets/story/scenes/ch06-intro-cut04-logo-v4.png",
-      "sha256": "6fdc8d5829bd87e2b0adc6d0edd20066fb320ebda025a4110112d656be679310",
+      "path": "public/assets/story/scenes/ch06-intro-cut04-logo-v5.png",
+      "sha256": "dd645ba330f82f2faa6f213c8b5b5eefba0bee8004c373bb5d1f6ac8ad31c0c0",
       "contexts": [
         "ch06-intro:8",
         "ch06-intro:9",
         "ch06-intro:10"
       ],
       "reviewedCurrentBytes": true,
-      "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/scenes/ch06-intro-cut05-center-v3.png",
@@ -1946,13 +1974,13 @@
       "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
     },
     {
-      "path": "public/assets/story/scenes/ch07-victory-cut05.png",
-      "sha256": "ebdf84797f19b810e7346b16d1cf4544880bff87e5b5963b7e60de173ae82b0f",
+      "path": "public/assets/story/scenes/ch07-victory-cut05-v2.png",
+      "sha256": "8dd89dd6493ae3c7265287d2d145418f3bb2b96ae9e1f3faee04372bea0c8974",
       "contexts": [
         "ch07-victory:11"
       ],
       "reviewedCurrentBytes": true,
-      "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/scenes/ch07-victory-cut07-logo-v4.png",
@@ -2141,13 +2169,13 @@
       "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
     },
     {
-      "path": "public/assets/story/scenes/ch09-victory-cut03-logo-v3.png",
-      "sha256": "8198fed328235fe2f2e135606e3a347aaa661ebc1cb00aa9d30d3e9c1379fa98",
+      "path": "public/assets/story/scenes/ch09-victory-cut03-logo-v3-summer.png",
+      "sha256": "01e546b7993e36334cc57fe239a4d8a225799ae2cb4669b3af28da33cfa7683a",
       "contexts": [
         "ch09-victory:3"
       ],
       "reviewedCurrentBytes": true,
-      "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
+      "audit": "artifacts/story-bubble-emblem-audit.json"
     },
     {
       "path": "public/assets/story/scenes/ch09-victory-cut04-logo-v2.png",
@@ -2304,9 +2332,7 @@
       "path": "public/assets/story/scenes/ch10-victory-cut06-logo-v2.png",
       "sha256": "83a45cb75782b73ca5e4bbc20fbadbf876af7b20d6abe1cfbf8d3f7e8d4cc4d9",
       "contexts": [
-        "ch10-victory:7",
-        "ch10-victory:8",
-        "ch10-victory:9"
+        "ch10-victory:7"
       ],
       "reviewedCurrentBytes": true,
       "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
@@ -2320,6 +2346,16 @@
       ],
       "reviewedCurrentBytes": true,
       "audit": "artifacts/story-bubble-emblem-audit.json"
+    },
+    {
+      "path": "public/assets/story/scenes/ch10-victory-hearing-panelbeater-v1.png",
+      "sha256": "2ae3fe3624d755f27939bb4372d4511a0a98dead9969eb3f8999b73d322866ef",
+      "contexts": [
+        "ch10-victory:8",
+        "ch10-victory:9"
+      ],
+      "reviewedCurrentBytes": true,
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/scenes/ch11-intro-cut01-logo-v2-1986.png",
@@ -2626,13 +2662,13 @@
       "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
     },
     {
-      "path": "public/assets/story/scenes/ch12-victory-cut06-logo-v6.png",
-      "sha256": "b84a303a57afd201d13bd1ff8f29d621b267f3c9d62d6811bfa533c2a038fb25",
+      "path": "public/assets/story/scenes/ch12-victory-cut06-logo-v12.png",
+      "sha256": "366b5c4aa717f4a1b4c9e96381dad339d384232f86f3723c7add217f46979f70",
       "contexts": [
         "ch12-victory:6"
       ],
       "reviewedCurrentBytes": true,
-      "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/scenes/ch12-victory-cut07-logo-v3.png",
@@ -2665,7 +2701,7 @@
       "path": "public/assets/story/scenes/ch12-victory-cut11-logo-v3.png",
       "sha256": "004a27007e7f878267e4878357ea517bbea6beb8224217893e40b6e2d326ad54",
       "contexts": [
-        "ch12-victory:11"
+        "ch12-victory:12"
       ],
       "reviewedCurrentBytes": true,
       "audit": "artifacts/story-expanded-emblem-audit-2026-09-26.json"
@@ -2678,6 +2714,15 @@
       ],
       "reviewedCurrentBytes": true,
       "audit": "artifacts/story-opening-emblem-audit-2026-09-26.json"
+    },
+    {
+      "path": "public/assets/story/scenes/ch12-victory-record-v1.png",
+      "sha256": "125cd3d01bc0d942a83d4a8e5b3e547dc3be36b2c8cf2351872695878e1be6ba",
+      "contexts": [
+        "ch12-victory:11"
+      ],
+      "reviewedCurrentBytes": true,
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/scenes/ch13-intro-cut05-v1.png",
@@ -2806,13 +2851,13 @@
       "audit": "artifacts/story-street-chapters-emblem-audit-2026-10-29.json"
     },
     {
-      "path": "public/assets/story/scenes/ch15-intro-cut05-v1.png",
-      "sha256": "08ff997739bca8b7181098c29054f6a4ed95256ccca71ba94676ac1336343688",
+      "path": "public/assets/story/scenes/ch15-intro-cut05-v2.png",
+      "sha256": "26f547a3baf6b3b40864bc16fcc093ad6e8f501d5572cc560023bf4b21945135",
       "contexts": [
         "ch15-intro:12"
       ],
       "reviewedCurrentBytes": true,
-      "audit": "artifacts/story-street-chapters-emblem-audit-2026-10-29.json"
+      "audit": "artifacts/story-dec05-art2-emblem-audit.json"
     },
     {
       "path": "public/assets/story/scenes/ch15-victory-cut01-v1.png",

@@ -70,7 +70,7 @@ export const ACT_THREE: readonly StoryChapter[] = [
       line('ren', '聞こえてるよ。そのまま話していいよ。', 'We can hear you. Go ahead.', undefined, 'right', undefined, { ja: '中継・SORA放送室', en: 'LIVE RELAY · SORA RADIO ROOM' }),
       line('brother', '六時半は、僕の仕事が始まる時間です。茶碗、二つ出したんですけど……兄ちゃんのは、洗って棚に戻しました。', 'Six thirty’s when my shift starts. I’d set out two rice bowls. I washed my brother’s and put it back on the shelf.', 'community', 'left', undefined, { ja: '公開説明会・客席', en: 'PUBLIC HEARING · AUDIENCE' }),
       line('toru', '二・四キロ。その油代、誰も払わないのか。父も、伝票の裏に油代を書いて自分で払ってた。……二枚、見せてくれるか。', 'Those extra 2.4 kilometres. Who pays for the fuel? Dad wrote it on the back of his slips and paid it himself. May I see both?', undefined, 'right', undefined, { ja: '公開説明会・質疑', en: 'PUBLIC HEARING · QUESTIONS' }),
-      line('panelbeater', 'アキちゃん。うちのことだけどな。二人であの店を売ろうって決めたら、あんた、どうする？', 'Aki. Suppose the two of us do decide to sell the shop. How would you feel about that?'),
+      line('panelbeater', 'アキちゃん。うちのことだけどな。二人であの店を売ろうって決めたら、あんた、どうする？', 'Aki. Suppose the two of us do decide to sell the shop. How would you feel about that?', undefined, 'right', undefined, { ja: '公開説明会・質疑', en: 'PUBLIC HEARING · QUESTIONS' }),
       line('aki', '……さびしいよ、おじさん。朝の金槌の音、壁ごしに聞くの好きなんだ。引っ越すって決めたら呼んで。荷物は私が運ぶ。', 'I’d miss you. I love your hammer through the wall in the mornings. If you decide to move, call me. I’ll carry boxes.'),
       line('toru', '答えは、港の最終走行会で出す。会社の美辞麗句ではなく、私自身が差し出せるものを持ってこよう。', 'My answer comes at the final harbor meet. Not a company slogan. Something I can offer myself.', 'harbor', 'wide', undefined, { ja: '説明会のあと・港', en: 'AFTER THE HEARING · THE HARBOR' }),
       line('aki', '分かった。条件は、走る前に全員へ。誰かの暮らしを、黙って賭けるのは終わりにしよう。', 'Then everyone hears the terms before we race. No more quietly betting someone else’s life.'),
@@ -147,7 +147,7 @@ export const ACT_THREE: readonly StoryChapter[] = [
       line('ren', 'うん。僕も、そうしたい。……ほら、テープは止まってる。', 'Yes. Me too. Look, the tape’s stopped.', undefined, 'left'),
       line('ren', '……黙ってるのも、悪くないね。', 'Being quiet isn’t so bad.', undefined, 'right', 'sunrise-kiss'),
       line('aki', 'じゃあ、録音、押すね。最初はレンの「空白」から。……お腹すいた。これでいい？', 'Okay, pressing record. Your “Blank” goes first. …I’m hungry. Will that do?', undefined, 'wide'),
-      line('ren', 'いいよ。帰ろう、アキ。B面の続きは、朝ごはんを食べてから。', 'Perfect. Let’s go home, Aki. The rest of side B can wait till after breakfast.'),
+      line('ren', 'いいよ。帰ろう、アキ。B面の続きは、朝ごはんを食べてから。', 'Perfect. Let’s go home, Aki. The rest of side B can wait till after breakfast.', undefined, 'wide'),
     ],
   },
 ];

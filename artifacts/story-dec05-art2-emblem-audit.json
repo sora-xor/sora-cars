@@ -69,6 +69,20 @@
       "visuallyInspected": true,
       "hasRecognizableReferenceGeometry": true,
       "placement": "nobori banner at left and every car (unchanged)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch12-victory-record-v1.png",
+      "sha256": "125cd3d01bc0d942a83d4a8e5b3e547dc3be36b2c8cf2351872695878e1be6ba",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "white car bonnet (foreground, left) and Ren's jacket chest"
+    },
+    {
+      "path": "public/assets/story/scenes/ch10-victory-hearing-panelbeater-v1.png",
+      "sha256": "2ae3fe3624d755f27939bb4372d4511a0a98dead9969eb3f8999b73d322866ef",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "cloth banner on the hall wall and the patch on Aki's overall bib"
     }
   ]
 }
