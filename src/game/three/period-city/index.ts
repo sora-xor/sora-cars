@@ -111,10 +111,10 @@ export class PeriodCity {
     this.rebuild();
   }
   /** Round 25 (shop-light.ts): 1 lays a warm pool of light on the pavement before every lit front after dark; 0 builds the street as
-   * before. Setting it rebuilds the chunks. */
+   * before; 2 (GFX-CITY-2, the default) lays each pool on the drawn kerb where the road bends. Setting it rebuilds the chunks. */
   get shopPools(): number { return shopPools.value; }
   set shopPools(value: number) {
-    const next = value > 0 ? 1 : 0;
+    const next = Number.isFinite(value) ? Math.max(0, Math.min(2, Math.round(value))) : 0;
     if (next === shopPools.value) return;
     shopPools.value = next;
     this.rebuild();
@@ -330,7 +330,7 @@ export class PeriodCity {
     const origin = lots[0] ?? { x: 0, z: 0 };
     const builder = new CityMeshBuilder(origin.x, origin.z, this.buildWithWorldGi), fixtures: CityFixture[] = [];
     builder.snow = this.snow; builder.signs = this.signs;
-    for (const lot of lots) buildLot(builder, lot, fixtures);
+    for (const lot of lots) buildLot(builder, lot, fixtures, layout.course);
     buildOpenGround(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength, this.snow);
     buildStreet(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength);
     const group = new THREE.Group();

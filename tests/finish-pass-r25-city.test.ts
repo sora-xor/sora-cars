@@ -3,13 +3,18 @@ import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import pngjs from 'pngjs';
-import type * as THREE from 'three';
+import * as THREE from 'three';
+import { publishedStreetBundle } from './helpers/published-street';
+import { createGroundHeightSampler } from '../src/game/three/ground-sampler';
+import { createUrbanGround } from '../src/game/three/urban-ground';
+import { streetScene } from '../src/game/three/period-city/street-scenes';
 import { buildShopPeople, SHOP_PEOPLE_ROWS } from '../scripts/build-r25-shop-people';
 import { buildLot, SHOP_BOARD_WORDS } from '../src/game/three/period-city/buildings';
 import { CityMeshBuilder, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { boardSize, FASCIA_BOARD_WORDS, KERB_TRADE_WORDS, kerbSigns, kerbWord, shortWord, tenantWords, UPSTAIRS_WORDS } from '../src/game/three/period-city/kerb-signs';
-import type { PeriodDistrict, PeriodLot, PeriodTypology } from '../src/game/three/period-city/layout';
-import { KERB_PROFILE, POOL_DEEPEST, POOL_OVERHANG, shopPoolLight, shopPoolMaterial, shopPools } from '../src/game/three/period-city/shop-light';
+import { createPeriodCityLayout, periodCityGroundCut, periodCityOpenRuns, type PeriodDistrict, type PeriodLot, type PeriodSide, type PeriodTypology } from '../src/game/three/period-city/layout';
+import { KERB_PROFILE, POOL_DEEPEST, POOL_KERB_EXACT, POOL_KERB_SAG, POOL_OVERHANG, POOL_PIECE, poolKerbPieces, roadEdgeAt, shopPoolLight, shopPoolMaterial, shopPools,
+  type PoolRoad } from '../src/game/three/period-city/shop-light';
 import { SHOP_PEOPLE, SHOP_ROOM_DECLARATIONS, SHOP_ROOM_KINDS, SHOP_ROOM_LEAST_WIDTH, SHOP_ROOM_TRACE, SHOP_ROOM_WINDOW, shopRoom, shopRoomDay, shopRoomFit, shopRoomKind }
   from '../src/game/three/period-city/shop-rooms';
 import { LOBBY_TILE_TALLEST, SHOP_TILES, shopArt, shopTileLayout } from '../src/game/three/period-city/shop-tiles';
@@ -277,7 +282,7 @@ test('round twenty-five city: the kerb boards keep the lot\'s streams, and stack
 });
 
 test('round twenty-five city: the light pools add only their own faces, flat on the pavement before lit fronts, after dark', () => {
-  assert.equal(shopPools.value, 1);
+  assert.equal(shopPools.value, 2, 'GFX-CITY-2: on the drawn kerb by default');
   const cases: [PeriodTypology, PeriodDistrict, number, number][] = [['shophouse', 'kanda', 6, 2], ['machiya', 'town', 7, 2], ['office', 'office', 26, 8],
     ['zakkyo', 'kanda', 9.5, 6], ['shophouse', 'town', 6.5, 2]];
   const lots = cases.flatMap(([typology, district, width, storeys], i) => Array.from({ length: 10 }, (_, k) => lot(typology, district, 7000 + i * 97 + k * 13, width, storeys)));
@@ -342,4 +347,170 @@ test('round twenty-five city: the pools are drawn after dark only and cast or ta
   assert.ok(materials.includes('shared.pool.visible = cityNight.value > 0;\n  return shared;'));
   assert.ok(index.includes("if (material === 'pool') mesh.castShadow = mesh.receiveShadow = false;"));
   for (const name of ['shopPools']) assert.ok(index.includes(`${name}.value = next;\n    this.rebuild();`), name);
+});
+
+// GFX-CITY-2: the light pools on the drawn kerb.
+
+/** A course's layout as the race builds it (world.ts setCourse, style 3): the published bundle, its scene, the urban ground. */
+function cityCourse(id: string) {
+  const track = publishedStreetBundle(id).track, samples = track.samples, scene = streetScene(id)!;
+  const poses = samples.map(s => ({ p: s.progressMm! / 1000, x: -s.eastMm! / 1000, z: s.northMm! / 1000, y: s.elevationMm! / 1000,
+    heading: -s.headingMicroturn! * Math.PI * 2 / 1e6, width: s.halfWidthMm! / 1000 }));
+  const course = { length: track.lengthMm / 1000, circuit: track.topology === 'circuit', poses };
+  const sectorAt = (p: number) => {
+    const mm = ((p % course.length) + course.length) % course.length * 1000;
+    let lo = 0, hi = samples.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >>> 1; if (samples[mid]!.progressMm! <= mm) lo = mid; else hi = mid - 1; }
+    return samples[lo]!.sector!;
+  };
+  const districtAt = (p: number, side: PeriodSide): PeriodDistrict => {
+    const lap = course.circuit ? ((p % course.length) + course.length) % course.length : p;
+    const override = (scene.overrides ?? []).find(item => item.side === side && lap >= item.from && lap < item.to);
+    if (override) return override.district;
+    const row = scene.districts[sectorAt(p)] ?? scene.districts[0]!;
+    return side < 0 ? row.right : row.left;
+  };
+  const open = periodCityOpenRuns(course, districtAt);
+  const ground = createUrbanGround(poses, new THREE.MeshBasicMaterial(),
+    periodCityGroundCut(course, open, scene.crossings, scene.street?.forestBanks, scene.street?.canals ?? []));
+  const layout = createPeriodCityLayout(course, { districtAt, groundHeightAt: createGroundHeightSampler(ground), open, crossings: scene.crossings,
+    landmarks: scene.landmarks, street: scene.street });
+  return { course, layout, signs: scene.signs ? SIGN_REGIONS[scene.signs] : null };
+}
+
+/**
+ * How far a world point lies beyond the drawn road's edge (negative over the road), measured independently of the
+ * builder: the road is each pair of poses' quad between their edges along each pose's own normal (infrastructure.ts),
+ * on every leg of the course.
+ */
+function roadBeyond(road: PoolRoad): (x: number, z: number) => number {
+  const edge = (i: number, side: number) => {
+    const p = road.poses[i]!, l = side * p.width; return [p.x + Math.cos(p.heading) * l, p.z - Math.sin(p.heading) * l] as const;
+  };
+  const quads: (readonly (readonly [number, number])[])[] = [], cells = new Map<string, number[]>(), size = 16;
+  for (let i = 0; i + 1 < road.poses.length; i++) {
+    const q = [edge(i, -1), edge(i + 1, -1), edge(i + 1, 1), edge(i, 1)];
+    const xs = q.map(c => c[0]), zs = q.map(c => c[1]);
+    for (let cx = Math.floor((Math.min(...xs) - 4) / size); cx <= Math.floor((Math.max(...xs) + 4) / size); cx++)
+      for (let cz = Math.floor((Math.min(...zs) - 4) / size); cz <= Math.floor((Math.max(...zs) + 4) / size); cz++) {
+        const key = `${cx},${cz}`, list = cells.get(key) ?? []; list.push(quads.length); cells.set(key, list);
+      }
+    quads.push(q);
+  }
+  return (x, z) => {
+    let inside = false, nearest = 4;
+    for (const index of cells.get(`${Math.floor(x / size)},${Math.floor(z / size)}`) ?? []) {
+      const q = quads[index]!;
+      let crossings = false;
+      for (let i = 0, j = 3; i < 4; j = i++) {
+        const [ax, az] = q[i]!, [bx, bz] = q[j]!;
+        if ((az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax) crossings = !crossings;
+      }
+      inside ||= crossings;
+      // The distance to its two edge sides (the road's edges).
+      for (const [[ax, az], [bx, bz]] of [[q[0]!, q[1]!], [q[3]!, q[2]!]] as const) {
+        const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+        nearest = Math.min(nearest, Math.hypot(x - ax - dx * t, z - az - dz * t));
+      }
+    }
+    return inside ? -nearest : nearest;
+  };
+}
+
+test('GFX-CITY-2: the road edge before a facade, measured along the lot\'s -Z, and the kerb\'s pieces', () => {
+  // A straight road along +Z (heading 0: local X is (cos, -sin) = +X), half-width 5; a lot on the right (side 1) at 3 m.
+  const straight: PoolRoad = { length: 200, circuit: false, poses: Array.from({ length: 41 }, (_, i) => ({ p: i * 5, x: 0, z: i * 5, heading: 0, width: 5 })) };
+  const yaw = Math.PI / 2, lot = { p: 100, side: 1 as const, x: 8, z: 100, yaw, width: 10 };
+  for (const x of [-6, 0, 4.5]) assert.ok(Math.abs(roadEdgeAt(straight, lot, x)! - 3) < 1e-9, `${x}`);
+  // Past the road's end (no circuit) there is no kerb before the facade.
+  assert.equal(roadEdgeAt(straight, { ...lot, p: 200, z: 200 }, -8), null);
+  const flat = poolKerbPieces(at => roadEdgeAt(straight, lot, at), -6, 6, 3)!;
+  assert.deepEqual(flat.x, [-6, -4, -2, 0, 2, 4, 6]);
+  assert.ok(flat.clearance.every(c => Math.abs(c - 3) < POOL_KERB_EXACT));
+  // A circle of radius 30 about the origin, the road's centre on it, half-width 4: a lot outside it at 3 m, facing the centre.
+  const R = 30, w = 4, poses = Array.from({ length: 41 }, (_, i) => {
+    const a = -1 + i * .05; return { p: R * (a + 1), x: R * Math.sin(a), z: R * Math.cos(a), heading: a + Math.PI / 2, width: w };
+  });
+  const circle: PoolRoad = { length: R * 2, circuit: false, poses };
+  // At angle 0 the road runs along +X (heading pi/2), its left edge (side -1) toward +Z: the lot stands outside the bend.
+  // Its yaw is the heading less a quarter turn (layout.ts place): 0, so its -Z points at the centre.
+  const out = { p: R, side: -1 as const, x: 0, z: R + w + 3, yaw: 0, width: 8 };
+  const kerb = (at: number) => roadEdgeAt(circle, out, at);
+  // Square to the facade, the kerb lies further off toward the lot's ends (the bend turns away): about R + w + 3 - sqrt((R + w)^2 - x^2) at x.
+  for (const x of [0, 3, 5]) {
+    const expected = R + w + 3 - Math.sqrt((R + w) ** 2 - x * x);
+    assert.ok(Math.abs(kerb(x)! - expected) < .03, `${x}: ${kerb(x)} against ${expected}`);
+  }
+  const pieces = poolKerbPieces(kerb, -5, 5, 3)!;
+  assert.ok(pieces.x.length > 3 && pieces.x[0] === -5 && pieces.x.at(-1) === 5);
+  // Each piece's straight run stays within the sag of the kerb between its ends.
+  for (let i = 1; i < pieces.x.length; i++) {
+    const a = pieces.x[i - 1]!, b = pieces.x[i]!;
+    assert.ok(b - a <= POOL_PIECE + 1e-9);
+    const mid = kerb((a + b) / 2)!;
+    assert.ok(Math.abs(mid - (pieces.clearance[i - 1]! + pieces.clearance[i]!) / 2) <= POOL_KERB_SAG + 1e-9);
+  }
+  // No kerb at one end (a road's end): no pool.
+  assert.equal(poolKerbPieces(at => at > 4 ? null : 3, -5, 5, 3), null);
+});
+
+test('GFX-CITY-2: level 1 builds round 25\'s pools exactly; a straight kerb keeps them; the builder without a road too', () => {
+  // A synthetic straight street: lots whose facades stand 3.5 m from its edge, parallel to it.
+  const road: PoolRoad = { length: 400, circuit: false, poses: Array.from({ length: 81 }, (_, i) => ({ p: i * 5, x: i * 5, z: 0, heading: Math.PI / 2, width: 4 })) };
+  // Heading pi/2: local X is (0, -1): the right (side 1) is -Z. A lot on side 1 faces +Z (yaw 0 puts local -Z toward the road).
+  const lots = Array.from({ length: 12 }, (_, k) => ({ ...lot('shophouse', 'kanda', 7100 + k * 31, 6, 2), side: 1 as const, p: 100 + k * 8, x: 100 + k * 8, z: -7.5, yaw: Math.PI }));
+  for (const item of lots) assert.ok(Math.abs(roadEdgeAt(road, item, 0)! - 3.5) < 1e-9);
+  const was = shopPools.value;
+  const make = (level: number, withRoad: boolean) => {
+    shopPools.value = level;
+    try { const b = new CityMeshBuilder(0, 0); for (const item of lots) buildLot(b, item, [], withRoad ? road : null); return b.finish(); }
+    finally { shopPools.value = was; }
+  };
+  const straight = make(1, false);
+  assert.ok(straight.has('pool'));
+  for (const [level, withRoad] of [[1, true], [2, true], [2, false]] as const) {
+    const other = make(level, withRoad);
+    for (const key of straight.keys()) assert.deepEqual(attributes(other.get(key)), attributes(straight.get(key)), `${level} ${withRoad} ${key}`);
+  }
+});
+
+test('GFX-CITY-2: no pool face lies over the road or off the kerb on Tokyo, Kyoto, Aizu and Nara', { timeout: 1_200_000 }, () => {
+  const tolerance = .03, loose = .03, k = KERB_PROFILE, report: string[] = [];
+  for (const id of ['tokyo-1986', 'kyoto-1986', 'aizu-wakamatsu-1986', 'nara-1986']) {
+    const { course, layout, signs } = cityCourse(id), beyond = roadBeyond(course);
+    let pooled = 0, pieced = 0, before = 0, strayBefore = 0;
+    for (const item of layout.lots) {
+      if (item.row !== 1 || item.clearance < 2 || item.clearance > POOL_DEEPEST || item.rise > .08) continue;
+      const faces = (road: PoolRoad | null) => { const b = new CityMeshBuilder(0, 0); b.signs = signs; buildLot(b, item, [], road); return b.finish().get('pool'); };
+      const pool = faces(course), straight = faces(null);
+      const measure = (geometry: THREE.BufferGeometry, check: boolean) => {
+        const position = geometry.getAttribute('position'), colour = geometry.getAttribute('color'), normal = geometry.getAttribute('normal');
+        let stray = false;
+        for (let i = 0; i < position.count; i += 4) {
+          const corners = [0, 1, 2, 3].map(c => new THREE.Vector3(position.getX(i + c), position.getY(i + c), position.getZ(i + c)));
+          const curb = Math.abs(normal.getY(i)) < .5, walk = !curb && colour.getY(i) > 0, start = colour.getY(i);
+          for (let u = 0; u <= 12; u++) for (let v = 0; v <= (curb ? 0 : 3); v++) {
+            const at = corners[0]!.clone().lerp(corners[1]!, u / 12).lerp(corners[3]!.clone().lerp(corners[2]!, u / 12), v / 3);
+            const d = beyond(at.x, at.z);
+            // The curb's face and the walk's road-side edge within 3 cm of the kerb; the walk's back (where it bevels down to the
+            // frontage) and the frontage within 6 cm (a little over the bevel or under the walk, never near the road).
+            const [low, high] = curb ? [k.face - .006, k.face - .006] : walk ? [k.walkFrom, k.walkTo + loose] : [k.back - loose, Infinity];
+            const off = d < low - tolerance || d > high + tolerance;
+            stray ||= off;
+            if (check) assert.ok(!off, `${id} ${item.id} ${curb ? 'curb' : walk ? 'walk' : 'frontage'} face ${i / 4} (from ${start.toFixed(2)} m) at ${d.toFixed(3)} m beyond the road's edge`);
+          }
+        }
+        return stray;
+      };
+      if (straight) { before++; if (measure(straight, false)) strayBefore++; }
+      if (!pool) continue;
+      pooled++;
+      if (pool.getAttribute('position').count !== straight?.getAttribute('position').count) pieced++;
+      measure(pool, true);
+    }
+    // Most fronts keep their pool; on a bend it follows the kerb rather than going.
+    assert.ok(pooled >= before * .97, `${id}: ${pooled} pooled lots of ${before}`);
+    report.push(`${id}: ${before} lots pooled before (${strayBefore} off the kerb or over the road), ${pooled} now, ${pieced} laid in pieces`);
+  }
+  console.log(report.join('\n'));
 });

@@ -17,8 +17,94 @@ import type { CityMeshBuilder } from './geometry';
  * night), y the metres over which it falls by e toward the kerb, z the share of the quad's length its ends fade over, w the
  * light the curb's face keeps of the walk's at its edge.
  */
-export const shopPools = { value: 1 };
+export const shopPools = { value: 2 };
 export const shopPoolLight = { value: new THREE.Vector4(2, 2.4, .22, .6) };
+/**
+ * GFX-CITY-2 (docs/graphics-r25/city.md), `shopPools` 2: on a bend the pool follows the drawn kerb. Level 1 laid it from
+ * the lot's clearance alone, as if the kerb ran straight and parallel to the facade: on 6 of 146 Tokyo lots its curb
+ * strip stood more than 5 cm into the lane (about 1 m at worst), a glowing band over the road where cars drive. Now the
+ * clearance is measured along the lot's -Z to the drawn road edge (`roadEdgeAt`) across the pool's length. Where it
+ * stays within POOL_KERB_EXACT of the lot's clearance the pool is level 1's exactly; elsewhere the three strips are
+ * laid in short pieces (at most POOL_PIECE m, halved down to POOL_PIECE_LEAST where the kerb bends between their ends)
+ * whose corners stand on the kerb; where even the least piece misses the kerb by more than POOL_KERB_SAG, or no kerb of
+ * the lot's own stretch lies before it, there is no pool.
+ */
+export const POOL_KERB_EXACT = .01, POOL_KERB_SAG = .015, POOL_PIECE = 2, POOL_PIECE_LEAST = .25;
+/** A pool whose kerb lies more than this far (m) off the lot's own clearance anywhere along it is left off (a mouth, a road's end). */
+export const POOL_KERB_WANDER = 1.5;
+/** The drawn road (infrastructure.ts 'Beveled curb and sidewalk'): each pose's edge along its own normal, straight between poses. */
+export interface PoolRoad {
+  readonly length: number; readonly circuit: boolean;
+  readonly poses: readonly { readonly p: number; readonly x: number; readonly z: number; readonly heading: number; readonly width: number }[];
+}
+/** The lot's frame for `roadEdgeAt`: its progress and side, the facade's front-centre, its yaw and width. */
+export interface PoolLot { readonly p: number; readonly side: -1 | 1; readonly x: number; readonly z: number; readonly yaw: number; readonly width: number }
+
+/**
+ * Metres from the lot's facade at local `x` along its -Z (toward the road) to the drawn road edge of the lot's own
+ * stretch (poses within `span` metres of the lot's progress, on its side), or null where none lies that way.
+ */
+export function roadEdgeAt(road: PoolRoad, lot: PoolLot, x: number, span = 40): number | null {
+  const { poses } = road, c = Math.cos(lot.yaw), s = Math.sin(lot.yaw);
+  if (poses.length < 2) return null;
+  const ox = lot.x + x * c, oz = lot.z - x * s, dx = -s, dz = -c;
+  // The poses run in order of progress: the first at or after lot.p - span, then on while within lot.p + span (wrapping on a circuit).
+  const from = lot.p - span - lot.width / 2, to = lot.p + span + lot.width / 2;
+  const first = (value: number) => { let lo = 0, hi = poses.length; while (lo < hi) { const mid = (lo + hi) >>> 1; if (poses[mid]!.p < value) lo = mid + 1; else hi = mid; } return lo; };
+  const ranges: [number, number][] = [];
+  const add = (a: number, b: number) => { const i = Math.max(0, first(a) - 1), j = Math.min(poses.length - 1, first(b)); if (j > i) ranges.push([i, j]); };
+  add(from, to);
+  if (road.circuit) { if (from < poses[0]!.p) add(from + road.length, to + road.length); if (to > poses.at(-1)!.p) add(from - road.length, to - road.length); }
+  let best = Infinity;
+  for (const [i0, i1] of ranges) {
+    let ax = 0, az = 0;
+    for (let i = i0; i <= i1; i++) {
+      const pose = poses[i]!, lateral = lot.side * pose.width;
+      const bx = pose.x + Math.cos(pose.heading) * lateral, bz = pose.z - Math.sin(pose.heading) * lateral;
+      if (i > i0) {
+        // O + tD = A + u(B - A): Cramer's rule on the 2x2 system.
+        const ex = bx - ax, ez = bz - az, det = ex * dz - ez * dx;
+        if (Math.abs(det) > 1e-9) {
+          const wx = ax - ox, wz = az - oz, t = (ex * wz - ez * wx) / det, u = (dx * wz - dz * wx) / det;
+          if (t > 0 && u >= -1e-9 && u <= 1 + 1e-9) best = Math.min(best, t);
+        }
+      }
+      ax = bx; az = bz;
+    }
+  }
+  return Number.isFinite(best) ? best : null;
+}
+
+/**
+ * The pool's clearance across its length, from a ← to c along the facade: pieces (local x, clearance) whose straight
+ * runs follow the kerb within POOL_KERB_SAG, or null where it cannot be followed. `kerb` gives the clearance at a
+ * local x (roadEdgeAt).
+ */
+export function poolKerbPieces(kerb: (x: number) => number | null, a: number, c: number, clearance: number): { readonly x: number[]; readonly clearance: number[] } | null {
+  const xs: number[] = [], cs: number[] = [];
+  const at = (x: number) => { const value = kerb(x); return value !== null && Math.abs(value - clearance) <= POOL_KERB_WANDER ? value : null; };
+  const start = at(a);
+  if (start === null) return null;
+  xs.push(a); cs.push(start);
+  // Halve a piece while the kerb at its middle stands off the straight run between its ends.
+  const run = (x0: number, c0: number, x1: number, c1: number): boolean => {
+    const mid = (x0 + x1) / 2, cm = at(mid);
+    if (cm === null) return false;
+    // A quarter of the way in too: a kink of the drawn kerb near one end shows little at the middle.
+    const q0 = at((x0 + mid) / 2), q1 = at((mid + x1) / 2);
+    if (q0 === null || q1 === null) return false;
+    const off = Math.max(Math.abs(cm - (c0 + c1) / 2), Math.abs(q0 - (c0 * 3 + c1) / 4), Math.abs(q1 - (c0 + c1 * 3) / 4));
+    if (off <= POOL_KERB_SAG) { xs.push(x1); cs.push(c1); return true; }
+    if (x1 - x0 <= POOL_PIECE_LEAST * 1.0001) return false;
+    return run(x0, c0, mid, cm) && run(mid, cm, x1, c1);
+  };
+  const pieces = Math.max(1, Math.ceil((c - a) / POOL_PIECE - 1e-9));
+  for (let k = 1; k <= pieces; k++) {
+    const x0 = xs.at(-1)!, c0 = cs.at(-1)!, x1 = a + (c - a) * k / pieces, c1 = at(x1);
+    if (c1 === null || !run(x0, c0, x1, c1)) return null;
+  }
+  return { x: xs, clearance: cs };
+}
 /** The pool's warm light (scene-linear), a shop front's lamps and tubes through its glass. */
 const POOL_COLOUR = new THREE.Color(1, .6, .3);
 /** A front's pool reaches this far past each end of its opening (m); a front set back further than POOL_DEEPEST (m) has none. */
@@ -39,18 +125,54 @@ export const KERB_PROFILE = { face: .25, walkFrom: .31, walkTo: 1.6, back: 1.67,
  * The vertex colour carries the level (red) and, in metres from the facade, where the face starts (green) and how far it
  * runs (blue): the light falls off with that distance. A blue of 0 marks the curb's face (the walk's edge light).
  */
-export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: number, road: number, level: number): void {
+export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: number, road: number, level: number,
+  kerb?: (x: number) => number | null): void {
   if (level <= 0 || clearance > POOL_DEEPEST) return;
-  const a = x0 - POOL_OVERHANG, c = x1 + POOL_OVERHANG, kept = b.colour.clone(), k = KERB_PROFILE;
-  const back = clearance - k.back, walkTo = Math.max(0, clearance - k.walkTo), walkFrom = clearance - k.walkFrom;
-  // The frontage between the facade and the walk's back.
-  if (back > .05) { b.colour.setRGB(level, 0, back); b.flat('pool', a, c, 0, -back, road + k.frontage, 1); }
-  // The walk's top, then the curb's face toward the road.
-  b.colour.setRGB(level, walkTo, walkFrom - walkTo);
-  b.flat('pool', a, c, -walkTo, -walkFrom, road + k.top + .012, 1);
-  b.colour.setRGB(level, walkFrom, 0);
-  b.front('pool', a, c, road + k.foot, road + k.lip, -(clearance - k.face) - .006, -1);
-  b.colour.copy(kept);
+  const a = x0 - POOL_OVERHANG, c = x1 + POOL_OVERHANG, k = KERB_PROFILE;
+  // GFX-CITY-2: the drawn kerb, where the builder knows the road (level 2).
+  const pieces = kerb ? poolKerbPieces(kerb, a, c, clearance) : null;
+  if (kerb && !pieces) return;
+  const kept = b.colour.clone(), print = b.print;
+  // The pool's faces take their place along its length (0 to 1, the ends' fade) as their print (geometry.ts): the whole
+  // length for level 1's three faces, exactly the corners' 0 and 1 it had.
+  b.print = [0, 0, 1, 1];
+  if (!pieces || pieces.clearance.every(value => Math.abs(value - clearance) <= POOL_KERB_EXACT)) {
+    const back = clearance - k.back, walkTo = Math.max(0, clearance - k.walkTo), walkFrom = clearance - k.walkFrom;
+    // The frontage between the facade and the walk's back.
+    if (back > .05) { b.colour.setRGB(level, 0, back); b.flat('pool', a, c, 0, -back, road + k.frontage, 1); }
+    // The walk's top, then the curb's face toward the road.
+    b.colour.setRGB(level, walkTo, walkFrom - walkTo);
+    b.flat('pool', a, c, -walkTo, -walkFrom, road + k.top + .012, 1);
+    b.colour.setRGB(level, walkFrom, 0);
+    b.front('pool', a, c, road + k.foot, road + k.lip, -(clearance - k.face) - .006, -1);
+  } else if (Math.max(...pieces.clearance) <= POOL_DEEPEST) {
+    // On a bend: piece by piece, each corner on the kerb at its own x. A face's light (its vertex colour) takes the mean of its
+    // two ends' metres from the facade.
+    const length = c - a, xs = pieces.x, cs = pieces.clearance;
+    // The kerb profile's widths are measured square to the kerb: along the lot's -Z they stretch by 1 / cos of the kerb's
+    // turn against the facade (the slope of the clearance at each corner, the mean of its pieces').
+    const slope = (i: number) => (cs[i]! - cs[i - 1]!) / (xs[i]! - xs[i - 1]!);
+    const stretch = xs.map((_, i) => { const s = i === 0 ? slope(1) : i === xs.length - 1 ? slope(i) : (slope(i) + slope(i + 1)) / 2; return Math.hypot(1, s); });
+    for (let i = 1; i < xs.length; i++) {
+      const xa = xs[i - 1]!, xb = xs[i]!, ca = cs[i - 1]!, cb = cs[i]!, ua = (xa - a) / length, ub = (xb - a) / length;
+      const ka = stretch[i - 1]!, kb = stretch[i]!;
+      const backA = ca - k.back * ka, backB = cb - k.back * kb, toA = Math.max(0, ca - k.walkTo * ka), toB = Math.max(0, cb - k.walkTo * kb);
+      const fromA = ca - k.walkFrom * ka, fromB = cb - k.walkFrom * kb, y = road + k.top + .012;
+      b.print = [ua, 0, ub, 1];
+      if (Math.min(backA, backB) > .05) {
+        b.colour.setRGB(level, 0, (backA + backB) / 2);
+        b.face('pool', [[xa, road + k.frontage, 0], [xb, road + k.frontage, 0], [xb, road + k.frontage, -backB], [xa, road + k.frontage, -backA]], [0, 1, 0]);
+      }
+      b.colour.setRGB(level, (toA + toB) / 2, (fromA - toA + fromB - toB) / 2);
+      b.face('pool', [[xa, y, -toA], [xb, y, -toB], [xb, y, -fromB], [xa, y, -fromA]], [0, 1, 0]);
+      // The curb's face, its corners from the far end as front() winds them: the print runs from ub to ua.
+      b.print = [ub, 0, ua, 1];
+      b.colour.setRGB(level, (fromA + fromB) / 2, 0);
+      const za = -(ca - (k.face - .006) * ka), zb = -(cb - (k.face - .006) * kb);
+      b.face('pool', [[xb, road + k.foot, zb], [xa, road + k.foot, za], [xa, road + k.lip, za], [xb, road + k.lip, zb]], [0, 0, -1]);
+    }
+  }
+  b.colour.copy(kept); b.print = print;
 }
 
 /** The pools' material: added light, after dark only, no depth write, no fog (the pixel-art grade takes the distance), the alpha tag kept. */

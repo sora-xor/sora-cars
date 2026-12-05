@@ -5,7 +5,7 @@ import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, ro
 import { boxIndex, COMMON_VERTICAL_SIGNS, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_COUNTS, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
   verticalIndex, verticalWord, verticalWordSlice, vneonIndex, type PrintRect, type SignPools } from './signs';
 import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-signs';
-import { shopPool, shopPools } from './shop-light';
+import { roadEdgeAt, shopPool, shopPools, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
@@ -37,6 +37,8 @@ interface Context {
   pavement: readonly [number, number] | null;
   /** Round 25: the title on the painted shop's fascia ('' none): its kerb boards carry its word where the painting's trade has none. */
   fascia: string;
+  /** GFX-CITY-2: the course's drawn road, where the builder has it: the light pools follow its kerb (shop-light.ts). */
+  readonly road: PoolRoad | null;
 }
 
 // Period palettes (sRGB). Kanda's mortar and small tiles, Marunouchi's
@@ -838,7 +840,9 @@ function frontPool(x: Context, x0: number, x1: number, level: number): void {
   // the road (urban-ground.ts HEIGHT_OFFSET): the road at the lot's uphill end is 0.02 m below the frame. The pool is laid
   // for that end, so on a gentle grade its strips float at most `rise` over the walk at the downhill end rather than sink
   // under it at the uphill end (review of round 25: laid for the downhill end, a third of the lots buried their walk light).
-  shopPool(x.b, x0, x1, lot.clearance, -.02, level);
+  // GFX-CITY-2 (level 2): laid on the drawn kerb where the builder knows the road (shop-light.ts roadEdgeAt).
+  const road = x.road;
+  shopPool(x.b, x0, x1, lot.clearance, -.02, level, road && shopPools.value > 1 ? at => roadEdgeAt(road, lot, at) : undefined);
 }
 /** A painted traditional front's pool: a shop's light, a lit lattice's (a teahouse, a home) softer, none before a shutter. */
 function paintedPool(x: Context, x0: number, x1: number): void {
@@ -2094,8 +2098,9 @@ const BUILDERS: Readonly<Record<PeriodLot['typology'], (x: Context) => void>> = 
   shophouse, machiya, zakkyo, office, mansion, ministry, pachinko, station, parking, ryokan, hotel, house, warehouse, containers, 'port-office': portOffice,
 };
 
-/** Write one lot's building into the chunk builder; shop lights go to `fixtures`. */
-export function buildLot(b: CityMeshBuilder, lot: PeriodLot, fixtures: CityFixture[]): void {
+/** Write one lot's building into the chunk builder; shop lights go to `fixtures`. `road`: the course, whose drawn kerb the light
+ * pools follow (without it they are laid as if the kerb ran straight and parallel to the facade). */
+export function buildLot(b: CityMeshBuilder, lot: PeriodLot, fixtures: CityFixture[], road: PoolRoad | null = null): void {
   const random = seeded(lot.seed ^ 0x9e3779b9), lift = lot.typology === 'parking' ? 0 : lot.rise + .1;
   b.frame(lot.x, lot.base + lift, lot.z, lot.yaw);
   if (lift > 0) {
@@ -2103,7 +2108,7 @@ export function buildLot(b: CityMeshBuilder, lot: PeriodLot, fixtures: CityFixtu
     b.colour.set('#8f8a80'); b.box('stone', -lot.width / 2, lot.width / 2, -lift - .4, 0, 0, lot.depth, 'bt');
   }
   const x: Context = { b, lot, random, extra: seeded(lot.seed ^ 0x2f6b1d3c), detail: lot.row === 1 ? 2 : lot.row === 2 ? 1 : 0,
-    toward: lot.side < 0 ? -1 : 1, fixtures, shop: null, tile: -1, pavement: null, fascia: '' };
+    toward: lot.side < 0 ? -1 : 1, fixtures, shop: null, tile: -1, pavement: null, fascia: '', road };
   b.pattern = WALL_PATTERN.plain;
   BUILDERS[lot.typology](x);
   b.pattern = WALL_PATTERN.plain;
