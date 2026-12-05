@@ -1685,6 +1685,11 @@ export class RaceWorld {
     this.posts.count = this.rails.count = index; this.posts.instanceMatrix.needsUpdate = this.rails.instanceMatrix.needsUpdate = true;
   }
 
+  /** Round 25 (cars, carTailReflect): the lens-wide tail reflection only where the pixel-art pass paints the wet road. */
+  private tailLook(): number {
+    return this.pixelArtActive && this.pixelArt.wetPaintActive ? this.pixelArt.carTailReflect : 0;
+  }
+
   private updateSceneMatrices(): void {
     this.scene.matrixWorldNeedsUpdate = true;
     this.scene.updateWorldMatrix(false, false);
@@ -1765,6 +1770,7 @@ export class RaceWorld {
         this.crash.debris(piece, velocity, new THREE.Vector3(jitter(2) * 6, jitter(3) * 3, jitter(4) * 6), time, 1, poseAt(course, hazard.p).y);
       }
     }
+    this.crash.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);
     this.crash.update(views, time, reduced, near);
     const stats = this.crash.stats;
     this.output.dataset.crashEffects = `${stats.sparks} ${stats.smoke} ${stats.fire} ${stats.debris}`;
@@ -2142,13 +2148,18 @@ export class RaceWorld {
       this.vehicleAmbient.setCar(i, model.group.position, cp.heading + car.yaw, castsAmbient ? opacity : 0);
       model.setAppearance(car.wreck ? sooty(car.color) : car.color, car.accent, car.aero);
       model.setDamage?.(car.detached ?? 0);
+      // Round 25 (cars): satin alloy rims unless a capture switches carWheelFinish off; the painted boost flame.
+      model.setFinish?.(!this.pixelArtActive || this.pixelArt.carWheelFinish > 0, this.pixelArtActive && this.pixelArt.carFxPaint > 0);
       model.animate(car.speed, car.steer, car.braking, car.boosting, time);
       // Distant cars are drawn in their livery's palette ramp.
       this.pixelArt.setMoverColour(i, car.color);
     });
     // Wet roads mirror the tail lamps in long red streaks (the user's rain-night target).
+    this.tailStreaks.setLook(this.tailLook());
     this.tailStreaks.update(this.cars, roadWetness, this.camera.position);
     if (reset) this.effects.reset();
+    // Round 25 (cars): painted smoke and (carFxSpray) wet-road spray, fed the road's wetness.
+    this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);
     this.effects.update(cars.map((car, i) => {
       const cp = poseAt(course, car.p), heading = cp.heading + car.yaw;
       const contacts = (this.cars[i]?.group.userData.rearTyreContacts ?? [[0.7, 0, -1.13], [-0.7, 0, -1.13]]) as number[][];
@@ -2157,7 +2168,7 @@ export class RaceWorld {
         tyre.y = poseAt(course, car.p + contact[2]! * Math.cos(car.yaw) - contact[0]! * Math.sin(car.yaw)).y;
         return tyre;
       }), heading, speed: car.speed, slip: car.slip, braking: car.braking, visible: !car.retired };
-    }), time, wet, this.reduced.matches);
+    }), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather), this.camera.position);
     for (const mesh of this.hazards.values()) mesh.visible = false;
     for (const hazard of hazards) {
       let relative = hazard.p - player.p;
@@ -2318,6 +2329,11 @@ export class RaceWorld {
     this.periodCity.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
     this.tailStreaks.setPaint(this.pixelArtActive && this.pixelArt.wetPaintActive);
     this.tailStreaks.setFineWidth(this.pixelArtActive ? this.pixelArt.wetFineWidth : 0);
+    // Round 25 (cars): the lens-wide reflections, aimed from this frame's camera (placed above); re-laid when the
+    // look changed since the streaks were placed, so a switch never shows one frame of the other look's matrices.
+    const tailLook = this.tailStreaks.look;
+    this.tailStreaks.setLook(this.tailLook());
+    if (this.tailStreaks.look > 0 || tailLook !== this.tailStreaks.look) this.tailStreaks.update(this.cars, this.lastRoadWetness, this.camera.position);
     this.pass.setPixelation(this.renderingMode === 'cinematic' && pixelFinish);
     // Streamed scenery can add materials after world creation. Install the
     // same analytic light-value shader on each newly visible material.

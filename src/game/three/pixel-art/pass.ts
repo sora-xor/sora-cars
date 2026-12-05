@@ -156,6 +156,11 @@ export interface PixelArtPass {
   readonly wetPaintActive: boolean;
   /** Width of a fine wet-road reflection in art cells. Zero selects the earlier tail-lamp streak. */
   readonly wetFineWidth: number;
+  /** Round 25 (cars): carTailReflect, read by the world's tail-lamp reflections. */
+  readonly carTailReflect: number;
+  readonly carWheelFinish: number;
+  readonly carFxPaint: number;
+  readonly carFxSpray: number;
   setDebugView(view: PixelArtDebugView): void;
   debugView(): PixelArtDebugView;
   /** Insert an art-resolution stage after a named stage (resolve, normals, grade, quantize, ...). */
@@ -565,6 +570,10 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     get roadReliefStrength() { return settings.roadRelief; },
     get wetPaintActive() { return settings.wetPaint > 0 && settings.wetWaves > 0 && settings.wetGround > 0; },
     get wetFineWidth() { return resolveWetFineWidth(settings); },
+    get carTailReflect() { return settings.carTailReflect; },
+    get carWheelFinish() { return settings.carWheelFinish; },
+    get carFxPaint() { return settings.carFxPaint; },
+    get carFxSpray() { return settings.carFxSpray; },
     setDebugView(view) {
       const index = PIXEL_ART_DEBUG_VIEWS.indexOf(view);
       if (index < 0 || disposed) return;
