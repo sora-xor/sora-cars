@@ -66,7 +66,7 @@ try {
     { chapter: 11, phase: 'intro', line: 7, name: 'synthesizer' },
     { chapter: 10, phase: 'intro', line: 7, name: 'harbor-door' },
     { chapter: 5, phase: 'intro', line: 10, name: 'long-office' },
-    { chapter: 7, phase: 'intro', line: 14, name: 'long-harbor' },
+    { chapter: 7, phase: 'intro', line: 13, name: 'long-harbor' },
     { chapter: 2, phase: 'victory', line: 7, name: 'hood' },
     { chapter: 2, phase: 'victory', line: 8, name: 'mirror-jacket' },
     { ...await page.evaluate(() => window.fixture.longest()), name: 'longest-dialogue' },
