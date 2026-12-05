@@ -22,6 +22,7 @@ import { COMMON_VERTICAL_SIGNS, fasciaTitle, printSlice, SIGN_COUNTS, SIGN_REGIO
 import { SPRITE_CELL, spriteRow } from '../src/game/three/period-city/street-sprites';
 import { WINDOW_DUSK, WINDOW_LADDER, WINDOW_SASH, WINDOW_TREATMENTS, windowDuskLift, windowDuskWeight, windowLook } from '../src/game/three/period-city/materials';
 import { SUITE_RUN, SUITE_SHARES, suiteRuns, suiteSeed, windowSuites } from '../src/game/three/period-city/window-suites';
+import { massif, mountain, snowLineCut } from '../src/game/three/period-city/skyline';
 
 const { PNG } = pngjs;
 /** three.js CustomBlending; ZeroFactor 200, OneFactor 201. */
@@ -661,4 +662,43 @@ test('GFX-CITY-2: suites move only the windows\' seeds (the glass\'s and the wal
     });
   }
   assert.ok(moved > 100, `${moved} seeds moved`);
+});
+
+test('GFX-CITY-2: a far mountain\'s snow line runs on unbroken; 0 colours whole faces as before', () => {
+  assert.equal(snowLineCut.value, 1);
+  const rock = new THREE.Color('#3a466e'), cap = new THREE.Color('#d9dbea');
+  const build = (cut: number, make: (b: CityMeshBuilder) => void) => {
+    const was = snowLineCut.value; snowLineCut.value = cut;
+    try { const b = new CityMeshBuilder(0, 0); b.frame(0, 0, 0, 0); make(b); return b.finish().get('wall')!; } finally { snowLineCut.value = was; }
+  };
+  // A cone (Fuji's shape) and a massif (Hakone's), with the random draw fixed.
+  // The line as drawn: the ragged edge sampled at each column's sides, straight across the column.
+  for (const [name, make, height, ragged, segments] of [
+    ['cone', (b: CityMeshBuilder) => mountain(3000, 9000, .6, '#3a466e', '#d9dbea')(b, () => .3), 3000, (a: number) => .6 + .05 * Math.sin(a * 7 + 3) + .03 * Math.sin(a * 17 + 6), 44],
+    ['massif', (b: CityMeshBuilder) => massif(900, 2400, .5, '#3a466e', '#d9dbea')(b, () => .3), 900, (a: number) => .5 + .05 * Math.sin(a * 6 + 3) + .03 * Math.sin(a * 13 + 6), 32],
+  ] as const) {
+    const step = Math.PI * 2 / segments, line = (a: number) => { const k = Math.min(segments - 1, Math.floor(a / step)), f = a / step - k; return ragged(k * step) * (1 - f) + ragged((k + 1) * step) * f; };
+    const off = build(0, make), on = build(1, make);
+    // Off: the cone one quad per band (18 rings by 44 columns), as before.
+    if (name === 'cone') assert.equal(off.getAttribute('position').count, 18 * 44 * 4);
+    const position = on.getAttribute('position'), colour = on.getAttribute('color'), index = on.getIndex()!;
+    const snowy = (i: number) => colour.getX(i) > (rock.r + cap.r) / 2 * .9;
+    // On: across every triangle of the cone, rock lies under the line and snow over it (the massif's domes each have their own
+    // centre; it shares the cut, `snowBand`, and is checked for its cut faces only).
+    let checked = 0;
+    for (let f = 0; f < (name === 'cone' ? index.count : 0); f += 3) {
+      const ids = [index.getX(f), index.getX(f + 1), index.getX(f + 2)];
+      const cx = ids.reduce((sum, i) => sum + position.getX(i), 0) / 3, cz = ids.reduce((sum, i) => sum + position.getZ(i), 0) / 3;
+      if (name === 'massif' && Math.hypot(cx, cz) > 2400 * .78 * 1.3) continue;
+      for (const i of ids) {
+        const t = position.getY(i) / height, a = Math.atan2(position.getZ(i), position.getX(i)), edge = line(a < 0 ? a + Math.PI * 2 : a);
+        if (name === 'massif' && Math.hypot(position.getX(i), position.getZ(i)) > 2400 * .78 * 1.26) continue;
+        if (t > .89 && name === 'massif') continue;
+        assert.ok(snowy(i) ? t >= edge - 1e-4 : t <= edge + 1e-4, `${name}: ${snowy(i) ? 'snow' : 'rock'} at ${t.toFixed(3)} against the line ${edge.toFixed(3)}`);
+        checked++;
+      }
+    }
+    if (name === 'cone') assert.ok(checked > 1000, `${checked}`);
+    assert.ok(position.count > off.getAttribute('position').count, 'faces cut along the line');
+  }
 });

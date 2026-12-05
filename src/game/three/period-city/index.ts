@@ -15,7 +15,7 @@ import { windowSuites } from './window-suites';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
-import { PeriodSkyline, type PeriodDistant } from './skyline';
+import { PeriodSkyline, snowLineCut, type PeriodDistant } from './skyline';
 import { buildStreet } from './street';
 import { setAutumnFoliage } from '../autumn-foliage';
 import { floraMeshes } from './flora';
@@ -47,6 +47,7 @@ export class PeriodCity {
   private readonly fixtureDistances: number[] = [];
   private readonly people: PeriodPeople;
   private skyline: PeriodSkyline | null = null;
+  private skylineFrom: { readonly origin: { readonly lat: number; readonly lon: number } | null; readonly distant?: readonly PeriodDistant[] } | null = null;
   private sky: PeriodSky | null = null;
   private progress = 0;
   private time = 0;
@@ -132,6 +133,17 @@ export class PeriodCity {
   /** GFX-CITY-2 (materials.ts windowLook), live: x the rooms' brightness and colour ladder, y the room drawn at medium size, the sash and
    * warm atlas rooms, z the dusk lift. 0 in each as before. */
   get windowLook(): THREE.Vector3 { return windowLook.value; }
+  /** GFX-CITY-2 (skyline.ts snowLineCut): 1 cuts the far mountains' faces along one snow line; 0 colours whole faces as before.
+   * Setting it rebuilds the skyline. */
+  get snowLineCut(): number { return snowLineCut.value; }
+  set snowLineCut(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === snowLineCut.value) return;
+    snowLineCut.value = next;
+    if (!this.skyline || !this.skylineFrom) return;
+    this.group.remove(this.skyline.group); this.skyline.dispose();
+    this.skyline = new PeriodSkyline(this.skylineFrom.origin, this.skylineFrom.distant); this.group.add(this.skyline.group);
+  }
   /** The pools' light, live (shop-light.ts shopPoolLight): x at the facade, y its fall to the kerb, z the ends' fade, w the kerb face's share. */
   get shopPoolLight(): THREE.Vector4 { return shopPoolLight.value; }
   /** Round 25 (kerb-signs.ts): 1 gives each panel of a stacked tenant sign a whole name; 0 the slices of round 24. Setting it rebuilds the chunks. */
@@ -217,6 +229,7 @@ export class PeriodCity {
     this.group.add(this.people.mesh, this.people.shadows);
     this.sky = new PeriodSky(this.layout, this.emblemUrl); this.group.add(this.sky.group);
     if (options.origin || options.distant?.length) {
+      this.skylineFrom = { origin: options.origin ?? null, distant: options.distant };
       this.skyline = new PeriodSkyline(options.origin ?? null, options.distant); this.group.add(this.skyline.group);
     }
     this.group.userData.periodCityStats = { lots: this.layout.lots.length, ...this.layout.stats };
@@ -224,7 +237,7 @@ export class PeriodCity {
 
   clear(): void {
     setAutumnFoliage(0);
-    this.skyline?.dispose(); this.skyline = null;
+    this.skyline?.dispose(); this.skyline = null; this.skylineFrom = null;
     this.sky?.dispose(); this.sky = null;
     for (const chunk of this.chunks.values()) this.dispose(chunk);
     this.chunks.clear(); this.layout = null; this.people.clear(); this.group.clear();

@@ -123,6 +123,42 @@ function nikolai(b: Builder): void {
   b.colour.copy(stone); b.box('wall', -4, 4, 0, 30, 20, 28);
   b.colour.copy(copper); b.box('wall', -3, 3, 30, 36, 21, 27); b.box('wall', -.3, .3, 28, 40, -.3, .3);
 }
+/**
+ * GFX-CITY-2: 1 (the default) cuts each band face of a far mountain along one continuous snow line, rock below and snow
+ * above (`snowBand`), so the ragged edge runs on from face to face. 0 colours a whole face by whether its middle lies
+ * above the line, as before: where the line dipped under a face's middle by less than a band, a whole face of rock stood up
+ * into the snowfield (the dark notch over Hakone's road at 5.2 km at night). Build time: PeriodCity.snowLineCut rebuilds
+ * the skyline.
+ */
+export const snowLineCut = { value: 1 };
+/**
+ * One band face from ring t0 to t1 between angles a0 and a1, rock below the snow line and snow above. The line runs
+ * straight across the face from its height (in rings' units) at a0, `e0`, to its height at a1, `e1`, so it meets its
+ * neighbours' on their shared sides; the face (corners in its own order, so each part keeps its winding) is clipped to each
+ * side of it and the parts drawn as fans. A part with no area is left out.
+ */
+function snowBand(b: Builder, rock: THREE.Color, cap: THREE.Color, shade: number, t0: number, t1: number, a0: number, a1: number,
+  e0: number, e1: number, point: (t: number, a: number) => [number, number, number], normal: [number, number, number]): void {
+  const corners: [number, number][] = [[t0, a0], [t0, a1], [t1, a1], [t1, a0]];
+  // Height over the line at a corner (t, a): positive in the snow.
+  const over = ([t, a]: readonly [number, number]) => t - (e0 + (e1 - e0) * (a - a0) / (a1 - a0));
+  const part = (colour: THREE.Color, sign: 1 | -1) => {
+    const kept: [number, number][] = [];
+    corners.forEach((p, i) => {
+      const q = corners[(i + 1) % 4]!, sp = over(p) * sign, sq = over(q) * sign;
+      if (sp >= 0) kept.push(p);
+      if ((sp > 0 && sq < 0) || (sp < 0 && sq > 0)) { const k = sp / (sp - sq); kept.push([p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]); }
+    });
+    const unique = kept.filter((p, i) => { const q = kept[(i + kept.length - 1) % kept.length]!; return Math.abs(p[0] - q[0]) > 1e-9 || Math.abs(p[1] - q[1]) > 1e-9; });
+    if (unique.length < 3) return;
+    b.colour.copy(colour).multiplyScalar(shade);
+    const at = unique.map(([t, a]) => point(t, a));
+    if (at.length <= 4) { b.face('wall', at, normal); return; }
+    for (let i = 1; i + 1 < at.length; i++) b.face('wall', [at[0]!, at[i]!, at[i + 1]!], normal);
+  };
+  part(rock, -1);
+  part(cap, 1);
+}
 /** A distant volcano: concave slopes and a snow cap with a ragged lower edge. */
 export function mountain(height: number, radius: number, snowLine: number, body: string, snow: string) {
   return (b: Builder, random: Random) => {
@@ -130,9 +166,10 @@ export function mountain(height: number, radius: number, snowLine: number, body:
     const r = (t: number) => radius * (.03 + (1 - t) ** 1.9);
     for (let i = 0; i < rings; i++) for (let k = 0; k < segments; k++) {
       const t0 = i / rings, t1 = (i + 1) / rings, a0 = k / segments * Math.PI * 2, a1 = (k + 1) / segments * Math.PI * 2, m = (a0 + a1) / 2;
-      const edge = snowLine + .05 * Math.sin(m * 7 + phase) + .03 * Math.sin(m * 17 + phase * 2);
-      b.colour.copy((t0 + t1) / 2 > edge ? cap : rock).multiplyScalar(.82 + .18 * Math.cos(m - 1));
+      const edgeAt = (a: number) => snowLine + .05 * Math.sin(a * 7 + phase) + .03 * Math.sin(a * 17 + phase * 2), edge = edgeAt(m);
       const point = (t: number, a: number): [number, number, number] => [Math.cos(a) * r(t), t * height, Math.sin(a) * r(t)];
+      if (snowLineCut.value > 0) { snowBand(b, rock, cap, .82 + .18 * Math.cos(m - 1), t0, t1, a0, a1, edgeAt(a0), edgeAt(a1), point, [Math.cos(m), .3, Math.sin(m)]); continue; }
+      b.colour.copy((t0 + t1) / 2 > edge ? cap : rock).multiplyScalar(.82 + .18 * Math.cos(m - 1));
       b.face('wall', [point(t0, a0), point(t0, a1), point(t1, a1), point(t1, a0)], [Math.cos(m), .3, Math.sin(m)]);
     }
   };
@@ -152,7 +189,11 @@ export function massif(height: number, radius: number, snowLine: number, body: s
       for (let i = 0; i < rings; i++) for (let k = 0; k < segments; k++) {
         const t0 = i / rings, t1 = (i + 1) / rings, a0 = k / segments * Math.PI * 2, a1 = (k + 1) / segments * Math.PI * 2, m = (a0 + a1) / 2;
         // Snow lies above the same height on every dome, ragged at its edge.
-        const edge = (snowLine + .05 * Math.sin(m * 6 + seed) + .03 * Math.sin(m * 13 + seed * 2)) * height / rise;
+        const edgeAt = (a: number) => (snowLine + .05 * Math.sin(a * 6 + seed) + .03 * Math.sin(a * 13 + seed * 2)) * height / rise, edge = edgeAt(m);
+        if (snowLineCut.value > 0 && i < rings - 1) {
+          snowBand(b, rock, cap, .82 + .18 * Math.cos(m - 1), t0, t1, a0, a1, edgeAt(a0), edgeAt(a1), point, [Math.cos(m), .5, Math.sin(m)]);
+          continue;
+        }
         b.colour.copy((t0 + t1) / 2 > edge ? cap : rock).multiplyScalar(.82 + .18 * Math.cos(m - 1));
         const corners = i === rings - 1 ? [point(t0, a0), point(t0, a1), point(1, m)] : [point(t0, a0), point(t0, a1), point(t1, a1), point(t1, a0)];
         b.face('wall', corners, [Math.cos(m), .5, Math.sin(m)]);
