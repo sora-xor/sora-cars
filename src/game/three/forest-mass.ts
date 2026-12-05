@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { worldGi } from './world-gi';
+import { cityGroundLights } from './period-city/materials';
 
 /**
  * Graphics round 25 (forest): the wooded roads' forest, massed. The cutscene paintings of Hakone, Nikko and Irohazaka
@@ -11,17 +11,17 @@ import { worldGi } from './world-gi';
  *
  * Here every wooded stretch (the course's 'forest' district, either side) is planted in three bands past the road's
  * edge, each a few staggered lanes of trees:
- * - the verge band, 5.5-11 m out, between the guard rail (0.6 m) and the boundary wall (13.6 m), so the lamps light it;
+ * - the verge band, 6.5-12 m out (broadleaf only: a sugi's skirts read as flat cones that near), between the guard rail (0.6 m) and the boundary wall (13.6 m), so the lamps light it;
  * - the bank band, 16-48 m out, beyond the wall, five lanes deep: the wall of crowns;
  * - the ridge band, 52-112 m out on the rising bank, taller trees and more sugi: the skyline.
- * Nothing stands nearer the road than 5.5 m (the cars' rail is 0.52 m past the edge), on a stretch of another leg of
+ * Nothing stands nearer the road than 6.5 m (the cars' rail is 0.52 m past the edge), on a stretch of another leg of
  * the road, where the ground ends (a gorge, a quay) or on ground the period city keeps for its own buildings.
  *
  * The trees are two species of low-poly crowns, instanced: sugi (Cryptomeria, tiers of drooping skirts to a point) and
  * a broadleaf (a dome of leaf clumps over a bare trunk), each in a near and a far level of detail, four draws in all.
  * Each vertex carries its place in the crown as a grey (lit top, dark underside, darker inside) and each tree its tint
  * (species and season) and its nearest street-lamp head: after dark the fragment adds that lamp's sodium light, falling
- * off with distance and turned to the faces looking at it, scaled by the world's lamp level (world-gi.ts), so the
+ * off with distance and turned to the faces looking at it, scaled by the street lamps' level (0 by day), so the
  * crowns and trunks nearest a lamp take a warm pool and the rest stay in the night's shade. No light is added to the
  * scene and nothing moves: the trees are fixed to the world and cannot shimmer.
  */
@@ -43,6 +43,9 @@ export interface ForestSite {
   /** The street-lamp heads (world), sorted by x (world-gi.ts courseGiLampHeads). */
   readonly lamps: readonly { readonly x: number; readonly y: number; readonly z: number }[];
   readonly season: ForestSeason;
+  /** The least distance past the road's edge to plant (m; default 0): a route that plants its own verge (the period
+   * city's maples and sugi) keeps it, and the forest stands behind. */
+  readonly start?: number;
 }
 
 /** Round 25 forest: the build's default (false draws the scene before the round; the world can also switch it live). */
@@ -50,7 +53,7 @@ export const FOREST_MASS_R25 = true;
 
 /** The bands past the road's edge: lanes from..to (m), along-road spacing (m), scale range, the share of sugi. */
 export const FOREST_BANDS = [
-  { name: 'verge', from: 5.5, to: 11, lanes: 1, spacing: 7.5, scale: [.8, 1.1], sugi: .4 },
+  { name: 'verge', from: 6.5, to: 12, lanes: 1, spacing: 9, scale: [.85, 1.15], sugi: 0 },
   { name: 'bank', from: 16, to: 48, lanes: 5, spacing: 6.5, scale: [.95, 1.45], sugi: .45 },
   { name: 'ridge', from: 52, to: 112, lanes: 4, spacing: 9, scale: [1.25, 1.85], sugi: .6 },
 ] as const;
@@ -67,7 +70,7 @@ const CAPACITY = 3200;
 /** Tints (sRGB) per season and species: the broadleaf crowns pick one per tree, the sugi theirs. */
 const TINTS: Record<ForestSeason, { broad: readonly string[]; sugi: readonly string[] }> = {
   // Hakone's woods: dark blue-green and olive, never teal; the sugi near black-green.
-  summer: { broad: ['#2c4632', '#34503a', '#3c5434', '#283e30', '#44583a'], sugi: ['#1b2e25', '#20352a', '#182a22'] },
+  summer: { broad: ['#365a3c', '#3e6044', '#48663e', '#30503a', '#506a44'], sugi: ['#22392c', '#283f31', '#1e3328'] },
   // Nikkō in spring: fresh greens among the dark sugi of its cedar avenues, a few wild cherries (yamazakura) in flower.
   spring: { broad: ['#4b6a36', '#58743c', '#3e5c34', '#62783e', '#4a6232', '#557036', '#46663a', '#5e7a40', '#d6b0bc'], sugi: ['#1e3428', '#22382b', '#1a2e24'] },
   // Irohazaka in autumn: crimson, vermilion, orange and gold maples among late greens and dark sugi.
@@ -110,6 +113,7 @@ export function planForest(site: ForestSite): Float32Array {
         else if (p < site.from || p > site.to) continue;
         if (!site.wooded(p, side)) continue;
         const beyond = band.from + (lane + .5 + (r2 - .5) * .8) * laneWidth;
+        if (beyond < (site.start ?? 0)) continue;
         const at = site.pose(p), lateral = side * (at.width + beyond);
         const x = at.x + Math.cos(at.heading) * lateral, z = at.z - Math.sin(at.heading) * lateral;
         const ground = site.groundAt(x, z);
@@ -154,7 +158,7 @@ class Shape {
   }
 }
 
-const BARK = new THREE.Color('#2a211c'), SUGI_BARK = new THREE.Color('#3a2219');
+const BARK = new THREE.Color('#201914'), SUGI_BARK = new THREE.Color('#2a1b15');
 
 /** A tapered trunk or limb (open, `sides` faces) from a to b. */
 function limb(shape: Shape, a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, sides: number, colour: THREE.Color): void {
@@ -208,8 +212,8 @@ function sugi(sides: number, tiers: number): THREE.BufferGeometry {
 
 /** Clumps of a broadleaf crown: centre offset from the crown's centre and radius (m). */
 const CLUMPS: readonly (readonly [number, number, number, number])[] = [
-  [0, 2.5, 0, 2.5], [2.5, .8, .4, 2.2], [-1.4, .7, 2.2, 2.1], [-1.6, .9, -2.0, 2.2], [.9, .5, -2.4, 2.0],
-  [.4, -1.1, 1.3, 1.9], [-.6, -1.0, -.9, 1.8],
+  [0, 2.7, 0, 2.2], [2.6, .9, .4, 2.0], [-1.4, .8, 2.3, 1.9], [-1.7, 1.1, -2.0, 2.0], [1.0, .6, -2.5, 1.8],
+  [1.6, 2.0, 1.6, 1.6], [-1.2, 2.2, -.4, 1.7], [.6, -1.1, 1.5, 1.7], [-.8, -1.0, -1.0, 1.6],
 ];
 
 /**
@@ -218,13 +222,13 @@ const CLUMPS: readonly (readonly [number, number, number, number])[] = [
  * mass with the clumps standing out on it, and its outline breaks into rounded lobes against the sky.
  */
 function broadleaf(detail: number): THREE.BufferGeometry {
-  const shape = new Shape(), centre = new THREE.Vector3(0, 8.6, 0);
-  limb(shape, new THREE.Vector3(0, -.6, 0), new THREE.Vector3(.1, 6.2, 0), .36, .2, 6, BARK);
-  limb(shape, new THREE.Vector3(.1, 5.2, 0), new THREE.Vector3(1.9, 8.4, .3), .17, .07, 4, BARK);
-  limb(shape, new THREE.Vector3(0, 5.6, 0), new THREE.Vector3(-1.2, 8.8, -1.4), .16, .07, 4, BARK);
+  const shape = new Shape(), centre = new THREE.Vector3(0, 7.4, 0);
+  limb(shape, new THREE.Vector3(0, -.6, 0), new THREE.Vector3(.1, 5.2, 0), .3, .17, 6, BARK);
+  limb(shape, new THREE.Vector3(.1, 3.9, 0), new THREE.Vector3(1.9, 7.2, .3), .15, .06, 4, BARK);
+  limb(shape, new THREE.Vector3(0, 4.3, 0), new THREE.Vector3(-1.2, 7.6, -1.4), .14, .06, 4, BARK);
   const ball = new THREE.IcosahedronGeometry(1, detail), raw = ball.getAttribute('position');
   const n = new THREE.Vector3(), d = new THREE.Vector3(), out = new THREE.Vector3(), p = new THREE.Vector3();
-  const top = centre.y + 2.5 + 2.5, bottom = centre.y - 1.1 - 1.9;
+  const top = centre.y + 2.7 + 2.2, bottom = centre.y - 1.1 - 1.7;
   CLUMPS.forEach(([cx, cy, cz, r], c) => {
     const index = new Map<string, number>();
     for (let v = 0; v < raw.count; v++) {
@@ -233,7 +237,7 @@ function broadleaf(detail: number): THREE.BufferGeometry {
       let i = index.get(key);
       if (i === undefined) {
         // A lumpy ball: each direction pushed in or out a little, the same at both levels of detail.
-        const lump = .86 + .26 * hash(Math.round(d.x * 97), Math.round(d.y * 89), Math.round(d.z * 83) + c * 7);
+        const lump = .78 + .44 * hash(Math.round(d.x * 97), Math.round(d.y * 89), Math.round(d.z * 83) + c * 7);
         p.set(cx, cy, cz).add(centre).addScaledVector(d, r * lump);
         out.copy(p).sub(centre); out.y = out.y * 1.4 + .8; out.normalize();
         n.copy(d).multiplyScalar(.45).addScaledVector(out, .55).normalize();
@@ -252,11 +256,25 @@ function broadleaf(detail: number): THREE.BufferGeometry {
 
 // ---------------------------------------------------------------- material and the instanced forest
 
-/** Live look of the forest (the lamp light's colour times its gain, and its reach in m). */
+/**
+ * Live look of the forest: the lamp light's colour and its reach (m), its gain; the night sky's light on the crowns'
+ * upper faces; the leaf clumps' depth (0: plain crowns) and the distances (m) over which they fade out.
+ */
 export const forestMassLook = {
-  lamp: { value: new THREE.Vector4(1, .46, .14, 26) },
-  gain: { value: 2.2 },
+  lamp: { value: new THREE.Vector4(1, .5, .16, 30) },
+  gain: { value: 5.5 },
+  sky: { value: new THREE.Color(.1, .085, .25) },
+  leaves: { value: new THREE.Vector3(.9, 30, 120) },
 };
+
+/** World-anchored value noise for the leaf clumps (fragment). */
+const LEAF_NOISE = /* glsl */ `
+float forestHash(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float forestNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
+  return mix(mix(mix(forestHash(i), forestHash(i + vec3(1, 0, 0)), f.x), mix(forestHash(i + vec3(0, 1, 0)), forestHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(forestHash(i + vec3(0, 0, 1)), forestHash(i + vec3(1, 0, 1)), f.x), mix(forestHash(i + vec3(0, 1, 1)), forestHash(i + 1.), f.x), f.y), f.z);
+}`;
 
 function forestMaterial(): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
@@ -264,35 +282,69 @@ function forestMaterial(): THREE.MeshStandardMaterial {
   material.onBeforeCompile = shader => {
     shader.uniforms.soraForestLamp = forestMassLook.lamp;
     shader.uniforms.soraForestGain = forestMassLook.gain;
-    shader.uniforms.soraForestGi = worldGi.level;
+    shader.uniforms.soraForestSky = forestMassLook.sky;
+    shader.uniforms.soraForestLeaves = forestMassLook.leaves;
+    // The street lamps' level at street level: 0 by day, 1 at night (period-city/materials.ts).
+    shader.uniforms.soraForestNight = cityGroundLights;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
 attribute float forestCrown;
 attribute vec3 forestTint;
 attribute vec4 forestLamp;
-varying vec4 vForestLamp;`)
+varying vec4 vForestLamp;
+varying vec3 vForestWorld;
+varying vec3 vForestUp;
+varying float vForestCrown;`)
       .replace('#include <color_vertex>', `#include <color_vertex>
-vColor.xyz *= mix(vec3(1.), forestTint, forestCrown);`)
+vColor.xyz *= mix(vec3(1.), forestTint, forestCrown);
+vForestCrown = forestCrown;`)
       .replace('#include <project_vertex>', `#include <project_vertex>
-vForestLamp = vec4((viewMatrix * vec4(forestLamp.xyz, 1.)).xyz, forestLamp.w);`);
+vForestLamp = vec4((viewMatrix * vec4(forestLamp.xyz, 1.)).xyz, forestLamp.w);
+vForestUp = (viewMatrix * vec4(0., 1., 0., 0.)).xyz;
+#ifdef USE_INSTANCING
+vForestWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;
+#else
+vForestWorld = (modelMatrix * vec4(transformed, 1.)).xyz;
+#endif`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform vec4 soraForestLamp;
 uniform float soraForestGain;
-uniform vec4 soraForestGi;
-varying vec4 vForestLamp;`)
+uniform vec3 soraForestSky;
+uniform vec3 soraForestLeaves;
+uniform float soraForestNight;
+varying vec4 vForestLamp;
+varying vec3 vForestWorld;
+varying vec3 vForestUp;
+varying float vForestCrown;
+${LEAF_NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+// Leaf clumps on the crowns: dark gaps and fuller masses, fixed to the world, fading out with distance before they
+// could alias (nothing on the trunks).
+float forestClump = 1.;
+if (vForestCrown > .5) {
+  float fade = soraForestLeaves.x * (1. - smoothstep(soraForestLeaves.y, soraForestLeaves.z, length(vViewPosition)));
+  float n = forestNoise(vForestWorld * 1.05) * .62 + forestNoise(vForestWorld * 2.9 + 17.) * .38;
+  forestClump = mix(1., .42 + 1.25 * n * n, fade);
+  diffuseColor.rgb *= forestClump;
+}`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-if (vForestLamp.w > 0. && soraForestGi.w > 0.) {
-  // The nearest lamp head's light (view space: the fragment is at -vViewPosition), to nothing at the reach.
-  vec3 toLamp = vForestLamp.xyz + vViewPosition;
-  float d2 = dot(toLamp, toLamp), r2 = soraForestLamp.w * soraForestLamp.w;
-  float fall = max(1. - d2 / r2, 0.);
-  fall = fall * fall / (1. + d2 * .012);
-  float facing = mix(max(dot(normal, toLamp * inversesqrt(max(d2, 1e-4))), 0.), 1., .3);
-  reflectedLight.indirectDiffuse += diffuseColor.rgb * soraForestLamp.rgb * (soraForestGain * soraForestGi.w * vForestLamp.w * fall * facing);
+if (soraForestNight > 0.) {
+  // The night sky on the crowns' upper faces (and their leaf masses more than their gaps): cool shade, not black.
+  float sky = max(dot(normal, normalize(vForestUp)), 0.) * .8 + .2;
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * soraForestSky * (soraForestNight * sky * mix(.3, 1.2, vForestCrown));
+  if (vForestLamp.w > 0.) {
+    // The nearest lamp head's light (view space: the fragment is at -vViewPosition), to nothing at the reach.
+    vec3 toLamp = vForestLamp.xyz + vViewPosition;
+    float d2 = dot(toLamp, toLamp), r2 = soraForestLamp.w * soraForestLamp.w;
+    float fall = max(1. - d2 / r2, 0.);
+    fall = fall * fall / (1. + d2 * .01);
+    float facing = mix(max(dot(normal, toLamp * inversesqrt(max(d2, 1e-4))), 0.), 1., .25);
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * soraForestLamp.rgb * (soraForestGain * soraForestNight * vForestLamp.w * fall * facing);
+  }
 }`);
   };
-  material.customProgramCacheKey = () => 'sora-forest-mass-v1';
+  material.customProgramCacheKey = () => 'sora-forest-mass-v2';
   return material;
 }
 
@@ -301,6 +353,8 @@ export class ForestMass {
   readonly group = new THREE.Group();
   /** Live switch (false: the frame before the round). */
   enabled = FOREST_MASS_R25;
+  /** The live look (forestMassLook), for A/B captures. */
+  readonly look = forestMassLook;
   private plan: Float32Array = new Float32Array(0);
   private site: ForestSite | null = null;
   private readonly meshes: THREE.InstancedMesh[];
@@ -317,7 +371,7 @@ export class ForestMass {
     this.group.name = 'Round 25 forest mass';
     const material = forestMaterial();
     // Broadleaf near, broadleaf far, sugi near, sugi far.
-    const geometries = [broadleaf(1), broadleaf(0), sugi(9, 7), sugi(6, 5)];
+    const geometries = [broadleaf(1), broadleaf(0), sugi(11, 7), sugi(6, 5)];
     this.meshes = geometries.map((geometry, i) => {
       const tint = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3).setUsage(THREE.DynamicDrawUsage);
       const lamp = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.DynamicDrawUsage);

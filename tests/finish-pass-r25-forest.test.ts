@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import * as THREE from 'three';
+import { cityGroundLights } from '../src/game/three/period-city/materials';
 import { FOREST_BANDS, FOREST_MASS_R25, FOREST_MIN_BEYOND, FOREST_STRIDE, ForestMass, forestMassLook, nearestLamp, planForest,
   type ForestSite } from '../src/game/three/forest-mass';
 
@@ -120,7 +121,10 @@ test('round twenty-five forest: the material adds only the nearest lamp’s ligh
   material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
   assert.ok(shader.vertexShader.includes('vColor.xyz *= mix(vec3(1.), forestTint, forestCrown);'));
   assert.ok(shader.vertexShader.includes('vForestLamp = vec4((viewMatrix * vec4(forestLamp.xyz, 1.)).xyz, forestLamp.w);'));
-  assert.ok(shader.fragmentShader.includes('if (vForestLamp.w > 0. && soraForestGi.w > 0.) {'), 'nothing by day (the lamps’ level is 0)');
+  assert.ok(shader.fragmentShader.includes('if (soraForestNight > 0.) {'), 'nothing by day (the street lamps’ level is 0)');
+  assert.equal((shader.uniforms as Record<string, unknown>).soraForestNight, cityGroundLights);
+  // The leaf clumps fade out with distance (no aliasing far off) and never touch the trunks.
+  assert.ok(shader.fragmentShader.includes('if (vForestCrown > .5) {') && shader.fragmentShader.includes('smoothstep(soraForestLeaves.y, soraForestLeaves.z, length(vViewPosition))'));
   assert.ok(shader.fragmentShader.includes('reflectedLight.indirectDiffuse += diffuseColor.rgb * soraForestLamp.rgb'));
   assert.equal((shader.uniforms as Record<string, unknown>).soraForestLamp, forestMassLook.lamp);
   assert.ok(material.customProgramCacheKey().startsWith('sora-forest-mass'));

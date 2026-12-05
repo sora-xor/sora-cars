@@ -1443,7 +1443,7 @@ export class RaceWorld {
       from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), groundAt: slope.heightAt,
       clear: (x, z, radius, p) => slope.clearOfOtherLegs(x, z, p, radius) && this.periodCity.plantingClear(x, z, radius),
       wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,
-      season: course.storySummer ? 'summer' : this.momiji ? 'autumn' : course.style === 2 ? 'spring' : 'summer' } : null);
+      season: course.storySummer ? 'summer' : this.momiji ? 'autumn' : course.style === 2 ? 'spring' : 'summer', start: sceneFor(course) ? 24 : 0 } : null);
   }
 
   private prepareCityBlocks(): void {
