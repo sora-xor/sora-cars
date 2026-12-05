@@ -629,7 +629,7 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
   wetPaintBroadKeep: 0.16, wetPaintDuskRun: 1, wetPaintSmear: 2.5,
   wetFine: 1, wetFineWidth: 3, wetFineGrain: 1,
   // Round twenty-five (cars): contact shade and the cars' own mirrors on wet ground.
-  carGround: 1, carGroundCore: 0.3, carGroundRim: 0.62, carGroundReach: 0.4, carGroundMirror: 1.2,
+  carGround: 1, carGroundCore: 0.3, carGroundRim: 0.64, carGroundReach: 0.3, carGroundMirror: 1.2,
   wetFineShoulder: 0.22, wetFineShoulderCap: 0.14, wetFineShoulderDuty: 0.55, wetFineShoulderSky: 0.5,
   wetRipple: 0, wetRippleCells: 4.5, wetRippleRows: 4, wetRippleHoles: 0.42, wetRipplePebbles: 0.05, wetDrizzle: 0, wetReflectionWarmth: 0.9,
   wetRippleCellsFar: 2.5, wetRippleRowsFar: 11, wetRippleFarStart: 12,
@@ -2289,8 +2289,9 @@ void carGroundAt(vec3 world, vec3 ray, bool wet) {
     if (dot(d, d) > (size.y + 9.) * (size.y + 9.)) continue;
     float c = cos(car.z), s = sin(car.z);
     vec2 local = vec2(c * d.x - s * d.y, s * d.x + c * d.y);  // across, along
-    vec2 q = abs(local) - size;
-    float edge = length(max(q, 0.)) + min(max(q.x, q.y), 0.);
+    // The body, not the door mirrors (the box's widest part), with rounded corners: no square pool at the corners.
+    vec2 q = abs(local) - (size * vec2(.93, 1.) - .35);
+    float edge = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - .35;
     // Two tones as the paintings lay them: a near-black band hugging the body, a mid tone beyond it.
     carGroundShade = min(carGroundShade, edge < .2 * carGroundParams.z ? carGroundParams.x : edge < carGroundParams.z ? carGroundParams.y : 1.);
     if (wet && carGroundParams.w > 0. && bounce.y > 1e-3) {

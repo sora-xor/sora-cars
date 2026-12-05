@@ -48,6 +48,41 @@ export const tailGlow = (build?: CarBuild): readonly [number, number] => build?.
 /** Headlamp bulbs: the lens and its glow. */
 export const headLamp = (build?: CarBuild) => build?.headlights === 'yellow' ? { color: '#f3d36e', emissive: '#ffc43c' } : { color: '#f6eee0', emissive: '#ffedd4' };
 /** How bright the underglow's pool of light is: faint by day, full after dark (asset-car.ts carNight). */
+/**
+ * Round 25 (cars, carWheelFinish): satin alloy that the sun, the sky and the lamps light, so a rim reads silver against
+ * its black tyre as the paintings draw it. At the stock metalness (0.75-0.8) a rim mirrored the dark road under the car
+ * and merged with its tyre into one dark disc. Each rim keeps its stock finish on userData (a capture's before | after).
+ */
+export const RIM_FINISH = { metalness: 0.35, roughness: 0.42 } as const;
+export function setRimFinish(material: THREE.MeshStandardMaterial, on: boolean): void {
+  const stock = material.userData.stockFinish as { metalness: number; roughness: number } | undefined;
+  if (!stock) return;
+  material.metalness = on ? Math.min(stock.metalness, RIM_FINISH.metalness) : stock.metalness;
+  material.roughness = on ? Math.max(stock.roughness, RIM_FINISH.roughness) : stock.roughness;
+}
+/**
+ * Round 25 (cars, carFxPaint): a boost flame rooted at its nozzle (the pulse stretches each flame along its own axis;
+ * pulsing the exhaust group moved the root about 0.3 m, the flame's whole length), longer, white-hot at the nozzle and
+ * deep blue at its tip (vertex colours on the cone, root at z 0, tip toward -z). Off: one cyan cone as before.
+ */
+export const BOOST_FLAME = { length: 1.45, root: [0.92, 0.98, 1] as const, tip: [0.16, 0.42, 1] as const } as const;
+export function flameColours(geometry: THREE.BufferGeometry): void {
+  const position = geometry.getAttribute('position'), colours = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i++) {
+    const t = THREE.MathUtils.clamp(-position.getZ(i) / 0.38, 0, 1);
+    for (let c = 0; c < 3; c++) colours[i * 3 + c] = THREE.MathUtils.lerp(BOOST_FLAME.root[c]!, BOOST_FLAME.tip[c]!, t);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+}
+/** Switch a flame material between the painted (vertex-coloured, white) and the original cyan look. */
+export function setFlamePaint(material: THREE.MeshBasicMaterial, on: boolean): void {
+  if (material.vertexColors === on) return;
+  material.vertexColors = on; material.color.set(on ? '#ffffff' : '#72d0ff'); material.needsUpdate = true;
+}
+/** The pulse of a boosting flame (or the exhaust group's z scale, off). */
+export function flamePulse(now: number, boosting: boolean, painted: boolean): number {
+  return boosting ? (painted ? BOOST_FLAME.length : 1) * (0.9 + Math.sin(now * 37) * 0.14) : 1;
+}
 export const neonGlowOpacity = (night: number) => 0.3 + 0.7 * THREE.MathUtils.clamp(night, 0, 1);
 
 /** One car's materials, named as the detailed model's are so the pixel-art car stages read plates, lamps and glass. */
@@ -69,6 +104,8 @@ export function carMaterials(build: CarBuild): Record<PieceMaterial, THREE.MeshS
   tintGlass(glass, build.tint);
   const head = headLamp(build), smoked = build.tails === 'smoked';
   const rim = standard('RimMaterial', { color: colours.wheel, metalness: build.wheelColour === 'white' ? 0.2 : 0.75, roughness: build.wheelColour === 'white' ? 0.4 : 0.3 });
+  rim.userData.stockFinish = { metalness: rim.metalness, roughness: rim.roughness };
+  setRimFinish(rim, true);
   return {
     paint, lower, aero, ski,
     under: standard('Shadow', { color: '#121317', roughness: 0.92, side: THREE.DoubleSide }),
@@ -207,6 +244,8 @@ export function createPeriodCar(body: ProceduralBody, build: CarBuild, decals: C
   hooks.dissolve(flameMaterial, opacity);
   const exhaust = new THREE.Group(); exhaust.name = 'Boost exhaust'; exhaust.visible = false;
   const flameGeometry = new THREE.ConeGeometry(0.064, 0.38, 12, 1, true); flameGeometry.rotateX(-Math.PI / 2); flameGeometry.translate(0, 0, -0.19);
+  flameColours(flameGeometry);
+  let flamePaint = false;
   const tailpipes: [number, number, number, number][] = resolved.exhaust === 'takeyari'
     ? [[-0.5 - 0.154, Math.max(0.17, spec.bumpers.rear[0] - 0.02) + 1.15, spec.rear - 0.85, -0.9], [-0.5 + 0.154, Math.max(0.17, spec.bumpers.rear[0] - 0.02) + 1.15, spec.rear - 0.85, -0.9]]
     : [[-0.5, Math.max(0.17, spec.bumpers.rear[0] - 0.02), spec.rear - 0.05, 0]];
@@ -219,6 +258,7 @@ export function createPeriodCar(body: ProceduralBody, build: CarBuild, decals: C
   const tailLamp = { braking: false, smoked: build.tails === 'smoked' }; group.userData.tailLamp = tailLamp;
   const car: CarModel = {
     group,
+    setFinish(wheels, flame) { setRimFinish(materials.rim, wheels); flamePaint = flame; setFlamePaint(flameMaterial, flame); },
     setDamage(detached) {
       if (detached === lastDetached) return;
       lastDetached = detached;
@@ -262,7 +302,10 @@ export function createPeriodCar(body: ProceduralBody, build: CarBuild, decals: C
       for (const wheel of wheelGroups) { wheel.steering.rotation.y = wheel.front ? steering : 0; wheel.spin.rotation.x = angle; }
       materials.tail.emissiveIntensity = tails[braking ? 1 : 0];
       tailLamp.braking = braking;
-      exhaust.visible = boosting; exhaust.scale.z = boosting ? 0.9 + Math.sin(now * 37) * 0.14 : 1;
+      exhaust.visible = boosting;
+      // Round 25: painted, each flame stretches from its own nozzle; off, the group pulses as before.
+      exhaust.scale.z = flamePaint ? 1 : flamePulse(now, boosting, false);
+      for (const flame of exhaust.children) flame.scale.z = flamePaint ? flamePulse(now, boosting, true) : 1;
     },
     dispose() {
       release();

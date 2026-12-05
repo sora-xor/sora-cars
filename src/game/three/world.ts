@@ -1756,6 +1756,7 @@ export class RaceWorld {
         this.crash.debris(piece, velocity, new THREE.Vector3(jitter(2) * 6, jitter(3) * 3, jitter(4) * 6), time, 1, poseAt(course, hazard.p).y);
       }
     }
+    this.crash.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);
     this.crash.update(views, time, reduced, near);
     const stats = this.crash.stats;
     this.output.dataset.crashEffects = `${stats.sparks} ${stats.smoke} ${stats.fire} ${stats.debris}`;
@@ -2117,6 +2118,8 @@ export class RaceWorld {
       this.vehicleAmbient.setCar(i, model.group.position, cp.heading + car.yaw, castsAmbient ? opacity : 0);
       model.setAppearance(car.wreck ? sooty(car.color) : car.color, car.accent, car.aero);
       model.setDamage?.(car.detached ?? 0);
+      // Round 25 (cars): satin alloy rims unless a capture switches carWheelFinish off; the painted boost flame.
+      model.setFinish?.(!this.pixelArtActive || this.pixelArt.carWheelFinish > 0, this.pixelArtActive && this.pixelArt.carFxPaint > 0);
       model.animate(car.speed, car.steer, car.braking, car.boosting, time);
       // Distant cars are drawn in their livery's palette ramp.
       this.pixelArt.setMoverColour(i, car.color);
@@ -2124,6 +2127,8 @@ export class RaceWorld {
     // Wet roads mirror the tail lamps in long red streaks (the user's rain-night target).
     this.tailStreaks.update(this.cars, roadWetness, this.camera.position);
     if (reset) this.effects.reset();
+    // Round 25 (cars): painted smoke and wet-road spray, fed the road's wetness.
+    this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);
     this.effects.update(cars.map((car, i) => {
       const cp = poseAt(course, car.p), heading = cp.heading + car.yaw;
       const contacts = (this.cars[i]?.group.userData.rearTyreContacts ?? [[0.7, 0, -1.13], [-0.7, 0, -1.13]]) as number[][];
@@ -2132,7 +2137,7 @@ export class RaceWorld {
         tyre.y = poseAt(course, car.p + contact[2]! * Math.cos(car.yaw) - contact[0]! * Math.sin(car.yaw)).y;
         return tyre;
       }), heading, speed: car.speed, slip: car.slip, braking: car.braking, visible: !car.retired };
-    }), time, wet, this.reduced.matches);
+    }), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather));
     for (const mesh of this.hazards.values()) mesh.visible = false;
     for (const hazard of hazards) {
       let relative = hazard.p - player.p;

@@ -207,6 +207,10 @@ export interface CarOptions {
    * (tail-streaks.ts TAIL_REFLECT). 0: round 24's streaks (wetFineWidth cells wide) exactly.
    */
   carTailReflect: number;
+  /** Round 25: satin alloy rims that read silver against the tyres (1); 0 the stock metal finish (round 24's car). */
+  carWheelFinish: number;
+  /** Round 25: driving effects as pixel art (hard-cut smoke in stepped tones, wet-road spray, tapered sparks); 0 as before. */
+  carFxPaint: number;
 }
 
 export const CAR_DEFAULTS: CarOptions = {
@@ -231,7 +235,7 @@ export const CAR_DEFAULTS: CarOptions = {
   // Round 22.
   carFarParts: 1, carBrakeLamps: 0.5, carPanelShade: 0.05, carGlassTint: 0.8, carPlateShade: 1, carGlassOver: 1,
   // Round 25.
-  carTailReflect: 1,
+  carTailReflect: 1, carWheelFinish: 1, carFxPaint: 1,
 };
 
 /**

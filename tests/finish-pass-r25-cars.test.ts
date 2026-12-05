@@ -9,6 +9,10 @@ import { PIXEL_PALETTE } from '../src/game/three/pixel-art/palette';
 import { createSharedUniforms, type PixelArtFrame } from '../src/game/three/pixel-art/stages';
 import { createSurfaces, MAX_MOVERS, SURFACE_DEFAULTS } from '../src/game/three/pixel-art/surfaces';
 import { TAIL_REFLECT, tailBrake, tailFacingFade, TailStreaks } from '../src/game/three/tail-streaks';
+import { stockBuild, validateCarBuild } from '../src/game/car-builds';
+import { createCrashEffects } from '../src/game/three/crash-effects';
+import { createDrivingEffects, SPRAY, sprayInterval } from '../src/game/three/driving-effects';
+import { BOOST_FLAME, carMaterials, createPeriodCar, flameColours, flamePulse, RIM_FINISH, setFlamePaint, setRimFinish } from '../src/game/three/period-cars/model';
 
 const source = (path: string) => readFile(new URL('../src/' + path, import.meta.url), 'utf8');
 
@@ -206,4 +210,93 @@ test('round twenty-five (cars): the contact shade lands before the dry return; m
   const vectors = fragmentVectors(shader);
   assert.ok(vectors <= 224, 'wet composite needs ' + vectors + ' fragment uniform vectors');
   t.diagnostic('wet composite fragment uniform vectors: ' + vectors);
+});
+
+test('round twenty-five (cars): satin rims by default, the stock finish one switch away', () => {
+  const rim = carMaterials(stockBuild(0, 'kakeru')).rim;
+  assert.deepEqual(rim.userData.stockFinish, { metalness: .75, roughness: .3 });
+  assert.equal(rim.metalness, RIM_FINISH.metalness); assert.equal(rim.roughness, RIM_FINISH.roughness);
+  setRimFinish(rim, false); assert.equal(rim.metalness, .75); assert.equal(rim.roughness, .3);
+  setRimFinish(rim, true); assert.equal(rim.metalness, RIM_FINISH.metalness);
+  // White wheels were already satin: the finish never makes a rim more metallic or glossier.
+  const white = carMaterials(validateCarBuild({ ...stockBuild(0, 'kakeru'), wheelColour: 'white' })).rim;
+  assert.equal(white.metalness, .2); assert.equal(white.roughness, RIM_FINISH.roughness);
+  const loose = new THREE.MeshStandardMaterial({ metalness: .9 });
+  setRimFinish(loose, true); assert.equal(loose.metalness, .9, 'a material without a stock finish is left alone');
+});
+
+test('round twenty-five (cars): the boost flame stretches from its nozzle, white-hot at the root and blue at the tip', () => {
+  const cone = new THREE.ConeGeometry(0.064, 0.38, 12, 1, true); cone.rotateX(-Math.PI / 2); cone.translate(0, 0, -0.19);
+  flameColours(cone);
+  const z = cone.getAttribute('position'), colour = cone.getAttribute('color');
+  for (let i = 0; i < z.count; i++) {
+    if (Math.abs(z.getZ(i)) < 1e-6) assert.deepEqual([colour.getX(i), colour.getY(i), colour.getZ(i)].map(v => +v.toFixed(4)), BOOST_FLAME.root.map(v => +v.toFixed(4)));
+    if (Math.abs(z.getZ(i) + .38) < 1e-6) assert.deepEqual([colour.getX(i), colour.getY(i), colour.getZ(i)].map(v => +v.toFixed(4)), BOOST_FLAME.tip.map(v => +v.toFixed(4)));
+  }
+  assert.equal(flamePulse(3, false, true), 1);
+  assert.equal(flamePulse(3, true, false), .9 + Math.sin(3 * 37) * .14, 'off: the group pulse as before');
+  assert.ok(Math.abs(flamePulse(3, true, true) - BOOST_FLAME.length * (.9 + Math.sin(3 * 37) * .14)) < 1e-12);
+  const material = new THREE.MeshBasicMaterial({ color: '#72d0ff' });
+  setFlamePaint(material, true); assert.equal(material.vertexColors, true); assert.equal(material.color.getHexString(), 'ffffff');
+  setFlamePaint(material, false); assert.equal(material.vertexColors, false); assert.equal(material.color.getHexString(), '72d0ff');
+  const decals = { flag: new THREE.Texture(), emblem: new THREE.Texture(), strip: new THREE.Texture(), plate: new THREE.Texture(), number: () => new THREE.Texture() };
+  const model = createPeriodCar('kakeru', stockBuild(0, 'kakeru'), decals, { dissolve: () => {}, night: () => () => {} });
+  const exhaust = model.group.getObjectByName('Boost exhaust')!;
+  model.setFinish!(true, true);
+  model.animate(30, 0, false, true, 1);
+  assert.equal(exhaust.scale.z, 1, 'painted: the group holds still, so the root stays at the nozzle');
+  for (const flame of exhaust.children) assert.ok(flame.scale.z > 1);
+  model.setFinish!(true, false);
+  model.animate(30, 0, false, true, 1.1);
+  for (const flame of exhaust.children) assert.equal(flame.scale.z, 1);
+  model.dispose!();
+});
+
+test('round twenty-five (cars): spray follows the road\'s wetness and speed; carFxPaint 0 throws none', () => {
+  assert.equal(sprayInterval(0, 30), Infinity);
+  assert.equal(sprayInterval(1, 10), Infinity, 'too slow');
+  assert.equal(sprayInterval(.55, 30), Infinity, 'a damp road throws none');
+  assert.ok(Math.abs(sprayInterval(1, 30) - SPRAY.interval) < 1e-12);
+  assert.ok(sprayInterval(.8, 22) > sprayInterval(1, 30));
+  const scene = new THREE.Scene(), effects = createDrivingEffects(scene);
+  const smoke = scene.getObjectByName('Tyre smoke in world space') as THREE.Mesh;
+  const births = smoke.geometry.getAttribute('particleBirth') as THREE.InstancedBufferAttribute;
+  const seeds = smoke.geometry.getAttribute('motion') as THREE.InstancedBufferAttribute;
+  const cruising = [{ rearTyres: [new THREE.Vector3(.7, 0, -1.1), new THREE.Vector3(-.7, 0, -1.1)], heading: 0, speed: 28, slip: 0, braking: false, visible: true }];
+  const live = () => Array.from(births.array as Float32Array).filter(b => b > -50).length;
+  for (let i = 1; i <= 10; i++) effects.update(cruising, i / 30, false, false, 1);
+  assert.equal(live(), 0, 'off: no spray');
+  assert.equal(effects.painted, false);
+  effects.setPainted(true);
+  for (let i = 11; i <= 20; i++) effects.update(cruising, i / 30, false, false, 1);
+  assert.ok(live() >= 10, 'soaked road at speed: spray behind both rear tyres');
+  for (let i = 0; i < births.count; i++) if ((births.array as Float32Array)[i]! > -50) assert.ok(seeds.getW(i) < 0, 'spray carries a negative seed');
+  for (let i = 21; i <= 30; i++) effects.update(cruising, i / 30, false, false, .3);
+  const material = smoke.material as THREE.ShaderMaterial;
+  assert.equal(material.uniforms.painted!.value, 1);
+  assert.match(material.fragmentShader, /if \(painted > 0\.5\) \{/);
+  assert.match(material.vertexShader, /if \(painted > 0\.5 && seed < 0\.0\) \{/);
+  effects.dispose();
+});
+
+test('round twenty-five (cars): sparks taper and engine smoke is painted only with carFxPaint', () => {
+  const scene = new THREE.Scene(), crash = createCrashEffects(scene);
+  const sparks = scene.getObjectByName('Crash sparks') as THREE.Mesh, smoke = scene.getObjectByName('Engine smoke') as THREE.Mesh;
+  const sparkMaterial = sparks.material as THREE.ShaderMaterial, smokeMaterial = smoke.material as THREE.ShaderMaterial;
+  assert.equal(sparkMaterial.uniforms.painted!.value, 0);
+  assert.equal(sparkMaterial.uniforms.painted, smokeMaterial.uniforms.painted);
+  crash.setPainted(true); assert.equal(sparkMaterial.uniforms.painted!.value, 1);
+  crash.setPainted(false); assert.equal(sparkMaterial.uniforms.painted!.value, 0);
+  assert.match(sparkMaterial.vertexShader, /\} else view\.xy \+= side \* position\.x \* 0\.11;/);
+  assert.match(smokeMaterial.fragmentShader, /paintedPuff\(p, vSeed/);
+  crash.dispose();
+});
+
+test('round twenty-five (cars): the world passes wetness to the effects and the finish to every car', async () => {
+  const world = await source('game/three/world.ts');
+  assert.ok(world.includes('this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
+  assert.ok(world.includes('}), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather));'));
+  assert.ok(world.includes('this.crash.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
+  assert.ok(world.includes('model.setFinish?.(!this.pixelArtActive || this.pixelArt.carWheelFinish > 0, this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
+  assert.equal(CAR_DEFAULTS.carWheelFinish, 1); assert.equal(CAR_DEFAULTS.carFxPaint, 1);
 });
