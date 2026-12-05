@@ -5,7 +5,8 @@ import type { SignPools } from './signs';
  * floodlit plaster with leaf shade over it in a late-day route's golden hours (materials.ts). `leaf`: fallen maple
  * leaves, each a square whose maple outline the material cuts (its corners carry the leaf's own coordinates). `shop`:
  * painted street-level shop fronts (shop-tiles.ts): the current print is the tile's atlas rectangle, the current colour
- * its light (red: the seed that decides when it is lit, as a window's; green: its light's level; blue: how far it is warmed). */
+ * its light (red: the seed that decides when it is lit, as a window's; green: its light's level; blue: how far it is warmed).
+ * `pool`: a lit front's light on the pavement (shop-light.ts); its print's u is the face's place along the pool (the ends' fade). */
 export type CityMaterialKey = 'wall' | 'stone' | 'roof' | 'metal' | 'glass' | 'sign' | 'lamp' | 'water' | 'ground' | 'floodlit' | 'neon' | 'flag' | 'awning'
   | 'shop' | 'pool' | 'tsuiji' | 'leaf';
 /** World-scale texture size per material; glass and print use their own UVs. */
@@ -99,6 +100,8 @@ export class CityMeshBuilder {
   spill: WallSpill | null = null;
   /** Current print rectangle in the sign atlas (u0, v0, u1, v1). */
   print: [number, number, number, number] = [0, 0, 1, 1];
+  /** GFX-CITY-2: a pool piece's corners' metres from the facade, given as their v in place of the print's (shop-light.ts); null: the print's. */
+  poolMetres: readonly [number, number, number, number] | null = null;
   /** Lying snow (0-1) on upward faces: roofs, slabs, awnings, sills and parked cars. */
   snow = 0;
   /** The street's own shop-sign pools; null keeps the whole original atlas. */
@@ -187,9 +190,9 @@ export class CityMeshBuilder {
         stream.uvs.push(p[uAxis] / metres, p[vAxis] / metres);
       } else if (key === 'lamp') {
         stream.uvs.push(this.animation[0], this.animation[1]);
-      } else if (key === 'sign' || key === 'neon' || key === 'flag' || key === 'awning' || key === 'shop') {
+      } else if (key === 'sign' || key === 'neon' || key === 'flag' || key === 'awning' || key === 'shop' || key === 'pool') {
         const [u0, v0, u1, v1] = this.print, k = FACE_UV[index]!;
-        stream.uvs.push(u0 + (u1 - u0) * k[0], v0 + (v1 - v0) * k[1]);
+        stream.uvs.push(u0 + (u1 - u0) * k[0], key === 'pool' && this.poolMetres ? this.poolMetres[index]! : v0 + (v1 - v0) * k[1]);
       } else {
         const k = FACE_UV[index]!; stream.uvs.push(k[0], k[1]);
       }

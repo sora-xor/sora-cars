@@ -165,7 +165,7 @@ test('a hall’s glazing carries its bays and height to the glass shader, which 
   // Only a sized hall, fading to the flat light where a bay spans under a few scene pixels, and off for A/B.
   assert.ok(materials.includes('if (hall > .5 && hallBays > 0. && cityHallGlazing > 0.) {'));
   assert.ok(materials.includes('float detail = smoothstep(4., 10., 1. / max(fwidth(bx), 1e-4)) * cityHallGlazing;') && materials.includes('glow = mix(glow, inside, detail);'));
-  assert.ok(materials.includes('export const hallGlazingDetail = { value: 1 };') && materials.includes("'period-city-window-glass-v17'"));
+  assert.ok(materials.includes('export const hallGlazingDetail = { value: 1 };') && materials.includes("'period-city-window-glass-v18'"));
 });
 
 test('round lamps deepen toward their limb, and a canopy’s underside is a warm ceiling under tube lights', async () => {
@@ -367,7 +367,7 @@ test('lobbies light whenever the ground floors do, instead of by their seed alon
   // high between lit ones. Twice the ground share lights every lobby from a share of one half; 1 restores the seed test.
   assert.ok(materials.includes('export const lobbyShare = { value: 2 };'));
   assert.ok(materials.includes('float share = lobby > .5 ? min(1., cityWindows.w * cityLobbyShare) : kind > 1.5 ? cityWindows.w'));
-  assert.ok(materials.includes('shader.uniforms.cityLobbyShare = lobbyShare;') && materials.includes("'period-city-window-glass-v17'"));
+  assert.ok(materials.includes('shader.uniforms.cityLobbyShare = lobbyShare;') && materials.includes("'period-city-window-glass-v18'"));
   // The lobby flag is set before the share reads it.
   assert.ok(materials.indexOf('lobby = step(3.5, kind) * (1. - hall);') < materials.indexOf('float share = lobby > .5'));
 });

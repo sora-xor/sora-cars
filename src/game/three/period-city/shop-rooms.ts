@@ -79,9 +79,10 @@ vec2 srAtlas(vec2 cell, vec2 local) { return (cell + (local * SR_SIZE + SR_PAD) 
 // What the ray sees inside the room: face 0 the back wall (the painting at \`back\`), 1 a side wall, 2 the ceiling, 3 the floor;
 // \`at\` the hit in the tile's metres (x along, y up, z depth, negative inward), \`dims\` the tile's size in metres.
 // \`aa\`: metres a screen pixel spans on that face (no derivatives here: this runs in non-uniform control flow).
+// \`backDx\`, \`backDy\`: the back wall's screen gradients, already scaled by the frame's mip bias (the trace's caller).
 vec3 srRoomColour(sampler2D tex, float face, vec3 at, vec2 back, vec2 backDx, vec2 backDy, vec2 cell, vec2 dims, float depth,
     float kind, float side, float shelves, float aa) {
-  if (face < .5) return textureGrad(tex, back, backDx * .7071, backDy * .7071).rgb;
+  if (face < .5) return textureGrad(tex, back, backDx, backDy).rgb;
   float s = clamp(-at.z / max(depth, .01), 0., 1.), z = -at.z, y = at.y;
   // The room's own light: the painting's window averaged (its lit goods and walls), never its dark frame.
   vec3 room = textureLod(tex, srAtlas(cell, vec2(.5, .55)), 5.).rgb;
@@ -169,7 +170,15 @@ export const SHOP_ROOM_TRACE = /* glsl */ `
   // The back wall's hit for every fragment, so its gradients (the mip) are smooth across the room's faces.
   vec2 srBackLocal = (srPos.xy + srD.xy * (srDepthM / srIn)) / srDims;
   vec2 srBackUv = srAtlas(srCellId, clamp(srBackLocal, SR_WIN.xy, SR_WIN.zw));
-  vec2 srBackDx = dFdx(srBackUv), srBackDy = dFdy(srBackUv);
+  // Its screen gradients from first derivatives only (GFX-CITY-2, merged-round review: a screen derivative of srBackUv,
+  // itself built from screen derivatives, is a second derivative, undefined in GLSL ES): the glass's own, srLx and srLy,
+  // plus the parallax's change as the ray turns across the pixel, the face's frame and the room's depth held as they are
+  // for the whole face.
+  float srLen = max(length(srP), .01), srInGrows = -srD.z > .02 ? 1. : 0.;
+  vec3 srRx = (srPx - srR * dot(srR, srPx)) / srLen, srRy = (srPy - srR * dot(srR, srPy)) / srLen;
+  vec3 srDx = vec3(dot(srRx, srTn), dot(srRx, srBn), dot(srRx, srN)), srDy = vec3(dot(srRy, srTn), dot(srRy, srBn), dot(srRy, srN));
+  vec2 srBackDx = (srLx + srDepthM * (srDx.xy * srIn + srD.xy * srDx.z * srInGrows) / (srIn * srIn) / srDims) / srScale;
+  vec2 srBackDy = (srLy + srDepthM * (srDy.xy * srIn + srD.xy * srDy.z * srInGrows) / (srIn * srIn) / srDims) / srScale;
   bool srInside = srDepthM > 0. && abs(srDet) > 1e-14 && srD.z < -.02
     && all(greaterThan(srLocal, SR_WIN.xy)) && all(lessThan(srLocal, SR_WIN.zw));
   float srFace = 0., srSide = 0., srAa = .01;

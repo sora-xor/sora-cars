@@ -6,15 +6,16 @@ import { farLights } from './far-lights';
 import { cityWires } from './wires';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
-import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi } from './materials';
+import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi, windowLook } from './materials';
 import { shedSignAbove, shopArt } from './shop-tiles';
 import { shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
 import { kerbSigns, tenantWords } from './kerb-signs';
-import { shopPoolLight, shopPools } from './shop-light';
+import { poolBays, shopPoolLight, shopPools } from './shop-light';
+import { windowSuites } from './window-suites';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
-import { PeriodSkyline, type PeriodDistant } from './skyline';
+import { PeriodSkyline, snowLineCut, type PeriodDistant } from './skyline';
 import { buildStreet } from './street';
 import { setAutumnFoliage } from '../autumn-foliage';
 import { floraMeshes } from './flora';
@@ -46,6 +47,7 @@ export class PeriodCity {
   private readonly fixtureDistances: number[] = [];
   private readonly people: PeriodPeople;
   private skyline: PeriodSkyline | null = null;
+  private skylineFrom: { readonly origin: { readonly lat: number; readonly lon: number } | null; readonly distant?: readonly PeriodDistant[] } | null = null;
   private sky: PeriodSky | null = null;
   private progress = 0;
   private time = 0;
@@ -111,13 +113,45 @@ export class PeriodCity {
     this.rebuild();
   }
   /** Round 25 (shop-light.ts): 1 lays a warm pool of light on the pavement before every lit front after dark; 0 builds the street as
-   * before. Setting it rebuilds the chunks. */
+   * before; 2 (GFX-CITY-2, the default) lays each pool on the drawn kerb where the road bends. Setting it rebuilds the chunks. */
   get shopPools(): number { return shopPools.value; }
   set shopPools(value: number) {
-    const next = value > 0 ? 1 : 0;
+    const next = Number.isFinite(value) ? Math.max(0, Math.min(2, Math.round(value))) : 0;
     if (next === shopPools.value) return;
     shopPools.value = next;
     this.rebuild();
+  }
+  /** GFX-CITY-2 (shop-light.ts poolBays): 1 lays a painted front's pools bay by bay, none before a shutter tile; 0 decides once for the
+   * whole front by its first tile, as before. Setting it rebuilds the chunks. */
+  get poolBays(): number { return poolBays.value; }
+  set poolBays(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === poolBays.value) return;
+    poolBays.value = next;
+    this.rebuild();
+  }
+  /** GFX-CITY-2 (window-suites.ts): 1 lights the upper floors suite by suite (runs of two to four windows sharing a seed); 0 seeds every
+   * window as before. Setting it rebuilds the chunks. */
+  get windowSuites(): number { return windowSuites.value; }
+  set windowSuites(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === windowSuites.value) return;
+    windowSuites.value = next;
+    this.rebuild();
+  }
+  /** GFX-CITY-2 (materials.ts windowLook), live: x the rooms' brightness and colour ladder, y the room drawn at medium size, the sash and
+   * warm atlas rooms, z the dusk lift. 0 in each as before. */
+  get windowLook(): THREE.Vector3 { return windowLook.value; }
+  /** GFX-CITY-2 (skyline.ts snowLineCut): 1 cuts the far mountains' faces along one snow line; 0 colours whole faces as before.
+   * Setting it rebuilds the skyline. */
+  get snowLineCut(): number { return snowLineCut.value; }
+  set snowLineCut(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === snowLineCut.value) return;
+    snowLineCut.value = next;
+    if (!this.skyline || !this.skylineFrom) return;
+    this.group.remove(this.skyline.group); this.skyline.dispose();
+    this.skyline = new PeriodSkyline(this.skylineFrom.origin, this.skylineFrom.distant); this.group.add(this.skyline.group);
   }
   /** The pools' light, live (shop-light.ts shopPoolLight): x at the facade, y its fall to the kerb, z the ends' fade, w the kerb face's share. */
   get shopPoolLight(): THREE.Vector4 { return shopPoolLight.value; }
@@ -204,6 +238,7 @@ export class PeriodCity {
     this.group.add(this.people.mesh, this.people.shadows);
     this.sky = new PeriodSky(this.layout, this.emblemUrl); this.group.add(this.sky.group);
     if (options.origin || options.distant?.length) {
+      this.skylineFrom = { origin: options.origin ?? null, distant: options.distant };
       this.skyline = new PeriodSkyline(options.origin ?? null, options.distant); this.group.add(this.skyline.group);
     }
     this.group.userData.periodCityStats = { lots: this.layout.lots.length, ...this.layout.stats };
@@ -211,7 +246,7 @@ export class PeriodCity {
 
   clear(): void {
     setAutumnFoliage(0);
-    this.skyline?.dispose(); this.skyline = null;
+    this.skyline?.dispose(); this.skyline = null; this.skylineFrom = null;
     this.sky?.dispose(); this.sky = null;
     for (const chunk of this.chunks.values()) this.dispose(chunk);
     this.chunks.clear(); this.layout = null; this.people.clear(); this.group.clear();
@@ -330,7 +365,7 @@ export class PeriodCity {
     const origin = lots[0] ?? { x: 0, z: 0 };
     const builder = new CityMeshBuilder(origin.x, origin.z, this.buildWithWorldGi), fixtures: CityFixture[] = [];
     builder.snow = this.snow; builder.signs = this.signs;
-    for (const lot of lots) buildLot(builder, lot, fixtures);
+    for (const lot of lots) buildLot(builder, lot, fixtures, layout.course);
     buildOpenGround(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength, this.snow);
     buildStreet(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength);
     const group = new THREE.Group();

@@ -304,6 +304,18 @@ test('round twenty-two shops: by day the fronts are the daylight painting, by ni
   // tests/finish-pass-r25-city.test.ts; every other fragment reads it as round 22 did, still only under this branch.)
   assert.ok(materials.includes('if (shopDayWeight > 0.) {'));
   assert.ok(materials.includes(' = texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;'));
+  // Every read of the daylight atlas lies inside that branch's braces (merged-round review: checked apart, a sample moved
+  // above the branch still passed).
+  const open = materials.indexOf('if (shopDayWeight > 0.) {') + 'if (shopDayWeight > 0.) '.length;
+  let close = open;
+  for (let depth = 0; close < materials.length; close++) {
+    if (materials[close] === '{') depth++;
+    else if (materials[close] === '}' && --depth === 0) break;
+  }
+  for (const m of materials.matchAll(/cityShopDayMap\b/g)) {
+    if (/uniform sampler2D cityShopDayMap|uniforms\.cityShopDayMap|cityShopDayMap = /.test(materials.slice(Math.max(0, m.index! - 24), m.index! + 20))) continue;
+    assert.ok(m.index! > open && m.index! < close, `the daylight atlas read at ${m.index} lies inside the branch (${open}..${close})`);
+  }
   assert.ok(materials.includes('diffuseColor.rgb = mix(diffuseColor.rgb, shopDayPaint * cityShopDay.z, shopDayness);'));
   assert.equal(materials.split('texture2D(cityShopDayMap').length - 1, 1, 'the daylight atlas is sampled in one place');
   assert.ok(!/shopDayWeight\s*=[^;]*(vColor|vMapUv|shopPaint|shopLum)/.test(materials), 'the weight depends on uniforms only');

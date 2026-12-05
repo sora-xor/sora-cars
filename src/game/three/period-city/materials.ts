@@ -17,6 +17,31 @@ import { decorateWorldGi, shareWorldGiUniforms, WORLD_GI_GLSL } from '../world-g
  * z cool (TV) share of lit homes, w ground-floor (shop) share.
  */
 const windows = { value: new THREE.Vector4(0, 0, 0, 0) };
+/**
+ * GFX-CITY-2 (docs/graphics-r25/city.md): the upper floors' rooms at night and dusk, live; 0 in each reproduces the frame
+ * before. x: each lit room's brightness and colour from a ladder (WINDOW_LADDER: dim rooms in deep tungsten, ordinary
+ * and bright ones; a share of the offices and homes fluorescent), its spill on the wall alike. y: the room drawn in a pane
+ * too small for the interiors atlas (a lit ceiling over a dark furnishing, an office's ceiling tube over its desks, drawn
+ * curtains, blinds, frosted glass) inside a dark sash at least WINDOW_SASH scene pixels wide, and a large pane's atlas
+ * room warmed to its lamp's colour. z: the dusk lift (windowDuskWeight: the upper floors' lit share raised toward
+ * WINDOW_DUSK.share and their light by WINDOW_DUSK.gain while the city's night stands between dusk and full night).
+ */
+export const windowLook = { value: new THREE.Vector3(1, 1, 1) };
+/** The upper floors at dusk (windowLook.z): Tokyo's dusk lit .455 of them at 1.13, fewer and dimmer than at night or sunrise.
+ * The gain stays low: at 1.3, and still at 1.15 with the ladder's bright rooms at 1.2, they went into the tone map's shoulder
+ * and read cream (world.ts WINDOW_LIGHTS). */
+export const WINDOW_DUSK = { share: .6, gain: 1.05 } as const;
+/** How far the city's night factor (cityNight) stands at dusk: 1 from .4 to .75 (the dusk scenes: .52-.63), 0 by day and at full night (1.08). */
+export function windowDuskWeight(night: number): number {
+  return THREE.MathUtils.smoothstep(night, .15, .4) * (1 - THREE.MathUtils.smoothstep(night, .75, 1));
+}
+/** The upper floors' lit share and light under the dusk lift `lift` (windowLook.z; 0 gives the share clamped and 1, as before). */
+export function windowDuskLift(upper: number, night: number, lift: number): [share: number, gain: number] {
+  const dusk = Math.min(1, Math.max(0, lift)) * windowDuskWeight(Math.max(0, night)), lit = THREE.MathUtils.clamp(upper, 0, 1);
+  return [lit + Math.max(0, WINDOW_DUSK.share - lit) * dusk, 1 + (WINDOW_DUSK.gain - 1) * dusk];
+}
+/** The upper floors' light against the shop fronts' (glass shader and wall spill): 1, raised at dusk (windowLook.z). */
+const upperGain = { value: 1 };
 const lamps = { value: 1 };
 /** Landmark floodlighting: on with the night's lights, off toward sunrise. */
 const flood = { value: 0 };
@@ -32,7 +57,10 @@ let signMaterial: THREE.MeshStandardMaterial | undefined;
 
 export function setPeriodCityLighting(upper: number, ground: number, gain: number, cool: number, signs: number, lampGain: number, floodlights = 0): void {
   flood.value = Math.max(0, floodlights);
-  windows.value.set(THREE.MathUtils.clamp(upper, 0, 1), Math.max(0, gain), THREE.MathUtils.clamp(cool, 0, 1), THREE.MathUtils.clamp(ground, 0, 1));
+  // GFX-CITY-2: at dusk more of the upper floors come on, and brighter (windowLook.z).
+  const [lit, liftGain] = windowDuskLift(upper, signs, windowLook.value.z);
+  windows.value.set(lit, Math.max(0, gain), THREE.MathUtils.clamp(cool, 0, 1), THREE.MathUtils.clamp(ground, 0, 1));
+  upperGain.value = liftGain;
   cityGroundLights.value = THREE.MathUtils.clamp(ground, 0, 1);
   lamps.value = Math.max(0, lampGain);
   // Lit boards stay readable under the night grade's contrast (refine round 4: the concept's signs read in the
@@ -132,6 +160,17 @@ const wallNightCut = { value: .6 };
  */
 export const wallGi = { value: new THREE.Vector4(.3, .22, .5, .85) };
 /**
+ * GFX-CITY-2, the upper rooms' ladder (windowLook.x): below `dim` of the rooms' hash a room is lit at `dimLevel`, below
+ * `bright` at `level`, the rest at `brightLevel` (the light's last factor; before, .7 to 1 by the old level hash, a mean of
+ * .85, which the ladder keeps); of the rest, `officeTubes` of the offices and `homeTubes` of the homes are fluorescent, never
+ * above `level` (a third of the offices already burn round 25's paler tone: at .3 more, half the office rooms read cream).
+ */
+export const WINDOW_LADDER = { dim: .22, dimLevel: .42, bright: .8, level: .95, brightLevel: 1.05, officeTubes: .1, homeTubes: .12 } as const;
+/** GFX-CITY-2 (windowLook.y): the share of the homes' rooms with curtains drawn, then (up to `frosted`) of frosted glass; of the offices', blinds. */
+export const WINDOW_TREATMENTS = { curtains: .2, frosted: .3, blinds: .28 } as const;
+/** GFX-CITY-2 (windowLook.y): a lit pane's sash and bars, in scene pixels (two to an art cell). */
+export const WINDOW_SASH = 1.6;
+/**
  * Whether a pane is lit, as the glass shader decides it (seed and WINDOW_KIND against the night's lit shares), and its
  * light's tone: the wall round a window glows only while the window does.
  */
@@ -145,6 +184,32 @@ vec3 cityWindowTone(float seed, float kind) {
   float level = fract(seed * 7.31 + .37), hue = fract(seed * 13.71 + .11);
   vec3 warm = level < .4 ? vec3(1., .4, .11) : level < .8 ? vec3(1., .46, .15) : vec3(1., .53, .21);
   return kind > .5 && kind < 1.5 && hue < .3 ? vec3(1., .58, .3) : kind < .5 && hue < cityWindows.z * .5 ? vec3(.4, .45, .9) * .7 : warm;
+}
+// GFX-CITY-2: an upper room's colour and brightness (homes and offices; windowLook.x), from hashes of its seed that a
+// suite's near-equal seeds do not share. A dim room is lit from a lamp at its back, deep tungsten; a share of the rooms
+// burn fluorescent tubes, a paler warm light (never blue: the grade turns it lilac; never white: the shoulder turns it
+// grey-cream); a TV-lit home keeps its blue.
+vec4 cityWindowLadder(float seed, float kind, vec3 tone) {
+  float r = fract(seed * 517.37 + .13), c = fract(seed * 911.71 + .57);
+  float level = r < ${WINDOW_LADDER.dim.toFixed(3)} ? ${WINDOW_LADDER.dimLevel.toFixed(3)} : r < ${WINDOW_LADDER.bright.toFixed(3)} ? ${WINDOW_LADDER.level.toFixed(3)} : ${WINDOW_LADDER.brightLevel.toFixed(3)};
+  bool tv = kind < .5 && fract(seed * 13.71 + .11) < cityWindows.z * .5;
+  vec3 t = tone;
+  if (!tv && level < .5) t = vec3(1., .36, .09);
+  else if (!tv && c < (kind > .5 ? ${WINDOW_LADDER.officeTubes.toFixed(3)} : ${WINDOW_LADDER.homeTubes.toFixed(3)})) {
+    // A tube room never at the bright level: pale and bright, it went into the grade's shoulder and read grey-white.
+    t = kind > .5 ? vec3(1., .6, .34) : vec3(1., .62, .36); level = min(level, ${WINDOW_LADDER.level.toFixed(3)});
+  }
+  return vec4(t, level);
+}
+// The spill's light: an upper room's ladder colour and level (against the ordinary room's), and the dusk lift.
+vec3 cityWindowSpill(float seed, float kind) {
+  vec3 tone = cityWindowTone(seed, kind);
+  if (kind > 1.5) return tone;
+  if (cityWindowLook.x > 0.) {
+    vec4 ladder = cityWindowLadder(seed, kind, tone);
+    tone = mix(tone, ladder.rgb * (ladder.w / ${WINDOW_LADDER.level.toFixed(3)}), min(cityWindowLook.x, 1.));
+  }
+  return tone * cityUpperGain;
 }`;
 /** Place the street-lamp heads whose light washes the facades beside them after dark (world.ts, every frame). */
 export function setPeriodCityLampHeads(heads: readonly THREE.Vector3[]): void {
@@ -157,6 +222,7 @@ function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number,
   material.onBeforeCompile = shader => {
     shader.uniforms.cityNight = cityNight; shader.uniforms.citySheetRust = sheetRust;
     shareWorldGiUniforms(shader); shader.uniforms.cityWallGi = wallGi; shader.uniforms.cityWindows = windows; shader.uniforms.cityLobbyShare = lobbyShare;
+    shader.uniforms.cityWindowLook = windowLook; shader.uniforms.cityUpperGain = upperGain;
     shader.uniforms.cityWallDirectCut = wallDirectCut; shader.uniforms.cityWallGoldenCut = wallGoldenCut;
     shader.uniforms.cityLampHeads = cityLampHeads; shader.uniforms.cityLampWash = lampWash; shader.uniforms.cityGroundLights = cityGroundLights;
     shader.uniforms.cityWallAmbient = wallAmbient; shader.uniforms.cityWallSlate = wallSlate; shader.uniforms.cityWallNightCut = wallNightCut;
@@ -165,7 +231,7 @@ function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number,
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityPattern = cityPattern; vCitySpill = citySpill;\nvCityWorld = (modelMatrix * vec4(transformed, 1.)).xyz; vCityWorldNormal = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', 'uniform float cityNight; uniform float cityWallDirectCut; uniform float cityWallGoldenCut; uniform vec4 cityLampHeads[6]; uniform float cityLampWash; uniform float cityGroundLights; uniform vec3 cityWallAmbient; uniform float cityWallSlate; uniform float cityWallNightCut; uniform float citySheetRust;\nvarying float vCityPattern; varying vec4 vCitySpill; varying vec3 vCityWorld; varying vec3 vCityWorldNormal;\n'
-        + 'uniform vec4 cityWallGi; uniform vec4 cityWindows; uniform float cityLobbyShare; vec3 cityGiPigment;\n' + WORLD_GI_GLSL + WINDOW_LIT_GLSL + '\n'
+        + 'uniform vec4 cityWallGi; uniform vec4 cityWindows; uniform float cityLobbyShare; uniform vec3 cityWindowLook; uniform float cityUpperGain; vec3 cityGiPigment;\n' + WORLD_GI_GLSL + WINDOW_LIT_GLSL + '\n'
         + 'float cityWallHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }\n'
         + 'float cityWallNoise(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);'
         + ' return mix(mix(cityWallHash(i), cityWallHash(i + vec2(1., 0.)), u.x), mix(cityWallHash(i + vec2(0., 1.)), cityWallHash(i + vec2(1., 1.)), u.x), u.y); }\nvoid main() {')
@@ -304,13 +370,13 @@ function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number,
           totalEmissiveRadiance += diffuseColor.rgb * cityGiLift * soraGiFill * soraGiLevel.y;
           if (vCitySpill.z > .5 && soraGiLevel.z > 0.) {
             float cityGiKind = vCitySpill.z - 1., cityGiReach = max(1. - length(vCitySpill.xy), 0.);
-            vec3 cityGiSpilled = cityWindowTone(vCitySpill.w, cityGiKind) * (cityWindowLit(vCitySpill.w, cityGiKind) * cityGiReach * cityGiReach
+            vec3 cityGiSpilled = cityWindowSpill(vCitySpill.w, cityGiKind) * (cityWindowLit(vCitySpill.w, cityGiKind) * cityGiReach * cityGiReach
               * soraGiLevel.z * (cityGiKind > 1.5 && cityGiKind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * .5);
             totalEmissiveRadiance += mix(diffuseColor.rgb, cityGiPigment, cityWallGi.w) * cityGiSpilled;
           }
         }`);
   };
-  material.customProgramCacheKey = () => `${name}-v19`;
+  material.customProgramCacheKey = () => `${name}-v20`;
   return material;
 }
 
@@ -326,13 +392,15 @@ function glassMaterial(interiors: { readonly texture: THREE.Texture; readonly re
   material.onBeforeCompile = shader => {
     shader.uniforms.cityWindows = windows; shader.uniforms.cityNight = cityNight; shader.uniforms.cityHallGlazing = hallGlazingDetail;
     shader.uniforms.cityLobbyShare = lobbyShare;
+    shader.uniforms.cityWindowLook = windowLook; shader.uniforms.cityUpperGain = upperGain;
     shader.uniforms.cityInteriors = { value: interiors?.texture ?? null };
     shader.uniforms.cityInteriorsReady = interiors?.ready ?? { value: 0 };
     shader.vertexShader = shader.vertexShader
       .replace('void main() {', 'attribute vec2 cityWindow; varying vec2 vCityWindow; varying vec2 vCityPane;\nvoid main() {')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityWindow = cityWindow; vCityPane = uv;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform vec4 cityWindows; uniform float cityNight; uniform float cityHallGlazing; uniform float cityLobbyShare; uniform sampler2D cityInteriors; uniform float cityInteriorsReady;\nvarying vec2 vCityWindow; varying vec2 vCityPane;\nvoid main() {')
+      .replace('void main() {', 'uniform vec4 cityWindows; uniform float cityNight; uniform float cityHallGlazing; uniform float cityLobbyShare; uniform sampler2D cityInteriors; uniform float cityInteriorsReady;\n'
+        + 'uniform vec3 cityWindowLook; uniform float cityUpperGain;\n' + WINDOW_LIT_GLSL + '\nvarying vec2 vCityWindow; varying vec2 vCityPane;\nvoid main() {')
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
       {
         float seed = vCityWindow.x, kind = vCityWindow.y;
@@ -364,6 +432,13 @@ function glassMaterial(interiors: { readonly texture: THREE.Texture; readonly re
           // Offices sometimes a paler fluorescent, still warm (the concept has no blue-white panes); a few homes the TV's blue, dimmer.
           // Refine round 4: the office tone warmer still, as a cutscene-style repaint keeps every window amber.
           vec3 tone = kind > .5 && kind < 1.5 && hue < .3 ? vec3(1., .58, .3) : kind < .5 && hue < cityWindows.z * .5 ? vec3(.4, .45, .9) * .7 : warm;
+          // GFX-CITY-2 (windowLook.x): an upper room's colour and brightness from the ladder.
+          float upperRoom = lobby < .5 && kind < 1.5 ? 1. : 0., roomLevel = mix(.7, 1., level);
+          vec2 paneCell = max(fwidth(pane), vec2(1e-4));
+          if (cityWindowLook.x > 0. && upperRoom > .5) {
+            vec4 ladder = cityWindowLadder(seed, kind, tone);
+            tone = mix(tone, ladder.rgb, min(cityWindowLook.x, 1.)); roomLevel = mix(roomLevel, ladder.w, min(cityWindowLook.x, 1.));
+          }
           // Held under the tone map's shoulder, so the light stays amber and the silhouettes stay dark against it.
           // A shop front's flat glow at .2 (refine round 4; was .5): over the room seen through it, it read as an
           // orange fog, where the repaints draw the stall and the people inside at a lamp-lit middle tone.
@@ -424,6 +499,38 @@ function glassMaterial(interiors: { readonly texture: THREE.Texture; readonly re
           }
           glow *= 1. - silhouette * .88;
           glow = mix(glow, overlay, overlayMask);
+          // GFX-CITY-2 (windowLook.y): one broad cue per room where the pane is too small for the interiors atlas. Homes: now and
+          // then curtains drawn across or frosted glass, else the ceiling's light over the room; offices: now and then blinds, else
+          // a fluorescent tube under the ceiling over a dark row of desks whose tops catch it.
+          if (cityWindowLook.y > 0. && upperRoom > .5 && room < 1.) {
+            float treat = fract(seed * 331.7 + .29), cloth = fract(seed * 613.1 + .71), lum = dot(tone, vec3(.3, .55, .15));
+            vec3 drawn = glow;
+            if (kind < .5 && treat < ${WINDOW_TREATMENTS.curtains.toFixed(3)}) {
+              // Lit fabric over the whole pane, its folds (drawn only while a fold spans six scene pixels), and the brighter gap.
+              vec3 fabric = (cloth < .5 ? vec3(1., .74, .5) : cloth < .8 ? vec3(1., .56, .44) : vec3(.8, .86, .52)) * lum;
+              float folds = 1. - .2 * (.5 + .5 * sin(pane.x * 31. + seed * 40.)) * smoothstep(6., 10., .2 / paneCell.x);
+              float gap = 1. - smoothstep(0., max(.04, paneCell.x * 1.5), abs(pane.x - .35 - cloth * .3));
+              drawn = fabric * .62 * folds * mix(.82, 1.04, pane.y) + tone * .32 * gap;
+            } else if (kind < .5 && treat < ${WINDOW_TREATMENTS.frosted.toFixed(3)}) {
+              // Frosted glass (a stair's, a bathroom's): an even glow, no room.
+              drawn = tone * .48 * mix(.88, 1., pane.y);
+            } else if (kind > .5 && treat < ${WINDOW_TREATMENTS.blinds.toFixed(3)}) {
+              // Venetian blinds, lowered all the way or half; a slat under four scene pixels is drawn as the slats' mean.
+              float lowered = treat < ${(WINDOW_TREATMENTS.blinds / 2).toFixed(3)} ? .5 : 0.;
+              float slat = step(.42, fract(pane.y * 9.)), shade = mix(.6, mix(.34, .86, slat), smoothstep(4., 7., (1. / 9.) / paneCell.y));
+              if (pane.y > lowered) drawn = tone * .58 * shade * mix(.86, 1.04, pane.y);
+            } else {
+              drawn = glow * mix(.6, 1., smoothstep(.2, .82, pane.y));
+              if (kind > .5) {
+                float desk = step(pane.y, .27) * (1. - overlayMask) * (1. - silhouette), top = desk * step(.22, pane.y);
+                drawn = mix(drawn, tone * .05, desk * (1. - top) * .9);
+                drawn = mix(drawn, tone * .42, top);
+                float tube = step(abs(pane.y - .88), max(.028, paneCell.y * .9)) * step(abs(pane.x - .5), .36);
+                drawn = mix(drawn, vec3(1., .93, .78) * .95, tube);
+              }
+            }
+            glow = mix(glow, drawn, min(cityWindowLook.y, 1.) * (1. - room));
+          }
           // The evening sky caught in the upper glass in soft streaks, a little lighter and pinker, as the concept
           // paints its windows; behind the silhouettes, never over them.
           // Fainter after dark (refine round 4): the room, not the glass's glare, carries a night window.
@@ -452,6 +559,10 @@ function glassMaterial(interiors: { readonly texture: THREE.Texture; readonly re
             // A lobby's room amber (refine round 4): its fluorescent office read salmon-pink behind the glass, where
             // the repaints' lobbies glow warm.
             if (lobby > .5) inside *= vec3(1.1, .84, .58);
+            // GFX-CITY-2 (windowLook.y): an upper room's atlas image in its own lamp's colour, its lightness kept: under the night grade
+            // its white walls read lilac and pink, where the paintings' rooms glow golden.
+            if (cityWindowLook.y > 0. && upperRoom > .5)
+              inside = mix(inside, tone * (dot(inside, vec3(.3, .55, .15)) / max(dot(tone, vec3(.3, .55, .15)), .1)), .6 * min(cityWindowLook.y, 1.));
             glow = mix(glow, inside, room);
           }
           // A hall's glazing (finish pass, round nine): a station concourse, a pachinko parlour or a warehouse floor behind
@@ -498,14 +609,22 @@ function glassMaterial(interiors: { readonly texture: THREE.Texture; readonly re
           }
           // Every window its cross mullion.
           if (lobby < .5 && kind < 1.5 && (abs(pane.x - .5) < .035 || abs(pane.y - .64) < .03)) glow *= .06;
+          // GFX-CITY-2 (windowLook.y): a dark sash round the pane and its bars at least WINDOW_SASH scene pixels wide (the cross's .035
+          // of a pane falls under a pixel past a few metres), faded out where the pane spans under 10 scene pixels.
+          if (cityWindowLook.y > 0. && upperRoom > .5) {
+            float edge = min(min(pane.x, 1. - pane.x) / paneCell.x, min(pane.y, 1. - pane.y) / paneCell.y);
+            float bars = min(abs(pane.x - .5) / paneCell.x, abs(pane.y - .64) / paneCell.y);
+            float sash = (1. - smoothstep(${(WINDOW_SASH - .5).toFixed(2)}, ${(WINDOW_SASH + .5).toFixed(2)}, min(edge, bars))) * smoothstep(10., 18., spanned);
+            glow *= 1. - .9 * sash * min(cityWindowLook.y, 1.);
+          }
           // A lit room shows through the glass: no mirror of the dusk sky over it, and its own light carries it.
           metalnessFactor = 0.; roughnessFactor = .9;
           diffuseColor.rgb *= .12;
-          totalEmissiveRadiance += glow * cityWindows.y * mix(.7, 1., level);
+          totalEmissiveRadiance += glow * cityWindows.y * roomLevel * (upperRoom > .5 ? cityUpperGain : 1.);
         }
       }`);
   };
-  material.customProgramCacheKey = () => 'period-city-window-glass-v17';
+  material.customProgramCacheKey = () => 'period-city-window-glass-v18';
   return material;
 }
 
@@ -871,9 +990,12 @@ function shopTileMaterial(url: string | undefined, dayUrl?: string, peopleUrl?: 
     material.userData.warmTextures = [day];
   } else settleDay();
   // Round 25: the people standing inside the shops (shop-rooms.ts). Without them the rooms stand empty.
+  // GFX-CITY-2 (merged-round review, C6): an optional strip, loaded by an image element outside the scene's managed
+  // downloads: through them a missing file counted as a failed download and the cover said "Loading stopped" while the
+  // race went on preparing. 96 KB, so the progress bar loses nothing to speak of.
   let people: THREE.Texture | null = null;
   if (peopleUrl) {
-    people = new ManagedTextureLoader().load(peopleUrl, () => { shopPeopleLoaded.value = 1; });
+    people = new THREE.TextureLoader().load(peopleUrl, () => { shopPeopleLoaded.value = 1; }, undefined, () => undefined);
     people.colorSpace = THREE.SRGBColorSpace; people.name = 'SORA shop customers';
     material.userData.warmTextures = [...(material.userData.warmTextures ?? []), people];
   }
@@ -890,6 +1012,8 @@ uniform vec3 cityShopWall;\n${SHOP_ROOM_DECLARATIONS}\nvoid main() {`)
       .replace('#include <map_fragment>', '')
       .replace('#include <color_fragment>', /* glsl */ `${SHOP_ROOM_TRACE}
       vec4 shopPaint = texture2D(map, vMapUv, cityShopLight.w);
+      // The back wall's gradients at the frame's mip bias (merged-round review: it kept a fixed -0.5 as the bias moved).
+      srBackDx *= exp2(cityShopLight.w); srBackDy *= exp2(cityShopLight.w);
       // Round 25: seen into its room (shop-rooms.ts), the painting is the back wall, flanked by shelves, tubes and floor,
       // and a customer may stand between. A figure's own colour is held under a lamp's (a white shirt is no light).
       if (srInside) shopPaint.rgb = srRoomColour(map, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srKind, srSide, cityShopRoom.w, srAa);
@@ -943,7 +1067,7 @@ uniform vec3 cityShopWall;\n${SHOP_ROOM_DECLARATIONS}\nvoid main() {`)
 reflectedLight.directDiffuse *= (1. - clamp(cityNight, 0., 1.) * cityShopLight.z) * (1. - cityWallGoldenCut * cityShopDay.w * shopDayness);
 reflectedLight.indirectDiffuse *= 1. - clamp(cityNight, 0., 1.) * .7;`);
   };
-  material.customProgramCacheKey = () => 'period-city-shop-fronts-v12';
+  material.customProgramCacheKey = () => 'period-city-shop-fronts-v13';
   return material;
 }
 
