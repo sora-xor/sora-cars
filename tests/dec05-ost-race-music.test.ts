@@ -5,7 +5,7 @@ import { ARCADE_REAL_MAX_TICKS } from '../src/game/drive/course';
 import { DRIVE_HZ } from '../src/game/drive/race';
 import { createRace } from '../src/game/engine';
 import { MUSIC_LIBRARY, makeScore, type MusicScore, type ScoreNote } from '../src/game/music-score';
-import { continuation, landingNotes, nextBoundary, RACE_SECONDS, raceEdit, raceEntry, RaceMusic, shiftAt, songOf, type RaceLanding, type RaceMusicView } from '../src/game/race-music';
+import { AHEAD_SECONDS, continuation, landingNotes, nextBoundary, RACE_SECONDS, raceEdit, raceEntry, RaceMusic, shiftAt, songOf, type RaceLanding, type RaceMusicView } from '../src/game/race-music';
 import { RETRY_CUE_TRACK, STORY_MENU_TRACK } from '../src/game/story-place-themes';
 
 const CIRCUITS = [0, 1, 2], SHOWDOWN = MUSIC_LIBRARY.findIndex(song => song.file === 'outrun-the-dawn'), WORKSHOP = MUSIC_LIBRARY.findIndex(song => song.file === 'soramotos-workshop');
@@ -18,9 +18,10 @@ const mod = (value: number, size: number) => ((value % size) + size) % size;
 test('the race edit plays the intro once, then never drops back into it for the length of a race', () => {
   for (const index of RACE_SONGS) {
     const edit = raceEdit(index), song = makeScore(index), bpm = song.bpm;
-    // The intro plays under the countdown; from GO (beat 32) the edit outlasts a local race at its time limit.
-    assert.equal(RACE_SECONDS, ARCADE_REAL_MAX_TICKS / DRIVE_HZ);
-    assert.ok((edit.score.beats - 32) * 60 / bpm >= RACE_SECONDS, `${song.name}: the edit outlasts a race at the time limit`);
+    // The intro plays under the countdown; from GO (beat 32) the edit outlasts a local race at its time limit, and as
+    // long again for a hidden tab, when the game loop cannot splice.
+    assert.equal(RACE_SECONDS, ARCADE_REAL_MAX_TICKS / DRIVE_HZ); assert.equal(AHEAD_SECONDS, 2 * RACE_SECONDS);
+    assert.ok((edit.score.beats - 32) * 60 / bpm >= AHEAD_SECONDS, `${song.name}: the edit outlasts a race at the time limit`);
     assert.equal(songOf(index), songOf(index), 'the song is composed once');
     assert.deepEqual(notesIn(edit.score, 0, 32).map(note => [note.beat, note.pitch, note.channel]), notesIn(song, 0, 32).map(note => [note.beat, note.pitch, note.channel]), 'the intro as written');
     // Every bar after the intro keeps the band: a kick and a bass note (the intro's first bars and the sparse middle have neither).
@@ -210,7 +211,7 @@ test('a long pause or a slow last lap splices in another cycle instead of wrappi
   audio.context.currentTime += (entry.beats - 20) * 60 / bpm; music.frame();
   const extended = audio.score!;
   assert.notEqual(extended, entry); assert.match(music.log.at(-1)!.detail!, /^racing /);
-  assert.ok(extended.beats > 20 + 120, 'a whole cycle follows');
+  assert.ok((extended.beats - 20) * 60 / bpm >= AHEAD_SECONDS, 'another ten minutes follow');
   // The copy runs to the old score's end, then the verse returns (with its kick and bass), not the intro.
   const song = songOf(0);
   assert.deepEqual(notesIn(extended, 20, 24).map(note => [note.channel, note.pitch]), notesIn(song, 32, 36).map(note => [note.channel, note.pitch]));
@@ -229,9 +230,14 @@ test('a switch built while the clock moved is rebuilt at the new position', () =
   // The clock jumps by 0.4 s after the director first reads it, as if the build had stalled.
   let reads = 0; const base = audio.context.currentTime;
   Object.defineProperty(audio.context, 'currentTime', { get: () => base + (reads++ > 0 ? .4 : 0), configurable: true });
+  const entry = audio.score!;
   car.finishTick = 3000; music.frame();
-  const expected = ((base + .4 + .08) - (10 + .08)) * audio.score!.bpm / 60;
+  const expected = ((base + .4 + .08) - (10 + .08)) * entry.bpm / 60, coda = audio.score!;
   assert.ok(Math.abs(Number(music.log.at(-1)!.detail!.split(' ')[1]!.split('->')[0]) - expected) < .01, 'the coda starts from where the music is when it is selected');
+  // The selected score itself was rebuilt there: it opens with the notes the entry plays from that position
+  // (the coda's boundary is at least a beat later).
+  const copied = notesIn(entry, expected, expected + 1);
+  assert.ok(copied.length > 0 && copied.every(note => coda.notes.some(copy => same(copy, { ...note, beat: note.beat - expected }))));
 });
 
 test('after a race, screens without their own song take home’s circuit, and only the settings jukebox counts as a choice', () => {
@@ -243,6 +249,9 @@ test('after a race, screens without their own song take home’s circuit, and on
   assert.equal(audio.calls.at(-1), 'track:2', 'the race history plays the circuit instead of the coda’s silence');
   host.view = 'settings'; music.frame(); music.frame();
   assert.equal(music.state.radio, null, 'the director’s own change is not a jukebox pick');
+  // Ending a scene on the way into the settings restores its song: that is not a pick either.
+  host.view = 'cutscene'; music.frame(); host.view = 'settings'; audio.setTrack(5); music.frame();
+  assert.equal(music.state.radio, null, 'a change that arrives with the view is not a jukebox pick');
   audio.setTrack(11); music.frame(); assert.equal(music.state.radio, 11);
   host.view = 'cutscene'; music.frame(); audio.setCutsceneCue({ key: 'intro', track: 4 }); music.frame();
   assert.equal(music.state.radio, null, 'a story scene changing the music ends the jukebox choice');
