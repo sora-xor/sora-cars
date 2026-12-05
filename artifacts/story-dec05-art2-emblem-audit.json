@@ -41,6 +41,13 @@
       "visuallyInspected": true,
       "hasRecognizableReferenceGeometry": true,
       "placement": "Aki's overalls, Ren's sleeve, the mug and the wall poster (unchanged, dimmer)"
+    },
+    {
+      "path": "public/assets/story/beats/garage-blackout-v3.png",
+      "sha256": "354d01819106f35f0cbbc4c1dd04732bbcc0f6362028d4a120841718a3066663",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "shutter sign, car door, red toolbox, mug, cassette, Aki's sleeve (unchanged) and Jun's chest patch (new)"
     }
   ]
 }

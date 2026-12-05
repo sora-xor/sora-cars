@@ -94,6 +94,25 @@
       "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247cd-6375-7781-a68d-498eda0a78fe/exec-f292d4f4-a800-444d-ae9a-300cc2c47752.png",
       "postprocess": "The original PNG carries an alpha channel (about 220/255 over the picture, about 85 along the bottom fade). The edited RGB was given the original's alpha channel unchanged (apply-alpha: edited RGB + original alpha), so the cut composites over the cutscene background exactly as before.",
       "sha256": "8dd89dd6493ae3c7265287d2d145418f3bb2b96ae9e1f3faee04372bea0c8974"
+    },
+    {
+      "id": "ch08-intro-jun-flashlight",
+      "file": "public/assets/story/beats/garage-blackout-v3.png",
+      "original": "public/assets/story/beats/garage-blackout-v2.png",
+      "cut": "ch08-intro[0]",
+      "lines": "ch08-intro lines 1-2 (Aki; Jun: open the bottom of the toolbox)",
+      "mapped": true,
+      "defect": "The flashlight holder at the bench was Yui, but Jun speaks line 2 and is beside Aki in the next shot.",
+      "change": "Jun (teal work jacket with the chest patch) now sits at the bench with the flashlight and looks up at Aki; the rest of the blackout garage is unchanged.",
+      "references": [
+        "public/assets/story/beats/garage-blackout-v2.png",
+        "public/assets/story/beats/fathers-notebook-reaction-v2.png",
+        "public/assets/story/beats/fathers-notebook-v2.png",
+        "public/assets/branding/sora-emblem-source.png"
+      ],
+      "prompt": "Use your built-in image_gen tool (not code, not Python) to make exactly ONE edited image: an edit of the FIRST attached image (a 1672x941 SORA CARS story cutscene painting set in Japan, 1986), keeping the same 1672x941 framing. Do not create, edit or touch any files yourself. When done, reply with only the absolute path of the generated PNG.\n\nTHIS IS A MINIMAL CORRECTION EDIT of an approved painting. Keep everything that is not named below exactly as it is: composition, camera, every other person (faces, hair, clothes, pose), props, colours, lighting, background and the fine hand-painted pixel-art texture. Change ONLY the item(s) listed. Any SORA emblem that is visible must stay the exact emblem (red circle, two equal straight white bars, a short connector only between them, two straight legs cutting through the circle's lower rim), centred on its object. Period: 1986 — nothing later.\nITEMS TO CHANGE:\n1. The person sitting at the workbench on the right holding a small flashlight over the papers is drawn as Yui (a young woman with a long ponytail in a mustard jacket). In this moment it must be JUN, the crew's mechanic and musician, exactly as he looks in the second attachment: a young man with short, tousled dark hair, wearing a teal work jacket over a light T-shirt, with the round SORA patch on the chest of the jacket. Replace Yui with Jun in the same place, size, pose and lighting: he sits at the bench holding the same small flashlight, its warm beam on the papers, and he has looked up toward Aki with a gentle, knowing expression, his free hand resting on the bench near the red SORA toolbox. Keep Aki (seated on the stool at left, red overalls, chin in hand), the white car, the open shutter, the rainy night outside, the bench clutter, the dark blackout lighting and every SORA emblem exactly as they are.\nAttachments: (1) the painting to edit, (2) a painting of Jun (teal work jacket) from the next moment of this scene, (3) the following shot of the same scene, (4) the exact SORA emblem.\n",
+      "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247d0-8eea-74a2-bd45-f41c98dc36a9/exec-afc2660a-1338-447d-9418-839b51ca3c10.png",
+      "sha256": "354d01819106f35f0cbbc4c1dd04732bbcc0f6362028d4a120841718a3066663"
     }
   ]
 }
