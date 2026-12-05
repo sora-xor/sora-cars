@@ -4,7 +4,13 @@
 [data-view="tuning"] .world-shade, [data-view="pit"] .world-shade { background: rgba(239, 232, 222, .98); }
 [data-view="tuning"] .header, [data-view="tuning"] .footer, [data-view="pit"] .header, [data-view="pit"] .footer { border-color: #4a344433; }
 [data-view="tuning"] .wallet-button, [data-view="pit"] .wallet-button { border-color: #8a7889; }
+/* The garage painting that covers the screen while a race scene prepares sits above the paper: on the notebook pages
+ * it hid the tree and the pre-race briefing until the scene was ready. */
+[data-view="tuning"] .scene-preparation-cover, [data-view="pit"] .scene-preparation-cover { visibility: hidden !important; }
 .tech-garage { max-width: 1320px; padding-bottom: 40px; }
+/* A mechanic's notebook: faint blue rules and a red margin line, scrolling with the page. */
+.tech-garage.workspace { background: linear-gradient(90deg, transparent 0 calc(var(--notebook-margin, 22px) - 1px), #d4473b40 calc(var(--notebook-margin, 22px) - 1px) var(--notebook-margin, 22px), transparent var(--notebook-margin, 22px)),
+  repeating-linear-gradient(180deg, transparent 0 31px, #7d9bb826 31px 32px); background-attachment: local; }
 .tech-garage h1 { font-size: clamp(30px, 3.4vw, 54px); letter-spacing: -.035em; }
 .tech-garage h1 .english-subtitle { font-size: 13px; letter-spacing: .06em; margin-top: 12px; }
 .tech-garage .eyebrow { color: #746470; }
@@ -25,16 +31,17 @@
 .tech-branch::after { content: ''; position: absolute; left: 126px; right: 12%; top: 50%; height: 2px; background: #cbbdb5; z-index: 0; }
 .tech-branch header h2 { font-size: 17px; line-height: 1.2; }
 .tech-branch header p { font-size: 11px; color: #6b5d69; margin-top: 8px; line-height: 1.3; }
-.tech-part { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto 1fr; gap: 5px 6px; text-align: left; padding: 10px 11px 9px; min-height: 108px;
+.tech-part { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto auto 1fr; gap: 5px 6px; text-align: left; padding: 10px 11px 9px; min-height: 108px;
   background: #fbf7ef; border: 1px solid #b8abab; color: var(--ink); cursor: pointer; font: inherit; transition: transform .12s, box-shadow .12s; }
 .tech-part:hover { transform: translateY(-1px); box-shadow: 0 3px 0 #2a1f2c22; }
 .tech-part strong { grid-area: 2 / 1 / 3 / 3; font-size: 13px; line-height: 1.3; font-weight: 800; }
 .tech-part > .tech-tier { grid-area: 1 / 1 / 2 / 3; }
 .tech-part > .effect-chips { grid-area: 3 / 1 / 4 / 3; align-self: start; }
-.tech-part > .tech-status { grid-area: 4 / 1; }
+.tech-part > .tech-tonight { grid-area: 4 / 1; }
+.tech-part > .tech-status { grid-area: 5 / 1; }
 /* Each card's part turns beside its note and price, drawn at the cutscenes' art-pixel size. */
 .part-art { display: block; image-rendering: crisp-edges; image-rendering: pixelated; }
-.tech-part > .part-art { grid-area: 4 / 2; align-self: end; width: 52px; height: 52px; margin: -4px -5px -5px 0; }
+.tech-part > .part-art { grid-area: 4 / 2 / 6 / 3; align-self: end; width: 52px; height: 52px; margin: -4px -5px -5px 0; }
 .tech-fork .tech-part > .part-art { width: 46px; height: 46px; }
 .tech-part .tech-tier { font: 9px monospace; letter-spacing: 1.5px; color: #8a7889; }
 /* Effect chips: a part's stats as arrows (green up, red down) and its special mechanics. */
@@ -88,6 +95,31 @@
 .tech-gains li > span small[lang="en"] { font-size: 7px; margin-top: 1px; }
 .tech-gains li b { font-size: 20px; font-weight: 900; line-height: 1; color: #1f6150; letter-spacing: -.02em; }
 .tech-gains li.is-tonight { border-left-color: var(--red); }
+.tech-gains li.is-loss b { color: var(--red); }
+.tech-gains-versus { font-size: 10px; line-height: 1.5; color: #5d4f5c; margin-bottom: 4px; }
+.tech-gains-versus small[lang="en"] { font-size: 8px; }
+/* The whole bill to reach a locked part, and the part the player is saving for. */
+.tech-bill { margin: 0 0 12px; padding: 9px 12px; border: 1px dashed #8a7889; background: #fbf7ef; }
+.tech-bill > p { font-size: 11px; font-weight: 800; }
+.tech-bill > p small[lang="en"] { font-size: 8px; }
+.tech-bill ol { margin: 6px 0 0; padding-left: 18px; }
+.tech-bill li { font-size: 11px; padding: 3px 0; }
+.tech-bill li span small[lang="en"] { display: inline; margin-left: 5px; font-size: 8px; }
+.tech-bill li b { float: right; font: 700 10px monospace; }
+.tech-goal-button { width: 100%; margin-top: 8px; padding: 8px 10px; border: 1px solid #1f6150; background: #fbf7ef; color: #1f6150; font: inherit; font-size: 12px; font-weight: 800; text-align: left; cursor: pointer; }
+.tech-goal-button small[lang="en"] { font-size: 8px; }
+.tech-goal-button[aria-pressed="true"] { background: #1f6150; color: #f6f0e6; }
+.tech-goal { border-top: 2px solid #1f6150; padding-top: 14px; }
+.tech-goal h3 { color: #1f6150; }
+.tech-goal-name { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.tech-goal-name .part-art { width: 44px; height: 44px; flex: none; }
+.tech-goal-sum { margin: 8px 0 6px; font: 700 11px monospace; color: #3d3140; }
+.tech-goal-sum small[lang="en"] { display: inline; margin-left: 6px; }
+.tech-goal-bar { margin-bottom: 10px; }
+.tech-goal-bar i:first-child { background: #1f6150; }
+.tech-goal .primary { width: 100%; flex-direction: column; align-items: flex-start; gap: 3px; font-size: 12px; }
+.tech-goal .primary small[lang="en"] { color: #ffe9de; }
+.tech-goal-next { font-size: 11px; color: #5d4f5c; }
 .tech-gains-note { font-size: 9px; color: #7a6b78; }
 .tech-gains-note small[lang="en"] { display: inline; margin-left: 5px; }
 /* What the part changes on your car: before → after in race units, trade-offs marked red. */
@@ -192,14 +224,81 @@
 .tech-branch.is-tip { background: linear-gradient(90deg, #ffcf8a33, transparent 70%); }
 .tech-branch.is-tip::before { content: ''; position: absolute; left: -10px; top: 10px; bottom: 10px; width: 3px; background: var(--red); }
 .tech-tip-mark { margin-top: 6px; font: 700 9px monospace; letter-spacing: 1px; color: var(--red) !important; }
-.tech-part .tech-pick { position: absolute; top: -8px; right: 8px; padding: 3px 6px; background: var(--red); color: #fff4ed; font-size: 9px; font-weight: 800; line-height: 1; }
-.tech-part .tech-pick small[lang="en"] { display: inline; margin: 0 0 0 4px; font-size: 8px; color: #ffe9de; opacity: 1; }
+/* Card flags: the crew's pick, the player's goal, and the parts the selected one still needs. */
+.tech-flags { position: absolute; top: -8px; right: 8px; display: flex; gap: 4px; }
+.tech-flags > span { padding: 3px 6px; background: var(--red); color: #fff4ed; font-size: 9px; font-weight: 800; line-height: 1; white-space: nowrap; }
+.tech-flags > span small[lang="en"] { display: inline; margin: 0 0 0 4px; font-size: 8px; color: #ffe9de; opacity: 1; }
+.tech-flags > .tech-goal-flag { background: #1f6150; }
+.tech-flags > .tech-needed { background: #4a4150; }
+/* The selected part's missing requirements: pencilled round in the margin, readable even while locked. */
+.tech-part.is-needed { outline: 2px dashed #4a4150; outline-offset: 1px; opacity: 1; }
+.tech-part.is-locked.is-needed { background: #f6efe3; }
+.tech-road { display: inline-block; margin-left: 6px; padding: 1px 5px; border: 1px solid currentColor; font: 700 9px Sora, SoraJP, sans-serif; letter-spacing: 0; color: #7a4b16; vertical-align: 1px; }
+.tech-road small[lang="en"] { display: inline !important; margin: 0 0 0 4px !important; font-size: 7px !important; }
+.tech-part.is-fitted .tech-road { color: #ffcf8a; }
+.tech-part-detail > .tech-road { margin: 6px 0 0; font-size: 11px; }
+/* Tonight's seconds on each card in the pre-race garage; a setup option can cost time away from its road. */
+.tech-tonight { justify-self: start; padding: 2px 6px; background: #e9f4ef; color: #1f6150; font: 800 10px Sora, SoraJP, sans-serif; }
+.tech-tonight small[lang="en"] { font-size: 7px !important; margin-top: 1px !important; }
+.tech-tonight.is-loss { background: #fbedea; color: #b42a22; }
+.tech-part.is-fitted .tech-tonight { background: #6fb79f26; color: #a8e6cf; }
+.tech-part.is-fitted .tech-tonight.is-loss { background: #ff8a7a22; color: #ffb3a8; }
 .tech-pick-note { font-size: 11px; line-height: 1.5; color: var(--red); margin: -4px 0 12px; }
 .pit-grid ul { list-style: none; padding: 0; margin: 0 0 8px; }
 .pit-grid li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid #d8cdc4; font-size: 12px; font-weight: 700; }
 .pit-grid li b { font: 700 12px monospace; text-align: right; white-space: nowrap; }
 .pit-grid li b small { display: block; font: 600 9px Sora, SoraJP, sans-serif; color: #6b5d69; margin-top: 3px; }
 .pit-grid li.you { color: var(--red); }
+/* Rival build sheets: every fitted part (new ones flagged, setup options dashed) and the crew's read of tonight. */
+.pit-grid li.pit-rival { flex-wrap: wrap; }
+.pit-rival-parts, .pit-rival-read { flex-basis: 100%; list-style: none; padding: 0; margin: 0 !important; }
+.pit-rival-parts { display: flex; flex-wrap: wrap; gap: 3px; }
+.pit-grid .pit-rival-parts li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; border: 1px solid #c9bbb3; border-bottom: 1px solid #c9bbb3; background: #fbf7ef; font-size: 10px; font-weight: 700; }
+.pit-grid .pit-rival-parts li small[lang="en"] { display: none; }
+.pit-grid .pit-rival-parts li.is-setup { border-style: dashed; border-color: #7a4b16; }
+.pit-grid .pit-rival-parts li.is-new { border-color: var(--red); }
+.pit-rival-parts li i { font-style: normal; font-size: 8px; padding: 1px 3px; background: var(--red); color: #fff4ed; }
+.pit-rival-parts li i small[lang="en"] { display: inline !important; margin: 0 0 0 2px; font-size: 7px; color: #ffe9de; }
+.pit-grid .pit-rival-read li { display: block; padding: 4px 0 0 12px; border: 0; font-size: 11px; font-weight: 600; line-height: 1.45; position: relative; }
+.pit-grid .pit-rival-read li::before { content: '—'; position: absolute; left: 0; color: var(--red); }
+.pit-grid .pit-rival-read li small[lang="en"] { font-size: 9px; font-weight: 500; color: #6b5d69; }
+/* Tonight's setup sheet: each fork's two options with their seconds on this road, one press to swap or buy. */
+.pit-setup { margin: 0 0 26px; border-top: 2px solid var(--ink); padding-top: 12px; }
+.pit-setup h3 { font-size: 14px; margin-bottom: 10px; }
+.pit-setup h3 small[lang="en"] { display: inline; margin-left: 8px; }
+.pit-setup > ul { list-style: none; padding: 0; margin: 0 0 8px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px 22px; }
+.pit-setup-branch { font-size: 11px; font-weight: 800; color: #5d4f5c; margin-bottom: 6px; }
+.pit-setup-branch small[lang="en"] { display: inline; margin-left: 6px; }
+.pit-setup li > div { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; gap: 6px; }
+.pit-setup .tech-or { align-self: center; }
+.pit-setup .tech-or small[lang="en"] { display: block; margin: 2px 0 0; }
+.pit-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto 1fr; gap: 4px 8px; padding: 8px 9px; border: 1px solid #b8abab; background: #fbf7ef; }
+.pit-option.is-fitted { background: var(--ink); color: #f6f0e6; border-color: var(--ink); }
+.pit-option.is-best { box-shadow: inset 0 0 0 2px var(--red); }
+.pit-option.is-locked { opacity: .55; }
+.pit-option-name { grid-area: 1 / 1 / 2 / 2; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.pit-option-name .part-art { width: 34px; height: 34px; flex: none; }
+.pit-option-name b { min-width: 0; }
+.pit-option-name b small[lang="en"] { font-size: 8px; }
+.pit-option-name .tech-road { margin-left: 0; }
+.pit-option.is-fitted .tech-road { color: #ffcf8a; }
+.pit-option-time { grid-area: 1 / 2 / 2 / 3; font-size: 24px; font-weight: 900; line-height: 1; color: #1f6150; letter-spacing: -.02em; text-align: right; }
+.pit-option-time small { display: inline-flex; flex-direction: column; vertical-align: top; margin-left: 2px; font-size: 10px; line-height: 1.1; }
+.pit-option-time small span { font-size: 8px; font-weight: 700; letter-spacing: .06em; opacity: .8; }
+.pit-option-time.is-loss { color: var(--red); }
+.pit-option.is-fitted .pit-option-time { color: #a8e6cf; }
+.pit-option.is-fitted .pit-option-time.is-loss { color: #ffb3a8; }
+.pit-option-best { grid-area: 2 / 1 / 3 / 3; font: 800 10px Sora, SoraJP, sans-serif; color: var(--red); }
+.pit-option.is-fitted .pit-option-best { color: #ffcf8a; }
+.pit-option-best small[lang="en"] { display: inline; margin-left: 5px; font-size: 8px; }
+.pit-option > .small-button, .pit-option > .pit-setup-state { grid-area: 3 / 1 / 4 / 3; align-self: end; justify-self: start; }
+.pit-option .small-button { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 9px; border-color: var(--red); color: var(--red); font-size: 11px; font-weight: 800; }
+.pit-option .small-button small[lang="en"] { font-size: 8px; }
+.pit-setup-state { font: 700 10px monospace; color: #8a7889; }
+.pit-option.is-fitted .pit-setup-state { color: #ffcf8a; }
+.pit-setup-state small[lang="en"] { display: inline; margin-left: 5px; }
+.pit-setup-note { font-size: 12px; line-height: 1.6; color: #5d4f5c; }
+.pit-setup-note small[lang="en"] { font-size: 10px; }
 .pit-grid .fine-print { color: #655667; font-size: 11px; line-height: 1.6; }
 
 /* Build line beside the showroom car. */
@@ -253,6 +352,10 @@
   .tech-fork .tech-or { display: none; }
   .tech-branch > .tech-part:last-child { grid-column: 1 / -1; min-height: 0; }
   .tech-branch.is-tip::before { left: -6px; }
+  .tech-garage.workspace { --notebook-margin: 8px; }
+  .pit-setup li > div { grid-template-columns: 1fr; }
+  .pit-setup .tech-or { text-align: left; }
+  .pit-setup .tech-or small[lang="en"] { display: inline; margin-left: 5px; }
   .pit-brief dl { grid-template-columns: 1fr 1fr; }
   .pit-brief dl > div { padding: 10px 10px 10px 0; border-right: 0; border-bottom: 1px solid #d8cdc4; }
   .pit-brief dl > div + div { padding-left: 0; }
