@@ -156,19 +156,23 @@ undefined `smoothstep` order (fixed), and three things left as gaps below.
 ## GFX-CITY-2 (Dec 5, 2026): pools on bends, the upper floors at night and dusk
 
 Evidence is under `/Users/takemiyamakoto/dev/sora-cars/.claude/worktrees/dec05-gfx-city2/output/dec05/city2/` (git ignores
-`output/`). Every change has a switch whose 0 reproduces the frame before it. Captures of the off state from separate
-runs match each other to within 0.06% of pixels (>12/255), which is run-to-run noise.
+`output/`). Every change has a switch whose 0 reproduces the frame before it (the shader fixes from the merged round's
+review, below, are corrections without one). Captures of the off state from separate runs match each other to within
+0.10% of pixels (>12/255; Nara's blimp moves between shots), which is run-to-run noise.
 
 | Change | Switch (0 = before) | Files |
 | --- | --- | --- |
 | Pools follow the drawn kerb on bends | `world.periodCity.shopPools` 2 (default; 1 = round 25's straight strips exactly, 0 = none; build time) | `period-city/shop-light.ts`, `buildings.ts`, `geometry.ts`, `index.ts` |
+| A painted front's pools laid bay by bay, none before a shutter (merged-round review C4) | `world.periodCity.poolBays` 1 (default; 0 = the frontage-wide choice exactly; build time) | `period-city/shop-light.ts` (`poolRuns`), `buildings.ts`, `index.ts` |
 | Upper rooms on a ladder of light (dim tungsten, ordinary, bright; some tube-lit) | `world.periodCity.windowLook.x` (live) | `period-city/materials.ts` |
 | A room drawn in a medium-sized pane (ceiling light, office tube over desks, curtains, blinds, frosted glass), a dark sash, atlas rooms in their lamp's colour | `windowLook.y` (live) | `period-city/materials.ts` |
 | Dusk lift: more upper rooms lit, a little brighter, while the city's night is between dusk and full night | `windowLook.z` (live) | `period-city/materials.ts` |
 | Rooms light suite by suite (two to four windows of a floor together) | `world.periodCity.windowSuites` (build time; setting it rebuilds) | `period-city/window-suites.ts` (new), `buildings.ts`, `index.ts` |
 | Far mountains' snow line cut continuous (the notch over Hakone) | `world.periodCity.snowLineCut` (build time; setting it rebuilds the skyline) | `period-city/skyline.ts`, `index.ts` |
 
-No shared file (`world.ts`, `pixel-art/pass.ts`) changed and no public asset was added.
+No shared file (`world.ts`, `pixel-art/pass.ts`) changed and no public asset was added. Outside my files: one cache key
+in `tests/finish-pass-lights.test.ts` (glass v17 to v18) and the round-22 guard in `tests/finish-pass-r22-shops.test.ts`
+(review C10).
 
 ### A. Pools on bends (`shop-light.ts` `roadEdgeAt`, `poolKerbPieces`)
 
@@ -187,14 +191,16 @@ pool whose kerb wanders more than 1.5 m is not built. Where every piece is withi
 faces are built unchanged. Each corner of a piece carries its own metres from the facade, in its print's v with a
 blue of -1 or -2 in the vertex colour (`geometry.ts` `poolMetres`), so neighbouring pieces meet at one light.
 
-Results:
+Results (with the pools bay by bay, the default):
 - No lot has a pool face over the road, and no curb light stands in the curb.
-- No lot lost its pool (Tokyo 121, Kyoto 581, Aizu 247, Nara 25).
-- 471 lots are now laid in pieces (92, 325, 51, 3).
+- No lot lost its pool to the kerb (Tokyo 121, Kyoto 589, Aizu 252, Nara 26).
+- 479 lots are now laid in pieces (94, 330, 52, 3).
 - Measured strictly (curb light past the curb's face, or a strip outside its bounds), round 25's straight strips missed
-  on 56, 198, 22 and 3 of those lots.
-- Pool faces across a whole course rose from 717 to 5,931 (Tokyo), 2,184 to 11,187 (Kyoto), 840 to 2,829 (Aizu) and 81
-  to 180 (Nara), at two triangles a face. Only the chunks in view are drawn. The draw count is the same (one pool mesh
+  on 56, 201, 22 and 3 of those lots. The two Tokyo offices the merged round's review measured (C1: `1:-1:62618` at
+  6,261.8 m, the curb's light up to 1.11 m over the asphalt; `1:-1:43586` at 4,358.6 m, ending 4.42 m landward) are
+  among them; on the kerb their curb light stands 6 to 8 mm before the curb's face. The test pins both.
+- Pool faces across a whole course rose from 717 to 5,919 (Tokyo), 2,208 to 11,307 (Kyoto), 855 to 2,865 (Aizu) and 84
+  to 183 (Nara), at two triangles a face. Only the chunks in view are drawn. The draw count is the same (one pool mesh
   per chunk), and the lit area, the fragment cost, is the same.
 
 The test `no pool face lies over the road or off the kerb on Tokyo, Kyoto, Aizu and Nara` measures every face. It allows
@@ -229,8 +235,9 @@ but they read as an even grid of identical amber squares, where the target shows
    suite's (0.55; homes 0.92) and its own (0.05; homes 0.08). Rooms come on together with dark stretches between them, and
    some office floors still go dark whole. Only the glass's and the wall spill's seeds move; the test compares every
    stream of 32 lots of eight typologies.
-2. **The ladder** (`cityWindowLadder`). 22% of rooms are dim (level 0.42, deep tungsten), 58% ordinary (0.9) and 20%
-   bright (1.2), with the same mean (0.85) as the old 0.7-1 range. 10% more of the lit offices (a third already had round
+2. **The ladder** (`cityWindowLadder`). 22% of rooms are dim (level 0.42, deep tungsten), 58% ordinary (0.95) and
+   20% bright (1.05), with the same mean (0.85) as the old 0.7-1 range. At 1.2 the bright rooms read cream under the
+   grade. 10% more of the lit offices (a third already had round
    25's paler tone) and 12% of homes burn tubes in a paler warm light, never above the ordinary level. TV-lit homes keep their blue. The wall spill takes the same colour
    and level.
 3. **The room at medium size** (panes too small for the interiors atlas). Homes show the ceiling's light over the
@@ -240,10 +247,110 @@ but they read as an even grid of identical amber squares, where the target shows
    10 scene pixels across. Large panes' atlas rooms take their lamp's colour (lightness kept): the lilac and pink office
    rooms under the night grade are golden now.
 4. **The dusk lift** (`windowDuskLift`, weight 1 for the city's night 0.4-0.75, 0 by day and at full night). The upper
-   share is raised toward 0.6 and the upper rooms' light by 1.15. At 1.3 the bright rooms went into the tone map's
-   shoulder and read cream, so it was lowered.
+   share is raised toward 0.6 (offices 0.72) and the upper rooms' light by 1.05. At 1.3, and at 1.15, bright rooms went
+   into the tone map's shoulder and read cream.
 
 **Dropped.** A sill and reveal boost (the window's wall spill ×(1 + w) inside its rectangle) was not visible at full
 frame, nor in native crops at w = 2.5. It was removed from the shader, and `windowLook` is a Vector3.
 
-RESULTS_PLACEHOLDER
+### The merged round's review (Codex; the coordinator's triage C1-C4, C6, C8-C10)
+
+Each row was checked before anything changed. Commit 992c21cb.
+
+| Row | Checked | Done |
+| --- | --- | --- |
+| C1, curb light over the asphalt / landward | Confirmed on round 25's strips with `tmp/city2/c1-probe.ts`: Tokyo `1:-1:62618`'s curb light from 1.11 m over the asphalt to 0.33 m beyond the edge, `1:-1:43586`'s from 0.22 to 4.42 m | Fixed by part A (`shopPools` 2): both at 0.242-0.244 m, 6-8 mm before the curb's face. The four-course test pins both lots (strayed before, on the kerb now) |
+| C4, pool decided per frontage | Confirmed: 25 lots (Tokyo 10, Kyoto 9, Aizu 5, Nara 1). Tokyo `1:1:65140` (a lone shutter tile) had a full pool; `1:-1:65814` (shutter and barber) had none | `poolBays` 1: `poolRuns` merges neighbouring lit bays into one pool at its brightest bay's level (two pools side by side would add up over their overhangs and fade apart between them); shutter, shed-door and garage-shutter tiles take none. `65140` now has none; `65814` has one before the barber only. `poolBays` 0 hashes identical to the build before on all 5,387 lots of the four courses. Test: 75 of 360 built fronts carry a shutter tile; the frontage-wide choice got all 75 wrong, bay by bay none |
+| C6, optional strip reads as "Loading stopped" | Confirmed by reading (`ManagedTextureLoader` records a failed download; the cover takes `failed > 0`) | The strip loads through `THREE.TextureLoader` (an image element, the same URL modifier), outside the managed downloads: a missing file leaves the rooms empty. Not exercised with a real 404 in the browser. `scene-preparation.ts` unchanged |
+| C2, second derivatives | Confirmed by reading | The back wall's gradients are worked out from the first derivatives (`srLx`, `srLy`, `srPx`, `srPy`): the glass's own plus the parallax's change with the ray. Test: every derivative in the trace is of `vMapUv` or `srP`. Frames: 0.04% (Kanda) and 0.02% (Kyoto) of pixels against the run before, which is run-to-run noise: no visible change (`review-sheet.png`) |
+| C3, cropped window's side walls | Confirmed by reading (the walls stand at `SR_WIN` whatever the bay's crop); visual effect not checked | Left. The shader cannot know a face's crop without a new per-vertex print rectangle (`geometry.ts` and the shop shader). It is also a design question: a room wider than its opening is plausible, and what shows beside the jamb is the painting's own interior |
+| C8, mip bias | Confirmed by reading | The gradients are scaled by 2^w (`shopLight.w`; at the default -0.5, 0.70711 against the old literal 0.7071) |
+| C9, strip test skip | Confirmed | Skips only without the source atlas; otherwise requires the strip |
+| C10, round-22 guard | Confirmed: a copy with the sample moved above the branch passed the old checks | The test finds the branch's braces and requires every read of the daylight atlas inside them; that copy now fails |
+
+The round-22 daylight atlas is loaded the same way as C6's strip (optional, managed): a missing file would also say
+"Loading stopped". Left: it is large and its bytes belong in the progress bar; the fix is an optional flag in
+`src/asset-downloads.ts`, outside my files.
+
+### Hakone's snow line (the coordinator's late request)
+
+**Cause.** `mountain()` and `massif()` coloured each band face whole by whether its middle lay above the ragged snow
+line. Where the line dipped under a face's middle by less than a band, a whole face of rock stood up into the
+snowfield: the dark rectangle in Hakone's far cone at 5.2 km (Arcade 0, night). **Fix.** `snowBand` cuts each band face
+along the line's straight piece between the face's two side angles (the line taken at each side, so neighbours share
+it), rock below and snow above, and draws each part as a fan. `snowLineCut` 0 is the old path. The forest agent's patch
+was read, not applied. **Result** (`final-sheet-snow.png`): Hakone 5.2 km, 0.24% of pixels change and the notch is
+gone; Nikko 2.2 km (the other course with a far snow mountain), 0.03%; city scenes 0.00%. Skyline triangles: Hakone
+7,296 to 8,280, Nikko 7,056 to 7,492, the Fuji cone 1,584 to 1,752. Test: every snow-edge corner of a cone lies on the
+drawn line; the off path is the old 18 x 44 quads.
+
+### Results
+
+**Sheets** (in the evidence folder; `notes.md` indexes them):
+- `last2-sheet-full.png`: off | on | target at full frame, 600 px cells, one capture run, five scenes. Off is every
+  switch of this section at 0.
+- `last2-sheet-crops.png`: the same frames, the upper floors cropped.
+- `last2-sheet-tower.png`: the dusk tower, the office facade and Kyoto's upper floors, off | on.
+- `last-sheet-regress.png`, `last2-sheet-regress.png`: Nara by day, Tokyo morning and sunrise.
+- `final-sheet-snow.png`: Hakone and Nikko, `snowLineCut` 0 | 1.
+- `final-sheet-regress.png`: pools level 1 | 2.
+- `motion2-sheet.png`: three consecutive frames at 40 m/s, office and dusk facades, off | on.
+- `review-sheet.png`: the two C4 fronts at 6.49 and 6.55 km, `poolBays` 0 | 1 (0.05% and 0.07% of pixels: the fronts
+  are far up the street, not visible at full frame), and shop rooms before | after the shader fixes (noise level).
+
+**What shows at full frame** (pixels changed by more than 12/255, off to on, `last2`):
+
+| Scene | Changed | At full frame |
+| --- | --- | --- |
+| Office night | 10.16% (luma 51.3 to 49.2) | Visible: suites break the ribbons into rooms and dark stretches, a darker top floor; the lilac and pink atlas rooms are golden |
+| Tokyo dusk | 4.59% | Visible as a different pattern: rooms at different levels, some paler tube rooms. "Lights coming on" reads, weakly |
+| Kanda night | 4.79% | Not visible as an improvement: pane-level changes, crops only |
+| Kyoto | 4.73% | Not visible at full frame; crops show warmer, varied rooms |
+| Aizu | 1.81% | Not visible at full frame |
+| Nara day, Tokyo morning, sunrise | 2.70%, 2.92%, 1.84% | Lit windows only; no regression seen |
+| Pools 1 to 2 | 0.38% office, at most 0.06% elsewhere, 0 at dusk | Not visible: correct geometry at bends, seen in crops |
+| Snow line | Hakone 0.24% | Visible: the notch is gone |
+
+Warm-lit share of the top 45% of the frame (on / off / target): Kanda 6.30 / 7.09 / 13.92, office 9.57 / 12.54 / 9.86,
+Kyoto 15.53 / 15.57 / 21.27, Aizu 15.27 / 15.73 / 15.09, dusk 10.58 / 11.30 / 8.96.
+
+**Motion** (`motion2`, final code, `--drive 40 --keep 8`, `flicker.mjs` A-B-A reversals, % of region pixels per frame,
+off to on; only the window switches toggled): office facade 3.99 to 3.62, whole frame 3.89 to 3.83; dusk facade 2.21 to
+2.05, road 2.42 to 2.43; Kyoto facade 3.12 to 3.10, its left upper floors 4.66 to 4.54. No room pops between frames.
+
+**Performance.**
+- Draw calls: no new mesh, material, texture or render target.
+- Triangles: windows unchanged. Pools: two triangles a face, as counted above, only in the chunks in view. Skyline: as
+  counted above.
+- Uniforms: two more vectors (`cityWindowLook`, `cityUpperGain`) in the wall and glass programs. Measured active
+  totals: wall 142 vectors and 8 samplers, glass 110 and 4.
+- Fragment cost: the glass shader's medium-room branch for lit upper panes; the shop room's analytic gradients (a few
+  dot products per shop fragment). GPU time: unmeasured.
+
+**Tests.** `tests/finish-pass-*.test.ts` (22 files), `tests/period-city.test.ts`, `tests/street-routes.test.ts` and
+`tests/scene-preparation.test.ts`: 261 of 261 pass at 992c21cb; `npx tsc --noEmit -p .` is clean.
+`tests/finish-pass-r25-city.test.ts` has 23 tests, 10 of them GFX-CITY-2's: the road edge and kerb pieces; strips on
+their own lines on a widening bend; level 1 exact; pools bay by bay; every pool face of four courses against the drawn
+road (with the two C1 lots pinned); the window look's defaults and dusk lift; the zero gates; suites; suites move only
+seeds; the snow line.
+
+### Remaining gaps, ranked
+
+1. Tokyo dusk's near tower still has more lit rooms than the target (10.6% against 9.0% of the top of the frame), and
+   its tube rooms read pale cream at dusk (`motion2-sheet.png`).
+2. Kanda's upper floors are half as lit as the target (6.3% against 13.9%). The target's rooms are larger panes with
+   visible interiors: the lever is the openings' size in `buildings.ts`, not the glass's shading.
+3. Kyoto likewise (15.5% against 21.3%): fewer and smaller lit rooms than the painting.
+4. Window light on the joinery (Codex's critique, item 3): each room's light on its jamb, sill and rail cap. Not built.
+5. C3: a cropped shop window's side walls stand behind its piers.
+6. The round-22 daylight atlas would also say "Loading stopped" if missing (needs an optional flag in
+   `src/asset-downloads.ts`).
+7. GPU time of the window and shop shaders, unmeasured.
+
+### Owner decisions
+
+- How dark Tokyo's dusk tower should be: 10.6% of the top of the frame is lit now, against the target's 9.0%, and the
+  target's near tower shows only a handful of rooms.
+- C3: keep rooms wider than their openings, or stand the walls at the jamb (a new vertex attribute).
+- A pool run takes its brightest bay's light (a lit lattice beside a shop takes the shop's).
+- An optional-download flag for the daylight atlas, by the owner of `src/asset-downloads.ts`.
