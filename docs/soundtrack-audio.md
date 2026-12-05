@@ -84,3 +84,21 @@ preserve their exact bytes.
 Audio assets and artwork describe the collectible. License terms and purchase
 authorization are defined by the soundtrack store's license and transaction
 flow; ID3 tags or an audio file's availability are not ownership evidence.
+
+## Story-theme singles (SR-032 on, December 2026)
+
+`node scripts/export-theme-singles.mjs [--single=<file>]` records the story themes listed in `src/game/theme-singles.ts`: SR-032 “自筆で / In Her Own Hand” and SR-033 “午前一時のリクエスト / Request Line, 1:00 A.M.”. With the street races' songs, the collection now holds 33 recordings. The script renders through the same `GameAudio` path as the other exporters and uses the same mastering: a constant gain to −16 LUFS under −1.5 dBTP, a 16-bit WAV, a 320 kbps MP3 and a 30-second preview from bar nine. It also writes a Standard MIDI type 1 file to `public/assets/music/<file>.mid`, laid out as `scripts/generate-midi.mjs` lays out the first 25. It never rewrites another song's files.
+
+The record is the theme's 64 bars as the game plays them, note for note. In the game the form's last two bars are the home dominant and the song loops into its intro. The record resolves them into a two-bar written ending on the tonic, then a bar of rest in which the final chord's releases fade to silence. There is no album fade.
+
+The singles follow the routes in `manifest.json`, marked with `single` (the catalog number) and `storyTrack`. `themeSingles` records the renderer, toolchain and source hashes; it includes `music-arranger.ts` and `theme-singles.ts`. Each entry also carries the MIDI file's hash and `measurements` from `scripts/music-measure.mjs`:
+
+- spectral balance by band;
+- stereo correlation;
+- silence at the head and tail;
+- the largest sample step at the ending's join, against the record's own 99.9th-percentile step.
+
+`npx tsx scripts/build-music-manifest.mjs` requires the singles in catalog order, after the routes. `tests/dec05-ost-singles.test.ts` checks the notes, files, hashes, measurements, MIDI, sleeves and edition records.
+
+`node scripts/music-measure.mjs <file> [--seam=<seconds>]` reports the same measurements for any recording.
+

@@ -46,6 +46,51 @@ The street chapters' cue sheets also bring back story themes where a scene answe
 - One Umbrella, Two Chairs on the Kamo riverbank;
 - Jun: The First Light when his old drummer calls, and again when the four new bars play in Nara.
 
+## Rei's theme, the story menu and the retry cue (December 2026)
+
+Three more pieces join the story numbering at tracks 106–108, in `src/game/story-place-themes.ts`; the released 25 scores, their renders, MIDI files and sleeves are unchanged. The two songs are arranged by `src/game/music-arranger.ts`: the shared composer still writes the band (bass, comping, pads, drums) from each song's chords and hooks, but the middle eight and the solo are written out note by note, and an optional second voice answers the second chorus. Accompaniment a half step against a held written note is left out.
+
+| Song | Musical character | Dramatic role |
+| --- | --- | --- |
+| In Her Own Hand (自筆で) | 84 BPM, B♭ minor ballad; FM bass, electric-piano lead, glass bells, string pads. A sighing F–D♭–C hook, a middle eight on ♭VI and ♭VII, a solo that climbs in sixteenths to the lift into B minor, and a high answering voice in the second chorus | Rei, the loan officer, at her own moments: introducing her signature (Ch. 2 aftermath), the lending target (Ch. 3), the collateral review she signed (Ch. 6), Toru's signed release (Ch. 11 aftermath) and the hearing ahead in Nara |
+| Request Line, 1:00 A.M. (午前一時のリクエスト) | 86 BPM, E♭ city pop with a light swing; round funk bass, FM-reed lead, electric-piano comping, voice pads. ♭III and ♭VII borrowed colours, a reed solo with a sixteenth-note run, a lift up a whole step | The story menu: choosing which side of the tape to play next |
+| Take a Breath (深呼吸) | 78 BPM, five bars: i7 – ♭VImaj7 – iv7 – V7sus4 V7, then an open fifth on G with one high bell. No drums. The cue ends and the scene is silent | The retry scene, in place of Borrowed Power Waltz |
+
+Rei's five beats keep their cue labels and enter the song by section: the lending target from the start, her signature at the full statement (beat 32), the collateral review at the chorus (64), the signed release at the answering chorus (96) and Nara in the middle eight (128). Before December these positions borrowed Carbon Copy Testimony; the delivery slips read at the hearing (Ch. 10 aftermath) keep it. Each song is also sold as a SORA RECORDS single (SR-032, SR-033, below and in `docs/music-market.md`).
+
+## Circuit-race music and screens (December 2026)
+
+`src/game/race-music.ts` directs the course song during a local circuit race, through `GameAudio`'s public calls only (`setTrack`, `setScore`, `setCutsceneCue`); `audio.ts` and every score are unchanged. Every score it plays is cut from the song's own notes:
+
+- **GO on the downbeat.** The song's intro plays under the countdown, timed so the band's first full bar lands on GO. Replays start at that bar.
+- **No intro mid-race.** After GO the race cycles verse, chorus, answer and solo for twice the local time limit (the limit is five minutes, `ARCADE_REAL_MAX_TICKS` at 30 Hz), so the sparse eight-bar intro never returns. Before, the plain song wrapped into it every 98–122 s. The margin covers a paused race or a hidden tab: the music plays on, and a hidden tab stops the game loop. If the score still comes within two phrases of its end, another ten minutes are spliced in on the section line. A song that lifts into a new key at its final chorus takes its solo's last bar from the verse's turnaround instead, so the cycle stays home.
+- **Last lap.** When the player starts the last lap, the song's lifted final chorus enters at the next four-bar phrase.
+- **The line.** When the player finishes, the current phrase completes, the song's own last eight bars play once, and a two-to-four-bar landing in the song's key marks the place:
+  - a win gets a band fanfare, I – ♭VI ♭VII – I, ending on a 6/9 chord;
+  - second place gets a IV – I answer in sixths;
+  - third gets a single pickup into I;
+  - any other finish gets a soft tonic.
+- **Wrecks.** After a wreck the band drops out at once and a bar of silence passes. The outro's bass and pads then play alone and stop on an open ♭VI major seventh.
+- **Results.** The results screen is silent.
+- **Every join** inside a score is on the beat. A switch from the game loop crossfades into a copy of the notes already sounding, so it is not heard as a switch; the new material starts on a phrase. Each song is composed once per session, and a switch built while the audio clock moved is rebuilt at the new position, so the copy lines up.
+
+Live races and spectating keep the course song looping as before. The harbor showdown (chapter id 10) races to Outrun the Dawn, as its grid cue promises; it used to play Harbor Signals. Street races keep their recorded songs and their continuation rule (the song restarts while racing, then finishes its phrase and plays its own last eight bars once); the race mix levels are unchanged.
+
+Screens get their own songs when the view changes:
+
+- The garage, shop, car builder and tech tree share one performance of Soramotos Workshop, the workshop's theme, which was never heard in play before.
+- The pre-race pit takes the workshop theme after a race or a retry, and otherwise keeps the chapter's scene.
+- The story menu plays Request Line, 1:00 A.M.
+- Home returns to the selected circuit's song after a race, the workshop or a story scene. The race history, proofs, lobby, room and settings take it too when they are reached straight from the results, instead of the coda's silence.
+
+A song chosen from the settings jukebox stays through the menus until the next race, or until something else changes the music (a story scene, a new circuit, a live race).
+
+Known limits:
+
+- The countdown runs on frame time clamped at 0.1 s per frame. A stalled frame, a hidden tab or a pause during the countdown moves GO off the band's first bar; the music plays on and the race is unaffected.
+- A tab hidden for more than five minutes beyond the race's own time can still reach the end of a race score, which then wraps.
+- A replay has no chapter, so a replay of the harbor showdown plays Harbor Signals rather than Outrun the Dawn. `render_game_to_text()` reports `raceMusic`: phase, track, landing, whether a race score is playing, the jukebox choice and the position in beats.
+
 ## Scoring behavior
 
 `src/game/music-cues.ts` contains explicit dialogue positions for all 18 introductions and 18 aftermaths, plus the retry scene. Cue sheets are in chapter-id order. A cue's name describes the actual dramatic event. Music is not selected by chapter modulo, random index, or speaker identity.
@@ -106,7 +151,7 @@ Returning themes have authored entrances into their later phrases. Ordinary dial
 
 An entrance applies only when a song is selected. Camera cuts and a later narrative cue using the same song continue from the current position, even if the new cue requests a different entrance. Diagnostics expose both `requestedEntryBeat` and the actual `entryBeat`; `startedAt` remains the real playback start time. The scheduler skips all notes before the entrance on the first pass, then loops the complete composition at its normal end. The music library always starts each complete song at zero.
 
-`CutscenePlayer.show` notifies the main application when it draws a dialogue line. The application resolves its direction and score together. Exiting the cutscene restores the full arrangement; starting a race selects that course's existing race song. Music enable/disable and volume remain user controls. The in-scene Music button and M key toggle the score without moving dialogue; its label and pressed state stay synchronized. The dialogue log keeps keyboard focus. Recorded course music retains exclusive ownership of the music output, including already scheduled synth tails. Driving sounds have a separate effects bus.
+`CutscenePlayer.show` notifies the main application when it draws a dialogue line. The application resolves its direction and score together. Exiting the cutscene restores the full arrangement; starting a race hands the course song to the race director (above). Music enable/disable and volume remain user controls. The in-scene Music button and M key toggle the score without moving dialogue; its label and pressed state stay synchronized. The dialogue log keeps keyboard focus. Recorded course music retains exclusive ownership of the music output, including already scheduled synth tails. Driving sounds have a separate effects bus.
 
 ## Race mix
 
