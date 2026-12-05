@@ -27,6 +27,13 @@
       "visuallyInspected": true,
       "hasRecognizableReferenceGeometry": true,
       "placement": "framed poster on the left wall and Aki's sleeve patch (unchanged)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch06-intro-cut04-logo-v5.png",
+      "sha256": "dd645ba330f82f2faa6f213c8b5b5eefba0bee8004c373bb5d1f6ac8ad31c0c0",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Mei's denim jacket back (unchanged)"
     }
   ]
 }
