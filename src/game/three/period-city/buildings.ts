@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { type CityMeshBuilder, type CityMaterialKey, type Vec3, type WallSpill, HALL_PLAIN, WALL_PATTERN, wallSpillReach, WINDOW_KIND } from './geometry';
 import { hashInts, seeded, type PeriodDistrict, type PeriodLot, type PeriodTypology } from './layout';
 import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, rooftopNeon, verticalNeon, vneonFor, windowNeon } from './nightlife';
-import { boxIndex, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_COUNTS, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
+import { boxIndex, COMMON_VERTICAL_SIGNS, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_COUNTS, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
   verticalIndex, verticalWord, verticalWordSlice, vneonIndex, type PrintRect, type SignPools } from './signs';
 import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-signs';
 import { shopPool, shopPools } from './shop-light';
@@ -395,8 +395,6 @@ function billboard(x: Context, w: number, d: number, h: number, index: number, t
   }
 }
 
-/** The original vertical signs' atlas indices (the whole set a street without its own pool draws from). */
-const ORIGINAL_VERTICAL = Array.from({ length: SIGN_COUNTS.vertical }, (_, i) => i);
 /** A protruding vertical sign (袖看板): prints on both flanks, lit from within. */
 function verticalSign(x: Context, px: number, y0: number, y1: number, reach: number, panels: number, word?: string): void {
   // A third deeper than life (refine round 4): the concept paints its signs big, so their lettering reads far down
@@ -413,8 +411,9 @@ function verticalSign(x: Context, px: number, y0: number, y1: number, reach: num
     let print = panels === 1 ? signPrint('vertical', base) : printSlice(signPrint('vertical', tenant), .3 + random() * .1, .7 + random() * .1);
     if (panels > 1 && !word && tenantWords.value > 0) {
       // Round 25 (kerb-signs.ts): each tenant's whole name, at most two characters (a panel's aspect holds no more), centred;
-      // the draws above are spent as before, so the building is unchanged.
-      tenant = pool && at >= 0 ? shortWord(pool, (at + i * 7) % pool.length, verticalWord) : shortWord(ORIGINAL_VERTICAL, (base + i * 7) % SIGN_COUNTS.vertical, verticalWord);
+      // the draws above are spent as before, so the building is unchanged. A street without its own pool (Tokyo) names its
+      // tenants from the common shop words, never a place name (review of round 25).
+      tenant = pool && at >= 0 ? shortWord(pool, (at + i * 7) % pool.length, verticalWord) : shortWord(COMMON_VERTICAL_SIGNS, (base + i * 7) % COMMON_VERTICAL_SIGNS.length, verticalWord);
       print = printSlice(signPrint('vertical', tenant), ...verticalWordSlice(tenant, 14, .4));
     }
     const a = y0 + step * i + (panels > 1 ? .08 : 0), c = y0 + step * (i + 1) - (panels > 1 ? .08 : 0);
@@ -829,13 +828,14 @@ function shopLife(x: Context, w: number, shopTop: number | null, eave = Infinity
 
 /**
  * Round 25 (shop-light.ts): a lit front's warm pool on the pavement before it, out to the kerb, on the frontage only
- * (not on a plinth, whose pavement slopes away under a flat pool). `level`: 1 a shop's light.
+ * (not on a plinth or a slope, whose pavement tilts away under a flat pool). `level`: 1 a shop's light.
  */
 function frontPool(x: Context, x0: number, x1: number, level: number): void {
   const { lot } = x;
-  if (shopPools.value <= 0 || lot.row !== 1 || x.detail !== 2 || lot.clearance < 2 || lot.rise > .25) return;
-  // The lot's frame stands 0.1 m over its lowest grade, the road's level on these flat streets.
-  shopPool(x.b, x0, x1, lot.clearance, -.1 - lot.rise, level);
+  if (shopPools.value <= 0 || lot.row !== 1 || x.detail !== 2 || lot.clearance < 2 || lot.rise > .08) return;
+  // The lot's frame stands 0.1 m over its lowest grade (lot.base, the urban ground), which lies 0.08 m below the road
+  // (urban-ground.ts HEIGHT_OFFSET): the road is 0.02 m below the frame on a flat lot.
+  shopPool(x.b, x0, x1, lot.clearance, -.02 - lot.rise, level);
 }
 /** A painted traditional front's pool: a shop's light, a lit lattice's (a teahouse, a home) softer, none before a shutter. */
 function paintedPool(x: Context, x0: number, x1: number): void {

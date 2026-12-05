@@ -26,10 +26,10 @@ export const POOL_OVERHANG = .9, POOL_DEEPEST = 3.9;
 /**
  * The street's kerb and raised sidewalk (infrastructure.ts, 'Beveled curb and sidewalk'), in metres out from the road
  * edge and up from the road: the curb's face at 0.25, the walk's top (0.18 up) from 0.31 to 1.6, its back at 1.67; past
- * it the frontage lies at the road's level up to the facade. r6's first pools lay flat a little above the frontage and
- * so under the raised walk, where the eye looks: they showed only near the facades.
+ * it the frontage is the urban ground, 0.08 below the road (urban-ground.ts HEIGHT_OFFSET), up to the facade. r6's first
+ * pools lay flat a little above the frontage and so under the raised walk, where the eye looks.
  */
-export const KERB_PROFILE = { face: .25, walkFrom: .31, walkTo: 1.6, back: 1.67, top: .18, foot: -.04, lip: .12 } as const;
+export const KERB_PROFILE = { face: .25, walkFrom: .31, walkTo: 1.6, back: 1.67, top: .18, foot: -.04, lip: .12, frontage: -.08 } as const;
 
 /**
  * The pool before a lit opening from x0 to x1 (the lot's local X, facade at z 0, the street toward -Z), across the
@@ -42,8 +42,9 @@ export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: 
   if (level <= 0) return;
   const a = x0 - POOL_OVERHANG, c = x1 + POOL_OVERHANG, kept = b.colour.clone(), k = KERB_PROFILE;
   const deep = Math.min(clearance, POOL_DEEPEST), back = clearance - k.back, walkTo = clearance - k.walkTo, walkFrom = clearance - k.walkFrom;
-  // The frontage between the facade and the walk's back, a little above the road's level.
-  if (back > .05) { b.colour.setRGB(level, 0, Math.min(back, deep) / deep); b.flat('pool', a, c, 0, -Math.min(back, deep), road + .03, 1); }
+  // The frontage between the facade and the walk's back, a little above the urban ground. Its blue is 1 only where the
+  // pool stops short of the walk (a deep setback): the shader then fades it out before its end.
+  if (back > .05) { b.colour.setRGB(level, 0, Math.min(back, deep) / deep); b.flat('pool', a, c, 0, -Math.min(back, deep), road + k.frontage + .03, 1); }
   if (deep >= clearance - 1e-6) {
     // The walk's top, then the curb's face toward the road.
     b.colour.setRGB(level, Math.max(0, walkTo) / deep, (walkFrom - Math.max(0, walkTo)) / deep);
@@ -54,7 +55,7 @@ export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: 
   b.colour.copy(kept);
 }
 
-/** The pools' material: additive, after dark only, no depth write and no fog (the pixel-art grade takes the distance). */
+/** The pools' material: added light, after dark only, no depth write, no fog (the pixel-art grade takes the distance), the alpha tag kept. */
 export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
     name: 'period-city-shop-pools',
@@ -73,10 +74,17 @@ export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial
         float ends = smoothstep(0., cityShopPool.z, vPoolUv.x) * smoothstep(1., 1. - cityShopPool.z, vPoolUv.x);
         // The pavement: brightest at the facade, falling toward the kerb (green the face's start, blue its run, as shares of
         // the pavement's depth). The curb's face (blue 0): the walk's edge light.
-        float fall = vPool.b > 0. ? exp(-cityShopPool.y * (vPool.g + vPoolUv.y * vPool.b)) : exp(-cityShopPool.y) * cityShopPool.w;
+        float share = vPool.g + vPoolUv.y * vPool.b;
+        float fall = vPool.b > 0. ? exp(-cityShopPool.y * share) : exp(-cityShopPool.y) * cityShopPool.w;
+        // A frontage cut short of the walk (blue 1) fades out before its end rather than stopping at a ruled line.
+        if (vPool.b > .999) fall *= 1. - smoothstep(.65, 1., share);
         gl_FragColor = vec4(cityPoolColour * (cityShopPool.x * vPool.r * clamp(cityNight, 0., 1.) * ends * fall), 1.);
       }`,
-    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false, toneMapped: false,
+    // Light added to the colour only: the scene target's alpha tags materials for the pixel pass (water .5, the ground's
+    // classes; stages.ts resolve), and r7's additive blend raised it under the pools, so the walk lost its wet mottle.
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    transparent: true, depthWrite: false, fog: false, toneMapped: false,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   return material;

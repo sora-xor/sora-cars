@@ -40,6 +40,8 @@ export function setPeriodCityLighting(upper: number, ground: number, gain: numbe
   if (signMaterial) signMaterial.emissiveIntensity = signs * .6;
   if (neonMaterial) neonMaterial.emissiveIntensity = signs * 1.6 + lampGain * .25;
   bannerGlow.value = signs * .12; cityNight.value = Math.max(0, signs);
+  // Round 25: the shop fronts' light pools add nothing by day, so they are not drawn then (shop-light.ts).
+  if (shared) shared.pool.visible = cityNight.value > 0;
 }
 
 /**
@@ -913,8 +915,9 @@ uniform vec3 cityShopWall;\n${SHOP_ROOM_DECLARATIONS}\nvoid main() {`)
       // is the same for every fragment of the frame, and at full night no fragment samples the second atlas (review of
       // round 22: every shop fragment read it at zero weight).
       if (shopDayWeight > 0.) {
-        vec3 shopDayPaint = srInside ? srRoomColour(cityShopDayMap, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srKind, srSide, cityShopRoom.w, srAa)
-          : texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;
+        // Read with implicit derivatives in this uniform branch, before the per-fragment choice of a room (review of round 25).
+        vec3 shopDayFlat = texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;
+        vec3 shopDayPaint = srInside ? srRoomColour(cityShopDayMap, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srKind, srSide, cityShopRoom.w, srAa) : shopDayFlat;
         // A room seen from the sunlit street is darker than the street, darker still toward its back.
         if (srInside) shopDayPaint *= cityShopRoomDay * mix(1., .88, srPerson.a > 0. ? .5 : clamp(-srAt.z / max(srDepthM, .01), 0., 1.));
         // A customer by day: in the shop's own warm light, a little lifted (a dark suit read as a hole in the room).
@@ -1030,5 +1033,6 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, sh
     floodlit: floodlitMaterial(), neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
     tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl),
     pool: shopPoolMaterial(cityNight) };
+  shared.pool.visible = cityNight.value > 0;
   return shared;
 }

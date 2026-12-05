@@ -9,14 +9,16 @@ import { buildLot, SHOP_BOARD_WORDS } from '../src/game/three/period-city/buildi
 import { CityMeshBuilder, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { boardSize, FASCIA_BOARD_WORDS, KERB_TRADE_WORDS, kerbSigns, kerbWord, shortWord, tenantWords, UPSTAIRS_WORDS } from '../src/game/three/period-city/kerb-signs';
 import type { PeriodDistrict, PeriodLot, PeriodTypology } from '../src/game/three/period-city/layout';
-import { KERB_PROFILE, POOL_OVERHANG, shopPoolLight, shopPoolMaterial, shopPools } from '../src/game/three/period-city/shop-light';
+import { KERB_PROFILE, POOL_DEEPEST, POOL_OVERHANG, shopPoolLight, shopPoolMaterial, shopPools } from '../src/game/three/period-city/shop-light';
 import { SHOP_PEOPLE, SHOP_ROOM_DECLARATIONS, SHOP_ROOM_KINDS, SHOP_ROOM_LEAST_WIDTH, SHOP_ROOM_TRACE, SHOP_ROOM_WINDOW, shopRoom, shopRoomDay, shopRoomFit, shopRoomKind }
   from '../src/game/three/period-city/shop-rooms';
 import { LOBBY_TILE_TALLEST, SHOP_TILES, shopArt, shopTileLayout } from '../src/game/three/period-city/shop-tiles';
-import { fasciaTitle, printSlice, SIGN_COUNTS, SIGN_REGIONS, signIndex, signPrint, verticalIndex, verticalWord, verticalWordSlice } from '../src/game/three/period-city/signs';
+import { COMMON_VERTICAL_SIGNS, fasciaTitle, printSlice, SIGN_COUNTS, SIGN_REGIONS, signIndex, signPrint, verticalIndex, verticalWord, verticalWordSlice } from '../src/game/three/period-city/signs';
 import { SPRITE_CELL, spriteRow } from '../src/game/three/period-city/street-sprites';
 
 const { PNG } = pngjs;
+/** three.js CustomBlending; ZeroFactor 200, OneFactor 201. */
+const THREE_CUSTOM_BLENDING = 5;
 const source = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
 
 test('round twenty-five city: every painted tile has a room kind; walls, lattices and shutters stay flat', () => {
@@ -58,7 +60,9 @@ test('round twenty-five city: the defaults, and the rooms\' off value is round 2
   assert.ok(materials.includes('if (srInside) shopPaint.rgb = srRoomColour(map,'));
   assert.ok(materials.includes('if (srPerson.a > 0.) shopPaint.rgb = srFigure;'));
   assert.ok(materials.includes('vec3 shopDayPaint = srInside ? srRoomColour(cityShopDayMap,'));
-  assert.ok(materials.includes(': texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;'));
+  // The flat painting is read in the uniform branch before the per-fragment choice (review of round 25).
+  assert.ok(materials.includes('vec3 shopDayFlat = texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;'));
+  assert.ok(materials.includes('cityShopRoom.w, srAa) : shopDayFlat;'));
   assert.ok(materials.includes('if (srInside) shopDayPaint *= cityShopRoomDay'));
   // Uniforms wired to the live values; the program's cache key moved with the shader.
   for (const name of ['cityShopRoom = shopRoom', 'cityShopRoomFit = shopRoomFit', 'cityShopRoomDay = shopRoomDay', 'cityShopPeopleReady = shopPeopleLoaded'])
@@ -128,8 +132,13 @@ test('round twenty-five city: a whole word fits its slice; panels take short nam
   // Two-character names fill a panel of a tenant tower's aspect (about 1:1.6 to 1:2).
   const [a, b] = verticalWordSlice(signIndex('vertical', '内科'), 14, .4), aspect = (b - a) * 512 / 128;
   assert.ok(aspect > 1.6 && aspect < 2, `${aspect}`);
+  // A street without its own pool (Tokyo) names its tenants from the common shop words: the original set, no place names.
+  for (const index of COMMON_VERTICAL_SIGNS) {
+    assert.ok(index < SIGN_COUNTS.vertical);
+    assert.ok(!['日光', '箱根', '倉庫', '海運', '運送', '冷蔵'].includes(verticalWord(index)), verticalWord(index));
+  }
   // Every street's pool offers short names from any position.
-  for (const pool of [...Object.values(SIGN_REGIONS).map(region => region.vertical), Array.from({ length: SIGN_COUNTS.vertical }, (_, i) => i)])
+  for (const pool of [...Object.values(SIGN_REGIONS).map(region => region.vertical), COMMON_VERTICAL_SIGNS])
     for (let from = 0; from < pool.length; from++) {
       const index = shortWord(pool, from, verticalWord);
       assert.ok(pool.includes(index) && [...verticalWord(index)].length <= 2);
@@ -283,27 +292,51 @@ test('round twenty-five city: the light pools add only their own faces, flat on 
       const ys = [0, 1, 2, 3].map(k => position.getY(i + k)), zs = [0, 1, 2, 3].map(k => position.getZ(i + k));
       assert.ok(colour.getX(i) > 0 && colour.getX(i) <= 1, 'a level');
       if (normal.getY(i) > .99) {
-        // On the ground (the lot's frame stands 0.1 m over the road): the frontage just above the road's level out to the
-        // walk's back, the raised walk's top (0.18 m) out to its bevel; never past the curb.
+        // On the ground. The lot (base 0, rise 0) stands 0.1 m over the urban ground at 0, the road 0.08 above that: the
+        // frontage just above the urban ground out to the walk's back, the raised walk's top (0.18 m over the road, 0.272)
+        // out to its bevel; never past the curb.
         flat++;
         const y = ys[0]!, z0 = Math.max(...zs), z1 = Math.min(...zs);
         assert.ok(ys.every(v => Math.abs(v - y) < 1e-6));
         if (Math.abs(y - .03) < 1e-4) assert.ok(Math.abs(z0) < 1e-4 && Math.abs(z1 + (3.5 - KERB_PROFILE.back)) < 1e-4, `frontage ${zs}`);
-        else assert.ok(Math.abs(y - (KERB_PROFILE.top + .012)) < 1e-4 && Math.abs(z0 + 3.5 - KERB_PROFILE.walkTo) < 1e-4
+        else assert.ok(Math.abs(y - .272) < 1e-4 && Math.abs(z0 + 3.5 - KERB_PROFILE.walkTo) < 1e-4
           && Math.abs(z1 + 3.5 - KERB_PROFILE.walkFrom) < 1e-4, `walk ${ys} ${zs}`);
         assert.ok(colour.getZ(i) > 0 && colour.getY(i) + colour.getZ(i) <= 1 + 1e-6, 'its share of the pavement');
       } else {
         kerb++;
         assert.ok(Math.abs(normal.getZ(i)) > .99 && colour.getZ(i) === 0, 'the curb face looks at the road');
         assert.ok(zs.every(z => Math.abs(z + 3.5 - KERB_PROFILE.face + .006) < 1e-4), `${zs}`);
+        // From the curb's foot (0.04 m) to its lip (0.20 m).
+        assert.ok(Math.abs(Math.min(...ys) - .04) < 1e-4 && Math.abs(Math.max(...ys) - .2) < 1e-4, `${ys}`);
       }
     }
     assert.ok(flat >= 30 && kerb >= 10, `${flat} pool faces, ${kerb} curb faces`);
   }
   assert.ok(POOL_OVERHANG > 0 && POOL_OVERHANG < 1.5);
+  // A deep setback: the frontage alone, cut at POOL_DEEPEST and marked (blue 1) to fade before its end. A sloping lot: none.
+  const deep = { ...lot('shophouse', 'kanda', 7001, 6, 2), clearance: 7 }, steep = { ...lot('shophouse', 'kanda', 7001, 6, 2), rise: .2 };
+  const cut = build([deep], null, 1, 1, 1).get('pool')!, cutAt = cut.getAttribute('position'), cutColour = cut.getAttribute('color');
+  assert.ok(cutAt.count >= 4);
+  for (let i = 0; i < cutAt.count; i++) {
+    assert.ok(Math.abs(cutAt.getY(i) - .03) < 1e-4 && cutAt.getZ(i) > -POOL_DEEPEST - 1e-4);
+    assert.equal(cutColour.getZ(i), 1);
+  }
+  assert.ok(!build([steep], null, 1, 1, 1).has('pool'));
   // The material adds light after dark only: it scales by the city's night and never writes depth or casts shadow.
   const night = { value: 0 }, material = shopPoolMaterial(night);
-  assert.equal(material.blending, 2); assert.equal(material.depthWrite, false); assert.ok(material.transparent);
+  // Colour added, the scene alpha (the pixel pass's material tag) kept as it was.
+  assert.equal(material.blending, THREE_CUSTOM_BLENDING); assert.equal(material.blendSrc, 201); assert.equal(material.blendDst, 201);
+  assert.equal(material.blendSrcAlpha, 200); assert.equal(material.blendDstAlpha, 201);
+  assert.equal(material.depthWrite, false); assert.ok(material.transparent);
   assert.equal(material.uniforms.cityNight, night); assert.equal(material.uniforms.cityShopPool!.value, shopPoolLight.value);
   assert.ok(material.fragmentShader.includes('clamp(cityNight, 0., 1.)'));
+  assert.ok(material.fragmentShader.includes('if (vPool.b > .999) fall *= 1. - smoothstep(.65, 1., share);'));
+});
+
+test('round twenty-five city: the pools are drawn after dark only and cast or take no shadow', async () => {
+  const [materials, index] = await Promise.all([source('game/three/period-city/materials.ts'), source('game/three/period-city/index.ts')]);
+  assert.ok(materials.includes('if (shared) shared.pool.visible = cityNight.value > 0;'));
+  assert.ok(materials.includes('shared.pool.visible = cityNight.value > 0;\n  return shared;'));
+  assert.ok(index.includes("if (material === 'pool') mesh.castShadow = mesh.receiveShadow = false;"));
+  for (const name of ['shopPools']) assert.ok(index.includes(`${name}.value = next;\n    this.rebuild();`), name);
 });

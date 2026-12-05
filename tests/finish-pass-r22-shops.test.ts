@@ -303,7 +303,7 @@ test('round twenty-two shops: by day the fronts are the daylight painting, by ni
   // (Round 25: a fragment that looks into a shop's room reads the daylight painting through the room, shop-rooms.ts,
   // tests/finish-pass-r25-city.test.ts; every other fragment reads it as round 22 did, still only under this branch.)
   assert.ok(materials.includes('if (shopDayWeight > 0.) {'));
-  assert.ok(materials.includes(': texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;'));
+  assert.ok(materials.includes(' = texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;'));
   assert.ok(materials.includes('diffuseColor.rgb = mix(diffuseColor.rgb, shopDayPaint * cityShopDay.z, shopDayness);'));
   assert.equal(materials.split('texture2D(cityShopDayMap').length - 1, 1, 'the daylight atlas is sampled in one place');
   assert.ok(!/shopDayWeight\s*=[^;]*(vColor|vMapUv|shopPaint|shopLum)/.test(materials), 'the weight depends on uniforms only');

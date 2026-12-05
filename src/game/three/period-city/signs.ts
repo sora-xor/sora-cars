@@ -145,6 +145,8 @@ const COMMON_VERTICAL = ['喫茶', '麻雀', '焼肉', '寿司', '中華', '質'
   '理容', '写真', '時計', '電器', 'スナック', '居酒屋', 'ラーメン', 'そば', '天ぷら', '洋食', '旅館', '金融', 'カメラ', 'たばこ', 'レコード', 'ビデオ', 'やきとり'];
 const COMMON_FASCIA = ['喫茶 白鳥', '中華料理 龍門', 'とんかつ 平八', '寿司 政', 'そば処 長寿庵', 'やきとり 鳥八', '松風書店', '丸山時計店',
   '小林薬局', 'レコード 音楽堂', 'SORA 自動車', '純喫茶 夕凪', '居酒屋 さくら', '旅館 山水'];
+/** The common shop words' atlas indices (round 25: a stacked tenant sign on a street without its own pool names its tenants from these). */
+export const COMMON_VERTICAL_SIGNS: readonly number[] = pick(COMMON_VERTICAL, VERTICAL_ALL);
 const COMMON_BOARDS = BOARD_WORDS.flatMap(([title], index) => ['ホテル 湯の花', '三栄海運', 'みなと丸'].includes(title) ? [] : [index]);
 /** Regional sign pools for the street routes; Tokyo and the Arcade keep the whole original set. */
 export const SIGN_REGIONS: Readonly<Record<'kyoto' | 'nara' | 'aizu' | 'nikko', SignPools>> = {
