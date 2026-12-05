@@ -26,7 +26,10 @@ test('practice and story races put the right drivers and cars on the grid', () =
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8').replace(/\s+/g, ' ');
   assert.match(main, /const grid = imported \? null : garageRace\(storyRun !== null \? \{ story: storyRun \} : \{ field: raceField! \}, garageSave\.stock, garageTune\(garageSave\)\);/,
     'main.ts starts its practice and story races from garageRace');
-  for (const use of ['raceNames = grid ? [...grid.names]', 'playerSlot = grid ? grid.playerSlot', 'raceRivals = grid ? [...grid.rivals]', 'const tunes = grid ? [...grid.tunes]', 'new DriveAI(grid ? grid.drivers']) {
+  for (const use of ['raceNames = grid ? [...grid.names]', 'playerSlot = grid ? grid.playerSlot', 'raceRivals = grid ? [...grid.rivals]', 'const tunes = grid ? [...grid.tunes]',
+    'new DriveAI(grid ? grid.drivers : garageDrivers(raceNames, []), Math.floor(Math.random() * 0x100000000))',
+    // A fast-forward to the flag stops the clean-run bookkeeping for good (the harness's `watching`).
+    "while (accumulated >= 1 / 30 && view === 'race' && !wreckFinish)"]) {
     assert.ok(main.includes(use), `main.ts races the grid it built: ${use}`);
   }
   // Practice: the crew, YOU in slot 6 and the guest; the field's rivals at their skills in their cars, each driver as
@@ -104,6 +107,7 @@ test('the balance harness races the game’s grids, with its own test car in the
   assert.throws(() => packSetup(0, 'pro', 0, { ...legends, tunes: [] }), RangeError);
   assert.throws(() => packSetup(0, 'pro', 0, { ...legends, drivers: Array.from({ length: 8 }, (_, slot) => legends.drivers[slot === 2 ? 99 : slot]!) }), RangeError);
   assert.throws(() => packSetup(0, 'pro', 0, { ...legends, playerSlot: 8 }), RangeError);
+  assert.throws(() => packSetup(0, 'pro', 0, { ...legends, names: Object.assign([...legends.names], { 2: undefined }) as unknown as string[] }), RangeError);
 });
 
 test('every harness race rolls its own AI dice, and the same race rolls the same ones', () => {

@@ -482,7 +482,9 @@ function update(dt: number): void {
     accumulated += dt * (replay ? replaySpeed : 1);
     const frameContacts: EnvironmentContact[] = [];
     let stepped = false, felt = SILENT;
-    while (accumulated >= 1 / 30 && view === 'race') {
+    // Once the rest of the field is being run to the flag (below), no frame steps the player's race again: the clean-run
+    // bookkeeping stops where it stopped, however many frames the fast-forward takes.
+    while (accumulated >= 1 / 30 && view === 'race' && !wreckFinish) {
       accumulated -= 1 / 30;
       let row: number[];
       if (replay) { if (!isGarageReplay(replay) && !isDriveReplay(replay)) applyReplayDnf(currentRace, replay); row = replay.inputs[currentRace.tick] ?? []; if (!row.length) { finishSession(); break; } }

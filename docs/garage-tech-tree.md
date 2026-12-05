@@ -111,10 +111,10 @@ best clear-road time per yen from a stock car.
 | Nikko | Jun | Boost controller → intake → roll cage → tyres → intercooler → cams → high-rev spec → coilovers → … touge setup |
 
 On the current report Yui's sport tyres podium 91% of the time on Hakone's first
-night (nothing 18%, roll cage 33%, intake 15%, boost controller 16%).
+night (232 of 256; nothing 26%, roll cage 50%, intake 34%, boost controller 30%).
 On Yokohama’s first night, rookies arrive with those tyres already fitted. With
-no further purchase they clear 249 of 256 first attempts (97%). Daichi’s roll
-cage and intake clear 252 of 256 (98%) after either a second place or a clean win.
+no further purchase they clear 251 of 256 first attempts (98%). Daichi’s roll
+cage and intake clear 255 of 256 after either a second place or a clean win.
 
 Since the Arcade courses moved onto their real roads (November 2026) the plans
 follow what each road rewards. Hakone's bends are taken at the tyres' limit, and
@@ -316,7 +316,7 @@ Story rivals use `STORY_REI` / `STORY_TORU`: Rei from chapter ID 2 (boost build,
 pro driver) and Toru from ID 3 (power build, club driver). Since every chapter
 opens with the pre-race garage, the budgets assume a player who upgrades. Rei
 contests the lead through Act 3 with ¥140k, ¥140k, ¥200k and ¥220k (IDs 8–11;
-her cars have ¥127,900, ¥127,900, ¥169,900 and ¥203,900 in fitted parts). She
+her cars have ¥122,900, ¥122,900, ¥164,900 and ¥200,900 in fitted parts). She
 races the high-rev spec from ID 8, the right setup for Nikko and the wrong one
 for Hakone (ID 9; the build sheet says so), adds the lightweight body for the
 showdown and the rally setup, the Yokohama road's, only for the finale at Nikko.
@@ -363,8 +363,10 @@ A full run takes 25–40 minutes on 15 workers with the machine at load ~200
 (`WORKERS=<n>` sets the pool). The card seconds (`RACE_GAINS`) are written with
 the report, so cards and tests can no longer drift apart.
 
-The tests re-run six fingerprint races (every driver kind, drift, slipstream,
-tuned rivals) and compare them bit for bit with the report, and they hash the
+The tests re-run seven fingerprint races (every driver kind, drift, slipstream,
+tuned rivals, a practice field's grid and an equal-cars story grid) and compare
+them bit for bit with the report (time, damage, place and the clean-run
+bookkeeping), and they hash the
 tree's effects, prices, rival budgets, crew plans and reference drivers. Any
 change to the model, the AI or those inputs fails them until the report is
 re-measured.
@@ -373,20 +375,24 @@ re-measured.
 
 - Every part saves at least a tenth of a second (3 ticks) a race for the drivers
   its tag names, averaged across the three courses. The cards round each course’s
-  `RACE_GAINS` to tenths. A measured loss of up to a tenth displays as 0.0, as
-  with the high-rev six on Hakone (−0.068 s). A larger loss fails
-  `tests/part-effects.test.ts`.
+  `RACE_GAINS` to tenths and show a loss as signed seconds: a setup option can
+  lose time off its own road by design (the high-rev six reads 0.2 S SLOWER
+  on Hakone). `tests/part-effects.test.ts` holds each one ahead of its other
+  option on its own road.
 - Each tier is a worse deal than the one before, so the capstone is the costliest
   gain in every branch. Value per yen differs by at most 3× within a tier.
-- Every fork is a real choice: each option saves its own tag's drivers more time
-  per yen than the other. The high-rev six is top speed (+96, about 7 km/h)
-  with less engine braking and a harder rail scrape; the torque six is
-  low-speed pull. The high-rev six saves pros and aces 18 ticks a race for
-  ¥18k against the torque six's 51 for ¥56k. Rookies and regulars, who scrape
-  the rails, get 55 ticks from the torque six and 5 from the high-rev. The
-  touge setup is tarmac and rain grip with drift charge, the rally setup rail
-  friction, traction and grip. An ace saves 1.75 ticks per ¥1k with touge and
-  1.47 with rally. Recovery drivers save 1.94 with rally and 1.49 with touge.
+- Every fork is a real choice. Each engine and chassis option saves at least
+  0.3 s a race more than the other on its own road and loses as much somewhere
+  else; each body option is the better buy per yen for the drivers its tag
+  names; each turbo wins somewhere for boost users. The high-rev six is top
+  speed (+96, about 7 km/h) with less engine braking and a harder rail scrape;
+  the torque six is low-speed pull. Averaged over the three roads, the high-rev
+  six saves pros and aces 19 ticks a race for ¥18k against the torque six's 43
+  for ¥30k. Rookies and regulars, who scrape the rails, get 45 ticks from the
+  torque six and 5 from the high-rev. The touge setup is tarmac and rain grip
+  with drift charge, the rally setup rail friction, traction and grip. An ace
+  saves 1.71 ticks per ¥1k with rally and 1.35 with touge; recovery drivers 1.91
+  with touge and 1.86 with rally.
   Lightweight saves clean drivers 1.75 ticks per ¥1k and Armour saves 0.62.
   Recovery drivers save 1.62 with Armour and 1.38 with Lightweight. Armour
   takes at most 70% of the damage per hit. Big and Twin turbines each win on some track or for some
@@ -428,24 +434,25 @@ re-measured.
   never let a finished car podium. Two of
   club night's seven regulars drive as pros: with seven crew drivers a stock
   pro podiumed it 94 times in 96.
-- With equal cars a regular clears every story chapter at least half the time
-  (every chapter every time, except three of the four Hakone nights, IDs 2, 6
+- With equal cars a regular clears every Arcade story chapter at least half the
+  time (every one every time, except three of the four Hakone nights, IDs 2, 6
   and 9, at 11 times in 12). Equal cars keep the chapter's drivers at their
   story skills (`garageRace`); with the practice skills by slot the opening
   Hakone night fell to 0 in 12. Against the
   tuned rivals a stock regular cleared every measured attempt in harbor
   chapters 4 and 7.
 - On the story's opening night on Hakone (96 seeds), a rookie with Yui's sport
-  tyres (¥12k, the whole starting purse) podiums 85% of the time: four times as
-  often as in a stock car (20%), and more than three times as often as when the
-  same ¥12k goes cheapest-first on the roll cage and the intake (25%). The
-  report keeps every seed's result, and the test holds the picks at least 20
-  points above stock and 10 above cheapest-first, with the seed-by-seed gain
-  above zero at a one-sided 95% bound (0.52 measured: the picks win 59 seeds
-  that cheapest-first loses, the reverse 1). The ¥28,800 engine-and-boost build
-  clears 14% of attempts against 25% for the cage and intake. Before the
-  real-road revision this check ran on the first harbor night. On this version,
-  60 of 64 rookies who bought nothing cleared that night on their first try.
+  tyres (¥12k, the whole starting purse) podiums 88% of the time (84 of 96):
+  more than three times as often as in a stock car (24%), and 38 points more
+  often than when the same ¥12k goes cheapest-first on the roll cage and the
+  intake (50%). The report keeps every seed's result, and the test holds the
+  picks at least 20 points above stock and 10 above cheapest-first, with the
+  seed-by-seed gain above zero at a one-sided 95% bound (0.28 measured: the
+  picks win 39 seeds that cheapest-first loses, the reverse 3). The ¥28,800
+  engine-and-boost build clears 30% of attempts against 50% for the cage and
+  intake. Before the real-road revision this check ran on the first harbor
+  night. On this version, 63 of 64 rookies who bought nothing cleared that night
+  on their first try.
 
 `tests/story-pit-balance.test.ts` plays the story's Arcade chapters the way
 story mode runs them: pre-race garage, race, prize money, retry until cleared.
@@ -471,7 +478,7 @@ after 15 tries counts as a wall. It holds:
   first try by under two seconds on average. The table gives the first-try
   margins for the two drivers and all four garage habits.
 
-| Garage habit (64 runs each) | Mean races recorded | Act 3 lead over the faster rival |
+| Garage habit (64 runs each) | Mean races recorded (a stall counts as 16) | Act 3 lead over the faster rival |
 | --- | --- | --- |
 | Crew's picks: rookie / regular | 12.1 / 12.0 | −2.6 s / 0.6 s |
 | Cheapest first: rookie / regular | 13.9 / 12.0 | −4.6 s / −0.4 s |
@@ -479,7 +486,7 @@ after 15 tries counts as a wall. It holds:
 | Never buys: rookie / regular | 58.6, stalls on Hakone and at the showdown / 27.5, stalls at the showdown | −12.5 s / −8.8 s |
 
 Both casual buying habits cleared every campaign. Across 64 rookie campaigns on
-the crew’s picks, only one chapter took a third attempt. Every rookie campaign
+the crew’s picks, no chapter took a third attempt. Every rookie campaign
 that bought nothing stalled at the showdown.
 
 ### Findings that shaped the tree

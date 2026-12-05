@@ -267,6 +267,8 @@ export function measureRace(setup: ChapterRace, kind: PlayerKind, seed = 0): Rac
     if (leaderStreak >= SETTLE && candidate !== leader) { if (leader >= 0) leadChanges++; leader = candidate; }
     if (p.status === DriveStatus.Racing && race.cars.some(car => car !== p && car.status === DriveStatus.Racing && Math.abs(courseGap(race.course, p.s, car.s)) < Math.max(10, p.u))) battle++;
   }
+  // A hit in the race's last second keeps the loss seen before the race ended.
+  for (const hit of pending) { lossSum += Math.max(0, hit.speed - hit.low) * 3.6; lossCount++; }
   const ranks = race.ranking(), car = race.cars[player]!;
   const time = (c: typeof car) => c.status === DriveStatus.Finished ? c.finishTime / 30 : Infinity;
   const times = race.cars.map(time).filter(Number.isFinite).sort((a, b) => a - b);

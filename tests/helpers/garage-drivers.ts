@@ -227,8 +227,9 @@ export interface PackSetup { readonly slot: number; readonly tunes: readonly Car
 export function packSetup(trackId: number, profile: DriverProfile, seed: number, grid: GarageRace): PackSetup {
   const slot = grid.playerSlot, cars = grid.names.length;
   if (!Number.isInteger(slot) || slot < 0 || slot >= cars) throw new RangeError('A garage grid needs the player on the grid');
-  if (grid.tunes.length !== cars || grid.drivers.length !== cars || grid.names.some((_, index) => !grid.tunes[index] || !grid.drivers[index])) {
-    throw new RangeError('A garage grid needs a car and a driver for every name');
+  if (grid.tunes.length !== cars || grid.drivers.length !== cars) throw new RangeError('A garage grid needs a car and a driver for every name');
+  for (let index = 0; index < cars; index++) {
+    if (grid.names[index] === undefined || !grid.tunes[index] || !grid.drivers[index]) throw new RangeError('A garage grid needs a car and a driver for every name');
   }
   const own: DriverSkill = { ...DRIVER_SKILLS[profile === 'rookie' || profile === 'regular' ? 'club' : profile], lane: GRID_LANES[slot]! + laneShift(seed) };
   return { slot, tunes: grid.tunes, drivers: grid.drivers.map((driver, index) => index === slot ? own : driver), aiSeed: raceSeed(trackId, slot, seed) };

@@ -11,8 +11,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
-import { PRACTICE_FIELDS, STORY_REI, STORY_TORU, TECH_NODES, buildValue, forkSibling } from '../src/game/garage-tech';
-import { worthRefit } from '../src/game/story-pit';
+import { PRACTICE_FIELDS, STORY_REI, STORY_TORU, TECH_NODES, buildValue, forkSibling, techNode } from '../src/game/garage-tech';
+import { COURSE_TIPS, worthRefit } from '../src/game/story-pit';
 import { TRACKS } from '../src/game/rules';
 import { CHAPTERS } from '../src/game/story';
 import { AUDIENCE_PROFILES, PROFILES, STORY_TRIES, mean } from '../tests/helpers/garage-drivers';
@@ -54,25 +54,29 @@ async function main(): Promise<void> {
   const report = await measureBalance(plan, run, line => process.stderr.write(`\r${line}\n`));
   await close();
   print(report);
-  const path = quick ? new URL('../tmp/garage-balance-quick.json', import.meta.url) : REPORT_PATH;
+  // The crew's picks (story-pit.ts `nextPick`) re-fit a course plan's setup option by the cards' seconds (RACE_GAINS),
+  // and this run's campaigns and plan visits picked by the seconds it started with. The part measurements never read
+  // them. So where the new seconds flip one of those re-fit decisions, the report stays unpublished: the new seconds are
+  // written and a second pass measures with them, which writes them unchanged and publishes its report. Until it does,
+  // the old report no longer matches the cards' seconds and tests/garage-balance.test.ts fails, so an interrupted or
+  // failed second pass cannot leave a stale report looking fresh.
+  const gains = raceGains(report);
+  const moved = quick ? [] : COURSE_TIPS.flatMap((tip, track) => tip.plan.flatMap(id => {
+    const node = techNode(id)!, sibling = forkSibling(id);
+    return sibling && worthRefit(node, sibling, track, gains) !== worthRefit(node, sibling, track) ? [`${id} over ${sibling.id} on track ${track}`] : [];
+  }));
+  const second = process.env.BALANCE_GAINS_PASS === '2';
+  if (moved.length && second) { console.error(`The crew's re-fit picks moved again on the second pass (${moved.join(', ')}); nothing published.`); process.exit(1); }
+  const path = quick ? new URL('../tmp/garage-balance-quick.json', import.meta.url) : moved.length ? new URL('../tmp/garage-balance-first-pass.json', import.meta.url) : REPORT_PATH;
   mkdirSync(new URL('.', path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(report, null, 1)}\n`);
   // The cards' seconds a race (part-effects.ts RACE_GAINS) come from this file, so a full measurement updates both.
-  if (!quick) writeFileSync(GAINS_PATH, `${JSON.stringify(raceGains(report), null, 0).replace(/\],"/g, '],\n "').replace('{"', '{\n "').replace(']}', ']\n}')}\n`);
+  if (!quick) writeFileSync(GAINS_PATH, `${JSON.stringify(gains, null, 0).replace(/\],"/g, '],\n "').replace('{"', '{\n "').replace(']}', ']\n}')}\n`);
   console.log(`\nWrote ${path.pathname}${quick ? '' : ` and ${GAINS_PATH.pathname}`} (${plan.name} plan, ${workers} workers, ${((performance.now() - started) / 60000).toFixed(1)} min).`);
-  // The crew's picks (story-pit.ts `nextPick`) re-fit a setup option by those seconds, and this run's campaigns and plan
-  // visits picked by the seconds it started with. The part measurements never read them, so where a re-fit decision
-  // flips, a second pass measures with the seconds just written and writes them unchanged: the report then matches the
-  // picks the game makes.
-  const gains = raceGains(report);
-  const moved = TECH_NODES.flatMap(node => { const sibling = forkSibling(node.id); return sibling ? TRACKS.flatMap(track =>
-    worthRefit(node, sibling, track.id, gains) !== worthRefit(node, sibling, track.id) ? [`${node.id} over ${sibling.id} on track ${track.id}`] : []) : []; });
-  if (!quick && moved.length) {
-    if (process.env.BALANCE_GAINS_PASS === '2') { console.error(`The crew's re-fit picks moved again on the second pass (${moved.join(', ')}).`); process.exit(1); }
-    console.log(`The new seconds change the crew's re-fit picks (${moved.join(', ')}): measuring again with them.`);
-    const again = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: 'inherit', env: { ...process.env, BALANCE_GAINS_PASS: '2' } });
-    process.exit(again.status ?? 1);
-  }
+  if (!moved.length) return;
+  console.log(`The new seconds change the crew's re-fit picks (${moved.join(', ')}): measuring again with them before publishing the report.`);
+  const again = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: 'inherit', env: { ...process.env, BALANCE_GAINS_PASS: '2' } });
+  process.exit(again.status ?? 1);
 }
 
 function print(report: BalanceReport): void {
