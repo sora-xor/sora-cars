@@ -1,0 +1,198 @@
+{
+  "schema": "sora-cars.music-editions.unsigned.v1",
+  "artist": "SORA Cars",
+  "catalog_number": "SR-033",
+  "state": "unsigned-local-candidate",
+  "network_id": "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+  "collection": {
+    "domain": "soracars.universal",
+    "sellers": [
+      "testuﾛ1PｶﾇPwjtｻﾊKﾗﾑｱｻeEｴEHｿhuｺuヰpﾉﾘﾜKﾂヱ1vdHﾍs5PDK5VR"
+    ],
+    "licensor": "SORA Cars"
+  },
+  "application_id": "hash:693800DA263BA37480AA2331B368F90047BB946331BCBB208D77C289CE6AFC8F#1CE8",
+  "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+  "expires_at_height": "105508",
+  "expiry_source": "Inherited from the SR-031 unsigned Taira candidate. Check future height and unused edition and offer IDs before signing.",
+  "checked_files": {
+    "assets/music/audio/request-line-1am.wav": "7e8dfb3716e5a22013262aff89908b89e629b1499ad81f5c0aee7996072777b3",
+    "assets/music/audio/request-line-1am.mp3": "e730d9cb64c70aaff69a31ff4b8f8f11c2754955593318840f9a3fca55b3a872",
+    "assets/music/audio/request-line-1am-preview.mp3": "ac2185cec155927ea055b6a56014e07819448ed65d798d2bf5a0f441886bbf96",
+    "assets/music/covers/request-line-1am-v1.png": "c1ddafa0ff5adecf2c3fb20b064e48606a411fece23f1ee5b3721323429c981f",
+    "assets/music/sora-music-license-v1.txt": "f492695f1c9ce7fe4534400dd047af97aa14d587410d152b5249f9efedd20b57",
+    "assets/music/covers/request-line-1am-v2.png": "f6cdd81ce0bd86b8c6d5247ed1f19b5ed9b3583e5e2ff6fae29ab9160e07e267"
+  },
+  "editions": [
+    {
+      "sku": "music-request-line-1am",
+      "new_nft": {
+        "id": "track_33_e001$soracars.universal",
+        "content": {
+          "sora_cars": {
+            "version": 1,
+            "application_id": "hash:693800DA263BA37480AA2331B368F90047BB946331BCBB208D77C289CE6AFC8F#1CE8",
+            "sku": "music-request-line-1am",
+            "kind": "music"
+          },
+          "name": "午前一時のリクエスト［表］",
+          "subtitle": "Request Line, 1:00 A.M. — OMOTE",
+          "sleeve": {
+            "id": "omote",
+            "name": "表",
+            "name_en": "OMOTE",
+            "side": "FRONT SLEEVE"
+          },
+          "artist": "SORA Cars",
+          "description": "午前一時、ラジオに届いた一枚のリクエストはがき。",
+          "description_en": "One request card, read on the radio at one in the morning.",
+          "collection": "SORA RECORDS · Original Soundtrack",
+          "edition_policy": "Multiple non-exclusive licensed editions; no fixed scarcity claim.",
+          "price_xor": "1",
+          "bpm": 86,
+          "duration_seconds": 188.0567573696145,
+          "recording": {
+            "wav": {
+              "path": "assets/music/audio/request-line-1am.wav",
+              "bytes": 33173464,
+              "sha256": "7e8dfb3716e5a22013262aff89908b89e629b1499ad81f5c0aee7996072777b3"
+            },
+            "mp3": {
+              "path": "assets/music/audio/request-line-1am.mp3",
+              "bytes": 7525639,
+              "sha256": "e730d9cb64c70aaff69a31ff4b8f8f11c2754955593318840f9a3fca55b3a872"
+            },
+            "preview": {
+              "path": "assets/music/audio/request-line-1am-preview.mp3",
+              "bytes": 721839,
+              "sha256": "ac2185cec155927ea055b6a56014e07819448ed65d798d2bf5a0f441886bbf96"
+            },
+            "provenance": {
+              "kind": "game-synthesizer-score"
+            }
+          },
+          "artwork": {
+            "path": "assets/music/covers/request-line-1am-v1.png",
+            "bytes": 2817982,
+            "sha256": "c1ddafa0ff5adecf2c3fb20b064e48606a411fece23f1ee5b3721323429c981f"
+          },
+          "license": {
+            "id": "sora-music-unlimited-v1",
+            "path": "assets/music/sora-music-license-v1.txt",
+            "sha256": "f492695f1c9ce7fe4534400dd047af97aa14d587410d152b5249f9efedd20b57",
+            "licensor": "SORA Cars",
+            "grant": "Worldwide, perpetual, non-exclusive, irrevocable, royalty-free personal and commercial use; unlimited projects, copies and revenue; survives NFT transfer."
+          }
+        }
+      },
+      "content_hash": "hash:FF344B21A400528FCBC13ECCF6CD8A58DD753A5C30974D4EBE00107CC312936D#F78B",
+      "offer_instruction": {
+        "OfferNftV1": {
+          "offer_id": "hash:AED172D174FDE2EACE0C19273EB8178D416F13D9FA0E6D8234C9929DFA15962B#8538",
+          "nft_id": "track_33_e001$soracars.universal",
+          "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+          "price": "1",
+          "expires_at_height": "105508",
+          "reserved_buyer": null
+        }
+      },
+      "expected_offer": {
+        "network_id": "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        "seller": "testuﾛ1PｶﾇPwjtｻﾊKﾗﾑｱｻeEｴEHｿhuｺuヰpﾉﾘﾜKﾂヱ1vdHﾍs5PDK5VR",
+        "offer_id": "hash:AED172D174FDE2EACE0C19273EB8178D416F13D9FA0E6D8234C9929DFA15962B#8538",
+        "nft_id": "track_33_e001$soracars.universal",
+        "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+        "price": "1",
+        "expires_at_height": "105508",
+        "reserved_buyer": null,
+        "metadata_hash": "hash:FF344B21A400528FCBC13ECCF6CD8A58DD753A5C30974D4EBE00107CC312936D#F78B"
+      },
+      "expected_offer_hash": "hash:AB7E2B0082730D37624AED4CC1F5809C2014C803474F84BB3E119C836CCF9F0B#ED3E"
+    },
+    {
+      "sku": "music-request-line-1am-ura",
+      "new_nft": {
+        "id": "track_33_ura_e001$soracars.universal",
+        "content": {
+          "sora_cars": {
+            "version": 1,
+            "application_id": "hash:693800DA263BA37480AA2331B368F90047BB946331BCBB208D77C289CE6AFC8F#1CE8",
+            "sku": "music-request-line-1am-ura",
+            "kind": "music"
+          },
+          "name": "午前一時のリクエスト［裏］",
+          "subtitle": "Request Line, 1:00 A.M. — URA",
+          "sleeve": {
+            "id": "ura",
+            "name": "裏",
+            "name_en": "URA",
+            "side": "BACK SLEEVE"
+          },
+          "artist": "SORA Cars",
+          "description": "午前一時、ラジオに届いた一枚のリクエストはがき。",
+          "description_en": "One request card, read on the radio at one in the morning.",
+          "collection": "SORA RECORDS · Original Soundtrack",
+          "edition_policy": "Multiple non-exclusive licensed editions; no fixed scarcity claim.",
+          "price_xor": "1",
+          "bpm": 86,
+          "duration_seconds": 188.0567573696145,
+          "recording": {
+            "wav": {
+              "path": "assets/music/audio/request-line-1am.wav",
+              "bytes": 33173464,
+              "sha256": "7e8dfb3716e5a22013262aff89908b89e629b1499ad81f5c0aee7996072777b3"
+            },
+            "mp3": {
+              "path": "assets/music/audio/request-line-1am.mp3",
+              "bytes": 7525639,
+              "sha256": "e730d9cb64c70aaff69a31ff4b8f8f11c2754955593318840f9a3fca55b3a872"
+            },
+            "preview": {
+              "path": "assets/music/audio/request-line-1am-preview.mp3",
+              "bytes": 721839,
+              "sha256": "ac2185cec155927ea055b6a56014e07819448ed65d798d2bf5a0f441886bbf96"
+            },
+            "provenance": {
+              "kind": "game-synthesizer-score"
+            }
+          },
+          "artwork": {
+            "path": "assets/music/covers/request-line-1am-v2.png",
+            "bytes": 5604625,
+            "sha256": "f6cdd81ce0bd86b8c6d5247ed1f19b5ed9b3583e5e2ff6fae29ab9160e07e267"
+          },
+          "license": {
+            "id": "sora-music-unlimited-v1",
+            "path": "assets/music/sora-music-license-v1.txt",
+            "sha256": "f492695f1c9ce7fe4534400dd047af97aa14d587410d152b5249f9efedd20b57",
+            "licensor": "SORA Cars",
+            "grant": "Worldwide, perpetual, non-exclusive, irrevocable, royalty-free personal and commercial use; unlimited projects, copies and revenue; survives NFT transfer."
+          }
+        }
+      },
+      "content_hash": "hash:3B0EA3E266FB589C3F52EBC96A09805050296AA46ABEE712C2220AC360B32037#783B",
+      "offer_instruction": {
+        "OfferNftV1": {
+          "offer_id": "hash:51BC9F2C66F1B14027E214C784CD2F0F1D4683BE6D1A431CFA46EE1B4B617B5F#7940",
+          "nft_id": "track_33_ura_e001$soracars.universal",
+          "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+          "price": "1",
+          "expires_at_height": "105508",
+          "reserved_buyer": null
+        }
+      },
+      "expected_offer": {
+        "network_id": "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        "seller": "testuﾛ1PｶﾇPwjtｻﾊKﾗﾑｱｻeEｴEHｿhuｺuヰpﾉﾘﾜKﾂヱ1vdHﾍs5PDK5VR",
+        "offer_id": "hash:51BC9F2C66F1B14027E214C784CD2F0F1D4683BE6D1A431CFA46EE1B4B617B5F#7940",
+        "nft_id": "track_33_ura_e001$soracars.universal",
+        "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+        "price": "1",
+        "expires_at_height": "105508",
+        "reserved_buyer": null,
+        "metadata_hash": "hash:3B0EA3E266FB589C3F52EBC96A09805050296AA46ABEE712C2220AC360B32037#783B"
+      },
+      "expected_offer_hash": "hash:5D216FF20E7AB42FDB109B80CE68C0D56D7159564A09D9C4BFBE6AB78E8580C3#FF85"
+    }
+  ]
+}

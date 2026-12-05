@@ -1,0 +1,198 @@
+{
+  "schema": "sora-cars.music-editions.unsigned.v1",
+  "artist": "SORA Cars",
+  "catalog_number": "SR-032",
+  "state": "unsigned-local-candidate",
+  "network_id": "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+  "collection": {
+    "domain": "soracars.universal",
+    "sellers": [
+      "testuﾛ1PｶﾇPwjtｻﾊKﾗﾑｱｻeEｴEHｿhuｺuヰpﾉﾘﾜKﾂヱ1vdHﾍs5PDK5VR"
+    ],
+    "licensor": "SORA Cars"
+  },
+  "application_id": "hash:693800DA263BA37480AA2331B368F90047BB946331BCBB208D77C289CE6AFC8F#1CE8",
+  "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+  "expires_at_height": "105508",
+  "expiry_source": "Inherited from the SR-031 unsigned Taira candidate. Check future height and unused edition and offer IDs before signing.",
+  "checked_files": {
+    "assets/music/audio/in-her-own-hand.wav": "c4d914cc7fc60c3bd6cc9936e5a001cd98e4beee50f6b0a8ec39639e47e02a0b",
+    "assets/music/audio/in-her-own-hand.mp3": "048242216ded3f3951db263282e8db436877a60ad85b82d1336842581fa6aa0a",
+    "assets/music/audio/in-her-own-hand-preview.mp3": "df3a4fd7552ebe66c14f74458ea8f878e408b8891638821e2fbd4e8c07178853",
+    "assets/music/covers/in-her-own-hand-v1.png": "27c1301697d3ada59227083def49fb40d15cc871a9334ee9756656e435bf4582",
+    "assets/music/sora-music-license-v1.txt": "f492695f1c9ce7fe4534400dd047af97aa14d587410d152b5249f9efedd20b57",
+    "assets/music/covers/in-her-own-hand-v2.png": "4f372170b1dcc740369d49171814c6f7fef868ac459cf7fe5333b7852375419c"
+  },
+  "editions": [
+    {
+      "sku": "music-in-her-own-hand",
+      "new_nft": {
+        "id": "track_32_e001$soracars.universal",
+        "content": {
+          "sora_cars": {
+            "version": 1,
+            "application_id": "hash:693800DA263BA37480AA2331B368F90047BB946331BCBB208D77C289CE6AFC8F#1CE8",
+            "sku": "music-in-her-own-hand",
+            "kind": "music"
+          },
+          "name": "自筆で［表］",
+          "subtitle": "In Her Own Hand — OMOTE",
+          "sleeve": {
+            "id": "omote",
+            "name": "表",
+            "name_en": "OMOTE",
+            "side": "FRONT SLEEVE"
+          },
+          "artist": "SORA Cars",
+          "description": "最後の書類に、自分の字で名前を書く。",
+          "description_en": "The last form, signed in her own hand.",
+          "collection": "SORA RECORDS · Original Soundtrack",
+          "edition_policy": "Multiple non-exclusive licensed editions; no fixed scarcity claim.",
+          "price_xor": "1",
+          "bpm": 84,
+          "duration_seconds": 192.50857142857143,
+          "recording": {
+            "wav": {
+              "path": "assets/music/audio/in-her-own-hand.wav",
+              "bytes": 33958734,
+              "sha256": "c4d914cc7fc60c3bd6cc9936e5a001cd98e4beee50f6b0a8ec39639e47e02a0b"
+            },
+            "mp3": {
+              "path": "assets/music/audio/in-her-own-hand.mp3",
+              "bytes": 7703241,
+              "sha256": "048242216ded3f3951db263282e8db436877a60ad85b82d1336842581fa6aa0a"
+            },
+            "preview": {
+              "path": "assets/music/audio/in-her-own-hand-preview.mp3",
+              "bytes": 721810,
+              "sha256": "df3a4fd7552ebe66c14f74458ea8f878e408b8891638821e2fbd4e8c07178853"
+            },
+            "provenance": {
+              "kind": "game-synthesizer-score"
+            }
+          },
+          "artwork": {
+            "path": "assets/music/covers/in-her-own-hand-v1.png",
+            "bytes": 2841167,
+            "sha256": "27c1301697d3ada59227083def49fb40d15cc871a9334ee9756656e435bf4582"
+          },
+          "license": {
+            "id": "sora-music-unlimited-v1",
+            "path": "assets/music/sora-music-license-v1.txt",
+            "sha256": "f492695f1c9ce7fe4534400dd047af97aa14d587410d152b5249f9efedd20b57",
+            "licensor": "SORA Cars",
+            "grant": "Worldwide, perpetual, non-exclusive, irrevocable, royalty-free personal and commercial use; unlimited projects, copies and revenue; survives NFT transfer."
+          }
+        }
+      },
+      "content_hash": "hash:0D846A4F766BDF99E7D172373AC3D491D10B810F8BA663AFD880B6E39CA2B72F#A6F7",
+      "offer_instruction": {
+        "OfferNftV1": {
+          "offer_id": "hash:1699DF08A9739F4C894F95401CCA6805FA0A0672F917F0715EB16DDE060578C9#3093",
+          "nft_id": "track_32_e001$soracars.universal",
+          "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+          "price": "1",
+          "expires_at_height": "105508",
+          "reserved_buyer": null
+        }
+      },
+      "expected_offer": {
+        "network_id": "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        "seller": "testuﾛ1PｶﾇPwjtｻﾊKﾗﾑｱｻeEｴEHｿhuｺuヰpﾉﾘﾜKﾂヱ1vdHﾍs5PDK5VR",
+        "offer_id": "hash:1699DF08A9739F4C894F95401CCA6805FA0A0672F917F0715EB16DDE060578C9#3093",
+        "nft_id": "track_32_e001$soracars.universal",
+        "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+        "price": "1",
+        "expires_at_height": "105508",
+        "reserved_buyer": null,
+        "metadata_hash": "hash:0D846A4F766BDF99E7D172373AC3D491D10B810F8BA663AFD880B6E39CA2B72F#A6F7"
+      },
+      "expected_offer_hash": "hash:0FACE3598AB0D8816A81F7D6F332C00586421D24066A648CD0E02A6C99000465#8CD4"
+    },
+    {
+      "sku": "music-in-her-own-hand-ura",
+      "new_nft": {
+        "id": "track_32_ura_e001$soracars.universal",
+        "content": {
+          "sora_cars": {
+            "version": 1,
+            "application_id": "hash:693800DA263BA37480AA2331B368F90047BB946331BCBB208D77C289CE6AFC8F#1CE8",
+            "sku": "music-in-her-own-hand-ura",
+            "kind": "music"
+          },
+          "name": "自筆で［裏］",
+          "subtitle": "In Her Own Hand — URA",
+          "sleeve": {
+            "id": "ura",
+            "name": "裏",
+            "name_en": "URA",
+            "side": "BACK SLEEVE"
+          },
+          "artist": "SORA Cars",
+          "description": "最後の書類に、自分の字で名前を書く。",
+          "description_en": "The last form, signed in her own hand.",
+          "collection": "SORA RECORDS · Original Soundtrack",
+          "edition_policy": "Multiple non-exclusive licensed editions; no fixed scarcity claim.",
+          "price_xor": "1",
+          "bpm": 84,
+          "duration_seconds": 192.50857142857143,
+          "recording": {
+            "wav": {
+              "path": "assets/music/audio/in-her-own-hand.wav",
+              "bytes": 33958734,
+              "sha256": "c4d914cc7fc60c3bd6cc9936e5a001cd98e4beee50f6b0a8ec39639e47e02a0b"
+            },
+            "mp3": {
+              "path": "assets/music/audio/in-her-own-hand.mp3",
+              "bytes": 7703241,
+              "sha256": "048242216ded3f3951db263282e8db436877a60ad85b82d1336842581fa6aa0a"
+            },
+            "preview": {
+              "path": "assets/music/audio/in-her-own-hand-preview.mp3",
+              "bytes": 721810,
+              "sha256": "df3a4fd7552ebe66c14f74458ea8f878e408b8891638821e2fbd4e8c07178853"
+            },
+            "provenance": {
+              "kind": "game-synthesizer-score"
+            }
+          },
+          "artwork": {
+            "path": "assets/music/covers/in-her-own-hand-v2.png",
+            "bytes": 5308197,
+            "sha256": "4f372170b1dcc740369d49171814c6f7fef868ac459cf7fe5333b7852375419c"
+          },
+          "license": {
+            "id": "sora-music-unlimited-v1",
+            "path": "assets/music/sora-music-license-v1.txt",
+            "sha256": "f492695f1c9ce7fe4534400dd047af97aa14d587410d152b5249f9efedd20b57",
+            "licensor": "SORA Cars",
+            "grant": "Worldwide, perpetual, non-exclusive, irrevocable, royalty-free personal and commercial use; unlimited projects, copies and revenue; survives NFT transfer."
+          }
+        }
+      },
+      "content_hash": "hash:7B848B57F8E3035EA623AB4766BF55CE82D7077240E69039C4B6169939DB5463#0E9C",
+      "offer_instruction": {
+        "OfferNftV1": {
+          "offer_id": "hash:9B7D46262F9E311AE856F98E767B3F86D0929636C0277F05EEABB978C12D344F#F20F",
+          "nft_id": "track_32_ura_e001$soracars.universal",
+          "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+          "price": "1",
+          "expires_at_height": "105508",
+          "reserved_buyer": null
+        }
+      },
+      "expected_offer": {
+        "network_id": "hash:4978D0BD15FC32B834672B27BBD8A03653B1DF060A1EEE7E9374D29AF3886D91#6774",
+        "seller": "testuﾛ1PｶﾇPwjtｻﾊKﾗﾑｱｻeEｴEHｿhuｺuヰpﾉﾘﾜKﾂヱ1vdHﾍs5PDK5VR",
+        "offer_id": "hash:9B7D46262F9E311AE856F98E767B3F86D0929636C0277F05EEABB978C12D344F#F20F",
+        "nft_id": "track_32_ura_e001$soracars.universal",
+        "payment_asset": "6TEAJqbb8oEPmLncoNiMRbLEK6tw",
+        "price": "1",
+        "expires_at_height": "105508",
+        "reserved_buyer": null,
+        "metadata_hash": "hash:7B848B57F8E3035EA623AB4766BF55CE82D7077240E69039C4B6169939DB5463#0E9C"
+      },
+      "expected_offer_hash": "hash:EEE3835A76FAADF57B4C0956E3BAA3AA77EA392AFE6D831BF764D938FBEC8D15#65BB"
+    }
+  ]
+}

@@ -10,7 +10,8 @@ import deliveryEditions from '../artifacts/music-sr031-unsigned-editions.json';
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 test('Every released recording binds real audio, artwork and the exact license', () => {
-  assert.equal(MUSIC_SONGS.length, 31);
+  // 25 scores, the Tokyo recording, five street-race songs and the two story-theme singles (SR-032, SR-033, December 2026).
+  assert.equal(MUSIC_SONGS.length, 33);
   assert.equal(MUSIC_ITEMS.length, MUSIC_SONGS.length * 2, 'Each song sells as a 表 OMOTE and a 裏 URA NFT');
   assert.ok(MUSIC_ITEMS.some(item => item.file === 'meet-me-at-yasukuni'), 'Approved supplied Tokyo recording is included');
   const coverHashes = new Set<string>();
@@ -93,9 +94,10 @@ test('Tokyo metadata binds supplied AAC provenance and the same artist, price an
 });
 
 test("Each street race's own song sells after Tokyo's, rendered by the game synthesizer at the race's length", () => {
-  const routes = MUSIC_SONGS.slice(-RELEASED_ROUTE_SONGS.length);
+  // They follow the Tokyo route recording; the story-theme singles (SR-032 on) follow them.
+  const tokyo = MUSIC_SONGS.findIndex(song => song.file === 'meet-me-at-yasukuni'), routes = MUSIC_SONGS.slice(tokyo + 1, tokyo + 1 + RELEASED_ROUTE_SONGS.length);
   assert.deepEqual(routes.map(song => song.file), RELEASED_ROUTE_SONGS.map(song => song.file));
-  assert.equal(MUSIC_SONGS[MUSIC_SONGS.length - RELEASED_ROUTE_SONGS.length - 1]!.file, 'meet-me-at-yasukuni', 'They follow the Tokyo route recording');
+  assert.equal(MUSIC_SONGS[tokyo + RELEASED_ROUTE_SONGS.length]!.file, RELEASED_ROUTE_SONGS.at(-1)!.file, 'They follow the Tokyo route recording');
   routes.forEach((song, index) => {
     const route = RELEASED_ROUTE_SONGS[index]!;
     assert.deepEqual(song.name, { ja: route.japanese, en: route.name });
