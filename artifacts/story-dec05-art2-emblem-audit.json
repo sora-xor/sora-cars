@@ -13,6 +13,13 @@
       "visuallyInspected": true,
       "hasRecognizableReferenceGeometry": true,
       "placement": "red toolbox lid and mug at left, SORA cassette label (unchanged from v2)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch01-victory-cut07-logo-v3.png",
+      "sha256": "829bb8e2e87f2f46641fc417bab7fbd0a02cb9f0ed2a29498b064eaa4d76e930",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Ren's jacket chest (unchanged)"
     }
   ]
 }

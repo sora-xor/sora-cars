@@ -20,6 +20,24 @@
       "prompt": "Use your built-in image_gen tool (not code, not Python) to make exactly ONE edited image: an edit of the FIRST attached image (a 1672x941 SORA CARS story cutscene painting set in Japan, 1986), keeping the same 1672x941 framing. Do not create, edit or touch any files yourself. When done, reply with only the absolute path of the generated PNG.\n\nTHIS IS A MINIMAL CORRECTION EDIT of an approved painting. Keep everything that is not named below exactly as it is: composition, camera, every other person (faces, hair, clothes, pose), props, colours, lighting, background and the fine hand-painted pixel-art texture. Change ONLY the item(s) listed. Any SORA emblem that is visible must stay the exact emblem (red circle, two equal straight white bars, a short connector only between them, two straight legs cutting through the circle's lower rim), centred on its object. Period: 1986 — nothing later.\nITEMS TO CHANGE:\n1. The small paper receipt at the bottom, left of centre (headed 藤沢部品 and dated S61.4.3), itemizes 消費税 ¥1,240 on its middle line. Japan had no consumption tax in 1986 (Shōwa 61), so that word is an anachronism. Change ONLY the three handwritten characters 消費税 on that line to the two characters 工賃 (labour charge), in the same handwriting, ink, size and position. Keep ¥1,240 and the receipt's other lines (藤沢部品, S61.4.3, 部品代 ¥12,460, 合計 ¥13,700) exactly as they are, and keep every other paper, handwritten word and number, the photographs, the map, the cassette, the toolbox, the mug, the hands and the SORA emblems exactly as they are.\nAttachments: (1) the painting to edit, (2) the exact SORA emblem.\n",
       "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247d0-8f29-7e53-8820-364d23004e2a/exec-3076ee78-cd65-4d93-b0c7-42084a6b33a6.png",
       "sha256": "e8f91f9011b498e9b9170aef4d8a9fd6f4ddd294005a1a1aba6f7fd86b67eed8"
+    },
+    {
+      "id": "ch01-victory-ren-legs",
+      "file": "public/assets/story/scenes/ch01-victory-cut07-logo-v3.png",
+      "original": "public/assets/story/scenes/ch01-victory-cut07-logo-v2.png",
+      "cut": "ch01-victory[6]",
+      "lines": "ch01-victory line 9 (Ren: take the cassette home)",
+      "mapped": true,
+      "defect": "Ren was cut off by a hard horizontal edge just below his jacket hem, with no legs.",
+      "change": "Ren continues naturally: T-shirt hem, belt and jeans to the bottom edge, left hand in his pocket; the floor strip is continuous.",
+      "references": [
+        "public/assets/story/scenes/ch01-victory-cut07-logo-v2.png",
+        "public/assets/story/scenes/ch01-intro-cut13-logo-v2.png",
+        "public/assets/branding/sora-emblem-source.png"
+      ],
+      "prompt": "Use your built-in image_gen tool (not code, not Python) to make exactly ONE edited image: an edit of the FIRST attached image (a 1672x941 SORA CARS story cutscene painting set in Japan, 1986), keeping the same 1672x941 framing. Do not create, edit or touch any files yourself. When done, reply with only the absolute path of the generated PNG.\n\nTHIS IS A MINIMAL CORRECTION EDIT of an approved painting. Keep everything that is not named below exactly as it is: composition, camera, every other person (faces, hair, clothes, pose), props, colours, lighting, background and the fine hand-painted pixel-art texture. Change ONLY the item(s) listed. Any SORA emblem that is visible must stay the exact emblem (red circle, two equal straight white bars, a short connector only between them, two straight legs cutting through the circle's lower rim), centred on its object. Period: 1986 — nothing later.\nITEMS TO CHANGE:\n1. Ren (the young man in the white jacket and navy T-shirt, holding out a cassette) is cut off by a hard horizontal edge just below his jacket hem, with the dark garage floor continuing beneath him as if his legs were missing. Continue his body naturally: navy T-shirt hem, a belt, and dark blue jeans down to the bottom edge of the frame (knees and lower legs visible), standing on the wet floor of the garage doorway, his left hand still in his pocket. Remove the hard horizontal edge. Do not change his face, jacket, the cassette hand-off, Aki (foreground, back to us), the cars, the harbour or anything else.\nAttachments: (1) the painting to edit, (2) another painting of Ren in the same white jacket, dark T-shirt and jeans, (3) the exact SORA emblem.\n",
+      "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247cd-6481-7ec2-a224-a8aa8f480560/exec-23bf5d93-e45a-4166-acb6-d56ed26cb858.png",
+      "sha256": "829bb8e2e87f2f46641fc417bab7fbd0a02cb9f0ed2a29498b064eaa4d76e930"
     }
   ]
 }
