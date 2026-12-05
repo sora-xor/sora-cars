@@ -265,7 +265,7 @@ try {
     { chapter: 11, name: 'romance-confession-now', speaker: 'aki', text: /本当に黙っちゃった/ },
     { chapter: 11, name: 'romance-consent-question', speaker: 'aki', text: /キスしてもいい/ },
     { chapter: 11, name: 'romance-consent-answer', speaker: 'ren', text: /僕も、そうしたい/ },
-    { chapter: 11, name: 'romance-first-kiss', speaker: 'ren', text: /テープに入ってない/ },
+    { chapter: 11, name: 'romance-first-kiss', speaker: 'ren', text: /黙ってるのも/ },
     { chapter: 11, name: 'romance-press-record', speaker: 'aki', text: /録音、押すね/ },
   ].map(pivot => {
     const phase = pivot.phase ?? 'victory';
