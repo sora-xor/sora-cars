@@ -707,6 +707,8 @@ function paintShop(x: Context, title: string, set: ShopTileSet = 'showa'): void 
   // Kyoto's, Nara's, Aizu's and the post towns' shop-houses are often timber fronts.
   const timber = set === 'showa' && x.b.signs !== null && hashInts(lot.seed, 2021, 19) % 100 < 45 ? 'trad' : set;
   x.tile = shopTiles(x, bay.x0, bay.x1, bay.top, SHOP_ART_Z, title, shut ? 'showa' : timber, (lot.seed % 997) / 997 * .2, 1, 0, shut ? shopTileIndex('shutter') : -1);
+  // Round 25: every lit painted front lays its pool, a closed bay lit as a trade front included (review of round 25).
+  if (!shut) frontPool(x, bay.x0, bay.x1, 1);
 }
 
 /** The street-level shop: lit interior with shelf silhouettes, or a closed shutter. */
@@ -724,7 +726,6 @@ function shopfront(x: Context, x0: number, x1: number, top: number, open: boolea
     b.spill = null;
     x.shop = { x0, x1, top, open };
     if (open) fixtures.push({ position: x.b.world(new THREE.Vector3((x0 + x1) / 2, top - .3, -.6)), target: x.b.world(new THREE.Vector3((x0 + x1) / 2, .2, -2.4)) });
-    if (open) frontPool(x, x0, x1, 1);
     return;
   }
   b.colour.set('#3a3632');
@@ -833,9 +834,11 @@ function shopLife(x: Context, w: number, shopTop: number | null, eave = Infinity
 function frontPool(x: Context, x0: number, x1: number, level: number): void {
   const { lot } = x;
   if (shopPools.value <= 0 || lot.row !== 1 || x.detail !== 2 || lot.clearance < 2 || lot.rise > .08) return;
-  // The lot's frame stands 0.1 m over its lowest grade (lot.base, the urban ground), which lies 0.08 m below the road
-  // (urban-ground.ts HEIGHT_OFFSET): the road is 0.02 m below the frame on a flat lot.
-  shopPool(x.b, x0, x1, lot.clearance, -.02 - lot.rise, level);
+  // The lot's frame stands 0.1 m over its highest grade (lot.base + lot.rise; the urban ground), which lies 0.08 m below
+  // the road (urban-ground.ts HEIGHT_OFFSET): the road at the lot's uphill end is 0.02 m below the frame. The pool is laid
+  // for that end, so on a gentle grade its strips float at most `rise` over the walk at the downhill end rather than sink
+  // under it at the uphill end (review of round 25: laid for the downhill end, a third of the lots buried their walk light).
+  shopPool(x.b, x0, x1, lot.clearance, -.02, level);
 }
 /** A painted traditional front's pool: a shop's light, a lit lattice's (a teahouse, a home) softer, none before a shutter. */
 function paintedPool(x: Context, x0: number, x1: number): void {

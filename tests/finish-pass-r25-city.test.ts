@@ -293,12 +293,12 @@ test('round twenty-five city: the light pools add only their own faces, flat on 
       assert.ok(colour.getX(i) > 0 && colour.getX(i) <= 1, 'a level');
       if (normal.getY(i) > .99) {
         // On the ground. The lot (base 0, rise 0) stands 0.1 m over the urban ground at 0, the road 0.08 above that: the
-        // frontage's light 0.06 over the road (0.14; the graded urban ground may lie anywhere up to the road's level) out to
-        // the walk's back, the raised walk's top (0.18 m over the road, 0.272) out to its bevel; never past the curb.
+        // frontage's light at the road's level (0.08, clear of the urban ground's blend) out to the walk's back, the raised
+        // walk's top (0.18 m over the road, 0.272) out to its bevel; never past the curb.
         flat++;
         const y = ys[0]!, z0 = Math.max(...zs), z1 = Math.min(...zs);
         assert.ok(ys.every(v => Math.abs(v - y) < 1e-6));
-        if (Math.abs(y - .14) < 1e-4) assert.ok(Math.abs(z0) < 1e-4 && Math.abs(z1 + (3.5 - KERB_PROFILE.back)) < 1e-4, `frontage ${zs}`);
+        if (Math.abs(y - .08) < 1e-4) assert.ok(Math.abs(z0) < 1e-4 && Math.abs(z1 + (3.5 - KERB_PROFILE.back)) < 1e-4, `frontage ${zs}`);
         else assert.ok(Math.abs(y - .272) < 1e-4 && Math.abs(z0 + 3.5 - KERB_PROFILE.walkTo) < 1e-4
           && Math.abs(z1 + 3.5 - KERB_PROFILE.walkFrom) < 1e-4, `walk ${ys} ${zs}`);
         // Where it starts and how far it runs, in metres from the facade.
@@ -316,6 +316,12 @@ test('round twenty-five city: the light pools add only their own faces, flat on 
   assert.ok(POOL_OVERHANG > 0 && POOL_OVERHANG < 1.5);
   // A deep setback still lights its walk (dimmer, by its metres from the facade); past POOL_DEEPEST, or on a sloping lot, none.
   const at = (clearance: number, rise = 0) => build([{ ...lot('shophouse', 'kanda', 7001, 6, 2), clearance, rise }], null, 1, 1, 1).get('pool');
+  // On a gentle grade the pool is laid for the uphill end, where the frame stands 0.1 m over the ground: the walk's light
+  // at 0.272 m over the frame's foot whatever the rise, so it floats over the downhill end and never sinks at the uphill one.
+  const graded = at(3.5, .06)!, gradedAt = graded.getAttribute('position'), gradedNormal = graded.getAttribute('normal');
+  const walkYs = new Set<string>();
+  for (let i = 0; i < gradedAt.count; i++) if (gradedNormal.getY(i) > .99) walkYs.add((gradedAt.getY(i) - .06).toFixed(4));
+  assert.deepEqual([...walkYs].sort(), ['0.0800', '0.2720']);
   const deep = at(7)!, deepColour = deep.getAttribute('color');
   assert.ok(Array.from({ length: deepColour.count }, (_, i) => deepColour.getY(i)).some(g => g > 5), 'the walk, 5 m and more out');
   assert.ok(!at(POOL_DEEPEST + 1) && !at(3.5, .2));

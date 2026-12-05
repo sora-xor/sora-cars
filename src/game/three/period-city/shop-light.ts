@@ -8,8 +8,8 @@ import type { CityMeshBuilder } from './geometry';
  * ours at a glance is light, not geometry: each lit front lays warm light on the pavement before it, out to the kerb,
  * and the pavement falls back to cool shade a few steps along. Round 23's bounce light (world-gi.ts) does this for the
  * eight fronts nearest the camera, so the frame's eye-level band went dark a few shops ahead. Here every lit front
- * carries its own pool, baked into the city's geometry: one quad on the pavement from the facade to the kerb, a little
- * wider than the opening, whose warm light falls off toward the kerb and fades at its ends. It is added to the frame
+ * carries its own pool, baked into the city's geometry: faces on the frontage, the raised walk's top and the curb's face,
+ * a little wider than the opening, whose warm light falls off toward the kerb and fades at its ends. It is added to the frame
  * (no three.js light, no shadow, no depth write) after dark only, so a day frame is unchanged.
  *
  * `shopPools` (PeriodCity.shopPools): 1 builds the pools; 0 builds the street exactly as before (build time; setting it
@@ -18,7 +18,7 @@ import type { CityMeshBuilder } from './geometry';
  * light the curb's face keeps of the walk's at its edge.
  */
 export const shopPools = { value: 1 };
-export const shopPoolLight = { value: new THREE.Vector4(1.2, 2.4, .22, .8) };
+export const shopPoolLight = { value: new THREE.Vector4(2, 2.4, .22, .6) };
 /** The pool's warm light (scene-linear), a shop front's lamps and tubes through its glass. */
 const POOL_COLOUR = new THREE.Color(1, .6, .3);
 /** A front's pool reaches this far past each end of its opening (m); a front set back further than POOL_DEEPEST (m) has none. */
@@ -26,11 +26,11 @@ export const POOL_OVERHANG = .9, POOL_DEEPEST = 8;
 /**
  * The street's kerb and raised sidewalk (infrastructure.ts, 'Beveled curb and sidewalk'), in metres out from the road
  * edge and up from the road: the curb's face at 0.25, the walk's top (0.18 up) from 0.31 to 1.6, its back at 1.67. Past
- * it the frontage is the urban ground (urban-ground.ts), 0.08 below the road where it is level but graded over 32 m cells,
- * so it may lie nearer the road's level: the frontage's light floats `frontage` above the road (r9 laid it 0.05 below and
- * lost it under the ground everywhere). r6's first pools lay under the raised walk, where the eye looks.
+ * it the frontage is the urban ground (urban-ground.ts: the road's height less 0.08, blended between 8 m grid vertices),
+ * up to the facade: the frontage's light lies at the road's level (`frontage`), clear of that blend (r9 laid it 0.05
+ * below the road and lost it under the ground in places). r6's first pools lay under the raised walk, where the eye looks.
  */
-export const KERB_PROFILE = { face: .25, walkFrom: .31, walkTo: 1.6, back: 1.67, top: .18, foot: -.04, lip: .12, frontage: .06 } as const;
+export const KERB_PROFILE = { face: .25, walkFrom: .31, walkTo: 1.6, back: 1.67, top: .18, foot: -.04, lip: .12, frontage: 0 } as const;
 
 /**
  * The pool before a lit opening from x0 to x1 (the lot's local X, facade at z 0, the street toward -Z), across the
@@ -69,7 +69,8 @@ export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial
       uniform float cityNight; uniform vec4 cityShopPool; uniform vec3 cityPoolColour;
       varying vec2 vPoolUv; varying vec3 vPool;
       void main() {
-        float ends = smoothstep(0., cityShopPool.z, vPoolUv.x) * smoothstep(1., 1. - cityShopPool.z, vPoolUv.x);
+        float fade = max(cityShopPool.z, 1e-3);
+        float ends = smoothstep(0., fade, vPoolUv.x) * (1. - smoothstep(1. - fade, 1., vPoolUv.x));
         // The pavement: brightest at the facade, falling toward the kerb (green the face's start, blue its run, in metres from
         // the facade). The curb's face (blue 0): the walk's edge light.
         float metres = vPool.g + vPoolUv.y * vPool.b;
