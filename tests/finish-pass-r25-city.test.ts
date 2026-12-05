@@ -520,7 +520,7 @@ test('GFX-CITY-2: no pool face lies over the road or off the kerb on Tokyo, Kyot
 test('GFX-CITY-2: the window look\'s defaults; the dusk lift\'s off value is the share and light before', () => {
   assert.deepEqual(windowLook.value.toArray(), [1, 1, 1]);
   assert.equal(windowSuites.value, 1);
-  assert.deepEqual(WINDOW_DUSK, { share: .6, gain: 1.3 });
+  assert.deepEqual(WINDOW_DUSK, { share: .6, gain: 1.15 });
   assert.equal(WINDOW_SASH, 1.6);
   // The ladder's thresholds and levels in order; its ordinary room as bright as round 25's brightest.
   assert.ok(WINDOW_LADDER.dim < WINDOW_LADDER.bright && WINDOW_LADDER.bright < 1);
@@ -535,10 +535,10 @@ test('GFX-CITY-2: the window look\'s defaults; the dusk lift\'s off value is the
   // The weight: nothing by day or at full night, all of it over the dusk scenes' night (.52-.63).
   assert.equal(windowDuskWeight(0), 0); assert.equal(windowDuskWeight(.15), 0); assert.equal(windowDuskWeight(1.08), 0);
   for (const night of [.4, .52, .61, .63, .75]) assert.equal(windowDuskWeight(night), 1);
-  // Tokyo's dusk (.455 lit at .61) comes up to .6 at 1.3; a share above .6 is never lowered; full night is untouched.
+  // Tokyo's dusk (.455 lit at .61) comes up to .6 at 1.15; a share above .6 is never lowered; full night is untouched.
   const [share, gain] = windowDuskLift(.455, .61, 1);
-  assert.ok(Math.abs(share - .6) < 1e-12 && Math.abs(gain - 1.3) < 1e-12);
-  assert.deepEqual(windowDuskLift(.9, .61, 1), [.9, 1.3]);
+  assert.ok(Math.abs(share - .6) < 1e-12 && Math.abs(gain - 1.15) < 1e-12);
+  assert.deepEqual(windowDuskLift(.9, .61, 1), [.9, 1.15]);
   assert.deepEqual(windowDuskLift(.72, 1.08, 1), [.72, 1]);
   assert.deepEqual(windowDuskLift(.455, 0, 1), [.455, 1]);
 });

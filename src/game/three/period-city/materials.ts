@@ -27,8 +27,9 @@ const windows = { value: new THREE.Vector4(0, 0, 0, 0) };
  * WINDOW_DUSK.share and their light by WINDOW_DUSK.gain while the city's night stands between dusk and full night).
  */
 export const windowLook = { value: new THREE.Vector3(1, 1, 1) };
-/** The upper floors at dusk (windowLook.z): Tokyo's dusk lit .455 of them at 1.13, fewer and dimmer than at night or sunrise. */
-export const WINDOW_DUSK = { share: .6, gain: 1.3 } as const;
+/** The upper floors at dusk (windowLook.z): Tokyo's dusk lit .455 of them at 1.13, fewer and dimmer than at night or sunrise.
+ * The gain stays low: at 1.3 the bright rooms went into the tone map's shoulder and read cream (world.ts WINDOW_LIGHTS). */
+export const WINDOW_DUSK = { share: .6, gain: 1.15 } as const;
 /** How far the city's night factor (cityNight) stands at dusk: 1 from .4 to .75 (the dusk scenes: .52-.63), 0 by day and at full night (1.08). */
 export function windowDuskWeight(night: number): number {
   return THREE.MathUtils.smoothstep(night, .15, .4) * (1 - THREE.MathUtils.smoothstep(night, .75, 1));
@@ -185,7 +186,8 @@ vec3 cityWindowTone(float seed, float kind) {
 }
 // GFX-CITY-2: an upper room's colour and brightness (homes and offices; windowLook.x), from hashes of its seed that a
 // suite's near-equal seeds do not share. A dim room is lit from a lamp at its back, deep tungsten; a share of the rooms
-// burn fluorescent tubes, a pale warm white (never blue: the grade turns it lilac); a TV-lit home keeps its blue.
+// burn fluorescent tubes, a paler warm light (never blue: the grade turns it lilac; never white: the shoulder turns it
+// grey-cream); a TV-lit home keeps its blue.
 vec4 cityWindowLadder(float seed, float kind, vec3 tone) {
   float r = fract(seed * 517.37 + .13), c = fract(seed * 911.71 + .57);
   float level = r < ${WINDOW_LADDER.dim.toFixed(3)} ? ${WINDOW_LADDER.dimLevel.toFixed(3)} : r < ${WINDOW_LADDER.bright.toFixed(3)} ? ${WINDOW_LADDER.level.toFixed(3)} : ${WINDOW_LADDER.brightLevel.toFixed(3)};
@@ -194,7 +196,7 @@ vec4 cityWindowLadder(float seed, float kind, vec3 tone) {
   if (!tv && level < .5) t = vec3(1., .36, .09);
   else if (!tv && c < (kind > .5 ? ${WINDOW_LADDER.officeTubes.toFixed(3)} : ${WINDOW_LADDER.homeTubes.toFixed(3)})) {
     // A tube room never at the bright level: pale and bright, it went into the grade's shoulder and read grey-white.
-    t = kind > .5 ? vec3(1., .66, .4) : vec3(1., .68, .42); level = min(level, ${WINDOW_LADDER.level.toFixed(3)});
+    t = kind > .5 ? vec3(1., .6, .34) : vec3(1., .62, .36); level = min(level, ${WINDOW_LADDER.level.toFixed(3)});
   }
   return vec4(t, level);
 }
@@ -517,7 +519,7 @@ function glassMaterial(interiors: { readonly texture: THREE.Texture; readonly re
               float slat = step(.42, fract(pane.y * 9.)), shade = mix(.6, mix(.34, .86, slat), smoothstep(4., 7., (1. / 9.) / paneCell.y));
               if (pane.y > lowered) drawn = tone * .58 * shade * mix(.86, 1.04, pane.y);
             } else {
-              drawn = glow * mix(.62, 1.16, smoothstep(.2, .82, pane.y));
+              drawn = glow * mix(.6, 1., smoothstep(.2, .82, pane.y));
               if (kind > .5) {
                 float desk = step(pane.y, .27) * (1. - overlayMask) * (1. - silhouette), top = desk * step(.22, pane.y);
                 drawn = mix(drawn, tone * .05, desk * (1. - top) * .9);
