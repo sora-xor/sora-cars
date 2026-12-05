@@ -60,7 +60,7 @@ const ATMOSPHERE_OFF = { aerial: 0, nightAerial: 0 };
 // --- The dawn sun (sun-light.ts) ---
 
 test('round 25 dawn sun: no dawn or a zero share leaves the mood light exactly as it was', () => {
-  const mood: SunLightState = { elevation: .19, key: 1.8, fill: 1.45, environment: .4 };
+  const mood: SunLightState = { elevation: .19, key: 1.8, fill: 1.45, environment: .4, shadowRadius: 1 };
   for (const [dawn, share] of [[0, 1], [1, 0], [.6, 0], [Number.NaN, 1], [1, Number.NaN], [-1, 1]] as const) {
     const out = { ...mood };
     assert.equal(dawnSunLight(out, dawn, share), out);
@@ -69,22 +69,28 @@ test('round 25 dawn sun: no dawn or a zero share leaves the mood light exactly a
 });
 
 test('round 25 dawn sun: a full dawn raises the key, moves light from the fill and never lowers a higher sun', () => {
-  const out = dawnSunLight({ elevation: .19, key: 1.8, fill: 1.45, environment: .4 }, 1, 1);
+  const out = dawnSunLight({ elevation: .19, key: 1.8, fill: 1.45, environment: .4, shadowRadius: 1 }, 1, 1);
   assert.ok(Math.abs(out.elevation - DAWN_SUN.elevation) < 1e-12);
   assert.ok(Math.abs(out.key - (1.8 + DAWN_SUN.key)) < 1e-12);
   assert.ok(Math.abs(out.fill - (1.45 + DAWN_SUN.fill)) < 1e-12);
   assert.ok(Math.abs(out.environment - (.4 + DAWN_SUN.environment)) < 1e-12);
+  // The dawn key's shadows are soft (a low sun's wide penumbra; the thin pole shadows no longer reverse in motion).
+  assert.equal(out.shadowRadius, DAWN_SUN.shadowRadius);
+  assert.ok(DAWN_SUN.shadowRadius > 1);
   // The sun now carries most of the road's light: the key outweighs the fill by far more than before (1.8 : 1.45).
   assert.ok(out.key / out.fill > 3);
   // Half a dawn is half the change; a sun already higher than the dawn key keeps its elevation; nothing goes negative.
-  const half = dawnSunLight({ elevation: .2, key: 1, fill: 1, environment: .1 }, .5, 1);
+  const half = dawnSunLight({ elevation: .2, key: 1, fill: 1, environment: .1, shadowRadius: 1 }, .5, 1);
   assert.ok(Math.abs(half.elevation - (.2 + (DAWN_SUN.elevation - .2) * .5)) < 1e-12);
   assert.ok(Math.abs(half.key - (1 + DAWN_SUN.key / 2)) < 1e-12);
-  assert.equal(dawnSunLight({ elevation: .8, key: 1, fill: 1, environment: .1 }, 1, 1).elevation, .8);
-  const dim = dawnSunLight({ elevation: .2, key: 0, fill: .1, environment: 0 }, 1, 1);
+  assert.ok(Math.abs(half.shadowRadius - (1 + (DAWN_SUN.shadowRadius - 1) * .5)) < 1e-12);
+  // A softer shadow already set by the mood is never sharpened.
+  assert.equal(dawnSunLight({ elevation: .2, key: 1, fill: 1, environment: .1, shadowRadius: 9 }, 1, 1).shadowRadius, 9);
+  assert.equal(dawnSunLight({ elevation: .8, key: 1, fill: 1, environment: .1, shadowRadius: 1 }, 1, 1).elevation, .8);
+  const dim = dawnSunLight({ elevation: .2, key: 0, fill: .1, environment: 0, shadowRadius: 1 }, 1, 1);
   assert.ok(dim.fill === 0 && dim.environment === 0 && dim.key > 0);
   // The share and the dawn weight saturate at 1.
-  assert.deepEqual(dawnSunLight({ elevation: .19, key: 1.8, fill: 1.45, environment: .4 }, 1, 3), out);
+  assert.deepEqual(dawnSunLight({ elevation: .19, key: 1.8, fill: 1.45, environment: .4, shadowRadius: 1 }, 1, 3), out);
 });
 
 test('round 25 shadow snap: the target moves under half a texel, onto a fixed grid, along the shadow camera axes only', () => {
@@ -339,6 +345,11 @@ test('round 25 world: the dawn sun, the shadow snap and the haze are wired with 
   assert.ok(world.includes('  dawnSun = 1;'));
   assert.ok(world.includes('  shadowSnap = 1;'));
   assert.ok(world.includes('dawnSunLight(sun, dawn, this.dawnSun);'));
+  // Off (dawnSun 0) the key keeps three.js's default shadow radius, 1, as before the round (nothing else sets it).
+  assert.ok(world.includes('sun.shadowRadius = 1;'));
+  assert.ok(world.includes('this.keyLight.shadow.radius = sun.shadowRadius;'));
+  assert.equal(new THREE.DirectionalLight().shadow.radius, 1);
+  assert.equal((world.match(/shadow\.radius\s*=/g) ?? []).length, 1);
   assert.ok(world.includes('if (this.shadowSnap > 0) snapShadowTarget(this.keyLight.target.position, this.keyDirection, this.keyLight.shadow.camera, this.keyLight.shadow.mapSize);'));
   // The shadow camera is placed from the snapped target.
   assert.ok(world.indexOf('if (this.shadowSnap > 0) snapShadowTarget(') < world.indexOf('this.keyLight.position.copy(this.keyLight.target.position)'));

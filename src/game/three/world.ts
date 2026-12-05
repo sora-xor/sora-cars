@@ -769,7 +769,7 @@ export class RaceWorld {
   dawnSun = 1;
   /** Round 25 (light): the shadow camera moves in whole shadow texels, so still shadows hold still; 0 as before (A/B captures). */
   shadowSnap = 1;
-  private readonly sunState: SunLightState = { elevation: 0, key: 0, fill: 0, environment: 0 };
+  private readonly sunState: SunLightState = { elevation: 0, key: 0, fill: 0, environment: 0, shadowRadius: 1 };
   private readonly trueSun = new THREE.Vector3();
   private readonly hazeToward = new THREE.Color();
   private readonly hazeAway = new THREE.Color();
@@ -2051,8 +2051,10 @@ export class RaceWorld {
     sun.environment = 0.09 + daylight * 0.16 + 0.05 * night + DAWN_ENVIRONMENT * dawn;
     sun.fill = 0.08 + daylight * 0.12 + 0.12 * night + GOLDEN_FILL * golden + DAWN_FILL * dawn;
     sun.key = 0.6 + 0.9 * dusk + 0.3 * morning + GOLDEN_KEY * golden * (mood.lowSunElevation === undefined ? 1 : 0);
+    sun.shadowRadius = 1;
     const trueElevation = sun.elevation;
     dawnSunLight(sun, dawn, this.dawnSun);
+    this.keyLight.shadow.radius = sun.shadowRadius;
     this.scene.environmentIntensity = sun.environment;
     this.fill.intensity = sun.fill;
     this.fill.color.copy(MOOD.fillSky).lerp(MOOD.fillGolden, golden);

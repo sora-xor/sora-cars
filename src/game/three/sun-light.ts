@@ -14,7 +14,11 @@ import * as THREE from 'three';
  * In November the same raised dawn key was dropped because its branch shadows "blinked in motion". The shadow camera
  * follows the race and moved by fractions of a shadow texel every frame, so every shadow edge crawled across the
  * texels: `snapShadowTarget` moves it in whole texels of its own view instead, so a still caster always lands on the
- * same texels and its shadow holds still on the road.
+ * same texels and its shadow holds still on the road. Where the sun itself moves (Tokyo's chapter clock turns its bearing
+ * every frame) snapping cannot hold the shadows still, and the thin pole and branch shadows still reversed from frame to
+ * frame (Tokyo's sunrise near road: 2.2% of its cells against 0.5% before). The dawn key's shadows are therefore also
+ * softer (`shadowRadius`, the PCF filter radius; a low sun's penumbra is wide): at radius 6 the near road reversed in
+ * 1.1% of its cells, while the cars' and banks' long shadows still lie across it.
  */
 export interface DawnSunLight {
   /** Elevation (rad) of the shadow-casting key at a full dawn. */
@@ -25,12 +29,14 @@ export interface DawnSunLight {
   readonly fill: number;
   /** Added to the environment (image-based) light's intensity at a full dawn. */
   readonly environment: number;
+  /** The key's PCF shadow radius at a full dawn (three.js's default, 1, otherwise). */
+  readonly shadowRadius: number;
 }
 
 /** Round 25's dawn sun (see the module comment); tuned on Nikko and Tokyo's sunrise against their repaints. */
-export const DAWN_SUN: DawnSunLight = { elevation: .44, key: 1.4, fill: -.6, environment: -.05 };
+export const DAWN_SUN: DawnSunLight = { elevation: .44, key: 1.4, fill: -.6, environment: -.05, shadowRadius: 6 };
 
-export interface SunLightState { elevation: number; key: number; fill: number; environment: number }
+export interface SunLightState { elevation: number; key: number; fill: number; environment: number; shadowRadius: number }
 
 /**
  * The dawn's share of the round-25 sun applied to the light the mood gives (`share` 0 returns it unchanged; `dawn` is
@@ -43,6 +49,7 @@ export function dawnSunLight(out: SunLightState, dawn: number, share: number, su
   out.key = Math.max(0, out.key + sun.key * t);
   out.fill = Math.max(0, out.fill + sun.fill * t);
   out.environment = Math.max(0, out.environment + sun.environment * t);
+  out.shadowRadius = THREE.MathUtils.lerp(out.shadowRadius, Math.max(out.shadowRadius, sun.shadowRadius), t);
   return out;
 }
 
