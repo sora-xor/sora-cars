@@ -253,7 +253,7 @@ try {
     { chapter: 7, name: 'mother-chooses-to-go', speaker: 'mother', text: /私が支店に行く/ },
     { chapter: 17, phase: 'intro', name: 'delivery-start', speaker: 'brother', text: /茶碗/ },
     { chapter: 17, name: 'delivery-mileage', speaker: 'daichi', text: /四・八/ },
-    { chapter: 17, name: 'two-washed-bowls', speaker: 'aki', text: /二つとも洗/ },
+    { chapter: 17, name: 'two-washed-bowls', speaker: 'aki', text: /もう出た/ },
     { chapter: 9, name: 'hearing-mileage', speaker: 'rei', text: /四・八キロ/ },
     { chapter: 9, name: 'lost-breakfast', speaker: 'brother', text: /洗って棚に/ },
     { chapter: 4, name: 'rain-near-confession', speaker: 'ren', text: /冗談にしないで言いたい/ },

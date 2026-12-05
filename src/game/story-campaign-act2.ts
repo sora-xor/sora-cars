@@ -62,7 +62,7 @@ export const ACT_TWO: readonly StoryChapter[] = [
       line('ren', '店の人は、僕から借りただけだ。母の返済猶予の条件なんて、誰も知らない。巻き込まないで。', 'The shops only borrowed them from me. They know nothing about the deal on my mother’s debt. Leave them out of it.'),
       line('celeste', '契約では、番組の内容にも私どもの承認が要る。破るなら、お母様の猶予も契約と一緒に終わるわ。', 'Under the agreement, we approve what you broadcast. Break it, and your mother’s grace period ends with it.'),
       line('ren', '……だったら、全部、明日の放送で僕から話します。', 'Then I’ll tell everyone myself. On tomorrow’s broadcast.', 'radio', 'left'),
-      line('aki', 'レン、先に帰っちゃったか。……話があるって言ってたのに。今度は、私が待つ番だね。', 'Ren went home ahead of me. He said he had something to tell me. My turn to wait, then.', 'garage', 'wide'),
+      line('aki', 'レン、先に帰っちゃったか。……コーヒー、二本買っちゃった。', 'Ren went home already. …And I bought two coffees.', 'garage', 'wide'),
     ],
   },
   { id: 6, act: 2, title: { ja: '無音の午前二時', en: 'Two a.m., no signal' }, place: { ja: '箱根・深夜走行会 → SORAラジオ', en: 'Hakone · Midnight meet → SORA Radio' }, trackId: 0, art: 'radio-rain-v1.png',
