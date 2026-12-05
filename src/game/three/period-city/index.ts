@@ -10,6 +10,7 @@ import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shop
 import { shedSignAbove, shopArt } from './shop-tiles';
 import { shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
 import { kerbSigns, tenantWords } from './kerb-signs';
+import { shopPoolLight, shopPools } from './shop-light';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
@@ -109,6 +110,17 @@ export class PeriodCity {
     kerbSigns.value = next;
     this.rebuild();
   }
+  /** Round 25 (shop-light.ts): 1 lays a warm pool of light on the pavement before every lit front after dark; 0 builds the street as
+   * before. Setting it rebuilds the chunks. */
+  get shopPools(): number { return shopPools.value; }
+  set shopPools(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === shopPools.value) return;
+    shopPools.value = next;
+    this.rebuild();
+  }
+  /** The pools' light, live (shop-light.ts shopPoolLight): x at the facade, y its fall to the kerb, z the ends' fade, w the kerb face's share. */
+  get shopPoolLight(): THREE.Vector4 { return shopPoolLight.value; }
   /** Round 25 (kerb-signs.ts): 1 gives each panel of a stacked tenant sign a whole name; 0 the slices of round 24. Setting it rebuilds the chunks. */
   get tenantWords(): number { return tenantWords.value; }
   set tenantWords(value: number) {
@@ -328,6 +340,8 @@ export class PeriodCity {
       mesh.name = `Period city ${key} ${material}`;
       // A painted shop front (round 21) is flat in its opening: it casts no shadow.
       mesh.castShadow = !SHADOWLESS.has(material) && material !== 'shop'; mesh.receiveShadow = material !== 'lamp';
+      // Round 25's light pools (shop-light.ts) are light on the pavement, not a surface: no shadow either way.
+      if (material === 'pool') mesh.castShadow = mesh.receiveShadow = false;
       group.add(mesh);
     }
     // The far street's lamps, lanterns and box signs as glowing points (far-lights.ts).

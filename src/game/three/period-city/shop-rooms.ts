@@ -49,8 +49,9 @@ export const SHOP_ROOM_LEAST_WIDTH = { shop: 1.3, hall: .85 } as const;
  */
 export const shopRoom = { value: new THREE.Vector4(1.3, 2.4, 1, 1) };
 /** By day the room is darker than the sunlit street (live, PeriodCity.shopRoomDay): the share of the daylight painting's light its surfaces keep,
- * falling a further quarter toward the back wall. */
-export const shopRoomDay = { value: .6 };
+ * falling a little further toward the back wall. Its customers stand in the shop's warm light, not as silhouettes (r5 at .6
+ * left Nara's tea shop dead and its customer a flat navy shape). */
+export const shopRoomDay = { value: .8 };
 /** How much of the window a room's far side wall may take at a slant (live, PeriodCity.shopRoomFit): x a shop's, y a hall's, z the
  * ceiling's or floor's. A slanting view gets a shallower room, so the painting stays the picture down the street (round 25's
  * first rooms hid the office lobbies behind blank side walls). */

@@ -9,6 +9,7 @@ import { buildLot, SHOP_BOARD_WORDS } from '../src/game/three/period-city/buildi
 import { CityMeshBuilder, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { boardSize, FASCIA_BOARD_WORDS, KERB_TRADE_WORDS, kerbSigns, kerbWord, shortWord, tenantWords, UPSTAIRS_WORDS } from '../src/game/three/period-city/kerb-signs';
 import type { PeriodDistrict, PeriodLot, PeriodTypology } from '../src/game/three/period-city/layout';
+import { KERB_PROFILE, POOL_OVERHANG, shopPoolLight, shopPoolMaterial, shopPools } from '../src/game/three/period-city/shop-light';
 import { SHOP_PEOPLE, SHOP_ROOM_DECLARATIONS, SHOP_ROOM_KINDS, SHOP_ROOM_LEAST_WIDTH, SHOP_ROOM_TRACE, SHOP_ROOM_WINDOW, shopRoom, shopRoomDay, shopRoomFit, shopRoomKind }
   from '../src/game/three/period-city/shop-rooms';
 import { LOBBY_TILE_TALLEST, SHOP_TILES, shopArt, shopTileLayout } from '../src/game/three/period-city/shop-tiles';
@@ -43,7 +44,7 @@ test('round twenty-five city: every painted tile has a room kind; walls, lattice
 
 test('round twenty-five city: the defaults, and the rooms\' off value is round 22\'s flat painting', async () => {
   assert.deepEqual(shopRoom.value.toArray(), [1.3, 2.4, 1, 1]);
-  assert.equal(shopRoomDay.value, .6);
+  assert.equal(shopRoomDay.value, .8);
   assert.deepEqual(shopRoomFit.value.toArray(), [.4, .3, .45]);
   assert.equal(kerbSigns.value, 1);
   assert.equal(tenantWords.value, 1);
@@ -146,15 +147,15 @@ function lot(typology: PeriodTypology, district: PeriodDistrict, seed: number, w
   return { id: `${typology}-${seed}`, seed, typology, district, row: 1, side: seed % 2 ? 1 : -1, p: 0, x: 0, z: 0, yaw: 0, clearance: 3.5, width, depth: 11, storeys,
     base: 0, rise: 0, footprint: { x: 0, z: 5.5, yaw: 0, halfX: width / 2, halfZ: 5.5 } };
 }
-function build(lots: readonly PeriodLot[], signs: typeof SIGN_REGIONS.kyoto | null, kerb: number, words: number): Map<CityMaterialKey, THREE.BufferGeometry> {
-  const was = [kerbSigns.value, tenantWords.value];
-  kerbSigns.value = kerb; tenantWords.value = words;
+function build(lots: readonly PeriodLot[], signs: typeof SIGN_REGIONS.kyoto | null, kerb: number, words: number, pools = 0): Map<CityMaterialKey, THREE.BufferGeometry> {
+  const was = [kerbSigns.value, tenantWords.value, shopPools.value];
+  kerbSigns.value = kerb; tenantWords.value = words; shopPools.value = pools;
   try {
     const builder = new CityMeshBuilder(0, 0);
     builder.signs = signs;
     for (const item of lots) buildLot(builder, item, []);
     return builder.finish();
-  } finally { [kerbSigns.value, tenantWords.value] = was as [number, number]; }
+  } finally { [kerbSigns.value, tenantWords.value, shopPools.value] = was as [number, number, number]; }
 }
 const attributes = (geometry: THREE.BufferGeometry | undefined) => geometry
   ? [...Object.entries(geometry.attributes).map(([name, a]) => [name, Array.from(a.array as ArrayLike<number>)] as const), ['index', Array.from(geometry.getIndex()!.array)] as const] : [];
@@ -264,4 +265,45 @@ test('round twenty-five city: the kerb boards keep the lot\'s streams, and stack
   for (const word of Object.values(SHOP_BOARD_WORDS)) assert.doesNotThrow(() => signIndex('vertical', word));
   const index = await source('game/three/period-city/index.ts');
   for (const name of ['kerbSigns', 'tenantWords']) assert.ok(index.includes(`${name}.value = next;\n    this.rebuild();`), name);
+});
+
+test('round twenty-five city: the light pools add only their own faces, flat on the pavement before lit fronts, after dark', () => {
+  assert.equal(shopPools.value, 1);
+  const cases: [PeriodTypology, PeriodDistrict, number, number][] = [['shophouse', 'kanda', 6, 2], ['machiya', 'town', 7, 2], ['office', 'office', 26, 8],
+    ['zakkyo', 'kanda', 9.5, 6], ['shophouse', 'town', 6.5, 2]];
+  const lots = cases.flatMap(([typology, district, width, storeys], i) => Array.from({ length: 10 }, (_, k) => lot(typology, district, 7000 + i * 97 + k * 13, width, storeys)));
+  for (const signs of [null, SIGN_REGIONS.kyoto]) {
+    const off = build(lots, signs, 1, 1, 0), on = build(lots, signs, 1, 1, 1);
+    assert.ok(!off.has('pool'));
+    // Every other stream is exactly as before: the pools draw nothing and leave the builder's colour as they found it.
+    for (const key of off.keys()) assert.deepEqual(attributes(on.get(key)), attributes(off.get(key)), key);
+    const pool = on.get('pool')!, position = pool.getAttribute('position'), normal = pool.getAttribute('normal'), colour = pool.getAttribute('color');
+    let flat = 0, kerb = 0;
+    for (let i = 0; i < position.count; i += 4) {
+      const ys = [0, 1, 2, 3].map(k => position.getY(i + k)), zs = [0, 1, 2, 3].map(k => position.getZ(i + k));
+      assert.ok(colour.getX(i) > 0 && colour.getX(i) <= 1, 'a level');
+      if (normal.getY(i) > .99) {
+        // On the ground (the lot's frame stands 0.1 m over the road): the frontage just above the road's level out to the
+        // walk's back, the raised walk's top (0.18 m) out to its bevel; never past the curb.
+        flat++;
+        const y = ys[0]!, z0 = Math.max(...zs), z1 = Math.min(...zs);
+        assert.ok(ys.every(v => Math.abs(v - y) < 1e-6));
+        if (Math.abs(y - .03) < 1e-4) assert.ok(Math.abs(z0) < 1e-4 && Math.abs(z1 + (3.5 - KERB_PROFILE.back)) < 1e-4, `frontage ${zs}`);
+        else assert.ok(Math.abs(y - (KERB_PROFILE.top + .012)) < 1e-4 && Math.abs(z0 + 3.5 - KERB_PROFILE.walkTo) < 1e-4
+          && Math.abs(z1 + 3.5 - KERB_PROFILE.walkFrom) < 1e-4, `walk ${ys} ${zs}`);
+        assert.ok(colour.getZ(i) > 0 && colour.getY(i) + colour.getZ(i) <= 1 + 1e-6, 'its share of the pavement');
+      } else {
+        kerb++;
+        assert.ok(Math.abs(normal.getZ(i)) > .99 && colour.getZ(i) === 0, 'the curb face looks at the road');
+        assert.ok(zs.every(z => Math.abs(z + 3.5 - KERB_PROFILE.face + .006) < 1e-4), `${zs}`);
+      }
+    }
+    assert.ok(flat >= 30 && kerb >= 10, `${flat} pool faces, ${kerb} curb faces`);
+  }
+  assert.ok(POOL_OVERHANG > 0 && POOL_OVERHANG < 1.5);
+  // The material adds light after dark only: it scales by the city's night and never writes depth or casts shadow.
+  const night = { value: 0 }, material = shopPoolMaterial(night);
+  assert.equal(material.blending, 2); assert.equal(material.depthWrite, false); assert.ok(material.transparent);
+  assert.equal(material.uniforms.cityNight, night); assert.equal(material.uniforms.cityShopPool!.value, shopPoolLight.value);
+  assert.ok(material.fragmentShader.includes('clamp(cityNight, 0., 1.)'));
 });

@@ -6,6 +6,7 @@ import { neonAtlasTexture, signAtlas, VNEON_BOTTOM_V, VNEON_TOP_V } from './sign
 import { HALL_BAY, type CityMaterialKey } from './geometry';
 import { SHOP_TILE_GRID } from './shop-tiles';
 import { SHOP_ROOM_DECLARATIONS, SHOP_ROOM_TRACE, shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
+import { shopPoolMaterial } from './shop-light';
 import { sharePavingUniforms } from '../paving-joints';
 import { MAPLE_LEAF_GLSL } from '../maple-leaf-glsl';
 import { decorateWorldGi, shareWorldGiUniforms, WORLD_GI_GLSL } from '../world-gi';
@@ -915,8 +916,9 @@ uniform vec3 cityShopWall;\n${SHOP_ROOM_DECLARATIONS}\nvoid main() {`)
         vec3 shopDayPaint = srInside ? srRoomColour(cityShopDayMap, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srKind, srSide, cityShopRoom.w, srAa)
           : texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;
         // A room seen from the sunlit street is darker than the street, darker still toward its back.
-        if (srInside) shopDayPaint *= cityShopRoomDay * mix(1., .75, srPerson.a > 0. ? .5 : clamp(-srAt.z / max(srDepthM, .01), 0., 1.));
-        if (srPerson.a > 0.) shopDayPaint = srFigure * cityShopRoomDay;
+        if (srInside) shopDayPaint *= cityShopRoomDay * mix(1., .88, srPerson.a > 0. ? .5 : clamp(-srAt.z / max(srDepthM, .01), 0., 1.));
+        // A customer by day: in the shop's own warm light, a little lifted (a dark suit read as a hole in the room).
+        if (srPerson.a > 0.) shopDayPaint = (srFigure * 1.1 + .05) * vec3(1.1, 1., .86) * mix(1., cityShopRoomDay, .4);
         diffuseColor.rgb = mix(diffuseColor.rgb, shopDayPaint * cityShopDay.z, shopDayness);
       }`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
@@ -1026,6 +1028,7 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, sh
   decorateWorldGi(ground, { fill: 1.2, shops: 1, lamps: 1, key: 'ground-v2' });
   shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
     floodlit: floodlitMaterial(), neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
-    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl) };
+    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl),
+    pool: shopPoolMaterial(cityNight) };
   return shared;
 }

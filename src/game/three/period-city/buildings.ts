@@ -5,6 +5,7 @@ import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, ro
 import { boxIndex, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_COUNTS, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
   verticalIndex, verticalWord, verticalWordSlice, vneonIndex, type PrintRect, type SignPools } from './signs';
 import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-signs';
+import { shopPool, shopPools } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
@@ -724,6 +725,7 @@ function shopfront(x: Context, x0: number, x1: number, top: number, open: boolea
     b.spill = null;
     x.shop = { x0, x1, top, open };
     if (open) fixtures.push({ position: x.b.world(new THREE.Vector3((x0 + x1) / 2, top - .3, -.6)), target: x.b.world(new THREE.Vector3((x0 + x1) / 2, .2, -2.4)) });
+    if (open) frontPool(x, x0, x1, 1);
     return;
   }
   b.colour.set('#3a3632');
@@ -742,6 +744,7 @@ function shopfront(x: Context, x0: number, x1: number, top: number, open: boolea
     b.box('metal', x0, x1, top - .08, top, recess - .06, recess - .01, 'bk');
     const centre = new THREE.Vector3((x0 + x1) / 2, top - .3, -.6), aim = new THREE.Vector3((x0 + x1) / 2, .2, -2.4);
     fixtures.push({ position: x.b.world(centre), target: x.b.world(aim) });
+    frontPool(x, x0, x1, 1);
   } else {
     // Roll-down shutter: ribbed steel in its box.
     // Darker steel than before: under a street lamp a pale shutter blazed as a blank board (refine round 4).
@@ -822,6 +825,22 @@ function shopLife(x: Context, w: number, shopTop: number | null, eave = Infinity
     for (let i = 0; i < flags; i++) nobori(b, w / 2 - .4 - i * .8, apron, noboriFor(lot.district, extra), extra, toward);
   }
   if (kerbSigns.value > 0) kerbBoards(x, w, eave, flags > 0);
+}
+
+/**
+ * Round 25 (shop-light.ts): a lit front's warm pool on the pavement before it, out to the kerb, on the frontage only
+ * (not on a plinth, whose pavement slopes away under a flat pool). `level`: 1 a shop's light.
+ */
+function frontPool(x: Context, x0: number, x1: number, level: number): void {
+  const { lot } = x;
+  if (shopPools.value <= 0 || lot.row !== 1 || x.detail !== 2 || lot.clearance < 2 || lot.rise > .25) return;
+  // The lot's frame stands 0.1 m over its lowest grade, the road's level on these flat streets.
+  shopPool(x.b, x0, x1, lot.clearance, -.1 - lot.rise, level);
+}
+/** A painted traditional front's pool: a shop's light, a lit lattice's (a teahouse, a home) softer, none before a shutter. */
+function paintedPool(x: Context, x0: number, x1: number): void {
+  if (x.tile < 0 || SHOP_TILES[x.tile]!.id === 'shutter') return;
+  frontPool(x, x0, x1, SHOP_ROOM_KINDS[x.tile] === 1 ? 1 : SHOP_TILES[x.tile]!.lattice ? .4 : 0);
 }
 
 /**
@@ -1046,7 +1065,10 @@ function kura(x: Context): void {
     // The shop's name on a black board over the door (看板), gold lettering.
     const shop = pickSign(x.b.signs, 'fascia', x.extra);
     fascia(x, -w / 2 + pier + .15, w / 2 - pier - .15, shopTop + .05, ground - .08, signPrint('fascia', shop));
-    if (painted) { x.fascia = fasciaTitle(shop); x.tile = shopTiles(x, -w / 2 + pier, w / 2 - pier, shopTop, SHOP_ART_Z, x.fascia, 'trad', shopSeed, 1.2); }
+    if (painted) {
+      x.fascia = fasciaTitle(shop); x.tile = shopTiles(x, -w / 2 + pier, w / 2 - pier, shopTop, SHOP_ART_Z, x.fascia, 'trad', shopSeed, 1.2);
+      paintedPool(x, -w / 2 + pier, w / 2 - pier);
+    }
     if (detail === 2) shopNoren(x, shop, -w / 2 + pier, w / 2 - pier, shopTop);
   } else if (painted) shopTiles(x, -w / 2 + pier, w / 2 - pier, shopTop, SHOP_ART_Z, '', 'trad', shopSeed, 1.2);
   // A small tiled pent roof (下屋) over the shop front.
@@ -1202,7 +1224,7 @@ function machiya(x: Context): void {
   // more often than a shop off the shopping streets, in place of the one lit pane behind modelled bars (which stood as
   // cream stripes at the street's distances). The same draws either way.
   const painted = shopArt.value > 0, groundSeed = random() * .6;
-  if (painted) x.tile = shopTiles(x, -w / 2 + .5, w / 2 - .5, ground - .35, .02, '', 'trad', groundSeed, SHOPPING.has(lot.district) ? 1.2 : 3);
+  if (painted) { x.tile = shopTiles(x, -w / 2 + .5, w / 2 - .5, ground - .35, .02, '', 'trad', groundSeed, SHOPPING.has(lot.district) ? 1.2 : 3); paintedPool(x, -w / 2 + .5, w / 2 - .5); }
   else {
     b.front('wall', -w / 2 + .5, w / 2 - .5, 0, .15, 0);
     b.window = [groundSeed, WINDOW_KIND.home]; b.colour.set('#8a7a5c');
@@ -1420,6 +1442,8 @@ function office(x: Context): void {
     // bay. By the lot's seed, bay by bay; the same draw either way.
     if (shopArt.value > 0 && g1 - g0 >= 2.4) { shopTiles(x, g0, g1, ground - .9, .3, '', 'lobby', .05, 1, 50 + i, -1, true, art22() ? { least: .3 } : {}); b.colour.set('#4a4a50'); }
     else b.front('glass', g0, g1, 0, ground - .9, .6);
+    // Round 25: a lobby's lit hall lays a softer pool than a shop's (its stone and tubes at half a shop's level).
+    frontPool(x, g0, g1, .55);
   }
   b.colour.set('#3a3632'); b.flat('wall', -w / 2, w / 2, 0, .6, ground - .9, -1);
   b.colour.set('#3a3a3c'); b.box('metal', -2.6, 2.6, ground - 1.4, ground - 1.15, -2.4, 0, 'k');
