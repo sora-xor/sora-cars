@@ -155,8 +155,8 @@ async function inspect(page) {
     const canvas = document.querySelector('#race-canvas'), cover = document.querySelector('.scene-preparation-cover');
     const style = cover && getComputedStyle(cover), rect = cover?.getBoundingClientRect(), canvasRect = canvas.getBoundingClientRect();
     return { game: JSON.parse(window.render_game_to_text()), arcadeNative: window.soraCars.state(), assets: { ...canvas.dataset },
-      rootPreparation: document.querySelector('#app').dataset.scenePreparation,
-      cover: cover ? { hidden: cover.hidden, display: style.display, opacity: style.opacity, background: style.backgroundColor,
+      rootPreparation: document.querySelector('#app').dataset.scenePreparation, view: document.querySelector('#app').dataset.view,
+      cover: cover ? { hidden: cover.hidden, art: cover.dataset.art, display: style.display, opacity: style.opacity, background: style.backgroundColor,
         backgroundImage: style.backgroundImage, zIndex: style.zIndex, canvasZIndex: getComputedStyle(canvas).zIndex,
         ariaHidden: cover.getAttribute('aria-hidden'), inert: cover.inert, pointerEvents: style.pointerEvents,
         interactiveChildren: cover.querySelectorAll('button,a,input,select,textarea,[tabindex]').length,
@@ -170,7 +170,11 @@ function assertCovered(snapshot, label) {
   const cover = snapshot.cover;
   check(cover && !cover.hidden && cover.display !== 'none', `${label}: cover is visible`);
   assert.equal(cover.opacity, '1'); assert.equal(cover.background, 'rgb(23, 17, 36)');
-  assert.ok(cover.backgroundImage.includes('garage-wide-v2.png'));
+  // Menus show the garage painting; a loading race shows its course's key art or its story chapter's
+  // painting (src/ui/screen-art.ts). The previous painting stays on screen until the next one loads.
+  const racing = snapshot.view === 'race' || snapshot.view === 'street';
+  assert.ok(racing ? /^assets\/(screens\/course-[a-z]+-v1\.webp$|story\/)/.test(cover.art) : cover.art === 'assets/story/angles/garage-wide-v2.png', `${label}: cover painting ${cover.art} in ${snapshot.view}`);
+  assert.ok(/garage-wide-v2\.(png|webp)|\/assets\/screens\/course-[a-z]+-v1\.webp|\/assets\/story\//.test(cover.backgroundImage), `${label}: cover image ${cover.backgroundImage}`);
   assert.ok(Number(cover.zIndex) > Number(cover.canvasZIndex));
   assert.equal(cover.pointerEvents, 'none'); assert.equal(cover.ariaHidden, 'true'); assert.equal(cover.inert, true); assert.equal(cover.interactiveChildren, 0);
   assert.ok(cover.rect.x <= cover.canvasRect.x + 1 && cover.rect.y <= cover.canvasRect.y + 1
