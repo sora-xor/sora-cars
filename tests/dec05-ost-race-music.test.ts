@@ -263,3 +263,55 @@ test('after a race, screens without their own song take home’s circuit, and on
   other.host.view = 'cutscene'; other.music.frame();
   assert.equal(other.audio.calls.length, calls);
 });
+
+test('a story scene that opens under the race song’s ending holds its cue until the coda’s last note, then plays the latest one', () => {
+  const cue = (key: string, track: number) => ({ key, track }) as unknown as Parameters<RaceMusic['cutsceneCue']>[0];
+  const { audio, host, music, car } = director(0);
+  host.view = 'race'; music.startRace(0, 3); music.frame();
+  audio.context.currentTime += 60; car.finishTick = 4000; music.frame();
+  assert.equal(music.state.phase, 'coda');
+  const coda = audio.score!, ends = audio.startedAt + Math.max(...coda.notes.map(note => note.beat + note.duration)) * 60 / coda.bpm;
+  assert.ok(ends - audio.context.currentTime > 8, 'the phrase, the last eight bars and the landing are still to come');
+  // main.ts runs the field to the flag two seconds after the player's and opens the aftermath scene.
+  audio.context.currentTime += 2; host.view = 'cutscene'; music.cutsceneCue(cue('3:victory:0', 5)); music.frame();
+  assert.ok(!audio.calls.some(call => call.startsWith('cue:')), 'the ending plays on under the scene');
+  assert.equal(music.state.held, '3:victory:0'); assert.equal(music.state.derived, true);
+  // The player reads on: a later line's cue takes the held one's place.
+  music.cutsceneCue(cue('3:victory:2', 6)); music.frame();
+  audio.context.currentTime = ends - .05; music.frame();
+  assert.ok(!audio.calls.some(call => call.startsWith('cue:')), 'held to the coda’s last note');
+  audio.context.currentTime = ends + .01; music.frame();
+  assert.deepEqual(audio.calls.filter(call => call.startsWith('cue:')), ['cue:3:victory:2'], 'the latest cue enters once');
+  assert.equal(music.state.held, null);
+  // From then on the scene's cues go straight through, as in a scene that follows no race.
+  music.cutsceneCue(cue('3:victory:4', 7));
+  assert.equal(audio.calls.at(-1), 'cue:3:victory:4');
+  music.frame(); assert.equal(audio.calls.filter(call => call.startsWith('cue:')).length, 2);
+
+  // Leaving the scene before the coda ends drops the held cue: the ending plays on over the results.
+  const second = director(0);
+  second.host.view = 'race'; second.music.startRace(0, 3); second.music.frame();
+  second.audio.context.currentTime += 60; second.car.finishTick = 4000; second.music.frame();
+  second.audio.context.currentTime += 2; second.host.view = 'cutscene'; second.music.cutsceneCue(cue('3:victory:0', 5)); second.music.frame();
+  second.host.view = 'results'; second.music.frame();
+  second.audio.context.currentTime += 600; second.music.frame();
+  assert.ok(!second.audio.calls.some(call => call.startsWith('cue:')));
+  assert.equal(second.music.state.held, null);
+
+  // A scene that follows no race, and one opened after the coda has ended, play their cue at once.
+  const third = director(0);
+  third.host.view = 'cutscene'; third.music.cutsceneCue(cue('3:intro:0', 5));
+  assert.equal(third.audio.calls.at(-1), 'cue:3:intro:0');
+  const fourth = director(0);
+  fourth.host.view = 'race'; fourth.music.startRace(0, 3); fourth.music.frame();
+  fourth.audio.context.currentTime += 60; fourth.car.finishTick = 4000; fourth.music.frame();
+  fourth.audio.context.currentTime += 600; fourth.host.view = 'cutscene'; fourth.music.cutsceneCue(cue('3:victory:0', 5));
+  assert.equal(fourth.audio.calls.at(-1), 'cue:3:victory:0');
+  // A new race forgets a cue left held.
+  const fifth = director(0);
+  fifth.host.view = 'race'; fifth.music.startRace(0, 3); fifth.music.frame();
+  fifth.audio.context.currentTime += 60; fifth.car.finishTick = 4000; fifth.music.frame();
+  fifth.host.view = 'cutscene'; fifth.music.cutsceneCue(cue('3:victory:0', 5));
+  fifth.music.startRace(0, 3);
+  assert.equal(fifth.music.state.held, null);
+});

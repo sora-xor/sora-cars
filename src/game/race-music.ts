@@ -1,7 +1,7 @@
 import type { GameAudio } from './audio';
 import type { RaceState } from './engine';
 import { MUSIC_LIBRARY, makeScore, type MusicScore, type ScoreNote } from './music-score';
-import { menuMusicCue } from './music-cues';
+import { menuMusicCue, type CutsceneMusicCue } from './music-cues';
 import { raceResultPlaces } from './presentation';
 import { RETRY_CUE_TRACK, STORY_MENU_TRACK } from './story-place-themes';
 
@@ -18,6 +18,8 @@ import { RETRY_CUE_TRACK, STORY_MENU_TRACK } from './story-place-themes';
  *   play once, and a landing in the song's key and voices marks the placing. At a wreck
  *   the band drops out, a bar of silence follows, then the outro without drums or melody.
  *   Silence follows on the results.
+ * - A story scene that opens while that ending still sounds (the field is run to the flag two seconds
+ *   after the player's) opens under it: the scene's own cue waits until the ending has played.
  *
  * Every join inside a score is scheduled by the engine on the beat. A switch from
  * JavaScript crossfades into a copy of the very notes already playing, aligned to the
@@ -263,23 +265,42 @@ export class RaceMusic {
   /** A song the player chose from the settings jukebox; screens leave it playing until the next race. */
   #radio: number | null = null;
   #seenTransitions = -1;
+  /** While a race's coda plays: when its last note ends on the audio clock (the long rest follows). */
+  #codaEnds: number | null = null;
+  /** A story scene's cue asked for while the coda still sounds: it enters when the coda has played. */
+  #heldCue: CutsceneMusicCue | null = null;
   /** Diagnostics for tests and render_game_to_text. */
   readonly log: { at: number; event: string; detail?: string }[] = [];
   constructor(audio: GameAudio, host: () => RaceMusicView) { this.#audio = audio; this.#host = host; }
 
   get state() {
     const race = this.#race;
-    return { phase: race?.phase ?? null, track: race?.track ?? null, landing: race?.landing ?? null, derived: this.#playingDerived(), radio: this.#radio,
+    return { phase: race?.phase ?? null, track: race?.track ?? null, landing: race?.landing ?? null, derived: this.#playingDerived(), radio: this.#radio, held: this.#heldCue?.key ?? null,
       position: race?.playing ? Math.round(this.#position(race.playing, race.start) * 100) / 100 : null };
   }
   /** The course song for a new local race; it begins when the countdown does. */
   startRace(trackId: number, chapterId: number | null): void {
     const track = chapterId === SHOWDOWN_CHAPTER && SHOWDOWN_TRACK >= 0 ? SHOWDOWN_TRACK : trackId;
     this.#race = { track, phase: 'waiting', edit: raceEdit(track), playing: null, start: 0, landing: null };
-    this.#radio = null;
+    this.#radio = null; this.#codaEnds = null; this.#heldCue = null;
     this.#note('race', MUSIC_LIBRARY[track]!.file);
     // Without a running clock nothing can be timed to GO: play the course song as before.
     if (!this.#audio.context) { this.#audio.setTrack(track); this.#race.phase = 'racing'; }
+  }
+  /** A story scene's music cue. Straight after a race the scene opens under the race song's ending (its own last
+   * eight bars and the placing's landing): the cue waits for the coda's last note, and the latest one asked for
+   * enters then. Leaving the scene first drops it, and the ending plays on over the results. */
+  cutsceneCue(cue: CutsceneMusicCue): void {
+    if (this.#codaSounding()) {
+      if (this.#heldCue?.key !== cue.key) this.#note('hold', cue.key);
+      this.#heldCue = cue;
+      return;
+    }
+    this.#heldCue = null; this.#codaEnds = null;
+    this.#audio.setCutsceneCue(cue);
+  }
+  #codaSounding(): boolean {
+    return this.#codaEnds !== null && this.#playingDerived() && (this.#audio.context?.currentTime ?? Infinity) < this.#codaEnds;
   }
   /** Called every frame, in every view. */
   frame(): void {
@@ -291,6 +312,14 @@ export class RaceMusic {
       this.#radio = host.view === 'settings' && !entered && state.source === 'song' && !state.silent ? state.track : null;
     }
     this.#view = host.view;
+    if (this.#heldCue) {
+      if (host.view !== 'cutscene') this.#heldCue = null;
+      else if (!this.#codaSounding()) {
+        const cue = this.#heldCue;
+        this.#heldCue = null; this.#codaEnds = null;
+        this.#audio.setCutsceneCue(cue); this.#note('release', cue.key);
+      }
+    }
     if (this.#race && host.view !== 'race' && host.view !== 'results') this.#race = null;
     if (this.#race && (host.view === 'race' || host.view === 'results')) this.#raceFrame(host);
     else if (entered) this.#screen(host);
@@ -394,6 +423,9 @@ export class RaceMusic {
       return { b, derived: continuation(race.track, playing, x, b, outroPieces(race.track, 0, lifted), landed, SECTION + SILENT_TAIL_BEATS, []) };
     })!;
     race.phase = 'coda'; race.landing = landing; this.#note('coda', `${landing} ${switched.x.toFixed(2)}->${switched.b.toFixed(2)}`);
+    // The coda's last sounding note, on the engine's clock for this score: a story scene's cue waits for it (cutsceneCue).
+    const score = switched.derived.score, last = score.notes.reduce((end, note) => Math.max(end, note.beat + note.duration), 0);
+    this.#codaEnds = this.#audio.context ? race.start + last * 60 / score.bpm : null;
   }
   /** Each screen's own song when the view changes. */
   #screen(host: RaceMusicView): void {

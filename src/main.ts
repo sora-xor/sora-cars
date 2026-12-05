@@ -629,7 +629,7 @@ function finishSession(): void {
 function playCutscene(chapter: number, lines: readonly Dialogue[], complete: () => void, options?: CutsceneOptions): void {
   setView('cutscene'); void audio.unlock();
   const phase = lines === RETRY_SCENE ? 'retry' : lines === CHAPTERS[chapter]!.victory ? 'victory' : 'intro';
-  cutscene.show(CHAPTERS[chapter]!, lines, complete, line => audio.setCutsceneCue(resolveCutsceneCue(CHAPTERS[chapter]!.id, phase, line, resolveStoryShot(lines, line))), options);
+  cutscene.show(CHAPTERS[chapter]!, lines, complete, line => raceMusic.cutsceneCue(resolveCutsceneCue(CHAPTERS[chapter]!.id, phase, line, resolveStoryShot(lines, line))), options);
   updateHeader();
 }
 /** Starting a chapter plays its introduction; retrying the race goes straight back to the pre-race garage. */
