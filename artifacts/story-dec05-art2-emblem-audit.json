@@ -55,6 +55,13 @@
       "visuallyInspected": true,
       "hasRecognizableReferenceGeometry": true,
       "placement": "white car bonnet, Aki's left sleeve and chest pocket"
+    },
+    {
+      "path": "public/assets/story/angles/iroha-wide-v2.png",
+      "sha256": "a259609ee95ad89a38fabbfd3fc389752e2524f3c89a10f8ce9631eaaf1e0f69",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "five car bonnets/doors and the six jackets (unchanged)"
     }
   ]
 }
