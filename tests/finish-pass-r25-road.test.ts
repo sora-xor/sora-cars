@@ -144,39 +144,36 @@ test('round twenty-five (road): on, two small passes before the composite; the s
   assert.equal(v.roadGlowShape!.value.w, 0);
 });
 
-test('round twenty-five (road): wetRoadGlow 0, day and a dry road clear the settings row once and draw nothing more', t => {
+test('round twenty-five (road): wetRoadGlow 0, day and a dry road draw nothing and bind the zero texture', t => {
   const { surfaces, render, material } = roadFrame(t);
-  const off = { ...SURFACE_DEFAULTS, wetRoadGlow: 0 };
-  surfaces.configure(off);
-  let names = render();
-  assert.equal(names.filter(n => n === GLOW).length, 1, 'one clearing draw');
-  assert.ok(!names.includes(GATHER));
-  const glow = material(GLOW);
-  assert.deepEqual(glow.material.uniforms.roadGlowStroke!.value.toArray(), [0, 0, 0, 0], 'duty 0: the composite returns at once');
-  assert.deepEqual(glow.material.uniforms.roadGlowParams!.value.toArray(), [0, 0]);
-  assert.equal(material(COMPOSITE).material.uniforms.roadGlow!.value, glow.target!.texture);
-  const steady = render();
-  assert.ok(!steady.includes(GLOW) && !steady.includes(GATHER), 'nothing more while off');
-  assert.equal(material(COMPOSITE).material.uniforms.roadGlow!.value, glow.target!.texture, 'still the cleared target');
-  // The off frame's draws are round 25's: the surface stages without the glow passes.
+  const isZero = (texture: THREE.Texture) => texture instanceof THREE.DataTexture && texture.image.width === 1 && texture.image.height === 1
+    && [...(texture.image.data as Uint8Array)].every(v => v === 0);
   surfaces.configure(SURFACE_DEFAULTS);
-  names = render();
-  assert.deepEqual(names.filter(n => n !== GLOW && n !== GATHER), steady);
-  // Day: the gain is 0, so the row is cleared again (once).
+  const on = render();
+  const glowTexture = material(GLOW).target!.texture;
+  surfaces.configure({ ...SURFACE_DEFAULTS, wetRoadGlow: 0 });
+  const off = render();
+  assert.ok(!off.includes(GLOW) && !off.includes(GATHER), 'no glow draws while off');
+  const zero = material(COMPOSITE).material.uniforms.roadGlow!.value;
+  assert.ok(isZero(zero), 'duty 0: the composite returns at once');
+  assert.notEqual(zero, glowTexture);
+  // The off frame's draws are round 25's: the surface stages without the glow passes.
+  assert.deepEqual(on.filter(n => n !== GLOW && n !== GATHER), off);
+  assert.deepEqual(render(), off);
+  // Day: the gain is 0. A drying road (sunrise) or a dry one: no fine wet road. Neither draws the glow.
+  surfaces.configure(SURFACE_DEFAULTS);
+  assert.ok(render().includes(GATHER));
   surfaces.setNight(0);
-  names = render();
-  assert.deepEqual(names.filter(n => n === GLOW || n === GATHER), [GLOW]);
-  assert.equal(material(GLOW).material.uniforms.roadGlowStroke!.value.z, 0);
-  assert.ok(!render().includes(GLOW));
-  // A drying road (sunrise) or a dry one: no fine wet road, no glow.
+  assert.deepEqual(render(), off);
+  assert.ok(isZero(material(COMPOSITE).material.uniforms.roadGlow!.value));
   surfaces.setNight(1);
   assert.ok(render().includes(GATHER), 'on again at night');
   surfaces.setWetness(.2, 0);
-  names = render();
-  assert.deepEqual(names.filter(n => n === GLOW || n === GATHER), [GLOW]);
-  assert.ok(!render().includes(GLOW));
+  assert.ok(!render().includes(GATHER));
+  assert.ok(isZero(material(COMPOSITE).material.uniforms.roadGlow!.value));
   surfaces.setWetness(.9, 0);
   assert.ok(render().includes(GATHER));
+  assert.equal(material(COMPOSITE).material.uniforms.roadGlow!.value, material(GLOW).target!.texture);
 });
 
 test('round twenty-five (road): the composite returns at duty 0 before any other work, outside a car\'s mirror, with no new uniform vectors', t => {

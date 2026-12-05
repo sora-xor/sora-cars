@@ -37,8 +37,8 @@ export interface RoadGlowOptions {
 }
 
 export const ROAD_GLOW_DEFAULTS: RoadGlowOptions = {
-  wetRoadGlow: 1, wetRoadGlowGain: 2, wetRoadGlowCap: 0.22, wetRoadGlowDuty: 0.55, wetRoadGlowFloor: 0.35, wetRoadGlowSky: 0.5,
-  wetRoadGlowHold: 0.5, wetRoadGlowCells: 6, wetRoadGlowRows: 2, wetRoadGlowStretch: 5,
+  wetRoadGlow: 1, wetRoadGlowGain: 3, wetRoadGlowCap: 0.22, wetRoadGlowDuty: 0.5, wetRoadGlowFloor: 0.2, wetRoadGlowSky: 0,
+  wetRoadGlowHold: 0.5, wetRoadGlowCells: 5, wetRoadGlowRows: 1.5, wetRoadGlowStretch: 5,
 };
 
 /** Art cells per glow block, each way. */
@@ -187,10 +187,11 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   // The mirrored light eased to the cap: a dim street still lays its low tones, a bright one never a streak's.
   float lit = stroke.w * (1. - exp(-light / max(stroke.w, 1e-4)));
   float level = (roll < stroke.z ? mix(.75, 1.2, tone) : shape.z) * lit;
-  // The painters' low tones, chosen per stroke (dithered by its own hash) so a stroke is one flat colour, not a ramp:
-  // rust, red-orange, orange-gold (WET_PAINT_TONES' first three) for lamp-warm light, the light's own hue otherwise.
+  // The painters' low tones, chosen per stroke so a stroke is one flat colour, not a ramp: rust, red-orange,
+  // orange-gold (WET_PAINT_TONES' first three) for lamp-warm light, the light's own hue otherwise. The nearest tone,
+  // its edges dithered by each stroke's own hash, so neighbouring strokes in one light mostly share a tone.
   float rungs = level < .07 ? level / .07 : level < .16 ? 1. + (level - .07) / .09 : min(2. + (level - .16) / .14, 3.);
-  int rung = int(floor(rungs + artHash01(key + ivec3(0, 0, 2))));
+  int rung = int(floor(rungs + .5 + .6 * (artHash01(key + ivec3(0, 0, 2)) - .5)));
   if (rung <= 0) return vec3(0.);
   vec3 lab = artLinearToOklab(max(glow, vec3(1e-6)));
   float angle = degrees(atan(lab.z, lab.y));
@@ -206,7 +207,9 @@ export interface RoadGlow {
   configure(options: RoadGlowOptions): void;
   /**
    * Draws the two passes before the wet composite (right: the lateral anchoring's level right vector; night 0 day .. 1;
-   * active: the composite lays the fine wet road). Switched off, inactive or by day it clears the settings row once.
+   * active: the composite lays the fine wet road). Switched off, inactive or by day it draws nothing and binds a 1 x 1
+   * zero texture (duty 0: the composite returns on its first fetch). A texture, not a clearing draw: the pass's compile
+   * frames skip draws, and a lost clear left the last glow on the road.
    */
   render(frame: PixelArtFrame, right: THREE.Vector4, night: number, active: boolean): void;
   resetHistory(): void;
@@ -219,7 +222,10 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
   const gatherTarget = artTarget(THREE.HalfFloatType, 'SORA pixel-art road glow gather');
   const glowTargets = [artTarget(THREE.HalfFloatType, 'SORA pixel-art road glow A'), artTarget(THREE.HalfFloatType, 'SORA pixel-art road glow B')] as const;
   for (const target of glowTargets) { target.texture.minFilter = THREE.LinearFilter; target.texture.magFilter = THREE.LinearFilter; }
-  const texture = { value: glowTargets[0].texture as THREE.Texture };
+  const zero = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  zero.name = 'SORA pixel-art road glow (off)';
+  zero.needsUpdate = true;
+  const texture = { value: zero as THREE.Texture };
   const gatherUniforms = { roadGlowTrace: deps.trace, roadGlowGather: { value: new THREE.Vector3(.5, 2, 1) } };
   const glowUniforms = {
     roadGlowGathered: { value: gatherTarget.texture as THREE.Texture }, roadGlowPrevious: { value: glowTargets[1].texture as THREE.Texture },
@@ -229,7 +235,7 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
   const glowMaterial = stageMaterial('SORA pixel-art road glow', shared, GLOW_FRAGMENT, glowUniforms);
   const travel = createRoadTravel();
   let options: RoadGlowOptions = { ...ROAD_GLOW_DEFAULTS };
-  let index = 0, frames = 0, lastDrawn = -2, cleared = false, historyReset = true;
+  let index = 0, frames = 0, lastDrawn = -2, historyReset = true;
   const state = { on: false, travel: 0, draws: 0 };
   const finite = (value: number, fallback: number, lo: number, hi: number) => Number.isFinite(value) ? THREE.MathUtils.clamp(value, lo, hi) : fallback;
   return {
@@ -238,7 +244,6 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
       const size = roadGlowSize(artWidth, artHeight);
       gatherTarget.setSize(size.width, size.height - 1);
       for (const target of glowTargets) target.setSize(size.width, size.height);
-      cleared = false;
       historyReset = true;
     },
     configure(o) {
@@ -253,17 +258,8 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
       const write = glowTargets[index]!, read = glowTargets[1 - index]!;
       const gain = finite(o.wetRoadGlowGain, d.wetRoadGlowGain, 0, 16) * roadGlowNight(night);
       if (!state.on || !active || !(gain > 0)) {
-        // Off: the settings row reads duty 0 and the composite returns before anything else (round 25's frame).
-        if (!cleared) {
-          glowUniforms.roadGlowParams.value.set(0, 0);
-          glowUniforms.roadGlowStroke.value.set(0, 0, 0, 0);
-          glowUniforms.roadGlowShape.value.set(0, 0, 0, 0);
-          frame.draw(glowMaterial, write);
-          texture.value = write.texture;
-          index = 1 - index;
-          cleared = true;
-          state.draws = 1;
-        }
+        // Off: the composite reads duty 0 from the zero texture and returns before anything else (round 25's frame).
+        texture.value = zero;
         historyReset = true;
         return;
       }
@@ -282,11 +278,10 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
       index = 1 - index;
       lastDrawn = frames;
       historyReset = false;
-      cleared = false;
       state.draws = 2;
     },
     resetHistory() { historyReset = true; travel.reset(); },
     state,
-    dispose() { gatherMaterial.dispose(); glowMaterial.dispose(); gatherTarget.dispose(); for (const target of glowTargets) target.dispose(); },
+    dispose() { gatherMaterial.dispose(); glowMaterial.dispose(); gatherTarget.dispose(); zero.dispose(); for (const target of glowTargets) target.dispose(); },
   };
 }
