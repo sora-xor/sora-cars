@@ -237,8 +237,8 @@ export interface PracticeField {
 export const PRACTICE_FIELDS: readonly PracticeField[] = [
   { id: 'club', name: { ja: 'クラブ走行会', en: 'CLUB NIGHT' }, note: { ja: '仲間と常連、みんなノーマル車。まずはここから。', en: 'Your crew and the club regulars, all in stock cars. Start here.' }, prize: 100, budget: 0, skills: ['club', 'club', 'pro'], styles: ['power'] },
   { id: 'touge', name: { ja: '峠バトル', en: 'TOUGE BATTLE' }, note: { ja: '手を入れた車が混じる。', en: 'Some rivals have started tuning.' }, prize: 160, budget: 60000, skills: ['club', 'pro'], styles: ['power', 'tough', 'boost'] },
-  { id: 'championship', name: { ja: '選手権', en: 'CHAMPIONSHIP' }, note: { ja: '本気のチューンと本気の走り。', en: 'Serious builds, serious drivers.' }, prize: 240, budget: 170000, skills: ['pro'], styles: ['boost', 'power', 'tough'] },
-  { id: 'legends', name: { ja: '伝説の夜', en: 'LEGENDS' }, note: { ja: '完成した車と、峠の伝説たち。', en: 'Finished machines and touge legends.' }, prize: 340, budget: 230000, skills: ['pro', 'ace'], styles: ['power', 'boost', 'tough'] },
+  { id: 'championship', name: { ja: '選手権', en: 'CHAMPIONSHIP' }, note: { ja: '本気のチューンと本気の走り。', en: 'Serious builds, serious drivers.' }, prize: 240, budget: 160000, skills: ['pro'], styles: ['boost', 'power', 'tough'] },
+  { id: 'legends', name: { ja: '伝説の夜', en: 'LEGENDS' }, note: { ja: '完成した車と、峠の伝説たち。', en: 'Finished machines and touge legends.' }, prize: 340, budget: 270000, skills: ['pro', 'ace'], styles: ['power', 'boost', 'tough'] },
 ];
 export const practiceField = (id: FieldId): PracticeField => PRACTICE_FIELDS.find(field => field.id === id) ?? PRACTICE_FIELDS[0]!;
 /** Rivals for every slot except the player's, strongest builds spread through the grid. */

@@ -24,14 +24,14 @@ import { applyReplayDnf, botControl, copyRace, createRace, raceFinished, rankCar
 import { GARAGE_RULES, isGarageReplay, localReplayState, validateLocalReplay, type LocalReplay } from './game/garage-replay';
 import { garageBotControl } from './game/garage-ai';
 import { pitBriefing } from './game/story-pit';
-import { PRACTICE_FIELDS, applyAward, fieldRivals, garageTune, practiceField, raceAward, readGarage, storyRivals, type FieldId, type GarageSave, type RaceAward, type Rival } from './game/garage-tech';
+import { PRACTICE_FIELDS, applyAward, garageTune, practiceField, raceAward, readGarage, type FieldId, type GarageSave, type RaceAward, type Rival } from './game/garage-tech';
 import { STOCK_TUNE, inWake, isStockTune, stepTunedRace, type CarTune } from './game/tuned-engine';
 import { TechGarage, garageSummary, yen } from './ui/tech-garage';
 import { RaceRenderer, formatTime, type ReplayCamera } from './game/renderer';
 import { RacePresentation, raceResultPlaces } from './game/presentation';
 import { getPixelFinish, setPixelFinish } from './game/three/graphics';
 import { GameAudio } from './game/audio';
-import { CHAPTERS, RETRY_SCENE, migrateStoryProgress, storyGrid, storyObjective, storyObjectiveMet, storyProgress, storyStreetGrid, completeStoryChapter, type Dialogue } from './game/story';
+import { CHAPTERS, RETRY_SCENE, migrateStoryProgress, storyObjective, storyObjectiveMet, storyProgress, storyStreetGrid, completeStoryChapter, type Dialogue } from './game/story';
 import { storyMenu, CutscenePlayer, type CutsceneOptions } from './ui/story';
 import { storyWorkshopRoute } from './game/story-workshop';
 import { ProofWorkshop } from './ui/proofs';
@@ -48,7 +48,7 @@ import QRCode from 'qrcode';
 import { StreetPractice, downloadStreetReplay, type StreetStoryResult } from './ui/street-practice';
 import { DRIVE_RULES, DriveStatus, type DriveEvent, type DriveRace } from './game/drive/race';
 import { DriveAI } from './game/drive/ai';
-import { PRACTICE_NAMES, garageDrivers } from './game/garage-grid';
+import { PRACTICE_NAMES, garageDrivers, garageRace } from './game/garage-grid';
 import { RaceFeedTracker, storyFeedGoal } from './game/drive/standings';
 import { GamepadRumble, SILENT, carRumble, strongest, type Rumble } from './game/drive/rumble';
 import { arcadeCourse, arcadeDriveRace, localArcadeCourse } from './game/drive/setup';
@@ -374,18 +374,21 @@ function startPractice(imported?: LocalReplay): void {
   spectator?.close(); spectator = null;
   networkRace?.stop(); networkRace = null; predictedRace = null;
   replay = imported ?? null; trackId = imported?.trackId ?? trackId; raceMusic.startRace(trackId, storyRun === null ? null : CHAPTERS[storyRun]!.id);
-  raceNames = imported ? [...imported.names] : storyRun !== null ? storyGrid(storyRun) : [...names];
-  playerSlot = imported ? Math.max(0, imported.names.indexOf('YOU')) : 6;
-  currentRace = createRace(trackId, raceNames.length); skins = imported ? [...imported.skins] : currentRace.cars.map(c => c.slot === playerSlot ? carId : (c.slot + 1) % 6);
-  // Garage races tune the player and the rivals; an all-stock grid gives everyone the driving model's stock car (`?physics=native`: the exact RaceV1 circuit).
   raceField = imported || storyRun !== null ? null : selectedField();
+  // The grid (garage-grid.ts): names, the player's slot, the rivals, every car and driver. Garage races tune the player and
+  // the rivals; equal cars put everyone in the stock car. A replay brings its own names and cars.
+  const grid = imported ? null : garageRace(storyRun !== null ? { story: storyRun } : { field: raceField! }, garageSave.stock, garageTune(garageSave));
+  raceNames = grid ? [...grid.names] : [...imported!.names];
+  playerSlot = grid ? grid.playerSlot : Math.max(0, imported!.names.indexOf('YOU'));
+  currentRace = createRace(trackId, raceNames.length); skins = imported ? [...imported.skins] : currentRace.cars.map(c => c.slot === playerSlot ? carId : (c.slot + 1) % 6);
   // The grid's cars: a replay's own, the story's drivers' cars, or a practice field of varied period cars.
   raceBuilds = stockCars ? null : imported ? 'builds' in imported && imported.builds ? imported.builds.map(build => build && { ...build }) : null
     : storyRun !== null ? raceNames.map((name, slot) => slot === playerSlot ? playerRaceBuild() : storyCar(name) ?? stockBuild(skins[slot]!))
     : practiceCars(raceField!, raceNames.length, playerSlot, playerRaceBuild());
   if (raceBuilds && !imported) skins = raceBuilds.map((build, slot) => (build && paintInfo(build.paint).livery) ?? skins[slot]!);
-  raceRivals = imported || garageSave.stock ? [] : storyRun !== null ? storyRivals(CHAPTERS[storyRun]!.id, raceNames.length, playerSlot) : fieldRivals(raceField!, raceNames.length, playerSlot);
-  const tunes = imported ? isGarageReplay(imported) ? imported.tunes : null : currentRace.cars.map(c => c.slot === playerSlot ? garageTune(garageSave) : raceRivals[c.slot]?.tune ?? STOCK_TUNE);
+  raceRivals = grid ? [...grid.rivals] : [];
+  const tunes = grid ? [...grid.tunes] : isGarageReplay(imported!) ? imported.tunes : null;
+  // An all-stock grid gives everyone the driving model's stock car (`?physics=native`: the exact RaceV1 circuit).
   raceTunes = tunes?.some(tune => !isStockTune(tune)) ? tunes : null;
   driveRace = null; driveAI = null; raceFeed = null; wreckFinish = false; driveEvents = [];
   if (imported ? isDriveReplay(imported) : drivePhysics()) {
@@ -394,7 +397,7 @@ function startPractice(imported?: LocalReplay): void {
     const course = imported && isDriveReplay(imported) ? arcadeCourse(trackId, imported.roadRevision) : localArcadeCourse(trackId);
     driveRace = arcadeDriveRace(trackId, driveTunes, course);
     // Each rival races as its story self (garage-grid.ts, drivers.ts); a fresh seed makes every retry a different race (the replay records the controls).
-    driveAI = new DriveAI(garageDrivers(raceNames, raceRivals), Math.floor(Math.random() * 0x100000000));
+    driveAI = new DriveAI(grid ? grid.drivers : garageDrivers(raceNames, []), Math.floor(Math.random() * 0x100000000));
     raceFeed = new RaceFeedTracker(raceNames, playerSlot, storyRun !== null && !imported ? storyFeedGoal(storyRun) : undefined);
     syncDriveState(currentRace, driveRace);
   }
@@ -479,7 +482,9 @@ function update(dt: number): void {
     accumulated += dt * (replay ? replaySpeed : 1);
     const frameContacts: EnvironmentContact[] = [];
     let stepped = false, felt = SILENT;
-    while (accumulated >= 1 / 30 && view === 'race') {
+    // Once the rest of the field is being run to the flag (below), no frame steps the player's race again: the clean-run
+    // bookkeeping stops where it stopped, however many frames the fast-forward takes.
+    while (accumulated >= 1 / 30 && view === 'race' && !wreckFinish) {
       accumulated -= 1 / 30;
       let row: number[];
       if (replay) { if (!isGarageReplay(replay) && !isDriveReplay(replay)) applyReplayDnf(currentRace, replay); row = replay.inputs[currentRace.tick] ?? []; if (!row.length) { finishSession(); break; } }

@@ -1,9 +1,11 @@
 import { arcadeEnvironmentAt, environmentAt } from './environment';
 import type { DriverSkill } from './garage-ai';
+import { garageRace } from './garage-grid';
 import { TECH_NODES, buildValue, fittedParts, forkSibling, partState, rivalBuild, storyRivals, techNode, STORY_REI, STORY_TORU, type BranchId, type GarageSave, type PartState, type RivalStyle, type TechNode } from './garage-tech';
 import { RACE_GAINS } from './part-effects';
 import { RULES, TRACKS } from './rules';
-import { CHAPTERS, RIVALS, storyGrid, storyObjective, type Bilingual, type StoryChapter } from './story';
+import { CHAPTERS, RIVALS, storyObjective, type Bilingual, type StoryChapter } from './story';
+import { STOCK_TUNE } from './tuned-engine';
 
 // The pre-race garage that follows a story chapter's opening cutscenes: tonight's
 // course, the objective, how far the rivals have tuned, and the crew's next pick.
@@ -68,8 +70,9 @@ export const courseTip = (trackId: number): CourseTip => {
 /** What makes it worth asking for a setup option when the car owns the other one: both serve the same drivers, and
  * this one saves at least 0.3 s a race more on tonight's road (the setup sheet's BEST TONIGHT margin). */
 const REFIT_MARGIN = 0.3;
-const worthRefit = (node: TechNode, owned: TechNode, trackId: number) =>
-  owned.bestFor === node.bestFor && RACE_GAINS[node.id]![trackId]! - RACE_GAINS[owned.id]![trackId]! >= REFIT_MARGIN - 1e-9;
+/** `gains` are the cards' seconds (RACE_GAINS); the balance measurement passes the ones it is about to write. */
+export const worthRefit = (node: TechNode, owned: TechNode, trackId: number, gains: Readonly<Record<string, readonly number[]>> = RACE_GAINS) =>
+  owned.bestFor === node.bestFor && gains[node.id]![trackId]! - gains[owned.id]![trackId]! >= REFIT_MARGIN - 1e-9;
 /** The first step of the course plan the car still lacks: a part to buy (still shown
  * when unaffordable, to save up for), or a stored setup option to swap in for free.
  * Setup options are built for roads, so a plan asks for its course's option even when
@@ -96,9 +99,10 @@ export interface PitRival {
   /** The car's fitted parts in purchase order, and those new since the rival's previous race. */
   readonly parts: readonly string[];
   readonly added: readonly string[];
+  /** The skill the driver races at tonight: the chapter's, with equal cars too (garage-grid.ts). */
   readonly skill: DriverSkill;
-  /** The crew's read of the car and the driver tonight, and how to answer it; empty with equal cars, when the race
-   * runs the practice drivers in stock cars. */
+  /** The crew's read of the car and the driver tonight, and how to answer it; empty with equal cars, when every car on
+   * the grid is the same stock car. */
   readonly read: readonly Bilingual[];
 }
 export interface PitBriefing {
@@ -145,15 +149,16 @@ const plainName = (name: Bilingual): Bilingual => ({ ja: name.ja.replace(/（.*?
 export function pitBriefing(chapterIndex: number, save: GarageSave): PitBriefing {
   const chapter = CHAPTERS[chapterIndex];
   if (!chapter || chapter.trackId === undefined) throw new RangeError('Unknown Arcade chapter');
-  const trackId = chapter.trackId, grid = storyGrid(chapterIndex), rivals = storyRivals(chapter.id, grid.length, grid.indexOf('YOU'));
+  // The rivals as tonight's race will run them: with equal cars, the chapter's drivers in stock cars.
+  const trackId = chapter.trackId, { names: grid, rivals } = garageRace({ story: chapterIndex }, save.stock, STOCK_TUNE);
   return {
     chapter, trackId, conditions: courseConditions(trackId), objective: storyObjective(chapterIndex), tip: courseTip(trackId), pick: nextPick(save, trackId),
     build: save.stock ? 0 : buildValue(fittedParts(save)),
     rivals: STORY_RIVAL_SLOTS.map(({ slot, rival, style, budgets, stand }) => {
-      const value = save.stock ? 0 : rivals[slot]!.value, name = grid[slot] === rival.name.ja ? plainName(rival.name) : stand;
+      const value = rivals[slot]!.value, name = grid[slot] === rival.name.ja ? plainName(rival.name) : stand;
       const parts = save.stock ? [] : rivalBuild(style, (budgets[chapter.id] ?? 0) * 1000);
       const previous = chapter.id > 0 && !save.stock ? rivalBuild(style, (budgets[chapter.id - 1] ?? 0) * 1000) : parts;
-      const skill = save.stock ? 'club' : rivals[slot]!.skill, before = chapter.id > 0 && !save.stock ? storyRivals(chapter.id - 1, 8, 6)[slot]!.skill : skill;
+      const skill = rivals[slot]!.skill, before = chapter.id > 0 && !save.stock ? storyRivals(chapter.id - 1, 8, 6)[slot]!.skill : skill;
       return { name, style: value ? style : null, value, parts, added: parts.filter(id => !previous.includes(id)), skill, read: save.stock ? [] : rivalRead(name, parts, skill, before, trackId) };
     }),
   };

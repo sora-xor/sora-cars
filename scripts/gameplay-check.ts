@@ -14,7 +14,8 @@ const range = (spec: string) => spec.split(',').flatMap(part => {
   const [a, b] = part.split('-').map(Number);
   return b === undefined ? [a!] : Array.from({ length: b - a! + 1 }, (_, i) => a! + i);
 });
-const [chapterSpec = '0-16', kindSpec = 'steady,regular', seedSpec = '0'] = process.argv.slice(2);
+// Every chapter by default: play order 0-17 runs to the finale (index 17, chapter ID 11); the delivery (ID 17) has no race.
+const [chapterSpec = '0-17', kindSpec = 'steady,regular', seedSpec = '0'] = process.argv.slice(2);
 const chapters = range(chapterSpec).filter(index => CHAPTERS[index] && CHAPTERS[index]!.id !== 17);
 const kinds = kindSpec.split(',') as PlayerKind[];
 const tunes = pickTunes();
