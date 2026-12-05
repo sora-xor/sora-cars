@@ -297,7 +297,11 @@ test('round twenty-two shops: by day the fronts are the daylight painting, by ni
   assert.ok(materials.includes('float shopDayWeight = cityShopDay.x * cityShopDayLoaded * (1. - clamp(cityNight, 0., 1.));'));
   // The daylight atlas is read only under a branch on that weight, which uniforms alone decide: at full night no shop
   // fragment samples it (review of round 22), and the result is what mix(a, b, 0.) gave.
-  assert.ok(materials.includes('if (shopDayWeight > 0.) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb * cityShopDay.z, shopDayness);'));
+  // (Round 25: a fragment that looks into a shop's room reads the daylight painting through the room, shop-rooms.ts,
+  // tests/finish-pass-r25-city.test.ts; every other fragment reads it as round 22 did, still only under this branch.)
+  assert.ok(materials.includes('if (shopDayWeight > 0.) {'));
+  assert.ok(materials.includes(': texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;'));
+  assert.ok(materials.includes('diffuseColor.rgb = mix(diffuseColor.rgb, shopDayPaint * cityShopDay.z, shopDayness);'));
   assert.equal(materials.split('texture2D(cityShopDayMap').length - 1, 1, 'the daylight atlas is sampled in one place');
   assert.ok(!/shopDayWeight\s*=[^;]*(vColor|vMapUv|shopPaint|shopLum)/.test(materials), 'the weight depends on uniforms only');
   // A hall (marked by the lobby's warmth in the vertex colour's blue, .7) keeps its night painting by day.

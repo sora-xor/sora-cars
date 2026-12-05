@@ -832,7 +832,7 @@ export class RaceWorld {
     this.flag = loader.load(asset('sora-flag.png')); this.flag.colorSpace = THREE.SRGBColorSpace;
     this.periodCity = new PeriodCity(asset('branding/sora-emblem-source.png'), asset('sprites/street-people.png'), asset('sprites/window-interiors.png'),
       asset('r22/shops/shopfronts-v3-night.webp'), asset('r21/people/street-people-ladder-v1.png'), asset('r22/shops/shopfronts-v3-day.webp'),
-      [asset('r22/people/street-people-ladder-v2-a.png'), asset('r22/people/street-people-ladder-v2-b.png')]);
+      [asset('r22/people/street-people-ladder-v2-a.png'), asset('r22/people/street-people-ladder-v2-b.png')], asset('r25/city/shop-people-v1.png'));
     this.periodCity.maxTextureSize = this.renderer.capabilities.maxTextureSize;
     this.periodCity.chunkBuilt = chunk => this.warmChunk(chunk);
     this.scene.add(this.periodCity.group);

@@ -8,6 +8,7 @@ import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodC
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
 import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi } from './materials';
 import { shedSignAbove, shopArt } from './shop-tiles';
+import { shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
@@ -58,12 +59,13 @@ export class PeriodCity {
    * `interiorsUrl`: the rooms seen through lit windows; `shopfrontsUrl`: the painted shop fronts (shop-tiles.ts), without
    * which the ground floors are built as before round 21; `spriteLadderUrl`: the street people's size ladder (round 21);
    * `shopfrontsDayUrl`: the shop fronts painted in daylight (round 22), without which the night painting serves at every hour;
-   * `spriteLadder2Urls`: round 22's people ladder, two images within 4096 texels a side.
+   * `spriteLadder2Urls`: round 22's people ladder, two images within 4096 texels a side; `shopPeopleUrl`: the customers
+   * standing inside the shops (round 25, shop-rooms.ts).
    */
   constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string, shopfrontsUrl?: string,
-    spriteLadderUrl?: string, shopfrontsDayUrl?: string, spriteLadder2Urls?: readonly string[]) {
+    spriteLadderUrl?: string, shopfrontsDayUrl?: string, spriteLadder2Urls?: readonly string[], shopPeopleUrl?: string) {
     this.group.name = 'SORA period city (Tokyo 1986)';
-    this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl);
+    this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl);
     this.people = new PeriodPeople(spritesUrl, spriteLadderUrl, spriteLadder2Urls);
     if (!shopfrontsUrl) shopArt.value = 0;
   }
@@ -124,6 +126,15 @@ export class PeriodCity {
   /** A painted side wall's light, live (materials.ts shopWallLight): x the fade of its lit plaster toward the tile's edges, y its level,
    * z its cores' share of the lamp boost. */
   get shopWall(): THREE.Vector3 { return shopWallLight.value; }
+  /** The rooms behind the painted fronts, live (shop-rooms.ts shopRoom): x a shop's depth (m), y a hall's, z the people inside, w the
+   * side walls' shelving. x and y 0 hang the flat paintings of round 22. */
+  get shopRoom(): THREE.Vector4 { return shopRoom.value; }
+  /** By day, the share of the daylight painting's light a room's surfaces keep (shop-rooms.ts shopRoomDay). */
+  get shopRoomDay(): number { return shopRoomDay.value; }
+  set shopRoomDay(value: number) { shopRoomDay.value = Math.max(0, Math.min(1, value)); }
+  /** The share of the window a room's far side wall (x a shop's, y a hall's) or its ceiling and floor (z) may take at a slant, live
+   * (shop-rooms.ts shopRoomFit): the room is no deeper than that allows. */
+  get shopRoomFit(): THREE.Vector3 { return shopRoomFit.value; }
   /** The share of the daylight painting an office hall takes, live (materials.ts shopHallDay): 0 keeps its night painting by day. */
   get shopHall(): number { return shopHallDay.value; }
   set shopHall(value: number) { shopHallDay.value = Math.max(0, Math.min(1, value)); }
