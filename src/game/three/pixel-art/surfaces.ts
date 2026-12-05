@@ -211,6 +211,29 @@ export interface SurfaceOptions {
   wetFine: number;
   wetFineWidth: number;
   wetFineGrain: number;
+  /**
+   * Round 25 (cars): every car sits on the ground. A two-tone contact shade around its footprint (dry and wet: core
+   * and rim light multipliers, the rim reaching carGroundReach metres out), and on wet ground no far light's streak
+   * through the car's own mirror, where the reflected ray meets the car's box (carGroundMirror metres tall; 0 keeps
+   * the streaks). carGround 0 is round 24's frame exactly.
+   */
+  carGround: number;
+  carGroundCore: number;
+  carGroundRim: number;
+  carGroundReach: number;
+  carGroundMirror: number;
+  /**
+   * Round 25 (cars): mid-value strokes on the fine wet road between the streaks. Where a column carries a light's
+   * widened reflection (or the local mirror of the sky), a share of it (wetFineShoulder; 0 off, round 24 exactly) is
+   * laid as 3-10-cell crosswise strokes on the painted bands' partition (wetFineShoulderDuty of them), capped at
+   * wetFineShoulderCap in exposed light (between the painted ramp's first and second tones), in the painters' low
+   * tones (rust and red-orange for lamp-warm light, the light's own hue otherwise). wetFineShoulderSky: the local
+   * mirror's share.
+   */
+  wetFineShoulder: number;
+  wetFineShoulderCap: number;
+  wetFineShoulderDuty: number;
+  wetFineShoulderSky: number;
   /** The least Fresnel share wet ground mirrors, where the view looks steeply down at the near road (0: physical). */
   wetFresnelFloor: number;
   /**
@@ -605,6 +628,9 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
   wetPaintPeaks: 1, wetPaintPeakStart: 1.1, wetPaintPeakFull: 2.0, wetPaintPeakFloor: 0.15, wetPaintPeakSpan: 12, wetPaintPeakFade: 0.45, wetPaintBroadFade: 1.5,
   wetPaintBroadKeep: 0.16, wetPaintDuskRun: 1, wetPaintSmear: 2.5,
   wetFine: 1, wetFineWidth: 3, wetFineGrain: 1,
+  // Round twenty-five (cars): contact shade and the cars' own mirrors on wet ground.
+  carGround: 1, carGroundCore: 0.3, carGroundRim: 0.62, carGroundReach: 0.4, carGroundMirror: 1.2,
+  wetFineShoulder: 0.22, wetFineShoulderCap: 0.14, wetFineShoulderDuty: 0.55, wetFineShoulderSky: 0.5,
   wetRipple: 0, wetRippleCells: 4.5, wetRippleRows: 4, wetRippleHoles: 0.42, wetRipplePebbles: 0.05, wetDrizzle: 0, wetReflectionWarmth: 0.9,
   wetRippleCellsFar: 2.5, wetRippleRowsFar: 11, wetRippleFarStart: 12,
   wetWaves: 1, wetWaveRidge: 0.74, wetWaveRowsNear: 3.5, wetWaveRowsFar: 1.8, wetWaveHorizon: 0.55, wetWaveThreshold: 0.33,
@@ -2246,6 +2272,36 @@ vec3 paintTone(int rung, vec3 hue, float warm) {
   vec3 other = own * min(light, 3. / max(own.r, max(own.g, own.b)));
   return mix(other, ramp / artLuminance(ramp) * light, warm);
 }
+// Round twenty-five (cars): each car's footprint (x, z of its centre; yaw; floor(half length x 50) + half width / 2,
+// 0 for none) and x, y the contact shade's core and rim light multipliers, z the rim's reach (m), w the mirror's height
+// (m; 0: far streaks run through the cars as before).
+uniform vec4 carGround[${MAX_MOVERS}];
+uniform vec4 carGroundParams;
+uniform vec4 fineShoulder; // round twenty-five: x share of the light (0 off), y cap (exposed), z stroke duty, w the local mirror's share
+float carGroundShade = 1.;
+bool carGroundMirror = false;  // the cell mirrors a car: no far light's streak runs through it
+void carGroundAt(vec3 world, vec3 ray, bool wet) {
+  vec3 bounce = vec3(ray.x, -ray.y, ray.z);  // off level ground
+  for (int i = 0; i < ${MAX_MOVERS}; i++) {
+    vec4 car = carGround[i];
+    if (car.w <= 0.) continue;
+    vec2 size = vec2(fract(car.w) * 2., floor(car.w) / 50.), d = world.xz - car.xy;
+    if (dot(d, d) > (size.y + 9.) * (size.y + 9.)) continue;
+    float c = cos(car.z), s = sin(car.z);
+    vec2 local = vec2(c * d.x - s * d.y, s * d.x + c * d.y);  // across, along
+    vec2 q = abs(local) - size;
+    float edge = length(max(q, 0.)) + min(max(q.x, q.y), 0.);
+    // Two tones as the paintings lay them: a near-black band hugging the body, a mid tone beyond it.
+    carGroundShade = min(carGroundShade, edge < .2 * carGroundParams.z ? carGroundParams.x : edge < carGroundParams.z ? carGroundParams.y : 1.);
+    if (wet && carGroundParams.w > 0. && bounce.y > 1e-3) {
+      vec2 dir = vec2(c * bounce.x - s * bounce.z, s * bounce.x + c * bounce.z);
+      vec2 inv = 1. / (dir + vec2(dir.x < 0. ? -1e-6 : 1e-6, dir.y < 0. ? -1e-6 : 1e-6));
+      vec2 t0 = (-size - local) * inv, t1 = (size - local) * inv;
+      vec2 enter = min(t0, t1), leave = max(t0, t1);
+      if (max(max(enter.x, enter.y), 0.) <= min(min(leave.x, leave.y), carGroundParams.w / bounce.y)) carGroundMirror = true;
+    }
+  }
+}
 void composite() {
   ivec2 cell = artCell();
   vec4 base = texelFetch(resolvedColor, cell, 0);
@@ -2366,6 +2422,10 @@ void composite() {
     // Lane paint keeps its own crisp cell.
     colour = groundStyle(marking > .5 ? base.rgb : source, ground, dashValue, calm, speed, far, marking, around);
   }
+  if (ground.z > 0. && !water) {
+    carGroundAt(artWorldPosition(vec2(cell) + .5, depth), artWorldRay(vec2(cell) + .5), fields.y > 0.);
+    colour *= carGroundShade;
+  }
   hdrOut = vec4(colour, marking > .5 ? 1. : 0.);
   if (fields.y <= 0.) return;
   int down = int(columnParams.x), up = int(columnParams.y);
@@ -2399,6 +2459,9 @@ void composite() {
   // horizon, and the cutscene-style repaints run every light's streak to the bottom of the frame (up to 224 cells).
   // Traverse source rows in the same bottom-to-top order, so equal brightness keeps its first source.
   int bottom = max(0, at.y - up), top = min(int(artSize.y) - 1, at.y + down);
+  // Round twenty-five (cars): where the cell mirrors a car, the lights behind the car stay hidden (the trace's own
+  // mirror of the car is kept).
+  if (carGroundMirror) top = at.y;
   int first = bottom >> 5, last = top >> 5;
   int sourceX = paint ? clamp(at.x + jx, 0, int(artSize.x) - 1) : at.x + jx;
   for (int word = first; word <= last; word++) {
@@ -2536,7 +2599,7 @@ void composite() {
   }
   bool lampWon = false;
   vec2 lampColumn = vec2(0.);  // the winning column's centre and width (cells)
-  if (lampColumnParams.z > 0. && emitterCount > 0) {
+  if (lampColumnParams.z > 0. && emitterCount > 0 && !carGroundMirror) {
     // Lamp columns follow the road's wetness more than the damp patches.
     float wet = ground.z * lampColumnParams.z * mix(.55, 1., wetShare / max(ground.z, 1e-3)) * smoothstep(0., .03, fields.y);
     vec3 lamps = (stones ? lampColumns(at, artWorldPosition(vec2(at) + .5, texelFetch(resolvedData, at, 0).x), lampColumn)
@@ -2599,6 +2662,23 @@ void composite() {
       // A bright room contributes a trace of its colour between its individual fixtures.
       // The cap is in exposed units, below the red fringe of the tone ramp.
       between += fineTint * (.008 / (.6 + surfaceExposure * max(max(fineTint.r, fineTint.g), fineTint.b)));
+      // Round twenty-five (cars): mid-value strokes, crosswise, 3-10 cells on the bands' own partition, in the
+      // painters' low tones; the rest of the road between the streaks stays dark.
+      if (fineShoulder.x > 0.) {
+        int band = int(floor(paintV));
+        float span = mix(3., 10., artHash01(ivec3(band, 13, 9331)));
+        float roll = artHash01(ivec3(band, int(floor((float(cell.x) + artHash01(ivec3(band, 17, 9333)) * span) / span)), 9337));
+        vec3 source = fineTint + local * fresnel * wetShare * columnParams.z * fineShoulder.w;
+        float light = artLuminance(source) * surfaceExposure;
+        float level = min(light * fineShoulder.x, fineShoulder.y) * mix(.55, 1., roll / max(fineShoulder.z, 1e-4)) * paintGain;
+        if (roll < fineShoulder.z && level > .012) {
+          vec3 lab = artLinearToOklab(max(source, vec3(1e-6)));
+          float angle = degrees(atan(lab.z, lab.y));
+          float warm = smoothstep(38., 56., angle) * (1. - smoothstep(104., 122., angle));
+          vec3 tone = paintTone(level > .1 ? 2 : 1, source / max(artLuminance(source), 1e-6), warm);
+          between = max(between, tone * (level / max(artLuminance(tone), 1e-6) / max(surfaceExposure, 1e-4)));
+        }
+      }
     }
     reflection = mix(between, streak, cover);
     float baseLight = artLuminance(colour);
@@ -2853,6 +2933,7 @@ void composite() {
   }
   // Lane paint is never painted over by reflections.
   reflection *= 1. - marking;
+  reflection *= mix(1., carGroundShade, .6);
   vec3 total = colour * sheen + reflection;
   hdrOut = vec4(total, min(artLuminance(reflection) / max(artLuminance(total), 1e-6), .99) + (marking > .5 ? 1. : 0.));
 }
@@ -3328,6 +3409,9 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     emitterColour: { value: Array.from({ length: MAX_GROUND_EMITTERS }, () => new THREE.Vector3()) },
     lampColumnParams: { value: new THREE.Vector4() }, fleckLit: { value: new THREE.Vector2() }, fleckSplit: { value: new THREE.Vector4(0, 0, 0, 1) }, fleckSplit2: { value: 0 },
     groundMottle: { value: 0 },
+    carGround: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carGroundParams: { value: new THREE.Vector4(SURFACE_DEFAULTS.carGroundCore, SURFACE_DEFAULTS.carGroundRim, SURFACE_DEFAULTS.carGroundReach, SURFACE_DEFAULTS.carGroundMirror) },
+    fineShoulder: { value: new THREE.Vector4(SURFACE_DEFAULTS.wetFineShoulder, SURFACE_DEFAULTS.wetFineShoulderCap, SURFACE_DEFAULTS.wetFineShoulderDuty, SURFACE_DEFAULTS.wetFineShoulderSky) },
     groundCaps: { value: new THREE.Vector4() }, wallSpeedSmooth: { value: 0 }, groundFar: surfaceUniforms.groundFar, groundAcross: surfaceUniforms.groundAcross,
     speedParams: surfaceUniforms.speedParams, surfaceMotion: surfaceUniforms.surfaceMotion,
     dashParams: surfaceUniforms.dashParams, lampTones: { value: new THREE.Vector4() }, foliageSmooth: { value: 0 },
@@ -3381,6 +3465,23 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const cameraTravel = createCameraTravel();
   const ground = createGroundLights(surfaceUniforms, compositeUniforms);
   let lampColumnsOn = true, flecksOn = true, dryFade = true, ambientScale = 1, lampGain = 1;
+  let carGroundOn = SURFACE_DEFAULTS.carGround > 0;
+  const groundCentre = new THREE.Vector3();
+  /** Round twenty-five (cars): each car's footprint for the composite's contact shade and mirror (allocation-free). */
+  const updateCarGround = () => {
+    for (let i = 0; i < MAX_MOVERS; i++) {
+      const out = compositeUniforms.carGround.value[i]!, object = movers.objects[i];
+      out.set(0, 0, 0, 0);
+      if (!carGroundOn || !object || movers.max[i]!.w < 0.5) continue;
+      const e = object.matrixWorld.elements, lo = movers.min[i]!, hi = movers.max[i]!;
+      const scaleX = Math.hypot(e[0]!, e[1]!, e[2]!), scaleZ = Math.hypot(e[8]!, e[9]!, e[10]!);
+      // A car on its side or roof has no footprint to shade.
+      if (e[5]! < 0.7 * Math.hypot(e[4]!, e[5]!, e[6]!)) continue;
+      groundCentre.set((lo.x + hi.x) / 2, 0, (lo.z + hi.z) / 2).applyMatrix4(object.matrixWorld);
+      const halfWidth = Math.min((hi.x - lo.x) / 2 * scaleX, 1.98), halfLength = Math.max((hi.z - lo.z) / 2 * scaleZ, 0.02);
+      out.set(groundCentre.x, groundCentre.z, Math.atan2(e[8]!, e[10]!), Math.floor(halfLength * 50) + halfWidth / 2);
+    }
+  };
   let mottle = 0, dryMottle = 1, columnFar = SURFACE_DEFAULTS.lampColumnFar, lobeDamp = SURFACE_DEFAULTS.lampLobeDamp, lobeWet = SURFACE_DEFAULTS.lampLobeWet, columnWidth = SURFACE_DEFAULTS.lampColumnWidth;
   let frameCount = 0, lastTemporalFrame = -2, historyIndex = 0, historyReset = true;
   let hazardCount = 0;
@@ -3506,6 +3607,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
         frame.draw(emitterRowsMaterial, emitterRowsTarget);
         emitterRowsInitialized = true;
       }
+      updateCarGround();
       const target = deps.grade && compositeUniforms.compositeGrade.value === 0 ? ungradedWetTarget : wetTarget;
       frame.draw(compositeMaterial, target);
       shared.hdr.value = target.texture;
@@ -3573,6 +3675,14 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       compositeUniforms.uWetFine.value.x = resolveWetFineWidth(o);
       compositeUniforms.uWetFine.value.y = Number.isFinite(o.wetFineGrain) ? THREE.MathUtils.clamp(o.wetFineGrain, 0, 2) : SURFACE_DEFAULTS.wetFineGrain;
       roadRelief.value = Number.isFinite(o.roadRelief) ? THREE.MathUtils.clamp(o.roadRelief, 0, 4) : 0;
+      carGroundOn = o.carGround > 0;
+      const ground = (value: number, fallback: number, lo: number, hi: number) => Number.isFinite(value) ? THREE.MathUtils.clamp(value, lo, hi) : fallback;
+      compositeUniforms.carGroundParams.value.set(ground(o.carGroundCore, SURFACE_DEFAULTS.carGroundCore, 0, 1),
+        ground(o.carGroundRim, SURFACE_DEFAULTS.carGroundRim, 0, 1), ground(o.carGroundReach, SURFACE_DEFAULTS.carGroundReach, 0.05, 2),
+        ground(o.carGroundMirror, SURFACE_DEFAULTS.carGroundMirror, 0, 3));
+      compositeUniforms.fineShoulder.value.set(ground(o.wetFineShoulder, SURFACE_DEFAULTS.wetFineShoulder, 0, 1),
+        ground(o.wetFineShoulderCap, SURFACE_DEFAULTS.wetFineShoulderCap, 0, 0.3), ground(o.wetFineShoulderDuty, SURFACE_DEFAULTS.wetFineShoulderDuty, 0, 1),
+        ground(o.wetFineShoulderSky, SURFACE_DEFAULTS.wetFineShoulderSky, 0, 2));
       compositeUniforms.roadSpeedSmooth.value = Number.isFinite(o.roadSpeedSmooth) ? THREE.MathUtils.clamp(o.roadSpeedSmooth, 0, 1) : 1;
       surface.enabled = o.surfaceField > 0;
       wetOn = o.wetGround > 0;
