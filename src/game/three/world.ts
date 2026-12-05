@@ -37,6 +37,7 @@ import { createUrbanGround } from './urban-ground';
 import { createArcadeGround, createArcadeGroundField } from './arcade-ground';
 import { createUrbanPavingMaterial } from './urban-paving';
 import { TreeBatch } from './tree-batch';
+import { ForestMass } from './forest-mass';
 import { CANOPY_GAP_SHARE, setCanopyGapLight, setCanopyGapShare } from './canopy-gaps';
 import { VehicleAmbientOcclusion } from './vehicle-ambient';
 import { loadShopProps } from './shop-props';
@@ -664,6 +665,8 @@ export class RaceWorld {
   /** A switchback route's single hillside, which also places its trees. */
   private slope: SlopeTerrain | null = null;
   private treeBatch?: TreeBatch;
+  /** Round 25: the wooded stretches' massed forest (forest-mass.ts). */
+  private readonly forestMass = new ForestMass();
   /** The mature trees' shared leaf materials (night canopy light). */
   private readonly foliageMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly vehicleAmbient = new VehicleAmbientOcclusion();
@@ -916,6 +919,7 @@ export class RaceWorld {
     for (let i = 0; i < 40; i++) { const t = createTree(i % 2, i % 2 === 0); this.trees.push(t); this.scene.add(t); }
     // 20 a side (refine round 4): the autumn routes' maples stand 8 m apart in two rows (see the population below).
     for (let i = 0; i < 40; i++) { const t = createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
+    this.scene.add(this.forestMass.group);
     // Blossom, not leaf: pale pink without the leaf texture, glowing softly as
     // lit night cherries (夜桜) and as petals backlit by the sunrise.
     this.blossom = new THREE.MeshStandardMaterial({ color: '#ffe1ea', vertexColors: true, roughness: .85,
@@ -1433,6 +1437,13 @@ export class RaceWorld {
     });
     this.road.add(infrastructure);
     this.giLampHeads = this.periodCity.active ? courseGiLampHeads(course, p => poseAt(course, p)) : [];
+    // Round 25 (forest-mass.ts): the wooded stretches' massed forest, on the ground the trees already stand on.
+    const slope = this.slope, wooded = districts;
+    this.forestMass.setCourse(this.periodCity.active && course.style !== 3 && slope && wooded ? { length: course.length, circuit: course.circuit,
+      from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), groundAt: slope.heightAt,
+      clear: (x, z, radius, p) => slope.clearOfOtherLegs(x, z, p, radius) && this.periodCity.plantingClear(x, z, radius),
+      wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,
+      season: course.storySummer ? 'summer' : this.momiji ? 'autumn' : course.style === 2 ? 'spring' : 'summer' } : null);
   }
 
   private prepareCityBlocks(): void {
@@ -1451,6 +1462,7 @@ export class RaceWorld {
     const cell = Math.floor(progress / 20); if (cell === this.sceneryCell) return;
     const refresh = Number.isNaN(this.sceneryCell);
     this.sceneryCell = cell;
+    this.forestMass.place(progress);
     const place = (group: THREE.Object3D, p: number, side: number, clearance: number, facing = true) => {
       const at = poseAt(course, p); group.position.copy(point(at, side * (at.width + clearance)));
       group.rotation.y = at.heading + (facing ? side === -1 ? -Math.PI / 2 : Math.PI / 2 : 0);
