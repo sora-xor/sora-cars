@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import pngjs from 'pngjs';
+import type * as THREE from 'three';
+import { buildShopPeople, SHOP_PEOPLE_ROWS } from '../scripts/build-r25-shop-people';
+import { buildLot, SHOP_BOARD_WORDS } from '../src/game/three/period-city/buildings';
+import { CityMeshBuilder, type CityMaterialKey } from '../src/game/three/period-city/geometry';
+import { boardSize, KERB_TRADE_WORDS, kerbSigns, kerbWord, shortWord, tenantWords, UPSTAIRS_WORDS } from '../src/game/three/period-city/kerb-signs';
+import type { PeriodDistrict, PeriodLot, PeriodTypology } from '../src/game/three/period-city/layout';
+import { SHOP_PEOPLE, SHOP_ROOM_DECLARATIONS, SHOP_ROOM_KINDS, SHOP_ROOM_LEAST_WIDTH, SHOP_ROOM_TRACE, SHOP_ROOM_WINDOW, shopRoom, shopRoomDay, shopRoomFit, shopRoomKind }
+  from '../src/game/three/period-city/shop-rooms';
+import { LOBBY_TILE_TALLEST, SHOP_TILES, shopArt, shopTileLayout } from '../src/game/three/period-city/shop-tiles';
+import { printSlice, SIGN_COUNTS, SIGN_REGIONS, signIndex, signPrint, verticalIndex, verticalWord, verticalWordSlice } from '../src/game/three/period-city/signs';
+import { SPRITE_CELL, spriteRow } from '../src/game/three/period-city/street-sprites';
+
+const { PNG } = pngjs;
+const source = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
+
+test('round twenty-five city: every painted tile has a room kind; walls, lattices and shutters stay flat', () => {
+  assert.equal(SHOP_ROOM_KINDS.length, SHOP_TILES.length);
+  SHOP_TILES.forEach((tile, i) => {
+    const kind = shopRoomKind(tile);
+    assert.equal(SHOP_ROOM_KINDS[i], kind);
+    if (tile.set === 'side' || tile.lattice || ['shutter', 'shed-doors', 'garage-shutter'].includes(tile.id)) assert.equal(kind, 0, tile.id);
+    else assert.equal(kind, tile.set === 'lobby' || tile.set === 'dock' ? 2 : 1, tile.id);
+  });
+  // Most shops and every set's open tiles get a room.
+  assert.ok(SHOP_ROOM_KINDS.filter(kind => kind === 1).length >= 30);
+  assert.ok(SHOP_ROOM_KINDS.filter(kind => kind === 2).length >= 8);
+  // The window lies inside the painted frame.
+  const [x0, y0, x1, y1] = SHOP_ROOM_WINDOW;
+  assert.ok(x0 > 0 && y0 > 0 && x1 < 1 && y1 < 1 && x0 < x1 && y0 < y1);
+  // Every bay's opening is at least SHOP_ROOM_LEAST_WIDTH of its window's height wide (the rooms' fit judges by that).
+  for (let width = 3; width <= 24; width += .37) for (const height of [2.3, 2.5, 2.75, 3.3, 4.2]) for (const tallest of [undefined, LOBBY_TILE_TALLEST]) {
+    const { count, tall } = shopTileLayout(width, height, tallest);
+    const least = tallest ? SHOP_ROOM_LEAST_WIDTH.hall : SHOP_ROOM_LEAST_WIDTH.shop;
+    assert.ok(width / count >= least * tall * (y1 - y0) - 1e-9, `${width} x ${height}`);
+  }
+  assert.ok(SHOP_ROOM_TRACE.includes('srWinM.x = min(srWinM.x, srWinM.y * (srKind > 1.5 ? 0.85 : 1.3));'));
+});
+
+test('round twenty-five city: the defaults, and the rooms\' off value is round 22\'s flat painting', async () => {
+  assert.deepEqual(shopRoom.value.toArray(), [1.3, 2.4, 1, 1]);
+  assert.equal(shopRoomDay.value, .6);
+  assert.deepEqual(shopRoomFit.value.toArray(), [.4, .3, .45]);
+  assert.equal(kerbSigns.value, 1);
+  assert.equal(tenantWords.value, 1);
+  // The room's depth is 0 unless x (a shop) or y (a hall) is above 0, and a painted side wall never gets one; with depth 0
+  // nothing sees into a room and no person is drawn, so the painting is read exactly as before.
+  assert.ok(SHOP_ROOM_TRACE.includes('float srDepthM = vColor.r > 1.5 ? 0. : srKind > 1.5 ? cityShopRoom.y : srKind > .5 ? cityShopRoom.x : 0.;'));
+  assert.ok(SHOP_ROOM_TRACE.includes('srDepthM = min(srDepthM, min('), 'the fit only ever makes a room shallower');
+  assert.ok(SHOP_ROOM_TRACE.includes('bool srInside = srDepthM > 0. &&'));
+  assert.ok(/vec4 srPerson = vec4\(0\.\);\s*if \(srInside\) \{/.test(SHOP_ROOM_TRACE), 'people only inside a room');
+  const materials = await source('game/three/period-city/materials.ts');
+  assert.ok(materials.includes('if (srInside) shopPaint.rgb = srRoomColour(map,'));
+  assert.ok(materials.includes('if (srPerson.a > 0.) shopPaint.rgb = srFigure;'));
+  assert.ok(materials.includes('vec3 shopDayPaint = srInside ? srRoomColour(cityShopDayMap,'));
+  assert.ok(materials.includes(': texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;'));
+  assert.ok(materials.includes('if (srInside) shopDayPaint *= cityShopRoomDay'));
+  // Uniforms wired to the live values; the program's cache key moved with the shader.
+  for (const name of ['cityShopRoom = shopRoom', 'cityShopRoomFit = shopRoomFit', 'cityShopRoomDay = shopRoomDay', 'cityShopPeopleReady = shopPeopleLoaded'])
+    assert.ok(materials.includes(`shader.uniforms.${name}`), name);
+  assert.ok(materials.includes("'period-city-shop-fronts-v12'"));
+  const index = await source('game/three/period-city/index.ts');
+  assert.ok(index.includes('get shopRoom(): THREE.Vector4 { return shopRoom.value; }'));
+  assert.ok(index.includes('get shopRoomFit(): THREE.Vector3 { return shopRoomFit.value; }'));
+});
+
+test('round twenty-five city: derivatives only in uniform control flow, the back wall read with explicit gradients', () => {
+  // srRoomColour runs inside the room branch: no screen derivatives there, its antialiasing comes from the trace's footprint.
+  assert.ok(!/\b(dFdx|dFdy|fwidth)\b/.test(SHOP_ROOM_DECLARATIONS));
+  assert.ok(SHOP_ROOM_DECLARATIONS.includes('textureGrad(tex, back, backDx * .7071, backDy * .7071)'));
+  const branch = SHOP_ROOM_TRACE.indexOf('if (srInside) {');
+  assert.ok(branch > 0);
+  assert.ok(!/\b(dFdx|dFdy|fwidth)\b/.test(SHOP_ROOM_TRACE.slice(branch)), 'no derivative inside the branch');
+  assert.ok(SHOP_ROOM_TRACE.slice(0, branch).includes('vec2 srBackDx = dFdx(srBackUv), srBackDy = dFdy(srBackUv);'));
+  // One room kind per tile in the shader's table, in the atlas's order.
+  assert.ok(SHOP_ROOM_DECLARATIONS.includes(`const float SHOP_ROOM_KIND[${SHOP_TILES.length}]`));
+});
+
+test('round twenty-five city: the customers are the street atlas\'s back views, one per cell, transparent texels black', () => {
+  assert.equal(SHOP_PEOPLE_ROWS.length, SHOP_PEOPLE.cells);
+  assert.deepEqual(SHOP_PEOPLE.cell, SPRITE_CELL);
+  for (const name of SHOP_PEOPLE_ROWS) assert.doesNotThrow(() => spriteRow(name), name);
+  // A synthetic atlas: every texel of row r, column c carries (r, c, 7) and alpha 255 where x + y is even.
+  const rows = Math.max(...SHOP_PEOPLE_ROWS.map(spriteRow)) + 1, width = SPRITE_CELL.width * 16, height = SPRITE_CELL.height * rows;
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = (y * width + x) * 4;
+    data.set([Math.floor(y / SPRITE_CELL.height), Math.floor(x / SPRITE_CELL.width), 7, (x + y) % 2 ? 0 : 255], i);
+  }
+  const out = buildShopPeople({ width, height, data });
+  assert.equal(out.width, SPRITE_CELL.width * SHOP_PEOPLE.cells);
+  assert.equal(out.height, SPRITE_CELL.height);
+  SHOP_PEOPLE_ROWS.forEach((name, cell) => {
+    for (const [x, y] of [[0, 0], [1, 0], [40, 77]] as const) {
+      const i = (y * out.width + cell * SPRITE_CELL.width + x) * 4, opaque = (x + y) % 2 === 0;
+      assert.deepEqual([...out.data.subarray(i, i + 4)], opaque ? [spriteRow(name), 5, 7, 255] : [0, 0, 0, 0], `${name} ${x},${y}`);
+    }
+  });
+});
+
+test('round twenty-five city: the shipped customers strip is what the script builds from the shipped atlas', (t) => {
+  const strip = new URL('../public/assets/r25/city/shop-people-v1.png', import.meta.url), atlas = new URL('../public/assets/sprites/street-people.png', import.meta.url);
+  if (!existsSync(strip) || !existsSync(atlas)) { t.skip('public assets not present'); return; }
+  const built = PNG.sync.write(buildShopPeople(PNG.sync.read(readFileSync(atlas))));
+  assert.ok(Buffer.compare(built, readFileSync(strip)) === 0);
+});
+
+test('round twenty-five city: the world hands the city its customers', async () => {
+  const world = await source('game/three/world.ts');
+  assert.ok(world.includes("asset('r25/city/shop-people-v1.png'));"));
+});
+
+test('round twenty-five city: a whole word fits its slice; panels take short names; boards keep the print\'s shape', () => {
+  for (let index = 0; index < SIGN_COUNTS.vertical + 16; index++) {
+    const word = verticalWord(index), n = [...word].length;
+    assert.ok(n >= 1, `${index}`);
+    const [from, to] = verticalWordSlice(index, 14, .4), step = Math.min(104, 468 / n);
+    assert.ok(from >= 0 && to <= 1 && Math.abs(from + to - 1) < 1e-12, word);
+    // The characters' cells, centred as the atlas draws them, lie inside the slice.
+    assert.ok(.5 - n * step / 2 / 512 >= from - 1e-12 && .5 + n * step / 2 / 512 <= to + 1e-12, word);
+    assert.ok(to - from >= .4 - 1e-12);
+  }
+  // Two-character names fill a panel of a tenant tower's aspect (about 1:1.6 to 1:2).
+  const [a, b] = verticalWordSlice(signIndex('vertical', '内科'), 14, .4), aspect = (b - a) * 512 / 128;
+  assert.ok(aspect > 1.6 && aspect < 2, `${aspect}`);
+  // Every street's pool offers short names from any position.
+  for (const pool of [...Object.values(SIGN_REGIONS).map(region => region.vertical), Array.from({ length: SIGN_COUNTS.vertical }, (_, i) => i)])
+    for (let from = 0; from < pool.length; from++) {
+      const index = shortWord(pool, from, verticalWord);
+      assert.ok(pool.includes(index) && [...verticalWord(index)].length <= 2);
+    }
+  assert.equal(shortWord([1, 2], 0, () => 'ながいなまえ'), 1, 'no short name: the first');
+  // A board is the slice's aspect at its width, or narrower to stay under its tallest.
+  const slice: [number, number] = [.27, .73];
+  const free = boardSize(slice, .5, 2);
+  assert.ok(free.width === .5 && Math.abs(free.height - .5 * .46 * 4) < 1e-12);
+  const capped = boardSize(slice, .5, .6);
+  assert.ok(Math.abs(capped.height - .6) < 1e-12 && Math.abs(capped.height / capped.width - .46 * 4) < 1e-9);
+});
+
+function lot(typology: PeriodTypology, district: PeriodDistrict, seed: number, width: number, storeys: number): PeriodLot {
+  return { id: `${typology}-${seed}`, seed, typology, district, row: 1, side: seed % 2 ? 1 : -1, p: 0, x: 0, z: 0, yaw: 0, clearance: 3.5, width, depth: 11, storeys,
+    base: 0, rise: 0, footprint: { x: 0, z: 5.5, yaw: 0, halfX: width / 2, halfZ: 5.5 } };
+}
+function build(lots: readonly PeriodLot[], signs: typeof SIGN_REGIONS.kyoto | null, kerb: number, words: number): Map<CityMaterialKey, THREE.BufferGeometry> {
+  const was = [kerbSigns.value, tenantWords.value];
+  kerbSigns.value = kerb; tenantWords.value = words;
+  try {
+    const builder = new CityMeshBuilder(0, 0);
+    builder.signs = signs;
+    for (const item of lots) buildLot(builder, item, []);
+    return builder.finish();
+  } finally { [kerbSigns.value, tenantWords.value] = was as [number, number]; }
+}
+const attributes = (geometry: THREE.BufferGeometry | undefined) => geometry
+  ? [...Object.entries(geometry.attributes).map(([name, a]) => [name, Array.from(a.array as ArrayLike<number>)] as const), ['index', Array.from(geometry.getIndex()!.array)] as const] : [];
+
+/** The sliced prints a kerb board may show: the shops' own trades, the trades the atlas prints a word for, the upstairs tenants. */
+const boardWords = [...new Set([...Object.values(SHOP_BOARD_WORDS), ...Object.values(KERB_TRADE_WORDS).flat(), ...UPSTAIRS_WORDS])].map(word => {
+  const index = verticalIndex(word), slice = verticalWordSlice(index, 16, .3);
+  return printSlice(signPrint('vertical', index), slice[0], slice[1]);
+});
+
+test('round twenty-five city: a kerb board prints the shop\'s trade in its street\'s words, or an upstairs tenant\'s', () => {
+  const ids = new Set(SHOP_TILES.map(tile => tile.id));
+  for (const [trade, words] of Object.entries(KERB_TRADE_WORDS)) {
+    assert.ok(ids.has(trade) && !(trade in SHOP_BOARD_WORDS), trade);
+    for (const word of words) assert.equal(verticalWord(verticalIndex(word)), word);
+  }
+  // The tenants are in every street's pool and the original set, and are no place names.
+  for (const word of UPSTAIRS_WORDS) {
+    const index = verticalIndex(word);
+    assert.ok(index < SIGN_COUNTS.vertical && [SIGN_REGIONS.kyoto, SIGN_REGIONS.nara, SIGN_REGIONS.aizu].every(region => region.vertical.includes(index)), word);
+    assert.ok(!['日光', '箱根', '倉庫', '海運', '運送', '冷蔵'].includes(word));
+  }
+  const at = (trade: string, region: typeof SIGN_REGIONS.kyoto | null, showa = false, roll = 0) =>
+    verticalWord(kerbWord(trade, -1, showa, region?.vertical ?? null, SIGN_COUNTS.vertical, verticalIndex, roll));
+  assert.equal(kerbWord('ramen', 7, true, null, SIGN_COUNTS.vertical, verticalIndex, .5), 7, 'a named trade keeps its word');
+  assert.equal(at('kimono', SIGN_REGIONS.kyoto), '西陣織');
+  assert.equal(kerbWord('kimono', -1, false, SIGN_REGIONS.aizu.vertical, SIGN_COUNTS.vertical, verticalIndex, .5), -1, 'no Nishijin in Aizu');
+  assert.equal(at('lacquer', SIGN_REGIONS.aizu), '会津塗');
+  assert.equal(at('pickles', SIGN_REGIONS.nara), '奈良漬');
+  assert.equal(at('wagashi', SIGN_REGIONS.kyoto), '京菓子');
+  assert.equal(at('wagashi', null), '饅頭', 'Tokyo: the original set only');
+  for (let roll = 0; roll < 1; roll += .01) assert.ok(UPSTAIRS_WORDS.includes(at('greengrocer', null, true, roll)));
+  assert.equal(kerbWord('pottery', -1, false, SIGN_REGIONS.kyoto.vertical, SIGN_COUNTS.vertical, verticalIndex, .5), -1);
+});
+
+test('round twenty-five city: the kerb boards add signs and their brackets only, turned up and down the street, at the eye line and the kerb', () => {
+  const cases: [PeriodTypology, PeriodDistrict, number, number][] = [['shophouse', 'kanda', 6, 2], ['zakkyo', 'kanda', 9.5, 6], ['machiya', 'town', 7, 2],
+    ['shophouse', 'town', 6.5, 2], ['zakkyo', 'harbour', 7, 4], ['shophouse', 'residential', 5, 3], ['office', 'office', 26, 8]];
+  const lots = cases.flatMap(([typology, district, width, storeys], i) => Array.from({ length: 12 }, (_, k) => lot(typology, district, 4000 + i * 89 + k * 17, width, storeys)));
+  for (const signs of [null, SIGN_REGIONS.kyoto, SIGN_REGIONS.aizu]) {
+    const off = build(lots, signs, 0, 0), on = build(lots, signs, 1, 0);
+    // Everything but the signs and the steel is exactly as before (the boards draw from the lot's own stream).
+    assert.deepEqual([...on.keys()].sort(), [...off.keys()].sort());
+    for (const key of off.keys()) if (key !== 'sign' && key !== 'metal') assert.deepEqual(attributes(on.get(key)), attributes(off.get(key)), key);
+    // The signs built before are where they were; the new ones follow them.
+    const before = off.get('sign')!, after = on.get('sign')!, p0 = before.getAttribute('position'), p1 = after.getAttribute('position'), n1 = after.getAttribute('normal');
+    assert.ok(p1.count > p0.count + 4 * 20, `${(p1.count - p0.count) / 4} new sign faces`);
+    // Each new face looks along the street (its normal nearly ±X in the lot's frame) and sits above the heads or at the kerb
+    // (the lot stands 0.1 m up on its plinth).
+    const old = new Set<string>();
+    for (let i = 0; i < p0.count; i += 4) old.add([0, 1, 2, 3].map(k => [p0.getX(i + k), p0.getY(i + k), p0.getZ(i + k)].map(v => v.toFixed(4)).join(',')).join(';'));
+    let hung = 0, stood = 0;
+    const uv1 = after.getAttribute('uv');
+    for (let i = 0; i < p1.count; i += 4) {
+      const key = [0, 1, 2, 3].map(k => [p1.getX(i + k), p1.getY(i + k), p1.getZ(i + k)].map(v => v.toFixed(4)).join(',')).join(';');
+      if (old.has(key)) continue;
+      const ys = [0, 1, 2, 3].map(k => p1.getY(i + k)), low = Math.min(...ys), high = Math.max(...ys);
+      assert.ok(Math.abs(n1.getX(i)) > .97, `face ${i / 4} faces along the street`);
+      // Its word is a shop's trade or an upstairs tenant's, never a place name.
+      const us = [0, 1, 2, 3].map(k => uv1.getX(i + k)), vs = [0, 1, 2, 3].map(k => uv1.getY(i + k));
+      const box = [Math.min(...us), Math.min(...vs), Math.max(...us), Math.max(...vs)];
+      assert.ok(boardWords.some(rect => rect.every((value, k) => Math.abs(value - box[k]!) < 1e-5)), `face ${i / 4} prints a shop's or a tenant's word`);
+      if (low >= 1.94) hung++;
+      else { assert.ok(low >= .19 && high <= 1.25, `a standing board ${low}..${high}`); stood++; }
+    }
+    assert.ok(hung > 10 && stood > 10, `${hung} hanging, ${stood} standing faces`);
+  }
+  // No boards without painted fronts.
+  const was = shopArt.value;
+  try {
+    shopArt.value = 0;
+    const off = build(lots, null, 0, 0), on = build(lots, null, 1, 0);
+    for (const key of off.keys()) assert.deepEqual(attributes(on.get(key)), attributes(off.get(key)), key);
+  } finally { shopArt.value = was; }
+});
+
+test('round twenty-five city: tenant names move only the signs\' prints', () => {
+  const lots = Array.from({ length: 30 }, (_, k) => lot('zakkyo', 'kanda', 6000 + k * 23, 9.5, 6));
+  const off = build(lots, null, 0, 0), on = build(lots, null, 0, 1);
+  for (const key of off.keys()) {
+    if (key !== 'sign') { assert.deepEqual(attributes(on.get(key)), attributes(off.get(key)), key); continue; }
+    const a = attributes(on.get(key)), b = attributes(off.get(key));
+    for (const [[name, values], [, was]] of a.map((entry, i) => [entry, b[i]!] as const)) if (name !== 'uv') assert.deepEqual(values, was, name);
+    assert.notDeepEqual(a.find(([name]) => name === 'uv'), b.find(([name]) => name === 'uv'));
+  }
+});
+
+test('round twenty-five city: the kerb boards keep the lot\'s streams, and stacked signs spend their draws as before', async () => {
+  const buildings = await source('game/three/period-city/buildings.ts');
+  const body = buildings.slice(buildings.indexOf('function kerbBoards('), buildings.indexOf('\n}\n', buildings.indexOf('function kerbBoards(')));
+  assert.ok(body.length > 200);
+  assert.ok(!/\brandom\(\)|\bextra\(\)|x\.random|x\.extra/.test(body), 'the boards draw from their own stream');
+  assert.ok(body.includes('seeded(hashInts(lot.seed, 2512, 5))'));
+  // The tenant panels' round-24 slice (and its two draws) is still taken first.
+  assert.ok(buildings.includes("let print = panels === 1 ? signPrint('vertical', base) : printSlice(signPrint('vertical', tenant), .3 + random() * .1, .7 + random() * .1);"));
+  // A painted shop's own board word is the hanging board's word.
+  for (const word of Object.values(SHOP_BOARD_WORDS)) assert.doesNotThrow(() => signIndex('vertical', word));
+  const index = await source('game/three/period-city/index.ts');
+  for (const name of ['kerbSigns', 'tenantWords']) assert.ok(index.includes(`${name}.value = next;\n    this.rebuild();`), name);
+});
