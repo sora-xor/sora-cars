@@ -60,6 +60,19 @@ test('a story race that ends on the player’s own crossing still plays its endi
   assert.equal(chosen.audio.calls.at(-1), 'cue:3:victory:0');
 });
 
+test('a switch whose clock position rounds a hair past a note keeps that note instead of starting before the score', () => {
+  // Sakura Express (156 bpm), counted in at 10.00 s on the audio clock, last lap at 112.92 s: the position works out to a
+  // note's beat plus 1e-13. GameAudio enters a new score at `findIndex(note => note.beat >= 0)` (audio.ts #selectScore),
+  // so a note copied to beat -1e-13 is never played: the chord under the splice drops out with the outgoing layer.
+  const { audio, host, music, car } = director(2);
+  host.view = 'race'; music.startRace(2, null); music.frame();
+  audio.context.currentTime = 112.92; car.progress = 2_000_100; music.frame();
+  assert.equal(music.state.phase, 'finale');
+  const notes = audio.score!.notes, early = notes.filter(note => note.beat < 0);
+  assert.deepEqual(early, [], `${early.length} notes before the score's first beat`);
+  assert.equal(notes.findIndex(note => note.beat >= 0), 0, 'the engine starts the finale at its first note');
+});
+
 test('the coda is one-shot: its silent rest outlasts a day on the results instead of replaying the ending', () => {
   const { audio, host, music, car } = director(0);
   host.view = 'race'; music.startRace(0, null); music.frame();

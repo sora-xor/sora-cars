@@ -232,7 +232,8 @@ export function continuation(index: number, derived: DerivedScore, p: number, b:
   const song = songOf(index), offset = b - p, notes: ScoreNote[] = [];
   for (const note of derived.score.notes) {
     const end = Math.min(note.beat + note.duration, b);
-    if (note.beat >= p - 1e-9 && note.beat < b - 1e-9) notes.push({ ...note, beat: note.beat - p, duration: end - note.beat });
+    // A note within the tolerance before `p` starts the new score at 0, not a hair before it, where the engine never enters.
+    if (note.beat >= p - 1e-9 && note.beat < b - 1e-9) notes.push({ ...note, beat: Math.max(0, note.beat - p), duration: end - note.beat });
     else if (note.channel !== 9 && note.beat < p && end > p + .25) notes.push({ ...note, beat: 0, duration: end - p });
   }
   for (const piece of pieces) notes.push(...placePiece(song, { ...piece, at: piece.at + offset }));
