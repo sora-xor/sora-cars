@@ -302,22 +302,26 @@ export class DriveAI {
       memory.bend = { s: car.s + apex, mistake, severity: 0.5 + 0.5 * dice(this.#seed, slot, station, 3) };
     }
     const bend = memory.bend, severity = bend?.severity ?? 0;
-    // Defend: a car attacking from behind, not yet alongside. One move, to the inside of the next bend (or onto the
-    // attacker's side on a straight), held until that bend or until the attack is over: never back and forth.
+    // Defend: a car attacking from behind, still in line and not yet committed to a side. One move, to the inside of
+    // the next bend, made while there is time for it (8 m back and over a second from contact) and held until that bend
+    // or until the attack is over: never back and forth, and never across a car that has already pulled out.
     if (memory.defence) {
       const threat = race.cars[memory.defence.attacker]!, gap = courseGap(course, threat.s, car.s);
       if (car.s > memory.defence.until || threat.status !== DriveStatus.Racing || gap > Math.max(25, speed * 1.4) || gap < -2) {
         memory.defence = null; memory.calm = race.tick + DEFEND_REST;
       }
     }
-    if (!memory.defence && attacker && attackGap > 5 && race.tick >= memory.calm) {
-      // The inside of a bend coming up, or the side the attacker has pulled out to on a straight.
+    const closing = attacker ? attacker.u - car.u : 0;
+    if (!memory.defence && attacker && attackGap >= 8 && (closing <= 0 || attackGap / closing >= 1.2) && Math.abs(attacker.d - car.d) < 1.2
+      && race.tick >= memory.calm) {
+      // The inside of a bend coming up.
       let side = 0, until = car.s;
       for (let ahead = 30; ahead <= 150; ahead += 5) {
         const k = sampleCourse(course, car.s + ahead).kappa;
         if (Math.abs(k) > DEFEND_BEND) { side = Math.sign(k); until = car.s + ahead + 20; break; }
       }
-      if (side === 0 && Math.abs(attacker.d - car.d) > 1.2) { side = Math.sign(attacker.d - car.d); until = car.s + 150; }
+      // An attacker already leaning to that inside has it: concede rather than cross its nose.
+      if ((attacker.d - car.d) * side > 0.6) side = 0;
       // One decision per attack and stretch of road.
       if (side !== 0) {
         if (dice(this.#seed, slot, Math.floor(until / 100), 4 + attacker.slot) < style.defend) { memory.defence = { side, attacker: attacker.slot, until }; craft.defended++; }
@@ -348,7 +352,7 @@ export class DriveAI {
     }
     // Pace: how much of the tyres the driver uses, and how hard it brakes, in this bend.
     let corner = skill.corner, effort = skill.brake;
-    if (bend?.mistake === Mistake.Late) { corner = Math.min(1, skill.corner + 0.08 * severity); effort = skill.brake * (1 - 0.25 * severity); }
+    if (bend?.mistake === Mistake.Late) { corner = Math.min(1, skill.corner + 0.08 * severity); effort = Math.min(0.97, skill.brake * (1 + 0.2 * severity)); }
     else if (bend?.mistake === Mistake.Early) corner = skill.corner * (1 - 0.1 * severity);
     let passing = false, ceiling = Infinity;
     if (blocked) {

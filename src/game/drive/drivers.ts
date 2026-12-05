@@ -43,8 +43,8 @@ export function driverStyle(name: string): DriverStyle {
  * reference finished it sixth. Now Act 1 has one host regular to chase (a pro) and Daichi at club pace, and the rest of
  * the crew and the other host are still learning the mountain (novice); in Act 2 Daichi pushes like a pro and so do Rei
  * and the first host; in Act 3 Ren and Daichi are pros, Rei too, and the host club brings its ace
- * (output/dec05/gameplay/notes.md has the before/after table). A fixed field per chapter: nobody slows down or speeds
- * up for the player. */
+ * (docs/driving-model.md has the before/after table). A fixed field per chapter: nobody slows down or speeds up for
+ * the player. */
 export function streetStoryField(act: number, names: readonly string[]): DriverSkill[] {
   let guest = 0;
   return names.map((name, slot) => {

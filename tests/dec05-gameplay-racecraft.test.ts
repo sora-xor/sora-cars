@@ -74,3 +74,14 @@ test('without a car behind, nobody defends', () => {
   while (race.cars[0]!.s < 290 && race.tick < 400) race.step([ai.control(race, 0), 0]);
   assert.equal(ai.craft.get(0)?.defended ?? 0, 0);
 });
+
+test('a defender does not cut across an attacker already on the inside, nor one too close to react to', () => {
+  const course = bendCourse(300);
+  for (const [attacker, gap] of [[{ d: 2.2, u: 28 }, 12], [{ d: 0, u: 33 }, 6]] as const) {
+    const race = new DriveRace({ course, specs: [vehicleSpec(STOCK_TUNE), vehicleSpec(STOCK_TUNE)], grid: [{ s: 150, d: 0 }, { s: 150 - gap, d: attacker.d }], props: [], weather: () => ({ rain: false, wind: 0 }) });
+    race.cars[0]!.u = 25; race.cars[1]!.u = attacker.u;
+    const ai = new DriveAI([{ ...DRIVER_SKILLS.pro, style: { ...NEUTRAL_STYLE, defend: 1, error: 0 } }, { ...DRIVER_SKILLS.pro }], 1);
+    for (let t = 0; t < 20; t++) race.step([ai.control(race, 0), CONTROL.throttle]);
+    assert.equal(ai.craft.get(0)?.defended ?? 0, 0, `attacker at d ${attacker.d}, ${gap} m back`);
+  }
+});
