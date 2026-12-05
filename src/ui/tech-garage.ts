@@ -55,7 +55,7 @@ function specials(tune: CarTune): string {
   const tags = [
     tune.driftCharge && { ja: `ドリフト充電 ${tune.driftCharge}`, en: 'DRIFT CHARGE' },
     tune.draft && { ja: 'スリップストリーム', en: 'SLIPSTREAM' },
-    tune.boostKick && { ja: 'アンチラグ', en: 'ANTI-LAG' },
+    tune.boostKick && { ja: 'ブーストの一押し', en: 'BOOST KICK' },
   ].filter(Boolean) as Bilingual[];
   return tags.length ? `<p class="tech-specials">${tags.map(tag => `<span>${both(tag)}</span>`).join('')}</p>` : '';
 }
@@ -233,12 +233,14 @@ export class TechGarage {
     if (!sheet.length) return `<section class="pit-setup">${head}<p class="pit-setup-note">${both({ ja: 'III段の部品は二択。両方そろえれば、道ごとに無料で付け替えられる。', en: 'Every tier III part comes in two versions. Own both and re-fit for each road for free.' })}</p></section>`;
     const rows = sheet.map(choice => `<li><p class="pit-setup-branch">${both(TECH_BRANCHES.find(branch => branch.id === choice.options[0]!.node.branch)!.name)}</p><div>${choice.options.map(({ node, state, tonight }) => {
       const best = choice.best === node.id && Math.abs(tonight - Math.min(...choice.options.map(option => option.tonight))) >= 0.3;
+      // Options measured for different drivers say whose seconds they are instead of competing.
+      const whose = choice.best === null ? `<p class="pit-option-best is-audience">${both(AUDIENCES[node.bestFor])}</p>` : '';
       const action = state === 'fitted' ? `<span class="pit-setup-state">${both({ ja: '装着中', en: 'FITTED' })}</span>`
         : state === 'stored' ? `<button class="small-button" data-tech="fit:${node.id}">${both({ ja: '付け替える（無料）', en: 'SWAP IN · FREE' })}</button>`
         : state === 'available' ? `<button class="small-button" data-tech="buyfit:${node.id}">${both({ ja: `買って付ける ${yen(node.cost)}`, en: `BUY & FIT ${yen(node.cost)}` })}</button>`
         : state === 'short' ? `<span class="pit-setup-state">${both({ ja: `あと${yen(node.cost - save.money)}`, en: `${yen(node.cost - save.money)} SHORT` })}</span>`
         : `<span class="pit-setup-state">${both({ ja: '未解放', en: 'LOCKED' })}</span>`;
-      return `<div class="pit-option is-${state}${best ? ' is-best' : ''}"><button class="pit-option-name" data-tech="show:${node.id}">${partArt(node.id, 'icon')}<b>${both(node.name)}</b>${roadTag(node)}</button><p class="pit-option-time${tonight < 0 ? ' is-loss' : ''}">${seconds(tonight)}<small>秒<span lang="en">S</span></small></p>${best ? `<p class="pit-option-best">${both({ ja: '今夜はこちら', en: 'BEST TONIGHT' })}</p>` : ''}${action}</div>`;
+      return `<div class="pit-option is-${state}${best ? ' is-best' : ''}"><button class="pit-option-name" data-tech="show:${node.id}">${partArt(node.id, 'icon')}<b>${both(node.name)}</b>${roadTag(node)}</button><p class="pit-option-time${tonight < 0 ? ' is-loss' : ''}">${seconds(tonight)}<small>秒<span lang="en">S</span></small></p>${best ? `<p class="pit-option-best">${both({ ja: '今夜はこちら', en: 'BEST TONIGHT' })}</p>` : whose}${action}</div>`;
     }).join('<span class="tech-or">または<small lang="en">OR</small></span>')}</div></li>`);
     return `<section class="pit-setup">${head}<ul>${rows.join('')}</ul><p class="fine-print">${both({ ja: '1レースで縮まる秒数（シミュレーションの平均）。マイナスは遅くなる。持っている二択は無料で付け替えられる。', en: 'Seconds saved a race (simulated average); below zero is slower. Swapping between options you own is free.' })}</p></section>`;
   }
@@ -252,9 +254,10 @@ export class TechGarage {
         ? `<button class="primary" data-tech="buyfit:${pick.id}">${both({ ja: `購入して装着 ${yen(pick.cost)}`, en: `BUY & FIT ${yen(pick.cost)}` })}</button>`
         : `<button class="primary" disabled>${both({ ja: `あと${yen(pick.cost - save.money)}`, en: `NEED ${yen(pick.cost - save.money)} MORE` })}</button>`;
     const gain = pickGain(save, pick, track), text = gain === null ? null : raceGainText(gain);
-    const line = !text ? { ja: '全車ノーマル：今夜は部品の差が出ない', en: 'EQUAL CARS: NO PART CHANGES TONIGHT’S RACE' }
+    const line = save.stock ? { ja: '全車ノーマル：今夜は部品の差が出ない', en: 'EQUAL CARS: NO PART CHANGES TONIGHT’S RACE' }
+      : !text ? { ja: `${sibling!.name.ja}とは向く走り方が違う：${AUDIENCES[pick.bestFor].ja}`, en: `A DIFFERENT DRIVER’S PART FROM THE ${sibling!.name.en}: FOR ${AUDIENCES[pick.bestFor].en}` }
       : Math.abs(gain!) < 0.05 ? { ja: swapping ? `${sibling.name.ja}と今夜は差がほぼない` : '今夜のコースでは差がほぼない', en: swapping ? `NO REAL DIFFERENCE FROM THE ${sibling.name.en} TONIGHT` : 'NO REAL DIFFERENCE TONIGHT' }
-      : swapping ? { ja: `${sibling.name.ja}から付け替えると、今夜1レース約${text.ja}`, en: `SWAPPED FOR THE ${sibling.name.en}: ABOUT ${text.en} A RACE TONIGHT` }
+      : swapping ? { ja: `${sibling.name.ja}から付け替えると、今夜1レース約${text.ja}`, en: `IN PLACE OF THE ${sibling.name.en}: ABOUT ${text.en} A RACE TONIGHT` }
       : { ja: `今夜のコースで1レース約${text.ja}`, en: `ABOUT ${text.en} A RACE TONIGHT` };
     return `<div class="pit-pick"><p>${partArt(pick.id, 'icon')}<span class="tech-pick">${both({ ja: 'おすすめ', en: 'PICK' })}</span><b>${esc(pick.name.ja)}</b><small lang="en">${esc(pick.name.en)}</small></p>${effectChips(pick.id)}<p class="pit-pick-gain">${both(line)}</p><div>${buy}<button class="text-button" data-tech="show:${pick.id}">${both({ ja: '詳しく', en: 'DETAILS' })}</button></div></div>`;
   }

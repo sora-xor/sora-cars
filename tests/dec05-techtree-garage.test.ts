@@ -71,7 +71,9 @@ test('tonight’s setup sheet shows both options of every fork, with each road�
         assert.equal(option.state, partState(save, option.node.id));
         assert.equal(option.tonight, RACE_GAINS[option.node.id]![track]);
       }
-      assert.equal(choice.best, choice.options.reduce((a, b) => b.tonight > a.tonight ? b : a).node.id);
+      // The body options serve different drivers, so their seconds do not compete.
+      if (choice.fork === 'body-spec') assert.equal(choice.best, null);
+      else assert.equal(choice.best, choice.options.reduce((a, b) => b.tonight > a.tonight ? b : a).node.id);
     }
     for (const node of TECH_NODES.filter(part => part.road === track)) assert.equal(sheet.find(choice => choice.fork === node.fork)!.best, node.id, `${node.id} is best on its road`);
   }
@@ -85,6 +87,10 @@ test('the crew’s pick quotes tonight’s seconds: against the fitted option fo
   assert.equal(pickGain(save, techNode('chassis-touge')!, 0), Math.round((RACE_GAINS['chassis-touge']![0]! - RACE_GAINS['chassis-rally']![0]!) * 10) / 10);
   assert.equal(pickGain(save, techNode('chassis-tyres')!, 0), RACE_GAINS['chassis-tyres']![0]);
   assert.equal(pickGain({ ...save, stock: true }, techNode('chassis-touge')!, 0), null);
+  // Armour swapped in for the lightweight body: the two were measured for different drivers, so no difference is quoted.
+  const light = owning(['body-cage', 'body-bumpers', 'body-light', 'body-armor']);
+  assert.equal(partState(light, 'body-armor'), 'stored');
+  assert.equal(pickGain(light, techNode('body-armor')!, 1), null);
   // A fresh purchase of the other option, bought and fitted, is still measured against the option it replaces.
   const highrev = owning(['engine-intake', 'engine-cams', 'engine-highrev'], 50000);
   const gain = pickGain(highrev, techNode('engine-torque')!, 0)!;

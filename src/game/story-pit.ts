@@ -156,21 +156,24 @@ export function pitBriefing(chapterIndex: number, save: GarageSave): PitBriefing
 export interface SetupChoice {
   readonly fork: string;
   readonly options: readonly { readonly node: TechNode; readonly state: PartState; readonly tonight: number }[];
-  /** The option that saves the most on tonight's course. */
-  readonly best: string;
+  /** The option that saves the most on tonight's course, or null when the two serve different drivers (the body
+   * fork: lightweight for clean drivers, armour for drivers who hit things), whose seconds do not compare. */
+  readonly best: string | null;
 }
 export function setupSheet(save: GarageSave, trackId: number): SetupChoice[] {
   const forks = [...new Set(TECH_NODES.flatMap(node => node.fork ? [node.fork] : []))];
   return forks.map(fork => {
     const options = TECH_NODES.filter(node => node.fork === fork).map(node => ({ node, state: partState(save, node.id), tonight: RACE_GAINS[node.id]![trackId]! }));
-    const best = options.reduce((a, b) => b.tonight > a.tonight ? b : a).node.id;
-    return { fork, options, best };
+    const comparable = options.every(option => option.node.bestFor === options[0]!.node.bestFor);
+    return { fork, options, best: comparable ? options.reduce((a, b) => b.tonight > a.tonight ? b : a).node.id : null };
   });
 }
 /** Seconds the crew's pick saves on tonight's course: for a setup option swapped in, against the option it replaces.
- * Null with equal cars, when no part changes the race. */
+ * Null when no number holds: with equal cars, when no part changes the race, and for a swap between options measured
+ * for different drivers. */
 export function pickGain(save: GarageSave, pick: TechNode, trackId: number): number | null {
   if (save.stock) return null;
   const sibling = forkSibling(pick.id), gain = RACE_GAINS[pick.id]![trackId]!;
-  return sibling && partState(save, sibling.id) === 'fitted' ? Math.round((gain - RACE_GAINS[sibling.id]![trackId]!) * 10) / 10 : gain;
+  if (!sibling || partState(save, sibling.id) !== 'fitted') return gain;
+  return sibling.bestFor === pick.bestFor ? Math.round((gain - RACE_GAINS[sibling.id]![trackId]!) * 10) / 10 : null;
 }

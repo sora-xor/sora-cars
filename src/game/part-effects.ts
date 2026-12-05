@@ -73,7 +73,8 @@ export type SpecialId = 'drift' | 'draft' | 'antilag';
 const SPECIALS: readonly { readonly id: SpecialId; readonly field: keyof CarTune; readonly label: Bilingual }[] = [
   { id: 'drift', field: 'driftCharge', label: { ja: 'ドリフト充電', en: 'DRIFT CHARGE' } },
   { id: 'draft', field: 'draft', label: { ja: 'スリップストリーム', en: 'SLIPSTREAM' } },
-  { id: 'antilag', field: 'boostKick', label: { ja: 'アンチラグ', en: 'ANTI-LAG' } },
+  // The push on pressing the boost: the twin turbo's quick spool and the anti-lag's, so named for both.
+  { id: 'antilag', field: 'boostKick', label: { ja: 'ブーストの一押し', en: 'BOOST KICK' } },
 ];
 export interface EffectChip {
   readonly id: StatId | SpecialId; readonly label: Bilingual;
