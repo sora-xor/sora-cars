@@ -3,7 +3,7 @@
  * Builds the pixel-art race palette from the cutscene illustrations.
  *
  *   node scripts/build-pixel-palette.mjs [--out <json>] [--swatch <png>] [--compare <json>]
- *                                        [--core <k>] [--no-liveries]
+ *                                        [--core <k>] [--no-liveries] [--previous <json> | --fresh]
  *
  * Method (ported from the 2026-09-25 style analysis, tmp/pixel-art/research/
  * palette.js, ramps.js and finalize.js):
@@ -13,8 +13,9 @@
  *  2. Build a 6-bit/channel histogram; bins with >= 3 samples become points.
  *  3. Weighted OKLab k-means (weight = count^0.5 * (1 + chroma/0.1), a/b x1.15,
  *     deterministic k-means++ seeding), each centroid snapped to the nearest
- *     observed colour of its cluster. K starts at 98 and shrinks until steps
- *     3b-4 leave minGapFill slots for step 5 (--core <k> fixes it).
+ *     observed colour of its cluster. K starts at 98 (with continuity, at the
+ *     previous palette's K) and shrinks until steps 3b-4 leave minGapFill
+ *     slots for step 5 (--core <k> fixes it).
  * 3b. Anchors. The colours the renderer draws as fixed palette entries (the
  *     plate greys, the oil gloss sets, the lamp-head core, the foliage clump
  *     ramps and the car lamp tones, read from cars.ts, surfaces.ts and
@@ -40,6 +41,20 @@
  *  6. Organise the result as dark-to-light ramps (hue families split into
  *     muted/vivid tiers, plus one ramp per livery) and record provenance.
  *
+ * Continuity. A new or corrected painting must not re-deal the whole palette:
+ * k-means++ seeding is chaotic, so one more input moved 30 of 128 entries and
+ * every race frame judged on the old palette with them. Unless --fresh is
+ * given, step 3 therefore starts Lloyd's iterations from the committed
+ * palette's own core (--previous <json>, default the committed palette): its
+ * recorded centroids (`core.centroids`), or for a palette written before they
+ * were recorded, its clustering rebuilt from exactly the inputs its
+ * provenance lists (checked against its k-means entries). The new inputs then
+ * move each centroid only as far as their cells pull it, at the same K. If the
+ * anchors and livery ramps then leave too few gap-fill slots, the core keeps
+ * its K and centroids, and the free core entry (no anchor, no livery step)
+ * whose loss moves the previous palette's chosen colours least gives up its
+ * slot, one at a time; shrinking K would re-deal the core.
+ *
  * Only node and pngjs are used. The output is deterministic (no timestamps).
  */
 import { createHash } from 'node:crypto';
@@ -55,10 +70,17 @@ const option = (name, fallback) => {
   const i = args.indexOf(name);
   return i >= 0 && i + 1 < args.length ? args[i + 1] : fallback;
 };
-const OUT = path.resolve(ROOT, option('--out', 'src/game/three/pixel-art/palette.generated.json'));
+const DEFAULT_OUT = 'src/game/three/pixel-art/palette.generated.json';
+const OUT = path.resolve(ROOT, option('--out', DEFAULT_OUT));
 const SWATCH = option('--swatch', null);
 const COMPARE = option('--compare', null);
 const WITH_LIVERIES = !args.includes('--no-liveries');
+// Continuity (see the header): the palette whose core the k-means starts from.
+const PREVIOUS_FILE = args.includes('--fresh') ? null : path.resolve(ROOT, option('--previous', DEFAULT_OUT));
+if (PREVIOUS_FILE && option('--previous', null) && !fs.existsSync(PREVIOUS_FILE)) throw new Error(`--previous ${PREVIOUS_FILE} does not exist.`);
+// An explicit K, or a palette built with the other livery setting, starts afresh.
+const previousFile = PREVIOUS_FILE && !option('--core', null) && fs.existsSync(PREVIOUS_FILE) ? JSON.parse(fs.readFileSync(PREVIOUS_FILE, 'utf8')) : null;
+const previous = previousFile && (previousFile.command ?? '').split(' ').includes('--no-liveries') === !WITH_LIVERIES ? previousFile : null;
 
 const PARAMS = {
   sampleStride: 2,
@@ -70,6 +92,8 @@ const PARAMS = {
   coreClusters: Number(option('--core', WITH_LIVERIES ? 98 : 116)),
   kmeansSeed: 12345,
   kmeansIterations: 40,
+  // Continuity (see the header): a warm start runs until no assignment changes, at most this many iterations.
+  warmStartMaxIterations: 1000,
   paletteSize: 128,
   // The core shrinks until anchors and livery ramps leave this many slots for the gap fill.
   minGapFill: 8,
@@ -251,12 +275,18 @@ const sha256 = file => createHash('sha256').update(fs.readFileSync(file)).digest
 
 // --- 1-2. cell-interior histogram ------------------------------------------
 const BITS = PARAMS.histogramBits, SHIFT = 8 - BITS, BINS = 1 << (3 * BITS);
-const hist = new Float64Array(BINS), sumR = new Float64Array(BINS), sumG = new Float64Array(BINS), sumB = new Float64Array(BINS);
+const histogram = () => ({ hist: new Float64Array(BINS), sumR: new Float64Array(BINS), sumG: new Float64Array(BINS), sumB: new Float64Array(BINS) });
+const all = histogram();
+// A palette written before its centroids were recorded: its inputs, to rebuild its clustering (continuity).
+const previousInputs = previous && !previous.core?.centroids ? new Map(previous.inputs.map(input => [input.file, input.sha256])) : null;
+const earlier = previousInputs ? histogram() : null;
 let sampled = 0, kept = 0;
 const inputs = [];
 for (const file of files) {
   const { width: W, height: H, data: d } = load(file);
-  inputs.push({ file: `public/assets/story/${file}`, width: W, height: H, sha256: sha256(path.join(STORY, file)) });
+  const input = { file: `public/assets/story/${file}`, width: W, height: H, sha256: sha256(path.join(STORY, file)) };
+  inputs.push(input);
+  const targets = previousInputs?.get(input.file) === input.sha256 ? [all, earlier] : [all];
   for (let y = 1; y < H - 1; y += PARAMS.sampleStride) for (let x = 1; x < W - 1; x += PARAMS.sampleStride) {
     const i = (y * W + x) * 4; sampled++;
     let spread = 0;
@@ -267,30 +297,37 @@ for (const file of files) {
     if (spread > PARAMS.cellInteriorMaxChannelDiff) continue;
     kept++;
     const k = ((d[i] >> SHIFT) << (2 * BITS)) | ((d[i + 1] >> SHIFT) << BITS) | (d[i + 2] >> SHIFT);
-    hist[k]++; sumR[k] += d[i]; sumG[k] += d[i + 1]; sumB[k] += d[i + 2];
+    for (const t of targets) { t.hist[k]++; t.sumR[k] += d[i]; t.sumG[k] += d[i + 1]; t.sumB[k] += d[i + 2]; }
   }
   // Decoded images are large; keep only the few reused by region sampling.
   if (!REGION_FILES().has(file)) imageCache.delete(file);
 }
-const points = [];
-let occupied = 0;
-for (let k = 0; k < BINS; k++) {
-  if (hist[k] <= 0) continue;
-  occupied++;
-  if (hist[k] < PARAMS.minBinCount) continue;
-  const rgb = [sumR[k] / hist[k], sumG[k] / hist[k], sumB[k] / hist[k]];
-  const lab = oklab(...rgb.map(Math.round));
-  const chroma = Math.hypot(lab[1], lab[2]);
-  points.push({ rgb, lab, n: hist[k], w: Math.sqrt(hist[k]) * (1 + chroma / 0.1), cluster: 0 });
+function pointsFrom({ hist, sumR, sumG, sumB }) {
+  const out = [];
+  let bins = 0;
+  for (let k = 0; k < BINS; k++) {
+    if (hist[k] <= 0) continue;
+    bins++;
+    if (hist[k] < PARAMS.minBinCount) continue;
+    const rgb = [sumR[k] / hist[k], sumG[k] / hist[k], sumB[k] / hist[k]];
+    const lab = oklab(...rgb.map(Math.round));
+    const chroma = Math.hypot(lab[1], lab[2]);
+    out.push({ rgb, lab, n: hist[k], w: Math.sqrt(hist[k]) * (1 + chroma / 0.1), cluster: 0 });
+  }
+  return { points: out, occupied: bins };
 }
+const { points, occupied } = pointsFrom(all);
 console.log(`inputs ${files.length}; sampled ${sampled}; cell interiors ${kept}; bins ${occupied}; points ${points.length}`);
 
 // --- 3. weighted k-means ----------------------------------------------------
-function weightedKMeans(pts, K) {
+/** Returns the snapped entries and the centroids; `start` (K OKLab centroids) replaces the k-means++ seeding. */
+function weightedKMeans(pts, K, start = null) {
   let seed = PARAMS.kmeansSeed;
   const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-  const C = [pts.reduce((a, b) => (a.w > b.w ? a : b)).lab.slice()];
-  const nearest = pts.map(p => dist2(p.lab, C[0]));
+  const C = start ? start.map(c => c.slice()) : [pts.reduce((a, b) => (a.w > b.w ? a : b)).lab.slice()];
+  const nearest = start ? [] : pts.map(p => dist2(p.lab, C[0]));
+  const assigned = new Int32Array(pts.length).fill(-1);
+  let converged = false;
   while (C.length < K) {
     let total = 0;
     for (let i = 0; i < pts.length; i++) total += nearest[i] * pts[i].w;
@@ -300,30 +337,38 @@ function weightedKMeans(pts, K) {
     C.push(c);
     for (let j = 0; j < pts.length; j++) nearest[j] = Math.min(nearest[j], dist2(pts[j].lab, c));
   }
-  for (let iteration = 0; iteration < PARAMS.kmeansIterations; iteration++) {
+  // A k-means++ start keeps its original stopping rule (so an earlier palette's clustering can be rebuilt exactly). A
+  // warm start runs to a fixed point, where no assignment changes: its centroids are then exactly the means of the
+  // clusters it snaps from, and the next build, starting from them, stops at once with the same result.
+  for (let iteration = 0; iteration < (start ? PARAMS.warmStartMaxIterations : PARAMS.kmeansIterations); iteration++) {
     const acc = C.map(() => [0, 0, 0, 0]);
-    for (const p of pts) {
+    let reassigned = 0;
+    pts.forEach((p, j) => {
       let best = 0, bestD = Infinity;
       for (let c = 0; c < K; c++) { const dd = dist2(p.lab, C[c]); if (dd < bestD) { bestD = dd; best = c; } }
-      p.cluster = best;
+      if (assigned[j] !== best) reassigned++;
+      assigned[j] = best; p.cluster = best;
       const a = acc[best]; a[0] += p.lab[0] * p.w; a[1] += p.lab[1] * p.w; a[2] += p.lab[2] * p.w; a[3] += p.w;
-    }
+    });
+    if (start && reassigned === 0) { converged = true; break; }
     let moved = 0;
     for (let c = 0; c < K; c++) {
       const a = acc[c]; if (a[3] <= 0) continue;
       const next = [a[0] / a[3], a[1] / a[3], a[2] / a[3]];
       moved += dist(next, C[c]); C[c] = next;
     }
-    if (moved < 1e-4) break;
+    if (!start && moved < 1e-4) break;
   }
+  if (start && !converged) throw new Error(`The warm-started k-means did not settle in ${PARAMS.warmStartMaxIterations} iterations; rerun with --fresh.`);
   const population = new Float64Array(K);
   for (const p of pts) population[p.cluster] += p.n;
-  return C.map((centroid, index) => {
+  const entries = C.map((centroid, index) => {
     let best = null, bestD = Infinity;
     for (const p of pts) { if (p.cluster !== index) continue; const dd = dist2(p.lab, centroid); if (dd < bestD) { bestD = dd; best = p; } }
     const rgb = best ? best.rgb.map(Math.round) : fromOklab(...centroid);
     return { rgb, origin: 'kmeans', share: population[index] };
   });
+  return { entries, centroids: C };
 }
 
 // --- 5 (candidates). material ramps, glow rings, accents -----------------------
@@ -604,17 +649,74 @@ function buildLiveryRamps(palette, liveries) {
 const liveryInput = WITH_LIVERIES ? readLiveries() : null;
 const liveryProvenance = liveryInput?.sources ?? null;
 const coreClustersRequested = PARAMS.coreClusters;
-let core, palette, anchorReport, liveryRamps;
-for (let K = coreClustersRequested; ;) {
-  core = weightedKMeans(points, K);
+// Continuity: the previous palette's core, recorded or rebuilt from its own inputs.
+let continuity = null;
+if (previous?.core?.centroids?.length) {
+  continuity = { K: previous.core.centroids.length, centroids: previous.core.centroids, from: 'recorded centroids' };
+} else if (previousInputs) {
+  const unchanged = [...previousInputs].every(([file, digest]) => inputs.some(input => input.file === file && input.sha256 === digest));
+  const K = previous.parameters?.coreClusters;
+  if (unchanged && Number.isInteger(K)) {
+    const rebuilt = weightedKMeans(pointsFrom(earlier).points, K);
+    const snapped = new Set(rebuilt.entries.map(entry => hex(entry.rgb)));
+    const missing = previous.colors.filter(c => c.origin === 'kmeans' && !snapped.has(c.hex)).map(c => c.hex);
+    if (missing.length) throw new Error(`Rebuilding ${path.relative(ROOT, PREVIOUS_FILE)}'s clustering from its inputs does not give its k-means entries (${missing.join(' ')}); rerun with --fresh.`);
+    continuity = { K, centroids: rebuilt.centroids, from: `clustering rebuilt from the ${previousInputs.size} inputs it lists` };
+  } else console.warn(`${path.relative(ROOT, PREVIOUS_FILE)} lists inputs that changed or are gone, and records no centroids: k-means++ from scratch.`);
+}
+if (continuity) console.log(`continuity: core starts from ${path.relative(ROOT, PREVIOUS_FILE)} (${continuity.from}, K=${continuity.K})`);
+// Continuity: the previous palette's chosen colours (its core, anchors and livery steps; the gap fill is chosen afresh
+// every build), against which an overflowing warm core picks the entries to withhold.
+const previousChosen = previous ? previous.colors.filter(c => /^(kmeans|renderer:|spec:|livery:)/.test(c.origin)).map(c => oklab(...c.rgb)) : [];
+/**
+ * Continuity: the free core entry (not an anchor, not a livery step) whose loss moves the previous palette's chosen
+ * colours least (the summed rise of each one's distance to its nearest entry); -1 if none is free.
+ */
+function leastNeededCoreEntry(palette, coreCount, liveryRamps) {
+  const used = new Set(liveryRamps.flatMap(ramp => ramp.indices));
+  const loss = new Float64Array(coreCount);
+  for (const q of previousChosen) {
+    let first = -1, firstD = Infinity, secondD = Infinity;
+    palette.forEach((p, i) => {
+      const d = dist(p.lab, q);
+      if (d < firstD) { secondD = firstD; firstD = d; first = i; } else if (d < secondD) secondD = d;
+    });
+    if (first < coreCount) loss[first] += secondD - firstD;
+  }
+  let best = -1;
+  for (let i = 0; i < coreCount; i++) {
+    if (palette[i].origin !== 'kmeans' || palette[i].anchor || used.has(i)) continue;
+    if (best < 0 || loss[i] < loss[best] || (loss[i] === loss[best] && palette[i].share < palette[best].share)) best = i;
+  }
+  return best;
+}
+let core, coreCentroids, palette, anchorReport, liveryRamps, withheld = [], start = continuity?.centroids ?? null, warmCore = false;
+for (let K = option('--core', null) ? coreClustersRequested : continuity?.K ?? coreClustersRequested; ;) {
+  const warm = start && start.length === K ? start : null;
+  ({ entries: core, centroids: coreCentroids } = weightedKMeans(points, K, warm));
+  warmCore = !!warm;
   const totalPopulation = core.reduce((s, c) => s + c.share, 0);
   for (const c of core) c.share /= totalPopulation;
-  palette = core.map(c => ({ ...c, lab: oklab(...c.rgb) }));
-  anchorReport = placeAnchors(palette);
-  liveryRamps = liveryInput ? buildLiveryRamps(palette, liveryInput.liveries) : [];
   const room = PARAMS.paletteSize - PARAMS.minGapFill;
-  console.log(`core K=${K}: ${palette.length} entries after anchors and liveries (room ${room})`);
+  // Continuity: a warm core that overflows keeps its K and its centroids (shrinking K re-deals the whole core, and
+  // re-clustering without one centroid shifts its neighbours); instead, one at a time, the free entry the previous
+  // palette needs least gives up its slot, as an anchor takes the slot of the core entry it replaces.
+  withheld = [];
+  for (;;) {
+    const kept = core.filter((_, i) => !withheld.includes(i));
+    palette = kept.map(c => ({ ...c, lab: oklab(...c.rgb) }));
+    anchorReport = placeAnchors(palette);
+    liveryRamps = liveryInput ? buildLiveryRamps(palette, liveryInput.liveries) : [];
+    console.log(`core K=${K}${withheld.length ? ` less ${withheld.length} withheld` : ''}: ${palette.length} entries after anchors and liveries (room ${room})`);
+    if (palette.length <= room || !warm || option('--core', null)) break;
+    const victim = leastNeededCoreEntry(palette, kept.length, liveryRamps);
+    if (victim < 0) break;
+    const index = core.indexOf(kept[victim]);
+    console.log(`  continuity: core entry ${hex(core[index].rgb)} (share ${core[index].share.toFixed(5)}) withheld`);
+    withheld.push(index);
+  }
   if (palette.length <= room || option('--core', null)) { PARAMS.coreClusters = K; break; }
+  start = null;
   K -= palette.length - room;
 }
 console.log(`anchors: ${rendererEntries.entries.length} renderer colours, ${anchors.length - rendererEntries.entries.length} spec colours (${JSON.stringify(anchorReport)})`);
@@ -725,11 +827,11 @@ const output = {
   version: 1,
   description: 'SORA CARS pixel-art race palette: cutscene-derived, hue-shifted ramps plus livery ramps. Generated; do not edit by hand.',
   generator: 'scripts/build-pixel-palette.mjs',
-  command: `node scripts/build-pixel-palette.mjs${WITH_LIVERIES ? '' : ' --no-liveries'}${option('--core', null) ? ` --core ${PARAMS.coreClusters}` : ''}`,
+  command: `node scripts/build-pixel-palette.mjs${WITH_LIVERIES ? '' : ' --no-liveries'}${option('--core', null) ? ` --core ${PARAMS.coreClusters}` : ''}${args.includes('--fresh') ? ' --fresh' : option('--previous', null) ? ` --previous ${path.relative(ROOT, PREVIOUS_FILE)}` : ''}`,
   method: [
     `Cell-interior samples (3x3 max channel diff <= ${PARAMS.cellInteriorMaxChannelDiff}, stride ${PARAMS.sampleStride}) of every input`,
     `${BITS}-bit/channel histogram; bins with >= ${PARAMS.minBinCount} samples`,
-    `weighted OKLab k-means (weight ${PARAMS.weight}, a/b x${PARAMS.abWeight}, k-means++ seed ${PARAMS.kmeansSeed}), K=${PARAMS.coreClusters}, centroids snapped to the nearest observed colour`,
+    `weighted OKLab k-means (weight ${PARAMS.weight}, a/b x${PARAMS.abWeight}, ${warmCore ? 'started from the previous palette\'s core and run until no assignment changes' : `k-means++ seed ${PARAMS.kmeansSeed}`}), K=${PARAMS.coreClusters}, centroids snapped to the nearest observed colour${withheld.length ? `; ${withheld.length} free core entr${withheld.length === 1 ? 'y' : 'ies'} the previous palette needed least withheld to fit` : ''}`,
     `anchors: the renderer's fixed entries verbatim (${RENDERER_ENTRY_SOURCES.filter(r => r[3]).map(r => r[2]).join(', ')}); its measured colours (${RENDERER_ENTRY_SOURCES.filter(r => !r[3]).map(r => r[2]).join(', ')}, C >= ${PARAMS.rendererCoverMinChroma}) and the style spec's named cutscene colours within ${PARAMS.specCover}; a missing one replaces the nearest core entry within ${PARAMS.anchorSnap}, else it is added`,
     WITH_LIVERIES ? 'hue-shifted livery ramps for every race livery and club skin (two dark same-hue steps below L 0.36, dark end leaning toward indigo/violet, light end toward amber/cream; teal follows the cutscene teal car: sage-teal mid band, amber highlight), reusing close entries' : 'no livery ramps',
     `greedy max-distance gap fill to ${PARAMS.paletteSize} from cutscene material ramps, lamp/sun glow rings, accent regions and the ${PARAMS.skyBands}-band sky strata of ${SKY_RAMPS.length} cutscene skies`,
@@ -739,6 +841,9 @@ const output = {
     coreEntries: palette.filter(p => p.origin === 'kmeans').length, anchors: anchorReport,
     liveryEntries: palette.filter(p => p.origin.startsWith('livery:')).length, gapFilled: gapFilled.length },
   quantizationErrorOKLab: quality,
+  // The k-means centroids before snapping: the next build starts from them (continuity).
+  core: { start: warmCore ? 'the previous palette\'s core' : `k-means++ seed ${PARAMS.kmeansSeed}`,
+    withheld: withheld.slice().sort((a, b) => a - b).map(i => hex(core[i].rgb)), centroids: coreCentroids },
   inputs,
   liverySources: liveryProvenance,
   rendererEntrySources: rendererEntries.sources,

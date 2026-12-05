@@ -6,7 +6,7 @@
  "method": [
   "Cell-interior samples (3x3 max channel diff <= 22, stride 2) of every input",
   "6-bit/channel histogram; bins with >= 3 samples",
-  "weighted OKLab k-means (weight sqrt(count) * (1 + chroma / 0.1), a/b x1.15, k-means++ seed 12345), K=56, centroids snapped to the nearest observed colour",
+  "weighted OKLab k-means (weight sqrt(count) * (1 + chroma / 0.1), a/b x1.15, started from the previous palette's core and run until no assignment changes), K=56, centroids snapped to the nearest observed colour; 1 free core entry the previous palette needed least withheld to fit",
   "anchors: the renderer's fixed entries verbatim (CAR_COLOURS.plateRamp, CAR_COLOURS.lampRed, CAR_COLOURS.lampTones, OIL_COLOURS, LAMP_HEAD_CORE, FOLIAGE_TONES); its measured colours (CAR_COLOURS, LINEWORK_COLOURS, LAMP_RING_COLOURS, FOLIAGE_GLINTS, SPARKLE_COLOURS, C >= 0.03) and the style spec's named cutscene colours within 0.015; a missing one replaces the nearest core entry within 0.03, else it is added",
   "hue-shifted livery ramps for every race livery and club skin (two dark same-hue steps below L 0.36, dark end leaning toward indigo/violet, light end toward amber/cream; teal follows the cutscene teal car: sage-teal mid band, amber highlight), reusing close entries",
   "greedy max-distance gap fill to 128 from cutscene material ramps, lamp/sun glow rings, accent regions and the 8-band sky strata of 7 cutscene skies"
@@ -21,6 +21,7 @@
   "coreClusters": 56,
   "kmeansSeed": 12345,
   "kmeansIterations": 40,
+  "warmStartMaxIterations": 1000,
   "paletteSize": 128,
   "minGapFill": 8,
   "anchorSnap": 0.03,
@@ -72,16 +73,16 @@
   "coreClustersRequested": 98
  },
  "statistics": {
-  "inputs": 102,
-  "sampled": 40029900,
-  "cellInteriors": 27659786,
-  "occupiedBins": 69055,
-  "points": 56548,
+  "inputs": 105,
+  "sampled": 41207250,
+  "cellInteriors": 28441739,
+  "occupiedBins": 69568,
+  "points": 57166,
   "coreEntries": 35,
   "anchors": {
    "present": 13,
-   "moved": 21,
-   "added": 38
+   "moved": 20,
+   "added": 39
   },
   "liveryEntries": 26,
   "gapFilled": 8
@@ -89,9 +90,297 @@
  "quantizationErrorOKLab": {
   "mean": 0.0229,
   "median": 0.0217,
-  "p90": 0.0365,
+  "p90": 0.0362,
   "p99": 0.0519,
   "note": "nearest palette entry, plain OKLab distance, every pixel at stride 9 over all inputs"
+ },
+ "core": {
+  "start": "the previous palette's core",
+  "withheld": [
+   "#36565d"
+  ],
+  "centroids": [
+   [
+    0.13007348870026667,
+    0.007924696744887398,
+    -0.018055862303409737
+   ],
+   [
+    0.6784909935884893,
+    0.1274249061412381,
+    0.11076564064274473
+   ],
+   [
+    0.5149659982816582,
+    0.0082744688074103,
+    -0.15597291626854326
+   ],
+   [
+    0.44099306034986097,
+    0.0698457548711103,
+    0.06577243311113831
+   ],
+   [
+    0.9216424770580443,
+    -0.0009537181126759841,
+    0.08998971699785242
+   ],
+   [
+    0.5527339337241669,
+    0.04382626667345546,
+    0.04033411097040879
+   ],
+   [
+    0.5204605509021243,
+    0.11574278841394409,
+    -0.010519025446819968
+   ],
+   [
+    0.28267438363206016,
+    0.013094757870251633,
+    -0.034238195824375185
+   ],
+   [
+    0.8419750807642986,
+    0.03217076222733697,
+    0.118222189489393
+   ],
+   [
+    0.47486207133700564,
+    0.1488490600213283,
+    0.07606564187369734
+   ],
+   [
+    0.6605762190917064,
+    0.07388631960570317,
+    0.0969003086695837
+   ],
+   [
+    0.6805610188049808,
+    0.06106294304888593,
+    -0.008340008417506232
+   ],
+   [
+    0.4222709878731481,
+    0.012452960851032632,
+    -0.07927822659374838
+   ],
+   [
+    0.5636820744680384,
+    0.08189334510097782,
+    0.09002456265373075
+   ],
+   [
+    0.41036130620004063,
+    0.03196759556413513,
+    -0.15410950416204963
+   ],
+   [
+    0.4481922589739991,
+    0.09572671768796054,
+    -0.04344912430789075
+   ],
+   [
+    0.25064495813409304,
+    0.02164478003663554,
+    0.010525984156229193
+   ],
+   [
+    0.22677712531095098,
+    0.06907300673986445,
+    0.014668074046352945
+   ],
+   [
+    0.6784956786002486,
+    0.13467432173489108,
+    0.0284382377340468
+   ],
+   [
+    0.781720885235509,
+    0.06549010043718738,
+    0.12438581494058261
+   ],
+   [
+    0.7563387718382871,
+    0.031238551291415957,
+    0.03749243066778698
+   ],
+   [
+    0.33552804476694276,
+    -0.028869978891811972,
+    0.005421008073956461
+   ],
+   [
+    0.35369166842730826,
+    0.11164245323490624,
+    0.050121223385931044
+   ],
+   [
+    0.5825010438154885,
+    0.12753518184520465,
+    0.039733540070305336
+   ],
+   [
+    0.5127097491988863,
+    -0.039145243641879345,
+    0.015640038095801966
+   ],
+   [
+    0.3337887272149904,
+    0.021862945290006396,
+    -0.13322620547883052
+   ],
+   [
+    0.47112322812430935,
+    0.06569176387152593,
+    -0.12016939550994844
+   ],
+   [
+    0.6239017197371688,
+    0.1688214686697205,
+    0.10275474817393712
+   ],
+   [
+    0.7363526556554345,
+    0.10312755324847063,
+    0.05764588549520429
+   ],
+   [
+    0.4969851551781971,
+    0.032377739211025276,
+    -0.05014142467136851
+   ],
+   [
+    0.3806866830481936,
+    0.06367317844019464,
+    -0.0942922140775559
+   ],
+   [
+    0.5450759121147322,
+    0.16353382323015936,
+    0.0904987606688057
+   ],
+   [
+    0.18824635352191155,
+    0.015263248459896623,
+    -0.0054124530553401225
+   ],
+   [
+    0.21651555547605458,
+    0.00713277914505223,
+    -0.051821034427572354
+   ],
+   [
+    0.29409816851851905,
+    0.08905804436964963,
+    0.0351741662493457
+   ],
+   [
+    0.36898829243333114,
+    0.05439331391298291,
+    0.04621056876649513
+   ],
+   [
+    0.41480256624511225,
+    0.13065697091280423,
+    0.06411668242855773
+   ],
+   [
+    0.7250361870088955,
+    0.08944151319744545,
+    0.11764076437087695
+   ],
+   [
+    0.5797198870502798,
+    0.044707050118132294,
+    -0.02913535313924509
+   ],
+   [
+    0.613790266617671,
+    0.09536388175168704,
+    0.09907408190231133
+   ],
+   [
+    0.34600672312297753,
+    0.014624702962664772,
+    -0.05542972400138703
+   ],
+   [
+    0.4866975095795124,
+    0.04066945927945068,
+    0.021466837845643107
+   ],
+   [
+    0.7740823948184217,
+    0.056681479526360434,
+    0.08507622927429646
+   ],
+   [
+    0.6975414941718115,
+    0.04627976114982393,
+    0.06202223026631967
+   ],
+   [
+    0.6047560544187417,
+    -0.04385474804418509,
+    0.03209918998455048
+   ],
+   [
+    0.5455705889666469,
+    0.09041682430476565,
+    -0.0971365756573027
+   ],
+   [
+    0.8329669094746707,
+    0.034955618426785566,
+    0.05811492180877692
+   ],
+   [
+    0.6143461336353074,
+    0.13180457102613644,
+    -0.03358318103889573
+   ],
+   [
+    0.43229466484656165,
+    -0.03764832241367729,
+    -0.020166001268692186
+   ],
+   [
+    0.5051070045559319,
+    0.07873634489129872,
+    0.07783652067061698
+   ],
+   [
+    0.27622343035728636,
+    0.01578194128185838,
+    -0.09486864781157008
+   ],
+   [
+    0.6237237709517118,
+    0.04462550810835009,
+    0.04613429589106346
+   ],
+   [
+    0.3984184294005311,
+    0.03405786842053984,
+    -0.019191195887773498
+   ],
+   [
+    0.6467440294240676,
+    0.0601150553675129,
+    -0.08480943097551177
+   ],
+   [
+    0.31754683747825785,
+    0.035582561076355636,
+    0.01956776636716416
+   ],
+   [
+    0.42235987528676827,
+    0.03242219483095368,
+    0.03498196769531144
+   ]
+  ]
  },
  "inputs": [
   {
@@ -329,6 +618,12 @@
    "sha256": "ace4ceb8738578661c5eb3576799e174faf7f309568dbbf7bb8da334fe329627"
   },
   {
+   "file": "public/assets/story/angles/iroha-wide-v2.png",
+   "width": 1672,
+   "height": 941,
+   "sha256": "a259609ee95ad89a38fabbfd3fc389752e2524f3c89a10f8ce9631eaaf1e0f69"
+  },
+  {
    "file": "public/assets/story/angles/kudan-detail-v1.png",
    "width": 1672,
    "height": 941,
@@ -357,6 +652,12 @@
    "width": 1672,
    "height": 941,
    "sha256": "af2a5e69dea2cb1d2bfe560c13712d603e7c1c488ea48e10665a127f875f7109"
+  },
+  {
+   "file": "public/assets/story/angles/ledger-detail-v3.png",
+   "width": 1672,
+   "height": 941,
+   "sha256": "e8f91f9011b498e9b9170aef4d8a9fd6f4ddd294005a1a1aba6f7fd86b67eed8"
   },
   {
    "file": "public/assets/story/angles/ledger-left-v2.png",
@@ -599,6 +900,12 @@
    "sha256": "9fe88f465f963a1f031412134b00c65688830f8681fa8d82775333ecbefe8a72"
   },
   {
+   "file": "public/assets/story/beats/garage-blackout-v3.png",
+   "width": 1672,
+   "height": 941,
+   "sha256": "354d01819106f35f0cbbc4c1dd04732bbcc0f6362028d4a120841718a3066663"
+  },
+  {
    "file": "public/assets/story/beats/public-confession-reverse-v3.png",
    "width": 1672,
    "height": 941,
@@ -729,7 +1036,7 @@
     "#bd9a85",
     "#d1ae91"
    ],
-   "sha256": "633920e723223956a6c34bc24b012f76fc110f6acf2ff992e4fbcebe082fd918"
+   "sha256": "72ab66bf2ae11d6cda2a752ffb7cf59f9261eb3afad5e3e38a5ef41daa64ab8a"
   },
   {
    "file": "src/game/three/pixel-art/cars.ts",
@@ -738,7 +1045,7 @@
    "colours": [
     "#d13d32"
    ],
-   "sha256": "633920e723223956a6c34bc24b012f76fc110f6acf2ff992e4fbcebe082fd918"
+   "sha256": "72ab66bf2ae11d6cda2a752ffb7cf59f9261eb3afad5e3e38a5ef41daa64ab8a"
   },
   {
    "file": "src/game/three/pixel-art/cars.ts",
@@ -755,7 +1062,7 @@
     "#e7d3bb",
     "#fbf5d2"
    ],
-   "sha256": "633920e723223956a6c34bc24b012f76fc110f6acf2ff992e4fbcebe082fd918"
+   "sha256": "72ab66bf2ae11d6cda2a752ffb7cf59f9261eb3afad5e3e38a5ef41daa64ab8a"
   },
   {
    "file": "src/game/three/pixel-art/surfaces.ts",
@@ -773,7 +1080,7 @@
     "#fab15a",
     "#fee192"
    ],
-   "sha256": "1a64c361b2e5119a42a22ac92af2380f7aab10c29e55dc8aefbb845d23dfff99"
+   "sha256": "20a3ab5d12dce875e2ff853d8e5def5883345e450fff39ecf5458e7f22783939"
   },
   {
    "file": "src/game/three/pixel-art/linework.ts",
@@ -782,7 +1089,7 @@
    "colours": [
     "#fbf5d2"
    ],
-   "sha256": "ca3e145cc333830cc2b0cefe33bf45a168c3594275fbb2d48fcdb6196af57ceb"
+   "sha256": "5da25e44cee9c0955d50940c02d45e9fa99860f297d1d7942737b5fc65a6b1eb"
   },
   {
    "file": "src/game/three/pixel-art/linework.ts",
@@ -805,7 +1112,7 @@
     "#666808",
     "#8b8b35"
    ],
-   "sha256": "ca3e145cc333830cc2b0cefe33bf45a168c3594275fbb2d48fcdb6196af57ceb"
+   "sha256": "5da25e44cee9c0955d50940c02d45e9fa99860f297d1d7942737b5fc65a6b1eb"
   },
   {
    "file": "src/game/three/pixel-art/cars.ts",
@@ -840,7 +1147,7 @@
     "#efdcc2",
     "#fff6dc"
    ],
-   "sha256": "633920e723223956a6c34bc24b012f76fc110f6acf2ff992e4fbcebe082fd918"
+   "sha256": "72ab66bf2ae11d6cda2a752ffb7cf59f9261eb3afad5e3e38a5ef41daa64ab8a"
   },
   {
    "file": "src/game/three/pixel-art/linework.ts",
@@ -855,7 +1162,7 @@
     "#fab55a",
     "#f4e9d9"
    ],
-   "sha256": "ca3e145cc333830cc2b0cefe33bf45a168c3594275fbb2d48fcdb6196af57ceb"
+   "sha256": "5da25e44cee9c0955d50940c02d45e9fa99860f297d1d7942737b5fc65a6b1eb"
   },
   {
    "file": "src/game/three/pixel-art/linework.ts",
@@ -866,7 +1173,7 @@
     "#be855e",
     "#6d4635"
    ],
-   "sha256": "ca3e145cc333830cc2b0cefe33bf45a168c3594275fbb2d48fcdb6196af57ceb"
+   "sha256": "5da25e44cee9c0955d50940c02d45e9fa99860f297d1d7942737b5fc65a6b1eb"
   },
   {
    "file": "src/game/three/pixel-art/linework.ts",
@@ -876,7 +1183,7 @@
     "#fab55a",
     "#fdd176"
    ],
-   "sha256": "ca3e145cc333830cc2b0cefe33bf45a168c3594275fbb2d48fcdb6196af57ceb"
+   "sha256": "5da25e44cee9c0955d50940c02d45e9fa99860f297d1d7942737b5fc65a6b1eb"
   },
   {
    "file": "src/game/three/pixel-art/surfaces.ts",
@@ -888,7 +1195,7 @@
     "#9e8ad9",
     "#f4e9d9"
    ],
-   "sha256": "1a64c361b2e5119a42a22ac92af2380f7aab10c29e55dc8aefbb845d23dfff99"
+   "sha256": "20a3ab5d12dce875e2ff853d8e5def5883345e450fff39ecf5458e7f22783939"
   }
  ],
  "colors": [
@@ -1381,18 +1688,18 @@
   {
    "rgb": [
     85,
-    66,
+    62,
     81
    ],
-   "hex": "#554251",
+   "hex": "#553e51",
    "oklab": [
-    0.40476,
-    0.03154,
-    -0.01562
+    0.39619,
+    0.03875,
+    -0.02015
    ],
-   "L": 0.4048,
-   "C": 0.0352,
-   "h": 333.7,
+   "L": 0.3962,
+   "C": 0.0437,
+   "h": 332.5,
    "family": "violet-plum",
    "origin": "kmeans"
   },
@@ -1416,21 +1723,21 @@
   },
   {
    "rgb": [
-    121,
-    58,
-    105
+    97,
+    77,
+    96
    ],
-   "hex": "#793a69",
+   "hex": "#614d60",
    "oklab": [
-    0.44671,
-    0.09944,
-    -0.04057
+    0.44768,
+    0.03362,
+    -0.02115
    ],
-   "L": 0.4467,
-   "C": 0.1074,
-   "h": 337.8,
+   "L": 0.4477,
+   "C": 0.0397,
+   "h": 327.8,
    "family": "violet-plum",
-   "origin": "kmeans"
+   "origin": "ramp:white_blackout_cool"
   },
   {
    "rgb": [
@@ -1449,6 +1756,24 @@
    "h": 306,
    "family": "violet-plum",
    "origin": "accent:garage sky violet"
+  },
+  {
+   "rgb": [
+    118,
+    61,
+    109
+   ],
+   "hex": "#763d6d",
+   "oklab": [
+    0.44914,
+    0.09194,
+    -0.04625
+   ],
+   "L": 0.4491,
+   "C": 0.1029,
+   "h": 333.3,
+   "family": "violet-plum",
+   "origin": "kmeans"
   },
   {
    "rgb": [
@@ -1542,24 +1867,6 @@
   },
   {
    "rgb": [
-    138,
-    110,
-    137
-   ],
-   "hex": "#8a6e89",
-   "oklab": [
-    0.57458,
-    0.04437,
-    -0.0284
-   ],
-   "L": 0.5746,
-   "C": 0.0527,
-   "h": 327.4,
-   "family": "violet-plum",
-   "origin": "kmeans"
-  },
-  {
-   "rgb": [
     134,
     96,
     198
@@ -1575,6 +1882,24 @@
    "h": 298.7,
    "family": "violet-plum",
    "origin": "livery:Murasaki"
+  },
+  {
+   "rgb": [
+    141,
+    110,
+    137
+   ],
+   "hex": "#8d6e89",
+   "oklab": [
+    0.57768,
+    0.04801,
+    -0.02701
+   ],
+   "L": 0.5777,
+   "C": 0.0551,
+   "h": 330.6,
+   "family": "violet-plum",
+   "origin": "kmeans"
   },
   {
    "rgb": [
@@ -1830,19 +2155,19 @@
   },
   {
    "rgb": [
-    226,
-    113,
-    130
+    222,
+    115,
+    129
    ],
-   "hex": "#e27182",
+   "hex": "#de7381",
    "oklab": [
-    0.68403,
-    0.13784,
-    0.02953
+    0.6814,
+    0.13013,
+    0.0301
    ],
-   "L": 0.684,
-   "C": 0.141,
-   "h": 12.1,
+   "L": 0.6814,
+   "C": 0.1336,
+   "h": 13,
    "family": "rose-crimson",
    "origin": "kmeans"
   },
@@ -2460,24 +2785,6 @@
   },
   {
    "rgb": [
-    202,
-    143,
-    72
-   ],
-   "hex": "#ca8f48",
-   "oklab": [
-    0.69435,
-    0.04046,
-    0.1056
-   ],
-   "L": 0.6944,
-   "C": 0.1131,
-   "h": 69,
-   "family": "orange-amber",
-   "origin": "ramp:blue_harbor_door"
-  },
-  {
-   "rgb": [
     197,
     146,
     113
@@ -3018,19 +3325,19 @@
   },
   {
    "rgb": [
-    78,
-    109,
-    94
+    81,
+    110,
+    93
    ],
-   "hex": "#4e6d5e",
+   "hex": "#516e5d",
    "oklab": [
-    0.50591,
-    -0.0415,
-    0.01234
+    0.51016,
+    -0.04035,
+    0.01573
    ],
-   "L": 0.5059,
+   "L": 0.5102,
    "C": 0.0433,
-   "h": 163.4,
+   "h": 158.7,
    "family": "sage-green",
    "origin": "kmeans"
   },
@@ -3253,11 +3560,11 @@
     24,
     25,
     27,
-    32,
+    29,
     33,
-    36,
-    39,
-    40
+    38,
+    40,
+    41
    ]
   },
   {
@@ -3266,87 +3573,87 @@
    "indices": [
     26,
     28,
-    29,
     30,
     31,
+    32,
     34,
     35,
+    36,
     37,
-    38,
-    41
+    39,
+    42
    ]
   },
   {
    "name": "rose-crimson/muted",
    "kind": "family",
    "indices": [
-    42,
     43,
     44,
     45,
-    51,
-    54,
-    55
+    46,
+    52,
+    55,
+    56
    ]
   },
   {
    "name": "rose-crimson/vivid",
    "kind": "family",
    "indices": [
-    46,
     47,
     48,
     49,
     50,
-    52,
-    53
+    51,
+    53,
+    54
    ]
   },
   {
    "name": "red-vermilion/muted",
    "kind": "family",
    "indices": [
-    56,
     57,
     58,
     59,
     60,
-    62,
+    61,
     63,
-    67,
-    69,
-    75,
+    64,
+    68,
+    70,
     76,
     77,
-    80
+    78,
+    81
    ]
   },
   {
    "name": "red-vermilion/vivid",
    "kind": "family",
    "indices": [
-    61,
-    64,
+    62,
     65,
     66,
-    68,
-    70,
+    67,
+    69,
     71,
     72,
     73,
     74,
-    78,
+    75,
     79,
-    81
+    80,
+    82
    ]
   },
   {
    "name": "orange-amber/muted",
    "kind": "family",
    "indices": [
-    82,
     83,
-    86,
+    84,
     88,
     89,
     91,
@@ -3359,8 +3666,8 @@
    "name": "orange-amber/vivid",
    "kind": "family",
    "indices": [
-    84,
     85,
+    86,
     87,
     90,
     93,
@@ -3440,8 +3747,8 @@
    "indices": [
     23,
     25,
-    69,
-    77,
+    70,
+    78,
     92,
     106
    ],
@@ -3455,11 +3762,11 @@
    "name": "livery/Akai",
    "kind": "livery",
    "indices": [
-    42,
-    57,
-    64,
-    71,
-    80,
+    43,
+    58,
+    65,
+    72,
+    81,
     96
    ],
    "livery": {
@@ -3491,10 +3798,10 @@
    "indices": [
     8,
     12,
-    31,
+    32,
     37,
     20,
-    41
+    42
    ],
    "livery": {
     "source": "LIVERIES",
@@ -3506,7 +3813,7 @@
    "name": "livery/Kiiro",
    "kind": "livery",
    "indices": [
-    82,
+    83,
     101,
     102,
     103,
@@ -3540,9 +3847,9 @@
    "name": "livery/aki-first-light",
    "kind": "livery",
    "indices": [
-    56,
-    83,
+    57,
     84,
+    85,
     103,
     92,
     104
@@ -3561,8 +3868,8 @@
     11,
     12,
     16,
-    38,
-    39
+    39,
+    40
    ],
    "livery": {
     "source": "CLUB_ITEMS",
@@ -3575,11 +3882,11 @@
    "kind": "livery",
    "indices": [
     22,
-    44,
-    46,
-    48,
-    54,
-    55
+    45,
+    47,
+    49,
+    55,
+    56
    ],
    "livery": {
     "source": "CLUB_ITEMS",
@@ -3630,7 +3937,7 @@
     16,
     19,
     20,
-    40
+    41
    ],
    "livery": {
     "source": "CLUB_ITEMS",
