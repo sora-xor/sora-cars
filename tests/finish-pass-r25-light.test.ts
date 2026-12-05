@@ -1,0 +1,348 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import { aerialHaze, ATMOSPHERE_DEFAULTS, displayToOklab } from '../src/game/three/pixel-art/atmosphere';
+import { LINEWORK_DEFAULTS } from '../src/game/three/pixel-art/linework';
+import { createPixelArtPass } from '../src/game/three/pixel-art/pass';
+import { DAWN_SUN, dawnSunLight, snapShadowTarget, type SunLightState } from '../src/game/three/sun-light';
+import { createPaintedSky } from '../src/poc/painted-sky';
+
+interface Draw { material: THREE.RawShaderMaterial; target: THREE.WebGLRenderTarget | null; graded: THREE.Texture | null }
+
+/** Submit the real pass to a recording renderer (the round-23 GI test's pattern) and keep each draw's bindings. */
+function observePass() {
+  const draws: Draw[] = [];
+  let target: THREE.WebGLRenderTarget | null = null;
+  const noop = () => {};
+  const renderer = {
+    capabilities: { maxSamples: 4 }, xr: { enabled: false }, toneMappingExposure: 1, toneMapping: THREE.NeutralToneMapping,
+    getRenderTarget: () => target, setRenderTarget(next: typeof target) { target = next; },
+    getDrawingBufferSize: (size: THREE.Vector2) => size.set(1670, 940), getPixelRatio: () => 1, setDrawingBufferSize: noop,
+    getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getScissorTest: () => false, setScissorTest: noop,
+    getViewport: noop, setViewport: noop, getScissor: noop, setScissor: noop, getClearAlpha: () => 0,
+    getClearColor: noop, setClearColor: noop, clear: noop, async compileAsync() {},
+    render(object: THREE.Object3D) {
+      if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.RawShaderMaterial)) return;
+      const material = object.material;
+      draws.push({ material, target, graded: material.uniforms.graded?.value ?? null });
+    },
+  };
+  const pass = createPixelArtPass(renderer as unknown as THREE.WebGLRenderer);
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 16 / 9, .1, 600);
+  return {
+    pass, draws,
+    render() { draws.length = 0; pass.render(scene, camera, 1670, 940, 0); },
+    find: (name: string) => draws.find(item => item.material.name === 'SORA pixel-art ' + name),
+  };
+}
+
+/** Same conservative counting rule as the round-23 GI test: a vector per scalar/vec, a column per matrix. */
+function uniformVectors(fragment: string): number {
+  const source = fragment.replace(/\/\/.*$/gm, '');
+  const constants = new Map([...source.matchAll(/const\s+int\s+(\w+)\s*=\s*(\d+)\s*;/g)].map(m => [m[1], Number(m[2])]));
+  let vectors = 0;
+  for (const [, type, declarations] of source.matchAll(/uniform\s+(?:(?:lowp|mediump|highp)\s+)?(\w+)\s+([^;]+);/g)) {
+    if (type.includes('sampler')) continue;
+    const columns = /^mat([234])/.exec(type)?.[1];
+    assert.ok(columns || /^(?:float|int|uint|bool|[iub]?vec[234])$/.test(type), 'unknown uniform type ' + type);
+    for (const item of declarations.split(',')) {
+      const length = /\[\s*(\w+)\s*\]/.exec(item)?.[1];
+      const count = length ? Number(length) || constants.get(length) : 1;
+      assert.ok(count, 'unknown array size in ' + item);
+      vectors += Number(columns ?? 1) * count;
+    }
+  }
+  return vectors;
+}
+
+const ATMOSPHERE_OFF = { aerial: 0, nightAerial: 0, vignette: 0, nightVignette: 0 };
+
+// --- The dawn sun (sun-light.ts) ---
+
+test('round 25 dawn sun: no dawn or a zero share leaves the mood light exactly as it was', () => {
+  const mood: SunLightState = { elevation: .19, key: 1.8, fill: 1.45, environment: .4 };
+  for (const [dawn, share] of [[0, 1], [1, 0], [.6, 0], [Number.NaN, 1], [1, Number.NaN], [-1, 1]] as const) {
+    const out = { ...mood };
+    assert.equal(dawnSunLight(out, dawn, share), out);
+    assert.deepEqual(out, mood, `dawn ${dawn} share ${share}`);
+  }
+});
+
+test('round 25 dawn sun: a full dawn raises the key, moves light from the fill and never lowers a higher sun', () => {
+  const out = dawnSunLight({ elevation: .19, key: 1.8, fill: 1.45, environment: .4 }, 1, 1);
+  assert.ok(Math.abs(out.elevation - DAWN_SUN.elevation) < 1e-12);
+  assert.ok(Math.abs(out.key - (1.8 + DAWN_SUN.key)) < 1e-12);
+  assert.ok(Math.abs(out.fill - (1.45 + DAWN_SUN.fill)) < 1e-12);
+  assert.ok(Math.abs(out.environment - (.4 + DAWN_SUN.environment)) < 1e-12);
+  // The sun now carries most of the road's light: the key outweighs the fill by far more than before (1.8 : 1.45).
+  assert.ok(out.key / out.fill > 3);
+  // Half a dawn is half the change; a sun already higher than the dawn key keeps its elevation; nothing goes negative.
+  const half = dawnSunLight({ elevation: .2, key: 1, fill: 1, environment: .1 }, .5, 1);
+  assert.ok(Math.abs(half.elevation - (.2 + (DAWN_SUN.elevation - .2) * .5)) < 1e-12);
+  assert.ok(Math.abs(half.key - (1 + DAWN_SUN.key / 2)) < 1e-12);
+  assert.equal(dawnSunLight({ elevation: .8, key: 1, fill: 1, environment: .1 }, 1, 1).elevation, .8);
+  const dim = dawnSunLight({ elevation: .2, key: 0, fill: .1, environment: 0 }, 1, 1);
+  assert.ok(dim.fill === 0 && dim.environment === 0 && dim.key > 0);
+  // The share and the dawn weight saturate at 1.
+  assert.deepEqual(dawnSunLight({ elevation: .19, key: 1.8, fill: 1.45, environment: .4 }, 1, 3), out);
+});
+
+test('round 25 shadow snap: the target moves under half a texel, onto a fixed grid, along the shadow camera axes only', () => {
+  const camera = new THREE.OrthographicCamera(-48, 48, 60, -36, 1, 190);
+  const mapSize = new THREE.Vector2(1536, 1536);
+  const step = 96 / 1536;
+  const direction = new THREE.Vector3(Math.cos(2.1) * Math.cos(.44), Math.sin(.44), Math.sin(2.1) * Math.cos(.44));
+  const random = (seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647)(7);
+  for (let i = 0; i < 200; i++) {
+    const original = new THREE.Vector3((random() - .5) * 4000, random() * 40, (random() - .5) * 4000);
+    const snapped = snapShadowTarget(original.clone(), direction, camera, mapSize);
+    const moved = snapped.clone().sub(original);
+    // The move is perpendicular to the light (the shadow camera's depth stays) and within half a texel per axis.
+    assert.ok(Math.abs(moved.dot(direction)) < 1e-6);
+    assert.ok(moved.length() <= Math.SQRT2 * step / 2 + 1e-6, `moved ${moved.length()}`);
+    // Idempotent.
+    assert.ok(snapShadowTarget(snapped.clone(), direction, camera, mapSize).distanceTo(snapped) < 1e-6);
+  }
+  // A light straight overhead, or no direction, leaves the target alone.
+  const target = new THREE.Vector3(1.23, 0, 4.56);
+  assert.deepEqual(snapShadowTarget(target.clone(), new THREE.Vector3(0, 1, 0), camera, mapSize), target);
+  assert.deepEqual(snapShadowTarget(target.clone(), new THREE.Vector3(), camera, mapSize), target);
+});
+
+test('round 25 shadow snap: three.js\'s own shadow camera then sees every still world point on whole texels', () => {
+  const light = new THREE.DirectionalLight(0xffffff, 1);
+  Object.assign(light.shadow.camera, { left: -48, right: 48, top: 60, bottom: -36, near: 1, far: 190 });
+  light.shadow.camera.updateProjectionMatrix();
+  light.shadow.mapSize.set(1536, 1536);
+  const stepX = 96 / 1536, stepY = 96 / 1536;
+  const direction = new THREE.Vector3(.31, .42, -.85).normalize();
+  const still = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(12.3, 4.5, -67.8)];
+  const views: THREE.Vector3[][] = [];
+  for (const at of [new THREE.Vector3(100.017, 0, -250.31), new THREE.Vector3(100.6, 0, -251.02), new THREE.Vector3(101.31, 0, -251.9)]) {
+    snapShadowTarget(light.target.position.copy(at), direction, light.shadow.camera, light.shadow.mapSize);
+    light.position.copy(light.target.position).addScaledVector(direction, 120);
+    light.updateMatrixWorld(); light.target.updateMatrixWorld();
+    light.shadow.updateMatrices(light);
+    views.push(still.map(point => point.clone().applyMatrix4(light.shadow.camera.matrixWorldInverse)));
+  }
+  for (const frame of views) for (const [i, view] of frame.entries()) {
+    const first = views[0]![i]!;
+    // Each still point moves across the shadow map by whole texels from frame to frame (no sub-texel crawl).
+    const dx = (view.x - first.x) / stepX, dy = (view.y - first.y) / stepY;
+    assert.ok(Math.abs(dx - Math.round(dx)) < 1e-4 && Math.abs(dy - Math.round(dy)) < 1e-4, `${dx} ${dy}`);
+  }
+});
+
+// --- The atmosphere (atmosphere.ts) ---
+
+test('round 25 atmosphere: the haze is zero up close, grows with distance, and never passes its amount', () => {
+  const { aerial, aerialStart, aerialDistance } = ATMOSPHERE_DEFAULTS;
+  assert.equal(aerialHaze(0, aerial, aerialStart, aerialDistance), 0);
+  assert.equal(aerialHaze(aerialStart, aerial, aerialStart, aerialDistance), 0);
+  // The player's car (about 6-10 m ahead of the camera) and the road to 40 m keep almost all of their own colour.
+  assert.ok(aerialHaze(40, aerial, aerialStart, aerialDistance) < .002);
+  assert.ok(Math.abs(aerialHaze(aerialStart + aerialDistance, aerial, aerialStart, aerialDistance) - aerial * (1 - Math.exp(-1))) < 1e-12);
+  let last = 0;
+  for (let distance = 0; distance <= 600; distance += 5) {
+    const haze = aerialHaze(distance, aerial, aerialStart, aerialDistance);
+    assert.ok(haze >= last && haze <= aerial);
+    last = haze;
+  }
+  assert.equal(aerialHaze(300, 0, aerialStart, aerialDistance), 0);
+  assert.equal(aerialHaze(300, Number.NaN, aerialStart, aerialDistance), 0);
+  assert.equal(aerialHaze(1e6, 3, aerialStart, aerialDistance), 1);
+  // The air thins with height: the far street at eye level takes the haze, the airship 92 m up keeps its colour.
+  const { aerialHeight } = ATMOSPHERE_DEFAULTS;
+  const street = aerialHaze(340, aerial, aerialStart, aerialDistance, 0, aerialHeight);
+  const airship = aerialHaze(340, aerial, aerialStart, aerialDistance, 90, aerialHeight);
+  assert.ok(street > .4 && airship < street * .2, `${street} ${airship}`);
+  assert.equal(aerialHaze(340, aerial, aerialStart, aerialDistance, -30, aerialHeight), street);
+  assert.equal(aerialHaze(340, aerial, aerialStart, aerialDistance, 90, 0), street);
+});
+
+test('round 25 atmosphere: display sRGB converts to OKLab with the shader matrices', () => {
+  const white = displayToOklab(1, 1, 1), black = displayToOklab(0, 0, 0);
+  assert.ok(Math.abs(white.x - 1) < 1e-4 && Math.abs(white.y) < 1e-4 && Math.abs(white.z) < 1e-4);
+  assert.ok(black.length() < 1e-12);
+  // A warm peach toward the sun is warm (+a, +b), a violet away from it is cool (+a, -b).
+  const peach = displayToOklab(.97, .64, .3), violet = displayToOklab(.55, .5, .72);
+  assert.ok(peach.y > 0 && peach.z > .08);
+  assert.ok(violet.z < 0);
+  assert.ok(displayToOklab(Number.NaN, 2, -1).x > 0);
+});
+
+test('round 25 atmosphere: the stage draws right after the grade and hands its image to every later stage', t => {
+  const capture = observePass(); t.after(capture.pass.dispose);
+  const names = capture.pass.stageNames();
+  assert.equal(names.indexOf('atmosphere'), names.indexOf('grade') + 1);
+  assert.deepEqual(names.slice(names.indexOf('reflect'), names.indexOf('grade') + 1), ['reflect', 'gi', 'grade']);
+  capture.render();
+  const index = capture.draws.findIndex(item => item.material.name === 'SORA pixel-art atmosphere');
+  assert.ok(index > 0, 'atmosphere draw missing');
+  const atmosphere = capture.draws[index]!;
+  assert.ok(atmosphere.target);
+  assert.equal(atmosphere.target!.texture.type, THREE.HalfFloatType);
+  // It reads the grade's image (wherever the grade was fused this frame); the next stage to read the graded image (the car
+  // paint) reads the hazed one, and nothing later reads the unhazed one.
+  assert.ok(atmosphere.graded && atmosphere.graded !== atmosphere.target!.texture);
+  const later = capture.draws.slice(index + 1).filter(item => item.graded);
+  assert.ok(later.length > 0);
+  assert.equal(later[0]!.graded, atmosphere.target!.texture, later[0]!.material.name);
+  for (const item of later) assert.notEqual(item.graded, atmosphere.graded, item.material.name);
+  // It is a full-colour post-grade pass of a handful of uniforms.
+  assert.ok(uniformVectors(atmosphere.material.fragmentShader) <= 224);
+});
+
+test('round 25 atmosphere: every amount at 0 skips the stage and leaves the graded image to the stages after the grade', t => {
+  const capture = observePass(); t.after(capture.pass.dispose);
+  capture.pass.configure(ATMOSPHERE_OFF);
+  capture.render();
+  assert.equal(capture.find('atmosphere'), undefined);
+  const graded = capture.draws.filter(item => item.graded).map(item => item.graded);
+  assert.ok(graded.length > 0);
+  // Back on: the stage returns.
+  capture.pass.configure({ aerial: .55 });
+  capture.render();
+  assert.ok(capture.find('atmosphere'));
+  capture.pass.configure({ aerial: 0, vignette: .1 });
+  capture.render();
+  assert.ok(capture.find('atmosphere'), 'the value framing alone runs the stage');
+});
+
+test('round 25 atmosphere: night, options and the sky reach the uniforms', t => {
+  const capture = observePass(); t.after(capture.pass.dispose);
+  capture.pass.setNight(0);
+  capture.render();
+  const u = capture.find('atmosphere')!.material.uniforms;
+  const haze = u.atmosphereHaze!.value as THREE.Vector4, shape = u.atmosphereShape!.value as THREE.Vector4;
+  assert.deepEqual(haze.toArray(), [ATMOSPHERE_DEFAULTS.aerial, ATMOSPHERE_DEFAULTS.aerialStart, ATMOSPHERE_DEFAULTS.aerialDistance,
+    ATMOSPHERE_DEFAULTS.aerialSun]);
+  assert.ok(Math.abs(shape.z - ATMOSPHERE_DEFAULTS.vignette) < 1e-12);
+  capture.pass.setNight(1);
+  assert.ok(Math.abs(haze.x - ATMOSPHERE_DEFAULTS.nightAerial) < 1e-12);
+  assert.ok(Math.abs(shape.z - ATMOSPHERE_DEFAULTS.nightVignette) < 1e-12);
+  capture.pass.setNight(.5);
+  assert.ok(Math.abs(haze.x - (ATMOSPHERE_DEFAULTS.aerial + ATMOSPHERE_DEFAULTS.nightAerial) / 2) < 1e-12);
+  assert.ok(shape.y > shape.x, 'the emitter keep ramp is never empty');
+  assert.ok(Math.abs(u.atmosphereThin!.value - 1 / ATMOSPHERE_DEFAULTS.aerialHeight) < 1e-12);
+  capture.pass.configure({ aerialHeight: 0 });
+  assert.equal(u.atmosphereThin!.value, 0);
+  capture.pass.configure({ aerialHeight: ATMOSPHERE_DEFAULTS.aerialHeight });
+  capture.pass.configure({ aerialEmitter: 2, aerialEmitterFull: 1 });
+  assert.ok(shape.y > shape.x);
+  // The sky: the sun direction is normalized (none: overhead), the horizon colours are in OKLab, the glow clamped.
+  capture.pass.setAtmosphere(new THREE.Vector3(0, 3, 4), new THREE.Color().setRGB(1, 1, 1, THREE.LinearSRGBColorSpace),
+    new THREE.Color().setRGB(0, 0, 0, THREE.LinearSRGBColorSpace), 4);
+  assert.ok((u.atmosphereSun!.value as THREE.Vector3).distanceTo(new THREE.Vector3(0, .6, .8)) < 1e-9);
+  assert.ok(Math.abs((u.atmosphereToward!.value as THREE.Vector3).x - 1) < 1e-4);
+  assert.ok((u.atmosphereAway!.value as THREE.Vector3).length() < 1e-9);
+  assert.equal(shape.w, 1);
+  capture.pass.setAtmosphere(new THREE.Vector3(), new THREE.Color(), new THREE.Color(), Number.NaN);
+  assert.deepEqual((u.atmosphereSun!.value as THREE.Vector3).toArray(), [0, 1, 0]);
+  assert.equal(shape.w, 0);
+});
+
+test('round 25 atmosphere: sky cells are never hazed, the far shells keep their own haze, emitters keep their light', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../src/game/three/pixel-art/atmosphere.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('float world = 1. - clamp(data.w, 0., 1.);'));
+  assert.ok(source.includes('if (atmosphereHaze.x > 0. && world > 0.) {'));
+  assert.ok(source.includes('(1. - smoothstep(atmosphereShape.x, atmosphereShape.y, emitter)) * (1. - smoothstep(470., 515., distance))'));
+  assert.ok(source.includes('* exp(-max(offset.y, 0.) * atmosphereThin);'));
+  // The blend between the toward and away colours is the painted sky's own (painted-sky.ts raceSky).
+  assert.ok(source.includes('float sunward = smoothstep(-.25, 1., dot(flatRay, flatSun));'));
+  const sky = await readFile(new URL('../src/poc/painted-sky.ts', import.meta.url), 'utf8');
+  assert.ok(sky.includes('float sunward = smoothstep(-.25, 1., sunBearing);'));
+});
+
+// --- The painted sky's horizon colours (painted-sky.ts racingHorizon) ---
+
+test('round 25 sky: the horizon colours are the race sky\'s own stops toward and away from the sun', () => {
+  const sky = createPaintedSky();
+  const u = (sky.mesh.material as THREE.ShaderMaterial).uniforms;
+  const sun = new THREE.Vector3(0, .1, 1).normalize();
+  const toward = new THREE.Color(), away = new THREE.Color();
+  const near = (colour: THREE.Color, stop: THREE.Vector3) =>
+    Math.abs(colour.r - stop.x) < 1e-6 && Math.abs(colour.g - stop.y) < 1e-6 && Math.abs(colour.b - stop.z) < 1e-6;
+  sky.setRacingSky(1, sun, 0);
+  sky.setRacingDawn(0);
+  sky.racingHorizon(toward, away);
+  assert.ok(near(toward, (u.skyRaceToward!.value as THREE.Vector3[])[1]!), 'day toward');
+  assert.ok(near(away, (u.skyRaceAway!.value as THREE.Vector3[])[1]!), 'day away');
+  // A spring dawn: toward the sun the dawn's own stop.
+  sky.setRacingSky(.8, sun, 1);
+  sky.setRacingDawn(1);
+  sky.racingHorizon(toward, away);
+  assert.ok(near(toward, (u.skyRaceDawnToward!.value as THREE.Vector3[])[1]!), 'dawn toward');
+  // Night: the dusk/night stops; every value stays a display colour.
+  sky.setRacingSky(0, sun, 0);
+  sky.setRacingDawn(0);
+  sky.racingHorizon(toward, away);
+  for (const value of [toward.r, toward.g, toward.b, away.r, away.g, away.b]) assert.ok(value >= 0 && value <= 1);
+  sky.dispose();
+});
+
+// --- Hot lamp cores (linework.ts glow) ---
+
+test('round 25 glow: practical lamps are on by default and their uniforms follow the option, 0 the frame before', t => {
+  assert.equal(LINEWORK_DEFAULTS.glowPractical, .5);
+  const capture = observePass(); t.after(capture.pass.dispose);
+  capture.pass.setNight(1);
+  capture.render();
+  const glows = capture.draws.filter(item => item.material.uniforms.glowPractical);
+  assert.ok(glows.length >= 2, 'the glow seed and composite carry the practical uniform');
+  const threshold = capture.pass.options().emitterThreshold;
+  for (const { material } of glows) {
+    const value = material.uniforms.glowPractical!.value as THREE.Vector3;
+    assert.ok(Math.abs(value.x - .5) < 1e-12 && value.y === 1 && Math.abs(value.z - threshold * 2.5) < 1e-9, material.name);
+    assert.ok(uniformVectors(material.fragmentShader) <= 224, material.name + ' uniform vectors');
+  }
+  capture.pass.configure({ glowPractical: 0 });
+  for (const { material } of glows) {
+    const value = material.uniforms.glowPractical!.value as THREE.Vector3;
+    assert.ok(value.x === 0 && value.y === 0, material.name);
+  }
+  capture.pass.configure({ glowPractical: Number.NaN });
+  for (const { material } of glows) assert.equal((material.uniforms.glowPractical!.value as THREE.Vector3).x, 0);
+  capture.pass.configure({ glowPractical: 5 });
+  for (const { material } of glows) assert.equal((material.uniforms.glowPractical!.value as THREE.Vector3).x, 1);
+});
+
+test('round 25 glow: every new branch is gated on the option, so 0 runs the earlier seed and halo code', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../src/game/three/pixel-art/linework.ts', import.meta.url), 'utf8');
+  // The sky drops out of a lamp's surround only when on.
+  assert.ok(source.includes('if (glowPractical.y > .5 && texelFetch(resolvedData, artClamp(c), 0).w >= .5) return 0.;'));
+  assert.ok(source.includes('ring += glowPractical.y > .5 ? surroundLuminance(cell + ivec2(x, y)) : other;'));
+  // The hot-centre flag, the hot core and the warm shoulder.
+  assert.ok(source.includes('+ (glowPractical.x > 0. && tier < .5 && h.w >= 1.5'));
+  assert.ok(source.includes('if (glowPractical.x > 0. && !neon) {'));
+  assert.ok(source.includes('if (glowPractical.x > 0. && abs(hueArc(fromHue, HUE_AMBER)) < radians(40.)) {'));
+  // The halation is light added to the background (never darker than it), and without it the halo test is the old one.
+  assert.ok(source.includes('artLinearToOklab(artOklabToLinear(labOf(background)) + PRACTICAL_AMBER * light)'));
+  assert.ok(source.includes('bool practicalLit = false;'));
+  assert.ok(source.includes('if (halo.x < background.x + .03 && !practicalLit) return;'));
+  // The seed flags stay exact in the half-float seed target (largest sum 2047 < 2048).
+  assert.ok(1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512 + 1024 <= 2048);
+});
+
+// --- world.ts wiring ---
+
+test('round 25 world: the dawn sun, the shadow snap and the haze are wired with switches whose 0 is the frame before', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.ok(world.includes('  dawnSun = 1;'));
+  assert.ok(world.includes('  shadowSnap = 1;'));
+  assert.ok(world.includes('dawnSunLight(sun, dawn, this.dawnSun);'));
+  assert.ok(world.includes('if (this.shadowSnap > 0) snapShadowTarget(this.keyLight.target.position, this.keyDirection, this.keyLight.shadow.camera, this.keyLight.shadow.mapSize);'));
+  // The shadow camera is placed from the snapped target.
+  assert.ok(world.indexOf('if (this.shadowSnap > 0) snapShadowTarget(') < world.indexOf('this.keyLight.position.copy(this.keyLight.target.position)'));
+  // The painted sun keeps the true elevation; only the shadow-casting key is raised.
+  assert.ok(world.includes('const trueElevation = sun.elevation;'));
+  assert.ok(world.includes('} else this.paintedSun.copy(this.trueSun);'));
+  assert.ok(world.includes('const low = THREE.MathUtils.lerp(trueElevation, mood.lowSunElevation ?? LOW_SUN_ELEVATION, swing);'));
+  assert.ok(world.includes('this.paintedSky.racingHorizon(this.hazeToward, this.hazeAway);'));
+  assert.ok(world.includes('this.pixelArt.setAtmosphere(this.paintedSun, this.hazeToward, this.hazeAway, THREE.MathUtils.smoothstep(daylight, .3, .9));'));
+  // The haze reads the sky after this frame's sky (and dawn) are set.
+  assert.ok(world.indexOf('this.paintedSky.setRacingDawn(dawn);') < world.indexOf('this.paintedSky.racingHorizon('));
+});
