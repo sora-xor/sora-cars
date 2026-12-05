@@ -180,11 +180,7 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   float longSize, wideSize, least = length(surfaceMotion.xz) * shape.w;
   float row = roadGlowLattice(along, max(cellMetres / max(cosine, .08) * shape.y, least), 12701, ${ROAD_GLOW_PERIOD * 64}., least, longSize);
   int longLevel = int(floor(log2(longSize * 64.) + .5));
-  // At speed (strokes over half a metre long) a dab runs on along the road as a streak (no rows): a row's ends, a few
-  // cells apart down the road, flickered wherever the cell's resolved world position wavered across them.
-  bool moving = least > .5;
-  if (moving) { row = 0.; longLevel = 0; }
-  float shift = moving ? 0. : artHash01(ivec3(int(row), longLevel, 12703)) * 64.;
+  float shift = artHash01(ivec3(int(row), longLevel, 12703)) * 64.;
   float column = roadGlowLattice(across + shift, cellMetres * shape.x, 12707, 0., 0., wideSize);
   ivec3 key = ivec3(int(row), int(column), 12709 + longLevel * 32 + int(floor(log2(wideSize * 64.) + .5)));
   // A dab covers its own stretch of its cell (40-100%): separate marks with asphalt between, not abutting bricks.
