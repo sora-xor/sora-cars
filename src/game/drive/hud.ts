@@ -1,4 +1,5 @@
 import { DAMAGE_LIMIT } from './damage';
+import type { CornerCue, RaceFeed } from './standings';
 
 /** Body damage as the HUD shows it: front, rear, left and right zone points, and the total. */
 export interface DamageReadout { readonly front: number; readonly rear: number; readonly left: number; readonly right: number; readonly total: number }
@@ -65,5 +66,79 @@ export function drawWreckBanner(ctx: CanvasRenderingContext2D, width: number, he
   ctx.fillText('大破', width / 2, height * 0.39 + 36);
   ctx.fillStyle = '#fff0cb'; ctx.font = '11px Sora, LabSora, sans-serif';
   ctx.fillText('WRECKED · リタイア — THE FIELD RACES ON', width / 2, height * 0.39 + 60);
+  ctx.restore();
+}
+
+/** The time to the car just ahead and just behind, with their names, from (x, y) down. */
+export function drawGaps(ctx: CanvasRenderingContext2D, x: number, y: number, feed: RaceFeed, compact: boolean): void {
+  const rows = ([['ahead', '↑', '前'], ['behind', '↓', '後']] as const).flatMap(([key, arrow, ja]) => {
+    const car = feed[key];
+    return car ? [{ arrow, ja, name: car.name, seconds: car.seconds, close: car.seconds < 1 }] : [];
+  });
+  if (!rows.length) return;
+  ctx.save(); ctx.textAlign = 'left'; ctx.shadowColor = 'rgba(12,16,28,.85)'; ctx.shadowBlur = 4;
+  const line = compact ? 11 : 15;
+  rows.forEach((row, i) => {
+    ctx.font = `bold ${compact ? 8 : 11}px SoraJP, LabJP, monospace`; ctx.fillStyle = row.close ? '#ffe29b' : '#e9e2d1';
+    ctx.fillText(`${row.arrow} ${row.ja} ${row.name}`, x, y + i * line, compact ? 68 : 150);
+    ctx.textAlign = 'right'; ctx.fillText(`${row.seconds.toFixed(row.seconds < 10 ? 2 : 1)}s`, x + (compact ? 104 : 205), y + i * line); ctx.textAlign = 'left';
+  });
+  ctx.restore();
+}
+
+/** A place just won (green ▲) or lost (red ▼), beside the position, for two seconds. */
+export function drawMoved(ctx: CanvasRenderingContext2D, x: number, y: number, feed: RaceFeed, compact: boolean): void {
+  if (!feed.moved || feed.moved.by === 0) return;
+  ctx.save(); ctx.globalAlpha = Math.min(1, 2 - feed.moved.age); ctx.textAlign = 'left';
+  ctx.font = `900 ${compact ? 13 : 20}px Sora, SoraJP, sans-serif`; ctx.fillStyle = feed.moved.by > 0 ? '#9fe3a4' : '#ff8f7e';
+  ctx.shadowColor = 'rgba(12,16,28,.85)'; ctx.shadowBlur = 4;
+  ctx.fillText(`${feed.moved.by > 0 ? '▲' : '▼'}${Math.abs(feed.moved.by)}`, x, y);
+  ctx.restore();
+}
+
+/** A story chapter's goal and how it stands, green while it is met. */
+export function drawGoal(ctx: CanvasRenderingContext2D, x: number, y: number, align: CanvasTextAlign, feed: RaceFeed, compact: boolean, maxWidth?: number): void {
+  const goal = feed.goal;
+  if (!goal) return;
+  ctx.save(); ctx.textAlign = align; ctx.shadowColor = 'rgba(12,16,28,.85)'; ctx.shadowBlur = 4;
+  ctx.font = `bold ${compact ? 8 : 11}px SoraJP, LabJP, sans-serif`; ctx.fillStyle = goal.met ? '#9fe3a4' : '#ffcf8a';
+  ctx.fillText(`${goal.met ? '✓' : '目標'} ${goal.ja} · ${goal.note.ja}`, x, y, maxWidth);
+  ctx.font = `${compact ? 7 : 9}px Sora, LabSora, sans-serif`; ctx.fillStyle = '#e9e2d1';
+  ctx.fillText(`GOAL: ${goal.en} · ${goal.note.en}`, x, y + (compact ? 10 : 13), maxWidth);
+  ctx.restore();
+}
+
+/** The final lap or the last kilometre: a banner across the upper screen that fades after three seconds. */
+export function drawRaceBanner(ctx: CanvasRenderingContext2D, width: number, height: number, feed: RaceFeed): void {
+  const banner = feed.banner;
+  if (!banner) return;
+  const compact = width < 400, y = height * (compact ? 0.33 : 0.3), alpha = Math.min(1, banner.age * 4, (3 - banner.age) * 2);
+  ctx.save(); ctx.globalAlpha = 0.78 * alpha; ctx.fillStyle = '#211b30'; ctx.fillRect(0, y, width, compact ? 40 : 52);
+  ctx.globalAlpha = alpha; ctx.textAlign = 'center'; ctx.fillStyle = '#ffe29b';
+  ctx.font = `900 italic ${compact ? 17 : 24}px SoraJP, LabJP, sans-serif`; ctx.fillText(banner.ja, width / 2, y + (compact ? 20 : 26));
+  ctx.fillStyle = '#fff0cb'; ctx.font = `${compact ? 8 : 10}px Sora, LabSora, sans-serif`; ctx.fillText(banner.en, width / 2, y + (compact ? 33 : 44));
+  ctx.restore();
+}
+
+/** In another car's slipstream: a small tag above the turbo meter. */
+export function drawSlipstream(ctx: CanvasRenderingContext2D, x: number, y: number, feed: RaceFeed, compact: boolean, time: number): void {
+  if (!feed.slipstream) return;
+  ctx.save(); ctx.textAlign = 'left'; ctx.font = `bold ${compact ? 7 : 10}px SoraJP, LabJP, monospace`;
+  ctx.fillStyle = Math.floor(time * 6) % 2 ? '#9ee6ff' : '#d9f5ff'; ctx.shadowColor = 'rgba(12,16,28,.85)'; ctx.shadowBlur = 4;
+  ctx.fillText('≫ スリップストリーム / SLIPSTREAM', x, y);
+  ctx.restore();
+}
+
+/** The bend ahead (standings.ts `cornerCue`): its side and kind, and either how far to brake for it or a reminder to
+ * line up. It names the bend and leaves the technique, drift or grip, to the driver. */
+export function drawCornerCue(ctx: CanvasRenderingContext2D, x: number, y: number, cue: CornerCue | undefined, compact: boolean, align: CanvasTextAlign = 'center', maxWidth?: number): void {
+  if (!cue) return;
+  const kind = cue.hairpin ? 'ヘアピン' : 'カーブ', metres = Math.max(5, Math.round(cue.metres / 5) * 5);
+  ctx.save(); ctx.textAlign = align; ctx.fillStyle = cue.brake ? '#ffac8b' : '#ffe4a1';
+  ctx.shadowColor = 'rgba(12,16,28,.85)'; ctx.shadowBlur = 4;
+  ctx.font = `bold ${compact ? 15 : 22}px SoraJP, LabJP, monospace`;
+  ctx.fillText(cue.side > 0 ? `›› 右${kind}` : `左${kind} ‹‹`, x, y, maxWidth);
+  ctx.font = `${compact ? 7 : 10}px SoraJP, LabJP, monospace`;
+  ctx.fillText(cue.brake ? `減速 · ${metres} m / BRAKE · ${cue.hairpin ? 'HAIRPIN' : 'BEND'} IN ${metres} M` : '進入ラインを整える / SET YOUR LINE', x, y + (compact ? 12 : 15), maxWidth);
   ctx.restore();
 }

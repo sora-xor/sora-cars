@@ -3,7 +3,7 @@ import { GameAudio, type DriveDetail } from '../game/audio';
 import { raceSongVolume } from '../game/race-mix';
 import { STREET_ROUTES, loadStreetRoute, loadStreetRouteMusic, type LoadedStreetRoute } from '../game/street/assets';
 import { DELIVERY_ROUTE, DELIVERY_MUSIC_SECONDS, DELIVERY_STOPS, HarborDeliverySession } from '../game/street/harbor-delivery';
-import { usesStoryStreetScenery } from '../game/story';
+import { CHAPTERS, usesStoryStreetScenery } from '../game/story';
 import { streetRouteStyle } from '../game/street/routes';
 import { routeThumbMarkup } from './screen-art';
 import { StreetRaceSession, type StreetRaceState } from '../game/street/session';
@@ -15,8 +15,11 @@ import { streetDriver } from '../game/street/test-driver';
 import { decodeStreetReplay, encodeStreetReplay, exportStreetReplay, verifyStreetReplay, StreetReplayPlayback, type StreetReplay } from '../game/street/replay';
 import { readSceneReadiness, sceneDownloadMarkup, updateSceneDownloadProgress } from './scene-preparation';
 import { DriveStreetSession, type DriveStreetState } from '../game/drive/street';
-import type { DriveEvent } from '../game/drive/race';
+import { DriveStatus, type DriveEvent, type DriveRace } from '../game/drive/race';
+import { RaceFeedTracker, storyFeedGoal } from '../game/drive/standings';
+import { SILENT, carRumble, strongest, type Rumble } from '../game/drive/rumble';
 import { DRIVER_SKILLS, DriveAI } from '../game/drive/ai';
+import { STREET_LANES, driverStyle, streetStoryField } from '../game/drive/drivers';
 import { drivePhysics } from '../game/drive/mode';
 import { rivalCar, storyCar, type CarBuild } from '../game/car-builds';
 
@@ -38,9 +41,14 @@ export interface StreetStoryResult {
   readonly chapter: number; readonly place: number;
   readonly ranking: readonly { readonly name: string; readonly rank: number; readonly time: string; readonly player: boolean; readonly skin: number }[];
 }
-/** The street field: two aces, three pros and two club drivers, spread across the road. */
+/** The practice field: two aces, three pros and two club drivers, spread across the road, each racing as its story self. */
 const STREET_FIELD = [DRIVER_SKILLS.club, DRIVER_SKILLS.ace, DRIVER_SKILLS.pro, DRIVER_SKILLS.club, DRIVER_SKILLS.pro, DRIVER_SKILLS.ace, DRIVER_SKILLS.club, DRIVER_SKILLS.pro]
-  .map((skill, slot) => ({ ...skill, lane: [0, 0.4, -0.4, 0.8, -0.2, -0.8, 0.2, 0.6][slot]! }));
+  .map((skill, slot) => ({ ...skill, lane: STREET_LANES[slot]! }));
+/** The AI for a street race: a story chapter's own drivers at its act's pace, or the practice field; a fresh seed per race. */
+function streetAI(names: readonly string[], story?: StreetStory): DriveAI {
+  const skills = story ? streetStoryField(CHAPTERS[story.chapter]?.act ?? 1, names) : STREET_FIELD.map((skill, slot) => ({ ...skill, style: driverStyle(names[slot] ?? '') }));
+  return new DriveAI(skills, Math.floor(Math.random() * 0x100000000));
+}
 const EMPTY_OBJECTS = Object.freeze([]);
 const crew = ['YOU · 空本アキ', '空井レン', '天羽メイ', '雲野ダイチ', '空木ユイ', '天野ジュン', '空城レイ', 'SORA ゲスト'];
 const esc = (value: unknown) => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -62,6 +70,10 @@ export class StreetPractice {
   readonly #options: Options; readonly #renderer: StreetRaceRenderer;
   #loaded?: LoadedStreetRoute; #session?: StreetRaceSession | DriveStreetSession; #playback?: StreetReplayPlayback;
   #ai?: DriveAI;
+  /** The HUD's gaps, place changes, final-lap banner and story goal, following the race driven or replayed. */
+  #feed?: { race: DriveRace; tracker: RaceFeedTracker; tick: number };
+  /** The player's car's rumble over the ticks since the last frame (drive/rumble.ts). */
+  #felt: Rumble | null = null;
   /** Driving-model crash events since the last frame, for sparks and flying panels. */
   #events: DriveEvent[] = [];
   #record?: StreetReplay; #song?: HTMLAudioElement; #abort?: AbortController;
@@ -124,7 +136,7 @@ export class StreetPractice {
         if (story && routeId === DELIVERY_ROUTE) {
           this.#session = new HarborDeliverySession();
           this.#camera = 'bumper';
-          this.#ai = new DriveAI(STREET_FIELD);
+          this.#ai = streetAI(this.#names, this.#story);
           this.#song = new Audio(`${import.meta.env.BASE_URL}${this.#session.track.sound.asset}`);
         } else {
           const [loaded, musicUrl] = await Promise.all([loadStreetRoute(routeId), loadStreetRouteMusic(routeId)]);
@@ -143,7 +155,7 @@ export class StreetPractice {
           } else if (drivePhysics()) {
             const skins = this.#names.map((_, slot) => slot === 0 ? this.#skin : slot % 6);
             this.#session = new DriveStreetSession(loaded.bundle.track, loaded.bundle.objects, loaded.bundle.roster, skins);
-            this.#ai = new DriveAI(STREET_FIELD);
+            this.#ai = streetAI(this.#names, this.#story);
           } else this.#session = new StreetRaceSession(loaded.bundle);
         }
         this.#song.preload = 'auto';
@@ -161,7 +173,7 @@ export class StreetPractice {
     this.#completeOpen();
     this.#pauseMusic(); if (this.#song) this.#song.removeAttribute('src'); this.#song = undefined;
     this.#options.audio.stopDrive(); this.#options.audio.setExternalMusic(false);
-    this.#loaded = undefined; this.#session = undefined; this.#playback = undefined; this.#record = undefined; this.#ai = undefined;
+    this.#loaded = undefined; this.#session = undefined; this.#playback = undefined; this.#record = undefined; this.#ai = undefined; this.#feed = undefined;
     this.#current = null; this.#previous = undefined; this.#rivals = []; this.#impact = undefined; this.#playing = false; this.#musicBlocked = false; this.#camera = 'chase'; this.#events = [];
     this.#resyncMusic = true; this.#story = undefined;
     this.#musicSkip = 0; this.#musicAfter = 0; this.#musicPass = 0; this.#musicTarget = 0;
@@ -219,13 +231,15 @@ export class StreetPractice {
         const cue = this.#options.screen.querySelector('#street-countdown'); if (cue) cue.textContent = String(Math.max(1, Math.ceil(this.#countdown)));
         if (this.#countdown <= 0) this.#setPhase('driving');
       }
-      // Three seconds after the player's wreck the rest of the field races on to the flag.
-      const drive = this.#session instanceof DriveStreetSession && !this.#playback ? this.#session : null, wreck = drive?.race.cars[0];
-      if (this.#phase === 'driving' && drive && wreck && wreck.wreckTick >= 0 && drive.race.tick - wreck.wreckTick >= 90) {
+      // Three seconds after the player's wreck, or two after the flag, the rest of the field races on to the flag at once.
+      const drive = this.#session instanceof DriveStreetSession && !this.#playback ? this.#session : null, me = drive?.race.cars[0];
+      if (this.#phase === 'driving' && drive && me && (me.wreckTick >= 0 && drive.race.tick - me.wreckTick >= 90
+        || me.status === DriveStatus.Finished && drive.race.tick - me.finishTime >= 60)) {
         const from = drive.race.tick;
         for (let n = 0; n < 450 && !drive.race.done; n++) {
           const state = this.#current!;
           this.#current = drive.step(state.cars.map((_, slot) => slot === 0 ? 0 : this.#bot(state, slot)));
+          this.#trackFeed(drive.race);
         }
         // The music keeps presentation time through the fast-forward, so the coda plays out.
         this.#musicSkip += drive.race.tick - from - dt * 30;
@@ -245,6 +259,8 @@ export class StreetPractice {
             .reduce<{ strength: number; heavy: boolean } | null>((best, event) => !best || event.strength > best.strength
               ? { strength: event.strength, heavy: event.strength > 9 || event.kind === 'prop' && race.props[event.other]?.kind === 'planter' } : best, null);
           if (hit && hit.strength > 1.5) this.#impact = { tick: state.tick, kind: hit.heavy ? 'tree' : 'sign' };
+          if (race) this.#trackFeed(race);
+          if (race && !this.#playback) this.#felt = strongest(this.#felt ?? SILENT, carRumble(race, 0));
           if (race && this.#events.length < 400) this.#events.push(...race.events);
           if (state.done) this.#finish();
         }
@@ -254,6 +270,18 @@ export class StreetPractice {
       if (this.#phase === 'results') this.#musicAfter += dt;
       this.#syncAudio();
     } catch (error) { this.#error = String(error); this.#setPhase('error'); }
+  }
+  /** The rumble felt over the ticks run since the last call, or null when no tick ran (a 60 Hz frame between two 30 Hz
+   * ticks, a pause, the results). */
+  takeRumble(): Rumble | null { const felt = this.#felt; this.#felt = null; return felt; }
+  /** Follow the race tick by tick for the HUD feed; a replay seek or a new race starts it afresh. */
+  #trackFeed(race: DriveRace): void {
+    if (this.#delivery) return;
+    if (this.#feed?.race !== race || race.tick !== this.#feed.tick + 1) {
+      this.#feed = { race, tick: race.tick - 1, tracker: new RaceFeedTracker(this.#record?.names ?? this.#names, this.#record?.playerSlot ?? 0,
+        this.#story && !this.#playback ? storyFeedGoal(this.#story.chapter) : undefined) };
+    }
+    this.#feed.tracker.update(race); this.#feed.tick = race.tick;
   }
   /** Bot controls: the driving model's AI, or the native draft's test driver. */
   #bot(state: StreetRaceState, slot: number): number {
@@ -373,7 +401,8 @@ export class StreetPractice {
       presentationTitles: ['driving', 'countdown'].includes(this.#phase) || !!this.#playback && this.#phase === 'paused',
       presentationTopInset: this.#presentationTopInset,
       deliveryStop: this.#delivery ? { label: DELIVERY_STOPS[this.#delivery.stopsCompleted]!, waiting: this.#delivery.atCounter } : undefined,
-      rain: state.rain, objects: this.#objects, events: this.#events, raceMode: this.#playback ? '再生 / REPLAY' : this.#story ? '物語 / STORY' : '練習 / PRACTICE' }, time);
+      rain: state.rain, objects: this.#objects, events: this.#events,
+      feed: this.#feed && ['driving', 'countdown'].includes(this.#phase) ? this.#feed.tracker.feed(this.#feed.race, this.#feed.race.cars[playerSlot]?.wake ?? false) : undefined, raceMode: this.#playback ? '再生 / REPLAY' : this.#story ? '物語 / STORY' : '練習 / PRACTICE' }, time);
       this.#events = [];
       const scene = readSceneReadiness(this.#options.canvas);
       updateSceneDownloadProgress(this.#options.screen, scene);

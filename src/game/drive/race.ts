@@ -155,6 +155,8 @@ export interface DriveCar {
   boosting: boolean; drifting: boolean; braking: boolean;
   oil: boolean; offroad: boolean; wall: boolean; contact: boolean;
   slipFront: number; slipRear: number;
+  /** In another car's slipstream this tick. */
+  wake: boolean;
 }
 
 export type DrivePropKind = 'oil' | 'sign' | 'planter';
@@ -203,7 +205,7 @@ const copyCar = (car: DriveCar): DriveCar => ({ ...car, damage: { ...car.damage 
 function newCar(slot: number, s: number, d: number): DriveCar {
   return { slot, s, d, psi: 0, u: 0, v: 0, r: 0, steer: 0, wheel: 0, energy: 1000, status: DriveStatus.Racing,
     finishTime: 0, wreckTick: -1, damage: emptyDamage(), detached: 0, reverse: false, stillTicks: 0, best: s, idle: -RECOVERY_TICKS, slide: 0, surge: 0,
-    boosting: false, drifting: false, braking: false, oil: false, offroad: false, wall: false, contact: false, slipFront: 0, slipRear: 0 };
+    boosting: false, drifting: false, braking: false, oil: false, offroad: false, wall: false, contact: false, slipFront: 0, slipRear: 0, wake: false };
 }
 
 /** Rigid-body view of a car in another car's road frame. */
@@ -266,7 +268,7 @@ export class DriveRace {
     });
     const wake = this.cars.map(car => this.#inWake(car));
     for (const car of this.cars) {
-      car.wall = car.contact = car.oil = car.offroad = false;
+      car.wall = car.contact = car.oil = car.offroad = false; car.wake = wake[car.slot]!;
       const control = car.status === DriveStatus.Racing ? controls[car.slot]! : 0;
       const spec = this.specs[car.slot]!;
       car.boosting = car.status === DriveStatus.Racing && (control & CONTROL.boost) !== 0 && (control & CONTROL.throttle) !== 0
