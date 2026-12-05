@@ -126,7 +126,7 @@ void main() {`)
           float roll2 = fract(sin(dot(vec2(band, stretch), vec2(39.346, 11.135))) * 43758.5453);
           float cellUv = max(length(vec2(dFdx(vStreak.x), dFdy(vStreak.x))) * tailArtCell, 1e-5);
           float x = abs(vStreak.x - .5 - floor((roll2 - .5) * 3. + .5) * cellUv) * 2.;
-          float y = vStreak.y / ${TAIL_REFLECT.reach};
+          float y = vStreak.y / ${TAIL_REFLECT.reach.toFixed(3)};
           float coreHalf = 2.5 * cellUv;
           float core = (1. - smoothstep(coreHalf, coreHalf + 2. * cellUv, x)) * (1. - smoothstep(.12, .5, y));
           float shoulder = exp(-2.2 * x * x) * (1. - x * x);
@@ -231,6 +231,7 @@ void main() {`)
           this.rear.set(0, 0, -1).applyQuaternion(car.group.quaternion);
           const facing = this.rear.dot(this.toCamera.subVectors(camera, this.lamp).setY(0).normalize());
           const fade = tailFacingFade(facing);
+          if (fade <= 0) continue;
           const gain = (braking ? TAIL_REFLECT.braking : 1) * ((car.group.userData.tailLamp as { smoked?: boolean } | undefined)?.smoked === true ? TAIL_REFLECT.smoked : 1);
           this.reach.set((braking ? tailBrake.width : 1) * fade, gain, (braking ? tailBrake.length : 1) * fade);
           this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, this.reach));

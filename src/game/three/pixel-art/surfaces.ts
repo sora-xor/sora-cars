@@ -679,6 +679,14 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
 /** Wrap of the scroll registers (cells): a multiple of every dash length (1-6 cells), so a wrap never re-cuts a dash. */
 export const GROUND_SCROLL_WRAP = 60000;
 
+/**
+ * Round 25 (cars): a footprint's yaw (radians, within +-pi) and contact height (m) in one float, yaw + 8 x the height in
+ * whole half metres (the shader decodes the level with floor((z + 4) / 8)). At 2 km the yaw keeps 4 milliradians.
+ */
+export function packCarGroundYaw(yaw: number, height: number): number {
+  return yaw + 8 * Math.round(height * 2);
+}
+
 /** Effective fine-streak width used by the HDR composite and the tail reflection meshes. */
 export function resolveWetFineWidth(o: SurfaceOptions): number {
   if (!(o.wetFine > 0 && o.wetGround > 0 && o.wetWaves > 0 && o.wetPaint > 0 &&
@@ -2272,28 +2280,33 @@ vec3 paintTone(int rung, vec3 hue, float warm) {
   vec3 other = own * min(light, 3. / max(own.r, max(own.g, own.b)));
   return mix(other, ramp / artLuminance(ramp) * light, warm);
 }
-// Round twenty-five (cars): each car's footprint (x, z of its centre; yaw; floor(half length x 50) + half width / 2,
-// 0 for none) and x, y the contact shade's core and rim light multipliers, z the rim's reach (m), w the mirror's height
-// (m; 0: far streaks run through the cars as before).
+// Round twenty-five (cars): each car's footprint (x, z of its centre; yaw + 8 x its contact height in half metres;
+// floor(half length x 50) + half width / 2, 0 for none) and x, y the contact shade's core and rim light multipliers,
+// z the rim's reach (m), w the mirror's height (m; 0: far streaks run through the cars as before).
 uniform vec4 carGround[${MAX_MOVERS}];
 uniform vec4 carGroundParams;
 uniform vec4 fineShoulder; // round twenty-five: x share of the light (0 off), y cap (exposed), z stroke duty, w the local mirror's share
 float carGroundShade = 1.;
 bool carGroundMirror = false;  // the cell mirrors a car: no far light's streak runs through it
-void carGroundAt(vec3 world, vec3 ray, bool wet) {
+// foot: the cell's width on the ground (m); the shade's bands are never narrower, so they do not blink as cars move.
+void carGroundAt(vec3 world, vec3 ray, bool wet, float foot) {
   vec3 bounce = vec3(ray.x, -ray.y, ray.z);  // off level ground
   for (int i = 0; i < ${MAX_MOVERS}; i++) {
     vec4 car = carGround[i];
     if (car.w <= 0.) continue;
     vec2 size = vec2(fract(car.w) * 2., floor(car.w) / 50.), d = world.xz - car.xy;
     if (dot(d, d) > (size.y + 9.) * (size.y + 9.)) continue;
-    float c = cos(car.z), s = sin(car.z);
+    // Only the road the car stands on (not a street under a bridge, or a bridge over the car).
+    float level = floor((car.z + 4.) / 8.), yaw = car.z - level * 8.;
+    if (abs(world.y - level * .5) > 1.5) continue;
+    float c = cos(yaw), s = sin(yaw);
     vec2 local = vec2(c * d.x - s * d.y, s * d.x + c * d.y);  // across, along
     // The body, not the door mirrors (the box's widest part), with rounded corners: no square pool at the corners.
     vec2 q = abs(local) - (size * vec2(.93, 1.) - .35);
     float edge = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - .35;
     // Two tones as the paintings lay them: a near-black band hugging the body, a mid tone beyond it.
-    carGroundShade = min(carGroundShade, edge < .2 * carGroundParams.z ? carGroundParams.x : edge < carGroundParams.z ? carGroundParams.y : 1.);
+    float core = max(.2 * carGroundParams.z, foot), rim = max(carGroundParams.z, core + foot);
+    carGroundShade = min(carGroundShade, edge < core ? carGroundParams.x : edge < rim ? carGroundParams.y : 1.);
     if (wet && carGroundParams.w > 0. && bounce.y > 1e-3) {
       vec2 dir = vec2(c * bounce.x - s * bounce.z, s * bounce.x + c * bounce.z);
       vec2 inv = 1. / (dir + vec2(dir.x < 0. ? -1e-6 : 1e-6, dir.y < 0. ? -1e-6 : 1e-6));
@@ -2424,7 +2437,9 @@ void composite() {
     colour = groundStyle(marking > .5 ? base.rgb : source, ground, dashValue, calm, speed, far, marking, around);
   }
   if (ground.z > 0. && !water) {
-    carGroundAt(artWorldPosition(vec2(cell) + .5, depth), artWorldRay(vec2(cell) + .5), fields.y > 0.);
+    vec3 groundWorld = artWorldPosition(vec2(cell) + .5, depth);
+    carGroundAt(groundWorld, artWorldRay(vec2(cell) + .5), fields.y > 0.,
+      distance(artWorldPosition(vec2(cell) + vec2(1.5, .5), depth), groundWorld));
     colour *= carGroundShade;
   }
   hdrOut = vec4(colour, marking > .5 ? 1. : 0.);
@@ -3480,7 +3495,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       if (e[5]! < 0.7 * Math.hypot(e[4]!, e[5]!, e[6]!)) continue;
       groundCentre.set((lo.x + hi.x) / 2, 0, (lo.z + hi.z) / 2).applyMatrix4(object.matrixWorld);
       const halfWidth = Math.min((hi.x - lo.x) / 2 * scaleX, 1.98), halfLength = Math.max((hi.z - lo.z) / 2 * scaleZ, 0.02);
-      out.set(groundCentre.x, groundCentre.z, Math.atan2(e[8]!, e[10]!), Math.floor(halfLength * 50) + halfWidth / 2);
+      out.set(groundCentre.x, groundCentre.z, packCarGroundYaw(Math.atan2(e[8]!, e[10]!), groundCentre.y), Math.floor(halfLength * 50) + halfWidth / 2);
     }
   };
   let mottle = 0, dryMottle = 1, columnFar = SURFACE_DEFAULTS.lampColumnFar, lobeDamp = SURFACE_DEFAULTS.lampLobeDamp, lobeWet = SURFACE_DEFAULTS.lampLobeWet, columnWidth = SURFACE_DEFAULTS.lampColumnWidth;

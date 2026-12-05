@@ -47,7 +47,6 @@ export function tintGlass(material: THREE.MeshStandardMaterial, tint: Tint): voi
 export const tailGlow = (build?: CarBuild): readonly [number, number] => build?.tails === 'smoked' ? [1.1, 2.6] : [1.8, 3.2];
 /** Headlamp bulbs: the lens and its glow. */
 export const headLamp = (build?: CarBuild) => build?.headlights === 'yellow' ? { color: '#f3d36e', emissive: '#ffc43c' } : { color: '#f6eee0', emissive: '#ffedd4' };
-/** How bright the underglow's pool of light is: faint by day, full after dark (asset-car.ts carNight). */
 /**
  * Round 25 (cars, carWheelFinish): satin alloy that the sun, the sky and the lamps light, so a rim reads silver against
  * its black tyre as the paintings draw it. At the stock metalness (0.75-0.8) a rim mirrored the dark road under the car
@@ -85,6 +84,7 @@ export function setFlamePaint(material: THREE.MeshBasicMaterial, on: boolean): v
 export function flamePulse(now: number, boosting: boolean, painted: boolean): number {
   return boosting ? (painted ? BOOST_FLAME.length : 1) * (0.9 + Math.sin(now * 37) * 0.14) : 1;
 }
+/** How bright the underglow's pool of light is: faint by day, full after dark (asset-car.ts carNight). */
 export const neonGlowOpacity = (night: number) => 0.3 + 0.7 * THREE.MathUtils.clamp(night, 0, 1);
 
 /** One car's materials, named as the detailed model's are so the pixel-art car stages read plates, lamps and glass. */

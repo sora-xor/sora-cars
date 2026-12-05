@@ -7,11 +7,11 @@ import { CAR_DEFAULTS } from '../src/game/three/pixel-art/cars';
 import { pixelArtGrid } from '../src/game/three/pixel-art/grid';
 import { PIXEL_PALETTE } from '../src/game/three/pixel-art/palette';
 import { createSharedUniforms, type PixelArtFrame } from '../src/game/three/pixel-art/stages';
-import { createSurfaces, MAX_MOVERS, SURFACE_DEFAULTS } from '../src/game/three/pixel-art/surfaces';
+import { createSurfaces, MAX_MOVERS, packCarGroundYaw, SURFACE_DEFAULTS } from '../src/game/three/pixel-art/surfaces';
 import { TAIL_REFLECT, tailBrake, tailFacingFade, TailStreaks } from '../src/game/three/tail-streaks';
 import { stockBuild, validateCarBuild } from '../src/game/car-builds';
 import { createCrashEffects } from '../src/game/three/crash-effects';
-import { createDrivingEffects, SPRAY, sprayInterval } from '../src/game/three/driving-effects';
+import { createDrivingEffects, PUFF_SLOTS, SPRAY, sprayInterval } from '../src/game/three/driving-effects';
 import { BOOST_FLAME, carMaterials, createPeriodCar, flameColours, flamePulse, RIM_FINISH, setFlamePaint, setRimFinish } from '../src/game/three/period-cars/model';
 
 const source = (path: string) => readFile(new URL('../src/' + path, import.meta.url), 'utf8');
@@ -147,13 +147,20 @@ test('round twenty-five (cars): facing, braking and a smoked lens scale each ref
   streaks.update([car], 1, behind);
   assert.ok(Math.abs(first().y - TAIL_REFLECT.smoked) < 1e-6);
   streaks.update([car], 1, ahead);
-  assert.ok(first().x < 1e-6 && first().z < 1e-6, 'a nose-on car lays no red thread');
+  assert.equal(streaks.mesh.count, 0, 'a nose-on car lays no red thread');
+  streaks.setLook(0);
+  streaks.update([car], 1, ahead);
+  assert.equal(streaks.mesh.count, 2, 'off: round 24 lays both streaks whatever the facing');
 });
 
-test('round twenty-five (cars): the world aims the tail reflections after placing the camera', async () => {
+test('round twenty-five (cars): the world aims the tail reflections after placing the camera, and a switch is exact', async () => {
   const world = await source('game/three/world.ts'), pass = await source('game/three/pixel-art/pass.ts');
-  assert.ok(world.includes('this.tailStreaks.setLook(this.pixelArtActive ? this.pixelArt.carTailReflect : 0);'));
-  assert.ok(world.includes('if (this.tailStreaks.look > 0) this.tailStreaks.update(this.cars, this.lastRoadWetness, this.camera.position);'));
+  // Only where the pass paints the wet road (the look's shader branch needs tailPaint).
+  assert.ok(world.includes('return this.pixelArtActive && this.pixelArt.wetPaintActive ? this.pixelArt.carTailReflect : 0;'));
+  // The look is set before the car loop's streaks, so carTailReflect 0 lays them exactly as round 24 (no frame of
+  // the faded matrices after a switch), and re-laid after the camera whenever it is on or has just changed.
+  assert.match(world, /this\.tailStreaks\.setLook\(this\.tailLook\(\)\);\s*this\.tailStreaks\.update\(this\.cars, roadWetness, this\.camera\.position\);/);
+  assert.match(world, /const tailLook = this\.tailStreaks\.look;\s*this\.tailStreaks\.setLook\(this\.tailLook\(\)\);\s*if \(this\.tailStreaks\.look > 0 \|\| tailLook !== this\.tailStreaks\.look\) this\.tailStreaks\.update\(this\.cars, this\.lastRoadWetness, this\.camera\.position\);/);
   assert.ok(pass.includes('get carTailReflect() { return settings.carTailReflect; },'));
 });
 
@@ -168,7 +175,20 @@ test('round twenty-five (cars): each car\'s footprint reaches the composite; car
   assert.equal(foot.length, MAX_MOVERS);
   const centre = new THREE.Vector3(0, 0, .1).applyMatrix4(car.matrixWorld);
   assert.ok(Math.abs(foot[0]!.x - centre.x) < 1e-5 && Math.abs(foot[0]!.y - centre.z) < 1e-5);
-  assert.ok(Math.abs(foot[0]!.z - .6) < 1e-5, 'yaw');
+  assert.ok(Math.abs(foot[0]!.z - .6) < 1e-5, 'yaw (at height 0)');
+  // The contact height rides with the yaw in whole half metres; the shader decodes both.
+  car.position.y = 12.3;
+  render();
+  assert.ok(Math.abs(foot[0]!.z - packCarGroundYaw(.6, 12.3)) < 1e-3);
+  const level = Math.floor((foot[0]!.z + 4) / 8);
+  assert.equal(level * .5, 12.5);
+  assert.ok(Math.abs(foot[0]!.z - level * 8 - .6) < 1e-3);
+  for (const [yaw, height] of [[Math.PI, 1300], [-Math.PI, -40], [0, 0], [2, 999.7]] as const) {
+    const packed = Math.fround(packCarGroundYaw(yaw, height)), at = Math.floor((packed + 4) / 8);
+    assert.ok(Math.abs(packed - at * 8 - yaw) < 5e-3, 'yaw survives float32 at ' + height + ' m');
+    assert.equal(at * .5, Math.round(height * 2) / 2);
+  }
+  car.position.y = 0;
   const halfLength = Math.floor(foot[0]!.w) / 50, halfWidth = (foot[0]!.w % 1) * 2;
   assert.ok(Math.abs(halfLength - 2.13) < .021, 'half length ' + halfLength);
   assert.ok(Math.abs(halfWidth - .83) < 1e-4, 'half width ' + halfWidth);
@@ -207,6 +227,9 @@ test('round twenty-five (cars): the contact shade lands before the dry return; m
   assert.match(shader, /if \(lampColumnParams\.z > 0\. && emitterCount > 0 && !carGroundMirror\) \{/);
   assert.match(shader, /reflection \*= mix\(1\., carGroundShade, \.6\);\s*vec3 total = colour \* sheen \+ reflection;/);
   assert.match(shader, /if \(fineShoulder\.x > 0\.\) \{/);
+  // Only the road the car stands on; bands never narrower than the cell, so they do not blink as a far car moves.
+  assert.match(shader, /float level = floor\(\(car\.z \+ 4\.\) \/ 8\.\), yaw = car\.z - level \* 8\.;\s*if \(abs\(world\.y - level \* \.5\) > 1\.5\) continue;/);
+  assert.match(shader, /float core = max\(\.2 \* carGroundParams\.z, foot\), rim = max\(carGroundParams\.z, core \+ foot\);/);
   const vectors = fragmentVectors(shader);
   assert.ok(vectors <= 224, 'wet composite needs ' + vectors + ' fragment uniform vectors');
   t.diagnostic('wet composite fragment uniform vectors: ' + vectors);
@@ -281,6 +304,44 @@ test('round twenty-five (cars): spray follows the road\'s wetness and speed; car
   assert.equal(material.uniforms.painted!.value, 1);
   assert.match(material.fragmentShader, /if \(painted > 0\.5\) \{/);
   assert.match(material.vertexShader, /if \(painted > 0\.5 && seed < 0\.0\) \{/);
+  // Spray in flight when the switch goes off is clipped by the soft-puff path.
+  assert.match(material.vertexShader, /if\(age < 0\.0 \|\| age > 1\.45\) gl_Position = vec4\(2\.0, 2\.0, 2\.0, 1\.0\);\s*\/\/[^\n]*\n\s*if\(seed < 0\.0\) gl_Position = vec4\(2\.0, 2\.0, 2\.0, 1\.0\);/);
+  effects.dispose();
+});
+
+test('round twenty-five (cars): smoke keeps round 24\'s slots and seeds; spray has its own ring and stays near the camera', () => {
+  const scene = new THREE.Scene(), effects = createDrivingEffects(scene);
+  const smoke = scene.getObjectByName('Tyre smoke in world space') as THREE.Mesh;
+  const geometry = smoke.geometry as THREE.InstancedBufferGeometry;
+  const births = geometry.getAttribute('particleBirth') as THREE.InstancedBufferAttribute;
+  const motion = geometry.getAttribute('motion') as THREE.InstancedBufferAttribute;
+  assert.equal(geometry.instanceCount, PUFF_SLOTS.smoke + PUFF_SLOTS.spray);
+  const drifting = [{ rearTyres: [new THREE.Vector3(.7, 0, -1.1), new THREE.Vector3(-.7, 0, -1.1)], heading: 0, speed: 26, slip: .3, braking: false, visible: true }];
+  // Off, on a dry road: 180 frames of drift smoke wrap round 24's 96-slot ring with its seeds.
+  for (let i = 1; i <= 180; i++) {
+    drifting[0]!.rearTyres.forEach(t => { t.z += .8; });
+    effects.update(drifting, i / 30, false, false, 0);
+  }
+  const array = births.array as Float32Array;
+  for (let i = 0; i < births.count; i++) {
+    if (i >= PUFF_SLOTS.smoke) { assert.equal(array[i], -100, 'off: no slot past round 24\'s ring'); continue; }
+    if (array[i]! > -50) assert.ok(Math.abs(motion.getW(i) - i * 2.39996) < 1e-3, 'round 24\'s seed in slot ' + i);
+  }
+  assert.ok(array.slice(0, PUFF_SLOTS.smoke).every(b => b > -50), 'the smoke ring wrapped');
+  // Painted, on a soaked road at speed: spray lands only in its own ring (negative seeds); no smoke on the wet road.
+  effects.setPainted(true);
+  const smokeBefore = Array.from(array.slice(0, PUFF_SLOTS.smoke));
+  const cruising = [{ ...drifting[0]!, slip: 0 }];
+  const eye = { x: 0, z: cruising[0]!.rearTyres[0]!.z - 6 };
+  for (let i = 181; i <= 200; i++) effects.update(cruising, i / 30, false, false, 1, eye);
+  assert.deepEqual(Array.from(array.slice(0, PUFF_SLOTS.smoke)), smokeBefore);
+  const spray = Array.from(array.slice(PUFF_SLOTS.smoke)).filter(b => b > -50).length;
+  assert.ok(spray >= 10, 'spray ' + spray);
+  for (let i = PUFF_SLOTS.smoke; i < births.count; i++) if (array[i]! > -50) assert.ok(motion.getW(i) < 0);
+  // A car beyond SPRAY.reach of the camera throws none.
+  effects.reset();
+  for (let i = 1; i <= 20; i++) effects.update(cruising, 10 + i / 30, false, false, 1, { x: SPRAY.reach + 5, z: eye.z });
+  assert.equal(Array.from(array).filter(b => b > -50).length, 0);
   effects.dispose();
 });
 
@@ -300,7 +361,7 @@ test('round twenty-five (cars): sparks taper and engine smoke is painted only wi
 test('round twenty-five (cars): the world passes wetness to the effects and the finish to every car', async () => {
   const world = await source('game/three/world.ts');
   assert.ok(world.includes('this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
-  assert.ok(world.includes('}), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather));'));
+  assert.ok(world.includes('}), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather), this.camera.position);'));
   assert.ok(world.includes('this.crash.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
   assert.ok(world.includes('model.setFinish?.(!this.pixelArtActive || this.pixelArt.carWheelFinish > 0, this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
   assert.equal(CAR_DEFAULTS.carWheelFinish, 1); assert.equal(CAR_DEFAULTS.carFxPaint, 1);

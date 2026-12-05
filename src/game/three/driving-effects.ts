@@ -9,10 +9,13 @@ export interface DrivingEffectCar {
   visible: boolean;
 }
 
-/** Retain the written ring interval until Three uploads it. A wrap can touch both ends of the buffer. */
-function uploadWritten(attribute: THREE.BufferAttribute, first: number, written: number): void {
-  const wraps = first + written > attribute.count;
-  const start = wraps ? 0 : first * attribute.itemSize, end = wraps ? attribute.array.length : (first + written) * attribute.itemSize;
+/**
+ * Retain the written ring interval until Three uploads it. A wrap can touch both ends of the ring. The ring is the
+ * attribute's `size` items from item `base` (round 25: the puff pool holds two rings; by default the whole buffer).
+ */
+function uploadWritten(attribute: THREE.BufferAttribute, first: number, written: number, base = 0, size = attribute.count): void {
+  const wraps = first + written > size;
+  const start = (base + (wraps ? 0 : first)) * attribute.itemSize, end = (base + (wraps ? size : first + written)) * attribute.itemSize;
   const pending = attribute.updateRanges[0];
   if (pending) {
     const limit = Math.max(pending.start + pending.count, end);
@@ -46,8 +49,16 @@ float paintedPuff(vec2 p, float seed, float age01, out float tone) {
   tone = lit > .45 ? 1.2 : lit > -.1 ? 1. : .74;
   return 1.;
 }`;
-/** Round 25 (cars): spray life (s), and the road wetness where tyres start (and fully) throw it at speed. */
-export const SPRAY = { life: 0.45, wet: [0.6, 0.95] as const, speed: [14, 30] as const, interval: 0.045 } as const;
+/**
+ * Round 25 (cars): spray life (s), the road wetness and speed (m/s) where tyres start (and fully) throw it, the
+ * shortest interval (s) between puffs, and the distance (m) from the camera beyond which a car throws none.
+ */
+export const SPRAY = { life: 0.45, wet: [0.6, 0.95] as const, speed: [14, 30] as const, interval: 0.045, reach: 90 } as const;
+/**
+ * Round 25 (cars): the puff pool's two rings. Smoke keeps round 24's 96 slots, cursor and seeds, so `carFxPaint` 0 is
+ * its frame exactly; spray has its own slots after them (negative seeds, never drawn by the soft-puff path).
+ */
+export const PUFF_SLOTS = { smoke: 96, spray: 96 } as const;
 /** Seconds between spray puffs behind one car (Infinity: none) for the road's wetness and the car's speed. */
 export function sprayInterval(wetness: number, speed: number): number {
   const step = (x: number, [a, b]: readonly [number, number]) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
@@ -78,7 +89,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
   material.customProgramCacheKey = () => 'sora-world-tyre-marks-v1';
   const marks = new THREE.Mesh(geometry, material); marks.name = 'World-space tyre rubber'; marks.frustumCulled = false; marks.renderOrder = 1; scene.add(marks);
 
-  const count = 160;
+  const smokeSlots = PUFF_SLOTS.smoke, spraySlots = PUFF_SLOTS.spray, count = smokeSlots + spraySlots;
   const puffGeometry = new THREE.InstancedBufferGeometry();
   const quad = new THREE.PlaneGeometry(1, 1);
   puffGeometry.index = quad.index; puffGeometry.setAttribute('position', quad.attributes.position!); puffGeometry.setAttribute('uv', quad.attributes.uv!);
@@ -109,7 +120,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
           vec4 view = viewMatrix * vec4(world, 1.0);
           view.xy += position.xy * vec2(0.3 + max(age, 0.0) * 2.4, 0.14 + max(age, 0.0) * 0.7);
           gl_Position = projectionMatrix * view;
-          if(age < 0.0 || age > ${SPRAY.life}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          if(age < 0.0 || age > ${SPRAY.life.toFixed(3)}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
         world.y += age * age * 0.18;
@@ -117,6 +128,8 @@ export function createDrivingEffects(scene: THREE.Scene) {
         view.xy += position.xy * (0.2 + max(age, 0.0) * 0.95);
         gl_Position = projectionMatrix * view;
         if(age < 0.0 || age > 1.45) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        // Round 25: spray still in flight when carFxPaint goes off is not drawn as smoke.
+        if(seed < 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
@@ -132,7 +145,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
         if (painted > 0.5) {
           // Round 25: painted puffs (dry smoke) and spray, in hard-cut stepped tones.
           bool spray = seed < 0.0;
-          float tone, age01 = clamp(age / (spray ? ${SPRAY.life} : 1.45), 0.0, 1.0);
+          float tone, age01 = clamp(age / (spray ? ${SPRAY.life.toFixed(3)} : 1.45), 0.0, 1.0);
           if (paintedPuff(p, abs(seed), age01, tone) < 0.5) discard;
           // Spray at speed reads as streaks: whole rows drop out.
           if (spray && fract((p.y + 1.0) * 2.5 + abs(seed) * .37) < .34) discard;
@@ -153,12 +166,12 @@ export function createDrivingEffects(scene: THREE.Scene) {
     `,
   });
   const puffs = new THREE.Mesh(puffGeometry, puffMaterial); puffs.name = 'Tyre smoke in world space'; puffs.frustumCulled = false; puffs.renderOrder = 2; scene.add(puffs);
-  let nextMark = 0, markCount = 0, nextPuff = 0, lastTime = -Infinity;
+  let nextMark = 0, markCount = 0, nextPuff = 0, nextSpray = 0, lastTime = -Infinity;
   const previous: (THREE.Vector3[] | undefined)[] = [];
   const lastEmission: number[] = [], lastSpray: number[] = [];
   const right = new THREE.Vector3(), corners = Array.from({ length: 4 }, () => new THREE.Vector3());
   const reset = () => {
-    markCount = nextMark = nextPuff = 0; previous.length = lastEmission.length = lastSpray.length = 0;
+    markCount = nextMark = nextPuff = nextSpray = 0; previous.length = lastEmission.length = lastSpray.length = 0;
     births.fill(-100); particleBirths.fill(-100);
     uploadWritten(birth, 0, vertices);
     uploadWritten(puffGeometry.getAttribute('particleBirth') as THREE.InstancedBufferAttribute, 0, count);
@@ -170,8 +183,9 @@ export function createDrivingEffects(scene: THREE.Scene) {
     /** Round 25 (carFxPaint): painted smoke and wet-road spray (true), or the soft puffs as before. */
     setPainted(on: boolean) { painted.value = on ? 1 : 0; },
     get painted() { return painted.value > 0.5; },
-    /** `wetness` (0-1, the road's; defaults to the rain flag) feeds the spray. */
-    update(cars: readonly DrivingEffectCar[], time: number, wet: boolean, reduced: boolean, wetness = wet ? 1 : 0) {
+    /** `wetness` (0-1, the road's; defaults to the rain flag) feeds the spray; cars beyond SPRAY.reach of `eye` throw none. */
+    update(cars: readonly DrivingEffectCar[], time: number, wet: boolean, reduced: boolean, wetness = wet ? 1 : 0,
+      eye?: { readonly x: number; readonly z: number }) {
       if (!Number.isFinite(time)) return;
       if (time < lastTime || time - lastTime > 2) reset();
       clock.value = time;
@@ -179,24 +193,28 @@ export function createDrivingEffects(scene: THREE.Scene) {
       puffMaterial.uniforms.tint!.value.set(wet ? '#8e9aaa' : '#9b9ba7');
       if (time === lastTime) return;
       lastTime = time;
-      const firstMark = nextMark, firstPuff = nextPuff;
+      const firstMark = nextMark, firstPuff = nextPuff, firstSpray = nextSpray;
       const wetRoad = wet || wetness >= SPRAY.wet[0];
-      let writtenMarks = 0, writtenPuffs = 0;
+      let writtenMarks = 0, writtenPuffs = 0, writtenSpray = 0;
       cars.forEach((car, index) => {
         let emitted = false;
         const sliding = car.visible && car.speed > 12 && (Math.abs(car.slip) > 0.09 || car.braking && car.speed > 24);
         // Round 25: a tyre on a wet road throws spray at speed, more the wetter and faster; a sliding one, always.
         if (painted.value > 0.5 && car.visible && !reduced) {
           const interval = Math.min(sprayInterval(wetness, car.speed), wetRoad && sliding ? SPRAY.interval * 2 : Infinity);
-          if (time - (lastSpray[index] ?? -Infinity) > interval) {
+          const first = car.rearTyres[0];
+          const near = !eye || !first || (first.x - eye.x) ** 2 + (first.z - eye.z) ** 2 < SPRAY.reach ** 2;
+          if (near && time - (lastSpray[index] ?? -Infinity) > interval) {
             const sin = Math.sin(car.heading), cos = Math.cos(car.heading), ahead = car.speed * 0.55;
-            for (const [wheel, tyre] of car.rearTyres.entries()) {
+            for (let wheel = 0; wheel < car.rearTyres.length; wheel++) {
               // Outward, away from the other rear tyre.
-              const other = car.rearTyres[1 - wheel];
+              const tyre = car.rearTyres[wheel]!, other = car.rearTyres[1 - wheel];
               const out = other ? Math.sign((tyre.x - other.x) * cos - (tyre.z - other.z) * sin) * 0.8 : 0;
-              origins.set([tyre.x, tyre.y + 0.08, tyre.z], nextPuff * 3);
-              motion.set([sin * ahead + cos * out, 0, cos * ahead - sin * out, -1 - nextPuff * 2.39996], nextPuff * 4);
-              particleBirths[nextPuff] = time; nextPuff = (nextPuff + 1) % count; writtenPuffs++;
+              const slot = smokeSlots + nextSpray;
+              origins[slot * 3] = tyre.x; origins[slot * 3 + 1] = tyre.y + 0.08; origins[slot * 3 + 2] = tyre.z;
+              motion[slot * 4] = sin * ahead + cos * out; motion[slot * 4 + 1] = 0; motion[slot * 4 + 2] = cos * ahead - sin * out;
+              motion[slot * 4 + 3] = -1 - nextSpray * 2.39996;
+              particleBirths[slot] = time; nextSpray = (nextSpray + 1) % spraySlots; writtenSpray++;
             }
             lastSpray[index] = time;
           }
@@ -219,7 +237,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
           if (!reduced && !(painted.value > 0.5 && wetRoad) && time - (lastEmission[index] ?? -Infinity) > 0.07) {
             origins.set([tyre.x, tyre.y + 0.11, tyre.z], nextPuff * 3);
             motion.set([-Math.sin(car.heading) * 0.4, 0.22, -Math.cos(car.heading) * 0.4, nextPuff * 2.39996], nextPuff * 4);
-            particleBirths[nextPuff] = time; nextPuff = (nextPuff + 1) % count; writtenPuffs++; emitted = true;
+            particleBirths[nextPuff] = time; nextPuff = (nextPuff + 1) % smokeSlots; writtenPuffs++; emitted = true;
           }
         });
         if (emitted) lastEmission[index] = time;
@@ -241,8 +259,10 @@ export function createDrivingEffects(scene: THREE.Scene) {
         if (first + markCount > capacity) geometry.setDrawRange(0, vertices);
         else geometry.setDrawRange(first * 6, markCount * 6);
       }
-      if (writtenPuffs) for (const name of ['origin', 'motion', 'particleBirth']) {
-        uploadWritten(puffGeometry.getAttribute(name) as THREE.InstancedBufferAttribute, firstPuff, writtenPuffs);
+      if (writtenPuffs || writtenSpray) for (const name of ['origin', 'motion', 'particleBirth']) {
+        const attribute = puffGeometry.getAttribute(name) as THREE.InstancedBufferAttribute;
+        if (writtenPuffs) uploadWritten(attribute, firstPuff, writtenPuffs, 0, smokeSlots);
+        if (writtenSpray) uploadWritten(attribute, firstSpray, writtenSpray, smokeSlots, spraySlots);
       }
     },
     dispose() { scene.remove(marks, puffs); geometry.dispose(); material.dispose(); puffGeometry.dispose(); quad.dispose(); puffMaterial.dispose(); },

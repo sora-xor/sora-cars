@@ -1676,6 +1676,11 @@ export class RaceWorld {
     this.posts.count = this.rails.count = index; this.posts.instanceMatrix.needsUpdate = this.rails.instanceMatrix.needsUpdate = true;
   }
 
+  /** Round 25 (cars, carTailReflect): the lens-wide tail reflection only where the pixel-art pass paints the wet road. */
+  private tailLook(): number {
+    return this.pixelArtActive && this.pixelArt.wetPaintActive ? this.pixelArt.carTailReflect : 0;
+  }
+
   private updateSceneMatrices(): void {
     this.scene.matrixWorldNeedsUpdate = true;
     this.scene.updateWorldMatrix(false, false);
@@ -2125,6 +2130,7 @@ export class RaceWorld {
       this.pixelArt.setMoverColour(i, car.color);
     });
     // Wet roads mirror the tail lamps in long red streaks (the user's rain-night target).
+    this.tailStreaks.setLook(this.tailLook());
     this.tailStreaks.update(this.cars, roadWetness, this.camera.position);
     if (reset) this.effects.reset();
     // Round 25 (cars): painted smoke and wet-road spray, fed the road's wetness.
@@ -2137,7 +2143,7 @@ export class RaceWorld {
         tyre.y = poseAt(course, car.p + contact[2]! * Math.cos(car.yaw) - contact[0]! * Math.sin(car.yaw)).y;
         return tyre;
       }), heading, speed: car.speed, slip: car.slip, braking: car.braking, visible: !car.retired };
-    }), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather));
+    }), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather), this.camera.position);
     for (const mesh of this.hazards.values()) mesh.visible = false;
     for (const hazard of hazards) {
       let relative = hazard.p - player.p;
@@ -2298,9 +2304,11 @@ export class RaceWorld {
     this.periodCity.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
     this.tailStreaks.setPaint(this.pixelArtActive && this.pixelArt.wetPaintActive);
     this.tailStreaks.setFineWidth(this.pixelArtActive ? this.pixelArt.wetFineWidth : 0);
-    // Round 25 (cars): the lens-wide reflections, aimed from this frame's camera (placed above).
-    this.tailStreaks.setLook(this.pixelArtActive ? this.pixelArt.carTailReflect : 0);
-    if (this.tailStreaks.look > 0) this.tailStreaks.update(this.cars, this.lastRoadWetness, this.camera.position);
+    // Round 25 (cars): the lens-wide reflections, aimed from this frame's camera (placed above); re-laid when the
+    // look changed since the streaks were placed, so a switch never shows one frame of the other look's matrices.
+    const tailLook = this.tailStreaks.look;
+    this.tailStreaks.setLook(this.tailLook());
+    if (this.tailStreaks.look > 0 || tailLook !== this.tailStreaks.look) this.tailStreaks.update(this.cars, this.lastRoadWetness, this.camera.position);
     this.pass.setPixelation(this.renderingMode === 'cinematic' && pixelFinish);
     // Streamed scenery can add materials after world creation. Install the
     // same analytic light-value shader on each newly visible material.
