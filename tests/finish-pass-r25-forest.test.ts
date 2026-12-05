@@ -141,5 +141,5 @@ test('round twenty-five forest: the world plants it on its wooded stretches and 
   assert.ok(world.includes('clear: (x, z, radius, p) => slope.clearOfOtherLegs(x, z, p, radius) && this.periodCity.plantingClear(x, z, radius),'));
   assert.ok(world.includes('this.sceneryCell = cell;\n    this.forestMass.place(progress);'));
   // Not on the city routes (their own lead's streets) or a course without the period city.
-  assert.ok(world.includes('this.forestMass.setCourse(this.periodCity.active && course.style !== 3 && slope && wooded ?'));
+  assert.ok(world.includes('this.forestMass.setCourse(this.periodCity.active && course.style !== 3 && !sceneFor(course) && slope && wooded ?'));
 });

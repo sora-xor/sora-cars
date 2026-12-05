@@ -43,9 +43,6 @@ export interface ForestSite {
   /** The street-lamp heads (world), sorted by x (world-gi.ts courseGiLampHeads). */
   readonly lamps: readonly { readonly x: number; readonly y: number; readonly z: number }[];
   readonly season: ForestSeason;
-  /** The least distance past the road's edge to plant (m; default 0): a route that plants its own verge (the period
-   * city's maples and sugi) keeps it, and the forest stands behind. */
-  readonly start?: number;
 }
 
 /** Round 25 forest: the build's default (false draws the scene before the round; the world can also switch it live). */
@@ -113,7 +110,6 @@ export function planForest(site: ForestSite): Float32Array {
         else if (p < site.from || p > site.to) continue;
         if (!site.wooded(p, side)) continue;
         const beyond = band.from + (lane + .5 + (r2 - .5) * .8) * laneWidth;
-        if (beyond < (site.start ?? 0)) continue;
         const at = site.pose(p), lateral = side * (at.width + beyond);
         const x = at.x + Math.cos(at.heading) * lateral, z = at.z - Math.sin(at.heading) * lateral;
         const ground = site.groundAt(x, z);
@@ -158,7 +154,7 @@ class Shape {
   }
 }
 
-const BARK = new THREE.Color('#201914'), SUGI_BARK = new THREE.Color('#2a1b15');
+const BARK = new THREE.Color('#161210'), SUGI_BARK = new THREE.Color('#1d1411');
 
 /** A tapered trunk or limb (open, `sides` faces) from a to b. */
 function limb(shape: Shape, a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, sides: number, colour: THREE.Color): void {
@@ -179,11 +175,11 @@ function limb(shape: Shape, a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: 
 }
 
 /**
- * A sugi about 20 m tall: a straight russet trunk and, from a third of its height, tiers of drooping skirts narrowing
+ * A sugi about 20 m tall: a straight russet trunk and, from a fifth of its height, tiers of drooping skirts narrowing
  * to a point, each lit on its upper face and dark under its hem, the hem's points uneven so the outline is broken.
  */
 function sugi(sides: number, tiers: number): THREE.BufferGeometry {
-  const shape = new Shape(), height = 20, base = height * .3, n = new THREE.Vector3();
+  const shape = new Shape(), height = 20, base = height * .2, n = new THREE.Vector3();
   limb(shape, new THREE.Vector3(0, -.6, 0), new THREE.Vector3(0, height * .9, 0), .42, .1, 6, SUGI_BARK);
   const step = (height - base) / tiers;
   for (let t = 0; t < tiers; t++) {
@@ -371,7 +367,7 @@ export class ForestMass {
     this.group.name = 'Round 25 forest mass';
     const material = forestMaterial();
     // Broadleaf near, broadleaf far, sugi near, sugi far.
-    const geometries = [broadleaf(1), broadleaf(0), sugi(11, 7), sugi(6, 5)];
+    const geometries = [broadleaf(1), broadleaf(0), sugi(11, 8), sugi(6, 5)];
     this.meshes = geometries.map((geometry, i) => {
       const tint = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3).setUsage(THREE.DynamicDrawUsage);
       const lamp = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.DynamicDrawUsage);
