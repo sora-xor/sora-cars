@@ -24,7 +24,7 @@ The competitive objectives require a podium. ID 10 also requires finishing stric
 
 ## Artwork and dialogue
 
-The campaign uses 13 location settings and 285 individually mapped camera cuts. A held line keeps the same painting, and Back restores the earlier cut. The delivery chapter opens at two breakfast settings and ends at the washed bowls. [Artwork and prompts](cutscene-art.md)
+The campaign uses 13 location settings and 287 individually mapped camera cuts. A held line keeps the same painting, and Back restores the earlier cut. The delivery chapter opens at two breakfast settings and ends at the washed bowls. [Artwork and prompts](cutscene-art.md)
 
 `resolveStoryFrame` selects the composition from explicit scene, shot and art directions. A special illustration holds through its dialogue; an explicit camera cut resets it. Back resolves the same original direction. Optional bilingual time/place captions mark phone calls, a flashback, montage cuts, time jumps and the recorded studio performance heard at the present-day Nikko overlook. A caption holds until the next camera cut (`resolveStorySetting`) and is retained in the dialogue log.
 

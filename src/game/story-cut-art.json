@@ -4,7 +4,7 @@
     "angles/garage-left-v2-centered-oct23-v1.png",
     "angles/ledger-wide-v2.png",
     "angles/ledger-right-v2.png",
-    "angles/ledger-detail-v2.png",
+    "angles/ledger-detail-v3.png",
     "angles/garage-right-v2.png",
     "angles/harbor-wide-v3.png",
     "angles/radio-left-v2.png",
@@ -21,7 +21,7 @@
     "angles/harbor-left-v3.png",
     "angles/ledger-left-v2.png",
     "scenes/ch01-victory-cut06-logo-v2.png",
-    "scenes/ch01-victory-cut07-logo-v2.png",
+    "scenes/ch01-victory-cut07-logo-v3.png",
     "scenes/ch01-victory-cut08-logo-v2.png"
   ],
   "ch02-intro": [
@@ -90,7 +90,7 @@
     "scenes/ch04-intro-cut10.png",
     "scenes/ch04-intro-cut11.png",
     "scenes/ch04-intro-cut12-1986.png",
-    "scenes/ch04-intro-cut13-logo-v3.png",
+    "scenes/ch04-intro-cut13-logo-v4.png",
     "scenes/ch04-intro-cut14.png",
     "scenes/bubble-bench-name.png"
   ],
@@ -130,7 +130,7 @@
     "scenes/ch06-intro-opening-logo-v3.png",
     "scenes/ch06-intro-cut02-logo-v4.png",
     "scenes/ch06-intro-cut03-logo-v2.png",
-    "scenes/ch06-intro-cut04-logo-v4.png",
+    "scenes/ch06-intro-cut04-logo-v5.png",
     "scenes/ch06-intro-cut05-center-v3.png",
     "scenes/ch06-intro-cut06-logo-v4.png",
     "scenes/ch06-intro-cut07.png"
@@ -161,13 +161,13 @@
     "beats/garage-blackout-detail-v2.png",
     "beats/radio-betrayal-v2.png",
     "beats/radio-betrayal-reverse-v2.png",
-    "scenes/ch07-victory-cut05.png",
+    "scenes/ch07-victory-cut05-v2.png",
     "beats/radio-contract-v2.png",
     "scenes/ch07-victory-cut07-logo-v4.png",
     "beats/garage-blackout-reverse-v3.png"
   ],
   "ch08-intro": [
-    "beats/garage-blackout-v2.png",
+    "beats/garage-blackout-v3.png",
     "beats/fathers-notebook-v2.png",
     "beats/fathers-notebook-reaction-v2.png",
     "scenes/ch08-intro-cut04-logo-v4.png",
@@ -228,6 +228,7 @@
     "scenes/ch10-victory-cut04-logo-v2.png",
     "scenes/bubble-brother-hearing.png",
     "scenes/ch10-victory-cut06-logo-v2.png",
+    "scenes/ch10-victory-hearing-panelbeater-v1.png",
     "scenes/ch10-victory-cut07-logo-v3-1986.png"
   ],
   "ch11-intro": [
@@ -273,18 +274,19 @@
     "scenes/ch12-victory-cut03-logo-v2.png",
     "beats/radio-jun-premiere-v3.png",
     "beats/radio-jun-premiere-reverse-v3.png",
-    "scenes/ch12-victory-cut06-logo-v6.png",
+    "scenes/ch12-victory-cut06-logo-v12.png",
     "scenes/ch12-victory-cut07-logo-v3.png",
     "scenes/ch12-victory-cut08-logo-v3.png",
     "scenes/ch12-victory-cut09-logo-v3.png",
     "beats/sunrise-kiss-v3.png",
+    "scenes/ch12-victory-record-v1.png",
     "scenes/ch12-victory-cut11-logo-v3.png"
   ],
   "retry": [
     "scenes/retry-opening-logo-v2.png"
   ],
   "ch13-intro": [
-    "angles/iroha-wide-v1.png",
+    "angles/iroha-wide-v2.png",
     "angles/iroha-detail-v1.png",
     "angles/iroha-left-v1.png",
     "angles/iroha-right-v1.png",
@@ -316,7 +318,7 @@
     "angles/aizu-detail-v1.png",
     "angles/aizu-left-v1.png",
     "angles/aizu-right-v1.png",
-    "scenes/ch15-intro-cut05-v1.png"
+    "scenes/ch15-intro-cut05-v2.png"
   ],
   "ch15-victory": [
     "scenes/ch15-victory-cut01-v1.png",

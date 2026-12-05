@@ -10,11 +10,12 @@ import { assetUrl } from '../asset-url';
  */
 export const DEFAULT_COVER_ART = 'assets/story/angles/garage-wide-v2.png';
 
-/** Arcade circuits by `trackId`: Hakone night, Yokohama harbor in rain, Nikko sunrise. */
+/** Arcade circuits by `trackId`: Hakone night, Yokohama harbor in rain, Nikko sunrise. Hakone and Nikko
+ * use the v2 paintings (no Fuji over the Hayakawa valley, Shinkyō instead of a lake); v1 stays on disk. */
 export const ARCADE_COURSE_ART: Readonly<Record<number, string>> = {
-  0: 'assets/screens/course-hakone-v1.webp',
+  0: 'assets/screens/course-hakone-v2.webp',
   1: 'assets/screens/course-yokohama-v1.webp',
-  2: 'assets/screens/course-nikko-v1.webp',
+  2: 'assets/screens/course-nikko-v2.webp',
 };
 
 /** Street routes by route id, painted in their practice season and light. The story-only

@@ -76,7 +76,7 @@ test('each authored camera cut uses a fresh, distinct illustration across the ca
       previous = frame;
     }
   }
-  assert.equal(cuts, 285);
+  assert.equal(cuts, 287);
 });
 
 test('the campaign uses the reviewed 1986 waterfront paintings for the corrected cuts', () => {

@@ -1,0 +1,88 @@
+{
+  "schema": "sora-cars.story-per-cut-emblem-audit.v1",
+  "passed": true,
+  "scope": "December 5 story corrections and new cut paintings (ART-2). Each file was inspected at native resolution against the exact emblem; the reviewed file paths, emblem placements and exact PNG hashes appear below.",
+  "reference": {
+    "path": "public/assets/branding/sora-emblem-source.png",
+    "sha256": "4c9202c9a44065856dc6d954e8afd6a99787b3a45c1ebad8c31a655e75260a69"
+  },
+  "files": [
+    {
+      "path": "public/assets/story/angles/ledger-detail-v3.png",
+      "sha256": "e8f91f9011b498e9b9170aef4d8a9fd6f4ddd294005a1a1aba6f7fd86b67eed8",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "red toolbox lid and mug at left, SORA cassette label (unchanged from v2)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch01-victory-cut07-logo-v3.png",
+      "sha256": "829bb8e2e87f2f46641fc417bab7fbd0a02cb9f0ed2a29498b064eaa4d76e930",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Ren's jacket chest (unchanged)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch04-intro-cut13-logo-v4.png",
+      "sha256": "89b58e0f150b8a038ca2145f963dd8974c70ecedb9b02dd1d0ad7301022442be",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "framed poster on the left wall and Aki's sleeve patch (unchanged)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch06-intro-cut04-logo-v5.png",
+      "sha256": "dd645ba330f82f2faa6f213c8b5b5eefba0bee8004c373bb5d1f6ac8ad31c0c0",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Mei's denim jacket back (unchanged)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch07-victory-cut05-v2.png",
+      "sha256": "8dd89dd6493ae3c7265287d2d145418f3bb2b96ae9e1f3faee04372bea0c8974",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Aki's overalls, Ren's sleeve, the mug and the wall poster (unchanged, dimmer)"
+    },
+    {
+      "path": "public/assets/story/beats/garage-blackout-v3.png",
+      "sha256": "354d01819106f35f0cbbc4c1dd04732bbcc0f6362028d4a120841718a3066663",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "shutter sign, car door, red toolbox, mug, cassette, Aki's sleeve (unchanged) and Jun's chest patch (new)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch12-victory-cut06-logo-v12.png",
+      "sha256": "366b5c4aa717f4a1b4c9e96381dad339d384232f86f3723c7add217f46979f70",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "white car bonnet, Aki's left sleeve and chest pocket"
+    },
+    {
+      "path": "public/assets/story/angles/iroha-wide-v2.png",
+      "sha256": "a259609ee95ad89a38fabbfd3fc389752e2524f3c89a10f8ce9631eaaf1e0f69",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "five car bonnets/doors and the six jackets (unchanged)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch15-intro-cut05-v2.png",
+      "sha256": "26f547a3baf6b3b40864bc16fcc093ad6e8f501d5572cc560023bf4b21945135",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "nobori banner at left and every car (unchanged)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch12-victory-record-v1.png",
+      "sha256": "125cd3d01bc0d942a83d4a8e5b3e547dc3be36b2c8cf2351872695878e1be6ba",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "white car bonnet (foreground, left) and Ren's jacket chest"
+    },
+    {
+      "path": "public/assets/story/scenes/ch10-victory-hearing-panelbeater-v1.png",
+      "sha256": "2ae3fe3624d755f27939bb4372d4511a0a98dead9969eb3f8999b73d322866ef",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "cloth banner on the hall wall and the patch on Aki's overall bib"
+    }
+  ]
+}
