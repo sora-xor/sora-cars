@@ -314,5 +314,5 @@ export const audienceGains = (report: BalanceReport, id: string): number[] => {
 export const raceGains = (report: BalanceReport): Record<string, number[]> =>
   Object.fromEntries(TECH_NODES.map(node => [node.id, audienceGains(report, node.id).map(ticks => {
     const seconds = Math.round(ticks / 3) / 10;
-    return seconds < 0 && seconds >= -0.1 ? 0 : seconds;
+    return seconds <= 0 && seconds >= -0.1 ? 0 : seconds; // <= 0 also turns Math.round's −0 into the 0 the JSON file holds
   })]));
