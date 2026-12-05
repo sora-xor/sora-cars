@@ -152,3 +152,98 @@ undefined `smoothstep` order (fixed), and three things left as gaps below.
 4. **People at the fronts.** They take round 22's district-wide warm shop rim, not a rim per front, and still queue
    along the kerb instead of reaching, paying or pointing.
 5. **SORA banners wash to pink under the lamps** (Codex critique #8), corners carried round, generic shelves.
+
+## GFX-CITY-2 (Dec 5, 2026): pools on bends, the upper floors at night and dusk
+
+Evidence is under `/Users/takemiyamakoto/dev/sora-cars/.claude/worktrees/dec05-gfx-city2/output/dec05/city2/` (git ignores
+`output/`). Every change has a switch whose 0 reproduces the frame before it. Captures of the off state from separate
+runs match each other to within 0.06% of pixels (>12/255), which is run-to-run noise.
+
+| Change | Switch (0 = before) | Files |
+| --- | --- | --- |
+| Pools follow the drawn kerb on bends | `world.periodCity.shopPools` 2 (default; 1 = round 25's straight strips exactly, 0 = none; build time) | `period-city/shop-light.ts`, `buildings.ts`, `geometry.ts`, `index.ts` |
+| Upper rooms on a ladder of light (dim tungsten, ordinary, bright; some tube-lit) | `world.periodCity.windowLook.x` (live) | `period-city/materials.ts` |
+| A room drawn in a medium-sized pane (ceiling light, office tube over desks, curtains, blinds, frosted glass), a dark sash, atlas rooms in their lamp's colour | `windowLook.y` (live) | `period-city/materials.ts` |
+| Dusk lift: more upper rooms lit, a little brighter, while the city's night is between dusk and full night | `windowLook.z` (live) | `period-city/materials.ts` |
+| Rooms light suite by suite (two to four windows of a floor together) | `world.periodCity.windowSuites` (build time; setting it rebuilds) | `period-city/window-suites.ts` (new), `buildings.ts`, `index.ts` |
+| Far mountains' snow line cut continuous (the notch over Hakone) | `world.periodCity.snowLineCut` (build time; setting it rebuilds the skyline) | `period-city/skyline.ts`, `index.ts` |
+
+No shared file (`world.ts`, `pixel-art/pass.ts`) changed and no public asset was added.
+
+### A. Pools on bends (`shop-light.ts` `roadEdgeAt`, `poolKerbPieces`)
+
+**Before.** Each pool's strips (frontage, the walk's top, the kerb face) assumed a straight kerb parallel to the
+facade. Measured over every eligible lot of Tokyo, Kyoto, Aizu and Nara against the drawn road edge, 10 lots had a pool
+face over the drivable road (Tokyo 2, Kyoto 3, Aizu 4, Nara 1). On 124 lots the kerb strip stood more than 3 cm off the
+kerb (31, 75, 15, 3).
+
+**After.** `roadEdgeAt` casts the facade's -Z from a point on the frontage to a line beside the road on the lot's side.
+Each line is drawn the way `infrastructure.ts` draws the kerb: its profile width out along each pose's own normal,
+straight between poses, wrapping on circuits. The road edge, the curb's light (6 mm before the curb's face), the walk's
+front and back, and the frontage's end are each measured on their own line. `poolKerbPieces` cuts the frontage into
+pieces of 2 m or less and breaks them again at every corner of those lines (`roadEdgeKinks`), so each strip is exact
+between its corners. It halves a piece, down to 0.25 m, while the kerb still sags more than 4 mm from the piece's chord. A
+pool whose kerb wanders more than 1.5 m is not built. Where every piece is within 4 mm of the straight strip, round 25's
+faces are built unchanged. Each corner of a piece carries its own metres from the facade, in its print's v with a
+blue of -1 or -2 in the vertex colour (`geometry.ts` `poolMetres`), so neighbouring pieces meet at one light.
+
+Results:
+- No lot has a pool face over the road, and no curb light stands in the curb.
+- No lot lost its pool (Tokyo 121, Kyoto 581, Aizu 247, Nara 25).
+- 471 lots are now laid in pieces (92, 325, 51, 3).
+- Measured strictly (curb light past the curb's face, or a strip outside its bounds), round 25's straight strips missed
+  on 56, 198, 22 and 3 of those lots.
+- Pool faces across a whole course rose from 717 to 5,931 (Tokyo), 2,184 to 11,187 (Kyoto), 840 to 2,829 (Aizu) and 81
+  to 180 (Nara), at two triangles a face. Only the chunks in view are drawn. The draw count is the same (one pool mesh
+  per chunk), and the lit area, the fragment cost, is the same.
+
+The test `no pool face lies over the road or off the kerb on Tokyo, Kyoto, Aizu and Nara` measures every face. It allows
+3 cm on the curb's face and the walk's front, the curb's face never past the curb, the walk's back within 6 cm, and the
+frontage behind the walk's top. `on a bend each strip stands on its own line` holds each corner to its line on a widening
+bend, and each corner's light to its distance.
+
+**Codex review (ultra, read-only) of the whole diff**, all fixed:
+- the curb's light went up to 11 mm into the curb between samples;
+- the profile was scaled from the edge's slope, which is wrong on a widening road;
+- neighbouring pieces met at different light (up to a 24% step);
+- a kerb kink between samples escaped the 1.5 m wander check;
+- NaN bounds were not rejected;
+- a frontage wedge was left off whole;
+- a house's two storeys shared one suite. Suites are now keyed by the floor's height.
+
+It found no regression in the zero gates, cache keys, draw order, circuit wrap, winding or UVs. With level-1 pools and
+suites off, the attributes matched the base revision over 60 lots, and both programs compiled and linked on ANGLE.
+
+### B. The upper floors at night and dusk
+
+**Diagnosis, Tokyo dusk (`tokyo:0.5:0.4`).** The city's night factor there is 0.61. It does not dim ordinary glass. The
+dusk key of `WINDOW_LIGHTS` gives an upper-floor lit share of 0.455 (0.546 for offices) at gain 1.13, fewer and dimmer
+rooms than at night (0.72, 2) or at sunrise (0.5). An office floor whose seed is above about 0.7 also went dark whole,
+because offices shared 78% of a floor's seed. NOW in fact shows more lit squares on the near tower than the target does,
+but they read as an even grid of identical amber squares, where the target shows a few distinct rooms.
+
+**What was built**, in the order of Codex's ranked critique (`codex/critique.md`) and my own baseline notes:
+
+1. **Suites** (`window-suites.ts`). A floor's windows are grouped in runs of 2 to 3 (homes) or 2 to 4 (offices), from
+   hashes of the lot and the floor's height; no draw is taken from the lot's streams. A window's seed is its floor's (offices 0.4), its
+   suite's (0.55; homes 0.92) and its own (0.05; homes 0.08). Rooms come on together with dark stretches between them, and
+   some office floors still go dark whole. Only the glass's and the wall spill's seeds move; the test compares every
+   stream of 32 lots of eight typologies.
+2. **The ladder** (`cityWindowLadder`). 22% of rooms are dim (level 0.42, deep tungsten), 58% ordinary (0.9) and 20%
+   bright (1.2), with the same mean (0.85) as the old 0.7-1 range. 10% more of the lit offices (a third already had round
+   25's paler tone) and 12% of homes burn tubes in a paler warm light, never above the ordinary level. TV-lit homes keep their blue. The wall spill takes the same colour
+   and level.
+3. **The room at medium size** (panes too small for the interiors atlas). Homes show the ceiling's light over the
+   room, curtains drawn on 20% (folds only while a fold spans 6 scene pixels) and frosted glass on 10%. Offices show a
+   ceiling tube over a dark row of desks, with blinds on 28%, half of them half-lowered. Slats under 4 scene pixels are
+   drawn as their mean. Every lit upper pane gets a dark sash and bars at least 1.6 scene pixels wide, faded out under
+   10 scene pixels across. Large panes' atlas rooms take their lamp's colour (lightness kept): the lilac and pink office
+   rooms under the night grade are golden now.
+4. **The dusk lift** (`windowDuskLift`, weight 1 for the city's night 0.4-0.75, 0 by day and at full night). The upper
+   share is raised toward 0.6 and the upper rooms' light by 1.15. At 1.3 the bright rooms went into the tone map's
+   shoulder and read cream, so it was lowered.
+
+**Dropped.** A sill and reveal boost (the window's wall spill ×(1 + w) inside its rectangle) was not visible at full
+frame, nor in native crops at w = 2.5. It was removed from the shader, and `windowLook` is a Vector3.
+
+RESULTS_PLACEHOLDER

@@ -162,9 +162,9 @@ export const wallGi = { value: new THREE.Vector4(.3, .22, .5, .85) };
  * GFX-CITY-2, the upper rooms' ladder (windowLook.x): below `dim` of the rooms' hash a room is lit at `dimLevel`, below
  * `bright` at `level`, the rest at `brightLevel` (the light's last factor; before, .7 to 1 by the old level hash, a mean of
  * .85, which the ladder keeps); of the rest, `officeTubes` of the offices and `homeTubes` of the homes are fluorescent, never
- * above `level`.
+ * above `level` (a third of the offices already burn round 25's paler tone: at .3 more, half the office rooms read cream).
  */
-export const WINDOW_LADDER = { dim: .22, dimLevel: .42, bright: .8, level: .9, brightLevel: 1.2, officeTubes: .3, homeTubes: .12 } as const;
+export const WINDOW_LADDER = { dim: .22, dimLevel: .42, bright: .8, level: .9, brightLevel: 1.2, officeTubes: .1, homeTubes: .12 } as const;
 /** GFX-CITY-2 (windowLook.y): the share of the homes' rooms with curtains drawn, then (up to `frosted`) of frosted glass; of the offices', blinds. */
 export const WINDOW_TREATMENTS = { curtains: .2, frosted: .3, blinds: .28 } as const;
 /** GFX-CITY-2 (windowLook.y): a lit pane's sash and bars, in scene pixels (two to an art cell). */
