@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { TECH_BRANCHES, TECH_NODES, techNode, type PartAudience, type TechNode } from '../src/game/garage-tech';
+import { TECH_BRANCHES, TECH_NODES, forkSibling, techNode, type PartAudience, type TechNode } from '../src/game/garage-tech';
 import { RACE_GAINS } from '../src/game/part-effects';
 import { vehicleSpec } from '../src/game/drive/vehicle';
 import { buildValue, tuneFor } from '../src/game/garage-tech';
@@ -51,11 +51,18 @@ test('each tier is a worse deal than the one before, and tiers are priced alike 
 });
 
 test('every setup fork is a real choice', () => {
-  // Each option is the better buy, in time saved per yen, for the drivers its own tag names.
-  const better = (a: string, b: string, audience: PartAudience) => perYen(techNode(a)!, audience) > perYen(techNode(b)!, audience);
-  for (const [a, b] of [['engine-highrev', 'engine-torque'], ['chassis-touge', 'chassis-rally'], ['body-light', 'body-armor']]) {
-    assert.ok(better(a!, b!, techNode(a!)!.bestFor) && better(b!, a!, techNode(b!)!.bestFor), `${a} / ${b}`);
+  // December 2026 (deliberate change): the engine and chassis options are built for a road (TechNode.road) instead of
+  // a tag. Each saves at least 0.3 s a race more than the other option on its own road, and the other option beats it
+  // by as much somewhere else, so no option dominates and owning both pays on the right nights.
+  for (const node of TECH_NODES.filter(part => part.road !== undefined)) {
+    const sibling = forkSibling(node.id)!, own = audienceGains(report, node.id), other = audienceGains(report, sibling.id);
+    assert.equal(sibling.bestFor, node.bestFor, `${node.id} and ${sibling.id} serve the same drivers`);
+    assert.ok(own[node.road!]! - other[node.road!]! >= 9, `${node.id} on its road: ${own.map(Math.round)} against ${sibling.id} ${other.map(Math.round)}`);
+    assert.ok(TRACKS.some(track => other[track]! - own[track]! >= 9), `${sibling.id} beats ${node.id} somewhere: ${other.map(Math.round)} against ${own.map(Math.round)}`);
   }
+  // The body options serve different drivers: each is the better buy, in time saved per yen, for those its tag names.
+  const better = (a: string, b: string, audience: PartAudience) => perYen(techNode(a)!, audience) > perYen(techNode(b)!, audience);
+  assert.ok(better('body-light', 'body-armor', 'clean') && better('body-armor', 'body-light', 'recovery'), 'body-light / body-armor');
   // Both turbos serve boost users; each must win somewhere.
   const big = report.parts['turbo-big']!.gains, twin = report.parts['turbo-twin']!.gains;
   const cells = AUDIENCE_PROFILES.boost.flatMap(profile => TRACKS.map(track => big[profile]![track]! - twin[profile]![track]!));

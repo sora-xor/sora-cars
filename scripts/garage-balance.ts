@@ -1,6 +1,7 @@
 // Garage tech-tree balance on the local driving model. Run after changing part effects,
 // prices, opponent builds, the reference drivers or the driving model:
-//   npm run balance:garage            measure everything and write tests/fixtures/garage-balance.json
+//   npm run balance:garage            measure everything and write tests/fixtures/garage-balance.json and the cards'
+//                                     seconds, src/game/garage-race-gains.json (about 25-40 min on 15 workers at load 200)
 //   npm run balance:garage -- --quick  a rough pass for iterating on effects; writes tmp/ only
 // Races run on every core (WORKERS=n to change). tests/garage-balance.test.ts and
 // tests/story-pit-balance.test.ts re-run the report's fingerprint races and enforce its limits.
@@ -12,7 +13,7 @@ import { TRACKS } from '../src/game/rules';
 import { CHAPTERS } from '../src/game/story';
 import { AUDIENCE_PROFILES, PROFILES, STORY_TRIES, mean } from '../tests/helpers/garage-drivers';
 import {
-  FIELD_BUILDS, FULL_PLAN, POLICIES, QUICK_PLAN, REPORT_PATH, RESCUE_BUILDS, audienceGains, measureBalance, raceGains, runJob,
+  FIELD_BUILDS, FULL_PLAN, GAINS_PATH, POLICIES, QUICK_PLAN, REPORT_PATH, RESCUE_BUILDS, audienceGains, measureBalance, raceGains, runJob,
   type BalanceReport, type Job, type JobResult, type JobRunner,
 } from '../tests/helpers/garage-balance';
 
@@ -52,7 +53,9 @@ async function main(): Promise<void> {
   const path = quick ? new URL('../tmp/garage-balance-quick.json', import.meta.url) : REPORT_PATH;
   mkdirSync(new URL('.', path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(report, null, 1)}\n`);
-  console.log(`\nWrote ${path.pathname} (${plan.name} plan, ${workers} workers, ${((performance.now() - started) / 60000).toFixed(1)} min).`);
+  // The cards' seconds a race (part-effects.ts RACE_GAINS) come from this file, so a full measurement updates both.
+  if (!quick) writeFileSync(GAINS_PATH, `${JSON.stringify(raceGains(report), null, 0).replace(/\],"/g, '],\n "').replace('{"', '{\n "').replace(']}', ']\n}')}\n`);
+  console.log(`\nWrote ${path.pathname}${quick ? '' : ` and ${GAINS_PATH.pathname}`} (${plan.name} plan, ${workers} workers, ${((performance.now() - started) / 60000).toFixed(1)} min).`);
 }
 
 function print(report: BalanceReport): void {

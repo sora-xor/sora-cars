@@ -1,5 +1,7 @@
 import { arcadeEnvironmentAt, environmentAt } from './environment';
-import { buildValue, fittedParts, partState, storyRivals, techNode, type BranchId, type GarageSave, type RivalStyle, type TechNode } from './garage-tech';
+import type { DriverSkill } from './garage-ai';
+import { TECH_NODES, buildValue, fittedParts, forkSibling, partState, rivalBuild, storyRivals, techNode, STORY_REI, STORY_TORU, type BranchId, type GarageSave, type PartState, type RivalStyle, type TechNode } from './garage-tech';
+import { RACE_GAINS } from './part-effects';
 import { RULES, TRACKS } from './rules';
 import { CHAPTERS, RIVALS, storyGrid, storyObjective, type Bilingual, type StoryChapter } from './story';
 
@@ -44,18 +46,18 @@ export interface CourseTip {
 export const COURSE_TIPS: readonly CourseTip[] = [
   {
     crew: 'yui', branches: ['chassis', 'body'],
-    line: { ja: '箱根はカーブとヘアピンの連続。計算だと、タイヤのグリップと立ち上がりがそのままタイムになる。', en: 'Hakone is bend after bend, and a hairpin. By my numbers, tyre grip and pull out of the corners turn straight into time.' },
-    plan: ['chassis-tyres', 'body-cage', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-rally', 'engine-intake', 'turbo-controller', 'engine-cams', 'engine-torque', 'turbo-intercooler', 'turbo-twin', 'chassis-lsd', 'engine-fulltune', 'turbo-antilag', 'body-windtunnel'],
+    line: { ja: '箱根はカーブとヘアピンの連続。計算だと、タイヤのグリップと立ち上がりがそのままタイムになる。乾いた峠なら峠セッティングと低速トルク。', en: 'Hakone is bend after bend, and a hairpin. By my numbers, tyre grip and pull out of the corners turn straight into time. On a dry pass: the touge setup and the torque spec.' },
+    plan: ['chassis-tyres', 'body-cage', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-touge', 'engine-intake', 'turbo-controller', 'engine-cams', 'engine-torque', 'turbo-intercooler', 'turbo-twin', 'chassis-lsd', 'engine-fulltune', 'turbo-antilag', 'body-windtunnel'],
   },
   {
     crew: 'daichi', branches: ['body', 'chassis'],
-    line: { ja: '港は直線と直角コーナー、それに雨だ。まずはケージとタイヤで足元を固めよう。焦らなくていい。前が空いてから踏もう。', en: 'The harbor is straights, square corners and rain. Firm the car up first: cage, then tyres. No need to rush. Get on the throttle once there’s room ahead.' },
+    line: { ja: '港は直線と直角コーナー、それに雨だ。まずはケージとタイヤで足元を固めよう。雨の夜にはラリーセッティング。焦らなくていい。前が空いてから踏もう。', en: 'The harbor is straights, square corners and rain. Firm the car up first: cage, then tyres. On a wet night, the rally setup. No need to rush. Get on the throttle once there’s room ahead.' },
     plan: ['body-cage', 'chassis-tyres', 'engine-intake', 'turbo-controller', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-rally', 'engine-cams', 'engine-torque', 'turbo-intercooler', 'turbo-twin', 'engine-fulltune', 'chassis-lsd', 'turbo-antilag', 'body-windtunnel'],
   },
   {
     crew: 'jun', branches: ['turbo', 'engine'],
-    line: { ja: '日光は長い直線から上り坂。稼ぎどころは直線だから、ブーストとエンジンだ。親父さんのノートにも、そう書いてある。', en: 'Nikko is a long straight, then the climb. The straight is where the time is, so it’s boost and engine. Your dad’s notebook says the same.' },
-    plan: ['turbo-controller', 'engine-intake', 'body-cage', 'chassis-tyres', 'turbo-intercooler', 'engine-cams', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-rally', 'engine-torque', 'turbo-twin', 'engine-fulltune', 'turbo-antilag', 'chassis-lsd', 'body-windtunnel'],
+    line: { ja: '日光は長い直線から上り坂。稼ぎどころは直線だから、ブーストとエンジン、それも高回転仕様だ。親父さんのノートにも、そう書いてある。', en: 'Nikko is a long straight, then the climb. The straight is where the time is, so it’s boost and engine: the high-rev spec. Your dad’s notebook says the same.' },
+    plan: ['turbo-controller', 'engine-intake', 'body-cage', 'chassis-tyres', 'turbo-intercooler', 'engine-cams', 'engine-highrev', 'chassis-coilovers', 'body-bumpers', 'body-armor', 'chassis-touge', 'turbo-twin', 'engine-fulltune', 'turbo-antilag', 'chassis-lsd', 'body-windtunnel'],
   },
 ];
 export const courseTip = (trackId: number): CourseTip => {
@@ -65,13 +67,14 @@ export const courseTip = (trackId: number): CourseTip => {
 };
 /** The first step of the course plan the car still lacks: a part to buy (still shown
  * when unaffordable, to save up for), or a stored setup option to swap back in for
- * free. A fork the player settled on the other option is respected.
+ * free. Setup options belong to roads, so a plan asks for its course's option even when
+ * the car already owns the other one: bought then, it goes into storage and the next
+ * pick swaps it in, and the other option waits in storage for its own road.
  */
 export function nextPick(save: GarageSave, trackId: number): TechNode | null {
   for (const id of courseTip(trackId).plan) {
     const node = techNode(id)!, state = partState(save, id);
     if (state === 'stored') return node;
-    if (state === 'fitted' || node.fork && save.owned.some(owned => techNode(owned)!.fork === node.fork)) continue;
     if (state === 'available' || state === 'short') return node;
   }
   return null;
@@ -82,6 +85,13 @@ export interface PitRival {
   /** Purchase order, or null for a stock car. */
   readonly style: RivalStyle | null;
   readonly value: number;
+  /** The car's fitted parts in purchase order, and those new since the rival's previous race. */
+  readonly parts: readonly string[];
+  readonly added: readonly string[];
+  readonly skill: DriverSkill;
+  /** The crew's read of the car and the driver tonight, and how to answer it; empty with equal cars, when the race
+   * runs the practice drivers in stock cars. */
+  readonly read: readonly Bilingual[];
 }
 export interface PitBriefing {
   readonly chapter: StoryChapter;
@@ -98,9 +108,30 @@ export interface PitBriefing {
 }
 /** As `storyRivals` builds them: Rei Sorashiro boost, Toru Amamiya power. */
 const STORY_RIVAL_SLOTS = [
-  { slot: 5, rival: RIVALS[0]!, style: 'boost', stand: { ja: '港のドライバー', en: 'HARBOR DRIVER' } },
-  { slot: 7, rival: RIVALS[1]!, style: 'power', stand: { ja: 'SORAゲスト', en: 'SORA GUEST' } },
+  { slot: 5, rival: RIVALS[0]!, style: 'boost', budgets: STORY_REI, stand: { ja: '港のドライバー', en: 'The harbor driver' } },
+  { slot: 7, rival: RIVALS[1]!, style: 'power', budgets: STORY_TORU, stand: { ja: 'SORAのゲスト', en: 'The SORA guest' } },
 ] as const;
+const BOOST_PARTS = new Set(['turbo-controller', 'turbo-intercooler', 'turbo-big', 'turbo-twin', 'turbo-antilag']);
+/** What the crew can tell from a rival's car and driving before tonight's race: whether its setup options suit the
+ * road, how the driver uses the boost (and whether that changed), and one way to answer it. Built only from what the
+ * race will use: the rival's fitted parts and its AI driver. */
+export function rivalRead(name: Bilingual, parts: readonly string[], skill: DriverSkill, before: DriverSkill, trackId: number): Bilingual[] {
+  const lines: Bilingual[] = [];
+  if (!parts.length) lines.push({ ja: `${name.ja}はノーマル車。`, en: `${name.en} races a stock car.` });
+  for (const id of parts) {
+    const node = techNode(id)!, sibling = forkSibling(id);
+    if (node.road === trackId) lines.push({ ja: `${name.ja}の${node.name.ja}は今夜の道向き。`, en: `${name.en}’s ${node.name.en.toLowerCase()} suits tonight’s road.` });
+    else if (sibling?.road === trackId) lines.push({ ja: `${name.ja}の${node.name.ja}は今夜の道向きじゃない。`, en: `${name.en}’s ${node.name.en.toLowerCase()} is the wrong setup for tonight.` });
+  }
+  if (skill === 'club') lines.push({ ja: `${name.ja}はブーストを使わない。`, en: `${name.en} never fires the boost.` });
+  else if (before === 'club') lines.push({ ja: `今夜の${name.ja}は本気だ。前が空けばブーストで抜きに来る。`, en: `Tonight ${name.en} drives flat out, and boosts past once the road ahead clears.` });
+  else lines.push({ ja: `${name.ja}は前が空くとブーストで抜きに来る。`, en: `${name.en} boosts past as soon as the road ahead clears.` });
+  const boosts = skill !== 'club' && parts.some(id => BOOST_PARTS.has(id));
+  if (trackId === 2 && boosts) lines.push({ ja: '直線でブーストが来る。満タンで直線に入ろう。', en: 'Expect a burst on the straight: arrive there with a full tank.' });
+  else if (trackId === 0 && !parts.some(id => techNode(id)!.road === 0)) lines.push({ ja: '箱根のコーナーなら勝てる。立ち上がりで前に出よう。', en: 'Hakone’s bends are where to take them: get ahead on the way out.' });
+  else if (trackId === 1 && !parts.includes('chassis-rally')) lines.push({ ja: '雨の区間で差が出る。', en: 'The wet stretches are where you’ll catch them.' });
+  return lines;
+}
 const plainName = (name: Bilingual): Bilingual => ({ ja: name.ja.replace(/（.*?）/, ''), en: name.en });
 /** `chapterIndex` is the chapter's place in play order. Street-race chapters have no pre-race garage. */
 export function pitBriefing(chapterIndex: number, save: GarageSave): PitBriefing {
@@ -110,9 +141,36 @@ export function pitBriefing(chapterIndex: number, save: GarageSave): PitBriefing
   return {
     chapter, trackId, conditions: courseConditions(trackId), objective: storyObjective(chapterIndex), tip: courseTip(trackId), pick: nextPick(save, trackId),
     build: save.stock ? 0 : buildValue(fittedParts(save)),
-    rivals: STORY_RIVAL_SLOTS.map(({ slot, rival, style, stand }) => {
-      const value = save.stock ? 0 : rivals[slot]!.value;
-      return { name: grid[slot] === rival.name.ja ? plainName(rival.name) : stand, style: value ? style : null, value };
+    rivals: STORY_RIVAL_SLOTS.map(({ slot, rival, style, budgets, stand }) => {
+      const value = save.stock ? 0 : rivals[slot]!.value, name = grid[slot] === rival.name.ja ? plainName(rival.name) : stand;
+      const parts = save.stock ? [] : rivalBuild(style, (budgets[chapter.id] ?? 0) * 1000);
+      const previous = chapter.id > 0 && !save.stock ? rivalBuild(style, (budgets[chapter.id - 1] ?? 0) * 1000) : parts;
+      const skill = save.stock ? 'club' : rivals[slot]!.skill, before = chapter.id > 0 && !save.stock ? storyRivals(chapter.id - 1, 8, 6)[slot]!.skill : skill;
+      return { name, style: value ? style : null, value, parts, added: parts.filter(id => !previous.includes(id)), skill, read: save.stock ? [] : rivalRead(name, parts, skill, before, trackId) };
     }),
   };
+}
+
+/** One setup fork as tonight's road sees it: both options, what each saves on this course (seconds a race, signed),
+ * and which is the pick here. */
+export interface SetupChoice {
+  readonly fork: string;
+  readonly options: readonly { readonly node: TechNode; readonly state: PartState; readonly tonight: number }[];
+  /** The option that saves the most on tonight's course. */
+  readonly best: string;
+}
+export function setupSheet(save: GarageSave, trackId: number): SetupChoice[] {
+  const forks = [...new Set(TECH_NODES.flatMap(node => node.fork ? [node.fork] : []))];
+  return forks.map(fork => {
+    const options = TECH_NODES.filter(node => node.fork === fork).map(node => ({ node, state: partState(save, node.id), tonight: RACE_GAINS[node.id]![trackId]! }));
+    const best = options.reduce((a, b) => b.tonight > a.tonight ? b : a).node.id;
+    return { fork, options, best };
+  });
+}
+/** Seconds the crew's pick saves on tonight's course: for a setup option swapped in, against the option it replaces.
+ * Null with equal cars, when no part changes the race. */
+export function pickGain(save: GarageSave, pick: TechNode, trackId: number): number | null {
+  if (save.stock) return null;
+  const sibling = forkSibling(pick.id), gain = RACE_GAINS[pick.id]![trackId]!;
+  return sibling && partState(save, sibling.id) === 'fitted' ? Math.round((gain - RACE_GAINS[sibling.id]![trackId]!) * 10) / 10 : gain;
 }

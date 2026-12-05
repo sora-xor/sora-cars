@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TECH_BRANCHES, TECH_NODES, buildValue, buyPart, fittedParts, newGarage, partState, rivalBuild, storyRivals, STORY_REI, STORY_TORU, techNode, type GarageSave } from '../src/game/garage-tech';
+import { TECH_BRANCHES, TECH_NODES, buildValue, buyPart, fitPart, fittedParts, newGarage, partState, rivalBuild, storyRivals, STORY_REI, STORY_TORU, techNode, type GarageSave } from '../src/game/garage-tech';
 import { CHAPTERS, CREW, chapterPosition, storyObjective } from '../src/game/story';
 import { COURSE_TIPS, courseConditions, nextPick, pitBriefing } from '../src/game/story-pit';
 import { purchasable } from './helpers/garage-drivers';
@@ -41,12 +41,14 @@ test('the crew pick walks the course plan, around choices the player made', () =
   // An unaffordable pick is still the pick: the briefing shows how much more to save.
   assert.equal(nextPick(owning(hakone.slice(0, 3)), 0)!.id, hakone[3]);
   assert.equal(partState(owning(hakone.slice(0, 3)), hakone[3]!), 'short');
-  // Owning the other fork option settles that fork; the plan moves on.
+  // December 2026 (deliberate change): owning the other fork option no longer settles the fork. The setup options are
+  // built for roads, so the crew still suggests tonight's option, bought and fitted, to own both and re-fit per road.
   const highrev = owning(['engine-intake', 'engine-cams', 'engine-highrev', 'chassis-tyres', 'chassis-coilovers', 'turbo-controller', 'turbo-intercooler', 'turbo-big']);
   assert.ok(harbor.includes('engine-torque'));
-  for (let save = highrev, pick = nextPick(save, 1); pick; save = owning([...save.owned, pick.id]), pick = nextPick(save, 1)) {
-    assert.notEqual(pick.id, 'engine-torque');
-  }
+  const take = (save: GarageSave, id: string) => { const next = partState(save, id) === 'stored' ? save : buyPart({ ...save, money: 1e6 }, id); return partState(next, id) === 'stored' ? fitPart(next, id) : next; };
+  const walked: string[] = [];
+  for (let save = highrev, pick = nextPick(save, 1); pick && walked.length < 20; save = take(save, pick.id), pick = nextPick(save, 1)) walked.push(pick.id);
+  assert.ok(walked.includes('engine-torque') && walked.length < 20, walked.join());
   assert.equal(nextPick(owning(harbor), 1), null, 'a finished plan has no pick');
   // Both setup options owned, the drift one bought first and still fitted: the harbor pick swaps the rally setup in.
   const both = owning([...harbor.slice(0, harbor.indexOf('chassis-rally')), 'chassis-touge', 'chassis-rally']);
@@ -61,7 +63,7 @@ test('the pre-race briefing states the goal and how far the rivals have tuned', 
   const first = pitBriefing(0, newGarage());
   assert.equal(first.chapter, CHAPTERS[0]);
   assert.deepEqual(first.objective, storyObjective(0));
-  assert.deepEqual(first.rivals.map(rival => [rival.name.en, rival.style, rival.value]), [['HARBOR DRIVER', null, 0], ['SORA GUEST', null, 0]]);
+  assert.deepEqual(first.rivals.map(rival => [rival.name.en, rival.style, rival.value]), [['The harbor driver', null, 0], ['The SORA guest', null, 0]]);
   assert.equal(first.pick!.id, COURSE_TIPS[CHAPTERS[0]!.trackId!]!.plan[0]);
 
   for (const [chapter, story] of CHAPTERS.entries()) {
