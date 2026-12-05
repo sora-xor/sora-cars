@@ -7,12 +7,12 @@ import type * as THREE from 'three';
 import { buildShopPeople, SHOP_PEOPLE_ROWS } from '../scripts/build-r25-shop-people';
 import { buildLot, SHOP_BOARD_WORDS } from '../src/game/three/period-city/buildings';
 import { CityMeshBuilder, type CityMaterialKey } from '../src/game/three/period-city/geometry';
-import { boardSize, KERB_TRADE_WORDS, kerbSigns, kerbWord, shortWord, tenantWords, UPSTAIRS_WORDS } from '../src/game/three/period-city/kerb-signs';
+import { boardSize, FASCIA_BOARD_WORDS, KERB_TRADE_WORDS, kerbSigns, kerbWord, shortWord, tenantWords, UPSTAIRS_WORDS } from '../src/game/three/period-city/kerb-signs';
 import type { PeriodDistrict, PeriodLot, PeriodTypology } from '../src/game/three/period-city/layout';
 import { SHOP_PEOPLE, SHOP_ROOM_DECLARATIONS, SHOP_ROOM_KINDS, SHOP_ROOM_LEAST_WIDTH, SHOP_ROOM_TRACE, SHOP_ROOM_WINDOW, shopRoom, shopRoomDay, shopRoomFit, shopRoomKind }
   from '../src/game/three/period-city/shop-rooms';
 import { LOBBY_TILE_TALLEST, SHOP_TILES, shopArt, shopTileLayout } from '../src/game/three/period-city/shop-tiles';
-import { printSlice, SIGN_COUNTS, SIGN_REGIONS, signIndex, signPrint, verticalIndex, verticalWord, verticalWordSlice } from '../src/game/three/period-city/signs';
+import { fasciaTitle, printSlice, SIGN_COUNTS, SIGN_REGIONS, signIndex, signPrint, verticalIndex, verticalWord, verticalWordSlice } from '../src/game/three/period-city/signs';
 import { SPRITE_CELL, spriteRow } from '../src/game/three/period-city/street-sprites';
 
 const { PNG } = pngjs;
@@ -159,8 +159,8 @@ function build(lots: readonly PeriodLot[], signs: typeof SIGN_REGIONS.kyoto | nu
 const attributes = (geometry: THREE.BufferGeometry | undefined) => geometry
   ? [...Object.entries(geometry.attributes).map(([name, a]) => [name, Array.from(a.array as ArrayLike<number>)] as const), ['index', Array.from(geometry.getIndex()!.array)] as const] : [];
 
-/** The sliced prints a kerb board may show: the shops' own trades, the trades the atlas prints a word for, the upstairs tenants. */
-const boardWords = [...new Set([...Object.values(SHOP_BOARD_WORDS), ...Object.values(KERB_TRADE_WORDS).flat(), ...UPSTAIRS_WORDS])].map(word => {
+/** The sliced prints a kerb board may show: the shops' own trades, the trades the atlas prints a word for, the fascias' words, the upstairs tenants. */
+const boardWords = [...new Set([...Object.values(SHOP_BOARD_WORDS), ...Object.values(KERB_TRADE_WORDS).flat(), ...Object.values(FASCIA_BOARD_WORDS), ...UPSTAIRS_WORDS])].map(word => {
   const index = verticalIndex(word), slice = verticalWordSlice(index, 16, .3);
   return printSlice(signPrint('vertical', index), slice[0], slice[1]);
 });
@@ -178,16 +178,26 @@ test('round twenty-five city: a kerb board prints the shop\'s trade in its stree
     assert.ok(!['日光', '箱根', '倉庫', '海運', '運送', '冷蔵'].includes(word));
   }
   const at = (trade: string, region: typeof SIGN_REGIONS.kyoto | null, showa = false, roll = 0) =>
-    verticalWord(kerbWord(trade, -1, showa, region?.vertical ?? null, SIGN_COUNTS.vertical, verticalIndex, roll));
-  assert.equal(kerbWord('ramen', 7, true, null, SIGN_COUNTS.vertical, verticalIndex, .5), 7, 'a named trade keeps its word');
+    verticalWord(kerbWord(trade, -1, '', showa, region?.vertical ?? null, SIGN_COUNTS.vertical, verticalIndex, roll));
+  assert.equal(kerbWord('ramen', 7, '寿司 政', true, null, SIGN_COUNTS.vertical, verticalIndex, .5), 7, 'a named trade keeps its word');
   assert.equal(at('kimono', SIGN_REGIONS.kyoto), '西陣織');
-  assert.equal(kerbWord('kimono', -1, false, SIGN_REGIONS.aizu.vertical, SIGN_COUNTS.vertical, verticalIndex, .5), -1, 'no Nishijin in Aizu');
+  assert.equal(kerbWord('kimono', -1, '', false, SIGN_REGIONS.aizu.vertical, SIGN_COUNTS.vertical, verticalIndex, .5), -1, 'no Nishijin in Aizu');
   assert.equal(at('lacquer', SIGN_REGIONS.aizu), '会津塗');
   assert.equal(at('pickles', SIGN_REGIONS.nara), '奈良漬');
   assert.equal(at('wagashi', SIGN_REGIONS.kyoto), '京菓子');
   assert.equal(at('wagashi', null), '饅頭', 'Tokyo: the original set only');
   for (let roll = 0; roll < 1; roll += .01) assert.ok(UPSTAIRS_WORDS.includes(at('greengrocer', null, true, roll)));
-  assert.equal(kerbWord('pottery', -1, false, SIGN_REGIONS.kyoto.vertical, SIGN_COUNTS.vertical, verticalIndex, .5), -1);
+  assert.equal(kerbWord('pottery', -1, '', false, SIGN_REGIONS.kyoto.vertical, SIGN_COUNTS.vertical, verticalIndex, .5), -1);
+  // A front with no word of its own takes its fascia's (a pottery front under 寄木細工 箱根堂 hangs 寄木), before any tenant's.
+  assert.equal(verticalWord(kerbWord('pottery', -1, '寄木細工 箱根堂', false, null, SIGN_COUNTS.vertical, verticalIndex, .5)), '寄木');
+  assert.equal(verticalWord(kerbWord('greengrocer', -1, '小林薬局', true, null, SIGN_COUNTS.vertical, verticalIndex, .5)), '薬局');
+  assert.equal(verticalWord(kerbWord('tea', -1, '喫茶 白鳥', false, SIGN_REGIONS.nara.vertical, SIGN_COUNTS.vertical, verticalIndex, .5)), '茶舗', 'the trade first');
+  const titles = new Set(Array.from({ length: SIGN_COUNTS.fascia + 16 }, (_, i) => fasciaTitle(i)));
+  for (const [title, word] of Object.entries(FASCIA_BOARD_WORDS)) {
+    assert.ok(titles.has(title), title);
+    assert.equal(verticalWord(verticalIndex(word)), word);
+    assert.ok(title.includes(word) || (word === '酒蔵' && title.startsWith('酒造')) || word === '寄木' || word === '墨', `${title} → ${word}`);
+  }
 });
 
 test('round twenty-five city: the kerb boards add signs and their brackets only, turned up and down the street, at the eye line and the kerb', () => {

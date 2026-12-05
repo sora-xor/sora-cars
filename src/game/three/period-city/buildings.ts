@@ -34,6 +34,8 @@ interface Context {
   tile: number;
   /** Round 25: the stretch of the frontage (local X) the pavement furniture took, or null (kerbBoards stands clear of it). */
   pavement: readonly [number, number] | null;
+  /** Round 25: the title on the painted shop's fascia ('' none): its kerb boards carry its word where the painting's trade has none. */
+  fascia: string;
 }
 
 // Period palettes (sRGB). Kanda's mortar and small tiles, Marunouchi's
@@ -699,7 +701,7 @@ function flankWall(x: Context, w: number, d: number, from: number): void {
 function paintShop(x: Context, title: string, set: ShopTileSet = 'showa'): void {
   const bay = x.shop;
   if (!bay) return;
-  x.shop = null;
+  x.shop = null; x.fascia = title;
   const { lot } = x, street = SHOPPING.has(lot.district) || NIGHTLIFE.has(lot.district);
   const shut = !bay.open && !(street && hashInts(lot.seed, 2021, 13) % 100 < 70);
   // Kyoto's, Nara's, Aizu's and the post towns' shop-houses are often timber fronts.
@@ -834,9 +836,10 @@ function kerbBoards(x: Context, w: number, eave: number, flags: boolean): void {
   const { b, lot, toward } = x;
   if (x.tile < 0 || SHOP_ROOM_KINDS[x.tile] !== 1 || w < 3.6) return;
   const own = seeded(hashInts(lot.seed, 2512, 5)), tile = SHOP_TILES[x.tile]!, named = SHOP_BOARD_WORDS[tile.id];
-  // The shop's own trade, or an upstairs tenant's over a Shōwa front; never a place name or another shop's trade.
-  const word = kerbWord(tile.id, named ? signIndex('vertical', named) : -1, tile.set === 'showa', b.signs?.vertical ?? null, SIGN_COUNTS.vertical,
-    verticalIndex, own());
+  // The shop's own trade (its painting's, else its fascia's), or an upstairs tenant's over a Shōwa front; never a place name
+  // or another shop's trade.
+  const word = kerbWord(tile.id, named ? signIndex('vertical', named) : -1, x.fascia, tile.set === 'showa', b.signs?.vertical ?? null,
+    SIGN_COUNTS.vertical, verticalIndex, own());
   if (word < 0) return;
   const slice = verticalWordSlice(word, 16, .3), print = printSlice(signPrint('vertical', word), slice[0], slice[1]);
   // Kyoto's, Nara's and Aizu's boards hang in timber, Tokyo's in black steel.
@@ -1043,7 +1046,7 @@ function kura(x: Context): void {
     // The shop's name on a black board over the door (看板), gold lettering.
     const shop = pickSign(x.b.signs, 'fascia', x.extra);
     fascia(x, -w / 2 + pier + .15, w / 2 - pier - .15, shopTop + .05, ground - .08, signPrint('fascia', shop));
-    if (painted) x.tile = shopTiles(x, -w / 2 + pier, w / 2 - pier, shopTop, SHOP_ART_Z, fasciaTitle(shop), 'trad', shopSeed, 1.2);
+    if (painted) { x.fascia = fasciaTitle(shop); x.tile = shopTiles(x, -w / 2 + pier, w / 2 - pier, shopTop, SHOP_ART_Z, x.fascia, 'trad', shopSeed, 1.2); }
     if (detail === 2) shopNoren(x, shop, -w / 2 + pier, w / 2 - pier, shopTop);
   } else if (painted) shopTiles(x, -w / 2 + pier, w / 2 - pier, shopTop, SHOP_ART_Z, '', 'trad', shopSeed, 1.2);
   // A small tiled pent roof (下屋) over the shop front.
@@ -2073,7 +2076,7 @@ export function buildLot(b: CityMeshBuilder, lot: PeriodLot, fixtures: CityFixtu
     b.colour.set('#8f8a80'); b.box('stone', -lot.width / 2, lot.width / 2, -lift - .4, 0, 0, lot.depth, 'bt');
   }
   const x: Context = { b, lot, random, extra: seeded(lot.seed ^ 0x2f6b1d3c), detail: lot.row === 1 ? 2 : lot.row === 2 ? 1 : 0,
-    toward: lot.side < 0 ? -1 : 1, fixtures, shop: null, tile: -1, pavement: null };
+    toward: lot.side < 0 ? -1 : 1, fixtures, shop: null, tile: -1, pavement: null, fascia: '' };
   b.pattern = WALL_PATTERN.plain;
   BUILDERS[lot.typology](x);
   b.pattern = WALL_PATTERN.plain;

@@ -27,6 +27,15 @@ export const KERB_TRADE_WORDS: Readonly<Record<string, readonly string[]>> = { w
   pickles: ['漬物', '奈良漬'], fans: ['扇子'], tofu: ['豆腐', '湯葉'], sweets: ['甘味', '饅頭'], brushes: ['筆', '墨'], lacquer: ['会津塗'],
   kimono: ['西陣織'], incense: ['仏具'] };
 /**
+ * The word for a shop's fascia title (signs.ts FASCIA_WORDS and its regional set), for a painted front whose trade has
+ * no word of its own: the board then agrees with the shop's name over the door (寄木細工 箱根堂 → 寄木).
+ */
+export const FASCIA_BOARD_WORDS: Readonly<Record<string, string>> = { '喫茶 白鳥': '喫茶', '中華料理 龍門': '中華', '寿司 政': '寿司',
+  'そば処 長寿庵': 'そば', 'やきとり 鳥八': 'やきとり', '松風書店': '書店', '丸山時計店': '時計', '小林薬局': '薬局', '千代田歯科': '歯科',
+  '九段不動産': '不動産', '神田カメラ': 'カメラ', 'レコード 音楽堂': 'レコード', '純喫茶 夕凪': '喫茶', '居酒屋 さくら': '居酒屋', '旅館 山水': '旅館',
+  '湯波 日光堂': '湯波', '寄木細工 箱根堂': '寄木', '京漬物 花よし': '漬物', '甘味処 まつ乃': '甘味', '京扇子 白梅堂': '扇子', '茶舗 宇治園': '茶舗',
+  '会津塗 漆器 塗師屋': '会津塗', '酒造 鶴の井': '酒蔵', '奈良漬 森の屋': '奈良漬', '奈良墨 古梅堂': '墨' };
+/**
  * A Shōwa shop front whose trade the atlas has no word for hangs an upstairs tenant's board, as such streets do (2F 麻雀,
  * a clinic, a pawnbroker): never another shop's trade or a place name (日光 over a Tokyo greengrocer, round 25's first
  * cut). A traditional front with no word of its own hangs none.
@@ -47,16 +56,19 @@ export function boardSize(slice: readonly [number, number], width: number, talle
 
 /**
  * The word index a shop's kerb boards print: its own trade's word (`named`, an index), else the first of its trade's
- * KERB_TRADE_WORDS the street's `pool` holds (no pool: the original `originals` signs), else an upstairs tenant's for a
- * Shōwa front (`roll` in 0..1 picks it), else -1 for no boards.
+ * KERB_TRADE_WORDS the street's `pool` holds (no pool: the original `originals` signs), else its `fascia` title's word
+ * (drawn from the street's own fascias), else an upstairs tenant's for a Shōwa front (`roll` in 0..1 picks it), else -1
+ * for no boards.
  */
-export function kerbWord(trade: string, named: number, showa: boolean, pool: readonly number[] | null, originals: number,
+export function kerbWord(trade: string, named: number, fascia: string, showa: boolean, pool: readonly number[] | null, originals: number,
   indexOf: (word: string) => number, roll: number): number {
   if (named >= 0) return named;
   for (const word of KERB_TRADE_WORDS[trade] ?? []) {
     const index = indexOf(word);
     if (pool ? pool.includes(index) : index < originals) return index;
   }
+  const titled = FASCIA_BOARD_WORDS[fascia];
+  if (titled) return indexOf(titled);
   return showa ? indexOf(UPSTAIRS_WORDS[Math.min(UPSTAIRS_WORDS.length - 1, Math.floor(roll * UPSTAIRS_WORDS.length))]!) : -1;
 }
 
