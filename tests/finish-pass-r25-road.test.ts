@@ -194,7 +194,8 @@ test('round twenty-five (road): the composite returns at duty 0 before any other
   render();
   const shader = material(COMPOSITE).material.fragmentShader;
   assert.match(shader, /uniform sampler2D roadGlow;/);
-  const body = shader.slice(shader.indexOf('vec3 roadGlowStrokes('));
+  const start = shader.indexOf('vec3 roadGlowStrokes(');
+  const body = shader.slice(start, shader.indexOf('\n}\n', start) + 2);
   const early = body.indexOf('if (stroke.z <= 0.) return vec3(0.);');
   assert.ok(early > 0 && early < body.indexOf('textureLod(roadGlow'), 'the settings row is read first');
   // Inside the fine road's between, after the shoulder strokes, never through a car's mirror; never darker.
@@ -202,7 +203,7 @@ test('round twenty-five (road): the composite returns at duty 0 before any other
   assert.ok(shoulder > 0 && call > shoulder && call < shader.indexOf('reflection = mix(between, streak, cover);'));
   assert.match(shader, /if \(!carGroundMirror\) \{\s*vec3 strokes = roadGlowStrokes\(cell, world, depth, cosine\);\s*if \(artLuminance\(strokes\) > 0\.\) between = max\(between, strokes\);/);
   // Anchored to the asphalt (the road's travel and the lateral anchoring), with a seamless wrap of the travel.
-  assert.match(body, /float along = dot\(rel, vec3\(groundAcross\.z, 0\., -groundAcross\.x\)\) \+ stroke\.x \+ stroke\.y;/);
+  assert.match(body, /float ahead = dot\(rel, vec3\(groundAcross\.z, 0\., -groundAcross\.x\)\);\s*float along = ahead \+ stroke\.x \+ stroke\.y;/);
   assert.match(body, /float across = dot\(rel, groundAcross\.xyz\) \+ groundAcross\.w;/);
   assert.ok(body.includes(`${ROAD_GLOW_PERIOD * 64}.`));
   // At speed a stroke is several frames of travel long, and never splits below that.
