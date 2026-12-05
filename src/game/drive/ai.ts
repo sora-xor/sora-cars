@@ -218,6 +218,9 @@ const MOVE_OVER = 8;
 const DEFEND_BEND = 1 / 250;
 /** Ticks after a defence (or a choice not to defend) before the driver considers another. */
 const DEFEND_REST = 90;
+/** A defender covers the inside but leaves this much of the usable road (m) to the edge: no room for a car there, and
+ * no risk of running onto the verge on the way over. */
+const DEFEND_ROOM = 1.2;
 /** Deterministic per-race dice: the race's seed, the driver, a place on the road and a purpose. */
 function dice(seed: number, slot: number, place: number, purpose: number): number {
   let h = (Math.imul(seed, 374761393) + Math.imul(slot + 1, 668265263) + Math.imul(place, 2246822519) + Math.imul(purpose, 3266489917)) >>> 0;
@@ -332,7 +335,7 @@ export class DriveAI {
     const racing = lineOffset(line, course, car.s + lookahead);
     const width = Math.max(0.3, sampleCourse(course, car.s + lookahead).halfWidth - 1.15);
     let lateral = racing + skill.lane;
-    if (memory.defence) lateral = racing + (memory.defence.side * (width - 0.3) - racing) * (0.6 + 0.4 * style.defend);
+    if (memory.defence) lateral = racing + (memory.defence.side * Math.max(0, width - DEFEND_ROOM) - racing) * (0.6 + 0.4 * style.defend);
     let blocked: DriveCar | null = null, blockedGap = Infinity;
     const window = Math.max(18, speed * 1.1) * (0.8 + 0.4 * style.attack);
     for (const other of race.cars) {
@@ -345,7 +348,7 @@ export class DriveAI {
     }
     // Pace: how much of the tyres the driver uses, and how hard it brakes, in this bend.
     let corner = skill.corner, effort = skill.brake;
-    if (bend?.mistake === Mistake.Late) { corner = Math.min(1.04, skill.corner + 0.1 * severity); effort = skill.brake * (1 - 0.25 * severity); }
+    if (bend?.mistake === Mistake.Late) { corner = Math.min(1, skill.corner + 0.08 * severity); effort = skill.brake * (1 - 0.25 * severity); }
     else if (bend?.mistake === Mistake.Early) corner = skill.corner * (1 - 0.1 * severity);
     let passing = false, ceiling = Infinity;
     if (blocked) {
@@ -359,15 +362,15 @@ export class DriveAI {
           for (let ahead = 10; ahead <= 120 && inside === 0; ahead += 5) { const k = sampleCourse(course, car.s + ahead).kappa; if (Math.abs(k) > DEFEND_BEND) inside = Math.sign(k); }
         }
         lateral = inside > 0 ? right : inside < 0 ? left : clearLeft && (!clearRight || Math.abs(left - car.d) <= Math.abs(right - car.d)) ? left : right;
-        // Alongside into a bend: brake later, by the driver's attack.
-        if (blockedGap < 6 && !bend?.mistake) { corner = Math.min(0.99, corner + 0.02 * style.attack); effort = Math.min(0.97, effort * (1 + 0.15 * style.attack)); }
+        // Alongside into a bend (overlapping, already out of its wake): brake later, by the driver's attack.
+        if (blockedGap < 6 && Math.abs(car.d - blocked.d) > 1.9 && !bend?.mistake) { corner = Math.min(0.99, corner + 0.02 * style.attack); effort = Math.min(0.97, effort * (1 + 0.15 * style.attack)); }
       }
       // No way past: hold back and match its speed, braking hard if it has stopped or spun.
       else ceiling = Math.max(0, blocked.u) * 0.95 + Math.sqrt(2 * 9 * Math.max(0, blockedGap - 7));
     }
     // Target speed: the slowest corner within braking reach. Defending the inside of a bend, the driver plans for the
     // tighter inside line.
-    const grip = spec.grip * effects.grip * (rain ? spec.rainGrip : 1), inside = memory.defence ? width - 0.3 : 0;
+    const grip = spec.grip * effects.grip * (rain ? spec.rainGrip : 1), inside = memory.defence ? Math.max(0, width - DEFEND_ROOM) : 0;
     const curvature = inside > 0
       ? (ahead: number) => { const k = Math.abs(sampleCourse(course, car.s + ahead).kappa); return Math.max(line.curvature[lineIndex(line, course, car.s + ahead)]!, k / Math.max(0.3, 1 - k * inside)); }
       : (ahead: number) => line.curvature[lineIndex(line, course, car.s + ahead)]!;

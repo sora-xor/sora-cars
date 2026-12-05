@@ -40,20 +40,26 @@ export function driverStyle(name: string): DriverStyle {
 /** Street-race chapters run equal cars, so the grid's pace is the drivers' own, and it rises through the acts. Until
  * 2026-12-05 every street chapter raced the practice field (two aces and three pros): no naive keyboard player, nor
  * the garage's rookie reference driver, could podium Irohazaka, the story's first street race, and even the regular
- * reference finished it sixth. Now in Act 1 the crew are club racers and one local regular is a pro; in Act 2 Daichi
- * pushes like a pro and so do Rei and the first host; in Act 3 Ren and Daichi are pros, Rei too, and the host club
- * brings its ace (output/dec05/gameplay/notes.md has the before/after table). */
+ * reference finished it sixth. Now Act 1 has one host regular to chase (a pro) and Daichi at club pace, and the rest of
+ * the crew and the other host are still learning the mountain (novice); in Act 2 Daichi pushes like a pro and so do Rei
+ * and the first host; in Act 3 Ren and Daichi are pros, Rei too, and the host club brings its ace
+ * (output/dec05/gameplay/notes.md has the before/after table). A fixed field per chapter: nobody slows down or speeds
+ * up for the player. */
 export function streetStoryField(act: number, names: readonly string[]): DriverSkill[] {
   let guest = 0;
   return names.map((name, slot) => {
     const id = driverId(name);
     const local = id === 'local' ? guest++ : -1;
-    const level: keyof typeof DRIVER_SKILLS = id === 'local'
-      ? (act >= 3 ? 'ace' : act === 2 ? local === 0 ? 'pro' : 'club' : local === 1 ? 'pro' : 'club')
+    const level: StreetLevel = id === 'local'
+      ? (act >= 3 ? 'ace' : act === 2 ? local === 0 ? 'pro' : 'club' : local === 1 ? 'pro' : 'novice')
       : id === 'rei' || id === 'toru' ? 'pro'
-      : id === 'daichi' && act >= 2 || id === 'ren' && act >= 3 ? 'pro' : 'club';
-    return { ...DRIVER_SKILLS[level], lane: STREET_LANES[slot % STREET_LANES.length]!, style: driverStyle(name) };
+      : act === 1 ? id === 'daichi' ? 'club' : 'novice'
+      : id === 'daichi' || id === 'ren' && act >= 3 ? 'pro' : 'club';
+    return { ...STREET_SKILLS[level], lane: STREET_LANES[slot % STREET_LANES.length]!, style: driverStyle(name) };
   });
 }
+/** The AI tiers, and below club a driver new to a mountain road: about 4% slower through Irohazaka's bends. */
+const STREET_SKILLS = { ...DRIVER_SKILLS, novice: { corner: 0.8, brake: 0.65, lane: 0, boostAt: 1001, drift: false } } as const satisfies Record<string, DriverSkill>;
+type StreetLevel = keyof typeof STREET_SKILLS;
 /** Street races spread the field across the road. */
 export const STREET_LANES = [0, 0.4, -0.4, 0.8, -0.2, -0.8, 0.2, 0.6] as const;
