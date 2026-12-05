@@ -28,8 +28,9 @@ const windows = { value: new THREE.Vector4(0, 0, 0, 0) };
  */
 export const windowLook = { value: new THREE.Vector3(1, 1, 1) };
 /** The upper floors at dusk (windowLook.z): Tokyo's dusk lit .455 of them at 1.13, fewer and dimmer than at night or sunrise.
- * The gain stays low: at 1.3 the bright rooms went into the tone map's shoulder and read cream (world.ts WINDOW_LIGHTS). */
-export const WINDOW_DUSK = { share: .6, gain: 1.15 } as const;
+ * The gain stays low: at 1.3, and still at 1.15 with the ladder's bright rooms at 1.2, they went into the tone map's shoulder
+ * and read cream (world.ts WINDOW_LIGHTS). */
+export const WINDOW_DUSK = { share: .6, gain: 1.05 } as const;
 /** How far the city's night factor (cityNight) stands at dusk: 1 from .4 to .75 (the dusk scenes: .52-.63), 0 by day and at full night (1.08). */
 export function windowDuskWeight(night: number): number {
   return THREE.MathUtils.smoothstep(night, .15, .4) * (1 - THREE.MathUtils.smoothstep(night, .75, 1));
@@ -164,7 +165,7 @@ export const wallGi = { value: new THREE.Vector4(.3, .22, .5, .85) };
  * .85, which the ladder keeps); of the rest, `officeTubes` of the offices and `homeTubes` of the homes are fluorescent, never
  * above `level` (a third of the offices already burn round 25's paler tone: at .3 more, half the office rooms read cream).
  */
-export const WINDOW_LADDER = { dim: .22, dimLevel: .42, bright: .8, level: .9, brightLevel: 1.2, officeTubes: .1, homeTubes: .12 } as const;
+export const WINDOW_LADDER = { dim: .22, dimLevel: .42, bright: .8, level: .95, brightLevel: 1.05, officeTubes: .1, homeTubes: .12 } as const;
 /** GFX-CITY-2 (windowLook.y): the share of the homes' rooms with curtains drawn, then (up to `frosted`) of frosted glass; of the offices', blinds. */
 export const WINDOW_TREATMENTS = { curtains: .2, frosted: .3, blinds: .28 } as const;
 /** GFX-CITY-2 (windowLook.y): a lit pane's sash and bars, in scene pixels (two to an art cell). */
