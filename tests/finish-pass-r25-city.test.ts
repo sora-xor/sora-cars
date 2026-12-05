@@ -20,6 +20,8 @@ import { SHOP_PEOPLE, SHOP_ROOM_DECLARATIONS, SHOP_ROOM_KINDS, SHOP_ROOM_LEAST_W
 import { LOBBY_TILE_TALLEST, SHOP_TILES, shopArt, shopTileLayout } from '../src/game/three/period-city/shop-tiles';
 import { COMMON_VERTICAL_SIGNS, fasciaTitle, printSlice, SIGN_COUNTS, SIGN_REGIONS, signIndex, signPrint, verticalIndex, verticalWord, verticalWordSlice } from '../src/game/three/period-city/signs';
 import { SPRITE_CELL, spriteRow } from '../src/game/three/period-city/street-sprites';
+import { WINDOW_DUSK, WINDOW_LADDER, WINDOW_SASH, WINDOW_TREATMENTS, windowDuskLift, windowDuskWeight, windowLook } from '../src/game/three/period-city/materials';
+import { SUITE_RUN, SUITE_SHARES, suiteRuns, suiteSeed, windowSuites } from '../src/game/three/period-city/window-suites';
 
 const { PNG } = pngjs;
 /** three.js CustomBlending; ZeroFactor 200, OneFactor 201. */
@@ -513,4 +515,103 @@ test('GFX-CITY-2: no pool face lies over the road or off the kerb on Tokyo, Kyot
     report.push(`${id}: ${before} lots pooled before (${strayBefore} off the kerb or over the road), ${pooled} now, ${pieced} laid in pieces`);
   }
   console.log(report.join('\n'));
+});
+
+test('GFX-CITY-2: the window look\'s defaults; the dusk lift\'s off value is the share and light before', () => {
+  assert.deepEqual(windowLook.value.toArray(), [1, 1, 1, 1]);
+  assert.equal(windowSuites.value, 1);
+  assert.deepEqual(WINDOW_DUSK, { share: .6, gain: 1.3 });
+  assert.equal(WINDOW_SASH, 1.6);
+  // The ladder's thresholds and levels in order; its ordinary room as bright as round 25's brightest.
+  assert.ok(WINDOW_LADDER.dim < WINDOW_LADDER.bright && WINDOW_LADDER.bright < 1);
+  assert.ok(WINDOW_LADDER.dimLevel < WINDOW_LADDER.level && WINDOW_LADDER.level < WINDOW_LADDER.brightLevel);
+  assert.ok(WINDOW_TREATMENTS.curtains < WINDOW_TREATMENTS.frosted && WINDOW_TREATMENTS.blinds < .5);
+  // Off: the share clamped and the upper floors' light 1, whatever the night.
+  for (const upper of [-.2, 0, .3, .455, .5, .72, 1, 1.4]) for (const night of [0, .2, .5, .61, .9, 1.08])
+    assert.deepEqual(windowDuskLift(upper, night, 0), [Math.min(1, Math.max(0, upper)), 1]);
+  // The weight: nothing by day or at full night, all of it over the dusk scenes' night (.52-.63).
+  assert.equal(windowDuskWeight(0), 0); assert.equal(windowDuskWeight(.15), 0); assert.equal(windowDuskWeight(1.08), 0);
+  for (const night of [.4, .52, .61, .63, .75]) assert.equal(windowDuskWeight(night), 1);
+  // Tokyo's dusk (.455 lit at .61) comes up to .6 at 1.3; a share above .6 is never lowered; full night is untouched.
+  const [share, gain] = windowDuskLift(.455, .61, 1);
+  assert.ok(Math.abs(share - .6) < 1e-12 && Math.abs(gain - 1.3) < 1e-12);
+  assert.deepEqual(windowDuskLift(.9, .61, 1), [.9, 1.3]);
+  assert.deepEqual(windowDuskLift(.72, 1.08, 1), [.72, 1]);
+  assert.deepEqual(windowDuskLift(.455, 0, 1), [.455, 1]);
+});
+
+test('GFX-CITY-2: every look is gated on its own component, so 0 reads the window as before', async () => {
+  const materials = await source('game/three/period-city/materials.ts');
+  // Wired to the live values in the walls and the glass; both programs' keys moved.
+  assert.equal(materials.split('shader.uniforms.cityWindowLook = windowLook; shader.uniforms.cityUpperGain = upperGain;').length, 3);
+  assert.ok(materials.includes('material.customProgramCacheKey = () => `${name}-v20`;'));
+  assert.ok(materials.includes("'period-city-window-glass-v18'"));
+  assert.ok(materials.includes('upperGain.value = liftGain;') && materials.includes('const [lit, liftGain] = windowDuskLift(upper, signs, windowLook.value.z);'));
+  // The ladder (x), the room look, sash and warm atlas (y) and the sill (w) each only under their component above 0.
+  assert.ok(materials.includes('if (cityWindowLook.x > 0. && upperRoom > .5) {\n            vec4 ladder = cityWindowLadder(seed, kind, tone);'));
+  assert.ok(materials.includes('if (cityWindowLook.y > 0. && upperRoom > .5 && room < 1.) {'));
+  assert.ok(materials.includes('if (cityWindowLook.y > 0. && upperRoom > .5)\n              inside = mix('));
+  assert.ok(materials.includes('if (cityWindowLook.y > 0. && upperRoom > .5) {\n            float edge ='));
+  assert.ok(materials.includes('if (cityWindowLook.w > 0. && cityGiKind < 1.5) cityGiSpilled *= 1. + cityWindowLook.w'));
+  // Without the ladder the room's level is round 25's, and the light is times the dusk gain (1 when off) on the upper rooms only.
+  assert.ok(materials.includes('roomLevel = mix(.7, 1., level);'));
+  assert.ok(materials.includes('totalEmissiveRadiance += glow * cityWindows.y * roomLevel * (upperRoom > .5 ? cityUpperGain : 1.);'));
+  // The spill: round 23's tone without the ladder, times the gain; a shop front's untouched.
+  assert.ok(materials.includes('vec3 cityGiSpilled = cityWindowSpill(vCitySpill.w, cityGiKind) * (cityWindowLit(vCitySpill.w, cityGiKind)'));
+  assert.ok(materials.includes('if (kind > 1.5) return tone;\n  if (cityWindowLook.x > 0.) {'));
+  assert.ok(materials.includes('  return tone * cityUpperGain;\n}'));
+});
+
+test('GFX-CITY-2: a floor\'s windows run in suites of two to four, their seeds close within a suite', () => {
+  for (const office of [false, true]) {
+    const [least, most] = office ? SUITE_RUN.office : SUITE_RUN.home, shares = office ? SUITE_SHARES.office : SUITE_SHARES.home;
+    assert.ok(Math.abs(shares[0] + shares[1] + shares[2] - 1) < 1e-12);
+    for (let seed = 1; seed < 400; seed += 7) for (const columns of [1, 2, 3, 5, 8, 13]) {
+      const runs = suiteRuns(seed * 7919, 401, seed % 9, columns, office);
+      assert.equal(runs.length, columns);
+      assert.equal(runs[0], 0);
+      const lengths: number[] = [];
+      runs.forEach((suite, i) => {
+        if (i > 0) assert.ok(suite === runs[i - 1] || suite === runs[i - 1]! + 1);
+        lengths[suite] = (lengths[suite] ?? 0) + 1;
+      });
+      // Every suite but the last (cut at the floor's end) is a whole run.
+      lengths.slice(0, -1).forEach(length => assert.ok(length >= least && length <= most, `${length}`));
+      assert.ok(lengths.at(-1)! <= most);
+      // One floor seed: a suite's windows lie within their own share of each other; the seed stays in [0, 1).
+      const floorSeed = (seed % 13) / 13, seeds = runs.map((suite, i) => suiteSeed(seed * 7919, 401, seed % 9, suite, floorSeed, ((i * 37 + seed) % 100) / 100, office));
+      seeds.forEach(s => assert.ok(s >= 0 && s < 1));
+      for (let i = 1; i < columns; i++) if (runs[i] === runs[i - 1]) assert.ok(Math.abs(seeds[i]! - seeds[i - 1]!) < shares[2] + 1e-12);
+    }
+  }
+});
+
+test('GFX-CITY-2: suites move only the windows\' seeds (the glass\'s and the wall spill\'s), never a vertex', () => {
+  const lots = ([['zakkyo', 'kanda', 9.5, 6], ['office', 'office', 24, 9], ['mansion', 'residential', 16, 5], ['machiya', 'town', 8, 2], ['hotel', 'town', 18, 7],
+    ['ryokan', 'onsen', 14, 3], ['shophouse', 'kanda', 7, 3], ['ministry', 'government', 30, 6]] as const)
+    .flatMap(([typology, district, width, storeys], k) => Array.from({ length: 4 }, (_, j) => lot(typology, district, 7100 + k * 97 + j * 13, width, storeys)));
+  const was = windowSuites.value;
+  let off: Map<CityMaterialKey, THREE.BufferGeometry>, on: Map<CityMaterialKey, THREE.BufferGeometry>;
+  try {
+    windowSuites.value = 0; off = build(lots, null, 0, 0);
+    windowSuites.value = 1; on = build(lots, null, 0, 0);
+  } finally { windowSuites.value = was; }
+  assert.deepEqual([...on.keys()], [...off.keys()]);
+  let moved = 0;
+  for (const key of off.keys()) {
+    const a = attributes(on.get(key)), b = attributes(off.get(key));
+    assert.deepEqual(a.map(([name]) => name), b.map(([name]) => name), key);
+    a.forEach(([name, values], i) => {
+      const before = b[i]![1];
+      if (name !== 'cityWindow' && name !== 'citySpill') { assert.deepEqual(values, before, `${key} ${name}`); return; }
+      // cityWindow is (seed, kind), citySpill (x, y, kind, seed): only the seed moves.
+      const stride = name === 'cityWindow' ? 2 : 4, seedAt = name === 'cityWindow' ? 0 : 3;
+      assert.equal(values.length, before.length);
+      values.forEach((value, j) => {
+        if (j % stride !== seedAt) assert.equal(value, before[j], `${key} ${name} ${j}`);
+        else if (value !== before[j]) moved++;
+      });
+    });
+  }
+  assert.ok(moved > 100, `${moved} seeds moved`);
 });

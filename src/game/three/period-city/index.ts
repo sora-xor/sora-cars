@@ -6,11 +6,12 @@ import { farLights } from './far-lights';
 import { cityWires } from './wires';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
-import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi } from './materials';
+import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi, windowLook } from './materials';
 import { shedSignAbove, shopArt } from './shop-tiles';
 import { shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
 import { kerbSigns, tenantWords } from './kerb-signs';
 import { shopPoolLight, shopPools } from './shop-light';
+import { windowSuites } from './window-suites';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
@@ -119,6 +120,18 @@ export class PeriodCity {
     shopPools.value = next;
     this.rebuild();
   }
+  /** GFX-CITY-2 (window-suites.ts): 1 lights the upper floors suite by suite (runs of two to four windows sharing a seed); 0 seeds every
+   * window as before. Setting it rebuilds the chunks. */
+  get windowSuites(): number { return windowSuites.value; }
+  set windowSuites(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === windowSuites.value) return;
+    windowSuites.value = next;
+    this.rebuild();
+  }
+  /** GFX-CITY-2 (materials.ts windowLook), live: x the rooms' brightness and colour ladder, y the room drawn at medium size, the sash and
+   * warm atlas rooms, z the dusk lift, w the window light on its reveals and sill. 0 in each as before. */
+  get windowLook(): THREE.Vector4 { return windowLook.value; }
   /** The pools' light, live (shop-light.ts shopPoolLight): x at the facade, y its fall to the kerb, z the ends' fade, w the kerb face's share. */
   get shopPoolLight(): THREE.Vector4 { return shopPoolLight.value; }
   /** Round 25 (kerb-signs.ts): 1 gives each panel of a stacked tenant sign a whole name; 0 the slices of round 24. Setting it rebuilds the chunks. */

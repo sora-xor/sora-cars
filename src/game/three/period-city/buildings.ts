@@ -7,6 +7,7 @@ import { boxIndex, COMMON_VERTICAL_SIGNS, fasciaTitle, lanternIndex, NEON_COUNTS
 import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-signs';
 import { roadEdgeAt, shopPool, shopPools, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
+import { suiteRuns, suiteSeed, windowSuites } from './window-suites';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
 import { LOBBY_LEVEL, LOBBY_WARMTH, SHOP_TILES, shedSignAbove, shopArt, shopBays, shopTileIndex, type ShopTileSet } from './shop-tiles';
@@ -158,8 +159,10 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
   const yEdge = (floor: number) => floor <= 0 ? floors[0]! : floor > top ? floors[top + 1]! : (headAt(floor - 1) + sillAt(floor)) / 2;
   for (let floor = 0; floor < floors.length - 1; floor++) {
     const y0 = floors[floor]!, y1 = floors[floor + 1]!, ws = sillAt(floor), wh = headAt(floor);
-    // Offices work late floor by floor: their panes share most of a floor's seed.
-    const floorSeed = random(), shared = f.kind === WINDOW_KIND.office ? .78 : .25;
+    // Offices work late floor by floor: their panes share most of a floor's seed. GFX-CITY-2: and rooms light suite by suite
+    // (window-suites.ts), from hashes of the lot (no draw from its streams).
+    const floorSeed = random(), shared = f.kind === WINDOW_KIND.office ? .78 : .25, office = f.kind === WINDOW_KIND.office;
+    const suites = windowSuites.value > 0 ? suiteRuns(x.lot.seed, 401, floor, columns.length, office) : null;
     b.colour.copy(f.wall);
     if (!rooms) { b.front('wall', x0, x1, y0, ws, 0); b.front('wall', x0, x1, wh, y1, 0); }
     let edge = x0;
@@ -176,7 +179,9 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
         b.colour.copy(f.wall);
         if (room) b.front('wall', room.x0, room.x1, room.y0, room.y1, 0); else b.front('wall', a, c, ws, wh, 0);
       } else {
-        opening(x, f, a, c, ws, wh, mullions, f.kind, floorSeed * shared + random() * (1 - shared), room);
+        const own = random();
+        opening(x, f, a, c, ws, wh, mullions, f.kind, suites ? suiteSeed(x.lot.seed, 401, floor, suites[column]!, floorSeed, own, office)
+          : floorSeed * shared + own * (1 - shared), room);
         // An air conditioner under some upper windows of the frontage, as the cutscenes hang them under nearly every
         // flat's window (refine round 4); chosen by a hash of the lot, floor and window, so no draw from its streams.
         if (x.detail === 2 && floor > 0 && c - a > 1 && (hashInts(x.lot.seed, floor, column, 61) >>> 0) % 100 < (f.kind === WINDOW_KIND.office ? 8 : 22))
@@ -262,9 +267,11 @@ function lowFlankGrid(x: Context, f: Facade, w: number, d: number, h: number, ke
   const draw = seeded(hashInts(lot.seed, 1986, 983)), shared = f.kind === WINDOW_KIND.office ? .78 : .3;
   for (const s of [-1, 1] as const) for (let k = 1; k < storeys; k++) {
     const y = k * floor + Math.min(.9, floor * .3), top = Math.min(y + 1.4, (k + 1) * floor - .45, h - .45);
-    const floorSeed = draw();
+    const floorSeed = draw(), office = f.kind === WINDOW_KIND.office;
+    const suites = windowSuites.value > 0 ? suiteRuns(lot.seed, 403 + s, k, columns, office) : null;
     for (let i = 0; i < columns; i++) {
-      const z = .8 + (d - 1.6) * (i + .5) / columns, seed = floorSeed * shared + draw() * (1 - shared);
+      const z = .8 + (d - 1.6) * (i + .5) / columns, own = draw();
+      const seed = suites ? suiteSeed(lot.seed, 403 + s, k, suites[i]!, floorSeed, own, office) : floorSeed * shared + own * (1 - shared);
       if ((keep < 1 && draw() > keep) || top - y < .9) continue;
       b.window = [seed, f.kind]; b.colour.copy(f.glass);
       b.side('glass', s * (w / 2 + .035), z - .65, z + .65, y, top, s);
@@ -324,10 +331,12 @@ function flankGrid(x: Context, f: Facade, w: number, d: number, h: number, board
   if (h < 10 || columns < 1) return;
   for (const s of [-1, 1] as const) {
     const own = s === board?.side, draw = own ? seeded(hashInts(x.lot.seed, 1986, 977)) : extra;
-    for (let y = 3.2; y + 1.4 < h - 1; y += 3.2) {
-      const floorSeed = draw();
+    for (let y = 3.2, floor = 0; y + 1.4 < h - 1; y += 3.2, floor++) {
+      const floorSeed = draw(), office = f.kind === WINDOW_KIND.office;
+      const suites = windowSuites.value > 0 ? suiteRuns(x.lot.seed, 407 + s, floor, columns, office) : null;
       for (let i = 0; i < columns; i++) {
-        const z = .8 + (d - 1.6) * (i + .5) / columns, seed = floorSeed * shared + draw() * (1 - shared);
+        const z = .8 + (d - 1.6) * (i + .5) / columns, mine = draw();
+        const seed = suites ? suiteSeed(x.lot.seed, 407 + s, floor, suites[i]!, floorSeed, mine, office) : floorSeed * shared + mine * (1 - shared);
         if (keep < 1 && draw() > keep) continue;
         if (own && z + .7 > board!.z0 - .4 && z - .7 < board!.z1 + .4 && y + 1.4 > board!.y0 - .5 && y < board!.y1 + .5) continue;
         b.window = [seed, f.kind]; b.colour.copy(f.glass);
