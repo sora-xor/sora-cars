@@ -279,7 +279,7 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
   };
   // The four-decimal sample site also identifies the vertex within a chunk.
   // Use the first emitted coordinates and height for that chunk, including clipped edges.
-  type Batch = { local: Map<Site, number>; positions: number[]; indices: number[]; beyond: number[] };
+  type Batch = { local: Map<Site, number>; positions: number[]; indices: number[]; canopy: number[] };
   const batches = new Map<string, Batch>();
   for (const cell of cells) {
     const x = (Math.floor(cell / 65536) - 32768) * GRID, z = (cell % 65536 - 32768) * GRID;
@@ -306,7 +306,7 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
         const strips = piece.filter(v => at(v.p).sample.strip).length;
         const key = `${strips >= 2 ? 'strip' : 'bank'}:${Math.floor(x / CHUNK)}:${Math.floor(z / CHUNK)}`;
         let batch = batches.get(key);
-        if (!batch) { batch = { local: new Map(), positions: [], indices: [], beyond: [] }; batches.set(key, batch); }
+        if (!batch) { batch = { local: new Map(), positions: [], indices: [], canopy: [] }; batches.set(key, batch); }
         for (const v of piece) {
           const site = at(v.p);
           let index = batch.local.get(site);
@@ -314,14 +314,18 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
             index = batch.local.size;
             batch.local.set(site, index);
             batch.positions.push(v.p.x, v.y, v.p.z);
-            batch.beyond.push(site.sample.beyond ?? NaN);
+            // Round twenty-five: the banks' canopy share, by the vertex's own ground. A vertex on the strip or a flat
+            // side (a quay, the harbour) carries none whichever material its triangle takes, so a bank triangle with a
+            // corner on flat ground thins its crowns out to that corner instead of painting them on up to the edge it
+            // shares with the flat ground's triangles: a hard diagonal there (Harbor Run, the round's Codex review).
+            batch.canopy.push(site.sample.strip ? 0 : terrainCanopyAt(site.sample.beyond ?? NaN));
           }
           batch.indices.push(index);
         }
       }
     }
   }
-  for (const [key, { positions, indices, beyond }] of batches) {
+  for (const [key, { positions, indices, canopy: shares }] of batches) {
     const strip = key.startsWith('strip:');
     const normals = new Array<number>(positions.length).fill(0), uvs: number[] = [], colors: number[] = [], blends: number[] = [];
     const canopy: number[] = [];
@@ -334,7 +338,7 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
       colors.push(shade * 1.015, shade, shade * .97);
       blends.push(.25 + noise(vx * .12 - 83, vz * .12 + 27) * .35, .12 + noise(vx * .25 + 17, vz * .25 - 91) * .76);
       // Round twenty-five: the banks' canopy beyond the verge (none on the strip's material).
-      canopy.push(strip ? 0 : terrainCanopyAt(beyond[i / 3]!));
+      canopy.push(strip ? 0 : shares[i / 3]!);
     }
     for (let i = 0; i < indices.length; i += 3) {
       const [a, b, c] = [indices[i]! * 3, indices[i + 1]! * 3, indices[i + 2]! * 3];

@@ -102,3 +102,34 @@ test('overlapping, repeated and separated terrain discs cover each grid tile exa
     material.dispose();
   }
 });
+
+test('flat ground carries no canopy in either material, so the banks’ crowns thin out to it instead of ending at a triangle edge', () => {
+  // A straight road north, a quay's flat ground on one side from 100 m to 200 m, wooded banks everywhere else.
+  const poses = Array.from({ length: 76 }, (_, i) => pose(0, i * 4, 0, i * 4, 4));
+  const field = createArcadeGroundField(poses, (p, side) => ({ edge: Infinity, flat: side > 0 && p >= 100 && p <= 200 }));
+  const strip = new MeshBasicMaterial(), bank = new MeshBasicMaterial();
+  const ground = createArcadeGround(poses, field, { strip, bank });
+  try {
+    let flatCornersOfBanks = 0, crowned = 0;
+    const shares = new Map<string, number>();
+    for (const mesh of ground.children as Mesh[]) {
+      const position = mesh.geometry.getAttribute('position'), canopy = mesh.geometry.getAttribute('terrainCanopy');
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i), z = position.getZ(i), share = canopy.getX(i), sample = field.sample(x, z);
+        if (mesh.material === strip) { assert.equal(share, 0, 'no canopy on the strip’s material'); continue; }
+        if (sample.strip) {
+          if (sample.beyond! > 34) flatCornersOfBanks++;
+          assert.equal(share, 0, `a bank triangle's corner on flat ground at (${x}, ${z}), ${sample.beyond!.toFixed(1)} m out`);
+        } else if (share === 1) crowned++;
+        // One share per place across the banks' chunks.
+        const key = `${x.toFixed(2)},${z.toFixed(2)}`, seen = shares.get(key);
+        if (seen === undefined) shares.set(key, share); else assert.equal(share, seen);
+      }
+    }
+    assert.ok(flatCornersOfBanks > 0, 'some bank triangles reach a corner well out on the flat ground');
+    assert.ok(crowned > 100, 'the wooded banks still stand under full crowns');
+  } finally {
+    for (const chunk of ground.children) (chunk as Mesh).geometry.dispose();
+    strip.dispose(); bank.dispose();
+  }
+});
