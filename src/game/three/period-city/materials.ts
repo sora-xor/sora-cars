@@ -5,6 +5,8 @@ import { awningAtlas } from './awnings';
 import { neonAtlasTexture, signAtlas, VNEON_BOTTOM_V, VNEON_TOP_V } from './signs';
 import { HALL_BAY, type CityMaterialKey } from './geometry';
 import { SHOP_TILE_GRID } from './shop-tiles';
+import { SHOP_ROOM_DECLARATIONS, SHOP_ROOM_TRACE, shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
+import { shopPoolMaterial } from './shop-light';
 import { sharePavingUniforms } from '../paving-joints';
 import { MAPLE_LEAF_GLSL } from '../maple-leaf-glsl';
 import { decorateWorldGi, shareWorldGiUniforms, WORLD_GI_GLSL } from '../world-gi';
@@ -38,6 +40,8 @@ export function setPeriodCityLighting(upper: number, ground: number, gain: numbe
   if (signMaterial) signMaterial.emissiveIntensity = signs * .6;
   if (neonMaterial) neonMaterial.emissiveIntensity = signs * 1.6 + lampGain * .25;
   bannerGlow.value = signs * .12; cityNight.value = Math.max(0, signs);
+  // Round 25: the shop fronts' light pools add nothing by day, so they are not drawn then (shop-light.ts).
+  if (shared) shared.pool.visible = cityNight.value > 0;
 }
 
 /**
@@ -835,6 +839,8 @@ export const shopHallDay = { value: 0 };
 export const enamelSignGlow = { value: .25 };
 /** 1 once the daylight shop-front atlas has loaded (round 22); until then, and if it fails, the night painting serves. */
 const shopDayLoaded = { value: 0 };
+/** 1 once the shop customers' sprites (round 25, shop-rooms.ts) have loaded. */
+const shopPeopleLoaded = { value: 0 };
 /** Set when the shop-front atlas cannot be loaded: the city then builds its ground floors without it (index.ts). */
 export const shopTilesFailed = { value: false };
 /**
@@ -843,7 +849,7 @@ export const shopTilesFailed = { value: false };
  * also the shop's own light, on whenever a shop window with the face's seed is (the vertex colour's red, as the glass
  * takes it; green scales it, blue warms it), with the white-hot cores well above the rest. Hidden until the atlas has loaded.
  */
-function shopTileMaterial(url: string | undefined, dayUrl?: string): THREE.MeshStandardMaterial {
+function shopTileMaterial(url: string | undefined, dayUrl?: string, peopleUrl?: string): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9, metalness: 0 });
   material.name = 'period-city-shop-fronts'; material.visible = false;
   material.userData.ready = Promise.resolve();
@@ -864,18 +870,31 @@ function shopTileMaterial(url: string | undefined, dayUrl?: string): THREE.MeshS
     // Bound only through the shader's uniforms: named here so the race's warm-up uploads it (shader-warmup.ts).
     material.userData.warmTextures = [day];
   } else settleDay();
+  // Round 25: the people standing inside the shops (shop-rooms.ts). Without them the rooms stand empty.
+  let people: THREE.Texture | null = null;
+  if (peopleUrl) {
+    people = new ManagedTextureLoader().load(peopleUrl, () => { shopPeopleLoaded.value = 1; });
+    people.colorSpace = THREE.SRGBColorSpace; people.name = 'SORA shop customers';
+    material.userData.warmTextures = [...(material.userData.warmTextures ?? []), people];
+  }
   material.userData.ready = Promise.all([night, dayReady]).then(() => undefined);
   material.onBeforeCompile = shader => {
+    shader.uniforms.cityShopRoom = shopRoom; shader.uniforms.cityShopRoomFit = shopRoomFit; shader.uniforms.cityShopRoomDay = shopRoomDay; shader.uniforms.cityShopPeople = { value: people }; shader.uniforms.cityShopPeopleReady = shopPeopleLoaded;
     shader.uniforms.cityWindows = windows; shader.uniforms.cityNight = cityNight; shader.uniforms.cityShopLight = shopTileLight;
     shader.uniforms.cityShopDayMap = { value: day }; shader.uniforms.cityShopDay = shopTileDay; shader.uniforms.cityShopDayLoaded = shopDayLoaded;
     shader.uniforms.cityWallGoldenCut = wallGoldenCut; shader.uniforms.cityShopHall = shopHallDay; shader.uniforms.cityShopWall = shopWallLight;
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `uniform vec4 cityWindows; uniform float cityNight; uniform vec4 cityShopLight;
 uniform sampler2D cityShopDayMap; uniform vec4 cityShopDay; uniform float cityShopDayLoaded; uniform float cityWallGoldenCut; uniform float cityShopHall;
-uniform vec3 cityShopWall;\nvoid main() {`)
+uniform vec3 cityShopWall;\n${SHOP_ROOM_DECLARATIONS}\nvoid main() {`)
       .replace('#include <map_fragment>', '')
-      .replace('#include <color_fragment>', /* glsl */ `
+      .replace('#include <color_fragment>', /* glsl */ `${SHOP_ROOM_TRACE}
       vec4 shopPaint = texture2D(map, vMapUv, cityShopLight.w);
+      // Round 25: seen into its room (shop-rooms.ts), the painting is the back wall, flanked by shelves, tubes and floor,
+      // and a customer may stand between. A figure's own colour is held under a lamp's (a white shirt is no light).
+      if (srInside) shopPaint.rgb = srRoomColour(map, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srKind, srSide, cityShopRoom.w, srAa);
+      vec3 srFigure = srPerson.rgb * min(1., .5 / max(dot(srPerson.rgb, vec3(.2126, .7152, .0722)), 1e-3));
+      if (srPerson.a > 0.) shopPaint.rgb = srFigure;
       float shopLum = dot(shopPaint.rgb, vec3(.2126, .7152, .0722));
       // The painting's light parts are the shop's own light; its darks are the unlit front and every silhouette.
       float shopGlow = smoothstep(.02, .2, shopLum), shopCore = smoothstep(.72, .95, shopLum);
@@ -895,7 +914,16 @@ uniform vec3 cityShopWall;\nvoid main() {`)
       // The daylight atlas is read only while its weight is above 0: the weight comes from uniforms alone, so the branch
       // is the same for every fragment of the frame, and at full night no fragment samples the second atlas (review of
       // round 22: every shop fragment read it at zero weight).
-      if (shopDayWeight > 0.) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb * cityShopDay.z, shopDayness);`)
+      if (shopDayWeight > 0.) {
+        // Read with implicit derivatives in this uniform branch, before the per-fragment choice of a room (review of round 25).
+        vec3 shopDayFlat = texture2D(cityShopDayMap, vMapUv, cityShopLight.w).rgb;
+        vec3 shopDayPaint = srInside ? srRoomColour(cityShopDayMap, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srKind, srSide, cityShopRoom.w, srAa) : shopDayFlat;
+        // A room seen from the sunlit street is darker than the street, darker still toward its back.
+        if (srInside) shopDayPaint *= cityShopRoomDay * mix(1., .88, srPerson.a > 0. ? .5 : clamp(-srAt.z / max(srDepthM, .01), 0., 1.));
+        // A customer by day: in the shop's own warm light, a little lifted (a dark suit read as a hole in the room).
+        if (srPerson.a > 0.) shopDayPaint = (srFigure * 1.1 + .05) * vec3(1.1, 1., .86) * mix(1., cityShopRoomDay, .4);
+        diffuseColor.rgb = mix(diffuseColor.rgb, shopDayPaint * cityShopDay.z, shopDayness);
+      }`)
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
       // The vertex colour's blue warms the light toward the street's amber (an office hall's white stone and ceiling panels).
       // cityShopDay.y: the share of the lit room's light kept in daylight; the lamps' own cores keep all of theirs.
@@ -915,14 +943,14 @@ uniform vec3 cityShopWall;\nvoid main() {`)
 reflectedLight.directDiffuse *= (1. - clamp(cityNight, 0., 1.) * cityShopLight.z) * (1. - cityWallGoldenCut * cityShopDay.w * shopDayness);
 reflectedLight.indirectDiffuse *= 1. - clamp(cityNight, 0., 1.) * .7;`);
   };
-  material.customProgramCacheKey = () => 'period-city-shop-fronts-v10';
+  material.customProgramCacheKey = () => 'period-city-shop-fronts-v12';
   return material;
 }
 
 let shared: Record<CityMaterialKey, THREE.Material> | undefined;
 /** One set of materials for every chunk; `interiorsUrl` gives the lit windows their rooms, `shopfrontsUrl` the painted shop fronts and
  * `shopfrontsDayUrl` the same fronts painted in daylight. */
-export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, shopfrontsUrl?: string, shopfrontsDayUrl?: string): Record<CityMaterialKey, THREE.Material> {
+export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, shopfrontsUrl?: string, shopfrontsDayUrl?: string, shopPeopleUrl?: string): Record<CityMaterialKey, THREE.Material> {
   if (shared) return shared;
   const wall = pigmented(new THREE.MeshStandardMaterial({ vertexColors: true, ...scannedSurface('beige_wall_001'),
     normalScale: new THREE.Vector2(.8, .8), roughness: .96, metalness: 0 }), [0.339758, 0.262138, 0.188094], 'period-city-wall');
@@ -1003,6 +1031,8 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, sh
   decorateWorldGi(ground, { fill: 1.2, shops: 1, lamps: 1, key: 'ground-v2' });
   shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
     floodlit: floodlitMaterial(), neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
-    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(shopfrontsUrl, shopfrontsDayUrl) };
+    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl),
+    pool: shopPoolMaterial(cityNight) };
+  shared.pool.visible = cityNight.value > 0;
   return shared;
 }

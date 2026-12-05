@@ -7,7 +7,7 @@ import type { SignPools } from './signs';
  * painted street-level shop fronts (shop-tiles.ts): the current print is the tile's atlas rectangle, the current colour
  * its light (red: the seed that decides when it is lit, as a window's; green: its light's level; blue: how far it is warmed). */
 export type CityMaterialKey = 'wall' | 'stone' | 'roof' | 'metal' | 'glass' | 'sign' | 'lamp' | 'water' | 'ground' | 'floodlit' | 'neon' | 'flag' | 'awning'
-  | 'shop' | 'tsuiji' | 'leaf';
+  | 'shop' | 'pool' | 'tsuiji' | 'leaf';
 /** World-scale texture size per material; glass and print use their own UVs. */
 const SURFACE_METRES: Partial<Record<CityMaterialKey, number>> = { wall: 3, stone: 2, roof: 2, metal: 1.5, water: 6, ground: 4, floodlit: 3, tsuiji: 3 };
 export type Vec3 = readonly [number, number, number];
