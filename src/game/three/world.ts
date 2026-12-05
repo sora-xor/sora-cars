@@ -2117,6 +2117,7 @@ export class RaceWorld {
     // Round 25: the pixel finish's haze carries the distance into the painted sky's own horizon (pixel-art/atmosphere.ts).
     this.paintedSky.racingHorizon(this.hazeToward, this.hazeAway);
     this.pixelArt.setAtmosphere(this.paintedSun, this.hazeToward, this.hazeAway, THREE.MathUtils.smoothstep(daylight, .3, .9));
+    this.pixelArt.setDaylight(daylight);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.invalidateShaderWarmup();

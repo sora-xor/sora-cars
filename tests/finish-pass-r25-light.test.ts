@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { aerialHaze, ATMOSPHERE_DEFAULTS, displayToOklab } from '../src/game/three/pixel-art/atmosphere';
+import { FINISH_LIGHT_CANDIDATE, FINISH_LIGHT_DEFAULTS, framingAmount, framingDim, RIM_LAMPS } from '../src/game/three/pixel-art/finish-light';
 import { LINEWORK_DEFAULTS } from '../src/game/three/pixel-art/linework';
 import { createPixelArtPass } from '../src/game/three/pixel-art/pass';
 import { DAWN_SUN, dawnSunLight, snapShadowTarget, type SunLightState } from '../src/game/three/sun-light';
 import { createPaintedSky } from '../src/poc/painted-sky';
 
-interface Draw { material: THREE.RawShaderMaterial; target: THREE.WebGLRenderTarget | null; graded: THREE.Texture | null }
+interface Draw {
+  material: THREE.RawShaderMaterial; target: THREE.WebGLRenderTarget | null; graded: THREE.Texture | null; image: THREE.Texture | null;
+}
 
 /** Submit the real pass to a recording renderer (the round-23 GI test's pattern) and keep each draw's bindings. */
 function observePass() {
@@ -24,7 +27,7 @@ function observePass() {
     render(object: THREE.Object3D) {
       if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.RawShaderMaterial)) return;
       const material = object.material;
-      draws.push({ material, target, graded: material.uniforms.graded?.value ?? null });
+      draws.push({ material, target, graded: material.uniforms.graded?.value ?? null, image: material.uniforms.image?.value ?? null });
     },
   };
   const pass = createPixelArtPass(renderer as unknown as THREE.WebGLRenderer);
@@ -361,4 +364,122 @@ test('round 25 world: the dawn sun, the shadow snap and the haze are wired with 
   assert.ok(world.includes('this.pixelArt.setAtmosphere(this.paintedSun, this.hazeToward, this.hazeAway, THREE.MathUtils.smoothstep(daylight, .3, .9));'));
   // The haze reads the sky after this frame's sky (and dawn) are set.
   assert.ok(world.indexOf('this.paintedSky.setRacingDawn(dawn);') < world.indexOf('this.paintedSky.racingHorizon('));
+});
+
+// --- Second pass: value framing and light on the subject (finish-light.ts) ---
+
+const FINISH_OFF = { framing: 0, framingDusk: 0, framingDay: 0, carRimSun: 0, carRimLamp: 0 };
+
+test('round 25 finish light: off by default until judged, so the frame is the merged one', t => {
+  for (const key of Object.keys(FINISH_OFF) as (keyof typeof FINISH_OFF)[]) assert.equal(FINISH_LIGHT_DEFAULTS[key], 0, key);
+  const capture = observePass(); t.after(capture.pass.dispose);
+  capture.render();
+  assert.equal(capture.find('finish light'), undefined);
+  assert.ok(capture.find('upscale'));
+});
+
+test('round 25 framing: strongest at night and dusk, light at dawn and by day, never past .6', () => {
+  const o = FINISH_LIGHT_CANDIDATE;
+  assert.equal(framingAmount(o, 0), o.framing);
+  assert.ok(Math.abs(framingAmount(o, .45) - o.framingDusk) < 1e-12);
+  assert.ok(Math.abs(framingAmount(o, 1) - o.framingDay) < 1e-12);
+  assert.ok(Math.abs(framingAmount(o, .9) - o.framingDay) < 1e-12);
+  assert.ok(o.framing > o.framingDay && o.framingDusk > o.framingDay);
+  assert.equal(framingAmount(o, Number.NaN), o.framing);
+  assert.equal(framingAmount({ framing: 5, framingDusk: 5, framingDay: 5 }, .2), .6);
+  assert.equal(framingAmount({ framing: -1, framingDusk: Number.NaN, framingDay: 0 }, 0), 0);
+});
+
+test('round 25 framing: the centre keeps its light, corners and foot fall away, bright cells keep their value', () => {
+  const o = FINISH_LIGHT_CANDIDATE, a = framingAmount(o, 0);
+  // The road ahead and the hero car (the centre of light, and the car just under it) are untouched.
+  assert.equal(framingDim(.5, o.framingCentre, .3, a, o), 0);
+  assert.equal(framingDim(.5, .3, .3, a, o), 0);
+  const corner = framingDim(.01, .99, .3, a, o), side = framingDim(.01, o.framingCentre, .3, a, o), foot = framingDim(.5, .01, .3, a, o);
+  assert.ok(corner > side && side > 0, `corner ${corner} side ${side}`);
+  assert.ok(foot > 0);
+  assert.ok(framingDim(.01, .01, .3, 1, o) <= .6, 'never more than .6 of a cell\'s L');
+  // A dark cell takes the full share; a white road marking or a lamp keeps its value.
+  assert.ok(Math.abs(framingDim(.01, .99, .2, a, o) - corner) < 1e-12);
+  assert.equal(framingDim(.01, .99, 1, a, o), 0);
+  assert.ok(framingDim(.01, .99, .85, a, o) < corner * .3);
+  assert.equal(framingDim(.01, .99, .3, 0, o), 0);
+});
+
+test('round 25 finish light: the last stage, after temporal; its image is only shown, never reprojected', t => {
+  const capture = observePass(); t.after(capture.pass.dispose);
+    capture.pass.configure(FINISH_LIGHT_CANDIDATE);
+  const names = capture.pass.stageNames();
+  assert.equal(names.at(-1), 'finishLight');
+  assert.ok(names.indexOf('finishLight') > names.indexOf('temporal'));
+  capture.render();
+  const finish = capture.find('finish light')!, upscale = capture.find('upscale')!;
+  assert.ok(finish && upscale);
+  assert.equal(finish.target!.texture.type, THREE.UnsignedByteType);
+  // It reads the finished image and the canvas shows its output.
+  assert.ok(finish.image && finish.image !== finish.target!.texture);
+  assert.equal(upscale.image, finish.target!.texture);
+  // The next frame starts again from the image ping-pong: no stage before it reads the framed image.
+  capture.render();
+  const order = capture.draws.map(item => item.material.name);
+  for (const item of capture.draws.slice(0, order.indexOf('SORA pixel-art finish light'))) {
+    assert.notEqual(item.image, finish.target!.texture, item.material.name);
+  }
+  assert.ok(uniformVectors(finish.material.fragmentShader) <= 224);
+});
+
+for (const daylight of [0, .45, 1]) {
+  test(`round 25 finish light: every amount at 0 skips it, and the canvas shows the image before (daylight ${daylight})`, t => {
+    const capture = observePass(); t.after(capture.pass.dispose);
+    capture.pass.configure(FINISH_LIGHT_CANDIDATE);
+    capture.pass.setDaylight(daylight);
+    capture.render();
+    const before = capture.find('finish light')!.image;
+    capture.pass.configure(FINISH_OFF);
+    capture.render();
+    assert.equal(capture.find('finish light'), undefined);
+    assert.equal(capture.find('upscale')!.image, before);
+    // Either half alone runs it again.
+    capture.pass.configure({ carRimLamp: 1 });
+    capture.render();
+    assert.ok(capture.find('finish light'));
+    capture.pass.configure({ ...FINISH_OFF, framing: .3, framingDusk: .3, framingDay: .3 });
+    capture.render();
+    assert.ok(capture.find('finish light'));
+  });
+}
+
+test('round 25 finish light: daylight and options reach the uniforms', t => {
+  const capture = observePass(); t.after(capture.pass.dispose);
+    capture.pass.configure(FINISH_LIGHT_CANDIDATE);
+  capture.render();
+  const u = capture.find('finish light')!.material.uniforms;
+  const framing = u.finishFraming!.value as THREE.Vector4;
+  for (const daylight of [0, .2, .45, .7, 1]) {
+    capture.pass.setDaylight(daylight);
+    assert.ok(Math.abs(framing.x - framingAmount(FINISH_LIGHT_CANDIDATE, daylight)) < 1e-12, `daylight ${daylight}`);
+  }
+  capture.pass.setDaylight(Number.NaN);
+  assert.equal(framing.x, FINISH_LIGHT_CANDIDATE.framing);
+  assert.equal((u.finishRimSun!.value as THREE.Vector4).w, FINISH_LIGHT_CANDIDATE.carRimLamp);
+  assert.equal((u.finishRimLamps!.value as THREE.Vector4[]).length, RIM_LAMPS);
+  capture.pass.configure({ carRimLampReach: 4 });
+  assert.equal((u.finishRimLampColour!.value as THREE.Vector4).w, 1 / 16);
+  capture.pass.configure({ carRimLampReach: Number.NaN });
+  // Non-finite options are ignored by the pass: the reach keeps its last value.
+  assert.equal((u.finishRimLampColour!.value as THREE.Vector4).w, 1 / 16);
+});
+
+test('round 25 finish light: car body cells only, never ink or sky; bright cells keep their value; the palette index rides along', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../src/game/three/pixel-art/finish-light.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('id > 0 && artCarKind(cell) == 1'));
+  assert.ok(source.includes('texelFetch(marks, cell, 0).r < .5'));
+  assert.ok(source.includes('if (data.w < .5 && dot(n, n) > .25)'));
+  assert.ok(source.includes('float take = dim * clamp((1. - lab.x) / .65, 0., 1.);'));
+  assert.ok(source.includes('outImage = vec4(artLinearToDisplay(linear), texel.a);'));
+  // No cool key (the moon) or high sun gives a sun edge: the key's warmth and strength gate it, and a high key fades it.
+  assert.ok(source.includes('k.x * k.y * (1 - THREE.MathUtils.smoothstep(direction.y, .45, .85))'));
+  const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.ok(world.includes('this.pixelArt.setDaylight(daylight);'));
 });
