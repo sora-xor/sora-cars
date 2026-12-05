@@ -19,6 +19,8 @@ import {
  * races and check the tree's inputs, so the report must match the current model.
  */
 export const REPORT_PATH = new URL('../fixtures/garage-balance.json', import.meta.url);
+/** The seconds a race the part cards show (RACE_GAINS), written with the report. */
+export const GAINS_PATH = new URL('../../src/game/garage-race-gains.json', import.meta.url);
 
 export type Job =
   | { readonly kind: 'road'; readonly trackId: number; readonly profile: DriverProfile; readonly parts: readonly string[]; readonly seed: number }

@@ -65,10 +65,23 @@ through the garage again. It is the tech tree with tonight's race on top
   strong one, Nikko 25% and a gusty one.
 - **A crew tip and pick.** Yui briefs Hakone, Daichi Yokohama and Jun Nikko (the
   player drives Aki's car). The pick is the next step of that course's plan,
-  bought, or swapped back in, with one click from the briefing. The detail panel
-  opens on it, and the branches the tip names are highlighted in the tree.
-- **Tonight's grid.** Rei's and Toru's build values beside yours. The five crew
-  cars are always stock. With equal cars on, everything reads stock.
+  bought and fitted, or swapped in, with one click from the briefing. The detail
+  panel opens on it, and the branches the tip names are highlighted in the tree.
+  The pick quotes the seconds it saves on tonight's course; for a setup option
+  that replaces the fitted one, the difference between the two (`pickGain`), and
+  with equal cars nothing, because no part races.
+- **今夜のセッティング / Tonight's setup.** Every setup fork with an option the
+  player can reach: both options side by side with their seconds a race on
+  tonight's course (`setupSheet`; losses in red, below zero), the better one
+  marked 今夜はこちら / BEST TONIGHT when it is at least 0.3 s ahead, and one
+  press to swap an owned option in (free) or buy and fit the other.
+- **Tree cards carry tonight's seconds** (今夜 1.2秒速く / 1.2 S FASTER TONIGHT).
+- **Tonight's grid.** Rei's and Toru's build sheets: value and style, every
+  fitted part with the ones new since their last race flagged 新 / NEW, and the
+  crew's read (`rivalRead`): whether their setup options suit tonight's road,
+  how they use the boost (club drivers never do; Toru turns pro for the
+  showdown), and where to beat them. The five crew cars are always stock. With
+  equal cars on, everything reads stock and there is no read.
 - **出走する / START THE RACE** continues the chapter. Leaving through the
   navigation drops the chapter.
 
@@ -91,9 +104,9 @@ best clear-road time per yen from a stock car.
 
 | Course | Crew | Opening of the plan |
 | --- | --- | --- |
-| Hakone | Yui | Sport tyres → roll cage → coilovers → bumpers → steel armour → rally setup |
-| Yokohama | Daichi | Roll cage → tyres → intake → boost controller → coilovers → bumpers → armour → rally |
-| Nikko | Jun | Boost controller → intake → roll cage → tyres → intercooler → cams → coilovers |
+| Hakone | Yui | Sport tyres → roll cage → coilovers → bumpers → steel armour → touge setup → … torque spec |
+| Yokohama | Daichi | Roll cage → tyres → intake → boost controller → coilovers → bumpers → armour → rally setup → … torque spec |
+| Nikko | Jun | Boost controller → intake → roll cage → tyres → intercooler → cams → high-rev spec → coilovers → … touge setup |
 
 On the current report Yui's sport tyres podium 91% of the time on Hakone's first
 night (nothing 18%, roll cage 33%, intake 15%, boost controller 16%).
@@ -105,25 +118,33 @@ Since the Arcade courses moved onto their real roads (November 2026) the plans
 follow what each road rewards. Hakone's bends are taken at the tyres' limit, and
 below about 170 km/h the stock car is held by its rear tyres, not its engine, so
 grip and low-speed pull are the time there. On Nikkō's long straight the car
-runs flat out for 60% of the race, so boost and top speed are. All three plans
-buy the cheap grip and body parts early, save for the rally setup, and take the
-recovery option of every fork (torque six, rally setup, steel armour): the
-story's drivers are rookies and regulars, who scrape the rails and lose speed,
-and those options save them the most. Casual shoppers end up with the other
-options, because they buy them first: cheapest-first fits the high-rev six and
-the touge setup, priciest-first those and the lightweight body. That
-is what separates a regular on the crew's picks, who beats Rei in Act 3, from a
-casual one, who does not: by Act 3 every habit owns the parts that pay.
+runs flat out for 60% of the race, so boost and top speed are. Yokohama is wet
+for 55% of the race in a strong crosswind. Since December 2026 the engine and
+chassis setup options are each built for one of those roads (below), and each
+plan takes its own road's options: torque spec and touge setup for Hakone, the
+rally setup for Yokohama, the high-rev spec for Nikko. All three buy the cheap
+grip and body parts early and the steel armour, which saves the story's rookies
+and regulars, who scrape the rails, the most. What separates a regular on the
+crew's picks, who beats Rei in Act 3, from a casual one, who does not, is the
+right option on the right night.
 
 On the earlier level circuits the plans bought intake and boost first, because
 a harbor pack rewarded top speed and the tyres' launch traction ran a rookie
 into the car ahead at the start (see this file's history).
 
-The pick skips a fork the player settled on the other option. Buying a fork
-option fits it only if the car has neither option fitted; one bought while the
-other is fitted goes into storage, and the fitted one stays until the player
-swaps, free. When the plan's option is the stored one, the pick is to swap it
-in.
+Owning the other option no longer settles a fork by itself (December 2026). The
+pick still asks for tonight's road's option when it serves the same drivers and
+saves at least 0.3 s a race more here than the option the car owns, so a player
+with the high-rev spec is offered the torque spec on Hakone, to own both and
+re-fit per road. Otherwise the player's choice stands and the plan moves on: the
+lightweight body is not swapped for Yui's armour (different drivers), a big
+turbine is not doubled by a twin on Hakone, and on Nikko a rally setup owner is
+not sold Jun's touge setup (neither is built for that road). Buying a fork option in
+the tree fits it only if the car has neither option fitted; one bought there
+while the other is fitted goes into storage, and the fitted one stays until the
+player swaps, free. In the pre-race garage the pick and the setup sheet buy *and
+fit* (`buyfit:`), because they are tonight's choice. When the plan's option is
+the stored one, the pick is to swap it in.
 
 ## The tree
 
@@ -135,12 +156,40 @@ it into storage. Every capstone needs a part from another branch.
 
 | Branch (crew) | I | II | III (fork) | IV |
 | --- | --- | --- | --- | --- |
-| エンジン ENGINE (Aki) | Intake & exhaust ¥6.9k | Cams & ported head ¥15k | High-rev six ¥18k / Torque six ¥56k | Full-tune six ¥66k (+ Intercooler) |
+| エンジン ENGINE (Aki) | Intake & exhaust ¥6.9k | Cams & ported head ¥15k | High-rev spec ¥18k (Nikko) / Torque spec ¥30k (Hakone) | Full-tune engine ¥66k (+ Intercooler) |
 | ターボ TURBO (Jun) | Boost controller ¥6.9k | Intercooler ¥9k | Big turbine ¥25k / Twin turbo ¥25k | Anti-lag ¥70k (+ Cams) |
-| 足回り CHASSIS (Daichi) | Sport tyres ¥12k | Coilovers ¥22k | Touge setup ¥32k / Rally setup ¥56k | Mechanical LSD ¥95k (+ Boost controller) |
-| ボディ BODY (Yui) | Roll cage ¥5.1k | Reinforced bumpers ¥8k | Lightweight ¥28k / Steel armor ¥25k | Wind-tunnel body ¥75k (+ Coilovers) |
+| 足回り CHASSIS (Daichi) | Sport tyres ¥12k | Coilovers ¥22k | Touge setup ¥34k (Hakone) / Rally setup ¥34k (Yokohama) | Mechanical LSD ¥95k (+ Boost controller) |
+| ボディ BODY (Yui) | Roll cage ¥5.1k | Reinforced bumpers ¥8k | Lightweight ¥42k / Steel armor ¥25k | Wind-tunnel body ¥75k (+ Coilovers) |
 
-Buying one option at each fork and all four capstones costs ¥490,900–¥555,900. Buying all 20 parts costs ¥655,900. Effects are in
+The engine names fit every body the tree serves (four-cylinder TENKU 86, the
+rotary and the sixes), so the engine fork is a *spec*, not a cylinder count. The
+boost controller is a manual bleed valve read off a boost gauge, as street cars
+had in 1986.
+
+**Road setups (December 2026).** The engine and chassis forks are road choices
+(`TechNode.road`, shown as a 箱根向き / FOR HAKONE chip). Each option saves at
+least 0.3 s a race more than the other on its own road, and loses at least as
+much to it somewhere else (`tests/garage-balance.test.ts`):
+
+| Option | Effect | Hakone | Yokohama | Nikko |
+| --- | --- | --- | --- | --- |
+| High-rev spec | +96 top speed, −2 accel, more engine braking, more rail scrape | −0.3 s | 0.5 s | **1.0 s** |
+| Torque spec | −60 top speed, +10 accel, +12 low-speed pull, less rail scrape | **2.1 s** | 1.7 s | 0.0 s |
+| Touge setup | dry grip (+2% load, +4% damping), drift charge, steering; less rain grip | **3.2 s** | 1.7 s | 0.6 s |
+| Rally setup | rain grip, −20 rail scrape, −4 crosswind, +6 low-speed pull | 2.5 s | **3.0 s** | 0.7 s |
+
+Seconds a race averaged over the five driver profiles, from seeded probes (12
+rookie and 8 regular seeds, one run per AI driver;
+`output/dec05/techtree/audit/fork-probe-final.txt` on the branch) until
+`npm run balance:garage` remeasures them into `src/game/garage-race-gains.json`.
+The turbo fork stays a feel choice, both for boost users: the **big turbine**
+pulls harder and a little longer (+420 boost speed, a cheaper burst) but refills
+slower; the **twin turbo** kicks the moment it is pressed (boost kick) and
+refills faster. Each wins somewhere (the big turbine for regulars on Nikko and
+aces on Yokohama, the twin for pros on Nikko). The body fork stays a driving-style choice: lightweight for clean
+drivers, steel armour for drivers who hit things.
+
+Buying one option at each fork and all four capstones costs ¥492,900–¥521,900. Buying all 20 parts costs ¥623,900. Effects are in
 `TECH_NODES` (`src/game/garage-tech.ts`), and each part carries a `bestFor` tag
 that the page shows beside its measured seconds a race ("FOR DRIFTERS"). The
 balance tests hold each tag to its promise. Prices follow what each part is
@@ -156,9 +205,9 @@ Four garage-only mechanics are zero at stock, so RaceV1 never sees them:
   these parts drift through every bend.
 - **Slipstream** (Wind-tunnel body): the speed cap rises in another car's wake,
   5–26 m behind and within 1.6 m.
-- **Anti-lag**: extra push while boosting, so short bursts reach boost speed
-  sooner.
-- **Traction** (Torque six, full-tune six, tyres, rally, LSD, cage, bumpers,
+- **Boost kick** (twin turbo, anti-lag): extra push while boosting, so short
+  bursts reach boost speed sooner.
+- **Traction** (torque spec, full-tune engine, tyres, rally, LSD, cage, bumpers,
   armour): low-speed pull below 160 km/h, out of every corner, without costing
   cornering grip.
 
@@ -168,17 +217,29 @@ SLIPSTREAM chips while those mechanics are working.
 ### Reading a part
 
 Each card shows what the part does at a glance. Arrows rate it on the garage's
-five car stats (最高速 top speed, 加速 acceleration, ブースト boost, 安定 stability
-and 耐久 toughness). A chip names any special mechanic it adds, and trade-offs
-show in red. The arrows come from the part's change on the stat bars'
-stock-to-finished scale (`src/game/part-effects.ts`).
+six car stats (最高速 top speed, 加速 acceleration, ブースト boost, グリップ grip,
+雨・横風 rain & wind, and 耐久 toughness). A chip names any special mechanic it
+adds, trade-offs show in red, and a setup option names its road. The arrows come
+from the part's change on the stat bars' stock-to-finished scale
+(`src/game/part-effects.ts`). Locked cards keep their price beside 未解放.
 
 Selecting a part shows:
 
 - **Seconds saved a race** on Hakone, Yokohama and Nikko for the drivers its tag
-  names, measured on the driving model (`RACE_GAINS`, held to the balance report
-  by the balance tests). The pre-race garage marks tonight's course, and the
-  crew's pick quotes it.
+  names, measured on the driving model (`RACE_GAINS` from
+  `src/game/garage-race-gains.json`, held to the balance report by the balance
+  tests). Signed: a setup option can lose time away from its road, shown red
+  below zero, with the other option's three times beneath. The pre-race garage
+  marks tonight's course.
+- **What it still needs:** a locked part names its missing requirements, both
+  setup options where either will do, and totals the whole project from your
+  garage, in buying order (`projectParts`: the mechanical LSD is a ¥169,900
+  project from an empty garage behind its ¥95,000 sticker). Every part still to
+  buy on the way is pencilled round (dashed, 必要 / NEEDED) in the tree.
+- **これを目標にする / SAVE UP FOR THIS:** pins the part as the garage's goal
+  (`GarageSave.goal`, cleared when bought). The notebook page then shows the
+  goal, the parts and yen left, progress against prize money and the next step
+  to buy.
 - **On your car:** every change as the driving model reads it, from your current
   car to the car with the part fitted (or without it, for a fitted part): km/h,
   seconds of boost, engine power, tyre, rain and oil grip, rail scrape and damage
@@ -252,13 +313,18 @@ limit they corner separates them first (club drivers 87% of it, pros 92%, aces
 Story rivals use `STORY_REI` / `STORY_TORU`: Rei from chapter ID 2 (boost build,
 pro driver) and Toru from ID 3 (power build, club driver). Since every chapter
 opens with the pre-race garage, the budgets assume a player who upgrades. Rei
-contests the lead through Act 3 with ¥140k, ¥140k, ¥220k and ¥220k (IDs 8–11;
-her cars have ¥127,900 and ¥211,900 in fitted parts). A regular on the crew's picks beats the faster
-of Rei and Toru on the first try by 0.4 s on average. Regulars who buy the
-cheapest or the priciest part first lose by 1.6 s and 1.3 s, and a rookie on the
-picks by 2.3 s. Her ¥220k car has the rally setup, which wins Hakone by itself:
-at ¥220k there (ID 9) she beat the picks by 7 s. Toru's showdown (ID 10) build is
-¥60k with the pro driver, which needs parts.
+contests the lead through Act 3 with ¥140k, ¥140k, ¥200k and ¥220k (IDs 8–11;
+her cars have ¥127,900, ¥127,900, ¥169,900 and ¥203,900 in fitted parts). She
+races the high-rev spec from ID 8, the right setup for Nikko and the wrong one
+for Hakone (ID 9; the build sheet says so), adds the lightweight body for the
+showdown and the rally setup, the Yokohama road's, only for the finale at Nikko.
+On a 24-seed probe (`output/dec05/techtree/audit/campaign-r6.txt`), a
+regular on the crew's picks beats the faster of Rei and Toru on the first try by
+0.5 s on average in Act 3 (Nikko −1.4, Hakone +3.3, Yokohama +0.6, Nikko −0.5 s).
+Regulars who buy the cheapest or the priciest part first lose by 0.7 s and
+0.9 s, and a rookie on the picks by 2.6 s; nobody stalls. The fixture's 64-run
+campaigns replace these numbers when `npm run balance:garage` is rerun. Toru's
+showdown (ID 10) build is ¥60k with the pro driver, which needs parts.
 
 ## How it was balanced
 
@@ -287,9 +353,13 @@ that the tests check. The December study uses the revised 7.0 km Harbor Run thro
 Shinkō Pier. [Balance fixture](../tests/fixtures/garage-balance.json)
 
 ```sh
-npm run balance:garage            # writes tests/fixtures/garage-balance.json
+npm run balance:garage            # writes tests/fixtures/garage-balance.json and src/game/garage-race-gains.json
 npm run balance:garage -- --quick # rough numbers for iterating, writes tmp/
 ```
+
+A full run takes 25–40 minutes on 15 workers with the machine at load ~200
+(`WORKERS=<n>` sets the pool). The card seconds (`RACE_GAINS`) are written with
+the report, so cards and tests can no longer drift apart.
 
 The tests re-run six fingerprint races (every driver kind, drift, slipstream,
 tuned rivals) and compare them bit for bit with the report, and they hash the
@@ -400,6 +470,24 @@ the crew’s picks, only one chapter took a third attempt. Every rookie campaign
 that bought nothing stalled at the showdown.
 
 ### Findings that shaped the tree
+
+December 2026 (the setup-fork re-cut, branch `claude/dec05-techtree`):
+
+- **The forks were a shopping list.** Rally beat touge for every driver on every
+  course, and torque, big turbine, rally and lightweight won almost every
+  comparison, so the tree had one build. Giving the engine and chassis options a
+  road each (high-rev Nikko, torque and touge Hakone, rally Yokohama) and a
+  signed loss elsewhere makes owning both and re-fitting per road the point.
+- **The turbo fork cannot be a road fork.** Refill rate dominates on every road
+  for the AI and the reference drivers, so the turbos differ in feel instead: the
+  big turbine's long pull against the twin's instant kick and quick refill. Both
+  still win somewhere for boost users.
+- **Armour against lightweight is a driving-style fork.** At ¥28k lightweight
+  out-earned armour per yen even for rookies; at ¥42k it is the clean driver's
+  part and armour the one for drivers who hit things.
+- **Rei's ¥220k showdown car with the rally setup decided Yokohama by itself**
+  once rally became the wet-road setup, so she now fits it only for the finale
+  at Nikko, where it gains her little.
 
 With the stable pedals (13 November 2026, [driving-model.md](driving-model.md)):
 
