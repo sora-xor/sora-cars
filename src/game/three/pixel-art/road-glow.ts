@@ -48,6 +48,8 @@ export const ROAD_GLOW_DEFAULTS: RoadGlowOptions = {
 export const ROAD_GLOW_SCALE = 4;
 /** The road's travel along itself wraps at this many metres (a multiple of every stroke length, so the wrap is seamless). */
 export const ROAD_GLOW_PERIOD = 1024;
+/** The lateral anchoring's travel wraps at this many metres (createLateralTravel in surfaces.ts): the strokes' columns wrap with it. */
+export const ROAD_GLOW_ACROSS_PERIOD = 4096;
 /** Low-res rows above (a light's streak runs down from it) and blocks to each side the glow averages. */
 export const ROAD_GLOW_REACH = { rows: 24, side: 2 } as const;
 
@@ -95,7 +97,8 @@ void main() {
   float road = 0.;
   for (int j = 0; j < ${ROAD_GLOW_SCALE}; j++) for (int i = 0; i < ${ROAD_GLOW_SCALE}; i++) {
     ivec2 cell = block * ${ROAD_GLOW_SCALE} + ivec2(i, j);
-    if (cell.x >= size.x || cell.y >= size.y || texelFetch(surfaceFields, cell, 0).y <= 0.) continue;
+    // Wet ground, not open water: a moat's or pond's mirror (the sky, the far shore) does not light the asphalt beside it.
+    if (cell.x >= size.x || cell.y >= size.y || texelFetch(surfaceFields, cell, 0).y <= 0. || artWaterShare(cell) >= .5) continue;
     vec4 trace = texelFetch(roadGlowTrace, cell, 0);
     vec3 light = trace.rgb * (trace.a < 0. ? roadGlowGather.x : 1.);
     // A wide average, not a lamp's peak: a lamp hundreds of times the street's light would carry its own glow far
@@ -181,10 +184,12 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   // A stroke is at least a few frames of the camera's travel long (surfaceMotion is per 60 Hz frame), so a stroke and
   // the gap after it each cover several frames: they stream past, never strobe.
   float longSize, wideSize, least = length(surfaceMotion.xz) * shape.w;
-  float row = roadGlowLattice(along, max(cellMetres / max(cosine, .08) * shape.y, least), 12701, ${ROAD_GLOW_PERIOD * 64}., least, longSize);
+  // The target is at least twice the minimum, so both candidate sizes satisfy it and each cell's own split point staggers
+  // the change as the speed changes (at exactly the minimum every row took the larger size together).
+  float row = roadGlowLattice(along, max(cellMetres / max(cosine, .08) * shape.y, 2. * least), 12701, ${ROAD_GLOW_PERIOD * 64}., least, longSize);
   int longLevel = int(floor(log2(longSize * 64.) + .5));
   float shift = artHash01(ivec3(int(row), longLevel, 12703)) * 64.;
-  float column = roadGlowLattice(across + shift, cellMetres * shape.x, 12707, 0., 0., wideSize);
+  float column = roadGlowLattice(across + shift, cellMetres * shape.x, 12707, ${ROAD_GLOW_ACROSS_PERIOD * 64}., 0., wideSize);
   ivec3 key = ivec3(int(row), int(column), 12709 + longLevel * 32 + int(floor(log2(wideSize * 64.) + .5)));
   // A dab covers its own stretch of its cell (40-100%): separate marks with asphalt between, not abutting bricks.
   float inside = fract((across + shift) / wideSize);
@@ -206,17 +211,19 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   float fade = rung == 1 ? smoothstep(1., 1.4, entry) : 1.;
   float next = rung < 3 ? smoothstep(.7, 1., entry - float(rung)) : 0.;
   vec3 lab = artLinearToOklab(max(glow, vec3(1e-6)));
-  float angle = degrees(atan(lab.z, lab.y));
+  float angle = length(lab.yz) > 1e-5 ? degrees(atan(lab.z, lab.y)) : 0.;
   float warm = smoothstep(38., 56., angle) * (1. - smoothstep(104., 122., angle));
   // Pale light (white shop fronts, window grids) takes the street lamps' gold while they burn at night strength, as the
   // composite's own reflections do (reflectionWarmth): mirrored pale it read as a lavender cobble carpet.
   float pale = 1. - smoothstep(.06, .16, length(lab.yz) / max(lab.x, .05));
   warm = max(warm, pale * reflectionWarmth * fleckSplit.w);
   // A cool hue (a blue sign) keeps its colour but only the lowest tone, and darker: the paintings' road is navy there.
-  if (warm < .5) { rung = 1; next = 0.; }
+  // Warm to cool over a band of warmth (a hue wavering about one value never switches a dab between tones).
   vec3 hue = glow / max(artLuminance(glow), 1e-6);
   vec3 dab = paintTone(min(rung, 3), hue, warm);
   if (next > 0.) dab = mix(dab, paintTone(rung + 1, hue, warm), next);
+  float cool = 1. - smoothstep(.4, .6, warm);
+  if (cool > 0.) dab = mix(dab, paintTone(1, hue, warm), cool);
   return dab * (mix(.6, 1., warm) * fade) / max(surfaceExposure, 1e-4);
 }
 `;
@@ -232,7 +239,7 @@ export interface RoadGlow {
    * zero texture (duty 0: the composite returns on its first fetch). A texture, not a clearing draw: the pass's compile
    * frames skip draws, and a lost clear left the last glow on the road.
    */
-  render(frame: PixelArtFrame, right: THREE.Vector4, night: number, active: boolean): void;
+  render(frame: PixelArtFrame, right: THREE.Vector4, night: number, active: boolean, frameNumber: number): void;
   resetHistory(): void;
   /** Inspection: on, the road's travel, and the draws issued last frame. */
   readonly state: { on: boolean; travel: number; draws: number };
@@ -256,7 +263,7 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
   const glowMaterial = stageMaterial('SORA pixel-art road glow', shared, GLOW_FRAGMENT, glowUniforms);
   const travel = createRoadTravel();
   let options: RoadGlowOptions = { ...ROAD_GLOW_DEFAULTS };
-  let index = 0, frames = 0, lastDrawn = -2, historyReset = true;
+  let index = 0, lastDrawn = -2, historyReset = true;
   const state = { on: false, travel: 0, draws: 0 };
   const finite = (value: number, fallback: number, lo: number, hi: number) => Number.isFinite(value) ? THREE.MathUtils.clamp(value, lo, hi) : fallback;
   return {
@@ -271,8 +278,7 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
       options = o;
       state.on = o.wetRoadGlow > 0;
     },
-    render(frame, right, night, active) {
-      frames++;
+    render(frame, right, night, active, frameNumber) {
       state.draws = 0;
       const o = options, d = ROAD_GLOW_DEFAULTS;
       state.travel = travel.update(frame.camera, right);
@@ -286,7 +292,7 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
       }
       gatherUniforms.roadGlowGather.value.set(finite(o.wetRoadGlowSky, d.wetRoadGlowSky, 0, 2), 2, deps.exposure.value);
       frame.draw(gatherMaterial, gatherTarget);
-      const valid = !historyReset && lastDrawn === frames - 1 && shared.artHasPrevious.value > 0.5;
+      const valid = !historyReset && lastDrawn === frameNumber - 1 && shared.artHasPrevious.value > 0.5;
       glowUniforms.roadGlowParams.value.set(gain, valid ? finite(o.wetRoadGlowHold, d.wetRoadGlowHold, 0, 0.9) : 0);
       const whole = Math.floor(state.travel);
       glowUniforms.roadGlowStroke.value.set(whole, state.travel - whole, finite(o.wetRoadGlowDuty, d.wetRoadGlowDuty, 0.01, 1),
@@ -297,7 +303,7 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
       frame.draw(glowMaterial, write);
       texture.value = write.texture;
       index = 1 - index;
-      lastDrawn = frames;
+      lastDrawn = frameNumber;
       historyReset = false;
       state.draws = 2;
     },

@@ -3645,7 +3645,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       // Night: the night level, or street lamps burning at night strength (dusk: lit while the night level is still 0).
       roadGlow.render(frame, surfaceUniforms.groundAcross.value,
         Math.max(nightLevel, ground.heads.count > 0 ? compositeUniforms.fleckSplit.value.w : 0),
-        wetOn && compositeUniforms.uWetFine.value.z > 0.3 && compositeUniforms.paintLevel.value.x > 0.5);
+        wetOn && compositeUniforms.uWetFine.value.z > 0.3 && compositeUniforms.paintLevel.value.x > 0.5, frameCount);
       updateCarGround();
       const target = deps.grade && compositeUniforms.compositeGrade.value === 0 ? ungradedWetTarget : wetTarget;
       frame.draw(compositeMaterial, target);

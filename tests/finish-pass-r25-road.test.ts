@@ -3,7 +3,7 @@ import test, { type TestContext } from 'node:test';
 import * as THREE from 'three';
 import { pixelArtGrid } from '../src/game/three/pixel-art/grid';
 import { PIXEL_PALETTE } from '../src/game/three/pixel-art/palette';
-import { createRoadTravel, ROAD_GLOW_DEFAULTS, ROAD_GLOW_PERIOD, ROAD_GLOW_SCALE, roadGlowNight, roadGlowSize } from '../src/game/three/pixel-art/road-glow';
+import { createRoadTravel, ROAD_GLOW_ACROSS_PERIOD, ROAD_GLOW_DEFAULTS, ROAD_GLOW_PERIOD, ROAD_GLOW_SCALE, roadGlowNight, roadGlowSize } from '../src/game/three/pixel-art/road-glow';
 import { createSharedUniforms, type PixelArtFrame } from '../src/game/three/pixel-art/stages';
 import { createSurfaces, SURFACE_DEFAULTS, WET_PAINT_TONES } from '../src/game/three/pixel-art/surfaces';
 
@@ -143,6 +143,11 @@ test('round twenty-five (road): on, two small passes before the composite; the s
   render();
   assert.equal(material(GLOW).material.uniforms.roadGlowParams!.value.y, 0, 'a cut drops the history');
   shared.artHasPrevious.value = 1;
+  render();
+  assert.equal(material(GLOW).material.uniforms.roadGlowParams!.value.y, d.wetRoadGlowHold);
+  // The surfaces' own reset (a production cut) drops it even while the pass still has a previous frame.
+  surfaces.resetHistory(); render();
+  assert.equal(material(GLOW).material.uniforms.roadGlowParams!.value.y, 0, 'resetHistory drops the history');
   surfaces.configure({ ...d, wetRoadGlow: 0 }); render();
   surfaces.configure({ ...d, wetRoadGlow: 1 }); render();
   assert.equal(material(GLOW).material.uniforms.roadGlowParams!.value.y, 0, 'none on the first frame back on');
@@ -211,7 +216,8 @@ test('round twenty-five (road): the composite returns at duty 0 before any other
   assert.ok(body.includes(`${ROAD_GLOW_PERIOD * 64}.`));
   // At speed a stroke is several frames of travel long, and never splits below that.
   assert.match(body, /least = length\(surfaceMotion\.xz\) \* shape\.w;/);
-  assert.match(body, /roadGlowLattice\(along, max\([^;]*, least\), 12701, [\d.]+, least, longSize\)/);
+  assert.match(body, /roadGlowLattice\(along, max\([^;]*, 2\. \* least\), 12701, [\d.]+, least, longSize\)/);
+  assert.ok(body.includes(`roadGlowLattice(across + shift, cellMetres * shape.x, 12707, ${ROAD_GLOW_ACROSS_PERIOD * 64}., 0., wideSize)`), 'columns wrap with the lateral travel');
   assert.match(shader, /level - k && coarse \* \.5 >= least \? coarse \* \.5 : coarse;/);
   // A dab fades in over the bottom of the first tone's band (a wavering light never switches it fully on and off).
   assert.match(body, /float fade = rung == 1 \? smoothstep\(1\., 1\.4, entry\) : 1\.;\s*float next = rung < 3 \? smoothstep\(\.7, 1\., entry - float\(rung\)\) : 0\.;/);
