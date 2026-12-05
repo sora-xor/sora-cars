@@ -191,6 +191,15 @@ export interface LineworkOptions {
    */
   glowWarmKeep: number;
   /**
+   * Graphics round 25 (light): practical lamps read hot at every hour, as in the paintings (a white-hot centre, a warm
+   * body, coloured falloff). A near lamp head's lens steps from a white-hot centre through warm yellow to its amber rim (it
+   * was one flat cream), a lantern's brightest interior cells draw the hot centre, and every warm lamp adds its amber light
+   * to the background around it in linear light (this much at the lamp, falling off to the halo's edge), so a dusk lamp
+   * keeps a glow against a bright sky where the ramp's halo vanished. The sky behind a lamp no longer counts as a lit
+   * surround (which made dusk lanterns "lit panels" with no halo). 0: the frame before the round.
+   */
+  glowPractical: number;
+  /**
    * Refine round 3, far lamp rows: beyond lampHeadMid metres a street-lamp
    * head is a 2 x 1 cream core with a 1-cell ring, beyond lampHeadFar one
    * cell with a 1-cell tan ring (#ae8773), with lampHeadTierBand metres of
@@ -261,7 +270,7 @@ export const LINEWORK_DEFAULTS: LineworkOptions = {
   cleanupKeep: 0.2, cleanupSimilar: 0.08, inkCleanup: 1,
   // Refine round 3.
   inkRunCells: 2, glintConfirm: 1, glintRidgeCells: 3, glintRidgeKeep: 0.6,
-  glowStable: 1, glowKeySpecular: 14, glowKeyLift: 1, glowRampCells: 5, glowWarmKeep: 1,
+  glowStable: 1, glowKeySpecular: 14, glowKeyLift: 1, glowRampCells: 5, glowWarmKeep: 1, glowPractical: .5,
   lampHeadMid: 40, lampHeadFar: 80, lampHeadTierBand: 4,
   foliageTones: 1, foliageToneCells: 6, foliageToneMax: 0.3, foliageLampReach: 5, foliageLampGlint: 0, foliageToneFar: 45, foliageToneLift: 1,
   foliageWarmKeep: 1,
@@ -794,7 +803,13 @@ uniform vec4 glowStable;     // x: 1 stable emitters (see LineworkOptions.glowSt
 uniform vec3 keyLightDirection;
 uniform vec2 keyLight;       // x: strength, y: warmth
 uniform float glowKeyLift;   // extra emitter threshold (x the key's strength) under a warm key
+uniform vec3 glowPractical;  // round 25: x lamp halation (0 off), y 1 the sky is no lit surround, z hot-centre luminance
 layout(location = 0) out vec4 outSeed;
+/** A neighbour's luminance as a lamp's surround (round 25: the sky behind a lamp is not a lit wall around it). */
+float surroundLuminance(ivec2 c) {
+  if (glowPractical.y > .5 && texelFetch(resolvedData, artClamp(c), 0).w >= .5) return 0.;
+  return cellLuminance(c);
+}
 int flagsOf(vec4 seed) { return int(seed.w + .5); }
 /** This cell's world point in last frame's seed target (false: no history, not a world point, off screen). */
 bool reproject(ivec2 cell, vec4 data, out ivec2 before) {
@@ -863,7 +878,9 @@ void main() {
     // 1-cell ring of fixed colour (flags 256, 512).
     float tier = lampHeadShape[i].w;
     outSeed = vec4(lampHeadShape[i].x, HUE_AMBER, h.z, 16. + 32. + (dot(e, e) <= 1. ? 1. : 0.)
-      + (tier > 1.5 ? 512. : tier > .5 ? 256. : 0.));
+      + (tier > 1.5 ? 512. : tier > .5 ? 256. : 0.)
+      // Round 25: the inner core of a near head is its hot centre (1024).
+      + (glowPractical.x > 0. && tier < .5 && h.w >= 1.5 && dot(e * vec2(1., .8), e * vec2(1., .8)) <= .3 ? 1024. : 0.));
     return;
   }
   if (data.w >= .5) return;
@@ -923,7 +940,7 @@ void main() {
   bool interior = true;
   for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
     float other = cellLuminance(cell + ivec2(x, y));
-    if (max(abs(x), abs(y)) == 2) ring += other;
+    if (max(abs(x), abs(y)) == 2) ring += glowPractical.y > .5 ? surroundLuminance(cell + ivec2(x, y)) : other;
     if (other < threshold) {
       if (abs(x) + abs(y) == 1) interior = false;
       continue;
@@ -936,7 +953,7 @@ void main() {
   float far = 0.;
   for (int k = 0; k < 16; k++) {
     float a = float(k) * .39269908;
-    far += cellLuminance(cell + ivec2(round(vec2(cos(a), sin(a)) * 4.)));
+    far += surroundLuminance(cell + ivec2(round(vec2(cos(a), sin(a)) * 4.)));
   }
   float surround = max(ring, far) / 16.;
   if (area <= glowLimits.y && luminance < glowLimits.z * surround * hold) return;
@@ -1007,8 +1024,14 @@ uniform ivec3 glowRings;    // far lamp ring, mid lamp ring, mid lamp outer ring
 uniform vec4 glowShape;     // x: speckle fraction; y, z: innermost ring L and C; w: ramp cells (0: rings by radius, round 2)
 uniform float glowExact;    // refine round 4: 1 full colour (a halo draws its ramp's own colours), 0 palette lock
 uniform float glowWarmKeep; // round fourteen: share of a warm, saturated background's chroma a warm halo keeps (0 off)
+uniform vec3 glowPractical; // round 25: x lamp halation (linear amber light at the lamp, 0 off), z hot-centre luminance
 layout(location = 0) out vec4 outImage;
 layout(location = 1) out vec4 outMarks;
+/** Round 25 (LCh): a lamp's white-hot centre, and the warm yellow body of a near lens around it (its rim stays amber). */
+const vec3 HOT_CORE = vec3(.99, .02, 1.66);
+const vec3 WARM_LENS = vec3(.885, .105, 1.36);
+/** Round 25: the linear light a warm lamp adds around itself (its halation), per unit of glowPractical.x. */
+const vec3 PRACTICAL_AMBER = vec3(1., .46, .13);
 void main() {
   ivec2 cell = artCell();
   vec4 current = texelFetch(image, cell, 0);
@@ -1028,6 +1051,15 @@ void main() {
       : neon ? snapToPalette(labOf(interior ? vec3(.8, .12, seed.y) : vec3(.7, .17, seed.y)))
       : small ? glowEntries.z : interior ? glowEntries.x : glowEntries.y;
     outImage = entryTexel(entry);
+    // Round 25: a near lamp head's lens steps from a white-hot centre through warm yellow to its amber rim; a lantern's
+    // brightest interior cells are its hot centre.
+    if (glowPractical.x > 0. && !neon) {
+      bool hot = (flags & 1024) != 0 || (!head && interior && !small && cellLuminance(cell) >= glowPractical.z);
+      if (hot || (head && interior && (flags & 768) == 0)) {
+        vec3 lens = labOf(hot ? HOT_CORE : WARM_LENS);
+        outImage = glowExact > .5 ? vec4(clamp(artLinearToDisplay(artOklabToLinear(lens)), 0., 1.), outImage.a) : entryTexel(snapToPalette(lens));
+      }
+    }
     return;
   }
   // Separable halo field, pass 2: max over the column of spread - dy^2.
@@ -1135,7 +1167,20 @@ void main() {
     float toHue = own.y < .02 ? HUE_VIOLET : own.z;
     halo = vec3(mix(glowShape.y, own.x, t), max(mix(glowShape.z, own.y, t), .03), fromHue + hueArc(fromHue, toHue) * t * t);
   }
-  if (halo.x < background.x + .03) return;
+  // Round 25: a warm lamp's halo adds its light to whatever lies behind it (halation). Against a bright dusk sky the ramp
+  // above fell under the background and the halo vanished, leaving a flat lens pasted on the sky; now the lamp's amber
+  // light is added to the background in linear light, brightest at the lamp and gone at the halo's edge, and the halo
+  // draws the brighter of that and the ramp.
+  bool practicalLit = false;
+  if (glowPractical.x > 0. && abs(hueArc(fromHue, HUE_AMBER)) < radians(40.)) {
+    float fall = 1. - clamp(distance / max(radius, 1.), 0., 1.);
+    float light = glowPractical.x * fall * fall;
+    if (light > .002) {
+      vec3 lit = lchOf(artLinearToOklab(artOklabToLinear(labOf(background)) + PRACTICAL_AMBER * light));
+      if (lit.x > halo.x && lit.x > background.x + .004) { halo = lit; practicalLit = true; }
+    }
+  }
+  if (halo.x < background.x + .03 && !practicalLit) return;
   // In full colour the ramp draws its own colours (refine round 4): snapped, the rings fell on the palette's few
   // browns and a lamp's halo read as a dull ring rather than the concept's warm glow. The entry keeps the index.
   vec3 haloLab = labOf(halo);
@@ -1765,6 +1810,9 @@ export function createLinework(shared: PixelArtSharedUniforms, palette: PixelPal
     glowEntries: { value: new THREE.Vector4(entry(c.lampCore), entry(c.lampRim), entry(c.lampSmall), entry(LAMP_HEAD_CORE)) },
     glowRings: { value: new THREE.Vector3(entry(LAMP_RING_COLOURS.farRing), entry(LAMP_RING_COLOURS.midRing), entry(LAMP_RING_COLOURS.midOuter)) },
     glowStable: { value: new THREE.Vector4() }, glowKeyLift: { value: 1 }, glowWarmKeep: { value: 1 },
+    // Round 25: x the lamp halation (linear amber light at the lamp, 0 off), y 1 ignores the sky in a lamp's surround, z the luminance
+    // over which a lantern's interior cell is its hot centre (x the emitter threshold).
+    glowPractical: { value: new THREE.Vector3() },
     keyLightDirection: lineUniforms.keyLightDirection, keyLight: lineUniforms.keyLight,
     glowShape: { value: new THREE.Vector4() },
     lampHeadCount: { value: 0 },
@@ -1984,6 +2032,8 @@ export function createLinework(shared: PixelArtSharedUniforms, palette: PixelPal
         o.foliageTones > 0 ? 1 : 0, Math.max(1, o.foliageToneCells));
       glowUniforms.glowKeyLift.value = Math.max(0, o.glowKeyLift);
       glowUniforms.glowWarmKeep.value = THREE.MathUtils.clamp(o.glowWarmKeep, 0, 1);
+      const practical = THREE.MathUtils.clamp(Number.isFinite(o.glowPractical) ? o.glowPractical : 0, 0, 1);
+      glowUniforms.glowPractical.value.set(practical, practical > 0 ? 1 : 0, o.emitterThreshold * 2.5);
       glintUniforms.glintConfirm.value.set(o.glintConfirm > 0 ? 1 : 0, THREE.MathUtils.clamp(Math.round(o.glintRidgeCells), 0, 4),
         THREE.MathUtils.clamp(o.glintRidgeKeep, 0.05, 1));
       headsOn = o.lampHeads > 0;
