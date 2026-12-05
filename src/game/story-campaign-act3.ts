@@ -8,7 +8,7 @@ export const ACT_THREE: readonly StoryChapter[] = [
     title: { ja: '帰り道の周波数', en: 'The frequency home' },
     place: { ja: 'さらに一週間後　SORA共同工房 → 日光', en: 'A week later · SORA workshop → Nikko' },
     trackId: 2, art: 'ledger-night-v1.png',
-    synopsis: { ja: '直した無線機の向こうに、まだ知らない声がある。記録と工具を、次の街へ渡す夜。', en: 'Beyond the repaired radio are voices they have never heard. Tonight, records and tools travel to the next town.' },
+    synopsis: { ja: '便を人に頼むのは、ダイチには初めてのこと。今夜の表彰台には、彼の帰り道の居眠りが賭かっている。', en: 'Daichi has never handed his runs to anyone before. Tonight’s podium decides whether he finally sleeps on the drive home.' },
     dossier: { ja: '帰り道の配達表：記録の控え、受取人の確認、修理当番。SORA X.O.R.の設計にも、利用者からの訂正が入った。', en: 'The homeward rota: record copies, confirmed recipients, repair shifts. Users have submitted corrections to the SORA X.O.R. design.' },
     intro: [
       line('daichi', '配達表、作り直した。赤鉛筆が僕の便。……ほら、前よりずっと少ない。', 'New delivery rota. Red pencil is my runs. See? Way fewer.', 'ledger', 'detail'),
@@ -45,7 +45,7 @@ export const ACT_THREE: readonly StoryChapter[] = [
     place: { ja: '天際開発・最上階 → 箱根', en: 'Tensai Development, top floor → Hakone' },
     trackId: 0, art: 'tower-boardroom-v2.png',
     synopsis: { ja: '差し出された鍵は、望んでいた工房のものだった。その鍵で、ほかに何が閉じられるのか。', en: 'The offered key belongs to the workshop Aki wanted. What else would accepting it lock away?' },
-    dossier: { ja: 'セレステが工房の鍵を差し出す。公開説明会には二枚の配達伝票が並び、倍の距離と六時半の受付が家族の朝をどう変えるか、兄弟が話した。', en: 'Celeste offers the key to Aki’s own garage. At the hearing the brothers set two delivery slips beside Rei’s assessment and describe the price of the longer round.' },
+    dossier: { ja: 'セレステが工房の鍵を差し出す。アキは鍵を返し、箱根の表彰台のマイクで説明会への参加を呼びかけた。説明会には二枚の配達伝票が並び、倍の距離と六時半の受付が家族の朝をどう変えるか、兄弟が話した。', en: 'Celeste offers the key to Aki’s own garage. Aki returns it and uses the Hakone podium microphone to call people to the hearing, where two delivery slips lie beside Rei’s assessment and the brothers describe the price of the longer round.' },
     intro: [
       line('celeste', 'お父様の工房です。債務は私どもで引き受ける。看板も、あなたのお名前も残せます。', 'Your father’s workshop. We take over its debt. Your name and the sign can stay.', 'boardroom', 'wide'),
       line('aki', 'この封筒に、鍵まで入ってる。まだ私が返事をしていないのに。', 'You even put a key in the envelope. I haven’t answered yet.', undefined, 'detail', 'boardroom-key-offer'),
