@@ -62,6 +62,13 @@
       "visuallyInspected": true,
       "hasRecognizableReferenceGeometry": true,
       "placement": "five car bonnets/doors and the six jackets (unchanged)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch15-intro-cut05-v2.png",
+      "sha256": "26f547a3baf6b3b40864bc16fcc093ad6e8f501d5572cc560023bf4b21945135",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "nobori banner at left and every car (unchanged)"
     }
   ]
 }
