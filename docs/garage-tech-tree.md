@@ -173,18 +173,20 @@ much to it somewhere else (`tests/garage-balance.test.ts`):
 
 | Option | Effect | Hakone | Yokohama | Nikko |
 | --- | --- | --- | --- | --- |
-| High-rev spec | +110 top speed, −2 accel, more engine braking, more rail scrape | −0.3 s | 0.9 s | **1.3 s** |
+| High-rev spec | +96 top speed, −2 accel, more engine braking, more rail scrape | −0.3 s | 0.5 s | **1.0 s** |
 | Torque spec | −60 top speed, +10 accel, +12 low-speed pull, less rail scrape | **2.1 s** | 1.7 s | 0.0 s |
 | Touge setup | dry grip (+2% load, +4% damping), drift charge, steering; less rain grip | **3.2 s** | 1.7 s | 0.6 s |
 | Rally setup | rain grip, −20 rail scrape, −4 crosswind, +6 low-speed pull | 2.5 s | **3.0 s** | 0.7 s |
 
-Seconds a race for every driver profile, from seeded probes on 12 seeds × five
-profiles (`output/dec05/techtree/audit/fork-probe-r5.txt` on the branch) until
+Seconds a race averaged over the five driver profiles, from seeded probes (12
+rookie and 8 regular seeds, one run per AI driver;
+`output/dec05/techtree/audit/fork-probe-final.txt` on the branch) until
 `npm run balance:garage` remeasures them into `src/game/garage-race-gains.json`.
 The turbo fork stays a feel choice, both for boost users: the **big turbine**
-pulls harder for longer (+420 boost speed, a cheaper burst) but refills slower;
-the **twin turbo** kicks the moment it is pressed (boost kick) and refills
-faster. The body fork stays a driving-style choice: lightweight for clean
+pulls harder and a little longer (+420 boost speed, a cheaper burst) but refills
+slower; the **twin turbo** kicks the moment it is pressed (boost kick) and
+refills faster. Each wins somewhere (the big turbine for regulars on Nikko and
+aces on Yokohama, the twin for pros on Nikko). The body fork stays a driving-style choice: lightweight for clean
 drivers, steel armour for drivers who hit things.
 
 Buying one option at each fork and all four capstones costs ¥492,900–¥521,900. Buying all 20 parts costs ¥623,900. Effects are in
