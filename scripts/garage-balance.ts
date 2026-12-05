@@ -1,14 +1,18 @@
 // Garage tech-tree balance on the local driving model. Run after changing part effects,
 // prices, opponent builds, the reference drivers or the driving model:
 //   npm run balance:garage            measure everything and write tests/fixtures/garage-balance.json and the cards'
-//                                     seconds, src/game/garage-race-gains.json (about 25-40 min on 15 workers at load 200)
+//                                     seconds, src/game/garage-race-gains.json (about 25-40 min on 15 workers at load 200;
+//                                     twice as long when the new seconds change a re-fit pick, which needs a second pass)
 //   npm run balance:garage -- --quick  a rough pass for iterating on effects; writes tmp/ only
 // Races run on every core (WORKERS=n to change). tests/garage-balance.test.ts and
 // tests/story-pit-balance.test.ts re-run the report's fingerprint races and enforce its limits.
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
-import { PRACTICE_FIELDS, STORY_REI, STORY_TORU, TECH_NODES, buildValue } from '../src/game/garage-tech';
+import { PRACTICE_FIELDS, STORY_REI, STORY_TORU, TECH_NODES, buildValue, forkSibling } from '../src/game/garage-tech';
+import { worthRefit } from '../src/game/story-pit';
 import { TRACKS } from '../src/game/rules';
 import { CHAPTERS } from '../src/game/story';
 import { AUDIENCE_PROFILES, PROFILES, STORY_TRIES, mean } from '../tests/helpers/garage-drivers';
@@ -56,6 +60,19 @@ async function main(): Promise<void> {
   // The cards' seconds a race (part-effects.ts RACE_GAINS) come from this file, so a full measurement updates both.
   if (!quick) writeFileSync(GAINS_PATH, `${JSON.stringify(raceGains(report), null, 0).replace(/\],"/g, '],\n "').replace('{"', '{\n "').replace(']}', ']\n}')}\n`);
   console.log(`\nWrote ${path.pathname}${quick ? '' : ` and ${GAINS_PATH.pathname}`} (${plan.name} plan, ${workers} workers, ${((performance.now() - started) / 60000).toFixed(1)} min).`);
+  // The crew's picks (story-pit.ts `nextPick`) re-fit a setup option by those seconds, and this run's campaigns and plan
+  // visits picked by the seconds it started with. The part measurements never read them, so where a re-fit decision
+  // flips, a second pass measures with the seconds just written and writes them unchanged: the report then matches the
+  // picks the game makes.
+  const gains = raceGains(report);
+  const moved = TECH_NODES.flatMap(node => { const sibling = forkSibling(node.id); return sibling ? TRACKS.flatMap(track =>
+    worthRefit(node, sibling, track.id, gains) !== worthRefit(node, sibling, track.id) ? [`${node.id} over ${sibling.id} on track ${track.id}`] : []) : []; });
+  if (!quick && moved.length) {
+    if (process.env.BALANCE_GAINS_PASS === '2') { console.error(`The crew's re-fit picks moved again on the second pass (${moved.join(', ')}).`); process.exit(1); }
+    console.log(`The new seconds change the crew's re-fit picks (${moved.join(', ')}): measuring again with them.`);
+    const again = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: 'inherit', env: { ...process.env, BALANCE_GAINS_PASS: '2' } });
+    process.exit(again.status ?? 1);
+  }
 }
 
 function print(report: BalanceReport): void {

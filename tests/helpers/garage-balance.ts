@@ -6,9 +6,10 @@ import {
 import { CHAPTERS, chapterPosition } from '../../src/game/story';
 import { COURSE_TIPS, nextPick } from '../../src/game/story-pit';
 import { DRIVER_SKILLS } from '../../src/game/drive/ai';
-import { PRACTICE_NAMES, garageDrivers } from '../../src/game/garage-grid';
+import { garageRace, type GarageRace } from '../../src/game/garage-grid';
+import { STOCK_TUNE } from '../../src/game/tuned-engine';
 import {
-  AUDIENCE_PROFILES, HUMAN_STYLES, PROFILES, interquartileMean, mean, packRace, partContext, purchasable, shop, soloRace, storyCampaign, storyPack, storyRace,
+  AUDIENCE_PROFILES, HUMAN_STYLES, PROFILES, interquartileMean, mean, packRace, partContext, purchasable, shop, soloRace, storyCampaign, storyRace,
   type Campaign, type DriverProfile, type GarageRun, type SpendPolicy,
 } from './garage-drivers';
 
@@ -29,10 +30,14 @@ export type Job =
   | { readonly kind: 'story'; readonly chapter: number; readonly profile: DriverProfile; readonly parts: readonly string[]; readonly seed: number; readonly equal: boolean }
   | { readonly kind: 'campaign'; readonly profile: DriverProfile; readonly seed: number; readonly policy: SpendPolicy };
 export type JobResult = GarageRun | { readonly cleared: boolean; readonly run: GarageRun } | Campaign;
+/** The grid a pack job races, as the game builds it (garage-grid.ts): a practice field's, the test car in the job's
+ * slot. The part trials race a club night from every slot; the ladder races a field from the player's slot. */
+export const packGrid = (job: Extract<Job, { kind: 'pack' }>): GarageRace => garageRace({ field: job.field ?? 'club' }, false, tuneFor(job.parts), job.slot);
 export function runJob(job: Job): JobResult {
   switch (job.kind) {
     case 'road': return soloRace(job.trackId, job.profile, tuneFor(job.parts), job.seed);
-    case 'pack': return packRace(job.trackId, job.slot, job.profile, tuneFor(job.parts), job.seed, job.field ? fieldRivals(job.field, 8, job.slot) : undefined);
+    // A ladder race runs the whole field to the flag, so a wrecked test car takes the place it would finish in.
+    case 'pack': return packRace(job.trackId, job.profile, job.seed, packGrid(job), job.field !== undefined);
     case 'story': return storyRace(job.chapter, job.profile, tuneFor(job.parts), job.seed, job.equal);
     case 'campaign': return storyCampaign(job.profile, job.seed, job.policy);
   }
@@ -152,7 +157,8 @@ export interface BalanceReport {
   readonly version: 1;
   readonly plan: string;
   readonly inputs: string;
-  readonly fingerprints: readonly { readonly job: Job; readonly ticks: number; readonly damage: number }[];
+  /** Each fingerprint race's time, damage, place and clean-run bookkeeping (impacts, ticks off the road). */
+  readonly fingerprints: readonly { readonly job: Job; readonly ticks: number; readonly damage: number; readonly place: number; readonly impacts: number; readonly offroad: number }[];
   readonly parts: Readonly<Record<string, PartReport>>;
   /** Share of race time a finished car saves over stock, by profile and track. */
   readonly finished: Readonly<Record<'regular' | 'pro' | 'ace', readonly number[]>>;
@@ -186,11 +192,14 @@ export function balanceInputs(plan: BalancePlan): string {
   const text = JSON.stringify({ plan, parts, fields: PRACTICE_FIELDS.map(({ id, prize, budget, skills, styles }) => ({ id, prize, budget, skills, styles })), STORY_REI, STORY_TORU, PURSE, CLEAN_BONUS, STARTING_FUNDS, clear: arcade.map(chapter => storyClearBonus(chapter.id)),
     chapters: arcade.map(chapter => [chapter.id, chapter.trackId]), plans: COURSE_TIPS.map(tip => tip.plan), builds: FIELD_BUILDS, rescue: RESCUE, visits: PLAN_VISITS, HUMAN_STYLES, DRIVER_SKILLS, AUDIENCE_PROFILES,
     rivals: PRACTICE_FIELDS.map(field => fieldRivals(field.id, 8, 6)),
-    // The AI grids as the game builds them (garage-grid.ts): practice and equal-cars skills, lanes, and every named driver's style.
-    grids: { practice: garageDrivers(PRACTICE_NAMES, []), story: arcade.map(chapter => garageDrivers(storyPack(chapter.id).names, storyPack(chapter.id).rivals)) } });
+    // Every grid the report races, tuned and with equal cars, as the game builds it (garage-grid.ts): the names in order,
+    // the player's slot, each rival's skill and car, and each driver's skill, lane and style.
+    grids: [false, true].map(equal => ({ practice: PRACTICE_FIELDS.map(field => garageRace({ field: field.id }, equal, STOCK_TUNE)),
+      story: arcade.map(chapter => garageRace({ story: chapterPosition(chapter.id) }, equal, STOCK_TUNE)) })) });
   return createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
-/** Races that pin the report to the model: every driver kind, tuned cars, drift, slipstream, rivals and damage. */
+/** Races that pin the report to the model: every driver kind, tuned cars, drift, slipstream, rivals and damage, a
+ * practice field's and an equal-cars story grid, finishing places and the clean-run bookkeeping. */
 export const FINGERPRINT_JOBS: readonly Job[] = [
   { kind: 'road', trackId: 0, profile: 'ace', parts: partContext('chassis-lsd').concat('chassis-lsd'), seed: 0 },
   { kind: 'road', trackId: 1, profile: 'rookie', parts: ['body-cage', 'body-bumpers', 'body-armor', 'engine-intake', 'engine-cams', 'engine-torque'], seed: 3 },
@@ -198,11 +207,15 @@ export const FINGERPRINT_JOBS: readonly Job[] = [
   { kind: 'pack', trackId: 1, slot: 6, profile: 'regular', parts: partContext('body-windtunnel').concat('body-windtunnel'), seed: 1 },
   { kind: 'pack', trackId: 2, slot: 6, profile: 'pro', parts: FINISHED_BUILD, seed: 0, field: 'legends' },
   { kind: 'pack', trackId: 0, slot: 3, profile: 'club', parts: [], seed: 0, field: 'touge' },
+  { kind: 'story', chapter: 10, profile: 'regular', parts: [], seed: 0, equal: true },
 ];
 const fingerprint = (result: JobResult) => 'ticks' in result ? result : (result as { run: GarageRun }).run;
 export async function fingerprints(run: JobRunner): Promise<BalanceReport['fingerprints']> {
   const results = await run(FINGERPRINT_JOBS);
-  return FINGERPRINT_JOBS.map((job, i) => ({ job, ticks: fingerprint(results[i]!).ticks, damage: fingerprint(results[i]!).damage }));
+  return FINGERPRINT_JOBS.map((job, i) => {
+    const { ticks, damage, place, impacts, offroad } = fingerprint(results[i]!);
+    return { job, ticks, damage, place, impacts, offroad: offroad ?? 0 };
+  });
 }
 
 const key = (parts: readonly string[]) => [...parts].sort().join(',');

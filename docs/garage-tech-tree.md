@@ -14,7 +14,7 @@ multipliers ever reach a staked session, a proof or a RaceV1 transcript.
 | --- | --- | --- |
 | Practice, 練習 | Your fitted parts | The selected practice field |
 | Story, 物語 | Your fitted parts, set in the pre-race garage before each chapter's race | Crew in stock cars; Rei Sorashiro and Toru Amamiya tune up as the plot escalates |
-| Either, with **全車ノーマル / EQUAL CARS** on | The stock car for everyone | The original stock practice and story grids |
+| Either, with **全車ノーマル / EQUAL CARS** on | The stock car for everyone | Practice: the original stock practice grid. Story: the chapter's own drivers at their story skills, in stock cars |
 | Live XOR races, spectating, Tokyo street run | Unchanged | Unchanged |
 
 Practice and story races run on the rigid-body driving model
@@ -81,7 +81,9 @@ through the garage again. It is the tech tree with tonight's race on top
   crew's read (`rivalRead`): whether their setup options suit tonight's road,
   how they use the boost (club drivers never do; Toru turns pro for the
   showdown), and where to beat them. The five crew cars are always stock. With
-  equal cars on, everything reads stock and there is no read.
+  equal cars on, every car reads stock and there is no read; Rei and Toru still
+  race at the chapter's skill (`garageRace` in `src/game/garage-grid.ts` builds
+  the grid for the race, the briefing and the balance tests alike).
 - **出走する / START THE RACE** continues the chapter. Leaving through the
   navigation drops the chapter.
 
@@ -157,8 +159,8 @@ it into storage. Every capstone needs a part from another branch.
 | Branch (crew) | I | II | III (fork) | IV |
 | --- | --- | --- | --- | --- |
 | エンジン ENGINE (Aki) | Intake & exhaust ¥6.9k | Cams & ported head ¥15k | High-rev spec ¥18k (Nikko) / Torque spec ¥30k (Hakone) | Full-tune engine ¥66k (+ Intercooler) |
-| ターボ TURBO (Jun) | Boost controller ¥6.9k | Intercooler ¥9k | Big turbine ¥25k / Twin turbo ¥25k | Anti-lag ¥70k (+ Cams) |
-| 足回り CHASSIS (Daichi) | Sport tyres ¥12k | Coilovers ¥22k | Touge setup ¥34k (Hakone) / Rally setup ¥34k (Yokohama) | Mechanical LSD ¥95k (+ Boost controller) |
+| ターボ TURBO (Jun) | Boost controller ¥6.9k | Intercooler ¥9k | Big turbine ¥20k / Twin turbo ¥20k | Anti-lag ¥70k (+ Cams) |
+| 足回り CHASSIS (Daichi) | Sport tyres ¥12k | Coilovers ¥22k | Touge setup ¥34k (Hakone) / Rally setup ¥36k (Yokohama) | Mechanical LSD ¥95k (+ Boost controller) |
 | ボディ BODY (Yui) | Roll cage ¥5.1k | Reinforced bumpers ¥8k | Lightweight ¥42k / Steel armor ¥25k | Wind-tunnel body ¥75k (+ Coilovers) |
 
 The engine names fit every body the tree serves (four-cylinder TENKU 86, the
@@ -189,7 +191,7 @@ refills faster. Each wins somewhere (the big turbine for regulars on Nikko and
 aces on Yokohama, the twin for pros on Nikko). The body fork stays a driving-style choice: lightweight for clean
 drivers, steel armour for drivers who hit things.
 
-Buying one option at each fork and all four capstones costs ¥492,900–¥521,900. Buying all 20 parts costs ¥623,900. Effects are in
+Buying one option at each fork and all four capstones costs ¥487,900–¥518,900. Buying all 20 parts costs ¥615,900. Effects are in
 `TECH_NODES` (`src/game/garage-tech.ts`), and each part carries a `bestFor` tag
 that the page shows beside its measured seconds a race ("FOR DRIFTERS"). The
 balance tests hold each tag to its promise. Prices follow what each part is
@@ -292,8 +294,8 @@ A fork option bought into storage gets none of that; it shows 保管中 / IN STO
 | --- | --- | --- |
 | Club night | Stock | Club, two of the seven pro |
 | Touge battle | ¥24k–96k | Club and pro |
-| Championship | ¥68k–272k | Pro |
-| Legends | ¥82k–328k | Pro and ace |
+| Championship | ¥64k–256k | Pro |
+| Legends | ¥108k–432k | Pro and ace |
 
 Rival builds spread from 40% to 160% of the field's budget through the grid, so
 mid-pack finishes are common and a podium needs a build near the field's median.
@@ -385,14 +387,14 @@ re-measured.
   touge setup is tarmac and rain grip with drift charge, the rally setup rail
   friction, traction and grip. An ace saves 1.75 ticks per ¥1k with touge and
   1.47 with rally. Recovery drivers save 1.94 with rally and 1.49 with touge.
-  Lightweight saves clean drivers 1.38 ticks per ¥1k and Armour saves 0.56.
-  Recovery drivers save 1.62 with Armour and 0.86 with Lightweight. Armour
+  Lightweight saves clean drivers 1.75 ticks per ¥1k and Armour saves 0.62.
+  Recovery drivers save 1.62 with Armour and 1.38 with Lightweight. Armour
   takes at most 70% of the damage per hit. Big and Twin turbines each win on some track or for some
   driver.
-- A finished car saves 9.4–11.3% of stock race time on Hakone, 14.0–14.1%
-  on the revised Yokohama route and 14.7–15.1% at Nikkō for regular, pro
+- A finished car saves 9.8–11.2% of stock race time on Hakone, 13.3–13.7%
+  on the revised Yokohama route and 14.2–15.4% at Nikkō for regular, pro
   and ace drivers. The regular’s clear-road Yokohama time falls from 147.0 s
-  to 126.1 s.
+  to 126.9 s.
 - The fields form a ladder for a pro starting 7th, raced in 32 lanes on each
   track, 0.15 m apart and within 2.4 m of its line (96 races per build; it was
   eight lanes 0.3 m apart, 24 races). Lanes further out run beside the rail: at
@@ -409,9 +411,17 @@ re-measured.
   every time (75 of 96). With the power build, Touge and Championship each
   yielded 96 podiums at ¥420k. Stock scored none in Touge, and ¥120k scored
   none in Championship. In Legends, ¥180k scored no podiums and the finished
-  power build scored 83 of 96. On the real roads a ¥300k car has every part that pays, so
-  Championship's rivals are built from ¥170k (¥68k–272k) and Legends' from
-  ¥205k (¥82k–328k). Built from ¥160k with the quicker steering (13 November
+  power build scored 76 of 96. Ladder races run the whole field to the flag, so
+  a test car that wrecks takes the place it would really finish in. On the real
+  roads a ¥300k car has every part that pays, so Championship's rivals are built
+  from ¥160k (¥64k–256k) and Legends' from ¥270k (¥108k–432k). Each rung was
+  probed with partial runs of the 96 races before the regeneration (podiums of
+  96). In Legends, ¥180k scored 5 from ¥230k, 2 from ¥245k, 1 from ¥260k and
+  none from ¥270k; the finished car scored 80, 87, 80 and 76. Making the Legends
+  drivers more skilled instead cost the finished car more (from ¥230k, four
+  aces among the seven rivals instead of three: 1 and 73). In Championship, ¥420k scored 94 from ¥170k and
+  96 from ¥160k; ¥120k stayed shut out down to ¥160k but scored 2 from ¥150k.
+  Built from ¥160k with the quicker steering (13 November
   2026), Championship let a ¥120k car podium 3 times in 96 and Legends a ¥180k
   car 11 times, and Legends from ¥190k 3 times; in October, built from ¥180k,
   Championship's beat a ¥420k car 6 times in 96, and built from ¥400k, Legends'
@@ -419,7 +429,10 @@ re-measured.
   club night's seven regulars drive as pros: with seven crew drivers a stock
   pro podiumed it 94 times in 96.
 - With equal cars a regular clears every story chapter at least half the time
-  (Hakone 11 times in 12, Yokohama and Nikkō every time). Against the
+  (every chapter every time, except three of the four Hakone nights, IDs 2, 6
+  and 9, at 11 times in 12). Equal cars keep the chapter's drivers at their
+  story skills (`garageRace`); with the practice skills by slot the opening
+  Hakone night fell to 0 in 12. Against the
   tuned rivals a stock regular cleared every measured attempt in harbor
   chapters 4 and 7.
 - On the story's opening night on Hakone (96 seeds), a rookie with Yui's sport
@@ -460,10 +473,10 @@ after 15 tries counts as a wall. It holds:
 
 | Garage habit (64 runs each) | Mean races recorded | Act 3 lead over the faster rival |
 | --- | --- | --- |
-| Crew's picks: rookie / regular | 12.3 / 12.0 | −2.3 s / 0.4 s |
-| Cheapest first: rookie / regular | 15.0 / 12.0 | −5.1 s / −1.6 s |
-| Priciest first: rookie / regular | 12.9 / 12.0 | −5.0 s / −1.3 s |
-| Never buys: rookie / regular | 70.4, stalls on Hakone and at the showdown / 28.0, stalls at the showdown | −15.2 s / −9.5 s |
+| Crew's picks: rookie / regular | 12.1 / 12.0 | −2.6 s / 0.6 s |
+| Cheapest first: rookie / regular | 13.9 / 12.0 | −4.6 s / −0.4 s |
+| Priciest first: rookie / regular | 12.4 / 12.0 | −3.3 s / −0.5 s |
+| Never buys: rookie / regular | 58.6, stalls on Hakone and at the showdown / 27.5, stalls at the showdown | −12.5 s / −8.8 s |
 
 Both casual buying habits cleared every campaign. Across 64 rookie campaigns on
 the crew’s picks, only one chapter took a third attempt. Every rookie campaign
@@ -488,6 +501,23 @@ December 2026 (the setup-fork re-cut, branch `claude/dec05-techtree`):
 - **Rei's ¥220k showdown car with the rally setup decided Yokohama by itself**
   once rally became the wet-road setup, so she now fits it only for the finale
   at Nikko, where it gains her little.
+- **The balance harness raced other drivers than the game.** It gave every
+  rival the neutral racecraft style and the same AI dice in every race, where
+  the game races each named driver its own way (`driverStyle`) with a fresh seed
+  per race. Practice and story grids now come from one builder
+  (`garageRace`, `src/game/garage-grid.ts`) that the game, the pre-race garage
+  and the harness share, and each harness race rolls its own deterministic
+  seed. With the real drivers, Legends built from ¥230k let a ¥180k car podium
+  5 times in 96 (1 on the old harness), and ladder races now run the whole field
+  to the flag, so a wrecked test car takes the place it would really finish in.
+- **Equal cars keep the story's drivers.** With equal cars a story race used to
+  drop its rivals and run the practice skills by slot, which put a pro, an ace
+  and two more pros on Hakone's opening grid. Once the harness raced them as
+  their named selves, a regular cleared the first Hakone night 0 times in 12.
+  Equal cars now take the parts away and nothing else: every car is stock and
+  each driver keeps the chapter's skill (club crew, Rei and Toru as the story
+  has them). A regular then clears every chapter at least 11 times in 12.
+  Practice races with equal cars are unchanged.
 
 With the stable pedals (13 November 2026, [driving-model.md](driving-model.md)):
 
@@ -524,7 +554,10 @@ With the stable pedals (13 November 2026, [driving-model.md](driving-model.md)):
   and to ¥18k after the steering (0.98 ticks per ¥1k against the torque six's
   0.87). Steel armour had become a better deal than the bumpers before it
   (¥21k → ¥25k), and the rally setup and then the cheaper high-rev six spread
-  tier III past 3× (rally ¥50k → ¥56k, big turbine ¥27k → ¥25k; now 2.76×).
+  tier III past 3× (rally ¥50k → ¥56k, big turbine ¥27k → ¥25k). In December
+  the turbos at ¥25k were the worst tier-III deal at 3.17× below the rally
+  setup, so both went to ¥20k and the rally setup to ¥36k: 2.40×. At ¥34k Rei's
+  ¥200k showdown car would have had room for it beside a ¥20k turbo.
 - **The cards' range.** The rally setup saves rookies and regulars 5.5 s at
   Hakone, past the cards' old 5 s ceiling, set when races lasted 74–103 s; on
   the real roads it is 8 s.
