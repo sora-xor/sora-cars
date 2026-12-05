@@ -292,6 +292,10 @@ export class RaceMusic {
    * eight bars and the placing's landing): the cue waits for the coda's last note, and the latest one asked for
    * enters then. Leaving the scene first drops it, and the ending plays on over the results. */
   cutsceneCue(cue: CutsceneMusicCue): void {
+    // A race that ends on the player's own step (the last car home, the last car running, the clock) opens its scene in
+    // that step, before any frame has seen the flag: land it now, as the first frame on the results would.
+    const race = this.#race;
+    if (race && (race.phase === 'racing' || race.phase === 'finale')) this.#raceFrame({ ...this.#host(), view: 'results' });
     if (this.#codaSounding()) {
       if (this.#heldCue?.key !== cue.key) this.#note('hold', cue.key);
       this.#heldCue = cue;
