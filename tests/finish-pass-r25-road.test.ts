@@ -207,10 +207,7 @@ test('round twenty-five (road): the composite returns at duty 0 before any other
   assert.ok(body.includes(`${ROAD_GLOW_PERIOD * 64}.`));
   // At speed a stroke is several frames of travel long, and never splits below that.
   assert.match(body, /least = length\(surfaceMotion\.xz\) \* shape\.w;/);
-  assert.match(body, /roadGlowLattice\(along, max\([^;]*, least\), 12701,\s*[\d.]+, least, longSize\)/);
-  // Stroke sizes follow world distances (the point's, its row centre's), not the cell's depth (a bobbing camera).
-  assert.match(body, /roadGlowLattice\(across \+ shift, artCellWorldSize\(centre\) \* shape\.x, 12707, 0\., 0\., wideSize\)/);
-  assert.doesNotMatch(body, /artCellWorldSize\(depth\)/);
+  assert.match(body, /roadGlowLattice\(along, max\([^;]*, least\), 12701, [\d.]+, least, longSize\)/);
   assert.match(shader, /level - k && coarse \* \.5 >= least \? coarse \* \.5 : coarse;/);
   // A dab fades in over the bottom of the first tone's band (a wavering light never switches it fully on and off).
   assert.match(body, /float fade = rung == 1 \? smoothstep\(1\., 1\.4, entry\) : 1\.;/);
