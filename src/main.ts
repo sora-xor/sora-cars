@@ -31,7 +31,7 @@ import { RaceRenderer, formatTime, type ReplayCamera } from './game/renderer';
 import { RacePresentation, raceResultPlaces } from './game/presentation';
 import { getPixelFinish, setPixelFinish } from './game/three/graphics';
 import { GameAudio } from './game/audio';
-import { CHAPTERS, CREW, RETRY_SCENE, migrateStoryProgress, storyGrid, storyObjective, storyObjectiveMet, storyProgress, storyStreetGrid, completeStoryChapter, type Dialogue } from './game/story';
+import { CHAPTERS, RETRY_SCENE, migrateStoryProgress, storyGrid, storyObjective, storyObjectiveMet, storyProgress, storyStreetGrid, completeStoryChapter, type Dialogue } from './game/story';
 import { storyMenu, CutscenePlayer, type CutsceneOptions } from './ui/story';
 import { storyWorkshopRoute } from './game/story-workshop';
 import { ProofWorkshop } from './ui/proofs';
@@ -47,8 +47,8 @@ import type { MultiplayerRaceController } from './network/controller';
 import QRCode from 'qrcode';
 import { StreetPractice, downloadStreetReplay, type StreetStoryResult } from './ui/street-practice';
 import { DRIVE_RULES, DriveStatus, type DriveEvent, type DriveRace } from './game/drive/race';
-import { DRIVER_SKILLS, DriveAI, type DriverSkill } from './game/drive/ai';
-import { driverStyle } from './game/drive/drivers';
+import { DriveAI } from './game/drive/ai';
+import { PRACTICE_NAMES, garageDrivers } from './game/garage-grid';
 import { RaceFeedTracker, storyFeedGoal } from './game/drive/standings';
 import { GamepadRumble, SILENT, carRumble, strongest, type Rumble } from './game/drive/rumble';
 import { arcadeCourse, arcadeDriveRace, localArcadeCourse } from './game/drive/setup';
@@ -66,7 +66,7 @@ type View = 'soundtrack' | 'street' | 'home' | 'prove' | 'proofs' | 'story' | 'c
 const base = import.meta.env.BASE_URL;
 const flag = `${base}assets/sora-flag.png`;
 const escape = (v: unknown) => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-const names = [...CREW.map(c => c.name.ja), 'YOU', 'SORAゲスト'];
+const names = [...PRACTICE_NAMES];
 const prefsKey = 'sora-cars:prefs:v1', historyKey = 'sora-cars:history:v1';
 function storageRead<T>(key: string, fallback: T): T { try { const s = localStorage.getItem(key); return s ? JSON.parse(s) as T : fallback; } catch { return fallback; } }
 const storyKey = 'sora-cars:story:sky-1986', storyOrderKey = 'sora-cars:story:order';
@@ -108,9 +108,6 @@ let driveRace: DriveRace | null = null, driveAI: DriveAI | null = null, driveTun
 let raceFeed: RaceFeedTracker | null = null;
 /** Crash events since the last drawn frame, for sparks and flying panels. */
 let driveEvents: DriveEvent[] = [];
-/** Arcade practice field when no rival is named: spread skills and lines. */
-const PRACTICE_SKILLS: readonly DriverSkill[] = [DRIVER_SKILLS.pro, DRIVER_SKILLS.club, DRIVER_SKILLS.ace, DRIVER_SKILLS.club, DRIVER_SKILLS.pro, DRIVER_SKILLS.club, DRIVER_SKILLS.club, DRIVER_SKILLS.pro];
-const LANES = [0, 0.5, -0.5, 1, -0.3, -1, 0.3, 0.8];
 /** After the player's car is wrecked, the rest of the field races to the flag. */
 let wreckFinish = false;
 let raceStats = { offroad: 0, impacts: 0 }, lastAward: RaceAward | null = null;
@@ -396,9 +393,8 @@ function startPractice(imported?: LocalReplay): void {
     raceTunes = driveTunes.some(tune => !isStockTune(tune)) ? driveTunes : null;
     const course = imported && isDriveReplay(imported) ? arcadeCourse(trackId, imported.roadRevision) : localArcadeCourse(trackId);
     driveRace = arcadeDriveRace(trackId, driveTunes, course);
-    // Each rival races as its story self (drivers.ts); a fresh seed makes every retry a different race (the replay records the controls).
-    driveAI = new DriveAI(currentRace.cars.map(c => ({ ...(raceRivals[c.slot] ? DRIVER_SKILLS[raceRivals[c.slot]!.skill] : PRACTICE_SKILLS[c.slot]!), lane: LANES[c.slot]!, style: driverStyle(raceNames[c.slot] ?? '') })),
-      Math.floor(Math.random() * 0x100000000));
+    // Each rival races as its story self (garage-grid.ts, drivers.ts); a fresh seed makes every retry a different race (the replay records the controls).
+    driveAI = new DriveAI(garageDrivers(raceNames, raceRivals), Math.floor(Math.random() * 0x100000000));
     raceFeed = new RaceFeedTracker(raceNames, playerSlot, storyRun !== null && !imported ? storyFeedGoal(storyRun) : undefined);
     syncDriveState(currentRace, driveRace);
   }

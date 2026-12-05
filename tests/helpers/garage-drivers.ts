@@ -3,10 +3,11 @@ import {
   type FieldId, type GarageSave, type PartAudience, type Rival, type TechNode,
 } from '../../src/game/garage-tech';
 import { CONTROL } from '../../src/game/rules';
-import { CHAPTERS, chapterPosition, storyObjectiveMet } from '../../src/game/story';
+import { GRID_LANES, PRACTICE_NAMES, garageDrivers } from '../../src/game/garage-grid';
+import { CHAPTERS, chapterPosition, storyGrid, storyObjectiveMet } from '../../src/game/story';
 import { nextPick } from '../../src/game/story-pit';
 import { STOCK_TUNE, type CarTune } from '../../src/game/tuned-engine';
-import { DRIVER_SKILLS, DriveAI } from '../../src/game/drive/ai';
+import { DRIVER_SKILLS, DriveAI, type DriverSkill } from '../../src/game/drive/ai';
 import { courseGap, sampleCourse } from '../../src/game/drive/course';
 import { atan2, clamp, sin } from '../../src/game/drive/dmath';
 import { DriveStatus, roadWheel, steerTick, steeringCurvature, type DriveCar, type DriveRace } from '../../src/game/drive/race';
@@ -161,8 +162,6 @@ export class HumanDriver {
   }
 }
 
-/** AI lanes, as main.ts spreads a field across the road. */
-const LANES = [0, 0.5, -0.5, 1, -0.3, -1, 0.3, 0.8];
 /** An AI test driver's seed moves its lane, as a player's seed varies theirs: seed 0 keeps the grid's lane, then
  * 0.15 m steps to either side (-0.15, +0.15, -0.3, +0.3, ...). One AI race is chaotic, so a ladder rung races several.
  * The ladder's 32 lanes stay within 2.4 m of the line, about as far as the reference drivers' lanes spread. With
@@ -209,13 +208,32 @@ export function soloRace(trackId: number, profile: DriverProfile, tune: CarTune,
   return finish(race, 0, impacts);
 }
 
-/** An eight-car garage race: the test driver in `slot`, everyone else from `rivals` (a club night by default).
- * It runs until the test car is done, unless `full` asks for every car's finish. */
-export function packRace(trackId: number, slot: number, profile: DriverProfile, tune: CarTune, seed = 0, rivals: readonly (Rival | null)[] = fieldRivals('club', 8, slot), full = false): GarageRun {
+/** The AI's seed for one race: deterministic, so the report re-runs exactly, and different from race to race, as the
+ * game's fresh seed for every race makes the drivers' mistakes and defensive choices differ. It follows the track, the
+ * test car's slot and the run's seed, never the build, so runs that compare builds on the same seed stay paired. */
+export function raceSeed(trackId: number, slot: number, seed: number): number {
+  let h = (Math.imul(trackId + 1, 0x9e3779b1) ^ Math.imul(slot + 1, 0x85ebca77) ^ Math.imul(seed + 1, 0xc2b2ae3d)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+/** The AI drivers of a pack race as the game builds them (garage-grid.ts): every other car races as its named self at
+ * its rival's skill. The test car's own slot keeps the test profile's skill (club for the keyboard drivers, whom the AI
+ * never steers), no racecraft style, and the seed's lane shift. */
+export function packDrivers(slot: number, profile: DriverProfile, seed: number, rivals: readonly (Rival | null)[], names: readonly string[]): DriverSkill[] {
+  const drivers = garageDrivers(names, rivals);
+  drivers[slot] = { ...DRIVER_SKILLS[profile === 'rookie' || profile === 'regular' ? 'club' : profile], lane: GRID_LANES[slot]! + laneShift(seed) };
+  return drivers;
+}
+
+/** An eight-car garage race: the test driver in `slot`, everyone else from `rivals` (a club night by default) under
+ * the grid's `names` (a practice race's by default). It runs until the test car is done, unless `full` asks for every
+ * car's finish. */
+export function packRace(trackId: number, slot: number, profile: DriverProfile, tune: CarTune, seed = 0, rivals: readonly (Rival | null)[] = fieldRivals('club', 8, slot), full = false,
+  names: readonly string[] = PRACTICE_NAMES): GarageRun {
   const tunes = rivals.map((rival, index) => index === slot ? tune : rival?.tune ?? STOCK_TUNE);
   const race = arcadeDriveRace(trackId, tunes);
-  const ai = new DriveAI(rivals.map((rival, index) => ({ ...DRIVER_SKILLS[index === slot && profile !== 'rookie' && profile !== 'regular' ? profile : rival?.skill ?? 'club'],
-    lane: LANES[index]! + (index === slot ? laneShift(seed) : 0) })));
+  const ai = new DriveAI(packDrivers(slot, profile, seed, rivals, names), raceSeed(trackId, slot, seed));
   const drive = driver(profile, slot, seed, ai);
   let impacts = 0;
   while (!race.done && (full || race.cars[slot]!.status === DriveStatus.Racing)) {
@@ -251,13 +269,17 @@ export function interquartileMean(values: readonly number[]): number {
   return mean(sorted.length > 3 ? sorted.slice(cut, sorted.length - cut) : sorted);
 }
 
-/** The equal-cars story grid: the crew and both rivals in stock cars, all driving as club drivers. */
-const EQUAL_GRID: readonly (Rival | null)[] = Array.from({ length: 8 }, (_, slot) => slot === 6 ? null : { skill: 'club' as const, tune: STOCK_TUNE, value: 0 });
+/** A story chapter's grid as main.ts races it: the chapter's names (storyGrid) and its tuned rivals, or with equal
+ * cars no tuned rival at all, so every car is stock and each driver races at its slot's practice skill
+ * (garage-grid.ts PRACTICE_SKILLS). `chapter` is its id. */
+export function storyPack(chapter: number, equalCars = false): { readonly rivals: readonly (Rival | null)[]; readonly names: readonly string[] } {
+  return { rivals: equalCars ? Array.from({ length: 8 }, () => null) : storyRivals(chapter, 8, 6), names: storyGrid(chapterPosition(chapter)) };
+}
 /** Whether an Arcade story chapter's objective is met from the player's slot, with tuned or equal rivals. `chapter` is its id. */
 export function storyRace(chapter: number, profile: DriverProfile, tune: CarTune, seed = 0, equalCars = false): { run: GarageRun; cleared: boolean } {
   const index = chapterPosition(chapter);
-  const rivals = equalCars ? EQUAL_GRID : storyRivals(chapter, 8, 6);
-  const run = packRace(CHAPTERS[index]!.trackId!, 6, profile, tune, seed, rivals, true);
+  const { rivals, names } = storyPack(chapter, equalCars);
+  const run = packRace(CHAPTERS[index]!.trackId!, 6, profile, tune, seed, rivals, true, names);
   return { run, cleared: storyObjectiveMet(index, run.place, run.places[7]) };
 }
 
@@ -283,7 +305,8 @@ export function storyCampaign(profile: DriverProfile, seed: number, policy: Spen
     let races = 0, cleared = false;
     while (!cleared && races < limit) {
       save = shop(save, chapter.trackId, policy);
-      const run = packRace(chapter.trackId, 6, profile, garageTune(save), seed * 1000 + chapter.id * 20 + races, storyRivals(chapter.id, 8, 6), true);
+      const { rivals, names } = storyPack(chapter.id);
+      const run = packRace(chapter.trackId, 6, profile, garageTune(save), seed * 1000 + chapter.id * 20 + races, rivals, true, names);
       cleared = storyObjectiveMet(index, run.place, run.places[7]);
       if (!races) leads.push(Math.min(run.field[5]!, run.field[7]!) - run.ticks);
       save = applyAward(save, raceAward(save, { place: run.place, cars: 8, field: null, chapter: chapter.id, objective: cleared, clean: run.impacts === 0 }), chapter.id);

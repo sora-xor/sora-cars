@@ -51,9 +51,9 @@ export const TECH_NODES: readonly TechNode[] = [
     name: { ja: 'ブーストコントローラー', en: 'BOOST CONTROLLER' }, note: { ja: '手動のブリーザー弁とAピラーのブースト計。1回のブーストが長く続き、回復も早い。', en: 'A manual bleed valve and a boost gauge on the pillar. Each burst lasts longer and refills sooner.' } },
   { id: 'turbo-intercooler', branch: 'turbo', tier: 2, cost: 9000, requires: ['turbo-controller'], bestFor: 'boost', effects: { boostRecharge: 1, boostSpeed: 60 },
     name: { ja: 'インタークーラー', en: 'INTERCOOLER' }, note: { ja: 'ブーストの回復が早く、少し強い。', en: 'Faster refill and a little more boost speed.' } },
-  { id: 'turbo-big', branch: 'turbo', tier: 3, fork: 'turbo-spec', cost: 25000, requires: ['turbo-intercooler'], bestFor: 'boost', effects: { boostSpeed: 420, boostCost: -2, boostRecharge: -1 },
+  { id: 'turbo-big', branch: 'turbo', tier: 3, fork: 'turbo-spec', cost: 20000, requires: ['turbo-intercooler'], bestFor: 'boost', effects: { boostSpeed: 420, boostCost: -2, boostRecharge: -1 },
     name: { ja: '大型タービン', en: 'BIG TURBINE' }, note: { ja: '1回のブーストが長く、上まで力強く伸びる。そのぶん溜まるのは遅い。', en: 'Longer bursts that keep pulling right to the top. Slower to refill.' } },
-  { id: 'turbo-twin', branch: 'turbo', tier: 3, fork: 'turbo-spec', cost: 25000, requires: ['turbo-intercooler'], bestFor: 'boost', effects: { boostKick: 10, boostRecharge: 1 },
+  { id: 'turbo-twin', branch: 'turbo', tier: 3, fork: 'turbo-spec', cost: 20000, requires: ['turbo-intercooler'], bestFor: 'boost', effects: { boostKick: 10, boostRecharge: 1 },
     name: { ja: 'ツインターボ', en: 'TWIN TURBO' }, note: { ja: '踏んだ瞬間にぐっと押し出し、すぐにまた溜まる。', en: 'Shoves the moment you press it, and refills quickly.' } },
   { id: 'turbo-antilag', branch: 'turbo', tier: 4, cost: 70000, requires: ['engine-cams'], requiresAny: ['turbo-big', 'turbo-twin'], bestFor: 'boost', effects: { boostKick: 20, boostCost: -1 },
     name: { ja: 'アンチラグ', en: 'ANTI-LAG' }, note: { ja: 'ブーストが一瞬で立ち上がる。', en: 'Boost reaches full speed almost at once.' } },
@@ -64,7 +64,7 @@ export const TECH_NODES: readonly TechNode[] = [
     name: { ja: '車高調', en: 'COILOVERS' }, note: { ja: '横風とコーナーで流されにくい。', en: 'Less push from corners and crosswinds.' } },
   { id: 'chassis-touge', branch: 'chassis', tier: 3, fork: 'chassis-spec', road: 0, cost: 34000, requires: ['chassis-coilovers'], bestFor: 'everyone', effects: { cornerLoad: -1, dryDamping: -2, rainSteer: -3, driftCharge: 12, driftSteer: 4, steer: 2 },
     name: { ja: '峠セッティング', en: 'TOUGE SETUP' }, note: { ja: '乾いた路面で強く食いつく（箱根向き）。コーナーでドリフトを保つとターボが溜まる。硬い足なので雨ではグリップが増えない。', en: 'Bites hard on a dry road (Hakone); hold a drift through a corner to refill the turbo. Too stiff to grip any better in the rain.' } },
-  { id: 'chassis-rally', branch: 'chassis', tier: 3, fork: 'chassis-spec', road: 1, cost: 34000, requires: ['chassis-coilovers'], bestFor: 'everyone', effects: { rainSteer: 4, wetDamping: -1, offroadLoss: -20, windLoad: -4, traction: 6 },
+  { id: 'chassis-rally', branch: 'chassis', tier: 3, fork: 'chassis-spec', road: 1, cost: 36000, requires: ['chassis-coilovers'], bestFor: 'everyone', effects: { rainSteer: 4, wetDamping: -1, offroadLoss: -20, windLoad: -4, traction: 6 },
     name: { ja: 'ラリーセッティング', en: 'RALLY SETUP' }, note: { ja: '雨と横風に強く、ガードレールに当たっても失速しにくい（横浜向き）。乾いた路面のグリップは変わらない。', en: 'Grips in the rain and crosswinds, and keeps speed along the rails (Yokohama). No extra grip on a dry road.' } },
   { id: 'chassis-lsd', branch: 'chassis', tier: 4, cost: 95000, requires: ['turbo-controller'], requiresAny: ['chassis-touge', 'chassis-rally'], bestFor: 'drift', effects: { driftCharge: 8, accel: 4, traction: 16 },
     name: { ja: '機械式LSD', en: 'MECHANICAL LSD' }, note: { ja: '立ち上がりが鋭く、ドリフトでターボが溜まる。', en: 'Sharper exits; drifting refills the turbo.' } },
@@ -238,7 +238,7 @@ export const PRACTICE_FIELDS: readonly PracticeField[] = [
   { id: 'club', name: { ja: 'クラブ走行会', en: 'CLUB NIGHT' }, note: { ja: '仲間と常連、みんなノーマル車。まずはここから。', en: 'Your crew and the club regulars, all in stock cars. Start here.' }, prize: 100, budget: 0, skills: ['club', 'club', 'pro'], styles: ['power'] },
   { id: 'touge', name: { ja: '峠バトル', en: 'TOUGE BATTLE' }, note: { ja: '手を入れた車が混じる。', en: 'Some rivals have started tuning.' }, prize: 160, budget: 60000, skills: ['club', 'pro'], styles: ['power', 'tough', 'boost'] },
   { id: 'championship', name: { ja: '選手権', en: 'CHAMPIONSHIP' }, note: { ja: '本気のチューンと本気の走り。', en: 'Serious builds, serious drivers.' }, prize: 240, budget: 170000, skills: ['pro'], styles: ['boost', 'power', 'tough'] },
-  { id: 'legends', name: { ja: '伝説の夜', en: 'LEGENDS' }, note: { ja: '完成した車と、峠の伝説たち。', en: 'Finished machines and touge legends.' }, prize: 340, budget: 205000, skills: ['pro', 'ace'], styles: ['power', 'boost', 'tough'] },
+  { id: 'legends', name: { ja: '伝説の夜', en: 'LEGENDS' }, note: { ja: '完成した車と、峠の伝説たち。', en: 'Finished machines and touge legends.' }, prize: 340, budget: 230000, skills: ['pro', 'ace'], styles: ['power', 'boost', 'tough'] },
 ];
 export const practiceField = (id: FieldId): PracticeField => PRACTICE_FIELDS.find(field => field.id === id) ?? PRACTICE_FIELDS[0]!;
 /** Rivals for every slot except the player's, strongest builds spread through the grid. */
@@ -257,11 +257,13 @@ export function fieldRivals(id: FieldId, players: number, playerSlot: number): (
  * opens with the pre-race garage, so the budgets assume a player who upgrades:
  * Rei keeps pace with the crew's picks and contests the lead through Act 3.
  * Toru drives his best race in the showdown (ID 10), which needs parts. Rei fits the lightweight
- * body for the showdown and the rally setup, the Yokohama road's, only for the finale at Nikko. The street-race
+ * body for the showdown and the rally setup, the Yokohama road's, only for the finale at Nikko.
+ * At Nikko in Act 2 (ID 5) she races the twin turbo she has just fitted and nothing else new:
+ * ¥55k leaves no room for the sport tyres beside the ¥20k turbo. The street-race
  * chapters run equal cars and pay no prize money, so story `chapter` values here and in
  * `raceAward`/`applyAward` are chapter ids.
  */
-export const STORY_REI = [0, 0, 10, 20, 35, 60, 100, 120, 140, 140, 200, 220] as const;
+export const STORY_REI = [0, 0, 10, 20, 35, 55, 100, 120, 140, 140, 200, 220] as const;
 export const STORY_TORU = [0, 0, 0, 10, 20, 30, 40, 50, 60, 70, 60, 100] as const;
 /** Story rivals tune up as the plot escalates; the crew drive stock cars. */
 export function storyRivals(chapter: number, players: number, playerSlot: number, reiSlot = 5, toruSlot = 7): (Rival | null)[] {

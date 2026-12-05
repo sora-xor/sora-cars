@@ -6,8 +6,9 @@ import {
 import { CHAPTERS, chapterPosition } from '../../src/game/story';
 import { COURSE_TIPS, nextPick } from '../../src/game/story-pit';
 import { DRIVER_SKILLS } from '../../src/game/drive/ai';
+import { PRACTICE_NAMES, garageDrivers } from '../../src/game/garage-grid';
 import {
-  AUDIENCE_PROFILES, HUMAN_STYLES, PROFILES, interquartileMean, mean, packRace, partContext, purchasable, shop, soloRace, storyCampaign, storyRace,
+  AUDIENCE_PROFILES, HUMAN_STYLES, PROFILES, interquartileMean, mean, packRace, partContext, purchasable, shop, soloRace, storyCampaign, storyPack, storyRace,
   type Campaign, type DriverProfile, type GarageRun, type SpendPolicy,
 } from './garage-drivers';
 
@@ -184,7 +185,9 @@ export function balanceInputs(plan: BalancePlan): string {
   const arcade = CHAPTERS.filter(chapter => chapter.trackId !== undefined);
   const text = JSON.stringify({ plan, parts, fields: PRACTICE_FIELDS.map(({ id, prize, budget, skills, styles }) => ({ id, prize, budget, skills, styles })), STORY_REI, STORY_TORU, PURSE, CLEAN_BONUS, STARTING_FUNDS, clear: arcade.map(chapter => storyClearBonus(chapter.id)),
     chapters: arcade.map(chapter => [chapter.id, chapter.trackId]), plans: COURSE_TIPS.map(tip => tip.plan), builds: FIELD_BUILDS, rescue: RESCUE, visits: PLAN_VISITS, HUMAN_STYLES, DRIVER_SKILLS, AUDIENCE_PROFILES,
-    rivals: PRACTICE_FIELDS.map(field => fieldRivals(field.id, 8, 6)) });
+    rivals: PRACTICE_FIELDS.map(field => fieldRivals(field.id, 8, 6)),
+    // The AI grids as the game builds them (garage-grid.ts): practice and equal-cars skills, lanes, and every named driver's style.
+    grids: { practice: garageDrivers(PRACTICE_NAMES, []), story: arcade.map(chapter => garageDrivers(storyPack(chapter.id).names, storyPack(chapter.id).rivals)) } });
   return createHash('sha256').update(text).digest('hex').slice(0, 16);
 }
 /** Races that pin the report to the model: every driver kind, tuned cars, drift, slipstream, rivals and damage. */
