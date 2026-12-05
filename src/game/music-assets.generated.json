@@ -886,17 +886,17 @@
     "wav": {
       "path": "assets/music/audio/in-her-own-hand.wav",
       "bytes": 33958734,
-      "sha256": "c4d914cc7fc60c3bd6cc9936e5a001cd98e4beee50f6b0a8ec39639e47e02a0b"
+      "sha256": "d59ab879b25dfcef8e8a52a0b1a63e34489291fb6298a66d243bf71a4416c9b8"
     },
     "mp3": {
       "path": "assets/music/audio/in-her-own-hand.mp3",
       "bytes": 7703241,
-      "sha256": "048242216ded3f3951db263282e8db436877a60ad85b82d1336842581fa6aa0a"
+      "sha256": "397efd38c80e651a8360be43ed8f77457434dee1e61bc56b41db7aba4edea98e"
     },
     "preview": {
       "path": "assets/music/audio/in-her-own-hand-preview.mp3",
       "bytes": 721810,
-      "sha256": "df3a4fd7552ebe66c14f74458ea8f878e408b8891638821e2fbd4e8c07178853"
+      "sha256": "86f996f45fb32ac5118903355c14d4c42b00c7992c99efdc0c4cf51048a9f823"
     },
     "cover": {
       "path": "assets/music/covers/in-her-own-hand-v1.png",
@@ -914,17 +914,17 @@
     "wav": {
       "path": "assets/music/audio/request-line-1am.wav",
       "bytes": 33173464,
-      "sha256": "7e8dfb3716e5a22013262aff89908b89e629b1499ad81f5c0aee7996072777b3"
+      "sha256": "1a318c7bd36fab1da65a7bee04a415578b4a356fb6d40651a771ce5e00bb362a"
     },
     "mp3": {
       "path": "assets/music/audio/request-line-1am.mp3",
       "bytes": 7525639,
-      "sha256": "e730d9cb64c70aaff69a31ff4b8f8f11c2754955593318840f9a3fca55b3a872"
+      "sha256": "8b11a33961678ab5ea8139f055e8f1295ff82693a36c958f040a2c16542e3d94"
     },
     "preview": {
       "path": "assets/music/audio/request-line-1am-preview.mp3",
       "bytes": 721839,
-      "sha256": "ac2185cec155927ea055b6a56014e07819448ed65d798d2bf5a0f441886bbf96"
+      "sha256": "f5b465d6cfdafef120128f86bd19f818f82330443a0bed90ac8b01c3ab17a776"
     },
     "cover": {
       "path": "assets/music/covers/request-line-1am-v1.png",

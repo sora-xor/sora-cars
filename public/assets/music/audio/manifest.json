@@ -1635,69 +1635,69 @@
       "channels": 2,
       "bitsPerSample": 16,
       "integratedLufs": -16,
-      "truePeakDbtp": -1.95,
-      "loudnessRangeLu": 5.4,
-      "peak": 0.796722412109375,
-      "rms": 0.1374674097544857,
+      "truePeakDbtp": -1.93,
+      "loudnessRangeLu": 6.2,
+      "peak": 0.798553466796875,
+      "rms": 0.13749748458365468,
       "wav": {
         "path": "/assets/music/audio/in-her-own-hand.wav",
         "bytes": 33958734,
-        "sha256": "c4d914cc7fc60c3bd6cc9936e5a001cd98e4beee50f6b0a8ec39639e47e02a0b"
+        "sha256": "d59ab879b25dfcef8e8a52a0b1a63e34489291fb6298a66d243bf71a4416c9b8"
       },
       "mp3": {
         "path": "/assets/music/audio/in-her-own-hand.mp3",
         "bytes": 7703241,
-        "sha256": "048242216ded3f3951db263282e8db436877a60ad85b82d1336842581fa6aa0a"
+        "sha256": "397efd38c80e651a8360be43ed8f77457434dee1e61bc56b41db7aba4edea98e"
       },
       "preview": {
         "path": "/assets/music/audio/in-her-own-hand-preview.mp3",
         "bytes": 721810,
-        "sha256": "df3a4fd7552ebe66c14f74458ea8f878e408b8891638821e2fbd4e8c07178853",
+        "sha256": "86f996f45fb32ac5118903355c14d4c42b00c7992c99efdc0c4cf51048a9f823",
         "durationSeconds": 30,
         "startSeconds": 22.937142857142856
       },
       "midi": {
         "path": "/assets/music/in-her-own-hand.mid",
         "bytes": 17033,
-        "sha256": "acb34e9f043bc1bc270f19dc2942e0034b3026e5e601fb3a092e961a544a657e"
+        "sha256": "171ad42c4324a898d348b3f95b50758d0d3fbe1c274c05e477d9670e698bb279"
       },
       "mastering": {
-        "gainDb": 16.47,
+        "gainDb": 16.490000000000002,
         "targetLufs": -16,
         "ceilingDbtp": -1.5,
         "input": {
-          "integratedLufs": -32.47,
+          "integratedLufs": -32.49,
           "truePeakDbtp": -18.42,
-          "loudnessRangeLu": 5.4
+          "loudnessRangeLu": 6.2
         },
         "ending": "The 64-bar form once; the home dominant resolves into a two-bar written ending, whose final bar of rest fades the releases to silence."
       },
       "measurements": {
         "bandsDb": {
-          "sub": -4,
-          "bass": -3.98,
-          "low-mid": -8.69,
+          "sub": -3.99,
+          "bass": -3.99,
+          "low-mid": -8.7,
           "mid": -12.41,
-          "presence": -21.96,
-          "air": -25.37
+          "presence": -21.95,
+          "air": -25.35
         },
         "stereo": {
-          "correlation": 0.8985,
+          "correlation": 0.8986,
           "sideToMidDb": -12.67,
           "balanceDb": -0.44
         },
         "silence": {
           "thresholdDb": -60,
           "headSeconds": 0.0897,
-          "tailSeconds": 2.3496
+          "tailSeconds": 2.4448
         },
         "endingJoin": {
           "seconds": 182.9371,
-          "largestStep": 0.02533,
-          "toP999": 0.185,
-          "toP9999": 0.129
+          "largestStep": 0.02112,
+          "toP999": 0.154,
+          "toP9999": 0.108
         },
-        "p999Step": 0.1368
+        "p999Step": 0.1371
       },
       "index": 31
     },
@@ -1717,75 +1717,75 @@
       "channels": 2,
       "bitsPerSample": 16,
       "integratedLufs": -16,
-      "truePeakDbtp": -2.7,
-      "loudnessRangeLu": 5.4,
-      "peak": 0.73248291015625,
-      "rms": 0.1366511254297845,
+      "truePeakDbtp": -2.67,
+      "loudnessRangeLu": 5.5,
+      "peak": 0.735015869140625,
+      "rms": 0.13668044740398505,
       "wav": {
         "path": "/assets/music/audio/request-line-1am.wav",
         "bytes": 33173464,
-        "sha256": "7e8dfb3716e5a22013262aff89908b89e629b1499ad81f5c0aee7996072777b3"
+        "sha256": "1a318c7bd36fab1da65a7bee04a415578b4a356fb6d40651a771ce5e00bb362a"
       },
       "mp3": {
         "path": "/assets/music/audio/request-line-1am.mp3",
         "bytes": 7525639,
-        "sha256": "e730d9cb64c70aaff69a31ff4b8f8f11c2754955593318840f9a3fca55b3a872"
+        "sha256": "8b11a33961678ab5ea8139f055e8f1295ff82693a36c958f040a2c16542e3d94"
       },
       "preview": {
         "path": "/assets/music/audio/request-line-1am-preview.mp3",
         "bytes": 721839,
-        "sha256": "ac2185cec155927ea055b6a56014e07819448ed65d798d2bf5a0f441886bbf96",
+        "sha256": "f5b465d6cfdafef120128f86bd19f818f82330443a0bed90ac8b01c3ab17a776",
         "durationSeconds": 30,
         "startSeconds": 22.405581395348836
       },
       "midi": {
         "path": "/assets/music/request-line-1am.mid",
         "bytes": 23743,
-        "sha256": "d1532ab5f438d82b6e1091849608f9fe7ef6cb2a446889c69c74cb59cdc06bdd"
+        "sha256": "0d99a53ae05876b596f17f2a8aa38d9c333bcb95df7f0010212a97dc19bed434"
       },
       "mastering": {
-        "gainDb": 14.649999999999999,
+        "gainDb": 14.68,
         "targetLufs": -16,
         "ceilingDbtp": -1.5,
         "input": {
-          "integratedLufs": -30.65,
+          "integratedLufs": -30.68,
           "truePeakDbtp": -17.35,
-          "loudnessRangeLu": 5.4
+          "loudnessRangeLu": 5.5
         },
         "ending": "The 64-bar form once; the home dominant resolves into a two-bar written ending, whose final bar of rest fades the releases to silence."
       },
       "measurements": {
         "bandsDb": {
-          "sub": -3.78,
-          "bass": -4.84,
-          "low-mid": -7.87,
-          "mid": -10.84,
-          "presence": -23,
-          "air": -27.27
+          "sub": -3.76,
+          "bass": -4.86,
+          "low-mid": -7.86,
+          "mid": -10.85,
+          "presence": -22.97,
+          "air": -27.24
         },
         "stereo": {
-          "correlation": 0.9073,
-          "sideToMidDb": -13.06,
+          "correlation": 0.9072,
+          "sideToMidDb": -13.05,
           "balanceDb": -0.52
         },
         "silence": {
           "thresholdDb": -60,
           "headSeconds": 0.0891,
-          "tailSeconds": 2.1664
+          "tailSeconds": 2.2489
         },
         "endingJoin": {
           "seconds": 178.6847,
-          "largestStep": 0.02451,
-          "toP999": 0.235,
-          "toP9999": 0.169
+          "largestStep": 0.02176,
+          "toP999": 0.208,
+          "toP9999": 0.149
         },
-        "p999Step": 0.1045
+        "p999Step": 0.1048
       },
       "index": 32
     }
   ],
   "synthesizedSource": "Original MUSIC_LIBRARY scores rendered through GameAudio in Chromium OfflineAudioContext",
-  "catalogUpdatedAt": "2026-12-05T14:07:24.699Z",
+  "catalogUpdatedAt": "2026-12-05T15:21:00.552Z",
   "artist": "SORA Cars",
   "suppliedFfmpegVersion": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
   "suppliedSourceHashes": {
@@ -1885,7 +1885,7 @@
       "src/game/music-composer.ts": "278af14860031f8953ee052b02563cadc3cd368a76cdd094253b3763fd72341b",
       "src/game/music-arranger.ts": "99b96903356a8e58fd769ee977fdad608f54520040e5e7020c5754f680e3b7eb",
       "src/game/story-place-themes.ts": "065159cd71bf3dd904d42f2cabaa608540137394461831f3fbdd50511378dbc9",
-      "src/game/theme-singles.ts": "d27fc9da33bd464f33e3d37acecd05e72cc06f2dee40d3ee91db1727ceeaacba",
+      "src/game/theme-singles.ts": "4311f6ffca13c5c1c53f2e299d0b785bdbc025346d216fdf953835867b2c9859",
       "scripts/export-theme-singles.mjs": "286ec044b467d00aab11483da170d9e53c62c3a6286aaa71d3fdb971e0efd340",
       "scripts/music-measure.mjs": "f3e16c0a185f85031be41edbefe4ec593bee81b7ce4fd75434c0661e8bcfb80d"
     }

@@ -16,9 +16,9 @@
   "expires_at_height": "105508",
   "expiry_source": "Inherited from the SR-031 unsigned Taira candidate. Check future height and unused edition and offer IDs before signing.",
   "checked_files": {
-    "assets/music/audio/request-line-1am.wav": "7e8dfb3716e5a22013262aff89908b89e629b1499ad81f5c0aee7996072777b3",
-    "assets/music/audio/request-line-1am.mp3": "e730d9cb64c70aaff69a31ff4b8f8f11c2754955593318840f9a3fca55b3a872",
-    "assets/music/audio/request-line-1am-preview.mp3": "ac2185cec155927ea055b6a56014e07819448ed65d798d2bf5a0f441886bbf96",
+    "assets/music/audio/request-line-1am.wav": "1a318c7bd36fab1da65a7bee04a415578b4a356fb6d40651a771ce5e00bb362a",
+    "assets/music/audio/request-line-1am.mp3": "8b11a33961678ab5ea8139f055e8f1295ff82693a36c958f040a2c16542e3d94",
+    "assets/music/audio/request-line-1am-preview.mp3": "f5b465d6cfdafef120128f86bd19f818f82330443a0bed90ac8b01c3ab17a776",
     "assets/music/covers/request-line-1am-v1.png": "c1ddafa0ff5adecf2c3fb20b064e48606a411fece23f1ee5b3721323429c981f",
     "assets/music/sora-music-license-v1.txt": "f492695f1c9ce7fe4534400dd047af97aa14d587410d152b5249f9efedd20b57",
     "assets/music/covers/request-line-1am-v2.png": "f6cdd81ce0bd86b8c6d5247ed1f19b5ed9b3583e5e2ff6fae29ab9160e07e267"
@@ -55,17 +55,17 @@
             "wav": {
               "path": "assets/music/audio/request-line-1am.wav",
               "bytes": 33173464,
-              "sha256": "7e8dfb3716e5a22013262aff89908b89e629b1499ad81f5c0aee7996072777b3"
+              "sha256": "1a318c7bd36fab1da65a7bee04a415578b4a356fb6d40651a771ce5e00bb362a"
             },
             "mp3": {
               "path": "assets/music/audio/request-line-1am.mp3",
               "bytes": 7525639,
-              "sha256": "e730d9cb64c70aaff69a31ff4b8f8f11c2754955593318840f9a3fca55b3a872"
+              "sha256": "8b11a33961678ab5ea8139f055e8f1295ff82693a36c958f040a2c16542e3d94"
             },
             "preview": {
               "path": "assets/music/audio/request-line-1am-preview.mp3",
               "bytes": 721839,
-              "sha256": "ac2185cec155927ea055b6a56014e07819448ed65d798d2bf5a0f441886bbf96"
+              "sha256": "f5b465d6cfdafef120128f86bd19f818f82330443a0bed90ac8b01c3ab17a776"
             },
             "provenance": {
               "kind": "game-synthesizer-score"
@@ -85,7 +85,7 @@
           }
         }
       },
-      "content_hash": "hash:FF344B21A400528FCBC13ECCF6CD8A58DD753A5C30974D4EBE00107CC312936D#F78B",
+      "content_hash": "hash:C7518775DFAF53E11924E55867E99D78C311A55E82C1C10BB44AA50C0ADBAEB1#F8A1",
       "offer_instruction": {
         "OfferNftV1": {
           "offer_id": "hash:AED172D174FDE2EACE0C19273EB8178D416F13D9FA0E6D8234C9929DFA15962B#8538",
@@ -105,9 +105,9 @@
         "price": "1",
         "expires_at_height": "105508",
         "reserved_buyer": null,
-        "metadata_hash": "hash:FF344B21A400528FCBC13ECCF6CD8A58DD753A5C30974D4EBE00107CC312936D#F78B"
+        "metadata_hash": "hash:C7518775DFAF53E11924E55867E99D78C311A55E82C1C10BB44AA50C0ADBAEB1#F8A1"
       },
-      "expected_offer_hash": "hash:AB7E2B0082730D37624AED4CC1F5809C2014C803474F84BB3E119C836CCF9F0B#ED3E"
+      "expected_offer_hash": "hash:606E7B81B4CEA6C173980D2DC1DE046458617EA078F714F313254D6361CCFF67#767D"
     },
     {
       "sku": "music-request-line-1am-ura",
@@ -140,17 +140,17 @@
             "wav": {
               "path": "assets/music/audio/request-line-1am.wav",
               "bytes": 33173464,
-              "sha256": "7e8dfb3716e5a22013262aff89908b89e629b1499ad81f5c0aee7996072777b3"
+              "sha256": "1a318c7bd36fab1da65a7bee04a415578b4a356fb6d40651a771ce5e00bb362a"
             },
             "mp3": {
               "path": "assets/music/audio/request-line-1am.mp3",
               "bytes": 7525639,
-              "sha256": "e730d9cb64c70aaff69a31ff4b8f8f11c2754955593318840f9a3fca55b3a872"
+              "sha256": "8b11a33961678ab5ea8139f055e8f1295ff82693a36c958f040a2c16542e3d94"
             },
             "preview": {
               "path": "assets/music/audio/request-line-1am-preview.mp3",
               "bytes": 721839,
-              "sha256": "ac2185cec155927ea055b6a56014e07819448ed65d798d2bf5a0f441886bbf96"
+              "sha256": "f5b465d6cfdafef120128f86bd19f818f82330443a0bed90ac8b01c3ab17a776"
             },
             "provenance": {
               "kind": "game-synthesizer-score"
@@ -170,7 +170,7 @@
           }
         }
       },
-      "content_hash": "hash:3B0EA3E266FB589C3F52EBC96A09805050296AA46ABEE712C2220AC360B32037#783B",
+      "content_hash": "hash:33515DAD51327BDCF56CAA75377C917E4116663B4B6436D0599489EC778ACDB7#55D7",
       "offer_instruction": {
         "OfferNftV1": {
           "offer_id": "hash:51BC9F2C66F1B14027E214C784CD2F0F1D4683BE6D1A431CFA46EE1B4B617B5F#7940",
@@ -190,9 +190,9 @@
         "price": "1",
         "expires_at_height": "105508",
         "reserved_buyer": null,
-        "metadata_hash": "hash:3B0EA3E266FB589C3F52EBC96A09805050296AA46ABEE712C2220AC360B32037#783B"
+        "metadata_hash": "hash:33515DAD51327BDCF56CAA75377C917E4116663B4B6436D0599489EC778ACDB7#55D7"
       },
-      "expected_offer_hash": "hash:5D216FF20E7AB42FDB109B80CE68C0D56D7159564A09D9C4BFBE6AB78E8580C3#FF85"
+      "expected_offer_hash": "hash:E6BC06B7253DBAEA6E1A8110A8071D4BEB089F3D495211778B2067A170310A87#07D7"
     }
   ]
 }

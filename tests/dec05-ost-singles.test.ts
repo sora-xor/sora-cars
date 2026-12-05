@@ -63,6 +63,11 @@ test('each record plays the theme’s 64 bars once and resolves the dominant the
       }
     }
     assert.ok(Math.max(...ending.map(note => note.beat + note.duration)) <= record.beats - SINGLE_RELEASE_BEATS, 'the last bar is rest, for the releases');
+    // The ending continues the outro's decrescendo: no part plays louder than it did in the outro.
+    for (const channel of [0, 1, 2, 3]) {
+      const outro = game.notes.filter(note => note.channel === channel && note.beat >= 224).map(note => note.velocity);
+      for (const note of ending.filter(note => note.channel === channel)) assert.ok(note.velocity <= Math.max(...outro), `${spec.name} ending channel ${channel} at velocity ${note.velocity}`);
+    }
   }
 });
 
