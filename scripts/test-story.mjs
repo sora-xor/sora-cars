@@ -238,7 +238,7 @@ try {
     { chapter: 1, name: 'fishmongers-shutter', speaker: 'mei', text: /シャッターを上げて/ },
     { chapter: 8, name: 'open-at-six', speaker: 'mei', text: /朝六時開店/ },
     { chapter: 2, phase: 'intro', name: 'branch-target', speaker: 'rei', text: /窓口指導/ },
-    { chapter: 2, phase: 'intro', name: 'saturday-bookings', speaker: 'aki', text: /あのページ、読んだ/ },
+    { chapter: 2, phase: 'intro', name: 'saturday-bookings', speaker: 'aki', text: /土曜のページ/ },
     { chapter: 3, phase: 'intro', name: 'survey-signature', speaker: 'aki', text: /測量にだけ署名する/ },
     { chapter: 3, phase: 'intro', name: 'blue-bench-promise', speaker: 'aki', text: /明日の朝、私が一緒に塗る/ },
     { chapter: 3, name: 'survey-crosses-the-shop', speaker: 'brother', text: /赤い線/ },
@@ -265,7 +265,8 @@ try {
     { chapter: 11, name: 'romance-confession-now', speaker: 'aki', text: /本当に黙っちゃった/ },
     { chapter: 11, name: 'romance-consent-question', speaker: 'aki', text: /キスしてもいい/ },
     { chapter: 11, name: 'romance-consent-answer', speaker: 'ren', text: /僕も、そうしたい/ },
-    { chapter: 11, name: 'romance-first-kiss', speaker: 'aki', text: /録音、押すね/ },
+    { chapter: 11, name: 'romance-first-kiss', speaker: 'ren', text: /テープに入ってない/ },
+    { chapter: 11, name: 'romance-press-record', speaker: 'aki', text: /録音、押すね/ },
   ].map(pivot => {
     const phase = pivot.phase ?? 'victory';
     const chapter = campaign.find(item => item.id === pivot.chapter);
