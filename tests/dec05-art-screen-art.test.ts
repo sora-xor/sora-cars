@@ -73,7 +73,7 @@ test('the loading cover shows the course in practice, the chapter in a story run
 test('screen art is decorative markup that names its painting', () => {
   assert.match(resultArtMarkup(true), /data-result-art="podium".*results-podium-v1\.webp.*aria-hidden="true"/);
   assert.match(resultArtMarkup(false), /data-result-art="regroup".*results-regroup-v1\.webp/);
-  assert.match(circuitCardMarkup(2), /class="circuit-card".*course-nikko-v1\.webp.*alt=""/);
+  assert.match(circuitCardMarkup(2), /class="circuit-card".*course-nikko-v2\.webp.*alt=""/);
   assert.equal(circuitCardMarkup(7), '');
   assert.match(routeThumbMarkup('nara-1986'), /course-nara-v1-thumb\.webp/);
   assert.equal(routeThumbMarkup('nowhere'), '');

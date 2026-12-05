@@ -218,6 +218,49 @@
         "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247dc-3e94-76c0-bdce-4e546df118d7/exec-4fbdbc72-f672-4621-8cf0-72734d091dcd.png"
       },
       "sha256": "2ae3fe3624d755f27939bb4372d4511a0a98dead9969eb3f8999b73d322866ef"
+    },
+    {
+      "id": "course-hakone-v2",
+      "file": "public/assets/screens/course-hakone-v2.png",
+      "display": "public/assets/screens/course-hakone-v2.webp (cwebp -q 84 -m 4 -sharp_yuv)",
+      "original": "public/assets/screens/course-hakone-v1.png",
+      "mapped": true,
+      "use": "src/ui/screen-art.ts ARCADE_COURSE_ART[0] (Arcade 01 loading cover and circuit card)",
+      "defect": "v1 removed the painted Mt Fuji (not visible from Route 1 in the Hayakawa valley) with a pixel retouch that left vertical seams and mirrored clouds in the sky.",
+      "change": "Generated edit of the December 5 fix1 master (the emblem-fixed generation before the retouch) with pending-prompts/fixlist-hakone2: Fuji replaced by forested Hakone ridges under one continuous sky. Cars, inn, banners, spectators and emblems unchanged.",
+      "references": [
+        "(Codex fix1 master of course-hakone, recorded in docs/art-prompts/dec05-art.json course-hakone.fix.generated)",
+        "public/assets/branding/sora-emblem-source.png"
+      ],
+      "prompt": "Use your built-in image_gen tool (not code, not Python) to make exactly ONE edited image: an edit of the FIRST attached image, same 1672x941 framing. Do not create, edit or touch any files yourself. When done, reply with only the absolute path of the generated PNG.\n\nTHIS IS A MINIMAL CORRECTION EDIT. Keep the whole painting exactly as it is — same composition, characters, cars, colours, lighting, pixel-art texture, every detail — and change ONLY the items listed below.\n\nTHE EXACT SORA EMBLEM (second attachment): a filled red circle; inside it two straight white horizontal bars of EQUAL length, one above the other, with a short white vertical connector only between them (it never pokes above the top bar); from the middle of the lower bar two straight white diagonal legs spread down-left and down-right and run right through the lower edge of the circle, so the circle's bottom rim is cut by two white gaps. Bars are the same width and both centred. It is not the kanji 夫 or 未, has no ring or outline around it unless the object is red (then a thin white outline around the red circle is allowed so it reads), and no extra strokes. Each emblem stays the same size, perspective and position on its object and stays centred on it.\n\nITEMS TO CHANGE:\n1. This road climbs the Hayakawa valley from Hakone-Yumoto to Miyanoshita, from where Mt Fuji cannot be seen. Replace ONLY the distant snow-capped Mt Fuji (top centre) with the dark forested ridges of the Hakone mountains continuing under the same starry violet sky and pink cloud band. Nothing else changes.\n",
+      "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247d9-aeb6-71f1-8be7-a71f5278cd38/exec-c7ce862c-c66d-4c2b-9e42-971bebd9e829.png",
+      "sha256": "697098fc09cd6b5a326cc6f9dd0eaa725e045f3dd6fd39eba8c6932d048230fa"
+    },
+    {
+      "id": "course-nikko-v2",
+      "file": "public/assets/screens/course-nikko-v2.png",
+      "display": "public/assets/screens/course-nikko-v2.webp (cwebp -q 84 -m 4 -sharp_yuv)",
+      "original": "public/assets/screens/course-nikko-v1.png",
+      "mapped": true,
+      "use": "src/ui/screen-art.ts ARCADE_COURSE_ART[2] (Arcade 03 loading cover and circuit card)",
+      "defect": "v1 showed Lake Chuzenji (the Arcade course ends at Kiyotaki below Irohazaka), retouched into mist under a dominant Fuji-like cone.",
+      "change": "New generation from pending-prompts/full-nikko2: the top of Nikko main street, the Shinkyo bridge over the Daiya River, cedars, cherry blossom, Mt Nantai behind, no lake. A second generated edit fixed the emblems and removed a white panel from the red car bonnet.",
+      "references": [
+        "art/reference/mockups/nikko-sunrise-v2.png",
+        "public/assets/story/angles/sunrise-wide-v3-summer.png",
+        "public/assets/branding/sora-emblem-source.png"
+      ],
+      "prompt": "Use your built-in image_gen tool (not code, not Python) to draw exactly ONE new image, landscape 1672x941 (16:9). Do not create, edit or touch any files yourself. When done, reply with only the absolute path of the generated PNG.\n\nSTYLE: match the attached SORA CARS cutscene paintings exactly: hand-painted 1980s anime illustration with a fine visible pixel-art texture, rich saturated colour, warm amber lamplight against violet/navy shadows, crisp outlines, dense believable detail (signage, wires, puddles, foliage), cinematic lighting with light used in the right places. It must look like it belongs in the same game as the attached paintings.\nPERIOD: Japan, 1986. Only cars, buildings, signs, clothing and objects that existed in 1986 (boxy 1980s Japanese cars such as AE86-style hatchbacks and coupes, 1980s kei vans, sodium and mercury street lamps, neon and painted signs, no LED screens, no smartphones, no modern glass towers).\nSORA EMBLEM: wherever the SORA emblem appears (on banners, nobori flags, car bonnets/doors), copy the attached emblem EXACTLY: a red circle with two EQUAL-length straight white horizontal bars, a short white vertical connector only BETWEEN the two bars (never rising above the top bar), and two straight white diagonal legs spreading down from the lower bar that cut through the lower rim of the circle. It is NOT the kanji 夫 or 未 and has no extra strokes. Each emblem sits centred on its object.\nTHE CREW'S CARS: a white AE86-style hatchback with a centred SORA emblem on its bonnet, and a red AE86-style coupe with a centred SORA emblem on its bonnet (as in the attached paintings).\nNo title text, no captions, no logos other than the SORA emblem; any shop signs are short, correct Japanese.\nSUBJECT: key-art painting for the race course \"Sakura Pass — Nikko\" (桜の道), which runs from JNR Nikkō station up Nikko's main street to the Shinkyō bridge and on up Route 120 toward Kiyotaki. Sunrise in spring, 1986. An elevated three-quarter view at the top of Nikko's main street where the road turns beside the Daiya River: on the left, old wooden two-storey shops and inns with lit windows, noren curtains and SORA nobori banners; on the right, beyond the stone parapet, the sacred vermilion-lacquered arched Shinkyō bridge spans the rushing turquoise Daiya River gorge, with cherry trees in full pink bloom along the banks and petals drifting across the road; behind, the forested Nikko hills and the volcanic cone of Mt Nantai catching the first gold light, mist in the valley, a peach, gold and violet sunrise sky. NO lake in view. The white and the red SORA cars race round the bend past the bridge, low sun glinting on their bonnets, long morning shadows. Fresh, luminous, cinematic.\nAttachments in order: (1) a race-view painting of this course to match its road and light, (2) a SORA CARS cutscene painting of the Nikko mountains for style and the crew's cars, (3) the exact SORA emblem.\n",
+      "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247d9-aee4-7313-9a58-1ef44186e14d/exec-b977307d-e8fb-4301-96f8-e6a22f40036b.png",
+      "fix": {
+        "prompt": "Use your built-in image_gen tool (not code, not Python) to make exactly ONE edited image: an edit of the FIRST attached image, same 1672x941 framing. Do not create, edit or touch any files yourself. When done, reply with only the absolute path of the generated PNG.\n\nTHIS IS A MINIMAL CORRECTION EDIT. Keep the whole painting exactly as it is — same composition, characters, cars, colours, lighting, pixel-art texture, every detail — and change ONLY the items listed below.\n\nTHE EXACT SORA EMBLEM (second attachment): a filled red circle; inside it two straight white horizontal bars of EQUAL length, one above the other, with a short white vertical connector only between them (it never pokes above the top bar); from the middle of the lower bar two straight white diagonal legs spread down-left and down-right and run right through the lower edge of the circle, so the circle's bottom rim is cut by two white gaps. Bars are the same width and both centred. It is not the kanji 夫 or 未, has no ring or outline around it unless the object is red (then a thin white outline around the red circle is allowed so it reads), and no extra strokes. Each emblem stays the same size, perspective and position on its object and stays centred on it.\n\nITEMS TO CHANGE:\n1. The red car's bonnet carries the emblem on a white rectangular panel. Remove that white panel so the bonnet is plain glossy red like the rest of the car, and paint the exact SORA emblem centred on the red bonnet as a red circle with a thin white outline (the legs cut through the lower rim and the outline), in the same perspective and size.\n2. Redraw every SORA emblem on the white nobori banners along the street (from the large one at left to the small distant ones) as the exact emblem: straight bars of equal length, a short connector only between them, two straight legs cutting through the lower rim. Same sizes and positions.\n3. Keep the white car's bonnet emblem in place but make sure it is the exact emblem (straight equal bars, connector only between them, straight legs cutting through the lower rim).\nNothing else changes: the street, shops, signs, cherry trees, bridge, river, mountain, sky and both cars stay exactly as they are.\n",
+        "references": [
+          "(the generated painting above)",
+          "public/assets/branding/sora-emblem-source.png"
+        ],
+        "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247e3-2f13-7071-91fb-5de511272e73/exec-4e56ef75-8c57-413a-9042-a15fedd2c1b5.png"
+      },
+      "sha256": "866ef7c30a143b7ed15f33e9e2a2a6c7b761d8d0bfcedc039db3de90f48bf7d0"
     }
   ]
 }
