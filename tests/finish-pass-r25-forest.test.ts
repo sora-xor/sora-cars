@@ -98,9 +98,11 @@ test('round twenty-five forest: the window draws only nearby trees, nearest firs
       assert.ok(d >= last - 6, 'nearest first (within a station’s jitter)'); last = Math.max(last, d);
     }
   }
-  // Near and far levels of detail: the near ones within 75 m along the road.
-  assert.ok(counts[0]! > 0 && counts[1]! > 0 && counts[2]! > 0 && counts[3]! > 0);
-  assert.ok(forest.triangles[0]! > forest.triangles[1]! && forest.triangles[2]! > forest.triangles[3]!);
+  // Close, near and far levels of detail (35 and 75 m along the road), finer nearer.
+  assert.equal(counts.length, 6);
+  assert.ok(counts.every(count => count > 0));
+  const tris = forest.triangles;
+  assert.ok(tris[0]! > tris[1]! && tris[1]! > tris[2]! && tris[3]! > tris[4]! && tris[4]! > tris[5]!);
   // The switch: off hides the forest on the next placement; no course, no forest.
   forest.enabled = false; forest.place(1020);
   assert.equal(forest.group.visible, false);
@@ -128,8 +130,8 @@ test('round twenty-five forest: the material adds only the nearest lamp’s ligh
   assert.ok(shader.fragmentShader.includes('reflectedLight.indirectDiffuse += diffuseColor.rgb * soraForestLamp.rgb'));
   assert.equal((shader.uniforms as Record<string, unknown>).soraForestLamp, forestMassLook.lamp);
   assert.ok(material.customProgramCacheKey().startsWith('sora-forest-mass'));
-  // No shadows cast, culled tree by tree: four draws.
-  assert.equal(forest.group.children.length, 4);
+  // No shadows cast, culled tree by tree: six draws at most.
+  assert.equal(forest.group.children.length, 6);
   for (const mesh of forest.group.children as THREE.InstancedMesh[]) assert.ok(!mesh.castShadow && !mesh.frustumCulled);
 });
 

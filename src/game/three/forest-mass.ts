@@ -18,7 +18,7 @@ import { cityGroundLights } from './period-city/materials';
  * the road, where the ground ends (a gorge, a quay) or on ground the period city keeps for its own buildings.
  *
  * The trees are two species of low-poly crowns, instanced: sugi (Cryptomeria, tiers of drooping skirts to a point) and
- * a broadleaf (a dome of leaf clumps over a bare trunk), each in a near and a far level of detail, four draws in all.
+ * a broadleaf (a dome of leaf clumps over a bare trunk), each in close, near and far levels of detail, six draws in all.
  * Each vertex carries its place in the crown as a grey (lit top, dark underside, darker inside) and each tree its tint
  * (species and season) and its nearest street-lamp head: after dark the fragment adds that lamp's sodium light, falling
  * off with distance and turned to the faces looking at it, scaled by the street lamps' level (0 by day), so the
@@ -58,8 +58,8 @@ export const FOREST_BANDS = [
 export const FOREST_MIN_BEYOND = FOREST_BANDS[0].from;
 /** A trunk's clearance radius (m) for the world's planting tests, and how far the nearest lamp may stand (m). */
 const TRUNK_CLEAR = 4, LAMP_REACH = 30;
-/** Instances drawn: the window along the road behind and ahead of the player (m), the near level's reach (m). */
-const BEHIND = 50, AHEAD = 560, NEAR = 75;
+/** Instances drawn: the window along the road behind and ahead of the player (m), the close and near levels' reach (m). */
+const BEHIND = 50, AHEAD = 560, CLOSE = 35, NEAR = 75;
 /** Floats per planned tree: x, y, z, yaw, width scale, height scale, species, tint r, g, b, lamp x, y, z, lamp gain, p. */
 export const FOREST_STRIDE = 15;
 const CAPACITY = 3200;
@@ -367,14 +367,15 @@ export class ForestMass {
     this.group.name = 'Round 25 forest mass';
     const material = forestMaterial();
     // Broadleaf near, broadleaf far, sugi near, sugi far.
-    const geometries = [broadleaf(1), broadleaf(0), sugi(11, 8), sugi(6, 5)];
+    // Three levels of detail each: the close crowns' outlines stay round where a lump is a dozen art cells across.
+    const geometries = [broadleaf(2), broadleaf(1), broadleaf(0), sugi(16, 9), sugi(11, 8), sugi(6, 5)];
     this.meshes = geometries.map((geometry, i) => {
       const tint = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3).setUsage(THREE.DynamicDrawUsage);
       const lamp = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.DynamicDrawUsage);
       geometry.setAttribute('forestTint', tint); geometry.setAttribute('forestLamp', lamp);
       this.tints.push(tint); this.lamps.push(lamp);
       const mesh = new THREE.InstancedMesh(geometry, material, CAPACITY);
-      mesh.name = `Forest mass ${['broadleaf near', 'broadleaf far', 'sugi near', 'sugi far'][i]}`;
+      mesh.name = `Forest mass ${['broadleaf close', 'broadleaf near', 'broadleaf far', 'sugi close', 'sugi near', 'sugi far'][i]}`;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       // Culled tree by tree along the road; no shadow of their own (the crowns' grey carries their shade).
       mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true;
@@ -427,7 +428,7 @@ export class ForestMass {
     picked.sort((a, b) => a.d - b.d);
     for (const mesh of this.meshes) mesh.count = 0;
     for (const { i, d } of picked) {
-      const o = i * FOREST_STRIDE, species = plan[o + 6]!, near = d < NEAR ? 0 : 1, slot = species * 2 + near;
+      const o = i * FOREST_STRIDE, species = plan[o + 6]!, level = d < CLOSE ? 0 : d < NEAR ? 1 : 2, slot = species * 3 + level;
       const mesh = this.meshes[slot]!;
       if (mesh.count >= CAPACITY) continue;
       const k = mesh.count++;
