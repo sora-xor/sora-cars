@@ -25,9 +25,8 @@ const windows = { value: new THREE.Vector4(0, 0, 0, 0) };
  * curtains, blinds, frosted glass) inside a dark sash at least WINDOW_SASH scene pixels wide, and a large pane's atlas
  * room warmed to its lamp's colour. z: the dusk lift (windowDuskWeight: the upper floors' lit share raised toward
  * WINDOW_DUSK.share and their light by WINDOW_DUSK.gain while the city's night stands between dusk and full night).
- * w: a lit window's light on its own reveals, sill and the first hand's breadth of wall round it (times 1 + w).
  */
-export const windowLook = { value: new THREE.Vector4(1, 1, 1, 1) };
+export const windowLook = { value: new THREE.Vector3(1, 1, 1) };
 /** The upper floors at dusk (windowLook.z): Tokyo's dusk lit .455 of them at 1.13, fewer and dimmer than at night or sunrise. */
 export const WINDOW_DUSK = { share: .6, gain: 1.3 } as const;
 /** How far the city's night factor (cityNight) stands at dusk: 1 from .4 to .75 (the dusk scenes: .52-.63), 0 by day and at full night (1.08). */
@@ -160,10 +159,11 @@ const wallNightCut = { value: .6 };
 export const wallGi = { value: new THREE.Vector4(.3, .22, .5, .85) };
 /**
  * GFX-CITY-2, the upper rooms' ladder (windowLook.x): below `dim` of the rooms' hash a room is lit at `dimLevel`, below
- * `bright` at `level`, the rest at `brightLevel` (the light's last factor; before, .7 to 1 by the old level hash); of the
- * rest, `officeTubes` of the offices and `homeTubes` of the homes are fluorescent.
+ * `bright` at `level`, the rest at `brightLevel` (the light's last factor; before, .7 to 1 by the old level hash, a mean of
+ * .85, which the ladder keeps); of the rest, `officeTubes` of the offices and `homeTubes` of the homes are fluorescent, never
+ * above `level`.
  */
-export const WINDOW_LADDER = { dim: .22, dimLevel: .42, bright: .8, level: .82, brightLevel: 1.12, officeTubes: .3, homeTubes: .2 } as const;
+export const WINDOW_LADDER = { dim: .22, dimLevel: .42, bright: .8, level: .9, brightLevel: 1.2, officeTubes: .3, homeTubes: .12 } as const;
 /** GFX-CITY-2 (windowLook.y): the share of the homes' rooms with curtains drawn, then (up to `frosted`) of frosted glass; of the offices', blinds. */
 export const WINDOW_TREATMENTS = { curtains: .2, frosted: .3, blinds: .28 } as const;
 /** GFX-CITY-2 (windowLook.y): a lit pane's sash and bars, in scene pixels (two to an art cell). */
@@ -192,7 +192,10 @@ vec4 cityWindowLadder(float seed, float kind, vec3 tone) {
   bool tv = kind < .5 && fract(seed * 13.71 + .11) < cityWindows.z * .5;
   vec3 t = tone;
   if (!tv && level < .5) t = vec3(1., .36, .09);
-  else if (!tv && c < (kind > .5 ? ${WINDOW_LADDER.officeTubes.toFixed(3)} : ${WINDOW_LADDER.homeTubes.toFixed(3)})) t = kind > .5 ? vec3(1., .72, .46) : vec3(1., .76, .52);
+  else if (!tv && c < (kind > .5 ? ${WINDOW_LADDER.officeTubes.toFixed(3)} : ${WINDOW_LADDER.homeTubes.toFixed(3)})) {
+    // A tube room never at the bright level: pale and bright, it went into the grade's shoulder and read grey-white.
+    t = kind > .5 ? vec3(1., .66, .4) : vec3(1., .68, .42); level = min(level, ${WINDOW_LADDER.level.toFixed(3)});
+  }
   return vec4(t, level);
 }
 // The spill's light: an upper room's ladder colour and level (against the ordinary room's), and the dusk lift.
@@ -225,7 +228,7 @@ function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number,
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityPattern = cityPattern; vCitySpill = citySpill;\nvCityWorld = (modelMatrix * vec4(transformed, 1.)).xyz; vCityWorldNormal = normalize(mat3(modelMatrix) * objectNormal);');
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', 'uniform float cityNight; uniform float cityWallDirectCut; uniform float cityWallGoldenCut; uniform vec4 cityLampHeads[6]; uniform float cityLampWash; uniform float cityGroundLights; uniform vec3 cityWallAmbient; uniform float cityWallSlate; uniform float cityWallNightCut; uniform float citySheetRust;\nvarying float vCityPattern; varying vec4 vCitySpill; varying vec3 vCityWorld; varying vec3 vCityWorldNormal;\n'
-        + 'uniform vec4 cityWallGi; uniform vec4 cityWindows; uniform float cityLobbyShare; uniform vec4 cityWindowLook; uniform float cityUpperGain; vec3 cityGiPigment;\n' + WORLD_GI_GLSL + WINDOW_LIT_GLSL + '\n'
+        + 'uniform vec4 cityWallGi; uniform vec4 cityWindows; uniform float cityLobbyShare; uniform vec3 cityWindowLook; uniform float cityUpperGain; vec3 cityGiPigment;\n' + WORLD_GI_GLSL + WINDOW_LIT_GLSL + '\n'
         + 'float cityWallHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }\n'
         + 'float cityWallNoise(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);'
         + ' return mix(mix(cityWallHash(i), cityWallHash(i + vec2(1., 0.)), u.x), mix(cityWallHash(i + vec2(0., 1.)), cityWallHash(i + vec2(1., 1.)), u.x), u.y); }\nvoid main() {')
@@ -366,9 +369,6 @@ function pigmented(material: THREE.MeshStandardMaterial, mean: readonly [number,
             float cityGiKind = vCitySpill.z - 1., cityGiReach = max(1. - length(vCitySpill.xy), 0.);
             vec3 cityGiSpilled = cityWindowSpill(vCitySpill.w, cityGiKind) * (cityWindowLit(vCitySpill.w, cityGiKind) * cityGiReach * cityGiReach
               * soraGiLevel.z * (cityGiKind > 1.5 && cityGiKind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * .5);
-            // GFX-CITY-2: an upper window's light on its own reveals and sill (inside its rectangle: reach 1) and the wall's first
-            // hand's breadth, as the paintings catch a jamb or a sill (windowLook.w).
-            if (cityWindowLook.w > 0. && cityGiKind < 1.5) cityGiSpilled *= 1. + cityWindowLook.w * smoothstep(.75, 1., cityGiReach);
             totalEmissiveRadiance += mix(diffuseColor.rgb, cityGiPigment, cityWallGi.w) * cityGiSpilled;
           }
         }`);
@@ -397,7 +397,7 @@ function glassMaterial(interiors: { readonly texture: THREE.Texture; readonly re
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityWindow = cityWindow; vCityPane = uv;');
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', 'uniform vec4 cityWindows; uniform float cityNight; uniform float cityHallGlazing; uniform float cityLobbyShare; uniform sampler2D cityInteriors; uniform float cityInteriorsReady;\n'
-        + 'uniform vec4 cityWindowLook; uniform float cityUpperGain;\n' + WINDOW_LIT_GLSL + '\nvarying vec2 vCityWindow; varying vec2 vCityPane;\nvoid main() {')
+        + 'uniform vec3 cityWindowLook; uniform float cityUpperGain;\n' + WINDOW_LIT_GLSL + '\nvarying vec2 vCityWindow; varying vec2 vCityPane;\nvoid main() {')
       .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
       {
         float seed = vCityWindow.x, kind = vCityWindow.y;

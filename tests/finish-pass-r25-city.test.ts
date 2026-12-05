@@ -518,13 +518,16 @@ test('GFX-CITY-2: no pool face lies over the road or off the kerb on Tokyo, Kyot
 });
 
 test('GFX-CITY-2: the window look\'s defaults; the dusk lift\'s off value is the share and light before', () => {
-  assert.deepEqual(windowLook.value.toArray(), [1, 1, 1, 1]);
+  assert.deepEqual(windowLook.value.toArray(), [1, 1, 1]);
   assert.equal(windowSuites.value, 1);
   assert.deepEqual(WINDOW_DUSK, { share: .6, gain: 1.3 });
   assert.equal(WINDOW_SASH, 1.6);
   // The ladder's thresholds and levels in order; its ordinary room as bright as round 25's brightest.
   assert.ok(WINDOW_LADDER.dim < WINDOW_LADDER.bright && WINDOW_LADDER.bright < 1);
   assert.ok(WINDOW_LADDER.dimLevel < WINDOW_LADDER.level && WINDOW_LADDER.level < WINDOW_LADDER.brightLevel);
+  // On the mean as bright as round 25's rooms (.7 to 1 by an even hash: .85), so the ladder spreads the light without dimming the street.
+  const mean = WINDOW_LADDER.dim * WINDOW_LADDER.dimLevel + (WINDOW_LADDER.bright - WINDOW_LADDER.dim) * WINDOW_LADDER.level + (1 - WINDOW_LADDER.bright) * WINDOW_LADDER.brightLevel;
+  assert.ok(Math.abs(mean - .85) < .01, `${mean}`);
   assert.ok(WINDOW_TREATMENTS.curtains < WINDOW_TREATMENTS.frosted && WINDOW_TREATMENTS.blinds < .5);
   // Off: the share clamped and the upper floors' light 1, whatever the night.
   for (const upper of [-.2, 0, .3, .455, .5, .72, 1, 1.4]) for (const night of [0, .2, .5, .61, .9, 1.08])
@@ -547,12 +550,12 @@ test('GFX-CITY-2: every look is gated on its own component, so 0 reads the windo
   assert.ok(materials.includes('material.customProgramCacheKey = () => `${name}-v20`;'));
   assert.ok(materials.includes("'period-city-window-glass-v18'"));
   assert.ok(materials.includes('upperGain.value = liftGain;') && materials.includes('const [lit, liftGain] = windowDuskLift(upper, signs, windowLook.value.z);'));
-  // The ladder (x), the room look, sash and warm atlas (y) and the sill (w) each only under their component above 0.
+  // The ladder (x) and the room look, sash and warm atlas (y) each only under their component above 0.
   assert.ok(materials.includes('if (cityWindowLook.x > 0. && upperRoom > .5) {\n            vec4 ladder = cityWindowLadder(seed, kind, tone);'));
   assert.ok(materials.includes('if (cityWindowLook.y > 0. && upperRoom > .5 && room < 1.) {'));
   assert.ok(materials.includes('if (cityWindowLook.y > 0. && upperRoom > .5)\n              inside = mix('));
   assert.ok(materials.includes('if (cityWindowLook.y > 0. && upperRoom > .5) {\n            float edge ='));
-  assert.ok(materials.includes('if (cityWindowLook.w > 0. && cityGiKind < 1.5) cityGiSpilled *= 1. + cityWindowLook.w'));
+  assert.ok(materials.includes('uniform vec3 cityWindowLook;') && !materials.includes('cityWindowLook.w'));
   // Without the ladder the room's level is round 25's, and the light is times the dusk gain (1 when off) on the upper rooms only.
   assert.ok(materials.includes('roomLevel = mix(.7, 1., level);'));
   assert.ok(materials.includes('totalEmissiveRadiance += glow * cityWindows.y * roomLevel * (upperRoom > .5 ? cityUpperGain : 1.);'));

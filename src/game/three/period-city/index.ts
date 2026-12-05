@@ -130,8 +130,8 @@ export class PeriodCity {
     this.rebuild();
   }
   /** GFX-CITY-2 (materials.ts windowLook), live: x the rooms' brightness and colour ladder, y the room drawn at medium size, the sash and
-   * warm atlas rooms, z the dusk lift, w the window light on its reveals and sill. 0 in each as before. */
-  get windowLook(): THREE.Vector4 { return windowLook.value; }
+   * warm atlas rooms, z the dusk lift. 0 in each as before. */
+  get windowLook(): THREE.Vector3 { return windowLook.value; }
   /** The pools' light, live (shop-light.ts shopPoolLight): x at the facade, y its fall to the kerb, z the ends' fade, w the kerb face's share. */
   get shopPoolLight(): THREE.Vector4 { return shopPoolLight.value; }
   /** Round 25 (kerb-signs.ts): 1 gives each panel of a stacked tenant sign a whole name; 0 the slices of round 24. Setting it rebuilds the chunks. */
