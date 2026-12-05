@@ -111,12 +111,24 @@ export class ScenePreparationCover {
     parent.append(this.#element);
   }
 
-  /** The painting under the panel (an asset path); the course being prepared chooses it. */
+  /**
+   * The painting under the panel (an asset path); the course being prepared chooses it. The
+   * previous painting stays until the next one has loaded, so the cover never flashes bare.
+   */
   setArt(path: string): void {
     if (this.#disposed || this.#art === path) return;
+    const first = !this.#art;
     this.#art = path;
     this.#element.dataset.art = path;
-    this.#element.style.backgroundImage = `linear-gradient(90deg, #100d1c52, #100d1c18 60%, #100d1c40), url("${assetUrl(path)}")`;
+    const url = assetUrl(path);
+    const show = () => {
+      if (this.#disposed || this.#art !== path) return;
+      this.#element.style.backgroundImage = `linear-gradient(90deg, #100d1c52, #100d1c18 60%, #100d1c40), url("${url}")`;
+    };
+    if (first || typeof Image === 'undefined') { show(); return; }
+    const image = new Image();
+    image.onload = image.onerror = show;
+    image.src = url;
   }
 
   update(state: SceneReadiness | null): void {

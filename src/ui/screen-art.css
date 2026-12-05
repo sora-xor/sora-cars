@@ -8,16 +8,17 @@
   border-top: 2px solid var(--red, #ef3e36);
   box-shadow: 0 14px 34px #0d081877;
   background: #1b1427;
-  animation: screen-art-in .45s ease-out both;
 }
 
-/* The banner bleeds to the panel's edges and fades into it. */
+/* The banner bleeds to the panel's edges and fades into it; it stays short enough to keep the
+   standings and the next action in view. */
 .result-art {
   display: block;
   width: calc(100% + 96px);
   max-width: none;
+  max-height: 26svh;
   margin: -30px -48px 20px;
-  aspect-ratio: 5 / 2;
+  aspect-ratio: 3 / 1;
   object-fit: cover;
   object-position: center 42%;
   background: #1b1427;
@@ -30,6 +31,7 @@
   display: block;
   width: 100%;
   aspect-ratio: 16 / 9;
+  max-height: 64px;
   object-fit: cover;
   margin-bottom: 6px;
   border-radius: 2px;
@@ -43,7 +45,7 @@
 
 /* Short desktop windows: a letterbox card keeps the picker clear of the edition stamp above it. */
 @media (max-height: 780px) and (min-width: 801px) {
-  .result-art { margin-top: -20px; aspect-ratio: 3 / 1; }
+  .result-art { margin-top: -20px; aspect-ratio: 4 / 1; }
   .circuit-card { aspect-ratio: 3 / 1; margin-bottom: 10px; }
 }
 
@@ -52,10 +54,16 @@
 }
 
 @media (max-width: 700px) {
-  .result-art { width: calc(100% + 48px); margin: -24px -24px 16px; aspect-ratio: 2 / 1; }
+  /* Below the panel's top padding: the phone nav row overlaps the top of the panel. */
+  .result-art { width: calc(100% + 48px); margin: 0 -24px 16px; aspect-ratio: 2 / 1; max-height: 24svh; }
   .circuit-card { aspect-ratio: 21 / 9; margin-bottom: 10px; }
 }
 
+/* Landscape phones and small tablets: no room for the card beside the picker. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .circuit-card { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .circuit-card, .result-art { animation: none; }
+  .result-art { animation: none; }
 }

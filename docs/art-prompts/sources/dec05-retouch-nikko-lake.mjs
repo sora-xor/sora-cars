@@ -36,6 +36,7 @@ for (let y = 272; y <= 312; y++) for (let x = 1040; x <= 1360; x++) {
   const i = at(x, y), r = src[i], g = src[i + 1], b = src[i + 2];
   if (.3 * r + .55 * g + .15 * b > 160 && Math.max(r, g, b) - Math.min(r, g, b) < 70) { m[0] += r; m[1] += g; m[2] += b; mn++; }
 }
+if (!mn) throw new Error('no light, low-saturation mist pixels to sample'); // would paint black seams
 m = m.map(v => v / mn);
 const hash = (x, y) => { let h = (x * 374761393 + y * 668265263) ^ 0x5bd1e995; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 const sm = t => t * t * (3 - 2 * t);
