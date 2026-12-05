@@ -180,12 +180,16 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   float longSize, wideSize, least = length(surfaceMotion.xz) * shape.w;
   float row = roadGlowLattice(along, max(cellMetres / max(cosine, .08) * shape.y, least), 12701, ${ROAD_GLOW_PERIOD * 64}., least, longSize);
   int longLevel = int(floor(log2(longSize * 64.) + .5));
-  float shift = artHash01(ivec3(int(row), longLevel, 12703)) * 64.;
-  float column = roadGlowLattice(across + shift, cellMetres * shape.x, 12707, 0., 0., wideSize);
+  // At speed (strokes over half a metre long) the dabs line up into twice-as-wide streaks along the road, dashed by
+  // their rows: a streak's long edges then hold still under the forward travel (shifted row by row, or with gaps in
+  // each dab, their many short edges flickered as the camera swayed by a fraction of a cell).
+  bool moving = least > .5;
+  float shift = moving ? 0. : artHash01(ivec3(int(row), longLevel, 12703)) * 64.;
+  float column = roadGlowLattice(across + shift, cellMetres * shape.x * (moving ? 2. : 1.), 12707, 0., 0., wideSize);
   ivec3 key = ivec3(int(row), int(column), 12709 + longLevel * 32 + int(floor(log2(wideSize * 64.) + .5)));
   // A dab covers its own stretch of its cell (40-100%): separate marks with asphalt between, not abutting bricks.
   float inside = fract((across + shift) / wideSize);
-  if (inside < .3 * artHash01(key + ivec3(0, 0, 3)) || inside > 1. - .3 * artHash01(key + ivec3(0, 0, 4))) return vec3(0.);
+  if (!moving && (inside < .3 * artHash01(key + ivec3(0, 0, 3)) || inside > 1. - .3 * artHash01(key + ivec3(0, 0, 4)))) return vec3(0.);
   float roll = artHash01(key), tone = artHash01(key + ivec3(0, 0, 1));
   // The mirrored light eased to the cap: a dim street still lays its low tones, a bright one never a streak's.
   float lit = stroke.w * (1. - exp(-light / max(stroke.w, 1e-4)));
