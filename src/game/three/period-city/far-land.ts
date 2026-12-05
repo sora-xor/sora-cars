@@ -91,6 +91,38 @@ const DUSK_LAND = .6;
 export const FAR_LAND_METRES_PER_DEGREE = 6371008.8 * Math.PI / 180;
 const NORTH_METRES = FAR_LAND_METRES_PER_DEGREE;
 
+/**
+ * Round twenty-five (GFX-NATURE): mist pooled in the valleys and clear crests. The cutscenes (iroha-wide, sunrise-wide)
+ * step the ranges apart by value: each ridge a dark silhouette over a pale valley of mist behind it, range behind range.
+ * Ours faded the land evenly with distance, so the Daiya valley and the Kasuga hills read as one flat lavender wedge.
+ * Each vertex knows how far it lies below the land round it (`farLandRelief`, about 750 m about); the haze thickens there
+ * and thins on the crests. x the valleys' mist (0 off), y the crests' clarity (0 off), z the distance (m) from which the
+ * mist gathers. Shared by every far land, so A/B captures can switch it live (0, 0: master's land exactly).
+ */
+export const farLandMist = { value: new THREE.Vector4(1, 1, 1500, 0) };
+
+/**
+ * How far each grid point lies below the land round it, in metres (positive in a valley, negative on a crest): a box
+ * mean of `radius` cells each way, separable, edges clamped. Pure, for tests.
+ */
+export function farLandRelief(heights: ArrayLike<number>, rows: number, cols: number, radius: number): Float32Array {
+  const across = new Float32Array(rows * cols), mean = new Float32Array(rows * cols), out = new Float32Array(rows * cols);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    let sum = 0;
+    for (let k = -radius; k <= radius; k++) sum += heights[r * cols + THREE.MathUtils.clamp(c + k, 0, cols - 1)]!;
+    across[r * cols + c] = sum / (2 * radius + 1);
+  }
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    let sum = 0;
+    for (let k = -radius; k <= radius; k++) sum += across[THREE.MathUtils.clamp(r + k, 0, rows - 1) * cols + c]!;
+    mean[r * cols + c] = sum / (2 * radius + 1);
+  }
+  for (let i = 0; i < rows * cols; i++) out[i] = mean[i]! - heights[i]!;
+  return out;
+}
+/** The metres below the land round it at which a valley takes its full mist (or a crest its full clarity). */
+const RELIEF_METRES = 150;
+
 export function farLandHeights(grid: FarLandGrid): Int16Array {
   const bytes = Uint8Array.from(atob(grid.heights), c => c.charCodeAt(0));
   if (bytes.length !== grid.rows * grid.cols * 2) throw new RangeError('Far-land grid size mismatch.');
@@ -118,6 +150,7 @@ function landMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMat
       attribute float landWood;
       attribute float landShade;
       attribute vec2 landSlope;
+      attribute float landValley;
       uniform vec3 farSun;
       uniform float farHaze;
       uniform vec4 farRidge;
@@ -130,6 +163,7 @@ function landMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMat
       varying float vShade;
       varying float vRidge;
       varying vec2 vSlope;
+      varying vec2 vValley;
       uniform vec2 farGainReach;
       ${SHELL_VERTEX}
       void main() {
@@ -151,6 +185,8 @@ function landMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMat
         vSunward = farSun.z * smoothstep(-.25, 1., dot(normalize(d.xz + vec2(1e-5, 0.)), farSun.xy));
         // Within about 3 km a wooded slope shows its crowns, each two art cells or more across.
         vWood = landWood * (1. - smoothstep(1500., 3500., farTrue));
+        // Round twenty-five: x the valley's depth on the wooded hills only (mist on the basin floor read as a lake), y as is.
+        vValley = vec2(landValley * smoothstep(.1, .6, landWood), landValley);
       }`,
     fragmentShader: /* glsl */ `
       uniform vec3 landTint;
@@ -164,6 +200,8 @@ function landMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMat
       uniform vec4 farRidge;
       uniform vec4 farRelief;
       uniform vec3 farSnow;
+      uniform vec4 farMist;
+      varying vec2 vValley;
       varying float vFar;
       varying vec3 vColour;
       varying float vHaze;
@@ -258,7 +296,15 @@ function landMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMat
           }
           land = mix(land, ridge, vRidge);
         }
-        gl_FragColor = vec4(mix(land, mix(hazeColour, hazeSunward, vSunward), vHaze), 1.);
+        float haze = vHaze;
+        if (farMist.x > 0. || farMist.y > 0.) {
+          // Round twenty-five (farLandMist): more of the haze in the valleys, from farMist.z out, so every ridge stands dark
+          // against the pale valley behind it; less on the crests, so their silhouettes keep their value.
+          float range = length(vWorld - cameraPosition);
+          haze += (1. - haze) * farMist.x * .55 * smoothstep(.04, .7, vValley.x) * smoothstep(farMist.z * .4, farMist.z * 1.6, range);
+          haze *= 1. - farMist.y * .3 * smoothstep(.05, .6, -vValley.y);
+        }
+        gl_FragColor = vec4(mix(land, mix(hazeColour, hazeSunward, vSunward), haze), 1.);
       }`,
   });
 }
@@ -310,6 +356,8 @@ export class FarLand {
     // The plan's relief: x the spurs' and gullies' depth (0 off), y the snow line (m), z the snow's share (0 off), w the
     // fall-line streaks' width (m); and the snow's colour at this hour.
     farRelief: { value: new THREE.Vector4(0, 9000, 0, 60) }, farSnow: { value: new THREE.Color() },
+    // Round twenty-five: valley mist and clear crests (shared, `farLandMist`).
+    farMist: farLandMist,
   };
   private readonly land: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly lights: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
@@ -404,6 +452,10 @@ export class FarLand {
     ground.setAttribute('landWood', new THREE.BufferAttribute(wood, 1));
     ground.setAttribute('landShade', new THREE.BufferAttribute(shade, 1));
     ground.setAttribute('landSlope', new THREE.BufferAttribute(slope, 2));
+    // Round twenty-five: how far each point lies below the land about 750 m round it, as a share of RELIEF_METRES.
+    const relief = farLandRelief(heights, grid.rows, grid.cols, Math.max(1, Math.round(750 / Math.max(cellX, cellZ, 1))));
+    for (let i = 0; i < relief.length; i++) relief[i] = THREE.MathUtils.clamp(relief[i]! / RELIEF_METRES, -1, 1);
+    ground.setAttribute('landValley', new THREE.BufferAttribute(relief, 1));
     ground.setIndex(index);
     this.land = new THREE.Mesh(ground, landMaterial(this.uniforms));
     this.land.name = 'Period far land'; this.land.frustumCulled = false;

@@ -515,6 +515,20 @@ export interface SurfaceOptions {
    */
   waterGlint: number;
   waterGlintLight: number;
+  /**
+   * Round twenty-five (GFX-NATURE): light columns on open water. The cutscenes drop a broken vertical column of
+   * horizontal dashes under every light on the far bank (harbor-wide, yokohama-cranes, the moats at dusk); ours carried
+   * an even sheet of sky-coloured ripple confetti with the city's lights as single dots. Each water cell looks up its
+   * screen column to the shore and along the bank above it for the brightest light, and lights its own dash with
+   * that light's colour, fading with the rows below the shore. `waterColumns` its strength (0 off: master's water),
+   * `waterColumnReach` the rows a bright light's column runs toward the camera, `waterColumnLight` the least light
+   * (exposure-scaled luminance) that counts as a lamp, `waterCalm` the share of the round-17 sky glints taken out of
+   * the near water (0 keeps them all), so near water reads deep and dark between the columns.
+   */
+  waterColumns: number;
+  waterColumnReach: number;
+  waterColumnLight: number;
+  waterCalm: number;
   /** Key glints kept on a dry road (x sparkleKey at wetness 0.2 and below; full from 0.6). */
   sparkleKeyDry: number;
   /** 1: race hazards handed over with setHazards (oil) are drawn as flat outlined dark gloss with 1-cell highlight streaks. */
@@ -645,6 +659,8 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
   lampColumnCore: 1.6, lampColumnEdge: 0.6, lampColumnFringe: 0.25, columnBreak: 0,
   groundSpeedStart: 0.15, groundSpeedFull: 0.5, groundSpeedMottle: 0.7, groundRowOctave: 0.5,
   groundFarStart: 35, groundFarEnd: 80, groundFarCalm: 0.85, groundPaintCap: 1.5, wetPatchCap: 6, wetMirrorFloor: 0.06, waterGlint: 0.24, waterGlintLight: 0.75,
+  // Round twenty-five (GFX-NATURE): light columns on open water, the near water calmed.
+  waterColumns: 1, waterColumnReach: 90, waterColumnLight: 0.9, waterCalm: 0.6,
   sparkleKeyDry: 0.15, oilHazards: 1,
   foliageTurns: 0.6, foliageClumpCells: 5, foliageClumpOffset: 1.5, foliageHysteresis: 0.12, foliageSmooth: 0.8, foliageMemory: 0,
   groundScroll: 0, groundScrollSpread: 0.5, groundScrollHold: 1, groundScrollStep: 1, groundScrollTurn: 0, temporalScrollShift: 0, groundSlideLengthen: 0,
@@ -1817,6 +1833,7 @@ uniform vec2 stoneDuty;         // streak noise where a broad reflection's strea
 uniform float stoneMirror;      // the share of a cell's own mirror (no light column) an unlit stone keeps
 uniform float mirrorFloor;      // the least the damp-patch cap allows (exposure-scaled luminance)
 uniform vec2 waterGlint;        // round seventeen: x share of water cells catching the sky in ripple dashes (0 off), y their light against the sky's
+uniform vec4 waterColumns;      // round twenty-five: x light columns' strength (0 off), y their reach (rows), z the least lamp light, w near-water calm
 uniform float stoneCrisp;       // 1: a streak's stones are lit together, its edges sharp; 0: each stone picked against the density
 uniform float stoneSideGap;     // the share of a lit stone's tone its side (vertical) gaps keep
 uniform float streakVariety;    // weight of the streaks' slower second octave (0: one frequency)
@@ -2841,7 +2858,9 @@ void composite() {
     int row = cell.y;
     float span = 2. + floor(artHash01(ivec3(row, 71, 9011)) * 4.);
     float shift = artHash01(ivec3(row, 73, 9013)) * span;
-    if (artHash01(ivec3(int(floor((float(cell.x) + shift) / span)), row, 9019)) < waterGlint.x) {
+    // Round twenty-five (waterCalm): the near water keeps few of them (deep and dark between the light columns).
+    float glintShare = waterGlint.x * (1. - waterColumns.w * (1. - smoothstep(25., 160., depth)));
+    if (artHash01(ivec3(int(floor((float(cell.x) + shift) / span)), row, 9019)) < glintShare) {
       vec3 open = vec3(0.);
       for (int k = 1; k <= 60; k++) {
         ivec2 up = ivec2(cell.x, cell.y + k * 3);
@@ -2849,6 +2868,67 @@ void composite() {
         if (texelFetch(resolvedData, up, 0).w >= .5) { open = texelFetch(resolvedColor, up, 0).rgb; break; }
       }
       reflection = max(reflection, open * waterGlint.y);
+    }
+  }
+  // Light columns on open water (round twenty-five, waterColumns): every light on the far bank drops a broken column
+  // of horizontal dashes toward the camera, as the cutscenes paint harbour, moat and pond water at night and dusk.
+  // The cell finds the shore straight up its screen column, then the brightest light on the bank above it (a few
+  // rows of the bank, shifted sideways by the row's ripple), and takes a share of that light's colour, fading over
+  // the rows below the shore (brighter lights run farther). The dashes are screen-row pieces like the glints', so they
+  // hold still under still lights; the column slides through them with its light.
+  if (water && waterColumns.x > 0.) {
+    int row = cell.y;
+    float span = 1. + floor(artHash01(ivec3(row, 79, 9611)) * 4.);
+    float shift = artHash01(ivec3(row, 83, 9613)) * span;
+    float pick = artHash01(ivec3(int(floor((float(cell.x) + shift) / span)), row, 9619));
+    int shore = -1;
+    if (pick < .82) for (int k = 1; k <= 240; k++) {
+      int y = cell.y + k;
+      if (y >= int(artSize.y)) break;
+      if (artWaterShare(ivec2(cell.x, y)) <= .5) { shore = y; break; }
+    }
+    if (shore > 0) {
+      float below = float(shore - cell.y);
+      // The row's ripple: a smooth sideways shift that grows toward the camera, so a column wavers instead of
+      // standing as a ruled bar, and widens as near ripples do.
+      float wobble = (artValueNoise(vec3(float(cell.y) * .41, 7., 0.), 9623) - .5) * 2. * (.8 + below / 30.);
+      int jx = int(floor(wobble + .5)), wide = below > 45. ? 1 : 0;
+      vec3 light = vec3(0.);
+      float best = 0.;
+      for (int dx = -1; dx <= 1; dx++) {
+        if (abs(dx) > wide) continue;
+        int sx = cell.x + jx + dx;
+        if (sx < 0 || sx >= int(artSize.x)) continue;
+        for (int k = 0; k < 40; k++) {
+          ivec2 source = ivec2(sx, shore + (k < 16 ? k : 16 + (k - 16) * 2));
+          if (source.y >= int(artSize.y)) break;
+          vec3 c = texelFetch(resolvedColor, source, 0).rgb;
+          float l = artLuminance(c) * surfaceExposure;
+          if (l <= best || l <= waterColumns.z) continue;
+          // The painted sky's own lights (a far city's windows over the horizon, Honmoku's) count only as points
+          // brighter than the sky three cells to either side: an evening sky's broad glow never drops a column.
+          if (texelFetch(resolvedData, source, 0).w >= .5) {
+            float beside = max(artLuminance(texelFetch(resolvedColor, artClamp(source + ivec2(3, 0)), 0).rgb),
+              artLuminance(texelFetch(resolvedColor, artClamp(source - ivec2(3, 0)), 0).rgb)) * surfaceExposure;
+            if (l < 2. * beside) continue;
+          }
+          best = l; light = c;
+        }
+      }
+      if (best > waterColumns.z) {
+        // Brighter lights run farther (up to twice the reach), and every column thins into scattered dashes as it
+        // runs out: the dash's own threshold against the fading level.
+        float run = below / (waterColumns.y * clamp(sqrt(best / waterColumns.z) * .6, .5, 2.));
+        float level = smoothstep(waterColumns.z, 2. * waterColumns.z, best) * (1. - smoothstep(0., 1., run));
+        // A wide light (a lit window band, a shop front) breaks into a few upright streaks with water between, and a
+        // few whole rows of each column go dark (the ripples' troughs), as the cutscenes break every column.
+        float streaks = mix(.35, 1., smoothstep(.32, .62, artValueNoise(vec3(float(cell.x + jx) / 2.5, 0., 0.), 9631)));
+        float trough = step(.22, artHash01(ivec3(row, (cell.x + jx) >> 2, 9637)));
+        // The light's own hue, at a share of its light (capped: a white-hot core mirrors as a pale dash, not a slab).
+        vec3 hue = light / max(artLuminance(light), 1e-6);
+        float glow = min(best, 2.) * waterColumns.x * mix(.22, .5, level) / max(surfaceExposure, 1e-4);
+        if (pick < .8 * level * streaks * trough) reflection = max(reflection, hue * glow);
+      }
     }
   }
   // Lane paint is never painted over by reflections.
@@ -3317,7 +3397,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     paintRipple: { value: new THREE.Vector4(2, .7, 1, .8) }, paintExtra: { value: new THREE.Vector4(1, .28, 0, 0) }, paintCut: { value: new THREE.Vector4(.58, .7, .22, 1.25) }, paintPeak: { value: new THREE.Vector4(0, 1.5, .16, .45) }, paintDuskRun: { value: 0 },
     rippleParams: { value: new THREE.Vector4(1, 4.5, 4, .42) }, ripplePebbles: { value: .05 }, rippleFar: { value: new THREE.Vector3(2.5, 11, 12) },
     waveParams: { value: new THREE.Vector4(1, .33, .1, .045) }, waveShape: { value: new THREE.Vector4(3.5, 1.8, .55, 12) }, waveJitter: { value: 1.5 },
-    stoneShape: { value: new THREE.Vector4(1, 2.2, 1, 0) }, stoneAspect: { value: new THREE.Vector2(1.4, 2.2) }, stoneTones: { value: new THREE.Vector3(.12, .75, .25) }, stoneDuty: { value: new THREE.Vector2(.57, .64) }, stoneMirror: { value: .6 }, waterGlint: { value: new THREE.Vector2(.24, .75) }, mirrorFloor: { value: .06 }, stoneCrisp: { value: 1 }, stoneSideGap: { value: .8 }, streakVariety: { value: .4 }, stoneJitter: { value: 1 }, stoneCool: { value: 0 }, stoneRamp: { value: new THREE.Vector3(0, 1.2, .65) },
+    stoneShape: { value: new THREE.Vector4(1, 2.2, 1, 0) }, stoneAspect: { value: new THREE.Vector2(1.4, 2.2) }, stoneTones: { value: new THREE.Vector3(.12, .75, .25) }, stoneDuty: { value: new THREE.Vector2(.57, .64) }, stoneMirror: { value: .6 }, waterGlint: { value: new THREE.Vector2(.24, .75) }, waterColumns: { value: new THREE.Vector4(0, 90, .9, 0) }, mirrorFloor: { value: .06 }, stoneCrisp: { value: 1 }, stoneSideGap: { value: .8 }, streakVariety: { value: .4 }, stoneJitter: { value: 1 }, stoneCool: { value: 0 }, stoneRamp: { value: new THREE.Vector3(0, 1.2, .65) },
     waveRidge: { value: .74 }, waveDash: { value: new THREE.Vector4(.6, .15, 5, .2) }, reflectionWarmth: { value: .9 }, surfaceExposure: deps.exposure,
     fleckParams: { value: new THREE.Vector4() },
     fleckShape: { value: new THREE.Vector3() }, groundAmbientTint: { value: new THREE.Vector3(1, 1, 1) }, groundAmbientLevel: { value: .3 },
@@ -3652,6 +3732,8 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       compositeUniforms.stoneMirror.value = THREE.MathUtils.clamp(o.wetStoneMirror, 0, 1);
       compositeUniforms.mirrorFloor.value = Math.max(0, o.wetMirrorFloor);
       compositeUniforms.waterGlint.value.set(Math.max(0, o.waterGlint), Math.max(0, o.waterGlintLight));
+      compositeUniforms.waterColumns.value.set(Math.max(0, o.waterColumns), Math.max(1, o.waterColumnReach),
+        Math.max(1e-3, o.waterColumnLight), THREE.MathUtils.clamp(o.waterCalm, 0, 1));
       compositeUniforms.stoneCrisp.value = THREE.MathUtils.clamp(o.wetStoneCrisp, 0, 1);
       compositeUniforms.stoneSideGap.value = THREE.MathUtils.clamp(o.wetStoneSideGap, 0, 1);
       compositeUniforms.streakVariety.value = THREE.MathUtils.clamp(o.wetStreakVariety, 0, 1);
