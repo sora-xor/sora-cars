@@ -5,6 +5,7 @@ import { STREET_ROUTES, loadStreetRoute, loadStreetRouteMusic, type LoadedStreet
 import { DELIVERY_ROUTE, DELIVERY_MUSIC_SECONDS, DELIVERY_STOPS, HarborDeliverySession } from '../game/street/harbor-delivery';
 import { usesStoryStreetScenery } from '../game/story';
 import { streetRouteStyle } from '../game/street/routes';
+import { routeThumbMarkup } from './screen-art';
 import { StreetRaceSession, type StreetRaceState } from '../game/street/session';
 import { StreetRaceRenderer } from '../game/street/renderer';
 import { streetPresentation } from '../game/street/presentation';
@@ -397,7 +398,7 @@ export class StreetPractice {
     const songLength = `${Math.floor(songSeconds / 60)}:${String(songSeconds % 60).padStart(2, '0')}`;
     const story = this.#story;
     const routes = STREET_ROUTES.length > 1 && !this.#playback && !story ? `<div class="street-routes" role="group" aria-label="コース / Route">${STREET_ROUTES.map(route =>
-      `<button data-action="street-route-${route.id}" aria-pressed="${route.id === this.#routeId}">${esc(streetRouteStyle(route.id).place.ja)}<small lang="en">${esc(streetRouteStyle(route.id).place.en)}</small></button>`).join('')}</div>` : '';
+      `<button data-action="street-route-${route.id}" aria-pressed="${route.id === this.#routeId}">${routeThumbMarkup(route.id)}${esc(streetRouteStyle(route.id).place.ja)}<small lang="en">${esc(streetRouteStyle(route.id).place.en)}</small></button>`).join('')}</div>` : '';
     const exit = button('exit', '街を出る', 'EXIT');
     let html = '';
     if (this.#phase === 'loading') html = `<div class="street-panel">${heading}<h1>${this.#record && !state ? '走りを確かめる。' : `${esc(place.ja)}へ。`}</h1><p lang="en">${state ? esc(this.#sceneMessage || 'Preparing the cars, streets and lighting…') : this.#record ? 'Recomputing every recorded input…' : 'Loading the course and soundtrack…'}</p>${this.#record && !state ? `<progress value="${this.#progress}" max="100" aria-label="走行記録の検証 / Replay verification"></progress><p>${this.#progress}% · 最大約1分 / Up to about a minute</p>` : sceneDownloadMarkup()}${exit}</div>`;

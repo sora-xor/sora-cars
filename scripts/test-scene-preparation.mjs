@@ -170,7 +170,8 @@ function assertCovered(snapshot, label) {
   const cover = snapshot.cover;
   check(cover && !cover.hidden && cover.display !== 'none', `${label}: cover is visible`);
   assert.equal(cover.opacity, '1'); assert.equal(cover.background, 'rgb(23, 17, 36)');
-  assert.ok(cover.backgroundImage.includes('garage-wide-v2.png'));
+  // Menus show the garage painting; a loading race shows its course's key art or its story chapter's painting.
+  assert.ok(/garage-wide-v2\.png|\/assets\/screens\/course-[a-z]+-v1\.webp|\/assets\/story\//.test(cover.backgroundImage), `${label}: cover painting ${cover.backgroundImage}`);
   assert.ok(Number(cover.zIndex) > Number(cover.canvasZIndex));
   assert.equal(cover.pointerEvents, 'none'); assert.equal(cover.ariaHidden, 'true'); assert.equal(cover.inert, true); assert.equal(cover.interactiveChildren, 0);
   assert.ok(cover.rect.x <= cover.canvasRect.x + 1 && cover.rect.y <= cover.canvasRect.y + 1

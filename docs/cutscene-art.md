@@ -103,3 +103,18 @@ Five chapters (ids 12–16, woven in before the finale) added 47 authored cuts. 
 - **Nara summit view:** `ch17-victory-cut03` and `cut04` first showed a lit bay and a harbour skyline below the hill, carried over from their harbour character reference. A further generated edit replaced that view with the Nara basin seen from Wakakusa-yama, matched to `ch17-victory-cut01`: Nara Park's woods, the Daibutsuden roof, Kōfuku-ji's pagoda, low roofs and the Ikoma range. The prompt record keeps both edit stages. All three summit frames place the pagoda right of the Daibutsuden; seen from the summit it stands to the left.
 - **Records:** prompts, references, first-pass and edited sources, and hashes are in `docs/art-prompts/cutscene-street-chapters-v1.json`. The visual emblem review is `artifacts/story-street-chapters-emblem-audit-2026-10-29.json`, and `scripts/check-story-emblem-coverage.mjs` passes for all 287 current story images.
 - **Seasons:** the street routes' races are dressed for autumn, and Tokyo for spring, and the cutscene art follows the race each chapter leads into. The dialogue stays season-neutral, so the screenplay keeps its August–September 1986 timeline.
+
+## December 5: paintings for the screens around the race
+
+The loading cover, the home circuit picker, the street route buttons and the results panel had no painting of their own: every course loaded under the same garage painting, and the results were text only. Ten new 1672×941 paintings fill those screens (`public/assets/screens/`); `src/ui/screen-art.ts` maps them.
+
+- **Course key art, one per course:** Hakone at night (`course-hakone-v1`), Yokohama harbor in rain (`course-yokohama-v1`), Nikko's Sakura Pass at a spring sunrise (`course-nikko-v1`), and the street routes (`course-tokyo-v1`, `course-irohazaka-v1`, `course-aizu-v1`, `course-kyoto-v1`, `course-nara-v1`), each in its race's season and light, with the white and red crew cars.
+  - Practice runs load under their course's painting. A story run keeps its chapter's own painting, because the race is dressed for that chapter. Menus keep `angles/garage-wide-v2.png`.
+  - The same painting is the home circuit card. The street route buttons use 480×270 thumbnails (`-v1-thumb.webp`). The story-only harbor delivery round keeps `scenes/bubble-dispatch-run.png`.
+- **Results banners:** `results-podium-v1` after a win or a cleared chapter, and `results-regroup-v1` after a miss, in the Arcade and street-story results panels.
+- **Files:** the screens show lossy WebP files (330–575 KB) beside the PNG masters. The banners and cards are decorative (`alt=""`, `aria-hidden`), their fade-in stops under reduced motion, and the circuit card becomes a letterbox on desktop windows under 780 px tall and hides under 680 px.
+- **Generation:** Codex (`gpt-6.2-astra`, ultra reasoning) drew each painting with its built-in image generation. The references were the course's race-view mockup, a cutscene painting for style and the crew cars, and the exact emblem. A second generated edit changed only the SORA emblems on cars and banners.
+- **Retouches:** two paintings were corrected by hand-coded pixel retouches, because Codex had reached its usage limit:
+  - Hakone: Mt Fuji was replaced by a forested Hakone ridge. Route 1 up the Hayakawa valley cannot see Fuji.
+  - Nikko: Lake Chūzenji was replaced by misty ridges copied from the painting's own ridge band. The Arcade course ends at Kiyotaki, below Irohazaka.
+- **Records:** prompts, references, generated sources, both retouches and hashes are in `docs/art-prompts/dec05-art.json`. The fixed but unused prompts for generated versions of both corrections are there too.
