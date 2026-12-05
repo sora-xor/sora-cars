@@ -37,7 +37,7 @@ export interface RoadGlowOptions {
 }
 
 export const ROAD_GLOW_DEFAULTS: RoadGlowOptions = {
-  wetRoadGlow: 1, wetRoadGlowGain: 3, wetRoadGlowCap: 0.22, wetRoadGlowDuty: 0.5, wetRoadGlowFloor: 0.2, wetRoadGlowSky: 0,
+  wetRoadGlow: 1, wetRoadGlowGain: 1.5, wetRoadGlowCap: 0.2, wetRoadGlowDuty: 0.4, wetRoadGlowFloor: 0.1, wetRoadGlowSky: 0,
   wetRoadGlowHold: 0.5, wetRoadGlowCells: 5, wetRoadGlowRows: 1.5, wetRoadGlowStretch: 5,
 };
 
@@ -196,7 +196,13 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   vec3 lab = artLinearToOklab(max(glow, vec3(1e-6)));
   float angle = degrees(atan(lab.z, lab.y));
   float warm = smoothstep(38., 56., angle) * (1. - smoothstep(104., 122., angle));
-  return paintTone(min(rung, 3), glow / max(artLuminance(glow), 1e-6), warm) / max(surfaceExposure, 1e-4);
+  // Pale light (white shop fronts, window grids) takes the street lamps' gold while they burn at night strength, as the
+  // composite's own reflections do (reflectionWarmth): mirrored pale it read as a lavender cobble carpet.
+  float pale = 1. - smoothstep(.06, .16, length(lab.yz) / max(lab.x, .05));
+  warm = max(warm, pale * reflectionWarmth * fleckSplit.w);
+  // A cool hue (a blue sign) keeps its colour but only the lowest tone, and darker: the paintings' road is navy there.
+  if (warm < .5) rung = 1;
+  return paintTone(min(rung, 3), glow / max(artLuminance(glow), 1e-6), warm) * mix(.6, 1., warm) / max(surfaceExposure, 1e-4);
 }
 `;
 

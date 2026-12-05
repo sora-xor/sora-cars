@@ -3642,7 +3642,9 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
         emitterRowsInitialized = true;
       }
       // Only on a wet painted road (the fine road's weather; the strokes need the fine road too), by night and dusk.
-      roadGlow.render(frame, surfaceUniforms.groundAcross.value, nightLevel,
+      // Night: the night level, or street lamps burning at night strength (dusk: lit while the night level is still 0).
+      roadGlow.render(frame, surfaceUniforms.groundAcross.value,
+        Math.max(nightLevel, ground.heads.count > 0 ? compositeUniforms.fleckSplit.value.w : 0),
         wetOn && compositeUniforms.uWetFine.value.z > 0.3 && compositeUniforms.paintLevel.value.x > 0.5);
       updateCarGround();
       const target = deps.grade && compositeUniforms.compositeGrade.value === 0 ? ungradedWetTarget : wetTarget;
