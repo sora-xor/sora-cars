@@ -130,7 +130,7 @@ const READINGS: Readonly<Partial<Record<keyof CarTune, Reading>>> = {
   cornerLoad: GRIP, dryDamping: GRIP,
   windLoad: { label: { ja: '横風で流される力', en: 'Crosswind push' }, hint: { ja: '低いほど風に強い', en: 'Lower: steadier in wind' }, show: t => percent(t.windLoad, S.windLoad) },
   rainSteer: RAIN, wetDamping: RAIN,
-  oilSteer: { label: { ja: '油膜のグリップ', en: 'Grip on oil' }, hint: { ja: 'ノーマル車の油膜のグリップ＝100%', en: 'Stock car on oil = 100%' }, show: t => percent(oilGrip(t), oilGrip(STOCK_TUNE)) },
+  oilSteer: { label: { ja: '油膜のグリップ', en: 'Grip on oil' }, hint: { ja: 'ノーマル車の油膜のグリップ＝100%', en: 'Stock car on oil = 100%' }, show: t => percent(oilGrip(t), oilGrip(STOCK_TUNE)), value: oilGrip },
   offroadLoss: { label: { ja: 'ガードレールでの失速', en: 'Rail scrape' }, hint: { ja: '低いほどガードレールに沿って速度を保つ', en: 'Lower: keeps speed along a guard rail' }, show: t => percent(spec(t).railFriction, STOCK_SPEC.railFriction) },
   treeLoss: DAMAGE, signLoss: DAMAGE, contactLoss: DAMAGE,
 };

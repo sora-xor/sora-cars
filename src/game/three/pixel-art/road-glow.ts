@@ -240,6 +240,13 @@ export interface RoadGlow {
    * frames skip draws, and a lost clear left the last glow on the road.
    */
   render(frame: PixelArtFrame, right: THREE.Vector4, night: number, active: boolean, frameNumber: number): void;
+  /**
+   * Compile-only frames (the pass's `prepare`): submits both programs whatever the weather and the hour, so they are
+   * built with the scene. Every Arcade race starts dry and its rain begins 10-30 s in: compiled on first use, the
+   * glow's programs were built mid-race (a stall) the first time the road turned wet at night or dusk. Switched off,
+   * nothing. Leaves the glow's state untouched.
+   */
+  prepare(frame: PixelArtFrame): void;
   resetHistory(): void;
   /** Inspection: on, the road's travel, and the draws issued last frame. */
   readonly state: { on: boolean; travel: number; draws: number };
@@ -306,6 +313,11 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
       lastDrawn = frameNumber;
       historyReset = false;
       state.draws = 2;
+    },
+    prepare(frame) {
+      if (!state.on) return;
+      frame.draw(gatherMaterial, gatherTarget);
+      frame.draw(glowMaterial, glowTargets[index]!);
     },
     resetHistory() { historyReset = true; travel.reset(); },
     state,

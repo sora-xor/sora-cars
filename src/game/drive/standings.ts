@@ -171,7 +171,11 @@ export class RaceFeedTracker {
         const gap = this.#gap(race, last, player);
         note = gap === null ? { ja: `${podium}位を追え`, en: `CATCH P${podium}` } : { ja: `${podium}位まで ${gap.toFixed(1)}秒`, en: `${gap.toFixed(1)} S TO P${podium}` };
       } else {
-        const gap = next !== undefined ? this.#gap(race, player, next) : null;
+        // The margin to the nearer car that would take the goal away: the first car off the podium, or in the showdown
+        // the rival, whose pass alone loses the chapter.
+        const off = next !== undefined ? this.#gap(race, player, next) : null;
+        const chased = rival && rival.slot !== player ? this.#gap(race, player, rival.slot) : null;
+        const gap = off === null ? chased : chased === null ? off : Math.min(off, chased);
         note = gap === null ? { ja: '圏内', en: 'ON TARGET' } : { ja: `圏内・後続 ${gap.toFixed(1)}秒`, en: `ON TARGET · ${gap.toFixed(1)} S CLEAR` };
       }
       goal = { ja: this.#goal.ja, en: this.#goal.en, met, note };

@@ -171,10 +171,11 @@ function assertCovered(snapshot, label) {
   check(cover && !cover.hidden && cover.display !== 'none', `${label}: cover is visible`);
   assert.equal(cover.opacity, '1'); assert.equal(cover.background, 'rgb(23, 17, 36)');
   // Menus show the garage painting; a loading race shows its course's key art or its story chapter's
-  // painting (src/ui/screen-art.ts). The previous painting stays on screen until the next one loads.
+  // painting (src/ui/screen-art.ts; Hakone and Nikko use their v2 paintings). The previous painting stays on screen
+  // until the next one loads.
   const racing = snapshot.view === 'race' || snapshot.view === 'street';
-  assert.ok(racing ? /^assets\/(screens\/course-[a-z]+-v1\.webp$|story\/)/.test(cover.art) : cover.art === 'assets/story/angles/garage-wide-v2.png', `${label}: cover painting ${cover.art} in ${snapshot.view}`);
-  assert.ok(/garage-wide-v2\.(png|webp)|\/assets\/screens\/course-[a-z]+-v1\.webp|\/assets\/story\//.test(cover.backgroundImage), `${label}: cover image ${cover.backgroundImage}`);
+  assert.ok(racing ? /^assets\/(screens\/course-[a-z]+-v\d+\.webp$|story\/)/.test(cover.art) : cover.art === 'assets/story/angles/garage-wide-v2.png', `${label}: cover painting ${cover.art} in ${snapshot.view}`);
+  assert.ok(/garage-wide-v2\.(png|webp)|\/assets\/screens\/course-[a-z]+-v\d+\.webp|\/assets\/story\//.test(cover.backgroundImage), `${label}: cover image ${cover.backgroundImage}`);
   assert.ok(Number(cover.zIndex) > Number(cover.canvasZIndex));
   assert.equal(cover.pointerEvents, 'none'); assert.equal(cover.ariaHidden, 'true'); assert.equal(cover.inert, true); assert.equal(cover.interactiveChildren, 0);
   assert.ok(cover.rect.x <= cover.canvasRect.x + 1 && cover.rect.y <= cover.canvasRect.y + 1

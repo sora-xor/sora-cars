@@ -40,8 +40,9 @@ export const RACE_SECONDS = 300;
 export const AHEAD_SECONDS = 2 * RACE_SECONDS;
 /** The race edit repeats verse, chorus, answer and solo; the finale repeats final chorus, verse and chorus. */
 const RACE_CYCLE = 4 * SECTION, FINALE_CYCLE = 3 * SECTION;
-/** A one-shot's silent tail: the engine loops a score at `beats`, so a coda ends in a long rest. */
-const SILENT_TAIL_BEATS = 4096;
+/** A one-shot's silent tail: the engine loops a score at `beats`, so a coda ends in a long rest (2^20 beats, days at
+ * any tempo; 4096 beats ran out after about half an hour on an idle results screen and the ending played again). */
+const SILENT_TAIL_BEATS = 2 ** 20;
 /** The latest a phrase may still be waited for: past this the score would wrap. */
 const WRAP_GUARD = 2 * PHRASE;
 
@@ -231,7 +232,8 @@ export function continuation(index: number, derived: DerivedScore, p: number, b:
   const song = songOf(index), offset = b - p, notes: ScoreNote[] = [];
   for (const note of derived.score.notes) {
     const end = Math.min(note.beat + note.duration, b);
-    if (note.beat >= p - 1e-9 && note.beat < b - 1e-9) notes.push({ ...note, beat: note.beat - p, duration: end - note.beat });
+    // A note within the tolerance before `p` starts the new score at 0, not a hair before it, where the engine never enters.
+    if (note.beat >= p - 1e-9 && note.beat < b - 1e-9) notes.push({ ...note, beat: Math.max(0, note.beat - p), duration: end - note.beat });
     else if (note.channel !== 9 && note.beat < p && end > p + .25) notes.push({ ...note, beat: 0, duration: end - p });
   }
   for (const piece of pieces) notes.push(...placePiece(song, { ...piece, at: piece.at + offset }));
@@ -291,6 +293,10 @@ export class RaceMusic {
    * eight bars and the placing's landing): the cue waits for the coda's last note, and the latest one asked for
    * enters then. Leaving the scene first drops it, and the ending plays on over the results. */
   cutsceneCue(cue: CutsceneMusicCue): void {
+    // A race that ends on the player's own step (the last car home, the last car running, the clock) opens its scene in
+    // that step, before any frame has seen the flag: land it now, as the first frame on the results would.
+    const race = this.#race;
+    if (race && (race.phase === 'racing' || race.phase === 'finale')) this.#raceFrame({ ...this.#host(), view: 'results' });
     if (this.#codaSounding()) {
       if (this.#heldCue?.key !== cue.key) this.#note('hold', cue.key);
       this.#heldCue = cue;

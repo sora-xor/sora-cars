@@ -209,8 +209,9 @@ try {
   await page.locator('[data-action="pit-go"]').click();
   assert.equal((await read(page)).mode, 'race');
   assert.equal((await read(page)).story.activeChapter, 0);
-  // The race director starts the course song when the countdown does (src/game/race-music.ts).
-  await page.waitForFunction(() => JSON.parse(window.render_game_to_text()).raceMusic.phase === 'racing');
+  // The race director starts the course song when the countdown does (src/game/race-music.ts). The manual clock
+  // (window.advanceTime above) stops the animation loop's updates, so the wait advances it a frame at a time.
+  await page.waitForFunction(() => { window.advanceTime(1000 / 60); return JSON.parse(window.render_game_to_text()).raceMusic.phase === 'racing'; });
   assert.equal((await read(page)).musicState.source, 'song');
   assert.equal((await read(page)).musicState.track, campaign[0].trackId, 'skip starts the original course race song');
   assert.equal((await read(page)).raceMusic.track, campaign[0].trackId);
@@ -376,7 +377,7 @@ try {
       assert.equal((await read(page)).mode, 'pit');
       assert.equal((await read(page)).story.activeChapter, position);
       await page.locator('[data-action="pit-go"]').click();
-      await page.waitForFunction(() => JSON.parse(window.render_game_to_text()).raceMusic.phase === 'racing');
+      await page.waitForFunction(() => { window.advanceTime(1000 / 60); return JSON.parse(window.render_game_to_text()).raceMusic.phase === 'racing'; });
       const race = await read(page);
       assert.equal(race.mode, 'race');
       assert.equal(race.story.activeChapter, position);
