@@ -159,7 +159,7 @@ export const ACT_ONE: readonly StoryChapter[] = [
       line('aki', '六基並べると、ここまで要るんだ。……この万力、お返しします。父がずっとお借りして。重いので、そっち持っていただけますか。', 'Six lifts need all this room. We owe you this vise. Dad had it all those years. Could you take the far end?', undefined, 'left'),
       line('panelbeater', 'おう。せーの。……戻すのはそっちだよ、アキちゃん。そっちの台のほうが使いやすいから貸したんだ。それより、巻尺を貸してくれ。', 'On three. There. Back on your bench, Aki. That’s why I lent it. More elbow room on your side. Lend me your tape measure?'),
       line('aki', '境の線ですか？　私、図面に寸法を書き込めますよ。', 'For the survey line? I can put the measurements on the drawing for you.'),
-      line('panelbeater', 'いや、玄関だよ。かみさんが一階の部屋を見つけた。天際の言い値でここを売れば買えるんだ。見に行く時、一緒に来てくれるか。', 'It’s for a doorway. My wife’s found a ground-floor flat. What Tensai’s offering for this place would buy it. Come with us when we go to look, will you?'),
+      line('panelbeater', 'いや、玄関だよ。かみさんが一階の部屋を見つけた。天際の言い値なら買えるんだ。見に行く時、一緒に来てくれるか。', 'For a doorway. My wife’s found a ground-floor flat. Tensai’s price for this place would buy it. Come and look with us?'),
       line('brother', '青、もう混ぜたよ。どこから書けばいい？', 'I’ve stirred the blue. Where do I start?'),
       line('aki', '塗れない。この工房のままなら、そこは修理で毎日使う。昨日は君の台だって言ったのに。ごめん。蓋、私が閉めていい？', 'We can’t paint it. If we stay here, I need that bench for repairs every day. I told you yesterday it was yours. I’m sorry. Can I put the lid back on?', undefined, 'detail'),
       line('brother', '……自分でやる。', 'I’ll do it myself.'),
