@@ -776,8 +776,11 @@ export class RaceRenderer {
     const feed = options.feed;
     if (feed) {
       drawMoved(ctx, pad + (mobile ? 55 : 100), mobile ? 40 : 62, feed, mobile);
-      drawGaps(ctx, pad, mobile ? 128 : 112, feed, mobile);
-      drawGoal(ctx, mobile ? pad : w - pad, mobile ? 178 : 162, mobile ? 'left' : 'right', feed, mobile, mobile ? w * 0.55 : Math.min(320, w * 0.36));
+      drawGaps(ctx, pad, mobile ? 126 : 112, feed, mobile);
+      // On a phone the goal is one line in the top band, under the lap clock and right of the damage gauge, leaving the
+      // road ahead clear.
+      if (mobile) { const left = pad + 86, right = w - pad; drawGoal(ctx, (left + right) / 2, 76, 'center', feed, true, right - left, true); }
+      else drawGoal(ctx, w - pad, 162, 'right', feed, false, Math.min(320, w * 0.36));
       drawSlipstream(ctx, pad + Math.min(w * 0.26, 180) + 10, hudBottom + 3, feed, mobile, this.#time);
       // Not over the wrong-way or stranded banner.
       if (!car.dnf && car.recovery === undefined && Math.abs(car.heading ?? 0) <= WRONG_WAY) drawRaceBanner(ctx, w, h, feed);

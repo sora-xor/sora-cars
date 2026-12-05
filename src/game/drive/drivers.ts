@@ -1,4 +1,4 @@
-import { DRIVER_SKILLS, NEUTRAL_STYLE, type DriverSkill, type DriverStyle } from './ai';
+import { DRIVER_SKILLS, NEUTRAL_STYLE, type DriverSkill, type DriverStyle, type Hands } from './ai';
 
 /** The story's drivers race the way they live (docs/story-bible.md). Every value is 0–1; see `DriverStyle`.
  *
@@ -37,29 +37,33 @@ export function driverStyle(name: string): DriverStyle {
   return id ? STYLES[id] : NEUTRAL_STYLE;
 }
 
-/** Street-race chapters run equal cars, so the grid's pace is the drivers' own, and it rises through the acts. Until
- * 2026-12-05 every street chapter raced the practice field (two aces and three pros): no naive keyboard player, nor
- * the garage's rookie reference driver, could podium Irohazaka, the story's first street race, and even the regular
- * reference finished it sixth. Now Act 1 has one host regular to chase (a pro) and Daichi at club pace, and the rest of
- * the crew and the other host are still learning the mountain (novice); in Act 2 Daichi pushes like a pro and so do Rei
- * and the first host; in Act 3 Ren and Daichi are pros, Rei too, and the host club brings its ace
- * (docs/driving-model.md has the before/after table). A fixed field per chapter: nobody slows down or speeds up for
- * the player. */
+/** Street-race chapters run equal cars, so the grid's pace is the drivers' own. Each chapter's field is fixed: two
+ * fast drivers for the win (the host clubs on Irohazaka, a pro and a club regular; pros in Act 2, the hosts or Rei and
+ * a host; by Act 3 the host club's ace and Rei), and the crew, who drive these roads as a first-time keyboard player
+ * does, steering by eye and sawing at the wheel (`Hands`), braking early and leaving a margin in every bend. A naive
+ * player who keeps the car on the road can fight them for third; the narrower and twistier the road, the more the
+ * weaving costs both. Until 2026-12-05 every street chapter raced the practice field (two aces and three pros), then
+ * planner-driven novices four per cent off club pace, and no naive keyboard player podiumed a street chapter: their
+ * weaving costs them 40-50% of the leaders' pace on Irohazaka and Nara, and even the slowest planner-driven driver was
+ * 30-130 s ahead (docs/driving-model.md has the tables). Nobody slows down or speeds up for the player. */
 export function streetStoryField(act: number, names: readonly string[]): DriverSkill[] {
   let guest = 0;
   return names.map((name, slot) => {
     const id = driverId(name);
     const local = id === 'local' ? guest++ : -1;
-    const level: StreetLevel = id === 'local'
-      ? (act >= 3 ? 'ace' : act === 2 ? local === 0 ? 'pro' : 'club' : local === 1 ? 'pro' : 'novice')
-      : id === 'rei' || id === 'toru' ? 'pro'
-      : act === 1 ? id === 'daichi' ? 'club' : 'novice'
-      : id === 'daichi' || id === 'ren' && act >= 3 ? 'pro' : 'club';
+    const level: StreetLevel = id === 'local' ? (act >= 3 ? 'ace' : act === 2 || local === 1 ? 'pro' : 'club')
+      : id === 'rei' || id === 'toru' ? 'pro' : 'novice';
     return { ...STREET_SKILLS[level], lane: STREET_LANES[slot % STREET_LANES.length]!, style: driverStyle(name) };
   });
 }
-/** The AI tiers, and below club a driver new to a mountain road: about 4% slower through Irohazaka's bends. */
-const STREET_SKILLS = { ...DRIVER_SKILLS, novice: { corner: 0.8, brake: 0.65, lane: 0, boostAt: 1001, drift: false } } as const satisfies Record<string, DriverSkill>;
+/** Steering by eye like a naive keyboard player who judges the road well: 0.17 s late, aiming 0.9 s up the road but
+ * never nearer than 14 m (nearer, at a crawl, the car slaloms from lock to lock and never gathers speed). */
+export const BY_EYE: Hands = { delay: 5, preview: 0.9, near: 14, press: 0.035, release: 0.008, minPress: 3 };
+/** The street crew: steering by eye, braking early (0.45 of the braking) and leaving a margin in every bend (0.55 of the
+ * grip), planned on the road's own curvature. */
+export const STREET_NOVICE: DriverSkill = { corner: 0.55, brake: 0.45, lane: 0, boostAt: 1001, drift: false, hands: BY_EYE };
+/** The AI tiers, and below club the crew. */
+const STREET_SKILLS = { ...DRIVER_SKILLS, novice: STREET_NOVICE } as const satisfies Record<string, DriverSkill>;
 type StreetLevel = keyof typeof STREET_SKILLS;
 /** Street races spread the field across the road. */
 export const STREET_LANES = [0, 0.4, -0.4, 0.8, -0.2, -0.8, 0.2, 0.6] as const;

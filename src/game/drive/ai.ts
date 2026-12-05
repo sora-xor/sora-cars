@@ -1,6 +1,6 @@
 import { CONTROL } from '../rules';
 import { courseFirst, courseGap, courseHeading, courseLast, sampleCourse, type DriveCourse } from './course';
-import { clamp, cos, sin } from './dmath';
+import { atan2, clamp, cos, sin } from './dmath';
 import { damageEffects } from './damage';
 import { DRIFT_BEND, DRIVE_HZ, DriveStatus, roadWheel, steerTick, steeringCurvature, type DriveCar, type DriveRace } from './race';
 import type { VehicleSpec } from './vehicle';
@@ -25,7 +25,14 @@ export interface DriverSkill {
   readonly drift: boolean;
   /** How the driver races the cars around it; NEUTRAL_STYLE when absent. */
   readonly style?: DriverStyle;
+  /** Steering by eye and keys, as a driver new to fast roads steers; absent, the planner's predictive wheel control. */
+  readonly hands?: Hands;
 }
+/** A driver who steers by eye: it sees the road `delay` ticks late, aims `preview` seconds up the road at its chosen
+ * line (never nearer than `near` metres), presses a key once the nose points `press` rad away from that aim and lets go when it points back within
+ * `release`, each press held at least `minPress` ticks. It knows nothing of how the wheel winds on, so it saws at the
+ * wheel and the car weaves, most on narrow, twisting roads: the way a naive keyboard player drives. */
+export interface Hands { readonly delay: number; readonly preview: number; readonly near: number; readonly press: number; readonly release: number; readonly minPress: number }
 /** Racecraft: how a driver races the cars around it. Every value is 0–1. The story's drivers have their own
  * (drivers.ts); everyone else is NEUTRAL_STYLE. */
 export interface DriverStyle {
@@ -209,6 +216,10 @@ interface Memory {
   pressure: number; bend: Bend | null; defence: Defence | null;
   /** No new defensive move before this tick: a defence, or a choice not to defend, holds a while. */
   calm: number;
+  /** Steering by eye (`Hands`): the car as the driver last saw it, oldest first, the key held and for how long. */
+  seen: { s: number; d: number; psi: number; u: number }[]; key: number; held: number;
+  /** Ticks a car has sat on this one's bumper (by-eye drivers wave it through after `YIELD_AFTER`). */
+  heldUp: number;
 }
 /** How fast (m/s) a driver moves off the racing line for traffic, and back. The
  * wheel winds on slowly at speed, so a sudden swerve would overshoot into a rail;
@@ -221,11 +232,28 @@ const DEFEND_REST = 90;
 /** A defender covers the inside but leaves this much of the usable road (m) to the edge: no room for a car there, and
  * no risk of running onto the verge on the way over. */
 const DEFEND_ROOM = 1.2;
+/** Ticks a quicker car sits within 12 m behind a by-eye driver before it moves aside to let it by. */
+const YIELD_AFTER = 90;
 /** Deterministic per-race dice: the race's seed, the driver, a place on the road and a purpose. */
 function dice(seed: number, slot: number, place: number, purpose: number): number {
   let h = (Math.imul(seed, 374761393) + Math.imul(slot + 1, 668265263) + Math.imul(place, 2246822519) + Math.imul(purpose, 3266489917)) >>> 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** The key a driver steering by eye presses this tick (`Hands`), aiming at `lane` across the road. */
+function byEye(memory: Memory, hands: Hands, course: DriveCourse, lane: number): number {
+  const seen = memory.seen[0]!, distance = clamp(Math.max(0, seen.u) * hands.preview, hands.near, 90);
+  const turn = courseHeading(course, seen.s + distance) - courseHeading(course, seen.s), kappa = turn / distance, half = turn / 2;
+  const chord = Math.abs(kappa) > 1e-6 ? 2 * sin(half) / kappa : distance;
+  const tx = chord * cos(half) - lane * sin(turn), ty = chord * sin(half) + lane * cos(turn) - seen.d;
+  const c = cos(seen.psi), s = sin(seen.psi);
+  const angle = atan2(-tx * s + ty * c, tx * c + ty * s);
+  memory.held++;
+  if (memory.key !== 0) {
+    if (memory.held >= hands.minPress && angle * memory.key < hands.release) { memory.key = 0; memory.held = 0; }
+  } else if (memory.held >= 1 && Math.abs(angle) > hands.press) { memory.key = angle > 0 ? 1 : -1; memory.held = 0; }
+  return memory.key > 0 ? CONTROL.right : memory.key < 0 ? CONTROL.left : 0;
 }
 
 export class DriveAI {
@@ -245,12 +273,19 @@ export class DriveAI {
     if (car.status !== DriveStatus.Racing || race.done) return 0;
     const course = race.course, spec = race.specs[slot]!, skill = this.#skills[slot] ?? DRIVER_SKILLS.club, style = skill.style ?? NEUTRAL_STYLE;
     const line = racingLine(course), memory = this.#memory.get(slot)
-      ?? { braking: newCells(), stuckTicks: 0, reverseTicks: 0, reverseSteer: 0, offset: 0, pressure: 0, bend: null, defence: null, calm: 0 };
+      ?? { braking: newCells(), stuckTicks: 0, reverseTicks: 0, reverseSteer: 0, offset: 0, pressure: 0, bend: null, defence: null, calm: 0, seen: [], key: 0, held: 0, heldUp: 0 };
     this.#memory.set(slot, memory);
     const craft = this.craft.get(slot) ?? { late: 0, early: 0, defended: 0 };
     this.craft.set(slot, craft);
     // Set back on the road by the marshals: drive on.
-    if (race.events.some(event => event.kind === 'recover' && event.slot === slot)) { memory.stuckTicks = 0; memory.reverseTicks = 0; memory.bend = null; memory.defence = null; }
+    if (race.events.some(event => event.kind === 'recover' && event.slot === slot)) {
+      memory.stuckTicks = 0; memory.reverseTicks = 0; memory.bend = null; memory.defence = null;
+      memory.seen.length = 0; memory.key = 0; memory.held = 0;
+    }
+    if (skill.hands) {
+      memory.seen.push({ s: car.s, d: car.d, psi: car.psi, u: car.u });
+      if (memory.seen.length > skill.hands.delay + 1) memory.seen.shift();
+    }
     // Jammed against a wall or a wreck, or facing the wrong way: back out.
     if (memory.reverseTicks > 0) {
       memory.reverseTicks--;
@@ -260,7 +295,7 @@ export class DriveAI {
     if (race.tick > 60 && (car.u < 1.5 || wrongWay)) memory.stuckTicks++;
     else memory.stuckTicks = 0;
     if (memory.stuckTicks > 40) {
-      memory.stuckTicks = 0; memory.reverseTicks = 36;
+      memory.stuckTicks = 0; memory.reverseTicks = 36; memory.key = 0; memory.held = 0;
       // Reversing with the wheel turned swings the nose back towards the road's direction.
       memory.reverseSteer = car.psi > 0 ? 1 : -1;
       return CONTROL.brake;
@@ -279,6 +314,7 @@ export class DriveAI {
       if ((other.u > car.u + 0.5 || gap < 7) && gap < attackGap) { attacker = other; attackGap = gap; }
     }
     const squeeze = attacker ? 0.5 + 0.5 * clamp(1 - attackGap / reachBehind, 0, 1) : 0;
+    if (skill.hands) memory.heldUp = attacker && attackGap < 12 ? memory.heldUp + 1 : Math.max(0, memory.heldUp - 2);
     memory.pressure += (squeeze - memory.pressure) * (squeeze > memory.pressure ? 0.25 : 0.02);
     // The bend to brake for: the sharpest point of the line within braking reach. Once per bend the driver may make a
     // small mistake, more often under pressure and the less composed it is: braking late and running wide (overcooked),
@@ -312,7 +348,8 @@ export class DriveAI {
       }
     }
     const closing = attacker ? attacker.u - car.u : 0;
-    if (!memory.defence && attacker && attackGap >= 8 && (closing <= 0 || attackGap / closing >= 1.2) && Math.abs(attacker.d - car.d) < 1.2
+    // A driver steering by eye has its hands full keeping the car on the road: it never defends.
+    if (!skill.hands && !memory.defence && attacker && attackGap >= 8 && (closing <= 0 || attackGap / closing >= 1.2) && Math.abs(attacker.d - car.d) < 1.2
       && race.tick >= memory.calm) {
       // The inside of a bend coming up.
       let side = 0, until = car.s;
@@ -336,10 +373,13 @@ export class DriveAI {
     let sharp = 0;
     for (let ahead = 0; ahead <= 15; ahead += line.step) sharp = Math.max(sharp, line.curvature[lineIndex(line, course, car.s + ahead)]!);
     const lookahead = clamp(Math.min(5 + speed * 0.36, 0.75 / Math.max(sharp, 1e-3)), 6, 30);
-    const racing = lineOffset(line, course, car.s + lookahead);
+    // A driver steering by eye keeps to its own lane of the road, not a racing line.
+    const racing = skill.hands ? 0 : lineOffset(line, course, car.s + lookahead);
     const width = Math.max(0.3, sampleCourse(course, car.s + lookahead).halfWidth - 1.15);
     let lateral = racing + skill.lane;
     if (memory.defence) lateral = racing + (memory.defence.side * Math.max(0, width - DEFEND_ROOM) - racing) * (0.6 + 0.4 * style.defend);
+    // A by-eye driver held up long enough by a quicker car waves it through: over to the side away from it.
+    if (skill.hands && attacker && memory.heldUp > YIELD_AFTER) lateral = (car.d >= attacker.d ? 1 : -1) * width;
     let blocked: DriveCar | null = null, blockedGap = Infinity;
     const window = Math.max(18, speed * 1.1) * (0.8 + 0.4 * style.attack);
     for (const other of race.cars) {
@@ -375,7 +415,8 @@ export class DriveAI {
     // Target speed: the slowest corner within braking reach. Defending the inside of a bend, the driver plans for the
     // tighter inside line.
     const grip = spec.grip * effects.grip * (rain ? spec.rainGrip : 1), inside = memory.defence ? Math.max(0, width - DEFEND_ROOM) : 0;
-    const curvature = inside > 0
+    const curvature = skill.hands ? (ahead: number) => Math.abs(sampleCourse(course, car.s + ahead).kappa)
+      : inside > 0
       ? (ahead: number) => { const k = Math.abs(sampleCourse(course, car.s + ahead).kappa); return Math.max(line.curvature[lineIndex(line, course, car.s + ahead)]!, k / Math.max(0.3, 1 - k * inside)); }
       : (ahead: number) => line.curvature[lineIndex(line, course, car.s + ahead)]!;
     let target = Math.min(ceiling, brakingSpeed(spec, grip, corner, effort, speed, line.step, curvature, memory.braking, lineIndex(line, course, car.s)));
@@ -401,7 +442,7 @@ export class DriveAI {
     // Pick the input whose steering position after this tick lands nearest, predicted as the race moves
     // the wheel: quickly into a bend (roadWheel). Without that, turning into a bend the guess fell short,
     // the driver picked the wrong key about one tick in twenty-two and lost places in traffic.
-    const steering = steeringInput(course, spec, car, desired);
+    const steering = skill.hands ? byEye(memory, skill.hands, course, lateral) : steeringInput(course, spec, car, desired);
     this.targets.set(slot, target);
     let input = steering;
     if (speed > target + 0.6) input |= CONTROL.brake;

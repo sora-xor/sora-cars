@@ -238,12 +238,36 @@ on the way past and rattled with a car on his bumper, Mei patient and clean,
 Daichi the latest braker and likeliest to run wide, Yui defending her line to
 the last metre, Jun unflappable, Rei measured and clinical, Toru shutting every
 door and almost never wrong; host clubs and local regulars a little bold.
-Street story fields (`streetStoryField`) are fixed per chapter and rise through
-the acts: Act 1 (Irohazaka) has one host regular to chase at pro pace, Daichi at
-club pace and everyone else on a novice tier (0.80 of the grip in bends, 0.65
-of the braking); Act 2 has Daichi, Rei and the first host as pros; Act 3 has
-Ren, Daichi and Rei as pros and the host club's ace. Nobody slows down or speeds
-up for the player.
+Street story fields (`streetStoryField`) are fixed per chapter: two fast
+drivers for the win (on Irohazaka the host clubs, a club regular and a pro; in
+Act 2 pros, Rei and the taxi driver in Tokyo, both hosts in Aizu; in Act 3 Rei
+and the host club's ace) and the five crew, who steer by eye (below). Nobody
+slows down or speeds up for the player. (The first draft of 2026-12-05 rose
+through the acts with planner-driven crew, from a novice tier at 0.80 of the
+grip up to pros; see the tables below for why it changed the same day.)
+
+Steering by eye (`DriverSkill.hands`, street crew only). Why naive keyboard
+players finished last in every street chapter was pace, not wrecks: a steady
+naive player alone on Irohazaka takes 379 s against the leaders' 250, because
+bang-bang keys with a fifth of a second's lag make the car weave (yaw swinging
+±0.5 rad, the car crossing ±3.5 m of road, 70 km/h on the straights where the
+AI does 120), and the narrower and twistier the road the worse it gets: +45–55%
+on Irohazaka and Nara, +20% on Aizu, +1–10% on Tokyo and Kyoto. No pace share
+for planner-driven drivers fits all five roads, so the crew now drive the way a
+naive player does: they see the car 5 ticks late, aim 0.9 s up the road (never
+nearer than 14 m: nearer, at a crawl in the rain, the car slaloms lock to lock
+for minutes and never gathers speed), press a key at 0.035 rad off the aim and
+let go within 0.008 rad, keep to their own lane of the road rather than a racing
+line (on the line they ground along the rails for 30–80 s a race), plan their
+speed on the road's own curvature at 0.55 of the grip and 0.45 of the braking,
+and never defend. After a quicker car has sat within 12 m behind for three
+seconds they move to the far side of the road to wave it through (without that,
+a naive player sat in the weaving crew train on Irohazaka's narrow road, picked
+up 40–90 damage in contact and ran out of the 400 s limit: steady podiumed 1 of
+8 races there, 6 of 8 with it). Their weaving costs them what it costs the
+player, road by road, and their early braking a little more. Arcade skills have no `hands`, so
+Arcade races are bit-identical (same JSON for every car on chapters 1, 3, 9 and
+16, three players, two seeds).
 
 Before (2026-12-04 AI and street fields) and after, objective met (podium; the
 showdown also ahead of Toru), four seeds each:
@@ -259,11 +283,34 @@ changes from 3.4 to 3.5, and races finishing with P1 and P2 within a second
 from 17% to 18%; AI hits above 6 m/s rose from 2.7 to 3.3, about five
 mistakes and 27 defensive moves a race. (The first draft, which also blocked on
 straights and moved across closer attackers, made 24 AI-on-AI overtakes and 56
-defensive moves a race, but cut across cars already committed to the inside.) The naive scripted
-players, who steer bang-bang and touch the rails 115–270 times on Irohazaka,
-still podium no street chapter: there they finish 55–120 s behind the seventh
-car, or not at all within the 400 s limit. AI pace changed, so `tests/fixtures/garage-balance.json` must be
-regenerated (`npm run balance:garage`).
+defensive moves a race, but cut across cars already committed to the inside.)
+AI pace changed, so `tests/fixtures/garage-balance.json` must be regenerated
+(`npm run balance:garage`).
+
+With that first draft of the street fields the naive scripted players still
+podiumed no street chapter. With the crew steering by eye (street chapters
+only; before = the first draft, after = the crew by eye, four seeds each,
+objective met):
+
+| Player | Irohazaka | Tokyo | Aizu | Kyoto | Nara |
+| --- | --- | --- | --- | --- | --- |
+| Steady naive | 0% → 100% | 0% → 100% | 0% → 100% | 0% → 100% | 0% → 25% |
+| Brave naive | 0% → 75% | 0% → 100% | 0% → 100% | 0% → 100% | 0% → 50% |
+| Twitchy naive | 0% → 0% | 0% → 0% | 0% → 0% | 0% → 50% | 0% → 0% |
+| Slow naive | 0% → 0% | 0% → 0% | 0% → 0% | 0% → 0% | 0% → 0% |
+| Rookie reference | 75% → 100% | 75% → 100% | 75% → 100% | 75% → 100% | 0% → 100% |
+| Regular reference | 100% → 100% | 100% → 100% | 100% → 100% | 100% → 100% | 75% → 100% |
+| Pro AI | 100% → 100% | 100% → 100% | 100% → 100% | 50% → 100% | 100% → 100% |
+
+Over eight seeds steady podiums Irohazaka 6, Tokyo 8 and Nara 3 times, brave 7,
+8 and 4. The slow and twitchy styles are held back by wrecks and the clock, not
+by the field: on Irohazaka twitchy needs 406–426 s alone, over the 400 s limit,
+and slow wrecks or times out; on Tokyo both wreck in most races (1 podium in 8
+each); on Nara slow always wrecks. The pro AI still wins every street race, by
+about 1.1–1.9 s on Tokyo and Kyoto, 5–7 s on Irohazaka and Aizu and 9 s on
+Nara; the regular reference wins or loses by up to 3 s on Irohazaka, Kyoto and
+Nara. First to last now spans 73–144 s, and AI hits above 6 m/s rose from 4 to
+18 a race (41 on Nara): the crew touch the rails as naive players do.
 
 The race HUD (`standings.ts`, drawn by `hud.ts` in both renderers, driving-model
 races only) shows the time to the cars just ahead and behind with their names,

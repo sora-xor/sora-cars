@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DRIVER_SKILLS, NEUTRAL_STYLE } from '../src/game/drive/ai';
-import { STREET_LANES, driverId, driverStyle, streetStoryField } from '../src/game/drive/drivers';
+import { DRIVER_SKILLS, NEUTRAL_STYLE, type DriverSkill } from '../src/game/drive/ai';
+import { BY_EYE, STREET_LANES, driverId, driverStyle, streetStoryField } from '../src/game/drive/drivers';
 import { storyFeedGoal } from '../src/game/drive/standings';
 import { CHAPTERS, storyGrid, storyStreetGrid } from '../src/game/story';
 
@@ -26,25 +26,27 @@ test('story drivers race as themselves, by surname with or without the kana read
   }
 });
 
-test('street story fields rise through the acts, a fixed field per chapter', () => {
-  const level = (corner: number) => corner === DRIVER_SKILLS.ace.corner ? 'ace' : corner === DRIVER_SKILLS.pro.corner ? 'pro' : corner === DRIVER_SKILLS.club.corner ? 'club' : 'novice';
+test('street story fields: two fast hosts for the win and the crew steering by eye, a fixed field per chapter', () => {
+  const level = (skill: DriverSkill) => skill.hands ? 'novice' : skill.corner === DRIVER_SKILLS.ace.corner ? 'ace' : skill.corner === DRIVER_SKILLS.pro.corner ? 'pro' : skill.corner === DRIVER_SKILLS.club.corner ? 'club' : '?';
   const fields = new Map<number, string[]>();
   for (const [index, chapter] of CHAPTERS.entries()) {
     if (chapter.trackId !== undefined || chapter.id === 17) continue;
     const names = storyStreetGrid(index), skills = streetStoryField(chapter.act, names);
     assert.equal(skills.length, names.length);
     skills.forEach((skill, slot) => { assert.equal(skill.lane, STREET_LANES[slot]); assert.deepEqual(skill.style, driverStyle(names[slot]!)); });
-    fields.set(chapter.id, skills.slice(1).map(skill => level(skill.corner)));
+    fields.set(chapter.id, skills.slice(1).map(level));
+    // The crew (slots 1-5) steer by eye in every act; only the hosts and Rei drive the planner's line.
+    for (const [slot, skill] of skills.entries()) if (slot >= 1 && slot <= 5) assert.deepEqual(skill.hands, BY_EYE, `${names[slot]}`);
   }
-  // Irohazaka (Act 1): one host regular to chase, Daichi at club pace, everyone else still learning the mountain.
-  assert.deepEqual(fields.get(12), ['novice', 'novice', 'club', 'novice', 'novice', 'novice', 'pro']);
-  // Tokyo (Act 2): Daichi, Rei and the first host push like pros.
-  assert.deepEqual(fields.get(13), ['club', 'club', 'pro', 'club', 'club', 'pro', 'pro']);
-  // Kyoto and Nara (Act 3): Ren, Daichi and Rei are pros and the host club brings its ace.
-  assert.deepEqual(fields.get(15), ['pro', 'club', 'pro', 'club', 'club', 'pro', 'ace']);
-  assert.deepEqual(fields.get(16), ['pro', 'club', 'pro', 'club', 'club', 'pro', 'ace']);
-  // The old practice field (two aces, three pros) is no longer anyone's first street race.
-  assert.ok(!fields.get(12)!.includes('ace'));
+  const crew = ['novice', 'novice', 'novice', 'novice', 'novice'];
+  // Irohazaka (Act 1): the host clubs, a club regular and a pro.
+  assert.deepEqual(fields.get(12), [...crew, 'club', 'pro']);
+  // Tokyo and Aizu (Act 2): pros, Rei and the taxi driver in Tokyo, both hosts in Aizu.
+  assert.deepEqual(fields.get(13), [...crew, 'pro', 'pro']);
+  assert.deepEqual(fields.get(14), [...crew, 'pro', 'pro']);
+  // Kyoto and Nara (Act 3): Rei and the host club's ace.
+  assert.deepEqual(fields.get(15), [...crew, 'pro', 'ace']);
+  assert.deepEqual(fields.get(16), [...crew, 'pro', 'ace']);
 });
 
 test('the HUD tracks each chapter goal as the story checks it', () => {
