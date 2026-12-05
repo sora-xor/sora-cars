@@ -1,6 +1,6 @@
 {
   "schema": "sora-cars.story-emblem-coverage.v1",
-  "checkedAt": "2026-12-05T20:23:40.129Z",
+  "checkedAt": "2026-12-05T20:50:03.430Z",
   "passed": true,
   "scope": "Current chapter/menu, scene, fallback-angle, story-beat and actual per-cut artwork references. Historical unused images and soundtrack covers are outside this report.",
   "method": "Resolve every authored line; require each referenced file to match a passed individual visual-review audit by path and SHA-256. This script does not recognize logos automatically.",
@@ -46,7 +46,7 @@
     "src/game/story-cut-art.json": "98e6c224a3df5743fbb60041014eb65d36064c9cf0f9f7ea3b79d021b6e2d7d6",
     "src/game/story.ts": "099ef59fafcaab021b11e4483835f0fa16779f734e642c213b649d82828b5deb",
     "src/game/story-campaign.ts": "e007709ed4e4ae93ab951ba70e49c65d3e0844710969e1ca3a487e3466f56177",
-    "src/game/story-campaign-roads.ts": "695c84cd7d86ce9d6f2eecb3a01c8c0c6d40a8afb077a02137586b4ad88da2d0",
+    "src/game/story-campaign-roads.ts": "287d783fb2aea6a8f04bf3dfa2ded509dcc34eb625d0748f161dee11a87d2099",
     "src/game/story-campaign-delivery.ts": "16e0716c2facdc4b7a42e7524d1e730e69232b7a3b213a8bfb05ff489c98c6df",
     "src/game/story-campaign-act1.ts": "19a10f7104f4113202dabadcd4e3df334fa21cbcd1f1b3e5f9fb9c78745161c0",
     "src/game/story-campaign-act2.ts": "16253902b8602255bd202244cf4369ab08d10dc947ea48cf6041a7e8407a3a80",
@@ -57,7 +57,7 @@
     "src/game/story-cut-art.json": "98e6c224a3df5743fbb60041014eb65d36064c9cf0f9f7ea3b79d021b6e2d7d6",
     "src/game/story.ts": "099ef59fafcaab021b11e4483835f0fa16779f734e642c213b649d82828b5deb",
     "src/game/story-campaign.ts": "e007709ed4e4ae93ab951ba70e49c65d3e0844710969e1ca3a487e3466f56177",
-    "src/game/story-campaign-roads.ts": "695c84cd7d86ce9d6f2eecb3a01c8c0c6d40a8afb077a02137586b4ad88da2d0",
+    "src/game/story-campaign-roads.ts": "287d783fb2aea6a8f04bf3dfa2ded509dcc34eb625d0748f161dee11a87d2099",
     "src/game/story-campaign-delivery.ts": "16e0716c2facdc4b7a42e7524d1e730e69232b7a3b213a8bfb05ff489c98c6df",
     "src/game/story-campaign-act1.ts": "19a10f7104f4113202dabadcd4e3df334fa21cbcd1f1b3e5f9fb9c78745161c0",
     "src/game/story-campaign-act2.ts": "16253902b8602255bd202244cf4369ab08d10dc947ea48cf6041a7e8407a3a80",
@@ -361,8 +361,7 @@
       "sha256": "ace4ceb8738578661c5eb3576799e174faf7f309568dbbf7bb8da334fe329627",
       "contexts": [
         "location:iroha",
-        "fallback:iroha/wide",
-        "chapter-menu:13"
+        "fallback:iroha/wide"
       ],
       "reviewedCurrentBytes": true,
       "audit": "artifacts/story-street-chapters-emblem-audit-2026-10-29.json"
@@ -371,6 +370,7 @@
       "path": "public/assets/story/angles/iroha-wide-v2.png",
       "sha256": "a259609ee95ad89a38fabbfd3fc389752e2524f3c89a10f8ce9631eaaf1e0f69",
       "contexts": [
+        "chapter-menu:13",
         "ch13-intro:1",
         "ch13-intro:2"
       ],

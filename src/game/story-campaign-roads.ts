@@ -13,7 +13,7 @@ export const IROHAZAKA: StoryChapter = {
   id: 12, act: 1,
   title: { ja: 'いろは、空への四十八', en: 'Forty-eight to the sky' },
   place: { ja: '三日後　日光・馬返 → いろは坂', en: 'Three days later · Nikko, Umagaeshi → Irohazaka' },
-  route: 'irohazaka-1986', art: 'angles/iroha-wide-v1.png',
+  route: 'irohazaka-1986', art: 'angles/iroha-wide-v2.png',
   synopsis: { ja: '日光の走り屋たちが、四十八の坂の上の茶屋に端末を置きたいと言う。峠の灯を、王冠の許可につながせないために。', en: 'Nikko’s hill-climb drivers want a terminal in the teahouse above the forty-eight turns, so the mountain never needs a crown’s permission.' },
   dossier: { ja: '明智平の茶屋が、街の外で初めての端末を引き受けた。中継器はレンが借りてきた機材。日光のクラブは、港の配達便と荷物と書類を運び合う約束をした。', en: 'The Akechidaira teahouse hosts the first terminal outside the city, relayed through equipment Ren borrowed. The Nikko club agrees to carry parcels and papers with the harbor couriers.' },
   intro: [
