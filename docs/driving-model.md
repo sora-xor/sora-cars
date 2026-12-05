@@ -199,6 +199,101 @@ wheel no longer keeps turning it while it straightens. Unwinding more slowly
 than a sixth of a second made all of them weave; the faster the wheel came
 straight, the better every driver did. The AI drivers lose about 0.5 s a race.
 
+## Racecraft, story fields and the race HUD
+
+Until 2026-12-05 every AI driver was one of three pace tiers on rails: nobody
+defended, nobody erred, the story's drivers raced alike, and a retry replayed
+the same race. Measured with `scripts/gameplay-check.ts` (every story chapter as
+the game sets it up, four seeds, four scripted naive keyboard players from
+`tests/helpers/dec05-gameplay-drivers.ts`, the garage's rookie and regular
+reference drivers and a pro AI in the player's seat; tables by
+`scripts/gameplay-table.ts`), the street chapters were a wall: they raced the
+practice field (two aces, three pros) whatever the story said, so no naive
+player, rookie or regular podiumed Irohazaka, the first street race.
+
+Racecraft (`DriveAI.control`). A car close behind, lined up and closing (or on
+the bumper) puts the driver under pressure. The driver may then make one
+defensive move to the inside of the next bend 30–150 m ahead, held until the
+bend or until the attack is over, then at least three seconds before another;
+never back and forth. It moves only while there is time and the attacker is
+still in line: at least 8 m back, more than 1.2 s from contact, within 1.2 m of
+its line, and not already leaning into that inside, which it concedes. There is
+no block on a straight. The move leaves 1.2 m of usable road to the edge (an
+earlier draft that went nearly to the edge overshot onto the verge at speed).
+An attacker takes the inside of the next bend when both sides are open and
+brakes a little later only once it overlaps the car it is passing. Once per bend
+a driver may misjudge it, more often under pressure and the less composed it
+is: braking late (planning for a fifth more braking than it can manage and up
+to all of the tyres' grip), so it arrives too fast and runs wide, or lifting
+early. Each
+choice is a deterministic dice roll keyed by the race's seed, the driver, the
+place on the road and the purpose, so a given seed always races the same race
+(tests and the balance harness), while the game gives every race a fresh seed:
+a retry is a different race. Replays are unaffected, because they record every
+car's controls, not the AI's reasoning.
+
+Personalities (`drivers.ts`) set how readily a driver defends and attacks, how
+composed it is under pressure and how often it errs, by story name: Ren brave
+on the way past and rattled with a car on his bumper, Mei patient and clean,
+Daichi the latest braker and likeliest to run wide, Yui defending her line to
+the last metre, Jun unflappable, Rei measured and clinical, Toru shutting every
+door and almost never wrong; host clubs and local regulars a little bold.
+Street story fields (`streetStoryField`) are fixed per chapter and rise through
+the acts: Act 1 (Irohazaka) has one host regular to chase at pro pace, Daichi at
+club pace and everyone else on a novice tier (0.80 of the grip in bends, 0.65
+of the braking); Act 2 has Daichi, Rei and the first host as pros; Act 3 has
+Ren, Daichi and Rei as pros and the host club's ace. Nobody slows down or speeds
+up for the player.
+
+Before (2026-12-04 AI and street fields) and after, objective met (podium; the
+showdown also ahead of Toru), four seeds each:
+
+| Player | Irohazaka | Tokyo | Aizu | Kyoto | Nara | All 17 races |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rookie reference | 0% → 75% | 50% → 75% | 25% → 75% | 75% → 75% | 0% → 0% | 76% → 84% |
+| Regular reference | 0% → 100% | 100% → 100% | 100% → 100% | 100% → 100% | 50% → 75% | 91% → 99% |
+| Pro AI | 100% → 100% | 100% → 100% | 100% → 100% | 100% → 50% | 100% → 100% | 100% → 97% |
+
+Across all chapters AI-on-AI overtakes rose from 18.2 to 21.8 a race, lead
+changes from 3.4 to 3.5, and races finishing with P1 and P2 within a second
+from 17% to 18%; AI hits above 6 m/s rose from 2.7 to 3.3, about five
+mistakes and 27 defensive moves a race. (The first draft, which also blocked on
+straights and moved across closer attackers, made 24 AI-on-AI overtakes and 56
+defensive moves a race, but cut across cars already committed to the inside.) The naive scripted
+players, who steer bang-bang and touch the rails 115–270 times on Irohazaka,
+still podium no street chapter: there they finish 55–120 s behind the seventh
+car, or not at all within the 400 s limit. AI pace changed, so `tests/fixtures/garage-balance.json` must be
+regenerated (`npm run balance:garage`).
+
+The race HUD (`standings.ts`, drawn by `hud.ts` in both renderers, driving-model
+races only) shows the time to the cars just ahead and behind with their names,
+read as a timing screen reads them (when the car ahead passed the same spot), a
+▲/▼ flash for two seconds when the player wins or loses a place, a FINAL LAP or
+LAST KILOMETRE banner, the story chapter's goal with how it stands (the gap to
+third place, to Toru in the showdown, or the margin when it is met), and a
+slipstream tag. The corner cue (`cornerCue`) names the first bend the car could
+not take at its present speed if the driver reacted a third of a second later
+and braked at a keyboard driver's share of this car's own grip (0.85 in the
+bend, 0.75 of the braking), with its damage and the rain, on the road's centre
+line. The Arcade cue it replaces assumed 0.95 g, under half the stock car's grip
+(85 km/h allowed on a 60 m bend the car takes at 135 km/h on 85% of its grip),
+and said BRAKE → DRIFT almost everywhere; the street cue compared headings 42 m
+apart. A scripted steady keyboard driver that brakes only when the cue says
+BRAKE, on nine chapters, four seeds each:
+
+| Braking by | Finished | s behind winner | Hard hits | Damage |
+| --- | --- | --- | --- | --- |
+| Its own eye (the tyres' real limit) | 35 / 36 | 24.3 | 16.6 | 41 |
+| The new cue | 35 / 36 | 29.7 | 3.8 | 6 |
+| The old Arcade cue | 32 / 36 | 70.2 | 2.0 | 1 |
+
+Controllers rumble (`rumble.ts`, Settings › RUMBLE) with hits scaled by their
+delta-v, a wreck, rail scrapes, the front tyres washing out or the tail letting
+go when the player did not ask for a drift, the verge and a boost, read from the
+race after each tick; the D-pad steers like the stick. Two seconds after the
+player's flag the rest of the field races on to the line at once, as it already
+did after a wreck, and the pause menu's restart keeps the story chapter.
+
 ## Contact
 
 Walls are the guard rails' faces. Each corner and the middle of each side is
