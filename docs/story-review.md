@@ -60,3 +60,19 @@ Line counts, stage directions (except chapter 3 lines 5–8, now `office`), musi
 | Story results said PRACTICE COMPLETE, headlined もう一度、走ろう。 even after a podium cleared the chapter, and put Retry before Next chapter. | Results name the chapter and whether it was cleared, show the objective, and lead with Next chapter after a clear or Retry after a miss. |
 | Retrying a missed race replayed the whole introduction. | Retry (button or R) goes straight to the pre-race garage; Replay the chapter still offers the introduction. |
 | Screen readers heard nothing as lines changed. | A polite live region announces each line. |
+
+## December 5, 2026: story and voice pass
+
+An independent first-time-player and Japanese-script read (Codex) ranked what a player would feel most; a second independent read checked the rewrite. Chapter numbers in this section are play-order positions (one-based) with the zero-based ID. Per-line before/after tables: `output/dec05/story/notes.md` on the `claude/dec05-story` branch.
+
+| Problem | Resolution |
+| --- | --- |
+| Pos 16 (ID 9): the hearing was ready and the game sent the player to Hakone for no reason. | Celeste cuts the line for the next day's hearing and asks how many people Aki's ideals will reach. Aki races for the Hakone podium microphone to invite them; at the hearing the car park is full of people who heard the broadcast. |
+| Pos 18 (ID 11): the kiss and Record looked simultaneous, and Ren never told us the one song he kept the cassette to choose. | Ren picks "Blank" (空白), a stretch of silence on the recorded dawn show, from the DJ afraid of silence. The kiss stays off the tape (Ren: being quiet isn't so bad); on the wide shot Aki records his blank first, then "I'm hungry". The aftermath gains one held line at the end. |
+| Pos 3 (ID 2): Rei spoke over a garage painting she is not in; Mei spoke over an office-wide painting. | The bookmarked ledger, the branch target and the land price play in the office; the garage cuts belong to Yui, Jun and Ren. Aki's sole recovery key becomes a kindness ("give them my number, I'll pick up at three"), paid off in pos 10. |
+| Pos 2 (ID 1): Aki inspected unsafe brakes and then the scene went on as if nothing followed. | She parks the blue car until it's fixed and races her own. Daichi's habit 「僕が行く」 is finally said, and pays off in the finale through his brother. |
+| Pos 12 (ID 8) and pos 13 (ID 15) were exposition between races. | Pos 12: Daichi hands off his own runs for the first time and Mei bets the podium means he sleeps in the passenger seat. Pos 13: a Kyoto driver whose family received an offer talks about copies only after a lap together. |
+| Toru's father's oil-stuck order (pos 4) was never paid off; Ren postponed his confession too often; lines narrated their paintings. | The panel beater shows Toru how to part the sheets (pos 17). In Tokyo Aki catches the rain-night lie instead of hearing another "next time", and Jun starts listing what the crew borrows. The washed bowls, the Kyoto notice and the Byakkotai parallel no longer explain the picture. |
+| Tokyo said "once around" on a two-lap route; English subtitles used uncontracted, written English; 15 of 892 lines overflowed the 320 px dialogue box. | "Twice round the Palace". Subtitles are contracted speech. All 894 checks at 390 and 320 px fit without scrolling. |
+
+Chapter IDs, order, races, roads, objectives, camera directions, the painting of every cut and music cue labels are unchanged. Every sequence keeps its line count except the finale aftermath (11 → 12, one held line at the end, so no cue index moves): 444 authored lines plus three retry lines. Browser pivots in `scripts/test-story.mjs` follow the rewritten lines: `saturday-bookings` matches 土曜のページ, `romance-first-kiss` is Ren's line on the kiss painting, a new `romance-press-record` pivot matches Aki's line on the wide shot, and `two-washed-bowls` matches 「……もう出たんだね。」. The Preserved contracts above still hold.
