@@ -44,8 +44,11 @@ normal. It lives in the world, so it cannot slide, smear or shimmer with the vie
 **Switch.** `terrainCanopy.value` (live; 0 is master's ground exactly). The ground material gets a separate program
 (`-canopy` cache key) only where the canopy is built in.
 
-**Result.** At Hakone at night, the purple moss plane behind the wall becomes a dark green mass of crowns. On Nikko's
-right-hand bank, the bare brown slope becomes wooded. Moving at 40 m/s, A-B-A flicker on the banks is unchanged
+**Result.**
+- On Nikko's right-hand bank, the bare brown slope becomes wooded, obvious at sheet size (3.9% of the frame).
+- At Hakone at night, the purple moss plane behind the wall becomes a dark green mass of crowns (4.1%). It is visible
+  but quieter, since the frame is dark.
+- Elsewhere it is neutral: Aizu's Iimoriyama changes 0.12%, and the slope courses not at all. Moving at 40 m/s, A-B-A flicker on the banks is unchanged
 (0.04% at Hakone and 0.01% at Nikko, off and on).
 
 **Cost.**
@@ -130,8 +133,17 @@ fragment-uniform budget test passing. One configure line, one changed glint line
 
 ## Mood check
 
-`output/dec05/nature/sheet-moods.png`: all switches off against the defaults, at Irohazaka at dawn, midday and the
-summit, Aizu's Iimoriyama in rain, the Okazaki canal at dusk and Nara Park. Only the canopied banks differ.
+`output/dec05/nature/sheet-moods.png` compares every switch off against the defaults at 8 scenes:
+- Irohazaka at dawn (0.12) and the summit (0.97);
+- Aizu's Iimoriyama in rain;
+- the Okazaki canal at dusk;
+- Nara Park;
+- Hakone at night (2600);
+- Nikko at dusk (2200);
+- Honmoku at night.
+
+The defaults are pixel-identical to master everywhere except the canopied banks: Hakone 1.7%, Nikko 2.3% and Aizu
+0.12%.
 
 ## Tried and dropped
 
