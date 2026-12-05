@@ -779,7 +779,8 @@ export class RaceRenderer {
       drawGaps(ctx, pad, mobile ? 128 : 112, feed, mobile);
       drawGoal(ctx, mobile ? pad : w - pad, mobile ? 178 : 162, mobile ? 'left' : 'right', feed, mobile, mobile ? w * 0.55 : Math.min(320, w * 0.36));
       drawSlipstream(ctx, pad + Math.min(w * 0.26, 180) + 10, hudBottom + 3, feed, mobile, this.#time);
-      if (!car.dnf) drawRaceBanner(ctx, w, h, feed);
+      // Not over the wrong-way or stranded banner.
+      if (!car.dnf && car.recovery === undefined && Math.abs(car.heading ?? 0) <= WRONG_WAY) drawRaceBanner(ctx, w, h, feed);
     }
     // Progress ribbon provides a compact live view of the entire grid.
     const mapX = w - pad - (mobile ? 30 : 85), mapY = mobile ? 144 : 39, mapH = mobile ? 60 : 100;

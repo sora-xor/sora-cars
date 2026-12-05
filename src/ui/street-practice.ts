@@ -72,7 +72,7 @@ export class StreetPractice {
   /** The HUD's gaps, place changes, final-lap banner and story goal, following the race driven or replayed. */
   #feed?: { race: DriveRace; tracker: RaceFeedTracker; tick: number };
   /** The player's car's rumble over the ticks since the last frame (drive/rumble.ts). */
-  #felt: Rumble = SILENT;
+  #felt: Rumble | null = null;
   /** Driving-model crash events since the last frame, for sparks and flying panels. */
   #events: DriveEvent[] = [];
   #record?: StreetReplay; #song?: HTMLAudioElement; #abort?: AbortController;
@@ -259,7 +259,7 @@ export class StreetPractice {
               ? { strength: event.strength, heavy: event.strength > 9 || event.kind === 'prop' && race.props[event.other]?.kind === 'planter' } : best, null);
           if (hit && hit.strength > 1.5) this.#impact = { tick: state.tick, kind: hit.heavy ? 'tree' : 'sign' };
           if (race) this.#trackFeed(race);
-          if (race && !this.#playback) this.#felt = strongest(this.#felt, carRumble(race, 0));
+          if (race && !this.#playback) this.#felt = strongest(this.#felt ?? SILENT, carRumble(race, 0));
           if (race && this.#events.length < 400) this.#events.push(...race.events);
           if (state.done) this.#finish();
         }
@@ -270,8 +270,9 @@ export class StreetPractice {
       this.#syncAudio();
     } catch (error) { this.#error = String(error); this.#setPhase('error'); }
   }
-  /** The rumble felt since the last call, once per frame. */
-  takeRumble(): Rumble { const felt = this.#felt; this.#felt = SILENT; return felt; }
+  /** The rumble felt over the ticks run since the last call, or null when no tick ran (a 60 Hz frame between two 30 Hz
+   * ticks, a pause, the results). */
+  takeRumble(): Rumble | null { const felt = this.#felt; this.#felt = null; return felt; }
   /** Follow the race tick by tick for the HUD feed; a replay seek or a new race starts it afresh. */
   #trackFeed(race: DriveRace): void {
     if (this.#delivery) return;

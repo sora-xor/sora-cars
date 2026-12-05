@@ -12,9 +12,9 @@ import { vehicleSpec } from '../src/game/drive/vehicle';
 class FakeRace {
   tick = 0;
   readonly events: never[] = [];
-  readonly cars: { slot: number; s: number; u: number; status: DriveStatus }[];
+  readonly cars: { slot: number; s: number; u: number; status: DriveStatus; finishTime: number }[];
   constructor(readonly course: { laps: number; lapLength: number; finish: number }, starts: number[]) {
-    this.cars = starts.map((s, slot) => ({ slot, s, u: 0, status: DriveStatus.Racing }));
+    this.cars = starts.map((s, slot) => ({ slot, s, u: 0, status: DriveStatus.Racing, finishTime: 0 }));
   }
   ranking(): number[] {
     const order = this.cars.map(car => car.slot).sort((a, b) => this.cars[b]!.s - this.cars[a]!.s || a - b), ranks: number[] = [];
@@ -40,6 +40,10 @@ test('gaps read like a timing screen: the time since the car ahead passed the sa
   for (let tick = 0; tick < 120; tick++) clock.record(tick, [tick * 20 / 30, 20 + tick * 20 / 30]);
   assert.ok(Math.abs(clock.gap(1, 0)! - 1) < 0.02, `gap ${clock.gap(1, 0)}`);
   assert.equal(clock.gap(0, 1), null, 'the follower has not reached where the leader is');
+  // A clock started after the leader passed (a replay seek) does not know the gap yet.
+  const late = new GapClock();
+  for (let tick = 0; tick < 10; tick++) late.record(tick, [tick, 50 + tick]);
+  assert.equal(late.gap(1, 0), null);
 });
 
 test('the feed names the cars either side, flashes a place won, and banners the final lap', () => {
@@ -74,6 +78,17 @@ test('a one-lap road banners the last kilometre, and the showdown goal tracks To
   assert.equal(feed.banner?.en, 'LAST KILOMETRE');
   assert.equal(feed.goal?.met, false, 'on the podium but behind Toru');
   assert.match(feed.goal!.note.en, /S TO AMAMIYA$/);
+});
+
+test('after the flag the gap is the difference in finishing times, not the run-off', () => {
+  const race = new FakeRace({ laps: 1, lapLength: 1000, finish: 1000 }, [990, 980]);
+  const tracker = new RaceFeedTracker(['A', 'YOU'], 1);
+  for (let t = 0; t < 30; t++) { race.advance([20, 20]); tracker.update(asRace(race)); }
+  Object.assign(race.cars[0]!, { status: DriveStatus.Finished, finishTime: 300 });
+  Object.assign(race.cars[1]!, { status: DriveStatus.Finished, finishTime: 345 });
+  // Both braking hard in the run-off: the timing screen still reads 1.5 s.
+  for (let t = 0; t < 90; t++) { race.advance([2, 5]); tracker.update(asRace(race)); }
+  assert.equal(tracker.feed(asRace(race)).ahead?.seconds, 1.5);
 });
 
 /** A 2 km test road: straight to `bendAt`, then a right-hander of `radius`. */
@@ -115,7 +130,8 @@ test('rumble follows the car: a thump for a hit, a buzz for the tyres past their
   const hit = { cars: [car], events: [{ slot: 0, kind: 'wall', strength: 8 }, { slot: 1, kind: 'car', strength: 12 }] } as unknown as DriveRace;
   const thump = carRumble(hit, 0);
   assert.ok(thump.strong > 0.7 && thump.strong < 0.9 && thump.ms >= 180, JSON.stringify(thump));
-  const washing = { cars: [{ ...car, slipFront: 0.2 }], events: [] } as unknown as DriveRace;
+  const washing = { cars: [{ ...car, slipFront: 0.22 }], events: [] } as unknown as DriveRace;
+  assert.equal(carRumble({ cars: [{ ...car, slipFront: 0.12 }], events: [] } as unknown as DriveRace, 0), SILENT, 'ordinary hard cornering is quiet');
   assert.ok(carRumble(washing, 0).weak > 0.3 && carRumble(washing, 0).strong === 0);
   // The tail out in a drift the player asked for is not a warning.
   assert.equal(carRumble({ cars: [{ ...car, slipRear: 0.3, drifting: true }], events: [] } as unknown as DriveRace, 0), SILENT);
@@ -131,7 +147,9 @@ test('the controller is not flooded: a steady feel refreshes every 60 ms, a hard
   assert.equal(played.length, 2);
   rumble.apply(pad, hit, 70); assert.equal(played.length, 3);
   rumble.apply(pad, buzz, 100); assert.equal(played.length, 3, 'the hit plays out');
-  rumble.apply(pad, SILENT, 120); assert.equal(resets, 0);
-  rumble.apply(pad, SILENT, 260); assert.equal(resets, 1);
-  rumble.apply(undefined, hit, 300); assert.equal(played.length, 3, 'no pad, no rumble');
+  // Silence lets the pulse run out by itself; only stop() cuts it.
+  rumble.apply(pad, SILENT, 120); rumble.apply(pad, SILENT, 260); assert.equal(resets, 0);
+  rumble.apply(pad, buzz, 270); assert.equal(played.length, 4, 'after silence a new feel plays at once');
+  rumble.stop(pad); assert.equal(resets, 1);
+  rumble.apply(undefined, hit, 300); assert.equal(played.length, 4, 'no pad, no rumble');
 });

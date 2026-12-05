@@ -1093,10 +1093,12 @@ export class StreetRaceRenderer {
     const feed = options.deliveryStop ? undefined : options.feed;
     if (feed) {
       drawMoved(ctx, pad + 130, mobile ? 66 : 64, feed, mobile);
-      drawGaps(ctx, pad, mobile ? 146 : 86, feed, mobile || w < 700);
+      // Below the chapter's song title while it shows (desktop draws it at the top left).
+      drawGaps(ctx, pad, mobile ? 146 : chapterTitle ? 156 : 86, feed, mobile || w < 700);
       drawGoal(ctx, mobile ? pad : w - pad, mobile ? 172 : 116, mobile ? 'left' : 'right', feed, mobile, mobile ? w * 0.6 : Math.min(300, w * 0.3));
       drawSlipstream(ctx, pad, bottom - 78, feed, mobile, state.tick / 30);
-      if (car.status === 0) drawRaceBanner(ctx, w, h, feed);
+      const recovering = (car.recovery ?? -1) >= 0 || Math.abs(angle(car.bodyYawMicroturn * TAU / 1e6)) > WRONG_WAY;
+      if (car.status === 0 && !recovering) drawRaceBanner(ctx, w, h, feed);
     }
     // Driving model: damage by zone beside the turbo meter, and a wreck is not a forfeit.
     if (car.damage !== undefined) {

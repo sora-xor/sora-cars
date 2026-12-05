@@ -99,6 +99,8 @@ export class GapClock {
     if (!a?.length || !b?.length) return null;
     const target = b[b.length - 1]!;
     if (a[a.length - 1]! < target) return null;
+    // The leader was already past this spot when the clock started (a replay seek): unknown, not zero.
+    if (a[0]! > target) return null;
     let low = 0, high = a.length - 1;
     while (low < high) { const mid = (low + high) >> 1; if (a[mid]! >= target) high = mid; else low = mid + 1; }
     // Between the two recorded ticks either side of the crossing.
@@ -136,6 +138,14 @@ export class RaceFeedTracker {
     this.#rank = rank;
   }
 
+  /** Seconds car `follower` is behind car `leader`: their finishing times once both have taken the flag (the run-off
+   * past the line is no race), otherwise when the leader passed the follower's spot. */
+  #gap(race: DriveRace, leader: number, follower: number): number | null {
+    const a = race.cars[leader]!, b = race.cars[follower]!;
+    if (a.status === DriveStatus.Finished && b.status === DriveStatus.Finished) return Math.max(0, b.finishTime - a.finishTime) / 30;
+    return this.#clock.gap(leader, follower);
+  }
+
   feed(race: DriveRace, slipstream = false): RaceFeed {
     const ranks = race.ranking(), player = this.#player, me = race.cars[player]!, place = ranks[player]!;
     const running = (slot: number) => race.cars[slot]!.status !== DriveStatus.Wrecked;
@@ -143,8 +153,8 @@ export class RaceFeedTracker {
     const order = race.cars.map(car => car.slot).filter(running).sort((a, b) => ranks[a]! - ranks[b]! || a - b);
     const index = order.indexOf(player);
     const ahead = index > 0 ? order[index - 1]! : undefined, behind = index >= 0 && index < order.length - 1 ? order[index + 1]! : undefined;
-    const gapAhead = ahead !== undefined ? this.#clock.gap(ahead, player) : null;
-    const gapBehind = behind !== undefined && me.status !== DriveStatus.Wrecked ? this.#clock.gap(player, behind) : null;
+    const gapAhead = ahead !== undefined ? this.#gap(race, ahead, player) : null;
+    const gapBehind = behind !== undefined && me.status !== DriveStatus.Wrecked ? this.#gap(race, player, behind) : null;
     const age = (tick: number) => (race.tick - tick) / 30;
     let goal: RaceFeed['goal'];
     if (this.#goal) {
@@ -155,13 +165,13 @@ export class RaceFeedTracker {
       let note: { ja: string; en: string };
       if (me.status === DriveStatus.Wrecked) note = { ja: 'リタイア', en: 'RETIRED' };
       else if (rival && !beatRival) {
-        const gap = this.#clock.gap(rival.slot, player);
+        const gap = this.#gap(race, rival.slot, player);
         note = gap === null ? { ja: `${rival.ja}の前へ`, en: `GET AHEAD OF ${rival.en}` } : { ja: `${rival.ja}まで ${gap.toFixed(1)}秒`, en: `${gap.toFixed(1)} S TO ${rival.en}` };
       } else if (place > podium && last !== undefined) {
-        const gap = this.#clock.gap(last, player);
+        const gap = this.#gap(race, last, player);
         note = gap === null ? { ja: `${podium}位を追え`, en: `CATCH P${podium}` } : { ja: `${podium}位まで ${gap.toFixed(1)}秒`, en: `${gap.toFixed(1)} S TO P${podium}` };
       } else {
-        const gap = next !== undefined ? this.#clock.gap(player, next) : null;
+        const gap = next !== undefined ? this.#gap(race, player, next) : null;
         note = gap === null ? { ja: '圏内', en: 'ON TARGET' } : { ja: `圏内・後続 ${gap.toFixed(1)}秒`, en: `ON TARGET · ${gap.toFixed(1)} S CLEAR` };
       }
       goal = { ja: this.#goal.ja, en: this.#goal.en, met, note };
