@@ -209,8 +209,13 @@ export interface CarOptions {
   carTailReflect: number;
   /** Round 25: satin alloy rims that read silver against the tyres (1); 0 the stock metal finish (round 24's car). */
   carWheelFinish: number;
-  /** Round 25: driving effects as pixel art (hard-cut smoke in stepped tones, wet-road spray, tapered sparks); 0 as before. */
+  /** Round 25: driving effects as pixel art (hard-cut smoke in stepped tones, tapered sparks, a rooted flame); 0 as before. */
   carFxPaint: number;
+  /**
+   * Round 25: with carFxPaint, spray behind the rear tyres on a wet road at speed (1). Off by default: in motion the
+   * puffs read as separate grey discs strobing behind the cars, not a fan of mist (output/dec05/cars/notes.md).
+   */
+  carFxSpray: number;
 }
 
 export const CAR_DEFAULTS: CarOptions = {
@@ -235,7 +240,7 @@ export const CAR_DEFAULTS: CarOptions = {
   // Round 22.
   carFarParts: 1, carBrakeLamps: 0.5, carPanelShade: 0.05, carGlassTint: 0.8, carPlateShade: 1, carGlassOver: 1,
   // Round 25.
-  carTailReflect: 1, carWheelFinish: 1, carFxPaint: 1,
+  carTailReflect: 1, carWheelFinish: 1, carFxPaint: 1, carFxSpray: 0,
 };
 
 /**

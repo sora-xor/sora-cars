@@ -73,6 +73,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
   const geometry = new THREE.BufferGeometry();
   // Round 25 (carFxPaint): painted puffs, spray from wet roads (0: the soft puffs as before).
   const painted = { value: 0 };
+  let sprayOn = false;
   const position = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
   const birth = new THREE.BufferAttribute(births, 1).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('position', position); geometry.setAttribute('birth', birth);
@@ -180,9 +181,10 @@ export function createDrivingEffects(scene: THREE.Scene) {
   };
   return {
     reset,
-    /** Round 25 (carFxPaint): painted smoke and wet-road spray (true), or the soft puffs as before. */
-    setPainted(on: boolean) { painted.value = on ? 1 : 0; },
+    /** Round 25 (carFxPaint): painted smoke (true), or the soft puffs as before; `spray` (carFxSpray) adds wet-road spray. */
+    setPainted(on: boolean, spray = false) { painted.value = on ? 1 : 0; sprayOn = on && spray; },
     get painted() { return painted.value > 0.5; },
+    get spray() { return sprayOn; },
     /** `wetness` (0-1, the road's; defaults to the rain flag) feeds the spray; cars beyond SPRAY.reach of `eye` throw none. */
     update(cars: readonly DrivingEffectCar[], time: number, wet: boolean, reduced: boolean, wetness = wet ? 1 : 0,
       eye?: { readonly x: number; readonly z: number }) {
@@ -200,7 +202,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
         let emitted = false;
         const sliding = car.visible && car.speed > 12 && (Math.abs(car.slip) > 0.09 || car.braking && car.speed > 24);
         // Round 25: a tyre on a wet road throws spray at speed, more the wetter and faster; a sliding one, always.
-        if (painted.value > 0.5 && car.visible && !reduced) {
+        if (sprayOn && car.visible && !reduced) {
           const interval = Math.min(sprayInterval(wetness, car.speed), wetRoad && sliding ? SPRAY.interval * 2 : Infinity);
           const first = car.rearTyres[0];
           const near = !eye || !first || (first.x - eye.x) ** 2 + (first.z - eye.z) ** 2 < SPRAY.reach ** 2;
@@ -234,7 +236,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
             }
             nextMark = (nextMark + 1) % capacity; markCount = Math.min(capacity, markCount + 1); writtenMarks++;
           }
-          if (!reduced && !(painted.value > 0.5 && wetRoad) && time - (lastEmission[index] ?? -Infinity) > 0.07) {
+          if (!reduced && !(sprayOn && wetRoad) && time - (lastEmission[index] ?? -Infinity) > 0.07) {
             origins.set([tyre.x, tyre.y + 0.11, tyre.z], nextPuff * 3);
             motion.set([-Math.sin(car.heading) * 0.4, 0.22, -Math.cos(car.heading) * 0.4, nextPuff * 2.39996], nextPuff * 4);
             particleBirths[nextPuff] = time; nextPuff = (nextPuff + 1) % smokeSlots; writtenPuffs++; emitted = true;

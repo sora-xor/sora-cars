@@ -228,7 +228,9 @@ export interface SurfaceOptions {
    * laid as 3-10-cell crosswise strokes on the painted bands' partition (wetFineShoulderDuty of them), capped at
    * wetFineShoulderCap in exposed light (between the painted ramp's first and second tones), in the painters' low
    * tones (rust and red-orange for lamp-warm light, the light's own hue otherwise). wetFineShoulderSky: the local
-   * mirror's share.
+   * mirror's share. Off by default: the traced columns' light blinks as their winners change under motion and the
+   * strokes spread that blink across the road's gaps (Kanda: A-B-A on the outer thirds 1.7 to 2.9%); driven by the
+   * analytic lamp columns instead they hold still but barely show. 0.22 is the value judged in stills.
    */
   wetFineShoulder: number;
   wetFineShoulderCap: number;
@@ -630,7 +632,7 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
   wetFine: 1, wetFineWidth: 3, wetFineGrain: 1,
   // Round twenty-five (cars): contact shade and the cars' own mirrors on wet ground.
   carGround: 1, carGroundCore: 0.3, carGroundRim: 0.64, carGroundReach: 0.3, carGroundMirror: 1.2,
-  wetFineShoulder: 0.22, wetFineShoulderCap: 0.14, wetFineShoulderDuty: 0.55, wetFineShoulderSky: 0.5,
+  wetFineShoulder: 0, wetFineShoulderCap: 0.14, wetFineShoulderDuty: 0.55, wetFineShoulderSky: 0.5,
   wetRipple: 0, wetRippleCells: 4.5, wetRippleRows: 4, wetRippleHoles: 0.42, wetRipplePebbles: 0.05, wetDrizzle: 0, wetReflectionWarmth: 0.9,
   wetRippleCellsFar: 2.5, wetRippleRowsFar: 11, wetRippleFarStart: 12,
   wetWaves: 1, wetWaveRidge: 0.74, wetWaveRowsNear: 3.5, wetWaveRowsFar: 1.8, wetWaveHorizon: 0.55, wetWaveThreshold: 0.33,
@@ -2691,7 +2693,11 @@ void composite() {
           vec3 lab = artLinearToOklab(max(source, vec3(1e-6)));
           float angle = degrees(atan(lab.z, lab.y));
           float warm = smoothstep(38., 56., angle) * (1. - smoothstep(104., 122., angle));
-          vec3 tone = paintTone(level > .1 ? 2 : 1, source / max(artLuminance(source), 1e-6), warm);
+          vec3 hue = source / max(artLuminance(source), 1e-6);
+          // A stroke fades in from its threshold and slides between the two tones, so a light that wavers under motion
+          // does not switch whole strokes on and off from frame to frame.
+          vec3 tone = mix(paintTone(1, hue, warm), paintTone(2, hue, warm), smoothstep(.08, .12, level));
+          level *= smoothstep(.012, .05, level);
           between = max(between, tone * (level / max(artLuminance(tone), 1e-6) / max(surfaceExposure, 1e-4)));
         }
       }

@@ -2133,8 +2133,8 @@ export class RaceWorld {
     this.tailStreaks.setLook(this.tailLook());
     this.tailStreaks.update(this.cars, roadWetness, this.camera.position);
     if (reset) this.effects.reset();
-    // Round 25 (cars): painted smoke and wet-road spray, fed the road's wetness.
-    this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);
+    // Round 25 (cars): painted smoke and (carFxSpray) wet-road spray, fed the road's wetness.
+    this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);
     this.effects.update(cars.map((car, i) => {
       const cp = poseAt(course, car.p), heading = cp.heading + car.yaw;
       const contacts = (this.cars[i]?.group.userData.rearTyreContacts ?? [[0.7, 0, -1.13], [-0.7, 0, -1.13]]) as number[][];

@@ -157,6 +157,7 @@ export interface PixelArtPass {
   readonly carTailReflect: number;
   readonly carWheelFinish: number;
   readonly carFxPaint: number;
+  readonly carFxSpray: number;
   setDebugView(view: PixelArtDebugView): void;
   debugView(): PixelArtDebugView;
   /** Insert an art-resolution stage after a named stage (resolve, normals, grade, quantize, ...). */
@@ -557,6 +558,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     get carTailReflect() { return settings.carTailReflect; },
     get carWheelFinish() { return settings.carWheelFinish; },
     get carFxPaint() { return settings.carFxPaint; },
+    get carFxSpray() { return settings.carFxSpray; },
     setDebugView(view) {
       const index = PIXEL_ART_DEBUG_VIEWS.indexOf(view);
       if (index < 0 || disposed) return;

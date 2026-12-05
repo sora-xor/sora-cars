@@ -82,7 +82,9 @@ test('round twenty-five (cars): the kept changes default on, and each has an off
   assert.equal(d.carGround, 1);
   assert.ok(d.carGroundCore > 0 && d.carGroundCore < d.carGroundRim && d.carGroundRim < 1);
   assert.ok(d.carGroundReach > .1 && d.carGroundReach <= 1 && d.carGroundMirror > .8 && d.carGroundMirror <= 1.6);
-  assert.ok(d.wetFineShoulder > 0 && d.wetFineShoulder <= .5);
+  // The shoulder strokes are built but off by default (they spread the traced columns' blink over the road in motion).
+  assert.equal(d.wetFineShoulder, 0);
+  assert.equal(CAR_DEFAULTS.carFxSpray, 0, 'spray is off by default (strobing discs in motion)');
   // The cap stays between the painted ramp's first and second tones (0.08, 0.24 exposed): mid values, not streaks.
   assert.ok(d.wetFineShoulderCap > .08 && d.wetFineShoulderCap < .24);
   assert.ok(d.wetFineShoulderDuty > .2 && d.wetFineShoulderDuty < .8, 'dark intervals stay between the strokes');
@@ -214,6 +216,8 @@ test('round twenty-five (cars): settings reach the composite with finite bounds;
   assert.deepEqual(material.uniforms.carGroundParams!.value.toArray(), [d.carGroundCore, 1, .05, 0]);
   assert.equal(material.uniforms.fineShoulder!.value.x, 0);
   assert.equal(material.uniforms.fineShoulder!.value.y, .3);
+  surfaces.configure({ ...d, wetFineShoulder: .22 });
+  assert.equal(material.uniforms.fineShoulder!.value.x, .22, 'the value judged in stills reaches the composite');
 });
 
 test('round twenty-five (cars): the contact shade lands before the dry return; mirrors hide only the far lights', t => {
@@ -296,10 +300,15 @@ test('round twenty-five (cars): spray follows the road\'s wetness and speed; car
   assert.equal(live(), 0, 'off: no spray');
   assert.equal(effects.painted, false);
   effects.setPainted(true);
+  assert.equal(effects.spray, false);
   for (let i = 11; i <= 20; i++) effects.update(cruising, i / 30, false, false, 1);
+  assert.equal(live(), 0, 'carFxSpray 0: painted smoke only, no spray');
+  effects.setPainted(true, true);
+  assert.equal(effects.spray, true);
+  for (let i = 21; i <= 30; i++) effects.update(cruising, i / 30, false, false, 1);
   assert.ok(live() >= 10, 'soaked road at speed: spray behind both rear tyres');
   for (let i = 0; i < births.count; i++) if ((births.array as Float32Array)[i]! > -50) assert.ok(seeds.getW(i) < 0, 'spray carries a negative seed');
-  for (let i = 21; i <= 30; i++) effects.update(cruising, i / 30, false, false, .3);
+  for (let i = 31; i <= 40; i++) effects.update(cruising, i / 30, false, false, .3);
   const material = smoke.material as THREE.ShaderMaterial;
   assert.equal(material.uniforms.painted!.value, 1);
   assert.match(material.fragmentShader, /if \(painted > 0\.5\) \{/);
@@ -329,7 +338,7 @@ test('round twenty-five (cars): smoke keeps round 24\'s slots and seeds; spray h
   }
   assert.ok(array.slice(0, PUFF_SLOTS.smoke).every(b => b > -50), 'the smoke ring wrapped');
   // Painted, on a soaked road at speed: spray lands only in its own ring (negative seeds); no smoke on the wet road.
-  effects.setPainted(true);
+  effects.setPainted(true, true);
   const smokeBefore = Array.from(array.slice(0, PUFF_SLOTS.smoke));
   const cruising = [{ ...drifting[0]!, slip: 0 }];
   const eye = { x: 0, z: cruising[0]!.rearTyres[0]!.z - 6 };
@@ -360,7 +369,7 @@ test('round twenty-five (cars): sparks taper and engine smoke is painted only wi
 
 test('round twenty-five (cars): the world passes wetness to the effects and the finish to every car', async () => {
   const world = await source('game/three/world.ts');
-  assert.ok(world.includes('this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
+  assert.ok(world.includes('this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);'));
   assert.ok(world.includes('}), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather), this.camera.position);'));
   assert.ok(world.includes('this.crash.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
   assert.ok(world.includes('model.setFinish?.(!this.pixelArtActive || this.pixelArt.carWheelFinish > 0, this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
