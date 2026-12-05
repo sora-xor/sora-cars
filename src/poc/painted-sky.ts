@@ -1247,7 +1247,7 @@ ${strata}
       const stop = 1, golden = raceGolden.value, dawn = raceDawn.value;
       const a = horizonScratch.copy(raceAway.value[stop]!).lerp(raceGoldenAway.value[stop]!, golden * raceCloud.value.z);
       const t = horizonScratch2.copy(raceToward.value[stop]!).lerp(raceDawnToward.value[stop]!, dawn);
-      // raceSky's glowShare at this elevation (its smoothstep(.05, .2) is .074 at .035 rad: full).
+      // raceSky's glowShare at this elevation (its 1 - smoothstep(.05, .2, elevation) is 1 at .035 rad: full).
       const glow = golden * raceGlow.value;
       const z = raceCloud.value.z;
       t.lerp(horizonGlow.set(.85 + (.97 - .85) * z, .33 + (.64 - .33) * z, .2 + (.3 - .2) * z), glow * .9);

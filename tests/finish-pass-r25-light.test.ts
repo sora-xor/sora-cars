@@ -55,7 +55,7 @@ function uniformVectors(fragment: string): number {
   return vectors;
 }
 
-const ATMOSPHERE_OFF = { aerial: 0, nightAerial: 0, vignette: 0, nightVignette: 0 };
+const ATMOSPHERE_OFF = { aerial: 0, nightAerial: 0 };
 
 // --- The dawn sun (sun-light.ts) ---
 
@@ -193,21 +193,28 @@ test('round 25 atmosphere: the stage draws right after the grade and hands its i
   assert.ok(uniformVectors(atmosphere.material.fragmentShader) <= 224);
 });
 
-test('round 25 atmosphere: every amount at 0 skips the stage and leaves the graded image to the stages after the grade', t => {
-  const capture = observePass(); t.after(capture.pass.dispose);
-  capture.pass.configure(ATMOSPHERE_OFF);
-  capture.render();
-  assert.equal(capture.find('atmosphere'), undefined);
-  const graded = capture.draws.filter(item => item.graded).map(item => item.graded);
-  assert.ok(graded.length > 0);
-  // Back on: the stage returns.
-  capture.pass.configure({ aerial: .55 });
-  capture.render();
-  assert.ok(capture.find('atmosphere'));
-  capture.pass.configure({ aerial: 0, vignette: .1 });
-  capture.render();
-  assert.ok(capture.find('atmosphere'), 'the value framing alone runs the stage');
-});
+for (const night of [0, 1]) {
+  test(`round 25 atmosphere: both amounts at 0 skip the stage and hand the grade's own image to the car paint (night ${night})`, t => {
+    const capture = observePass(); t.after(capture.pass.dispose);
+    capture.pass.setNight(night);
+    capture.render();
+    // On: the atmosphere reads the fused grade's image (the wet composite, GI composite or grade, whichever ran).
+    const fused = capture.find('atmosphere')!.graded;
+    assert.ok(fused);
+    capture.pass.configure(ATMOSPHERE_OFF);
+    capture.render();
+    assert.equal(capture.find('atmosphere'), undefined);
+    // Off: the car paint reads that same image directly, as before the round.
+    assert.equal(capture.find('car paint')!.graded, fused);
+    // Back on (one amount is enough at this hour): the stage returns.
+    capture.pass.configure(night ? { nightAerial: .5 } : { aerial: .7 });
+    capture.render();
+    assert.ok(capture.find('atmosphere'));
+    capture.pass.configure(night ? { aerial: .7, nightAerial: 0 } : { aerial: 0, nightAerial: .5 });
+    capture.render();
+    assert.equal(capture.find('atmosphere'), undefined, 'the other hour\'s amount alone does not run it');
+  });
+}
 
 test('round 25 atmosphere: night, options and the sky reach the uniforms', t => {
   const capture = observePass(); t.after(capture.pass.dispose);
@@ -217,10 +224,8 @@ test('round 25 atmosphere: night, options and the sky reach the uniforms', t => 
   const haze = u.atmosphereHaze!.value as THREE.Vector4, shape = u.atmosphereShape!.value as THREE.Vector4;
   assert.deepEqual(haze.toArray(), [ATMOSPHERE_DEFAULTS.aerial, ATMOSPHERE_DEFAULTS.aerialStart, ATMOSPHERE_DEFAULTS.aerialDistance,
     ATMOSPHERE_DEFAULTS.aerialSun]);
-  assert.ok(Math.abs(shape.z - ATMOSPHERE_DEFAULTS.vignette) < 1e-12);
   capture.pass.setNight(1);
   assert.ok(Math.abs(haze.x - ATMOSPHERE_DEFAULTS.nightAerial) < 1e-12);
-  assert.ok(Math.abs(shape.z - ATMOSPHERE_DEFAULTS.nightVignette) < 1e-12);
   capture.pass.setNight(.5);
   assert.ok(Math.abs(haze.x - (ATMOSPHERE_DEFAULTS.aerial + ATMOSPHERE_DEFAULTS.nightAerial) / 2) < 1e-12);
   assert.ok(shape.y > shape.x, 'the emitter keep ramp is never empty');
@@ -245,8 +250,8 @@ test('round 25 atmosphere: night, options and the sky reach the uniforms', t => 
 test('round 25 atmosphere: sky cells are never hazed, the far shells keep their own haze, emitters keep their light', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('../src/game/three/pixel-art/atmosphere.ts', import.meta.url), 'utf8');
-  assert.ok(source.includes('float world = 1. - clamp(data.w, 0., 1.);'));
-  assert.ok(source.includes('if (atmosphereHaze.x > 0. && world > 0.) {'));
+  // A sky-owned cell (resolvedData.w >= .5, as every other sky test decides it) keeps the painted sky.
+  assert.ok(source.includes('  if (data.w < .5) {'));
   assert.ok(source.includes('(1. - smoothstep(atmosphereShape.x, atmosphereShape.y, emitter)) * (1. - smoothstep(470., 515., distance))'));
   assert.ok(source.includes('* exp(-max(offset.y, 0.) * atmosphereThin);'));
   // The blend between the toward and away colours is the painted sky's own (painted-sky.ts raceSky).
@@ -291,21 +296,20 @@ test('round 25 glow: practical lamps are on by default and their uniforms follow
   capture.render();
   const glows = capture.draws.filter(item => item.material.uniforms.glowPractical);
   assert.ok(glows.length >= 2, 'the glow seed and composite carry the practical uniform');
-  const threshold = capture.pass.options().emitterThreshold;
   for (const { material } of glows) {
-    const value = material.uniforms.glowPractical!.value as THREE.Vector3;
-    assert.ok(Math.abs(value.x - .5) < 1e-12 && value.y === 1 && Math.abs(value.z - threshold * 2.5) < 1e-9, material.name);
+    const value = material.uniforms.glowPractical!.value as THREE.Vector2;
+    assert.ok(value instanceof THREE.Vector2 && Math.abs(value.x - .5) < 1e-12 && value.y === 1, material.name);
     assert.ok(uniformVectors(material.fragmentShader) <= 224, material.name + ' uniform vectors');
   }
   capture.pass.configure({ glowPractical: 0 });
   for (const { material } of glows) {
-    const value = material.uniforms.glowPractical!.value as THREE.Vector3;
+    const value = material.uniforms.glowPractical!.value as THREE.Vector2;
     assert.ok(value.x === 0 && value.y === 0, material.name);
   }
   capture.pass.configure({ glowPractical: Number.NaN });
-  for (const { material } of glows) assert.equal((material.uniforms.glowPractical!.value as THREE.Vector3).x, 0);
+  for (const { material } of glows) assert.equal((material.uniforms.glowPractical!.value as THREE.Vector2).x, 0);
   capture.pass.configure({ glowPractical: 5 });
-  for (const { material } of glows) assert.equal((material.uniforms.glowPractical!.value as THREE.Vector3).x, 1);
+  for (const { material } of glows) assert.equal((material.uniforms.glowPractical!.value as THREE.Vector2).x, 1);
 });
 
 test('round 25 glow: every new branch is gated on the option, so 0 runs the earlier seed and halo code', async () => {
@@ -314,16 +318,17 @@ test('round 25 glow: every new branch is gated on the option, so 0 runs the earl
   // The sky drops out of a lamp's surround only when on.
   assert.ok(source.includes('if (glowPractical.y > .5 && texelFetch(resolvedData, artClamp(c), 0).w >= .5) return 0.;'));
   assert.ok(source.includes('ring += glowPractical.y > .5 ? surroundLuminance(cell + ivec2(x, y)) : other;'));
-  // The hot-centre flag, the hot core and the warm shoulder.
+  // The hot-centre flag (held with the analytic head) and the near lens gradient.
   assert.ok(source.includes('+ (glowPractical.x > 0. && tier < .5 && h.w >= 1.5'));
-  assert.ok(source.includes('if (glowPractical.x > 0. && !neon) {'));
-  assert.ok(source.includes('if (glowPractical.x > 0. && abs(hueArc(fromHue, HUE_AMBER)) < radians(40.)) {'));
-  // The halation is light added to the background (never darker than it), and without it the halo test is the old one.
+  assert.ok(source.includes('if (glowPractical.x > 0. && head && interior && (flags & 768) == 0) {'));
+  // The halation: only where the ramp vanished, never over ink, only for lit lamp heads; light added to the background.
+  assert.ok(source.includes('if (glowPractical.x > 0. && halo.x < background.x + .03 && prior.r < .5'));
+  assert.ok(source.includes('&& (int(winner.w + .5) & 16) != 0) {'));
   assert.ok(source.includes('artLinearToOklab(artOklabToLinear(labOf(background)) + PRACTICAL_AMBER * light)'));
   assert.ok(source.includes('bool practicalLit = false;'));
   assert.ok(source.includes('if (halo.x < background.x + .03 && !practicalLit) return;'));
-  // The seed flags stay exact in the half-float seed target (largest sum 2047 < 2048).
-  assert.ok(1 + 2 + 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512 + 1024 <= 2048);
+  // The new flag is the seed's highest: the documented flags 1..1024 sum to 2047, still exact in its half-float target.
+  assert.ok(source.includes("1024 round 25: a near head's hot centre") && source.includes('? 1024. : 0.));'));
 });
 
 // --- world.ts wiring ---

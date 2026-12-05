@@ -9,12 +9,10 @@ import { artTarget, stageMaterial, type PixelArtFrame, type PixelArtSharedUnifor
  * vanishing points), away from it into cool violet; at night the far street sinks into the horizon's plum city glow
  * while its lamps keep their light. The race had one mauve FogExp2 in every direction. Here each world cell moves toward
  * the painted sky's own horizon colour in its direction (the sky's toward-sun and away-from-sun stops, which world.ts
- * reads from painted-sky.ts every frame), by an amount that grows with its distance. Bright emitters keep their colour.
+ * reads from painted-sky.ts every frame), by an amount that grows with its distance and thins with height. Bright
+ * emitters keep their colour.
  *
- * Framing. The paintings keep their darkest values at the frame's edges and corners and the light in the middle, where
- * the subject and the road ahead are: the value falls off toward the edges (more at night).
- *
- * Every amount at 0 skips the stage: the frame is the one before the round.
+ * Both amounts at 0 skip the stage: the frame is the one before the round.
  */
 export interface AtmosphereOptions {
   /** Aerial perspective by day, dusk and dawn (0 off): the most of the horizon colour a distant cell takes. */
@@ -36,15 +34,11 @@ export interface AtmosphereOptions {
   /** Exposure-scaled luminance from which an emitter starts to keep its own colour, and where it keeps all of it. */
   aerialEmitter: number;
   aerialEmitterFull: number;
-  /** Value falloff toward the frame's edges by day (OKLab L share lost in the corners; 0 off) and at night. */
-  vignette: number;
-  nightVignette: number;
 }
 
 export const ATMOSPHERE_DEFAULTS: AtmosphereOptions = {
   aerial: .7, nightAerial: .5, aerialStart: 30, aerialDistance: 240, aerialHeight: 50, aerialSun: .35, aerialEmitter: .9,
   aerialEmitterFull: 2.4,
-  vignette: .1, nightVignette: .16,
 };
 
 /** Display sRGB (0-1) to OKLab, for the horizon colours (same matrices as glsl.ts). */
@@ -73,7 +67,7 @@ export function createAtmosphereStage(shared: PixelArtSharedUniforms, exposure: 
   const uniforms = {
     // x: amount (this hour), y: start (m), z: distance scale (m), w: extra toward the sun (times the sun's glow).
     atmosphereHaze: { value: new THREE.Vector4() },
-    // x, y: emitter luminance where it starts / fully keeps its colour; z: edge falloff (OKLab L share); w: 1 with a sun.
+    // x, y: emitter luminance where it starts / fully keeps its colour; z unused; w: the hour's sun glow (0-1).
     atmosphereShape: { value: new THREE.Vector4() },
     atmosphereToward: { value: new THREE.Vector3(.5, 0, 0) },
     atmosphereAway: { value: new THREE.Vector3(.5, 0, 0) },
@@ -96,9 +90,9 @@ void main() {
   vec4 lab = texelFetch(graded, cell, 0);
   vec4 data = texelFetch(resolvedData, cell, 0);
   vec2 centre = vec2(cell) + .5;
-  // The painted sky already is the air; car cells keep their paint up close and take the haze far away like the world.
-  float world = 1. - clamp(data.w, 0., 1.);
-  if (atmosphereHaze.x > 0. && world > 0.) {
+  // The painted sky already is the air (a sky-owned cell, as every other sky test decides it); car cells keep their paint
+  // up close and take the haze far away like the world.
+  if (data.w < .5) {
     vec3 view = artViewPosition(centre, data.x);
     float distance = length(view);
     float d = max(distance - atmosphereHaze.y, 0.) / max(atmosphereHaze.z, 1.);
@@ -113,15 +107,10 @@ void main() {
     // Lamps, lit windows and signs keep their own light through the haze.
     float emitter = artLuminance(texelFetch(resolvedColor, cell, 0).rgb) * atmosphereExposure;
     // The skyline (520 m) and far-land (560 m) shells carry their own directional haze (period-city/far-land.ts).
-    amount *= world * (1. - smoothstep(atmosphereShape.x, atmosphereShape.y, emitter)) * (1. - smoothstep(470., 515., distance))
+    amount *= (1. - smoothstep(atmosphereShape.x, atmosphereShape.y, emitter)) * (1. - smoothstep(470., 515., distance))
       // The air thins with height above the camera.
       * exp(-max(offset.y, 0.) * atmosphereThin);
     lab.xyz = mix(lab.xyz, haze, amount);
-  }
-  if (atmosphereShape.z > 0.) {
-    vec2 p = (centre / artSize - .5) * vec2(2., 2.);
-    float edge = smoothstep(.35, 1.35, length(p * vec2(.82, 1.)));
-    lab.x *= 1. - atmosphereShape.z * edge * edge;
   }
   outGraded = lab;
 }`, uniforms);
@@ -135,11 +124,9 @@ void main() {
       Math.max(0, finite(settings.aerialSun)));
     const height = finite(settings.aerialHeight);
     uniforms.atmosphereThin.value = height > 0 ? 1 / Math.max(1, height) : 0;
-    const vignette = THREE.MathUtils.clamp(THREE.MathUtils.lerp(finite(settings.vignette), finite(settings.nightVignette), night), 0, .6);
     uniforms.atmosphereShape.value.x = Math.max(0, finite(settings.aerialEmitter));
     uniforms.atmosphereShape.value.y = Math.max(uniforms.atmosphereShape.value.x + 1e-3, finite(settings.aerialEmitterFull));
-    uniforms.atmosphereShape.value.z = vignette;
-    stage.enabled = uniforms.atmosphereHaze.value.x > 0 || vignette > 0;
+    stage.enabled = uniforms.atmosphereHaze.value.x > 0;
   };
   const stage: PixelArtStage = {
     name: 'atmosphere', enabled: true,
