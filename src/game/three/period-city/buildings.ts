@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { type CityMeshBuilder, type CityMaterialKey, type Vec3, type WallSpill, HALL_PLAIN, WALL_PATTERN, wallSpillReach, WINDOW_KIND } from './geometry';
 import { hashInts, seeded, type PeriodDistrict, type PeriodLot, type PeriodTypology } from './layout';
 import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, rooftopNeon, verticalNeon, vneonFor, windowNeon } from './nightlife';
-import { boxIndex, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
-  vneonIndex, type PrintRect, type SignPools } from './signs';
+import { boxIndex, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_COUNTS, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
+  verticalIndex, verticalWord, verticalWordSlice, vneonIndex, type PrintRect, type SignPools } from './signs';
+import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-signs';
+import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
 import { LOBBY_LEVEL, LOBBY_WARMTH, SHOP_TILES, shedSignAbove, shopArt, shopBays, shopTileIndex, type ShopTileSet } from './shop-tiles';
@@ -30,6 +32,8 @@ interface Context {
   shop: { readonly x0: number; readonly x1: number; readonly top: number; readonly open: boolean } | null;
   /** Round 21: the painted front's first tile (shop-tiles.ts), or -1: the lanterns at its door carry that trade's word. */
   tile: number;
+  /** Round 25: the stretch of the frontage (local X) the pavement furniture took, or null (kerbBoards stands clear of it). */
+  pavement: readonly [number, number] | null;
 }
 
 // Period palettes (sRGB). Kanda's mortar and small tiles, Marunouchi's
@@ -388,6 +392,8 @@ function billboard(x: Context, w: number, d: number, h: number, index: number, t
   }
 }
 
+/** The original vertical signs' atlas indices (the whole set a street without its own pool draws from). */
+const ORIGINAL_VERTICAL = Array.from({ length: SIGN_COUNTS.vertical }, (_, i) => i);
 /** A protruding vertical sign (袖看板): prints on both flanks, lit from within. */
 function verticalSign(x: Context, px: number, y0: number, y1: number, reach: number, panels: number, word?: string): void {
   // A third deeper than life (refine round 4): the concept paints its signs big, so their lettering reads far down
@@ -400,8 +406,14 @@ function verticalSign(x: Context, px: number, y0: number, y1: number, reach: num
   const pool = word ? null : b.signs?.vertical, at = pool ? pool.indexOf(base) : -1;
   for (let i = 0; i < panels; i++) {
     // A stacked sign gives each floor's tenant its own panel.
-    const tenant = pool && at >= 0 ? pool[(at + i * 7) % pool.length]! : base + i * 7;
-    const print = panels === 1 ? signPrint('vertical', base) : printSlice(signPrint('vertical', tenant), .3 + random() * .1, .7 + random() * .1);
+    let tenant = pool && at >= 0 ? pool[(at + i * 7) % pool.length]! : base + i * 7;
+    let print = panels === 1 ? signPrint('vertical', base) : printSlice(signPrint('vertical', tenant), .3 + random() * .1, .7 + random() * .1);
+    if (panels > 1 && !word && tenantWords.value > 0) {
+      // Round 25 (kerb-signs.ts): each tenant's whole name, at most two characters (a panel's aspect holds no more), centred;
+      // the draws above are spent as before, so the building is unchanged.
+      tenant = pool && at >= 0 ? shortWord(pool, (at + i * 7) % pool.length, verticalWord) : shortWord(ORIGINAL_VERTICAL, (base + i * 7) % SIGN_COUNTS.vertical, verticalWord);
+      print = printSlice(signPrint('vertical', tenant), ...verticalWordSlice(tenant, 14, .4));
+    }
     const a = y0 + step * i + (panels > 1 ? .08 : 0), c = y0 + step * (i + 1) - (panels > 1 ? .08 : 0);
     b.print = print; b.colour.set('#ffffff');
     b.side('sign', px - t / 2 - .01, z0, z1, a, c, -1);
@@ -748,6 +760,9 @@ function streetFurniture(x: Context, w: number, books: boolean): void {
   const { b, lot, random } = x;
   if (lot.row !== 1 || x.detail !== 2 || lot.clearance < 2.6) return;
   const apron = -(lot.clearance - 2.15), px = (random() - .5) * Math.max(0, w - 2.4), roll = random();
+  // Round 25: what it takes of the frontage (the widest piece: the bookcart and its sign, a pair of planters).
+  const reach = books ? [-.85, 1.3] : roll < .12 ? [-.48, .48] : roll < .22 ? [-.28, .28] : roll < .55 ? [-.3, .3] : roll < .75 ? [-.7, .7] : null;
+  if (reach) x.pavement = [px + reach[0]!, px + reach[1]!];
   if (books) {
     const z = Math.max(apron + .2, -1.4);
     b.colour.set('#6a4a30'); b.box('wall', px - .85, px + .85, 0, .75, z, z + .6);
@@ -789,7 +804,7 @@ function streetFurniture(x: Context, w: number, books: boolean): void {
 const NIGHTLIFE: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'onsen', 'harbour', 'residential']);
 const SHOPPING: ReadonlySet<PeriodDistrict> = new Set(['kanda', 'onsen', 'nikko']);
 /** Nobori before a street-front shop and, in some lit windows, a neon sign. */
-function shopLife(x: Context, w: number, shopTop: number | null): void {
+function shopLife(x: Context, w: number, shopTop: number | null, eave = Infinity): void {
   const { b, lot, extra, toward } = x;
   if (lot.row !== 1 || x.detail !== 2) return;
   // A small lit box sign at the shop's outer edge, clear of its awning (the concept's 酒 box).
@@ -798,9 +813,60 @@ function shopLife(x: Context, w: number, shopTop: number | null): void {
   // away (the same draws, no geometry).
   if (w > 3.2) { b.mute = paintedClutter(x); shopClutter(x, w); b.mute = false; }
   if (shopTop !== null && shopTop > 2.2 && extra() < .3) windowNeon(b, (extra() - .5) * Math.max(0, w - 2), shopTop - .95, neonFor(lot.district, extra, .1), extra, .35);
+  let flags = 0;
   if (lot.clearance >= 2.6 && extra() < (SHOPPING.has(lot.district) ? .65 : .3)) {
     const apron = -(lot.clearance - 2.15) + .15;
-    for (let i = 0, n = 1 + Math.floor(extra() * 2); i < n; i++) nobori(b, w / 2 - .4 - i * .8, apron, noboriFor(lot.district, extra), extra, toward);
+    flags = 1 + Math.floor(extra() * 2);
+    for (let i = 0; i < flags; i++) nobori(b, w / 2 - .4 - i * .8, apron, noboriFor(lot.district, extra), extra, toward);
+  }
+  if (kerbSigns.value > 0) kerbBoards(x, w, eave, flags > 0);
+}
+
+/**
+ * Round 25 (kerb-signs.ts): the shop's own word at the eye line and on the pavement, both turned to the street's two
+ * directions, so the chase camera reads them front on where it sees the fascia and the painted front at a slant: a
+ * board hung from a bracket above the heads (吊り看板), up to `eave`, at the shop's edge toward approaching drivers (at
+ * its far edge its own awning hid it), and a standing A-board (立て看板) on the pavement at its far edge, under the
+ * awning's line. Only before an open painted shop; nobori at that edge and pavement furniture keep the pavement. The
+ * lot's own stream, so the rest of the street is as it was.
+ */
+function kerbBoards(x: Context, w: number, eave: number, flags: boolean): void {
+  const { b, lot, toward } = x;
+  if (x.tile < 0 || SHOP_ROOM_KINDS[x.tile] !== 1 || w < 3.6) return;
+  const own = seeded(hashInts(lot.seed, 2512, 5)), tile = SHOP_TILES[x.tile]!, named = SHOP_BOARD_WORDS[tile.id];
+  // The shop's own trade, or an upstairs tenant's over a Shōwa front; never a place name or another shop's trade.
+  const word = kerbWord(tile.id, named ? signIndex('vertical', named) : -1, tile.set === 'showa', b.signs?.vertical ?? null, SIGN_COUNTS.vertical,
+    verticalIndex, own());
+  if (word < 0) return;
+  const slice = verticalWordSlice(word, 16, .3), print = printSlice(signPrint('vertical', word), slice[0], slice[1]);
+  // Kyoto's, Nara's and Aizu's boards hang in timber, Tokyo's in black steel.
+  const timber = b.signs === SIGN_REGIONS.kyoto || b.signs === SIGN_REGIONS.nara || b.signs === SIGN_REGIONS.aizu;
+  const hang = own() < .8, stand = own() < .65, edge = -toward;
+  if (hang) {
+    const px = toward * (w / 2 - .1), y0 = Math.max(1.85, Math.min(2.05, eave - .95)), size = boardSize(slice, .62, Math.min(1.45, eave - .15 - y0));
+    if (size.height >= .5) {
+      const z0 = -.2, z1 = z0 - size.width, y1 = y0 + size.height;
+      b.colour.set(timber ? '#3b2a20' : '#1f1d20');
+      // The bracket arm out from the pier, two rods down to the board, and the board's edge round its print.
+      b.box('metal', px - .025, px + .025, y1 + .1, y1 + .15, z1 - .08, 0, 'b');
+      for (const z of [z0 - .06, z1 + .06]) b.box('metal', px - .012, px + .012, y1 + .03, y1 + .1, z - .012, z + .012, 'b');
+      b.box('metal', px - .035, px + .035, y0 - .03, y1 + .03, z1 - .03, z0 + .03, 'b');
+      b.print = print; b.colour.set('#ffffff');
+      b.side('sign', px - .036, z1, z0, y0, y1, -1); b.side('sign', px + .036, z1, z0, y0, y1, 1);
+    }
+  }
+  const bx = edge * (w / 2 - .45), clear = !x.pavement || bx + .2 < x.pavement[0] || bx - .2 > x.pavement[1];
+  if (stand && clear && !(flags && edge > 0)) {
+    // An A-frame of two boards leaning together, one face toward each direction of the street.
+    const size = boardSize(slice, .55, 1.02), zIn = -.85, zOut = zIn - size.width, top = .1 + size.height;
+    for (const s of [-1, 1] as const) {
+      const foot = bx + s * .17, head = bx + s * .03, a = s > 0 ? zIn : zOut, c = s > 0 ? zOut : zIn;
+      b.colour.set(timber ? '#4a3626' : '#2e2b2a');
+      for (const z of [zIn - .03, zOut + .03]) b.box('metal', foot - .02, foot + .02, 0, .12, z - .02, z + .02, 'b');
+      b.print = print; b.colour.set('#ffffff');
+      b.face('sign', [[foot, .1, a], [foot, .1, c], [head, top, c], [head, top, a]], [s * .99, .14, 0]);
+    }
+    b.colour.set(timber ? '#4a3626' : '#2e2b2a'); b.box('metal', bx - .04, bx + .04, top - .02, top + .03, zOut, zIn, 'b');
   }
 }
 
@@ -880,7 +946,7 @@ function shophouse(x: Context): void {
   }
   if (random() < .6) rooftopAntenna(x, w, d, h + 1.2);
   streetFurniture(x, w, lot.district === 'kanda' && random() < .25);
-  shopLife(x, w, open ? shopTop : null);
+  shopLife(x, w, open ? shopTop : null, ground + .45);
 }
 function rooftopAntenna(x: Context, w: number, d: number, h: number): void {
   const { b, random, detail } = x;
@@ -1017,7 +1083,7 @@ function kura(x: Context): void {
     for (const s of [-1, 1]) b.box('roof', s * (w / 2 + .3) - .32, s * (w / 2 + .3) + .32, h + rise - .1, h + rise + .85, d / 2 - .26, d / 2 + .26, 'b');
   }
   streetFurniture(x, w, false);
-  shopLife(x, w, shopTop);
+  shopLife(x, w, shopTop, 2.85);
 }
 
 /**
@@ -1097,7 +1163,7 @@ function brickShop(x: Context): void {
   }
   b.pattern = pattern;
   streetFurniture(x, w, false);
-  shopLife(x, w, open ? shopTop : null);
+  shopLife(x, w, open ? shopTop : null, ground - .5);
 }
 
 /**
@@ -1232,7 +1298,7 @@ function machiya(x: Context): void {
     b.colour.set('#ffcf7a'); b.cylinder('lamp', w / 2 - .6, ground - .95, -.3, .17, .45, 8);
   }
   streetFurniture(x, w, false);
-  shopLife(x, w, null);
+  shopLife(x, w, null, ground - .2);
 }
 
 function zakkyo(x: Context): void {
@@ -1293,7 +1359,7 @@ function zakkyo(x: Context): void {
   else if (detail) for (let floor = 0; floor < storeys - 1; floor++) if (extra() < night)
     neonBlade(b, -toward * (w / 2 - .2), floors[floor]! + (band ? 2.5 : 2.4), 1.7, neonFor(lot.district, extra), extra);
   if (board === undefined && extra() < night + .15) rooftopNeon(b, w, d, h, neonFor(lot.district, extra, .3), extra, toward);
-  shopLife(x, w, null);
+  shopLife(x, w, null, ground - .1);
   if (detail === 2 && random() < .25) {
     // An exposed escape stair down the flank.
     const sx = -toward * (w / 2 + .6);
@@ -2007,7 +2073,7 @@ export function buildLot(b: CityMeshBuilder, lot: PeriodLot, fixtures: CityFixtu
     b.colour.set('#8f8a80'); b.box('stone', -lot.width / 2, lot.width / 2, -lift - .4, 0, 0, lot.depth, 'bt');
   }
   const x: Context = { b, lot, random, extra: seeded(lot.seed ^ 0x2f6b1d3c), detail: lot.row === 1 ? 2 : lot.row === 2 ? 1 : 0,
-    toward: lot.side < 0 ? -1 : 1, fixtures, shop: null, tile: -1 };
+    toward: lot.side < 0 ? -1 : 1, fixtures, shop: null, tile: -1, pavement: null };
   b.pattern = WALL_PATTERN.plain;
   BUILDERS[lot.typology](x);
   b.pattern = WALL_PATTERN.plain;

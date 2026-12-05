@@ -9,6 +9,7 @@ import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodC
 import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi } from './materials';
 import { shedSignAbove, shopArt } from './shop-tiles';
 import { shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
+import { kerbSigns, tenantWords } from './kerb-signs';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
@@ -96,6 +97,24 @@ export class PeriodCity {
     const next = value > 0 ? 1 : 0;
     if (next === shedSignAbove.value) return;
     shedSignAbove.value = next;
+    this.rebuild();
+  }
+
+  /** Round 25 (kerb-signs.ts): 1 hangs each open painted shop's word on a bracket at head height and stands it on an A-board before
+   * the shop, both facing up and down the street; 0 builds the kerb as round 24 did. Setting it rebuilds the chunks. */
+  get kerbSigns(): number { return kerbSigns.value; }
+  set kerbSigns(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === kerbSigns.value) return;
+    kerbSigns.value = next;
+    this.rebuild();
+  }
+  /** Round 25 (kerb-signs.ts): 1 gives each panel of a stacked tenant sign a whole name; 0 the slices of round 24. Setting it rebuilds the chunks. */
+  get tenantWords(): number { return tenantWords.value; }
+  set tenantWords(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === tenantWords.value) return;
+    tenantWords.value = next;
     this.rebuild();
   }
 

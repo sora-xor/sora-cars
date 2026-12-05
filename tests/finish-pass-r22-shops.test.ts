@@ -8,6 +8,7 @@ import { bezelLike } from '../scripts/patch-r22-arcade-screen';
 import type * as THREE from 'three';
 import { buildLot, SHOP_BOARD_WORDS } from '../src/game/three/period-city/buildings';
 import { signIndex } from '../src/game/three/period-city/signs';
+import { kerbSigns } from '../src/game/three/period-city/kerb-signs';
 import { CityMeshBuilder, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { buildLandmark } from '../src/game/three/period-city/landmarks';
 import { seeded, type PeriodDistrict, type PeriodLot, type PeriodTypology } from '../src/game/three/period-city/layout';
@@ -97,13 +98,15 @@ function lot(typology: PeriodTypology, district: PeriodDistrict, seed: number, w
     footprint: { x: 0, z: depth / 2, yaw: 0, halfX: w / 2, halfZ: depth / 2 } };
 }
 function build(lots: readonly PeriodLot[], level: number): Map<CityMaterialKey, THREE.BufferGeometry> {
-  const was = shopArt.value;
+  const was = shopArt.value, kerb = kerbSigns.value;
   shopArt.value = level;
+  // Round 25's boards before painted shops (kerb-signs.ts, tests/finish-pass-r25-city.test.ts) are off: these are round 22's fronts.
+  kerbSigns.value = 0;
   try {
     const builder = new CityMeshBuilder(0, 0);
     for (const item of lots) buildLot(builder, item, []);
     return builder.finish();
-  } finally { shopArt.value = was; }
+  } finally { shopArt.value = was; kerbSigns.value = kerb; }
 }
 const array = (geometry: THREE.BufferGeometry | undefined, name: string) => geometry ? Array.from(geometry.getAttribute(name).array as Float32Array) : [];
 /** The atlas tiles a shop mesh shows (by its faces' UV centres). */

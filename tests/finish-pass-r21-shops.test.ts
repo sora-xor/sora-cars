@@ -10,6 +10,7 @@ import { lanternIndex } from '../src/game/three/period-city/signs';
 import { LOBBY_TILE_TALLEST, SHOP_TILE_GRID, SHOP_TILE_SHEETS, SHOP_TILE_TALLEST, SHOP_TILES, shopArt, shopBays, shopTileFor, shopTileIndex, shopTileLayout,
   shopTilePrint, shopTilesForTitle } from '../src/game/three/period-city/shop-tiles';
 import { buildShopfronts, runs, sheetTiles } from '../scripts/build-r21-shopfronts';
+import { kerbSigns } from '../src/game/three/period-city/kerb-signs';
 
 const source = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
 
@@ -118,8 +119,10 @@ test('round twenty-one shops: switched off, no painted front is built; switched 
   const cases: [PeriodTypology, PeriodDistrict, number, number][] = [['shophouse', 'kanda', 6, 2], ['zakkyo', 'kanda', 9.5, 6], ['machiya', 'nikko', 7, 2],
     ['ryokan', 'onsen', 18, 3], ['mansion', 'kanda', 24, 5], ['office', 'office', 26, 8], ['shophouse', 'residential', 5, 3], ['zakkyo', 'harbour', 7, 4]];
   const lots = cases.flatMap(([typology, district, width, storeys], i) => Array.from({ length: 6 }, (_, k) => lot(typology, district, 1000 + i * 97 + k * 13, width, storeys)));
-  const was = shopArt.value;
+  const was = shopArt.value, kerb = kerbSigns.value;
   try {
+    // Round 25's boards before painted shops (kerb-signs.ts, tests/finish-pass-r25-city.test.ts) are off: this is round 21's fronts.
+    kerbSigns.value = 0;
     shopArt.value = 0;
     const off = build(lots);
     assert.equal(off.has('shop'), false);
@@ -140,7 +143,7 @@ test('round twenty-one shops: switched off, no painted front is built; switched 
       assert.ok(colour.getX(i) >= 0 && colour.getX(i) < .6 && colour.getY(i) > .33 && colour.getY(i) < 1.15 && (colour.getZ(i) === 0 || Math.abs(colour.getZ(i) - .7) < 1e-6));
     }
     for (const map of [off, on]) for (const geometry of map.values()) geometry.dispose();
-  } finally { shopArt.value = was; }
+  } finally { shopArt.value = was; kerbSigns.value = kerb; }
 });
 
 test('round twenty-one shops: the material lights the painting by its own light and the city can switch the fronts off', async () => {
