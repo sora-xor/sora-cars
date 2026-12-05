@@ -210,7 +210,7 @@ test('round twenty-five (road): the composite returns at duty 0 before any other
   assert.match(body, /roadGlowLattice\(along, max\([^;]*, least\), 12701, [\d.]+, least, longSize\)/);
   assert.match(shader, /level - k && coarse \* \.5 >= least \? coarse \* \.5 : coarse;/);
   // A dab fades in over the bottom of the first tone's band (a wavering light never switches it fully on and off).
-  assert.match(body, /float fade = rung == 1 \? smoothstep\(1\., 1\.4, entry\) : 1\.;/);
+  assert.match(body, /float fade = rung == 1 \? smoothstep\(1\., 1\.4, entry\) : 1\.;\s*float next = rung < 3 \? smoothstep\(\.7, 1\., entry - float\(rung\)\) : 0\.;/);
   const vectors = fragmentVectors(shader);
   assert.ok(vectors <= 220, 'the composite stays at round 25\'s 220 vectors (needs ' + vectors + ')');
   t.diagnostic('wet composite fragment uniform vectors: ' + vectors);

@@ -197,9 +197,11 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   float entry = rungs + .5 + .6 * (artHash01(key + ivec3(0, 0, 2)) - .5);
   int rung = int(floor(entry));
   if (rung <= 0) return vec3(0.);
-  // A dab fades in over the bottom of the first tone's band, so a light that wavers a little never switches it fully
-  // on and off from frame to frame.
+  // A dab fades in over the bottom of the first tone's band and slides into the next tone over the top of each band, so
+  // a light that wavers a little never switches a dab on and off, or between two tones, from frame to frame; the middle
+  // of each band stays one flat tone.
   float fade = rung == 1 ? smoothstep(1., 1.4, entry) : 1.;
+  float next = rung < 3 ? smoothstep(.7, 1., entry - float(rung)) : 0.;
   vec3 lab = artLinearToOklab(max(glow, vec3(1e-6)));
   float angle = degrees(atan(lab.z, lab.y));
   float warm = smoothstep(38., 56., angle) * (1. - smoothstep(104., 122., angle));
@@ -208,8 +210,11 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   float pale = 1. - smoothstep(.06, .16, length(lab.yz) / max(lab.x, .05));
   warm = max(warm, pale * reflectionWarmth * fleckSplit.w);
   // A cool hue (a blue sign) keeps its colour but only the lowest tone, and darker: the paintings' road is navy there.
-  if (warm < .5) rung = 1;
-  return paintTone(min(rung, 3), glow / max(artLuminance(glow), 1e-6), warm) * (mix(.6, 1., warm) * fade) / max(surfaceExposure, 1e-4);
+  if (warm < .5) { rung = 1; next = 0.; }
+  vec3 hue = glow / max(artLuminance(glow), 1e-6);
+  vec3 tone = paintTone(min(rung, 3), hue, warm);
+  if (next > 0.) tone = mix(tone, paintTone(rung + 1, hue, warm), next);
+  return tone * (mix(.6, 1., warm) * fade) / max(surfaceExposure, 1e-4);
 }
 `;
 
