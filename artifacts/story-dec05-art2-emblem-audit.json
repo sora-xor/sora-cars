@@ -34,6 +34,13 @@
       "visuallyInspected": true,
       "hasRecognizableReferenceGeometry": true,
       "placement": "Mei's denim jacket back (unchanged)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch07-victory-cut05-v2.png",
+      "sha256": "8dd89dd6493ae3c7265287d2d145418f3bb2b96ae9e1f3faee04372bea0c8974",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "Aki's overalls, Ren's sleeve, the mug and the wall poster (unchanged, dimmer)"
     }
   ]
 }
