@@ -25,6 +25,8 @@ test('round twenty-five forest: on by default, every trunk well clear of the roa
   // The cars' rail is 0.52 m past the edge and the guard rail 0.6 m; the verge band starts beyond both.
   assert.ok(FOREST_MIN_BEYOND >= 5.5);
   assert.ok(FOREST_BANDS.every(band => band.from >= FOREST_MIN_BEYOND && band.to > band.from && band.lanes >= 1 && band.spacing > 0));
+  // Kept low enough to leave the sky open over the treeline: no crown above about 26 m (a sugi is 20 m at scale 1).
+  assert.ok(FOREST_BANDS.every(band => band.scale[0] < band.scale[1] && band.scale[1] <= 1.3));
   const plan = planForest(site());
   assert.ok(plan.length / FOREST_STRIDE > 1000, 'a 2 km wooded road is planted thickly');
   for (const tree of trees(plan)) {
@@ -142,6 +144,6 @@ test('round twenty-five forest: the world plants it on its wooded stretches and 
   assert.ok(world.includes("wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,"));
   assert.ok(world.includes('clear: (x, z, radius, p) => slope.clearOfOtherLegs(x, z, p, radius) && this.periodCity.plantingClear(x, z, radius),'));
   assert.ok(world.includes('this.sceneryCell = cell;\n    this.forestMass.place(progress);'));
-  // Not on the city routes (their own lead's streets) or a course without the period city.
-  assert.ok(world.includes('this.forestMass.setCourse(this.periodCity.active && course.style !== 3 && !sceneFor(course) && slope && wooded ?'));
+  // Not on the city routes (their own lead's streets), Nikkō's cherry avenue (style 2) or a course without the period city.
+  assert.ok(world.includes('this.forestMass.setCourse(this.periodCity.active && course.style !== 2 && course.style !== 3 && !sceneFor(course) && slope && wooded ?'));
 });

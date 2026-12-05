@@ -1439,12 +1439,13 @@ export class RaceWorld {
     this.giLampHeads = this.periodCity.active ? courseGiLampHeads(course, p => poseAt(course, p)) : [];
     // Round 25 (forest-mass.ts): the wooded stretches' massed forest, on the ground the trees already stand on.
     const slope = this.slope, wooded = districts;
-    // The Arcade passes only: the street routes plant their own verges (period-city flora), which low-poly crowns crowded.
-    this.forestMass.setCourse(this.periodCity.active && course.style !== 3 && !sceneFor(course) && slope && wooded ? { length: course.length, circuit: course.circuit,
+    // The Arcade passes only: the street routes plant their own verges (period-city flora), which low-poly crowns crowded,
+    // and Nikkō's cherry avenue (style 2) keeps its open dawn views, which a forest behind the cherries closed and darkened.
+    this.forestMass.setCourse(this.periodCity.active && course.style !== 2 && course.style !== 3 && !sceneFor(course) && slope && wooded ? { length: course.length, circuit: course.circuit,
       from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), groundAt: slope.heightAt,
       clear: (x, z, radius, p) => slope.clearOfOtherLegs(x, z, p, radius) && this.periodCity.plantingClear(x, z, radius),
       wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,
-      season: course.storySummer ? 'summer' : this.momiji ? 'autumn' : course.style === 2 ? 'spring' : 'summer' } : null);
+      season: this.momiji && !course.storySummer ? 'autumn' : 'summer' } : null);
   }
 
   private prepareCityBlocks(): void {

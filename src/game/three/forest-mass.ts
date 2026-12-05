@@ -9,9 +9,14 @@ import { cityGroundLights } from './period-city/materials';
  * (round 25's canopy tile paints crowns on the bank, but flat, with no silhouette), so Hakone at night was a dark,
  * nearly empty frame.
  *
+ * World.ts plants it on the Arcade passes only, which today means Hakone: Nikkō's cherry avenue keeps its open dawn
+ * views (a forest behind the cherries darkened it, away from its painting) and the street routes, Irohazaka among
+ * them, keep their own verges. The spring and autumn tints stand ready for either should the owner want them.
+ *
  * Here every wooded stretch (the course's 'forest' district, either side) is planted in three bands past the road's
  * edge, each a few staggered lanes of trees:
- * - the verge band, 6.5-12 m out (broadleaf only: a sugi's skirts read as flat cones that near), between the guard rail (0.6 m) and the boundary wall (13.6 m), so the lamps light it;
+ * - the verge band, 6.5-12 m out (broadleaf only: a sugi's skirts read as flat cones that near), between the guard
+ *   rail (0.6 m) and the boundary wall (13.6 m), so the lamps light it;
  * - the bank band, 16-48 m out, beyond the wall, five lanes deep: the wall of crowns;
  * - the ridge band, 52-112 m out on the rising bank, taller trees and more sugi: the skyline.
  * Nothing stands nearer the road than 6.5 m (the cars' rail is 0.52 m past the edge), on a stretch of another leg of
@@ -48,11 +53,15 @@ export interface ForestSite {
 /** Round 25 forest: the build's default (false draws the scene before the round; the world can also switch it live). */
 export const FOREST_MASS_R25 = true;
 
-/** The bands past the road's edge: lanes from..to (m), along-road spacing (m), scale range, the share of sugi. */
+/**
+ * The bands past the road's edge: lanes from..to (m), along-road spacing (m), scale range, the share of sugi. The
+ * scales are 70% of the first planting's: at full size the nearest crowns filled the frame's upper corners and the
+ * ridge's spires closed the view ahead, where the Hakone painting leaves open sky over a lower, broken treeline.
+ */
 export const FOREST_BANDS = [
-  { name: 'verge', from: 6.5, to: 12, lanes: 1, spacing: 9, scale: [.85, 1.15], sugi: 0 },
-  { name: 'bank', from: 16, to: 48, lanes: 5, spacing: 6.5, scale: [.95, 1.45], sugi: .45 },
-  { name: 'ridge', from: 52, to: 112, lanes: 4, spacing: 9, scale: [1.25, 1.85], sugi: .6 },
+  { name: 'verge', from: 6.5, to: 12, lanes: 1, spacing: 9, scale: [.6, .8], sugi: 0 },
+  { name: 'bank', from: 16, to: 48, lanes: 5, spacing: 6.5, scale: [.66, 1.02], sugi: .45 },
+  { name: 'ridge', from: 52, to: 112, lanes: 4, spacing: 9, scale: [.88, 1.3], sugi: .6 },
 ] as const;
 /** The least distance from the road's edge to any trunk (m): well beyond the cars' rail (0.52 m) and the guard rail (0.6 m). */
 export const FOREST_MIN_BEYOND = FOREST_BANDS[0].from;
