@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { GameAudio } from '../src/game/audio';
+import { ARCADE_REAL_MAX_TICKS } from '../src/game/drive/course';
+import { DRIVE_HZ } from '../src/game/drive/race';
 import { createRace } from '../src/game/engine';
 import { MUSIC_LIBRARY, makeScore, type MusicScore, type ScoreNote } from '../src/game/music-score';
-import { continuation, landingNotes, nextBoundary, raceEdit, raceEntry, RaceMusic, shiftAt, type RaceLanding, type RaceMusicView } from '../src/game/race-music';
+import { continuation, landingNotes, nextBoundary, RACE_SECONDS, raceEdit, raceEntry, RaceMusic, shiftAt, songOf, type RaceLanding, type RaceMusicView } from '../src/game/race-music';
 import { RETRY_CUE_TRACK, STORY_MENU_TRACK } from '../src/game/story-place-themes';
 
 const CIRCUITS = [0, 1, 2], SHOWDOWN = MUSIC_LIBRARY.findIndex(song => song.file === 'outrun-the-dawn'), WORKSHOP = MUSIC_LIBRARY.findIndex(song => song.file === 'soramotos-workshop');
@@ -16,7 +18,10 @@ const mod = (value: number, size: number) => ((value % size) + size) % size;
 test('the race edit plays the intro once, then never drops back into it for the length of a race', () => {
   for (const index of RACE_SONGS) {
     const edit = raceEdit(index), song = makeScore(index), bpm = song.bpm;
-    assert.ok(edit.score.beats * 60 / bpm >= 300, `${song.name}: the edit outlasts a race at the time limit`);
+    // The intro plays under the countdown; from GO (beat 32) the edit outlasts a local race at its time limit.
+    assert.equal(RACE_SECONDS, ARCADE_REAL_MAX_TICKS / DRIVE_HZ);
+    assert.ok((edit.score.beats - 32) * 60 / bpm >= RACE_SECONDS, `${song.name}: the edit outlasts a race at the time limit`);
+    assert.equal(songOf(index), songOf(index), 'the song is composed once');
     assert.deepEqual(notesIn(edit.score, 0, 32).map(note => [note.beat, note.pitch, note.channel]), notesIn(song, 0, 32).map(note => [note.beat, note.pitch, note.channel]), 'the intro as written');
     // Every bar after the intro keeps the band: a kick and a bass note (the intro's first bars and the sparse middle have neither).
     for (let bar = 8; bar < edit.score.beats / 4; bar++) {
@@ -95,11 +100,12 @@ test('placing landings sit in the song’s key and voices, without a half step a
 class StubAudio {
   context = { currentTime: 10 };
   calls: string[] = [];
-  transitions = 0; track = 0; silent = false; source: 'song' | 'cutscene' = 'song'; score: MusicScore | null = null;
-  get musicState() { return { transitions: this.transitions, track: this.silent ? null : this.track, source: this.source, silent: this.silent }; }
-  setTrack(index: number) { this.track = index; this.source = 'song'; this.silent = false; this.transitions++; this.calls.push(`track:${index}`); }
-  setScore(score: MusicScore) { this.score = score; this.source = 'song'; this.transitions++; this.calls.push('score'); }
-  setCutsceneCue(cue: { key: string; track: number | null }) { this.track = cue.track ?? this.track; this.silent = cue.track === null; this.source = 'cutscene'; this.transitions++; this.calls.push(`cue:${cue.key}`); }
+  transitions = 0; track = 0; silent = false; source: 'song' | 'cutscene' = 'song'; score: MusicScore | null = null; startedAt = 0;
+  get musicState() { return { transitions: this.transitions, track: this.silent ? null : this.track, source: this.source, silent: this.silent, startedAt: this.startedAt }; }
+  #started() { this.startedAt = this.context.currentTime + .08; this.transitions++; }
+  setTrack(index: number) { this.track = index; this.source = 'song'; this.silent = false; this.#started(); this.calls.push(`track:${index}`); }
+  setScore(score: MusicScore) { this.score = score; this.source = 'song'; this.#started(); this.calls.push('score'); }
+  setCutsceneCue(cue: { key: string; track: number | null }) { this.track = cue.track ?? this.track; this.silent = cue.track === null; this.source = 'cutscene'; this.#started(); this.calls.push(`cue:${cue.key}`); }
 }
 function director(trackId = 0) {
   const audio = new StubAudio(), race = createRace(trackId, 8);
@@ -193,4 +199,58 @@ test('screens: one workshop performance, the story menu theme, the jukebox choic
   host.view = 'pit'; music.frame(); assert.equal(audio.calls.at(-1), `track:${WORKSHOP}`);
   host.view = 'cutscene'; music.frame(); audio.setCutsceneCue({ key: 'intro', track: 13 });
   host.view = 'pit'; music.frame(); assert.equal(audio.calls.at(-1), 'cue:intro');
+});
+
+test('a long pause or a slow last lap splices in another cycle instead of wrapping to the intro', () => {
+  const { audio, host, music, car } = director(0);
+  host.view = 'race'; music.startRace(0, null); music.frame();
+  const entry = audio.score!, bpm = entry.bpm;
+  assert.equal(music.state.position, 0, 'a score just selected is at its start, not its end');
+  // Paused with the music running: twenty beats before the score would wrap back to the intro's tail.
+  audio.context.currentTime += (entry.beats - 20) * 60 / bpm; music.frame();
+  const extended = audio.score!;
+  assert.notEqual(extended, entry); assert.match(music.log.at(-1)!.detail!, /^racing /);
+  assert.ok(extended.beats > 20 + 120, 'a whole cycle follows');
+  // The copy runs to the old score's end, then the verse returns (with its kick and bass), not the intro.
+  const song = songOf(0);
+  assert.deepEqual(notesIn(extended, 20, 24).map(note => [note.channel, note.pitch]), notesIn(song, 32, 36).map(note => [note.channel, note.pitch]));
+  // The last lap's finale is extended in its own key.
+  car.progress = 2_000_100; music.frame(); assert.equal(music.state.phase, 'finale');
+  const finale = audio.score!;
+  audio.context.currentTime += (finale.beats - 10) * 60 / bpm; music.frame();
+  assert.notEqual(audio.score, finale); assert.match(music.log.at(-1)!.detail!, /^finale /);
+  assert.deepEqual(notesIn(audio.score!, 10, 14).map(note => note.pitch), notesIn(song, 192, 196).map(note => note.pitch), 'the final chorus comes round again');
+});
+
+test('a switch built while the clock moved is rebuilt at the new position', () => {
+  const { audio, host, music, car } = director(1);
+  host.view = 'race'; music.startRace(1, null); music.frame();
+  audio.context.currentTime += 40;
+  // The clock jumps by 0.4 s after the director first reads it, as if the build had stalled.
+  let reads = 0; const base = audio.context.currentTime;
+  Object.defineProperty(audio.context, 'currentTime', { get: () => base + (reads++ > 0 ? .4 : 0), configurable: true });
+  car.finishTick = 3000; music.frame();
+  const expected = ((base + .4 + .08) - (10 + .08)) * audio.score!.bpm / 60;
+  assert.ok(Math.abs(Number(music.log.at(-1)!.detail!.split(' ')[1]!.split('->')[0]) - expected) < .01, 'the coda starts from where the music is when it is selected');
+});
+
+test('after a race, screens without their own song take home’s circuit, and only the settings jukebox counts as a choice', () => {
+  const { audio, host, music, car } = director(2);
+  music.frame(); host.view = 'race'; music.startRace(2, null); music.frame();
+  car.finishTick = 3000; music.frame(); host.view = 'results'; music.frame();
+  assert.equal(music.state.derived, true);
+  host.view = 'history'; music.frame();
+  assert.equal(audio.calls.at(-1), 'track:2', 'the race history plays the circuit instead of the coda’s silence');
+  host.view = 'settings'; music.frame(); music.frame();
+  assert.equal(music.state.radio, null, 'the director’s own change is not a jukebox pick');
+  audio.setTrack(11); music.frame(); assert.equal(music.state.radio, 11);
+  host.view = 'cutscene'; music.frame(); audio.setCutsceneCue({ key: 'intro', track: 4 }); music.frame();
+  assert.equal(music.state.radio, null, 'a story scene changing the music ends the jukebox choice');
+  // Story scenes, street races and the record store choose their own music.
+  const other = director(2);
+  other.music.frame(); other.host.view = 'race'; other.music.startRace(2, null); other.music.frame();
+  other.car.finishTick = 3000; other.music.frame();
+  const calls = other.audio.calls.length;
+  other.host.view = 'cutscene'; other.music.frame();
+  assert.equal(other.audio.calls.length, calls);
 });

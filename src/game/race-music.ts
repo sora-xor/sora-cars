@@ -30,8 +30,12 @@ const SECTION = 32, PHRASE = 16, BAR = 4;
 /** Sections of the shared 64-bar form, in quarter-note beats (music-composer.ts SONG_FORM). */
 const FORM = { intro: 0, verse: 32, chorus: 64, answer: 96, bridge: 128, solo: 160, final: 192, outro: 224, end: 256 } as const;
 const KICK = 36, SNARE = 38, TOM_LO = 45, TOM_MID = 48, CRASH = 49, TOM_HI = 50, HAT = 42;
-/** Long enough to outlast a race at its time limit (RaceV1 4:30) with room for the coda. */
-const RACE_SECONDS = 300, FINALE_SECONDS = 200;
+/** A local race's time limit after GO (ARCADE_REAL_MAX_TICKS at 30 Hz), and the finale's first stretch.
+ * A pause or a long results wait is covered by splicing in another cycle before the score would wrap. */
+export const RACE_SECONDS = 300;
+const FINALE_SECONDS = 200;
+/** The race edit repeats verse, chorus, answer and solo; the finale repeats final chorus, verse and chorus. */
+const RACE_CYCLE = 4 * SECTION, FINALE_CYCLE = 3 * SECTION;
 /** A one-shot's silent tail: the engine loops a score at `beats`, so a coda ends in a long rest. */
 const SILENT_TAIL_BEATS = 4096;
 /** The latest a phrase may still be waited for: past this the score would wrap. */
@@ -43,6 +47,11 @@ const SHOWDOWN_TRACK = MUSIC_LIBRARY.findIndex(song => song.file === 'outrun-the
 /** The harbor showdown (chapter id 10) races to its own final-challenge theme, as its grid cue promises. */
 const SHOWDOWN_CHAPTER = 10;
 const WORKSHOP_VIEWS: ReadonlySet<string> = new Set(['garage', 'shop', 'custom', 'tuning']);
+/** Screens without a song of their own: reached straight from the results, they take home's circuit
+ * instead of the coda's silence. Story scenes, street races and the record store choose their own music. */
+const CIRCUIT_VIEWS: ReadonlySet<string> = new Set(['prove', 'proofs', 'history', 'lobby', 'room', 'settings']);
+/** A switch built while the clock moved by more than this is rebuilt, so the copied notes line up. */
+const CLOCK_TOLERANCE_SECONDS = 0.004;
 
 /** Where 8-bar sections fall in a derived score: from `from` on, at `anchor` + 32k. */
 interface GridRegion { from: number; anchor: number; }
@@ -52,6 +61,14 @@ interface Piece { at: number; from: number; to: number; transpose?: number; chan
 
 const clampVelocity = (value: number) => Math.max(1, Math.min(127, Math.round(value)));
 const mod = (value: number, size: number) => ((value % size) + size) % size;
+
+const songs = new Map<number, MusicScore>();
+/** The library song, composed once: a switch must not wait on the composer between reading the clock and starting. */
+export function songOf(index: number): MusicScore {
+  let song = songs.get(index);
+  if (!song) { song = makeScore(index); songs.set(index, song); }
+  return song;
+}
 
 /** The song's notes in [from, to), moved to `at`; drums never transpose. */
 export function placePiece(song: MusicScore, piece: Piece): ScoreNote[] {
@@ -70,37 +87,38 @@ function finish(name: string, song: MusicScore, notes: ScoreNote[], beats: numbe
 }
 const beatsFor = (song: MusicScore, seconds: number) => seconds * song.bpm / 60;
 
-/** The race edit: the intro once, then verse, chorus, answer and solo for the race limit.
- * A lifted song's solo ends on its pivot into the new key; the race edit takes that bar
- * from the verse's turnaround instead, without its melody, so the verse returns home. */
+/** One cycle of the race edit from `at`: verse, chorus, answer and solo. A lifted song's solo ends
+ * on its pivot into the new key; the race edit takes that bar from the verse's turnaround instead,
+ * without its melody, so the verse returns home. */
+function raceCycle(index: number, at: number): Piece[] {
+  const lift = MUSIC_LIBRARY[index]!.lift ?? 0;
+  const pieces: Piece[] = [{ at, from: FORM.verse, to: FORM.bridge }, { at: at + 3 * SECTION, from: FORM.solo, to: lift ? FORM.final - BAR : FORM.final }];
+  if (lift) pieces.push({ at: at + RACE_CYCLE - BAR, from: FORM.verse + SECTION - BAR, to: FORM.chorus, channels: [0, 2, 3, 9] });
+  return pieces;
+}
+/** One cycle of the finale from `at`: the lifted final chorus, then the verse and chorus raised to its key. */
+function finaleCycle(index: number, at: number): Piece[] {
+  const lift = MUSIC_LIBRARY[index]!.lift ?? 0;
+  return [{ at, from: FORM.final, to: FORM.outro }, { at: at + SECTION, from: FORM.verse, to: FORM.chorus, transpose: lift },
+    { at: at + 2 * SECTION, from: FORM.chorus, to: FORM.answer, transpose: lift }];
+}
+
+/** The race edit: the intro once (under the countdown), then race cycles for the race limit after GO. */
 export function raceEdit(index: number): DerivedScore {
-  const spec = MUSIC_LIBRARY[index]!, song = makeScore(index), lift = spec.lift ?? 0;
-  const pieces: Piece[] = [{ at: 0, from: FORM.intro, to: FORM.verse }];
+  const song = songOf(index), pieces: Piece[] = [{ at: 0, from: FORM.intro, to: FORM.verse }];
   let at = SECTION;
-  const total = beatsFor(song, RACE_SECONDS);
-  while (at < total) {
-    pieces.push({ at, from: FORM.verse, to: FORM.bridge });
-    pieces.push({ at: at + 3 * SECTION, from: FORM.solo, to: lift ? FORM.final - BAR : FORM.final });
-    if (lift) pieces.push({ at: at + 4 * SECTION - BAR, from: FORM.verse + SECTION - BAR, to: FORM.chorus, channels: [0, 2, 3, 9] });
-    at += 4 * SECTION;
-  }
+  while (at < SECTION + beatsFor(song, RACE_SECONDS)) { pieces.push(...raceCycle(index, at)); at += RACE_CYCLE; }
   const notes = pieces.flatMap(piece => placePiece(song, piece));
   return { score: finish(song.name, song, notes, at), regions: [{ from: 0, anchor: 0 }], shifts: [{ from: 0, shift: 0 }] };
 }
 
-/** The finale for the last lap: (a lifted song's pivot bar,) then the lifted final chorus, the
- * verse and the chorus raised to its key, round again to the end of the race. */
+/** The finale for the last lap: (a lifted song's pivot bar,) then finale cycles. */
 function finalePieces(index: number): { pieces: Piece[]; end: number; music: number } {
-  const lift = MUSIC_LIBRARY[index]!.lift ?? 0, song = makeScore(index), pieces: Piece[] = [];
+  const lift = MUSIC_LIBRARY[index]!.lift ?? 0, song = songOf(index), pieces: Piece[] = [];
   let at = 0;
   if (lift) { pieces.push({ at, from: FORM.final - BAR, to: FORM.final }); at += BAR; }
   const music = at, total = at + beatsFor(song, FINALE_SECONDS);
-  while (at < total) {
-    pieces.push({ at, from: FORM.final, to: FORM.outro });
-    pieces.push({ at: at + SECTION, from: FORM.verse, to: FORM.chorus, transpose: lift });
-    pieces.push({ at: at + 2 * SECTION, from: FORM.chorus, to: FORM.answer, transpose: lift });
-    at += 3 * SECTION;
-  }
+  while (at < total) { pieces.push(...finaleCycle(index, at)); at += FINALE_CYCLE; }
   return { pieces, end: at, music };
 }
 
@@ -119,7 +137,7 @@ const near = (pc: number, target: number) => { const base = target - mod(target 
  * podium: a two-bar IV – I answer in the song's own mode (second place in sixths, third a single pickup);
  * finish: the tonic, soft; wreck: an unresolved ♭VI, pads and bass alone. */
 export function landingNotes(index: number, landing: RaceLanding, at: number): ScoreNote[] {
-  const { tonic, minor, scale } = keyOf(index), song = makeScore(index), notes: ScoreNote[] = [];
+  const { tonic, minor, scale } = keyOf(index), song = songOf(index), notes: ScoreNote[] = [];
   const lead = song.notes.filter(note => note.channel === 1).map(note => note.pitch);
   const center = lead.length ? (Math.min(...lead) + Math.max(...lead)) / 2 : 72;
   const top = near(tonic, Math.round(center) + 2), bassRoot = near(tonic, 38), padRoot = near(tonic, 57);
@@ -206,7 +224,7 @@ export const shiftAt = (derived: DerivedScore, x: number) => [...derived.shifts]
  * phrases start `grid` beats after `b`; `shifts` are its key shifts, relative to `b`. */
 export function continuation(index: number, derived: DerivedScore, p: number, b: number, pieces: readonly Piece[], extra: readonly ScoreNote[], beats: number,
   shifts: readonly { from: number; shift: number }[], grid = 0): DerivedScore {
-  const song = makeScore(index), offset = b - p, notes: ScoreNote[] = [];
+  const song = songOf(index), offset = b - p, notes: ScoreNote[] = [];
   for (const note of derived.score.notes) {
     const end = Math.min(note.beat + note.duration, b);
     if (note.beat >= p - 1e-9 && note.beat < b - 1e-9) notes.push({ ...note, beat: note.beat - p, duration: end - note.beat });
@@ -264,27 +282,48 @@ export class RaceMusic {
   /** Called every frame, in every view. */
   frame(): void {
     const host = this.#host(), entered = host.view !== this.#view, state = this.#audio.musicState;
-    // A song changed while the settings are open is the player's own choice.
-    if (host.view === 'settings' && state.transitions !== this.#seenTransitions && this.#seenTransitions >= 0 && state.source === 'song' && !state.silent) this.#radio = state.track;
-    this.#seenTransitions = state.transitions;
+    // Music changed by someone else: in the settings it is the player's jukebox choice; anywhere else
+    // (a story scene, a new circuit, a live race) it ends that choice.
+    if (this.#seenTransitions >= 0 && state.transitions !== this.#seenTransitions) {
+      this.#radio = host.view === 'settings' && state.source === 'song' && !state.silent ? state.track : null;
+    }
     this.#view = host.view;
     if (this.#race && host.view !== 'race' && host.view !== 'results') this.#race = null;
-    if (this.#race && (host.view === 'race' || host.view === 'results')) { this.#raceFrame(host); return; }
-    if (entered) this.#screen(host);
+    if (this.#race && (host.view === 'race' || host.view === 'results')) this.#raceFrame(host);
+    else if (entered) this.#screen(host);
+    // This director's own changes are not anyone's choice.
+    this.#seenTransitions = this.#audio.musicState.transitions;
   }
   #note(event: string, detail?: string): void {
     this.log.push({ at: this.#audio.context?.currentTime ?? 0, event, detail });
     if (this.log.length > 64) this.log.shift();
   }
   #playingDerived(): boolean { return this.#derivedAt === this.#audio.musicState.transitions; }
+  /** Where the playing score will be when a score selected now starts (GameAudio's `fade` lead). */
   #position(derived: DerivedScore, start: number): number {
     const now = this.#audio.context?.currentTime ?? 0;
-    return mod((now + SCORE_LEAD_SECONDS - start) * derived.score.bpm / 60, derived.score.beats);
+    return mod(Math.max(0, now + SCORE_LEAD_SECONDS - start) * derived.score.bpm / 60, derived.score.beats);
   }
   #select(race: RaceRecord, derived: DerivedScore): void {
     this.#audio.setScore(derived.score);
-    race.playing = derived; race.start = (this.#audio.context?.currentTime ?? 0) + SCORE_LEAD_SECONDS;
-    this.#derivedAt = this.#audio.musicState.transitions;
+    // The engine's own start time for the new score, so positions follow the audio clock exactly.
+    const state = this.#audio.musicState;
+    race.playing = derived; race.start = state.startedAt ?? (this.#audio.context?.currentTime ?? 0) + SCORE_LEAD_SECONDS;
+    this.#derivedAt = state.transitions;
+  }
+  /** Build a continuation at the playing score's position and select it; if the clock moved while it was
+   * built, build it once more at the new position. Returns the position used, or null if `build` declined. */
+  #switch<T extends { derived: DerivedScore }>(race: RaceRecord, build: (x: number) => T | null): (T & { x: number }) | null {
+    const playing = race.playing!, beats = playing.score.beats;
+    let x = this.#position(playing, race.start), built = build(x);
+    if (!built) return null;
+    const moved = this.#position(playing, race.start), drift = mod(moved - x, beats);
+    if (drift < beats / 2 && drift * 60 / playing.score.bpm > CLOCK_TOLERANCE_SECONDS) {
+      x = moved; built = build(x);
+      if (!built) return null;
+    }
+    this.#select(race, built.derived);
+    return { ...built, x };
   }
   #raceFrame(host: RaceMusicView): void {
     const race = this.#race!, car = host.race.cars[host.player];
@@ -303,6 +342,19 @@ export class RaceMusic {
     const wrecked = car.dnf && car.damage !== undefined, done = car.finishTick !== null || car.dnf || host.view === 'results';
     if (done) { this.#coda(race, wrecked ? 'wreck' : this.#landingFor(host)); return; }
     if (race.phase === 'racing' && host.laps > 1 && car.progress >= (host.laps - 1) * host.lapMm()) this.#finale(race);
+    this.#extend(race);
+  }
+  /** Within two phrases of the score's end (a pause, a slow last lap), splice in another cycle on the
+   * section line where the score ends, so it never wraps back to the intro's tail or the race's start. */
+  #extend(race: RaceRecord): void {
+    const switched = this.#switch(race, x => {
+      const playing = race.playing!, end = playing.score.beats;
+      if (end - x > WRAP_GUARD) return null;
+      const finale = race.phase === 'finale', lift = finale ? MUSIC_LIBRARY[race.track]!.lift ?? 0 : 0;
+      const pieces = finale ? finaleCycle(race.track, 0) : raceCycle(race.track, 0);
+      return { derived: continuation(race.track, playing, x, end, pieces, [], finale ? FINALE_CYCLE : RACE_CYCLE, [{ from: 0, shift: lift }]), end };
+    });
+    if (switched) this.#note('extend', `${race.phase} ${switched.x.toFixed(2)}->${switched.end.toFixed(2)}`);
   }
   #landingFor(host: RaceMusicView): RaceLanding {
     const car = host.race.cars[host.player]!;
@@ -311,27 +363,31 @@ export class RaceMusic {
     return place === 1 ? 'win' : place === 2 ? 'podium-2' : place === 3 ? 'podium-3' : 'finish';
   }
   #finale(race: RaceRecord): void {
-    const playing = race.playing!, x = this.#position(playing, race.start), b = nextBoundary(playing, x, PHRASE, 2);
-    if (b - x > WRAP_GUARD || b > playing.score.beats) return;
     const lift = MUSIC_LIBRARY[race.track]!.lift ?? 0, { pieces, end, music } = finalePieces(race.track);
-    this.#select(race, continuation(race.track, playing, x, b, pieces, [], end, [{ from: 0, shift: lift }], music));
-    race.phase = 'finale'; this.#note('finale', `${x.toFixed(2)}->${b.toFixed(2)}`);
+    const switched = this.#switch(race, x => {
+      const playing = race.playing!, b = nextBoundary(playing, x, PHRASE, 2);
+      if (b - x > WRAP_GUARD || b > playing.score.beats) return null;
+      return { derived: continuation(race.track, playing, x, b, pieces, [], end, [{ from: 0, shift: lift }], music), b };
+    });
+    if (!switched) return;
+    race.phase = 'finale'; this.#note('finale', `${switched.x.toFixed(2)}->${switched.b.toFixed(2)}`);
   }
   #coda(race: RaceRecord, landing: RaceLanding): void {
-    const playing = race.playing!, x = this.#position(playing, race.start);
-    let b = landing === 'wreck' ? nextBoundary(playing, x, BAR, .5) : nextBoundary(playing, x, PHRASE, 1);
-    if (b - x > WRAP_GUARD || b > playing.score.beats) b = x + 1;
-    const lifted = shiftAt(playing, Math.max(0, b - .01)) !== 0;
-    if (landing === 'wreck') {
-      // The band drops out at once (the crossfade into nothing), a bar of silence past the
-      // bar line, then the outro's bass and pads, unresolved.
-      const silent = { ...playing, score: { ...playing.score, notes: [] } };
-      const pieces = outroPieces(race.track, BAR, lifted, [0, 3], .85), extra = landingNotes(race.track, 'wreck', BAR + SECTION);
-      this.#select(race, continuation(race.track, silent, x, b, pieces, extra, BAR + SECTION + SILENT_TAIL_BEATS, []));
-    } else {
-      this.#select(race, continuation(race.track, playing, x, b, outroPieces(race.track, 0, lifted), landingNotes(race.track, landing, SECTION), SECTION + SILENT_TAIL_BEATS, []));
-    }
-    race.phase = 'coda'; race.landing = landing; this.#note('coda', `${landing} ${x.toFixed(2)}->${b.toFixed(2)}`);
+    const landed = landingNotes(race.track, landing, landing === 'wreck' ? BAR + SECTION : SECTION);
+    const switched = this.#switch(race, x => {
+      const playing = race.playing!;
+      let b = landing === 'wreck' ? nextBoundary(playing, x, BAR, .5) : nextBoundary(playing, x, PHRASE, 1);
+      if (b - x > WRAP_GUARD || b > playing.score.beats) b = x + 1;
+      const lifted = shiftAt(playing, Math.max(0, b - .01)) !== 0;
+      if (landing === 'wreck') {
+        // The band drops out at once (the crossfade into nothing), a bar of silence past the
+        // bar line, then the outro's bass and pads, unresolved.
+        const silent = { ...playing, score: { ...playing.score, notes: [] } };
+        return { b, derived: continuation(race.track, silent, x, b, outroPieces(race.track, BAR, lifted, [0, 3], .85), landed, BAR + SECTION + SILENT_TAIL_BEATS, []) };
+      }
+      return { b, derived: continuation(race.track, playing, x, b, outroPieces(race.track, 0, lifted), landed, SECTION + SILENT_TAIL_BEATS, []) };
+    })!;
+    race.phase = 'coda'; race.landing = landing; this.#note('coda', `${landing} ${switched.x.toFixed(2)}->${switched.b.toFixed(2)}`);
   }
   /** Each screen's own song when the view changes. */
   #screen(host: RaceMusicView): void {
@@ -347,11 +403,10 @@ export class RaceMusic {
       if (state.track !== STORY_MENU_TRACK || state.silent || derived) {
         audio.setCutsceneCue(menuMusicCue(STORY_MENU_TRACK, 'Choosing a side of the tape: the story menu')); this.#note('screen', 'story');
       }
-    } else if (host.view === 'home') {
-      // Home plays tonight's circuit, after a race's coda, the workshop or a story scene.
-      if (derived || state.track !== host.trackId || state.source !== 'song' || state.silent) {
-        audio.setTrack(host.trackId); this.#note('screen', 'home');
-      }
+    } else if (host.view === 'home' ? derived || state.track !== host.trackId || state.source !== 'song' || state.silent : derived && CIRCUIT_VIEWS.has(host.view)) {
+      // Home plays tonight's circuit, after a race's coda, the workshop or a story scene; the screens
+      // without a song of their own take it straight after a race rather than the coda's silence.
+      audio.setTrack(host.trackId); this.#note('screen', host.view);
     }
   }
 }
