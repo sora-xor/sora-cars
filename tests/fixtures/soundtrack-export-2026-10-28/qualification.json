@@ -11,8 +11,8 @@
   },
   "reviewedCurrentSources": {
     "src/game/audio.ts": "2af35017dc0f82f16ce8d8c86a8ed75161bff542d897e3d20fa2208d5d66dbfc",
-    "src/game/music-cues.ts": "dffef3437bc00a49891292885d854904e440a1c924281380b7a7c5e219741510",
-    "src/game/story-place-themes.ts": "25a628ecaa2af3e2477c7cedf1d221f1c351502dddf892a616b60460c77d076e"
+    "src/game/music-cues.ts": "2add7a74d35ab84a0b5b06623d4143edd3c1209db135454f6efba66da750108d",
+    "src/game/story-place-themes.ts": "065159cd71bf3dd904d42f2cabaa608540137394461831f3fbdd50511378dbc9"
   },
   "reviewedChanges": [
     "The current audio source adds cutscene silence, transition modes, continuing outgoing transports, diagnostics and setScore. Its default fade remains out=.72/in=.78/lead=.08. The single-score export invokes none of the new cutscene/diagnostic/audition entry points.",
@@ -23,6 +23,7 @@
     "2026-11-13 race mix: while the driving voices sound, the music bus target is the slider times four (RACE_MUSIC_LIFT) with a 0.3 s time constant, the driving voices' output level is 0.3 instead of 0.64, musicState reports raceMix and level, and dispose clears the racing flag. The racing flag is written only by drive and stopDrive, which no exporter and no trace call; with it clear the music bus writes are unchanged (0 at construction, then the slider, both with the 0.04 s constant). No import, runtime export or graph construction changed. The comparison against the manifest-pinned historical source was repeated on these exact bytes for all 25 complete scores and is identical; an independent reviewer repeated it, adding the four street songs through setScore, and confirmed that forcing the flag or adding one drive call is detected. This remains an API scheduling qualification; no audio asset or export record was regenerated.",
     "The December 2026 harbor campaign adds the in-game composition Two Places Set at cue track 105 and revises scene spotting. It appends a SongSpec to PLACE_THEMES. Released indices resolve through MUSIC_LIBRARY, and the soundtrack exporter still invokes the same GameAudio.setTrack path.",
     "The SR-031 catalog and its Node manifest builder read the Yokohama theme from the shared score definition. The explicit .ts import resolves to the same music-score module and the revised module comment describes its release.",
-    "The revised harbor scenes change cue timing and let Aki turn the radio down during dialogue. These levels apply through setCutsceneCue. The exporter calls setTrack, which selects the full mix. A bundle check confirmed that the renderer imports only types from music-cues.ts. All 25 complete Web Audio schedules matched the October 28 renderer, including note counts, operations and generated buffers."
+    "The revised harbor scenes change cue timing and let Aki turn the radio down during dialogue. These levels apply through setCutsceneCue. The exporter calls setTrack, which selects the full mix. A bundle check confirmed that the renderer imports only types from music-cues.ts. All 25 complete Web Audio schedules matched the October 28 renderer, including note counts, operations and generated buffers.",
+    "December 2026 (OST lead): story-place-themes.ts adds two arranged themes (In Her Own Hand at cue 106, Request Line, 1:00 A.M. at 107) built by the new music-arranger.ts over composeSong, and the written retry cue Take a Breath at 108; storySong now returns name/japanese/file/bpm. music-cues.ts moves Rei's five own beats to cue 106, the retry phase to cue 108, imports those two constants from story-place-themes.ts and adds menuMusicCue for the story menu. The renderer's import graph is unchanged (audio.ts imports storyScore/storySong and only types from music-cues.ts). Released indices 0-24 still resolve through MUSIC_LIBRARY and makeScore; the soundtrack exporter still calls setTrack. The 25 complete Web Audio schedules are compared against the October 28 renderer by the parity test."
   ]
 }
