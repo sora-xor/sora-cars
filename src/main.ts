@@ -486,9 +486,11 @@ function update(dt: number): void {
       if (driveRace && !replay) felt = strongest(felt, carRumble(driveRace, playerSlot));
       stepped = true; frameContacts.push(...environmentContacts(currentRace));
       if (raceOver()) { finishSession(); break; }
-      // Three seconds after a wreck the rest of the field races on to the flag.
-      const wrecked = driveRace?.cars[playerSlot];
-      if (!replay && wrecked?.status === DriveStatus.Wrecked && driveRace!.tick - wrecked.wreckTick >= 90) { wreckFinish = true; break; }
+      // Three seconds after a wreck, or two after the flag, the rest of the field races on to the flag at once: no more
+      // waiting twenty seconds at the line for the back of the field.
+      const me = driveRace?.cars[playerSlot];
+      if (!replay && me && (me.status === DriveStatus.Wrecked && driveRace!.tick - me.wreckTick >= 90
+        || me.status === DriveStatus.Finished && driveRace!.tick - me.finishTime >= 60)) { wreckFinish = true; break; }
     }
     if (wreckFinish && driveRace && view === 'race') {
       for (let n = 0; n < 450 && !driveRace.done; n++) { const row = currentRace.cars.map(c => c.slot === playerSlot ? 0 : aiControl(c.slot)); inputs.push(row); advanceRace(row); }
@@ -675,7 +677,7 @@ function togglePause(): void {
   // Pause gates the output, not physical key state. Keyup still runs while
   // paused, so resuming never needs key repeat or another press to find ↑.
   paused = !paused; controls = 0; touch.clear();
-  if (paused) { audio.stopDrive(); screen.innerHTML = `<div class="pause-panel"><p class="eyebrow">TAKE A BREATHER / 休憩</p><h1>IN THE PITS.</h1><button class="primary" data-action="pause">BACK TO THE ROAD <span>↗</span></button><button class="text-button" data-action="rematch">RESTART SESSION</button><button class="text-button" data-action="home">LEAVE RACE</button></div>`; }
+  if (paused) { audio.stopDrive(); screen.innerHTML = `<div class="pause-panel"><p class="eyebrow">TAKE A BREATHER / 休憩</p><h1>IN THE PITS.</h1><button class="primary" data-action="pause">BACK TO THE ROAD <span>↗</span></button><button class="text-button" data-action="restart">RESTART SESSION</button><button class="text-button" data-action="home">LEAVE RACE</button></div>`; }
   else renderScreen();
   japaneseInterface(screen);
 }
@@ -750,6 +752,9 @@ async function action(name: string): Promise<void> {
     prefs.field = open[(index + (name === 'field-next' ? 1 : open.length - 1)) % open.length]!.id; savePrefs(); renderScreen();
   }
   else if (name === 'practice' || name === 'rematch') { storyRun = null; startPractice(); }
+  // Restarting from the pause menu, like R, races the same chapter again: it used to drop the story run, so a podium on the
+  // restarted race silently earned no chapter credit.
+  else if (name === 'restart') { if (view === 'race' && !networkRace && !spectator) startPractice(); }
   else if (name === 'pit-go') { if (view === 'pit' && storyRun !== null) startPractice(); }
   else if (name.startsWith('chapter-retry-')) startChapter(Number(name.slice(14)), false);
   else if (name.startsWith('chapter-')) startChapter(Number(name.slice(8)));

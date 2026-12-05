@@ -14,7 +14,7 @@ import { streetDriver } from '../game/street/test-driver';
 import { decodeStreetReplay, encodeStreetReplay, exportStreetReplay, verifyStreetReplay, StreetReplayPlayback, type StreetReplay } from '../game/street/replay';
 import { readSceneReadiness, sceneDownloadMarkup, updateSceneDownloadProgress } from './scene-preparation';
 import { DriveStreetSession, type DriveStreetState } from '../game/drive/street';
-import type { DriveEvent, DriveRace } from '../game/drive/race';
+import { DriveStatus, type DriveEvent, type DriveRace } from '../game/drive/race';
 import { RaceFeedTracker, storyFeedGoal } from '../game/drive/standings';
 import { SILENT, carRumble, strongest, type Rumble } from '../game/drive/rumble';
 import { DRIVER_SKILLS, DriveAI } from '../game/drive/ai';
@@ -230,9 +230,10 @@ export class StreetPractice {
         const cue = this.#options.screen.querySelector('#street-countdown'); if (cue) cue.textContent = String(Math.max(1, Math.ceil(this.#countdown)));
         if (this.#countdown <= 0) this.#setPhase('driving');
       }
-      // Three seconds after the player's wreck the rest of the field races on to the flag.
-      const drive = this.#session instanceof DriveStreetSession && !this.#playback ? this.#session : null, wreck = drive?.race.cars[0];
-      if (this.#phase === 'driving' && drive && wreck && wreck.wreckTick >= 0 && drive.race.tick - wreck.wreckTick >= 90) {
+      // Three seconds after the player's wreck, or two after the flag, the rest of the field races on to the flag at once.
+      const drive = this.#session instanceof DriveStreetSession && !this.#playback ? this.#session : null, me = drive?.race.cars[0];
+      if (this.#phase === 'driving' && drive && me && (me.wreckTick >= 0 && drive.race.tick - me.wreckTick >= 90
+        || me.status === DriveStatus.Finished && drive.race.tick - me.finishTime >= 60)) {
         const from = drive.race.tick;
         for (let n = 0; n < 450 && !drive.race.done; n++) {
           const state = this.#current!;
