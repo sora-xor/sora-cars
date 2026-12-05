@@ -5,7 +5,7 @@ import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, ro
 import { boxIndex, COMMON_VERTICAL_SIGNS, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_COUNTS, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
   verticalIndex, verticalWord, verticalWordSlice, vneonIndex, type PrintRect, type SignPools } from './signs';
 import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-signs';
-import { roadEdgeAt, shopPool, shopPools, type PoolRoad } from './shop-light';
+import { poolKerb, shopPool, shopPools, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { suiteRuns, suiteSeed, windowSuites } from './window-suites';
 import { FLORA_KIND } from './flora';
@@ -160,9 +160,11 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
   for (let floor = 0; floor < floors.length - 1; floor++) {
     const y0 = floors[floor]!, y1 = floors[floor + 1]!, ws = sillAt(floor), wh = headAt(floor);
     // Offices work late floor by floor: their panes share most of a floor's seed. GFX-CITY-2: and rooms light suite by suite
-    // (window-suites.ts), from hashes of the lot (no draw from its streams).
+    // (window-suites.ts), from hashes of the lot (no draw from its streams), keyed by the floor's height: a house builds each
+    // storey in its own call (Codex review: keyed by the row, both storeys shared one suite).
     const floorSeed = random(), shared = f.kind === WINDOW_KIND.office ? .78 : .25, office = f.kind === WINDOW_KIND.office;
-    const suites = windowSuites.value > 0 ? suiteRuns(x.lot.seed, 401, floor, columns.length, office) : null;
+    const storey = Math.round(floors[floor]! * 10);
+    const suites = windowSuites.value > 0 ? suiteRuns(x.lot.seed, 401, storey, columns.length, office) : null;
     b.colour.copy(f.wall);
     if (!rooms) { b.front('wall', x0, x1, y0, ws, 0); b.front('wall', x0, x1, wh, y1, 0); }
     let edge = x0;
@@ -180,7 +182,7 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
         if (room) b.front('wall', room.x0, room.x1, room.y0, room.y1, 0); else b.front('wall', a, c, ws, wh, 0);
       } else {
         const own = random();
-        opening(x, f, a, c, ws, wh, mullions, f.kind, suites ? suiteSeed(x.lot.seed, 401, floor, suites[column]!, floorSeed, own, office)
+        opening(x, f, a, c, ws, wh, mullions, f.kind, suites ? suiteSeed(x.lot.seed, 401, storey, suites[column]!, floorSeed, own, office)
           : floorSeed * shared + own * (1 - shared), room);
         // An air conditioner under some upper windows of the frontage, as the cutscenes hang them under nearly every
         // flat's window (refine round 4); chosen by a hash of the lot, floor and window, so no draw from its streams.
@@ -849,9 +851,9 @@ function frontPool(x: Context, x0: number, x1: number, level: number): void {
   // the road (urban-ground.ts HEIGHT_OFFSET): the road at the lot's uphill end is 0.02 m below the frame. The pool is laid
   // for that end, so on a gentle grade its strips float at most `rise` over the walk at the downhill end rather than sink
   // under it at the uphill end (review of round 25: laid for the downhill end, a third of the lots buried their walk light).
-  // GFX-CITY-2 (level 2): laid on the drawn kerb where the builder knows the road (shop-light.ts roadEdgeAt).
+  // GFX-CITY-2 (level 2): laid on the drawn kerb where the builder knows the road (shop-light.ts poolKerb).
   const road = x.road;
-  shopPool(x.b, x0, x1, lot.clearance, -.02, level, road && shopPools.value > 1 ? at => roadEdgeAt(road, lot, at) : undefined);
+  shopPool(x.b, x0, x1, lot.clearance, -.02, level, road && shopPools.value > 1 ? poolKerb(road, lot) : undefined);
 }
 /** A painted traditional front's pool: a shop's light, a lit lattice's (a teahouse, a home) softer, none before a shutter. */
 function paintedPool(x: Context, x0: number, x1: number): void {

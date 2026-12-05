@@ -13,8 +13,8 @@ import { buildLot, SHOP_BOARD_WORDS } from '../src/game/three/period-city/buildi
 import { CityMeshBuilder, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { boardSize, FASCIA_BOARD_WORDS, KERB_TRADE_WORDS, kerbSigns, kerbWord, shortWord, tenantWords, UPSTAIRS_WORDS } from '../src/game/three/period-city/kerb-signs';
 import { createPeriodCityLayout, periodCityGroundCut, periodCityOpenRuns, type PeriodDistrict, type PeriodLot, type PeriodSide, type PeriodTypology } from '../src/game/three/period-city/layout';
-import { KERB_PROFILE, POOL_DEEPEST, POOL_KERB_EXACT, POOL_KERB_SAG, POOL_OVERHANG, POOL_PIECE, poolKerbPieces, roadEdgeAt, shopPoolLight, shopPoolMaterial, shopPools,
-  type PoolRoad } from '../src/game/three/period-city/shop-light';
+import { KERB_PROFILE, POOL_CURB_GAP, POOL_DEEPEST, POOL_KERB_EXACT, POOL_KERB_SAG, POOL_OVERHANG, POOL_PIECE, poolKerb, poolKerbPieces, roadEdgeAt, roadEdgeKinks, shopPool,
+  shopPoolLight, shopPoolMaterial, shopPools, type PoolRoad } from '../src/game/three/period-city/shop-light';
 import { SHOP_PEOPLE, SHOP_ROOM_DECLARATIONS, SHOP_ROOM_KINDS, SHOP_ROOM_LEAST_WIDTH, SHOP_ROOM_TRACE, SHOP_ROOM_WINDOW, shopRoom, shopRoomDay, shopRoomFit, shopRoomKind }
   from '../src/game/three/period-city/shop-rooms';
 import { LOBBY_TILE_TALLEST, SHOP_TILES, shopArt, shopTileLayout } from '../src/game/three/period-city/shop-tiles';
@@ -340,7 +340,9 @@ test('round twenty-five city: the light pools add only their own faces, flat on 
   assert.equal(material.depthWrite, false); assert.ok(material.transparent);
   assert.equal(material.uniforms.cityNight, night); assert.equal(material.uniforms.cityShopPool!.value, shopPoolLight.value);
   assert.ok(material.fragmentShader.includes('clamp(cityNight, 0., 1.)'));
-  assert.ok(material.fragmentShader.includes('float fall = exp(-metres / max(cityShopPool.y, .01)) * (vPool.b > 0. ? 1. : cityShopPool.w);'));
+  // GFX-CITY-2: a non-negative blue reads as before (a piece on a bend, blue -1 or -2, carries its metres in v).
+  assert.ok(material.fragmentShader.includes('float metres = vPool.b < 0. ? vPoolUv.y : vPool.g + vPoolUv.y * vPool.b;'));
+  assert.ok(material.fragmentShader.includes('float fall = exp(-metres / max(cityShopPool.y, .01)) * (vPool.b > 0. || (vPool.b < 0. && vPool.b > -1.5) ? 1. : cityShopPool.w);'));
 });
 
 test('round twenty-five city: the pools are drawn after dark only and cast or take no shadow', async () => {
@@ -454,6 +456,45 @@ test('GFX-CITY-2: the road edge before a facade, measured along the lot\'s -Z, a
   }
   // No kerb at one end (a road's end): no pool.
   assert.equal(poolKerbPieces(at => at > 4 ? null : 3, -5, 5, 3), null);
+  // Bounds that are not a run: none (Codex review: NaN corners).
+  for (const [a, c] of [[0, NaN], [NaN, 2], [2, 2], [3, 1]]) assert.equal(poolKerbPieces(() => 3, a!, c!, 3), null);
+  // A kink of the kerb between the samples (Codex review: 1.502 m off at x 2.25, missed by the quarter points): broken at the
+  // kerb's corners, the piece sees it and the pool goes.
+  const bent = (x: number) => x <= 2.25 ? 4.498 + (x - 2) / .25 * .004 : 4.502 - (x - 2.25) / 1.75 * .022;
+  assert.equal(poolKerbPieces(bent, 2, 4, 3, [2.25]), null);
+  // The kerb's corners in the lot's frame: the circle's poses every .05 rad, on the street side, inside the run only.
+  const corners = roadEdgeKinks(circle, out, -5, 5, [0]);
+  assert.ok(corners.length >= 5 && corners.every((x, i) => x > -5 && x < 5 && (i === 0 || x > corners[i - 1]!)));
+  for (const x of corners) { const turn = Math.asin(x / (R + w)) / .05; assert.ok(Math.abs(turn - Math.round(turn)) < 1e-6, `${x}`); }
+});
+
+test('GFX-CITY-2: on a bend each strip stands on its own line, and the light runs on unbroken from piece to piece', () => {
+  // A bend of radius 30 that widens .05 m per metre (a widening road: the profile's widths stand out along each pose's
+  // normal, not along the lot's -Z scaled by the edge's slope).
+  const R = 30, poses = Array.from({ length: 41 }, (_, i) => {
+    const a = -1 + i * .05; return { p: R * (a + 1), x: R * Math.sin(a), z: R * Math.cos(a), heading: a + Math.PI / 2, width: 4 + .05 * R * (a + 1) };
+  });
+  const road: PoolRoad = { length: R * 2, circuit: false, poses }, lot = { p: R, side: -1 as const, x: 0, z: R + 4 + .05 * R + 3, yaw: 0, width: 8 };
+  const kerb = poolKerb(road, lot), b = new CityMeshBuilder(0, 0);
+  shopPool(b, -3, 3, kerb.at(0)!, 0, 1, kerb);
+  const pool = b.finish().get('pool')!, position = pool.getAttribute('position'), uv = pool.getAttribute('uv'), colour = pool.getAttribute('color');
+  assert.ok(position.count > 12, 'laid in pieces');
+  let curbCorners = 0;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i), flag = colour.getZ(i);
+    assert.ok(flag === -1 || flag === -2, `piece ${flag}`);
+    if (flag === -1) {
+      // The pavement: v is the corner's own metres from the facade (so pieces sharing a corner share its light).
+      assert.ok(Math.abs(uv.getY(i) + z) < 1e-5, `${x} ${z} ${uv.getY(i)}`);
+      if (y > .1 && Math.abs(-z - kerb.at(x, KERB_PROFILE.walkFrom)!) > 1e-5) assert.ok(Math.abs(-z - Math.max(0, kerb.at(x, KERB_PROFILE.walkTo)!)) < 1e-5, `walk ${x} ${z}`);
+    } else {
+      // The curb's face on the line 6 mm before the curb, its light that of the walk's front edge above it.
+      curbCorners++;
+      assert.ok(Math.abs(-z - kerb.at(x, KERB_PROFILE.face - POOL_CURB_GAP)!) < 1e-5, `curb ${x} ${z}`);
+      assert.ok(Math.abs(uv.getY(i) - kerb.at(x, KERB_PROFILE.walkFrom)!) < 1e-5);
+    }
+  }
+  assert.ok(curbCorners > 8);
 });
 
 test('GFX-CITY-2: level 1 builds round 25\'s pools exactly; a straight kerb keeps them; the builder without a road too', () => {
@@ -480,7 +521,7 @@ test('GFX-CITY-2: no pool face lies over the road or off the kerb on Tokyo, Kyot
   const tolerance = .03, loose = .03, k = KERB_PROFILE, report: string[] = [];
   for (const id of ['tokyo-1986', 'kyoto-1986', 'aizu-wakamatsu-1986', 'nara-1986']) {
     const { course, layout, signs } = cityCourse(id), beyond = roadBeyond(course);
-    let pooled = 0, pieced = 0, before = 0, strayBefore = 0;
+    let pooled = 0, pieced = 0, before = 0, strayBefore = 0, facesBefore = 0, facesNow = 0;
     for (const item of layout.lots) {
       if (item.row !== 1 || item.clearance < 2 || item.clearance > POOL_DEEPEST || item.rise > .08) continue;
       const faces = (road: PoolRoad | null) => { const b = new CityMeshBuilder(0, 0); b.signs = signs; buildLot(b, item, [], road); return b.finish().get('pool'); };
@@ -496,23 +537,26 @@ test('GFX-CITY-2: no pool face lies over the road or off the kerb on Tokyo, Kyot
             const d = beyond(at.x, at.z);
             // The curb's face and the walk's road-side edge within 3 cm of the kerb; the walk's back (where it bevels down to the
             // frontage) and the frontage within 6 cm (a little over the bevel or under the walk, never near the road).
-            const [low, high] = curb ? [k.face - .006, k.face - .006] : walk ? [k.walkFrom, k.walkTo + loose] : [k.back - loose, Infinity];
-            const off = d < low - tolerance || d > high + tolerance;
+            // The frontage need only stay behind the walk's top: measured square to the edge, the drawn walk's back (out along each
+          // pose's normal) reads a little nearer on the tightest bends.
+          const [low, high] = curb ? [k.face - .006, k.face - .006] : walk ? [k.walkFrom, k.walkTo + loose] : [k.walkTo, Infinity];
+            // The curb's light never beyond the curb's face (into the concrete: Codex review); the unit test above holds it to its line.
+            const off = curb ? d < low - tolerance || d > k.face + .001 : d < low - tolerance || d > high + tolerance;
             stray ||= off;
             if (check) assert.ok(!off, `${id} ${item.id} ${curb ? 'curb' : walk ? 'walk' : 'frontage'} face ${i / 4} (from ${start.toFixed(2)} m) at ${d.toFixed(3)} m beyond the road's edge`);
           }
         }
         return stray;
       };
-      if (straight) { before++; if (measure(straight, false)) strayBefore++; }
+      if (straight) { before++; facesBefore += straight.getAttribute('position').count / 4; if (measure(straight, false)) strayBefore++; }
       if (!pool) continue;
-      pooled++;
+      pooled++; facesNow += pool.getAttribute('position').count / 4;
       if (pool.getAttribute('position').count !== straight?.getAttribute('position').count) pieced++;
       measure(pool, true);
     }
     // Most fronts keep their pool; on a bend it follows the kerb rather than going.
     assert.ok(pooled >= before * .97, `${id}: ${pooled} pooled lots of ${before}`);
-    report.push(`${id}: ${before} lots pooled before (${strayBefore} off the kerb or over the road), ${pooled} now, ${pieced} laid in pieces`);
+    report.push(`${id}: ${before} lots pooled before (${strayBefore} off the kerb or over the road), ${pooled} now, ${pieced} laid in pieces; ${facesBefore} faces before, ${facesNow} now`);
   }
   console.log(report.join('\n'));
 });

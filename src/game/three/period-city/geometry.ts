@@ -100,6 +100,8 @@ export class CityMeshBuilder {
   spill: WallSpill | null = null;
   /** Current print rectangle in the sign atlas (u0, v0, u1, v1). */
   print: [number, number, number, number] = [0, 0, 1, 1];
+  /** GFX-CITY-2: a pool piece's corners' metres from the facade, given as their v in place of the print's (shop-light.ts); null: the print's. */
+  poolMetres: readonly [number, number, number, number] | null = null;
   /** Lying snow (0-1) on upward faces: roofs, slabs, awnings, sills and parked cars. */
   snow = 0;
   /** The street's own shop-sign pools; null keeps the whole original atlas. */
@@ -190,7 +192,7 @@ export class CityMeshBuilder {
         stream.uvs.push(this.animation[0], this.animation[1]);
       } else if (key === 'sign' || key === 'neon' || key === 'flag' || key === 'awning' || key === 'shop' || key === 'pool') {
         const [u0, v0, u1, v1] = this.print, k = FACE_UV[index]!;
-        stream.uvs.push(u0 + (u1 - u0) * k[0], v0 + (v1 - v0) * k[1]);
+        stream.uvs.push(u0 + (u1 - u0) * k[0], key === 'pool' && this.poolMetres ? this.poolMetres[index]! : v0 + (v1 - v0) * k[1]);
       } else {
         const k = FACE_UV[index]!; stream.uvs.push(k[0], k[1]);
       }
