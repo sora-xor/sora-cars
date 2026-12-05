@@ -188,121 +188,6 @@ vec4 soraCarpetLeaf(vec2 q, float size, float salt, float footprint, float share
 }
 `;
 
-/**
- * Round twenty-five (GFX-NATURE): the forest canopy over the banks and hillsides. The cutscenes paint a wooded slope as
- * a mass of crowns, lit on top, dark in the gaps between them (iroha-wide's valley below the wall, hakone-forest's banks);
- * ours showed the bare scanned moss behind a few trees, a purple or brown plane at Hakone and a flat plateau below
- * Irohazaka's guard walls. Beyond the verge (`terrainCanopy` attribute: 0 to about 24 m from the road, 1 from about 42 m)
- * the ground's colour becomes crowns about 6.5 m across (conifer stands narrower, taller and darker), a height field
- * standing on the ground and marched along the view ray (`soraCrowns`), anchored in the world, lit from above and
- * uphill, in greens or, on the autumn hillsides, groves of crimson, orange and gold. The lawns keep their straw. Value 0
- * is the bare moss exactly (A/B captures); 1 the canopy.
- */
-export const terrainCanopy = { value: 1 };
-
-/** How far a point `beyond` metres from the road edge lies under the canopy (0 the verge, 1 the wood). */
-export function terrainCanopyAt(beyond: number): number {
-  return Number.isFinite(beyond) ? THREE.MathUtils.smoothstep(beyond, 24, 42) : 0;
-}
-
-const CANOPY_HEADER = /* glsl */ `uniform float soraCanopy;
-varying vec4 vSoraCanopy;
-float soraCanopyHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-vec2 soraCanopyHash2(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
-float soraCanopyNoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
-  return mix(mix(soraCanopyHash(i), soraCanopyHash(i + vec2(1., 0.)), u.x), mix(soraCanopyHash(i + vec2(0., 1.)), soraCanopyHash(i + vec2(1., 1.)), u.x), u.y);
-}
-// One crown field: the tallest crown over a ground point (its height in lattice units, 0 in a gap between crowns), and
-// which crown it is (lattice cell, centre and radius). Broadleaf crowns are domes, conifers cones twice as tall.
-float soraCrownField(vec2 q, bool conifer, out vec2 seed, out vec2 centre, out float radius) {
-  vec2 cell = floor(q);
-  float best = 0.;
-  for (int i = 0; i < 9; i++) {
-    vec2 c = cell + vec2(float(i % 3 - 1), float(i / 3 - 1)), feature = c + soraCanopyHash2(c) * .9 + .05;
-    // Each crown its own size: big crowns stand taller and overlap small ones.
-    float r = .42 + .3 * soraCanopyHash(c + 9.1), d = length(q - feature) / r;
-    if (d >= 1.) continue;
-    float h = conifer ? 1.9 * r * (1. - d) : r * sqrt(1. - d * d);
-    if (h > best) { best = h; seed = c; centre = feature; radius = r; }
-  }
-  return best;
-}
-// The crowns over a ground point w seen from the camera: their colour (rgb) over the ground's (base), and whether the
-// view ray meets a crown (a). The crowns stand on the ground as a height field, marched along the view ray from the
-// canopy's top down to the ground (relief mapping), so from the road a slope reads as rounded crowns, nearer ones
-// hiding the foot of those behind, rather than as a pattern pressed flat into the ground (seen at a low angle a flat
-// pattern drew as horizontal stripes). All in the world: the crowns hold still as the car moves.
-vec4 soraCrowns(vec3 w, vec3 base, float autumn) {
-  // The ground's normal from the world position's derivatives (up), and uphill on it: up on the canvas for a bank seen
-  // from below, the side its crowns are lit from.
-  vec3 n = normalize(cross(dFdx(w), dFdy(w)));
-  n *= sign(n.y + 1e-6);
-  vec2 uphill = length(n.xz) > .04 ? -normalize(n.xz) : vec2(.6, .8);
-  // The slope's height shears the lattice a little, so a steep bank's crowns do not stand in columns.
-  vec2 shear = vec2(.35, -.25);
-  vec2 p = w.xz + w.y * shear;
-  // Stands about 60 m across: broadleaf, or narrower, darker conifer.
-  float stand = soraCanopyNoise(p / 60.) * .75 + soraCanopyNoise(p / 21. + 7.) * .25;
-  bool conifer = stand > (autumn > 0. ? .72 : .62);
-  float size = conifer ? 4. : 6.5, lift = size * .8;
-  // March from where the ray enters the canopy's top (a crown at most .72 lattice units tall, 1.37 for a conifer).
-  vec3 view = normalize(w - cameraPosition);
-  float rise = max(-dot(view, n), .03), top = min((conifer ? 1.37 : .72) * lift / rise, 60.);
-  vec2 seed = vec2(0.), centre = vec2(0.);
-  float radius = .5, above = 0., hitT = -1., lastT = top, lastGap = 0.;
-  for (int i = 0; i <= 14; i++) {
-    float t = top * (1. - float(i) / 14.);
-    vec3 at = w - view * t;
-    float height = t * rise;
-    vec3 foot = at - n * height;
-    vec2 s; vec2 c; float r;
-    float h = soraCrownField((foot.xz + foot.y * shear) / size, conifer, s, c, r) * lift;
-    if (height <= h) {
-      // Between the last sample above the crowns and this one, where the ray met the crown's surface.
-      float gap = h - height;
-      hitT = mix(t, lastT, gap / max(gap + lastGap, 1e-4));
-      seed = s; centre = c; radius = r; above = height;
-      break;
-    }
-    lastT = t; lastGap = height - h;
-  }
-  // Between the crowns, the shaded understory: the ground's own colour, darkened.
-  if (hitT < 0.) return vec4(base * .25, 0.);
-  vec3 hit = w - view * hitT, foot = hit - n * (hitT * rise);
-  vec2 q = (foot.xz + foot.y * shear) / size, o = (q - centre) / radius;
-  float d = min(length(o), 1.);
-  vec3 normal = conifer ? normalize(vec3(o / max(d, 1e-3) * .9, .5)).xzy : normalize(vec3(o.x, sqrt(max(1. - d * d, 0.)) * 1.1, o.y));
-  // Lit mostly from above (a little from uphill), so every crown keeps a lit top and shaded flanks from any side: lit
-  // from uphill alone, a slope falling away from the road showed the camera only lit faces, a flat bright sheet.
-  vec3 light = normalize(vec3(uphill.x * .35, 1., uphill.y * .35));
-  float lit = clamp(dot(normal, light), 0., 1.);
-  // Groves of one colour about 40 m across, a little play from crown to crown (one random tone per crown read as dots).
-  vec2 grovePoint = centre * size;
-  float grove = soraCanopyNoise(grovePoint / 40. + 13.) * .7 + soraCanopyNoise(grovePoint / 13. - 5.) * .3 + (soraCanopyHash(seed + 41.7) - .5) * .14;
-  vec3 tone = conifer ? vec3(.036, .06, .034)
-    : autumn > 0. ? (grove < .36 ? vec3(.27, .04, .018) : grove < .5 ? vec3(.34, .115, .025) : grove < .6 ? vec3(.31, .2, .045)
-      : grove < .7 ? vec3(.15, .07, .03) : vec3(.06, .095, .035))
-    : (grove < .4 ? vec3(.065, .1, .03) : grove < .65 ? vec3(.09, .125, .036) : vec3(.12, .145, .045));
-  // Clumps of leaves on the crown, faded where a scene pixel spans more ground than a clump; the crown's lower flanks,
-  // down among its neighbours, in their shade.
-  vec2 leafPoint = foot.xz + hit.y * shear;
-  float footprint = max(fwidth(p.x), fwidth(p.y));
-  float clump = mix(.5, soraCanopyNoise(leafPoint / 1.3) * .6 + soraCanopyNoise(leafPoint / .6 + 3.) * .4, 1. - smoothstep(.15, .45, footprint));
-  float peak = (conifer ? 1.9 : 1.) * radius * lift;
-  float shade = mix(.45, 1., smoothstep(0., peak, above + peak * .15));
-  vec3 leaves = tone * (.38 + .95 * lit) * shade * (.78 + .44 * clump) * (.88 + .24 * soraCanopyHash(seed + 3.1));
-  return vec4(leaves, 1.);
-}
-`;
-
-/** The canopy over the ground's colour; an autumn hillside's open lawns (terrainLawn) keep their straw. */
-const canopyFragment = (autumn: number) => /* glsl */ `
-  if (soraCanopy > 0. && vSoraCanopy.w > 0.) {
-    vec4 crowns = soraCrowns(vSoraCanopy.xyz, diffuseColor.rgb, ${autumn > 0 ? '1.' : '0.'});
-    diffuseColor.rgb = mix(diffuseColor.rgb, crowns.rgb, soraCanopy * vSoraCanopy.w${autumn > 0 ? ' * (1. - smoothstep(.25, .75, vTerrainLawn))' : ''});
-  }`;
-
 /** The autumn banks' finish (round ten), for A/B captures: x the carpet of maple leaves over the litter (0 off), y the
  * lawn's broad patches (0 the one even straw tone). */
 export const terrainAutumnFinish = { value: new THREE.Vector2(1, 1) };
@@ -334,13 +219,9 @@ function groundMaterial(autumn = 0): THREE.MeshStandardMaterial {
     shader.uniforms.soraGrassNormal = { value: grass.normalMap };
     shader.uniforms.soraGrassSurface = { value: grass.roughnessMap };
     shader.uniforms.soraAutumn = { value: autumn };
-    shader.uniforms.soraCanopy = terrainCanopy;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 terrainBlend;\nvarying vec2 vTerrainBlend;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTerrainBlend = terrainBlend;')
-      // Round twenty-five: the canopy's world position and share (the attribute is 0 on ground built without it).
-      .replace('#include <common>', '#include <common>\nattribute float terrainCanopy;\nvarying vec4 vSoraCanopy;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvSoraCanopy = vec4((modelMatrix * vec4(transformed, 1.)).xyz, terrainCanopy);');
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTerrainBlend = terrainBlend;');
     if (autumn > 0) shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSoraWorld;\nattribute float terrainLawn;\nvarying float vTerrainLawn;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvSoraWorld = (modelMatrix * vec4(transformed, 1.)).xyz;\nvTerrainLawn = terrainLawn;');
@@ -358,7 +239,7 @@ const mat2 soraGrassRotationB = mat2(-0.8137335, 0.5812382, -0.5812382, -0.81373
 vec4 soraGrassSample(sampler2D source, vec2 uvA, vec2 uvB) {
   return mix(texture2D(source, uvA), texture2D(source, uvB), vTerrainBlend.y);
 }
-${autumn > 0 ? AUTUMN_HEADER : ''}${CANOPY_HEADER}vec3 soraGrassNormalSample(vec2 uvA, vec2 uvB) {
+${autumn > 0 ? AUTUMN_HEADER : ''}vec3 soraGrassNormalSample(vec2 uvA, vec2 uvB) {
   vec3 a = texture2D(soraGrassNormal, uvA).xyz * 2.0 - 1.0;
   vec3 b = texture2D(soraGrassNormal, uvB).xyz * 2.0 - 1.0;
   // Row-vector multiplication applies the inverse rotation, keeping each
@@ -373,7 +254,7 @@ vec2 soraGrassUvB = soraGrassRotationB * vMapUv * 7.5 + vec2(-29.73, 11.23);
 vec4 soraTerrainSurface = mix(texture2D(roughnessMap, vRoughnessMapUv),
   soraGrassSample(soraGrassSurface, soraGrassUvA, soraGrassUvB), vTerrainBlend.x);
 ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
-  'mix(texture2D(map, vMapUv), soraGrassSample(soraGrassColor, soraGrassUvA, soraGrassUvB), vTerrainBlend.x)')}${autumn > 0 ? AUTUMN_LITTER : ''}${canopyFragment(autumn)}`)
+  'mix(texture2D(map, vMapUv), soraGrassSample(soraGrassColor, soraGrassUvA, soraGrassUvB), vTerrainBlend.x)')}${autumn > 0 ? AUTUMN_LITTER : ''}`)
       .replace('#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment
         .replace('texture2D( roughnessMap, vRoughnessMapUv )', 'soraTerrainSurface'))
       .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps
@@ -436,7 +317,6 @@ export function createTerrain(poses: readonly TerrainPose[], style: number, skip
     while (end < stations.length - 1 && stations[end]! - stations[start]! < 160) end++;
     for (const side of [-1, 1]) {
       const positions: number[] = [], normals: number[] = [], uvs: number[] = [], colors: number[] = [], blends: number[] = [], indices: number[] = [];
-      const canopy: number[] = [];
       for (let row = start; row <= end; row++) for (const distance of columns) {
         const p = stations[row]!;
         positionAt(p, distance, side, position); positions.push(position.x, position.y, position.z);
@@ -454,7 +334,6 @@ export function createTerrain(poses: readonly TerrainPose[], style: number, skip
         colors.push(shade * (style === 2 ? 1.015 : 1), shade, shade * 0.97);
         blends.push(0.25 + noise(position.x * 0.12 - 83, position.z * 0.12 + 27) * 0.35,
           0.12 + noise(position.x * 0.25 + 17, position.z * 0.25 - 91) * 0.76);
-        canopy.push(terrainCanopyAt(distance));
       }
       for (let row = 0; row < end - start; row++) for (let column = 0; column < columns.length - 1; column++) {
         if (skip?.(stations[start + row]!, side) || skip?.(stations[start + row + 1]!, side)) continue;
@@ -467,7 +346,6 @@ export function createTerrain(poses: readonly TerrainPose[], style: number, skip
       geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
       geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
       geometry.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(blends, 2));
-      geometry.setAttribute('terrainCanopy', new THREE.Float32BufferAttribute(canopy, 1));
       geometry.setIndex(indices); geometry.computeBoundingBox(); geometry.computeBoundingSphere();
       const mesh = new THREE.Mesh(geometry, material);
       mesh.name = `Forest bank ${side < 0 ? 'left' : 'right'} ${stations[start]!.toFixed(1)}`;
@@ -577,9 +455,9 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
     return best;
   };
   /** The ground at a point: its height (NaN beyond the hillside's reach) and the road station nearest it. */
-  const ground = (x: number, z: number): { height: number; station: SlopeStation | null; beyond: number } => {
+  const ground = (x: number, z: number): { height: number; station: SlopeStation | null } => {
     const cell = cellAt(x, z);
-    if (!cell) return { height: NaN, station: null, beyond: NaN };
+    if (!cell) return { height: NaN, station: null };
     let sum = 0, weight = 0, nearest = Infinity, closest: SlopeStation | null = null;
     if (keep) {
       // Test the mask before calculating the inverse-distance blend on excluded stretches.
@@ -589,7 +467,7 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
         const distance = Math.hypot(dx, dz);
         if (distance < nearest) { nearest = distance; closest = station; }
       }
-      if (!closest || nearest > reach || !keep(closest.p)) return { height: NaN, station: null, beyond: NaN };
+      if (!closest || nearest > reach || !keep(closest.p)) return { height: NaN, station: null };
     }
     for (const bucket of cell.hillside) for (const station of bucket) {
       const distance = Math.hypot(x - station.x, z - station.z);
@@ -597,7 +475,7 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
       const w = 1 / (distance * distance + 16) ** 1.5; sum += w * station.y; weight += w;
       if (distance < nearest) { nearest = distance; closest = station; }
     }
-    if (!weight || !closest || nearest > reach) return { height: NaN, station: null, beyond: NaN };
+    if (!weight || !closest || nearest > reach) return { height: NaN, station: null };
     const road = roadNear(x, z, closest, nearest), nearestY = road.y, edge = road.width;
     nearest = road.distance;
     // Within a leg's own width the ground sits just under its asphalt; beyond,
@@ -609,7 +487,7 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
       const distance = Math.hypot(x - dip.x, z - dip.z);
       if (distance < dip.radius) height -= dip.depth * (1 - THREE.MathUtils.smoothstep(distance, dip.radius * .55, dip.radius));
     }
-    return { height: height + GROUND_OFFSET, station: closest, beyond: nearest - edge };
+    return { height: height + GROUND_OFFSET, station: closest };
   };
   const heightAt = (x: number, z: number): number => ground(x, z).height;
   const clearOfOtherLegs = (x: number, z: number, p: number, margin: number) => {
@@ -634,12 +512,11 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
   const x0 = minX - reach, z0 = minZ - reach;
   for (let ti = 0; ti < columns; ti += tile) for (let tj = 0; tj < rows; tj += tile) {
     const width = Math.min(tile, columns - ti) + 1, depth = Math.min(tile, rows - tj) + 1;
-    const heights = new Float32Array(width * depth), lawns = new Float32Array(width * depth), canopy = new Float32Array(width * depth);
+    const heights = new Float32Array(width * depth), lawns = new Float32Array(width * depth);
     let any = false;
     for (let i = 0; i < width; i++) for (let j = 0; j < depth; j++) {
-      const x = x0 + (ti + i) * step, z = z0 + (tj + j) * step, { height, station, beyond } = ground(x, z);
+      const x = x0 + (ti + i) * step, z = z0 + (tj + j) * step, { height, station } = ground(x, z);
       heights[i * depth + j] = height; any ||= Number.isFinite(height);
-      canopy[i * depth + j] = terrainCanopyAt(beyond);
       if (lawn && station && lawn(station.p, roadSide(x, z, station))) lawns[i * depth + j] = 1;
     }
     if (!any) continue;
@@ -671,7 +548,6 @@ export function createSlopeTerrain(poses: readonly TerrainPose[], dips: readonly
     geometry.setAttribute('position', positions); geometry.setAttribute('normal', normals); geometry.setAttribute('uv', uvs);
     geometry.setAttribute('color', colors); geometry.setAttribute('terrainBlend', blends);
     geometry.setAttribute('terrainLawn', new THREE.Float32BufferAttribute(lawns, 1));
-    geometry.setAttribute('terrainCanopy', new THREE.Float32BufferAttribute(canopy, 1));
     geometry.setIndex(indices); geometry.computeBoundingBox(); geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, material); mesh.name = `Switchback hillside ${ti},${tj}`; mesh.receiveShadow = true;
     group.add(mesh);

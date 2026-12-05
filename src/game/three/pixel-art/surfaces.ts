@@ -522,8 +522,9 @@ export interface SurfaceOptions {
    * screen column to the shore and along the bank above it for the brightest light, and lights its own dash with
    * that light's colour, fading with the rows below the shore. `waterColumns` its strength (0 off: master's water),
    * `waterColumnReach` the rows a bright light's column runs toward the camera, `waterColumnLight` the least light
-   * (exposure-scaled luminance, at night; raised by day as the wet road's column thresholds are) that counts as a lamp, `waterCalm` the share of the round-17 sky glints taken out of
-   * the near water (0 keeps them all), so near water reads deep and dark between the columns.
+   * (exposure-scaled luminance, at night; raised by day as the wet road's column thresholds are) that counts as a
+   * lamp, `waterCalm` the share of the round-17 sky glints taken out of the near water (0 keeps them all), so near
+   * water reads deep and dark between the columns.
    */
   waterColumns: number;
   waterColumnReach: number;

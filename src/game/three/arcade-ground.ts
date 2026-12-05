@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { terrainBankAt, terrainBankFactor, terrainCanopyAt } from './terrain';
+import { terrainBankAt, terrainBankFactor } from './terrain';
 import { SpatialIndex, area2, clipGroundTile, roadCut, type Cut, type Point } from './urban-ground';
 
 export interface ArcadeGroundPose { x: number; y: number; z: number; heading: number; width: number; p: number }
@@ -13,9 +13,8 @@ export type ArcadeGroundShape = (p: number, side: -1 | 1) => ArcadeGroundSide;
 export interface ArcadeGroundField {
   /** The ground's height at a point, or null over water and gorges and beyond its reach. */
   heightAt(x: number, z: number): number | null;
-  /** The height and whether the point lies on the level strip or a flat side (the strip's material), not the banks;
-   * `beyond`, how far past the nearest road edge it lies (the canopy's share, terrain.ts `terrainCanopyAt`). */
-  sample(x: number, z: number): { height: number | null; strip: boolean; beyond?: number };
+  /** The height and whether the point lies on the level strip or a flat side (the strip's material), not the banks. */
+  sample(x: number, z: number): { height: number | null; strip: boolean };
   /** Whether a point stands clear of every stretch of road but the one at `p`, by `margin` metres past its edge. */
   clearOfOtherLegs(x: number, z: number, p: number, margin: number): boolean;
 }
@@ -136,7 +135,7 @@ export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shap
     if (beyond > side.edge) return null;
     return beyond < 18 || side.flat ? -0.08 : terrainBankAt(beyond, station.p, across < 0 ? -1 : 1, across < 0 ? station.rightBank : station.leftBank);
   };
-  const sample = (x: number, z: number): { height: number | null; strip: boolean; beyond?: number } => {
+  const sample = (x: number, z: number): { height: number | null; strip: boolean } => {
     const ix = Math.floor(x / CELL), iz = Math.floor(z / CELL), range = sampleColumns.get(ix)?.get(iz);
     if (!range) return { height: null, strip: true };
     let station: Station | undefined, nearest = REACH;
@@ -153,10 +152,10 @@ export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shap
     if (!station) return { height: null, strip: true };
     const across = lateral(station, x, z), own = rise(station, across);
     const beyond = Math.max(0, Math.abs(across) - station.width), strip = beyond < 18 || (across < 0 ? station.right : station.left).flat;
-    if (own === null) return { height: null, strip, beyond };
+    if (own === null) return { height: null, strip };
     // Smoothstep is zero through one metre beyond the road. The nearest station is
     // in its own blend with positive weight, so this interval takes its grade exactly.
-    if (beyond <= 1) return { height: station.y + Math.min(own, -0.08), strip, beyond };
+    if (beyond <= 1) return { height: station.y + Math.min(own, -0.08), strip };
     let sum = 0, weight = 0;
     const radius = nearest + BLEND, radius2 = radius * radius + DISTANCE_PAD;
     for (let i = range.blendStart; i < range.end; i++) {
@@ -171,10 +170,10 @@ export function createArcadeGroundField(poses: readonly ArcadeGroundPose[], shap
       const w = 1 / (distance * distance + 16) ** 1.5;
       sum += w * (other.y + value); weight += w;
     }
-    if (!weight) return { height: null, strip, beyond };
+    if (!weight) return { height: null, strip };
     // Beside the road the ground keeps to its own level, then the blend of the land round it takes over.
     const away = THREE.MathUtils.smoothstep(beyond, 1, 9);
-    return { height: THREE.MathUtils.lerp(station.y + Math.min(own, -0.08), sum / weight, away), strip, beyond };
+    return { height: THREE.MathUtils.lerp(station.y + Math.min(own, -0.08), sum / weight, away), strip };
   };
   const heightAt = (x: number, z: number): number | null => sample(x, z).height;
   const clearOfOtherLegs = (x: number, z: number, p: number, margin: number) => {
@@ -279,7 +278,7 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
   };
   // The four-decimal sample site also identifies the vertex within a chunk.
   // Use the first emitted coordinates and height for that chunk, including clipped edges.
-  type Batch = { local: Map<Site, number>; positions: number[]; indices: number[]; beyond: number[] };
+  type Batch = { local: Map<Site, number>; positions: number[]; indices: number[] };
   const batches = new Map<string, Batch>();
   for (const cell of cells) {
     const x = (Math.floor(cell / 65536) - 32768) * GRID, z = (cell % 65536 - 32768) * GRID;
@@ -306,7 +305,7 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
         const strips = piece.filter(v => at(v.p).sample.strip).length;
         const key = `${strips >= 2 ? 'strip' : 'bank'}:${Math.floor(x / CHUNK)}:${Math.floor(z / CHUNK)}`;
         let batch = batches.get(key);
-        if (!batch) { batch = { local: new Map(), positions: [], indices: [], beyond: [] }; batches.set(key, batch); }
+        if (!batch) { batch = { local: new Map(), positions: [], indices: [] }; batches.set(key, batch); }
         for (const v of piece) {
           const site = at(v.p);
           let index = batch.local.get(site);
@@ -314,17 +313,15 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
             index = batch.local.size;
             batch.local.set(site, index);
             batch.positions.push(v.p.x, v.y, v.p.z);
-            batch.beyond.push(site.sample.beyond ?? NaN);
           }
           batch.indices.push(index);
         }
       }
     }
   }
-  for (const [key, { positions, indices, beyond }] of batches) {
+  for (const [key, { positions, indices }] of batches) {
     const strip = key.startsWith('strip:');
     const normals = new Array<number>(positions.length).fill(0), uvs: number[] = [], colors: number[] = [], blends: number[] = [];
-    const canopy: number[] = [];
     for (let i = 0; i < positions.length; i += 3) {
       const vx = positions[i]!, vz = positions[i + 2]!;
       // The strip keeps the ribbon's 6 m scan; the banks their rotated 15 m one (terrain.ts).
@@ -333,8 +330,6 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
       const shade = .8 + noise(vx * .055, vz * .055) * .14 + noise(vx * .19 + 63, vz * .19 - 19) * .08;
       colors.push(shade * 1.015, shade, shade * .97);
       blends.push(.25 + noise(vx * .12 - 83, vz * .12 + 27) * .35, .12 + noise(vx * .25 + 17, vz * .25 - 91) * .76);
-      // Round twenty-five: the banks' canopy beyond the verge (none on the strip's material).
-      canopy.push(strip ? 0 : terrainCanopyAt(beyond[i / 3]!));
     }
     for (let i = 0; i < indices.length; i += 3) {
       const [a, b, c] = [indices[i]! * 3, indices[i + 1]! * 3, indices[i + 2]! * 3];
@@ -353,7 +348,6 @@ export function createArcadeGround(poses: readonly ArcadeGroundPose[], field: Ar
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(blends, 2));
-    geometry.setAttribute('terrainCanopy', new THREE.Float32BufferAttribute(canopy, 1));
     geometry.computeBoundingBox(); geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, strip ? materials.strip : materials.bank);
     mesh.name = `Arcade ground ${key}`; mesh.receiveShadow = true; group.add(mesh);
