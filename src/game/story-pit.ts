@@ -65,17 +65,25 @@ export const courseTip = (trackId: number): CourseTip => {
   if (!tip) throw new RangeError('Unknown course');
   return tip;
 };
+/** What makes it worth asking for a setup option when the car owns the other one: both serve the same drivers, and
+ * this one saves at least 0.3 s a race more on tonight's road (the setup sheet's BEST TONIGHT margin). */
+const REFIT_MARGIN = 0.3;
+const worthRefit = (node: TechNode, owned: TechNode, trackId: number) =>
+  owned.bestFor === node.bestFor && RACE_GAINS[node.id]![trackId]! - RACE_GAINS[owned.id]![trackId]! >= REFIT_MARGIN - 1e-9;
 /** The first step of the course plan the car still lacks: a part to buy (still shown
- * when unaffordable, to save up for), or a stored setup option to swap back in for
- * free. Setup options belong to roads, so a plan asks for its course's option even when
- * the car already owns the other one: bought then, it goes into storage and the next
- * pick swaps it in, and the other option waits in storage for its own road.
+ * when unaffordable, to save up for), or a stored setup option to swap in for free.
+ * Setup options are built for roads, so a plan asks for its course's option even when
+ * the car owns the other one, if it is clearly the better one tonight (the pre-race
+ * garage buys and fits it; the other waits in storage for its own road). Otherwise the
+ * player's choice stands and the plan moves on: the other option serves different
+ * drivers (the body fork), or saves as much here (the turbos, Nikko's chassis).
  */
 export function nextPick(save: GarageSave, trackId: number): TechNode | null {
   for (const id of courseTip(trackId).plan) {
-    const node = techNode(id)!, state = partState(save, id);
-    if (state === 'stored') return node;
-    if (state === 'available' || state === 'short') return node;
+    const node = techNode(id)!, state = partState(save, id), sibling = forkSibling(id);
+    if (state === 'fitted' || state === 'locked') continue;
+    if (sibling && save.owned.includes(sibling.id) && !worthRefit(node, sibling, trackId)) continue;
+    return node;
   }
   return null;
 }

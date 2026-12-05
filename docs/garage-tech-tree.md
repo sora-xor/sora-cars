@@ -132,9 +132,14 @@ On the earlier level circuits the plans bought intake and boost first, because
 a harbor pack rewarded top speed and the tyres' launch traction ran a rookie
 into the car ahead at the start (see this file's history).
 
-Owning the other option no longer settles a fork (December 2026): the pick is
-still tonight's road's option, so a player with the high-rev spec is offered the
-torque spec on Hakone, to own both and re-fit per road. Buying a fork option in
+Owning the other option no longer settles a fork by itself (December 2026). The
+pick still asks for tonight's road's option when it serves the same drivers and
+saves at least 0.3 s a race more here than the option the car owns, so a player
+with the high-rev spec is offered the torque spec on Hakone, to own both and
+re-fit per road. Otherwise the player's choice stands and the plan moves on: the
+lightweight body is not swapped for Yui's armour (different drivers), a big
+turbine is not doubled by a twin on Hakone, and on Nikko a rally setup owner is
+not sold Jun's touge setup (neither is built for that road). Buying a fork option in
 the tree fits it only if the car has neither option fitted; one bought there
 while the other is fitted goes into storage, and the fitted one stays until the
 player swaps, free. In the pre-race garage the pick and the setup sheet buy *and
@@ -309,9 +314,9 @@ opens with the pre-race garage, the budgets assume a player who upgrades. Rei
 contests the lead through Act 3 with ¥140k, ¥140k, ¥200k and ¥220k (IDs 8–11;
 her cars have ¥127,900, ¥127,900, ¥169,900 and ¥203,900 in fitted parts). She
 races the high-rev spec from ID 8, the right setup for Nikko and the wrong one
-for Hakone (ID 9), adds the lightweight body for the showdown and the rally
-setup for the finale at Nikko, where it is the wrong setup; the build sheets
-say so. On a 24-seed probe (`output/dec05/techtree/audit/campaign-r6.txt`), a
+for Hakone (ID 9; the build sheet says so), adds the lightweight body for the
+showdown and the rally setup, the Yokohama road's, only for the finale at Nikko.
+On a 24-seed probe (`output/dec05/techtree/audit/campaign-r6.txt`), a
 regular on the crew's picks beats the faster of Rei and Toru on the first try by
 0.5 s on average in Act 3 (Nikko −1.4, Hakone +3.3, Yokohama +0.6, Nikko −0.5 s).
 Regulars who buy the cheapest or the priciest part first lose by 0.7 s and
@@ -479,8 +484,8 @@ December 2026 (the setup-fork re-cut, branch `claude/dec05-techtree`):
   out-earned armour per yen even for rookies; at ¥42k it is the clean driver's
   part and armour the one for drivers who hit things.
 - **Rei's ¥220k showdown car with the rally setup decided Yokohama by itself**
-  once rally became the wet-road setup, so she now fits it only for the finale,
-  at Nikko, where it is the wrong setup and the build sheet says so.
+  once rally became the wet-road setup, so she now fits it only for the finale
+  at Nikko, where it gains her little.
 
 With the stable pedals (13 November 2026, [driving-model.md](driving-model.md)):
 

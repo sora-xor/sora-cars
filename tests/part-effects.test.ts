@@ -20,7 +20,7 @@ test('every part card names what it improves, what it adds and what it costs', (
   // December 2026: the lightweight body also corners on less weight (grip, and so rain grip), against the toughness it gives up.
   assert.deepEqual(chips('body-light'), ['accel+1', 'grip+1', 'rain+1', 'tough-2'], 'lightweight shows the toughness it gives up');
   assert.deepEqual(chips('engine-torque'), ['accel+2', 'speed-2'], 'the torque spec names the top speed it gives up');
-  assert.deepEqual(chips('chassis-touge'), ['grip+3', 'drift'], 'the touge setup grips in the dry and the rain');
+  assert.deepEqual(chips('chassis-touge'), ['grip+3', 'drift'], 'the touge setup grips in the dry and charges the turbo in a drift');
   // The grip stat reads the driving model's tyre grip (December 2026), so the wind-tunnel body's downforce shows.
   assert.deepEqual(chips('body-windtunnel'), ['speed+1', 'grip+1', 'rain+1', 'draft']);
   // Chip sizes are shares of a finished build's boost, which the twin turbo's harder kick raised in December 2026.

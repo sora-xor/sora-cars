@@ -40,7 +40,7 @@ export const TECH_NODES: readonly TechNode[] = [
     name: { ja: '吸排気チューン', en: 'INTAKE & EXHAUST' }, note: { ja: '最高速と加速が少し伸びる。', en: 'A little more top speed and pull.' } },
   { id: 'engine-cams', branch: 'engine', tier: 2, cost: 15000, requires: ['engine-intake'], bestFor: 'everyone', effects: { topSpeed: 60, accel: 4 },
     name: { ja: 'ハイカム＆ポート研磨', en: 'CAMS & PORTED HEAD' }, note: { ja: '回転の上まで力が続く。', en: 'Power that keeps building up the rev range.' } },
-  { id: 'engine-highrev', branch: 'engine', tier: 3, fork: 'engine-spec', road: 2, cost: 18000, requires: ['engine-cams'], bestFor: 'everyone', effects: { topSpeed: 110, accel: -2, coast: -3, offroadLoss: 10 },
+  { id: 'engine-highrev', branch: 'engine', tier: 3, fork: 'engine-spec', road: 2, cost: 18000, requires: ['engine-cams'], bestFor: 'everyone', effects: { topSpeed: 96, accel: -2, coast: -3, offroadLoss: 10 },
     name: { ja: '高回転仕様', en: 'HIGH-REV SPEC' }, note: { ja: '長い直線でぐんと伸びる（日光向き）。低速の粘りがなく、ヘアピンの立ち上がりは鈍い。', en: 'Big top speed for long straights (Nikko). No low-end pull, so it is slow out of hairpins.' } },
   { id: 'engine-torque', branch: 'engine', tier: 3, fork: 'engine-spec', road: 0, cost: 30000, requires: ['engine-cams'], bestFor: 'everyone', effects: { topSpeed: -60, accel: 10, traction: 12, offroadLoss: -5 },
     name: { ja: '低速トルク仕様', en: 'TORQUE SPEC' }, note: { ja: '低い回転から力が太く、コーナーの立ち上がりが速い（箱根向き）。そのぶん最高速は少し落ちる。', en: 'Fat low-end pull out of every corner (Hakone). Gives up a little top speed.' } },
@@ -51,11 +51,11 @@ export const TECH_NODES: readonly TechNode[] = [
     name: { ja: 'ブーストコントローラー', en: 'BOOST CONTROLLER' }, note: { ja: '手動のブリーザー弁とAピラーのブースト計。1回のブーストが長く続き、回復も早い。', en: 'A manual bleed valve and a boost gauge on the pillar. Each burst lasts longer and refills sooner.' } },
   { id: 'turbo-intercooler', branch: 'turbo', tier: 2, cost: 9000, requires: ['turbo-controller'], bestFor: 'boost', effects: { boostRecharge: 1, boostSpeed: 60 },
     name: { ja: 'インタークーラー', en: 'INTERCOOLER' }, note: { ja: 'ブーストの回復が早く、少し強い。', en: 'Faster refill and a little more boost speed.' } },
-  { id: 'turbo-big', branch: 'turbo', tier: 3, fork: 'turbo-spec', cost: 25000, requires: ['turbo-intercooler'], bestFor: 'boost', effects: { boostSpeed: 420, boostCost: -3, boostRecharge: -1 },
+  { id: 'turbo-big', branch: 'turbo', tier: 3, fork: 'turbo-spec', cost: 25000, requires: ['turbo-intercooler'], bestFor: 'boost', effects: { boostSpeed: 420, boostCost: -2, boostRecharge: -1 },
     name: { ja: '大型タービン', en: 'BIG TURBINE' }, note: { ja: '1回のブーストが長く、上まで力強く伸びる。そのぶん溜まるのは遅い。', en: 'Longer bursts that keep pulling right to the top. Slower to refill.' } },
-  { id: 'turbo-twin', branch: 'turbo', tier: 3, fork: 'turbo-spec', cost: 25000, requires: ['turbo-intercooler'], bestFor: 'boost', effects: { boostKick: 10, boostRecharge: 2 },
+  { id: 'turbo-twin', branch: 'turbo', tier: 3, fork: 'turbo-spec', cost: 25000, requires: ['turbo-intercooler'], bestFor: 'boost', effects: { boostKick: 10, boostRecharge: 1 },
     name: { ja: 'ツインターボ', en: 'TWIN TURBO' }, note: { ja: '踏んだ瞬間にぐっと押し出し、すぐにまた溜まる。', en: 'Shoves the moment you press it, and refills quickly.' } },
-  { id: 'turbo-antilag', branch: 'turbo', tier: 4, cost: 70000, requires: ['engine-cams'], requiresAny: ['turbo-big', 'turbo-twin'], bestFor: 'boost', effects: { boostKick: 20, boostCost: -2 },
+  { id: 'turbo-antilag', branch: 'turbo', tier: 4, cost: 70000, requires: ['engine-cams'], requiresAny: ['turbo-big', 'turbo-twin'], bestFor: 'boost', effects: { boostKick: 20, boostCost: -1 },
     name: { ja: 'アンチラグ', en: 'ANTI-LAG' }, note: { ja: 'ブーストが一瞬で立ち上がる。', en: 'Boost reaches full speed almost at once.' } },
 
   { id: 'chassis-tyres', branch: 'chassis', tier: 1, cost: 12000, requires: [], bestFor: 'everyone', effects: { cornerLoad: -2, oilSteer: 4, traction: 6 },
@@ -141,12 +141,6 @@ export function readGarage(value: unknown): GarageSave {
 }
 function requirementsMet(owned: readonly string[], node: TechNode): boolean {
   return node.requires.every(id => owned.includes(id)) && (!node.requiresAny || node.requiresAny.some(id => owned.includes(id)));
-}
-export function missingParts(save: GarageSave, id: string): TechNode[] {
-  const node = nodes.get(id); if (!node) return [];
-  const missing = node.requires.filter(req => !save.owned.includes(req));
-  if (node.requiresAny && !node.requiresAny.some(req => save.owned.includes(req))) missing.push(node.requiresAny[0]!);
-  return missing.map(req => nodes.get(req)!);
 }
 /** What still stands between the garage and a part: every missing required part, and the setup options of which any
  * one will do (empty when the garage owns one, or the part needs none). */
@@ -263,7 +257,7 @@ export function fieldRivals(id: FieldId, players: number, playerSlot: number): (
  * opens with the pre-race garage, so the budgets assume a player who upgrades:
  * Rei keeps pace with the crew's picks and contests the lead through Act 3.
  * Toru drives his best race in the showdown (ID 10), which needs parts. Rei fits the lightweight
- * body for the showdown and the rally setup only for the finale, where it is the wrong setup for Nikko. The street-race
+ * body for the showdown and the rally setup, the Yokohama road's, only for the finale at Nikko. The street-race
  * chapters run equal cars and pay no prize money, so story `chapter` values here and in
  * `raceAward`/`applyAward` are chapter ids.
  */

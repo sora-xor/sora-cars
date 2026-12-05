@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TECH_NODES, buildValue, buyPart, fitPart, forkSibling, missingRequirements, newGarage, partState, projectParts, readGarage, rivalBuild, techNode, STORY_REI, STORY_TORU,
+  TECH_NODES, buildValue, buyPart, fitPart, forkSibling, missingRequirements, newGarage, partState, projectParts, readGarage, rivalBuild, techNode, tuneFor, STORY_REI, STORY_TORU,
   type GarageSave,
 } from '../src/game/garage-tech';
-import { RACE_GAINS } from '../src/game/part-effects';
+import { RACE_GAINS, effectLines } from '../src/game/part-effects';
 import { chapterPosition } from '../src/game/story';
 import { pickGain, pitBriefing, rivalRead, setupSheet } from '../src/game/story-pit';
 import { purchasable } from './helpers/garage-drivers';
@@ -54,6 +54,9 @@ test('a project lists every part still to buy, in an order the tree allows, chea
   }
   // From an empty garage the mechanical LSD is a ¥169,900 project behind its ¥95,000 sticker (one ¥34k setup option).
   assert.equal(buildValue(projectParts(newGarage(), 'chassis-lsd').map(node => node.id)), 169900);
+  // Where either option will do, the cheaper one is on the bill: the ¥18k high-rev spec, not the ¥30k torque spec.
+  const fulltune = projectParts(newGarage(), 'engine-fulltune').map(node => node.id);
+  assert.ok(fulltune.includes('engine-highrev') && !fulltune.includes('engine-torque'), fulltune.join());
   // Owning either setup option is enough; owned parts drop out.
   const rally = owning(['chassis-tyres', 'chassis-coilovers', 'chassis-rally']);
   assert.deepEqual(projectParts(rally, 'chassis-lsd').map(node => node.id), ['turbo-controller', 'chassis-lsd']);
@@ -134,4 +137,14 @@ test('the crew reads a rival’s setup against tonight’s road', () => {
   assert.ok(rivalRead(name, ['engine-intake', 'engine-cams', 'engine-highrev'], 'pro', 'pro', 0).some(line => line.en.includes('wrong setup')));
   assert.ok(rivalRead(name, [], 'club', 'club', 1).some(line => line.en.includes('stock car')));
   for (const track of [0, 1, 2]) for (const line of rivalRead(name, rivalBuild('boost', 220000), 'pro', 'club', track)) assert.ok(line.ja && line.en, 'every line is bilingual');
+});
+
+test('the detail panel judges shared readings on what they show', () => {
+  // The touge setup's dry grip cancels its rain setting in rain grip: no unchanged line shown as a cost.
+  const base = ['chassis-tyres', 'chassis-coilovers'], touge = effectLines(tuneFor(base), tuneFor([...base, 'chassis-touge']));
+  assert.ok(touge.every(line => line.before !== line.after), JSON.stringify(touge));
+  assert.ok(touge.some(line => line.label.en === 'Tyre grip' && line.better));
+  // More dry grip is also more rain grip: the lightweight body lists both as gains.
+  const light = effectLines(tuneFor(['body-cage', 'body-bumpers']), tuneFor(['body-cage', 'body-bumpers', 'body-light']));
+  assert.ok(['Tyre grip', 'Rain grip'].every(label => light.some(line => line.label.en === label && line.better)), JSON.stringify(light.map(line => line.label.en)));
 });

@@ -34,7 +34,7 @@ test('every course plan is a complete purchase order through the tree', () => {
   }
 });
 
-test('the crew pick walks the course plan, around choices the player made', () => {
+test('the crew pick walks the course plan, re-fitting only where tonight’s road pays for it', () => {
   const hakone = COURSE_TIPS[0]!.plan, harbor = COURSE_TIPS[1]!.plan;
   assert.equal(nextPick(newGarage(), 0)!.id, hakone[0]);
   assert.equal(partState(newGarage(), hakone[0]!), 'available', 'a new garage can afford its first pick');
@@ -49,6 +49,16 @@ test('the crew pick walks the course plan, around choices the player made', () =
   const walked: string[] = [];
   for (let save = highrev, pick = nextPick(save, 1); pick && walked.length < 20; save = take(save, pick.id), pick = nextPick(save, 1)) walked.push(pick.id);
   assert.ok(walked.includes('engine-torque') && walked.length < 20, walked.join());
+  // The player's choice stands where the other option serves different drivers or saves as much tonight: the lightweight
+  // body is not swapped for Yui's armour on Hakone, the big turbine not doubled by a twin there, and on Nikko, where
+  // neither chassis option is built for the road, a rally setup owner is not sold Jun's touge setup.
+  const hakone0 = COURSE_TIPS[0]!.plan, nikko = COURSE_TIPS[2]!.plan;
+  const light = owning([...hakone0.slice(0, hakone0.indexOf('body-armor')), 'body-light']);
+  assert.notEqual(nextPick(light, 0)!.id, 'body-armor');
+  assert.ok(hakone0.includes('turbo-twin'));
+  for (let save = owning(['turbo-controller', 'turbo-intercooler', 'turbo-big']), pick = nextPick(save, 0), n = 0; pick && n < 20; save = take(save, pick.id), pick = nextPick(save, 0), n++) assert.notEqual(pick.id, 'turbo-twin');
+  assert.ok(nikko.includes('chassis-touge'));
+  for (let save = owning(['chassis-tyres', 'chassis-coilovers', 'chassis-rally']), pick = nextPick(save, 2), n = 0; pick && n < 20; save = take(save, pick.id), pick = nextPick(save, 2), n++) assert.notEqual(pick.id, 'chassis-touge');
   assert.equal(nextPick(owning(harbor), 1), null, 'a finished plan has no pick');
   // Both setup options owned, the drift one bought first and still fitted: the harbor pick swaps the rally setup in.
   const both = owning([...harbor.slice(0, harbor.indexOf('chassis-rally')), 'chassis-touge', 'chassis-rally']);

@@ -11,7 +11,7 @@ import { vehicleSpec } from '../src/game/drive/vehicle';
 import { DRAFT_RANGE, STOCK_TUNE, TRACTION_SPEED, TUNE_BOUNDS, TUNE_FIELDS, inWake, isStockTune, stepTunedRace, validateTune, type CarTune } from '../src/game/tuned-engine';
 import {
   MAX_FUNDS, PRACTICE_FIELDS, PURSE, STARTING_FUNDS, STORY_TORU, TECH_BRANCHES, TECH_NODES, applyAward, buildValue, buyPart, fieldRivals,
-  fitPart, fittedParts, garageTune, missingParts, newGarage, partState, raceAward, readGarage, rivalBuild, storyClearBonus, storyRivals, techNode, tuneFor,
+  fitPart, fittedParts, garageTune, missingRequirements, newGarage, partState, raceAward, readGarage, rivalBuild, storyClearBonus, storyRivals, techNode, tuneFor,
   type GarageSave,
 } from '../src/game/garage-tech';
 
@@ -177,7 +177,8 @@ test('buying spends prize money, a fork’s second option goes into storage and 
   assert.equal(save.money, STARTING_FUNDS);
   assert.equal(partState(save, 'engine-intake'), 'available');
   assert.equal(partState(save, 'engine-cams'), 'locked');
-  assert.deepEqual(missingParts(save, 'engine-fulltune').map(node => node.id), ['turbo-intercooler', 'engine-highrev']);
+  const fulltune = missingRequirements(save, 'engine-fulltune');
+  assert.deepEqual([fulltune.all.map(node => node.id), fulltune.any.map(node => node.id)], [['turbo-intercooler'], ['engine-highrev', 'engine-torque']]);
   save = buyPart(save, 'engine-intake');
   assert.equal(save.money, STARTING_FUNDS - cost('engine-intake'));
   assert.equal(partState(save, 'engine-intake'), 'fitted');
@@ -247,7 +248,7 @@ test('opponent builds respect prerequisites and budgets, spread through the fiel
   for (const style of ['power', 'boost', 'tough'] as const) for (const budget of [0, 25000, 90000, 400000, 2000000]) {
     const build = rivalBuild(style, budget);
     assert.ok(buildValue(build) <= budget);
-    build.forEach((id, i) => assert.equal(missingParts({ ...newGarage(), owned: build.slice(0, i) }, id).length, 0, `${style} buys ${id} in order`));
+    build.forEach((id, i) => { const missing = missingRequirements({ ...newGarage(), owned: build.slice(0, i) }, id); assert.equal(missing.all.length + missing.any.length, 0, `${style} buys ${id} in order`); });
     assert.equal(new Set(build.map(id => techNode(id)!.fork).filter(Boolean)).size, build.filter(id => techNode(id)!.fork).length, 'one option per fork');
   }
   for (const field of PRACTICE_FIELDS) {

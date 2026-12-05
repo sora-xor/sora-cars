@@ -98,16 +98,21 @@ export function partChips(id: string): EffectChip[] {
   ];
 }
 
-interface Reading { readonly label: Bilingual; readonly hint: Bilingual; readonly show: (tune: CarTune) => string }
+interface Reading {
+  readonly label: Bilingual; readonly hint: Bilingual; readonly show: (tune: CarTune) => string;
+  /** The physical quantity a shared reading shows, when several fields feed it (grip, rain grip, damage per hit):
+   * a gain or a cost is judged on it, not on whichever field changed. */
+  readonly value?: (tune: CarTune) => number; readonly lower?: boolean;
+}
 const S = STOCK_TUNE;
 const percent = (value: number, stock: number) => `${Math.round(value / stock * 100)}%`;
 const share = (value: number) => `${Math.round(value * 100)}%`;
 const seconds = (value: number) => `${value.toFixed(1)} s`;
 /** The stock car's push while boosting at its limiter, the scale for anti-lag's extra push. */
 const BOOST_PUSH = (STOCK_SPEC.power + STOCK_SPEC.boostPower) / STOCK_SPEC.topSpeed;
-const RAIN: Reading = { label: { ja: '雨のグリップ', en: 'Rain grip' }, hint: { ja: 'ノーマル車の雨のグリップ＝100%', en: 'Stock car in the rain = 100%' }, show: t => percent(rainGrip(t), rainGrip(STOCK_TUNE)) };
-const GRIP: Reading = { label: { ja: 'タイヤのグリップ', en: 'Tyre grip' }, hint: { ja: '乾いた路面：コーナー・発進・立て直し', en: 'Dry road: corners, launches and recoveries' }, show: t => percent(spec(t).grip, STOCK_SPEC.grip) };
-const DAMAGE: Reading = { label: { ja: '1回の衝撃のダメージ', en: 'Damage per hit' }, hint: { ja: '車・ガードレール・看板。低いほど大破しにくい', en: 'Cars, rails and signs. Lower: further from a wreck' }, show: t => share(spec(t).toughness) };
+const RAIN: Reading = { label: { ja: '雨のグリップ', en: 'Rain grip' }, hint: { ja: 'ノーマル車の雨のグリップ＝100%', en: 'Stock car in the rain = 100%' }, show: t => percent(rainGrip(t), rainGrip(STOCK_TUNE)), value: rainGrip };
+const GRIP: Reading = { label: { ja: 'タイヤのグリップ', en: 'Tyre grip' }, hint: { ja: '乾いた路面：コーナー・発進・立て直し', en: 'Dry road: corners, launches and recoveries' }, show: t => percent(spec(t).grip, STOCK_SPEC.grip), value: t => spec(t).grip };
+const DAMAGE: Reading = { label: { ja: '1回の衝撃のダメージ', en: 'Damage per hit' }, hint: { ja: '車・ガードレール・看板。低いほど大破しにくい', en: 'Cars, rails and signs. Lower: further from a wreck' }, show: t => share(spec(t).toughness), value: t => spec(t).toughness, lower: true };
 /** Every field a part can change, as the driving model reads it, in the order the detail panel lists them. */
 const READINGS: Readonly<Partial<Record<keyof CarTune, Reading>>> = {
   topSpeed: { label: { ja: '最高速', en: 'Top speed' }, hint: { ja: '直線で出る速さ', en: 'On the straights' }, show: t => `${kmh(t.topSpeed)} km/h` },
@@ -135,13 +140,21 @@ export interface EffectLine {
   readonly before: string; readonly after: string; readonly better: boolean;
 }
 /** What changes between two cars, reading by reading: improvements first, then trade-offs.
- * Fields the driving model folds into one quantity (rain grip, damage per hit) share a line. */
+ * Fields the driving model folds into one quantity (grip, rain grip, damage per hit) share a line, listed whenever
+ * the reading moves, whichever field moved it (more dry grip is also more rain grip), and dropped when the changes
+ * cancel out (the touge setup's dry grip against its rain setting). */
 export function effectLines(before: CarTune, after: CarTune): EffectLine[] {
-  const lines: EffectLine[] = [];
-  for (const field of READING_FIELDS.filter(field => before[field] !== after[field])) {
-    const { label, hint, show } = READINGS[field]!;
-    if (lines.some(line => line.label === label)) continue;
-    lines.push({ field, label, hint, before: show(before), after: show(after), better: LOWER_IS_BETTER.has(field) ? after[field] < before[field] : after[field] > before[field] });
+  const lines: EffectLine[] = [], seen = new Set<Reading>();
+  for (const field of READING_FIELDS) {
+    const reading = READINGS[field]!;
+    if (seen.has(reading)) continue;
+    seen.add(reading);
+    const was = reading.show(before), now = reading.show(after);
+    if (was === now) continue;
+    const better = reading.value
+      ? reading.lower ? reading.value(after) < reading.value(before) : reading.value(after) > reading.value(before)
+      : LOWER_IS_BETTER.has(field) ? after[field] < before[field] : after[field] > before[field];
+    lines.push({ field, label: reading.label, hint: reading.hint, before: was, after: now, better });
   }
   return [...lines.filter(line => line.better), ...lines.filter(line => !line.better)];
 }

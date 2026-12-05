@@ -163,9 +163,11 @@ export class TechGarage {
     const state = partState(save, part.id), selected = part.id === this.#selected, goal = save.goal === part.id;
     // A locked part keeps its price in view: the bill matters as much as the lock.
     const status = state === 'available' || state === 'short' ? yen(part.cost) : state === 'locked' ? `${STATE_LABEL.locked.ja} · ${yen(part.cost)}` : STATE_LABEL[state].ja;
-    const tonight = pit && !save.stock ? RACE_GAINS[part.id]![pit.trackId]! : null;
+    // Against the fitted option when this one would replace it; no number where the two serve different drivers.
+    const sibling = forkSibling(part.id), swap = state !== 'fitted' && !!sibling && partState(save, sibling.id) === 'fitted';
+    const tonight = pit && !save.stock ? swap ? pickGain(save, part, pit.trackId) : RACE_GAINS[part.id]![pit.trackId]! : null;
     const flags = [part.id === pit?.pick?.id ? `<span class="tech-pick">${both({ ja: 'おすすめ', en: 'PICK' })}</span>` : '', goal ? `<span class="tech-goal-flag">${both({ ja: '目標', en: 'GOAL' })}</span>` : '', needed.has(part.id) ? `<span class="tech-needed">${both({ ja: '必要', en: 'NEEDED' })}</span>` : ''].join('');
-    return `<button class="tech-part is-${state} ${selected ? 'selected' : ''}${needed.has(part.id) ? ' is-needed' : ''}" data-tech="select:${part.id}" aria-pressed="${selected}">${flags ? `<span class="tech-flags">${flags}</span>` : ''}${partArt(part.id, 'icon')}<span class="tech-tier">${TIERS[part.tier]}${roadTag(part)}</span><strong>${both(part.name)}</strong>${effectChips(part.id)}${tonight === null ? '' : `<span class="tech-tonight${tonight < 0 ? ' is-loss' : ''}">今夜 ${esc(raceGainText(tonight).ja)}<small lang="en">${esc(raceGainText(tonight).en)} TONIGHT</small></span>`}<span class="tech-status">${esc(status)}</span></button>`;
+    return `<button class="tech-part is-${state} ${selected ? 'selected' : ''}${needed.has(part.id) ? ' is-needed' : ''}" data-tech="select:${part.id}" aria-pressed="${selected}">${flags ? `<span class="tech-flags">${flags}</span>` : ''}${partArt(part.id, 'icon')}<span class="tech-tier">${TIERS[part.tier]}${roadTag(part)}</span><strong>${both(part.name)}</strong>${effectChips(part.id)}${tonight === null ? '' : `<span class="tech-tonight${tonight < 0 ? ' is-loss' : ''}">${swap ? '付け替えると' : ''}今夜 ${esc(raceGainText(tonight).ja)}<small lang="en">${swap ? 'SWAPPED IN: ' : ''}${esc(raceGainText(tonight).en)} TONIGHT</small></span>`}<span class="tech-status">${esc(status)}</span></button>`;
   }
   #detail(save: GarageSave, node: TechNode, state: PartState, pit: PitBriefing | null): string {
     const missing = missingRequirements(save, node.id), crew = CREW.find(member => member.id === TECH_BRANCHES.find(b => b.id === node.branch)!.crew)!;
