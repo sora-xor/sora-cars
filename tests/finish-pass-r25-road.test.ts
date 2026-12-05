@@ -60,11 +60,13 @@ function fragmentVectors(fragment: string) {
   return total;
 }
 
+/** Explicitly on (the default too). */
+const ON = { ...SURFACE_DEFAULTS, wetRoadGlow: 1 };
 const GLOW = 'SORA pixel-art road glow', GATHER = 'SORA pixel-art road glow gather', COMPOSITE = 'SORA pixel-art wet composite';
 
 test('round twenty-five (road): the strokes default on, between the painted ramp\'s low tones', () => {
   const d = SURFACE_DEFAULTS;
-  assert.equal(d.wetRoadGlow, 1);
+  assert.equal(d.wetRoadGlow, 1, 'on by default (Kanda A-B-A 1.64 to 1.74% accepted for the full-frame gain)');
   for (const [key, value] of Object.entries(ROAD_GLOW_DEFAULTS)) assert.equal(d[key as keyof typeof d], value, key);
   // Middle values: the cap sits under the ramp's third tone (orange-gold), over its second (red-orange).
   assert.ok(d.wetRoadGlowCap > WET_PAINT_TONES[1].level && d.wetRoadGlowCap < WET_PAINT_TONES[2].light);
@@ -113,7 +115,7 @@ test('round twenty-five (road): pure helpers (size, night gate, travel along the
 
 test('round twenty-five (road): on, two small passes before the composite; the settings row carries travel, duty and cap', t => {
   const { surfaces, render, material, camera, shared } = roadFrame(t);
-  surfaces.configure(SURFACE_DEFAULTS);
+  surfaces.configure(ON);
   const names = render();
   const composite = names.indexOf(COMPOSITE), trace = names.indexOf('SORA pixel-art wet trace');
   assert.ok(trace >= 0 && trace < names.indexOf(GATHER) && names.indexOf(GATHER) < names.indexOf(GLOW) && names.indexOf(GLOW) < composite);
@@ -142,12 +144,12 @@ test('round twenty-five (road): on, two small passes before the composite; the s
   assert.equal(material(GLOW).material.uniforms.roadGlowParams!.value.y, 0, 'a cut drops the history');
   shared.artHasPrevious.value = 1;
   surfaces.configure({ ...d, wetRoadGlow: 0 }); render();
-  surfaces.configure(d); render();
+  surfaces.configure({ ...d, wetRoadGlow: 1 }); render();
   assert.equal(material(GLOW).material.uniforms.roadGlowParams!.value.y, 0, 'none on the first frame back on');
   render();
   assert.equal(material(GLOW).material.uniforms.roadGlowParams!.value.y, d.wetRoadGlowHold);
   // Settings are bounded.
-  surfaces.configure({ ...d, wetRoadGlowGain: NaN, wetRoadGlowCap: 9, wetRoadGlowDuty: -1, wetRoadGlowHold: 4, wetRoadGlowStretch: -3 });
+  surfaces.configure({ ...d, wetRoadGlow: 1, wetRoadGlowGain: NaN, wetRoadGlowCap: 9, wetRoadGlowDuty: -1, wetRoadGlowHold: 4, wetRoadGlowStretch: -3 });
   render();
   const v = material(GLOW).material.uniforms;
   assert.equal(v.roadGlowParams!.value.x, d.wetRoadGlowGain);
@@ -160,9 +162,11 @@ test('round twenty-five (road): wetRoadGlow 0, day and a dry road draw nothing a
   const { surfaces, render, material } = roadFrame(t);
   const isZero = (texture: THREE.Texture) => texture instanceof THREE.DataTexture && texture.image.width === 1 && texture.image.height === 1
     && [...(texture.image.data as Uint8Array)].every(v => v === 0);
-  surfaces.configure(SURFACE_DEFAULTS);
+  surfaces.configure(ON);
   const on = render();
   const glowTexture = material(GLOW).target!.texture;
+  surfaces.configure(SURFACE_DEFAULTS);
+  assert.ok(render().includes(GLOW), 'the default draws the glow');
   surfaces.configure({ ...SURFACE_DEFAULTS, wetRoadGlow: 0 });
   const off = render();
   assert.ok(!off.includes(GLOW) && !off.includes(GATHER), 'no glow draws while off');
@@ -173,7 +177,7 @@ test('round twenty-five (road): wetRoadGlow 0, day and a dry road draw nothing a
   assert.deepEqual(on.filter(n => n !== GLOW && n !== GATHER), off);
   assert.deepEqual(render(), off);
   // Day: the gain is 0. A drying road (sunrise) or a dry one: no fine wet road. Neither draws the glow.
-  surfaces.configure(SURFACE_DEFAULTS);
+  surfaces.configure(ON);
   assert.ok(render().includes(GATHER));
   surfaces.setNight(0);
   assert.deepEqual(render(), off);
@@ -190,7 +194,7 @@ test('round twenty-five (road): wetRoadGlow 0, day and a dry road draw nothing a
 
 test('round twenty-five (road): the composite returns at duty 0 before any other work, outside a car\'s mirror, with no new uniform vectors', t => {
   const { surfaces, render, material } = roadFrame(t);
-  surfaces.configure(SURFACE_DEFAULTS);
+  surfaces.configure(ON);
   render();
   const shader = material(COMPOSITE).material.fragmentShader;
   assert.match(shader, /uniform sampler2D roadGlow;/);
