@@ -193,9 +193,10 @@ vec4 soraCarpetLeaf(vec2 q, float size, float salt, float footprint, float share
  * a mass of crowns, lit on top, dark in the gaps between them (iroha-wide's valley below the wall, hakone-forest's banks);
  * ours showed the bare scanned moss behind a few trees, a purple or brown plane at Hakone and a flat plateau below
  * Irohazaka's guard walls. Beyond the verge (`terrainCanopy` attribute: 0 to about 24 m from the road, 1 from about 42 m)
- * the ground's colour becomes crowns about 5 m across (conifer stands narrower and darker), anchored in the world, lit
- * from above and uphill, in greens or, on the autumn hillsides, groves of crimson, orange and gold. The lawns keep their
- * straw. Value 0 is the bare moss exactly (A/B captures); 1 the canopy.
+ * the ground's colour becomes crowns about 6.5 m across (conifer stands narrower, taller and darker), a height field
+ * standing on the ground and marched along the view ray (`soraCrowns`), anchored in the world, lit from above and
+ * uphill, in greens or, on the autumn hillsides, groves of crimson, orange and gold. The lawns keep their straw. Value 0
+ * is the bare moss exactly (A/B captures); 1 the canopy.
  */
 export const terrainCanopy = { value: 1 };
 
@@ -212,43 +213,86 @@ float soraCanopyNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
   return mix(mix(soraCanopyHash(i), soraCanopyHash(i + vec2(1., 0.)), u.x), mix(soraCanopyHash(i + vec2(0., 1.)), soraCanopyHash(i + vec2(1., 1.)), u.x), u.y);
 }
-// The crowns at a world point: their colour (rgb) over the ground's (base), and how far the point lies inside one (a).
-vec4 soraCrowns(vec3 w, vec3 base, float autumn) {
-  // The slope's height shears the lattice a little, so a steep bank's crowns do not stretch into columns.
-  vec2 p = w.xz + w.y * vec2(.35, -.25);
-  // Stands about 60 m across: broadleaf, or narrower, darker conifer.
-  float stand = soraCanopyNoise(p / 60.) * .75 + soraCanopyNoise(p / 21. + 7.) * .25;
-  bool conifer = stand > (autumn > 0. ? .72 : .62);
-  float size = conifer ? 4. : 6.5;
-  vec2 q = p / size, cell = floor(q), nearest = vec2(0.), seed = vec2(0.);
-  float best = 9., radius = .5;
+// One crown field: the tallest crown over a ground point (its height in lattice units, 0 in a gap between crowns), and
+// which crown it is (lattice cell, centre and radius). Broadleaf crowns are domes, conifers cones twice as tall.
+float soraCrownField(vec2 q, bool conifer, out vec2 seed, out vec2 centre, out float radius) {
+  vec2 cell = floor(q);
+  float best = 0.;
   for (int i = 0; i < 9; i++) {
     vec2 c = cell + vec2(float(i % 3 - 1), float(i / 3 - 1)), feature = c + soraCanopyHash2(c) * .9 + .05;
-    // Each crown its own size, measured against its radius, so big crowns win over small ones and overlap them.
+    // Each crown its own size: big crowns stand taller and overlap small ones.
     float r = .42 + .3 * soraCanopyHash(c + 9.1), d = length(q - feature) / r;
-    if (d < best) { best = d; nearest = feature; seed = c; radius = r; }
+    if (d >= 1.) continue;
+    float h = conifer ? 1.9 * r * (1. - d) : r * sqrt(1. - d * d);
+    if (h > best) { best = h; seed = c; centre = feature; radius = r; }
   }
-  // Uphill on this face (its normal from the world position's derivatives), up on the canvas for a bank seen from below.
+  return best;
+}
+// The crowns over a ground point w seen from the camera: their colour (rgb) over the ground's (base), and whether the
+// view ray meets a crown (a). The crowns stand on the ground as a height field, marched along the view ray from the
+// canopy's top down to the ground (relief mapping), so from the road a slope reads as rounded crowns, nearer ones
+// hiding the foot of those behind, rather than as a pattern pressed flat into the ground (seen at a low angle a flat
+// pattern drew as horizontal stripes). All in the world: the crowns hold still as the car moves.
+vec4 soraCrowns(vec3 w, vec3 base, float autumn) {
+  // The ground's normal from the world position's derivatives (up), and uphill on it: up on the canvas for a bank seen
+  // from below, the side its crowns are lit from.
   vec3 n = normalize(cross(dFdx(w), dFdy(w)));
   n *= sign(n.y + 1e-6);
   vec2 uphill = length(n.xz) > .04 ? -normalize(n.xz) : vec2(.6, .8);
-  vec2 o = (q - nearest) / radius;
-  float h = sqrt(max(1. - dot(o, o), 0.));
-  vec3 crown = normalize(vec3(o.x, h * 1.1, o.y)), light = normalize(vec3(uphill.x * .8, 1., uphill.y * .8));
-  float lit = clamp(dot(crown, light), 0., 1.);
-  // Groves of one colour about 40 m across, a little play from crown to crown (one random tone per crown read as dots).
-  vec2 at = nearest * size;
-  float grove = soraCanopyNoise(at / 40. + 13.) * .7 + soraCanopyNoise(at / 13. - 5.) * .3 + (soraCanopyHash(seed + 41.7) - .5) * .14;
-  vec3 tone = conifer ? vec3(.032, .066, .04)
-    : autumn > 0. ? (grove < .42 ? vec3(.42, .055, .02) : grove < .57 ? vec3(.55, .17, .03) : grove < .68 ? vec3(.5, .31, .055) : vec3(.09, .13, .04))
-    : (grove < .4 ? vec3(.06, .11, .035) : grove < .65 ? vec3(.085, .14, .045) : vec3(.11, .16, .05));
-  // Clumps of leaves inside the crown, faded where a scene pixel spans more ground than a clump.
-  float footprint = max(fwidth(p.x), fwidth(p.y));
-  float clump = mix(.5, soraCanopyNoise(p / 1.3) * .6 + soraCanopyNoise(p / .6 + 3.) * .4, 1. - smoothstep(.15, .45, footprint));
-  vec3 leaves = tone * (.3 + 1.25 * lit) * (.78 + .44 * clump) * (.88 + .24 * soraCanopyHash(seed + 3.1));
-  float inside = 1. - smoothstep(.8, 1.05, best + (clump - .5) * .3);
+  // The slope's height shears the lattice a little, so a steep bank's crowns do not stand in columns.
+  vec2 shear = vec2(.35, -.25);
+  vec2 p = w.xz + w.y * shear;
+  // Stands about 60 m across: broadleaf, or narrower, darker conifer.
+  float stand = soraCanopyNoise(p / 60.) * .75 + soraCanopyNoise(p / 21. + 7.) * .25;
+  bool conifer = stand > (autumn > 0. ? .72 : .62);
+  float size = conifer ? 4. : 6.5, lift = size * .8;
+  // March from where the ray enters the canopy's top (a crown at most .72 lattice units tall, 1.37 for a conifer).
+  vec3 view = normalize(w - cameraPosition);
+  float rise = max(-dot(view, n), .03), top = min((conifer ? 1.37 : .72) * lift / rise, 60.);
+  vec2 seed = vec2(0.), centre = vec2(0.);
+  float radius = .5, above = 0., hitT = -1., lastT = top, lastGap = 0.;
+  for (int i = 0; i <= 14; i++) {
+    float t = top * (1. - float(i) / 14.);
+    vec3 at = w - view * t;
+    float height = t * rise;
+    vec3 foot = at - n * height;
+    vec2 s; vec2 c; float r;
+    float h = soraCrownField((foot.xz + foot.y * shear) / size, conifer, s, c, r) * lift;
+    if (height <= h) {
+      // Between the last sample above the crowns and this one, where the ray met the crown's surface.
+      float gap = h - height;
+      hitT = mix(t, lastT, gap / max(gap + lastGap, 1e-4));
+      seed = s; centre = c; radius = r; above = height;
+      break;
+    }
+    lastT = t; lastGap = height - h;
+  }
   // Between the crowns, the shaded understory: the ground's own colour, darkened.
-  return vec4(mix(base * .25 + tone * .08, leaves, inside), inside);
+  if (hitT < 0.) return vec4(base * .25, 0.);
+  vec3 hit = w - view * hitT, foot = hit - n * (hitT * rise);
+  vec2 q = (foot.xz + foot.y * shear) / size, o = (q - centre) / radius;
+  float d = min(length(o), 1.);
+  vec3 normal = conifer ? normalize(vec3(o / max(d, 1e-3) * .9, .5)).xzy : normalize(vec3(o.x, sqrt(max(1. - d * d, 0.)) * 1.1, o.y));
+  // Lit mostly from above (a little from uphill), so every crown keeps a lit top and shaded flanks from any side: lit
+  // from uphill alone, a slope falling away from the road showed the camera only lit faces, a flat bright sheet.
+  vec3 light = normalize(vec3(uphill.x * .35, 1., uphill.y * .35));
+  float lit = clamp(dot(normal, light), 0., 1.);
+  // Groves of one colour about 40 m across, a little play from crown to crown (one random tone per crown read as dots).
+  vec2 grovePoint = centre * size;
+  float grove = soraCanopyNoise(grovePoint / 40. + 13.) * .7 + soraCanopyNoise(grovePoint / 13. - 5.) * .3 + (soraCanopyHash(seed + 41.7) - .5) * .14;
+  vec3 tone = conifer ? vec3(.036, .06, .034)
+    : autumn > 0. ? (grove < .36 ? vec3(.27, .04, .018) : grove < .5 ? vec3(.34, .115, .025) : grove < .6 ? vec3(.31, .2, .045)
+      : grove < .7 ? vec3(.15, .07, .03) : vec3(.06, .095, .035))
+    : (grove < .4 ? vec3(.065, .1, .03) : grove < .65 ? vec3(.09, .125, .036) : vec3(.12, .145, .045));
+  // Clumps of leaves on the crown, faded where a scene pixel spans more ground than a clump; the crown's lower flanks,
+  // down among its neighbours, in their shade.
+  vec2 leafPoint = foot.xz + hit.y * shear;
+  float footprint = max(fwidth(p.x), fwidth(p.y));
+  float clump = mix(.5, soraCanopyNoise(leafPoint / 1.3) * .6 + soraCanopyNoise(leafPoint / .6 + 3.) * .4, 1. - smoothstep(.15, .45, footprint));
+  float peak = (conifer ? 1.9 : 1.) * radius * lift;
+  float shade = mix(.45, 1., smoothstep(0., peak, above + peak * .15));
+  vec3 leaves = tone * (.38 + .95 * lit) * shade * (.78 + .44 * clump) * (.88 + .24 * soraCanopyHash(seed + 3.1));
+  return vec4(leaves, 1.);
 }
 `;
 

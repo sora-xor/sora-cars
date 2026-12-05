@@ -395,6 +395,32 @@ function willowStrands(g: CanvasRenderingContext2D, random: () => number, x0: nu
   }
 }
 
+/**
+ * Round twenty-five (GFX-NATURE): sixteen strands of broad leaves covered the whole willow cell, and a few metres off
+ * every curtain drew as a flat lime rectangle (Sarusawa). The cutscenes hang willows as thin strands in loose bunches
+ * with the far bank showing between them: fifteen fine strands in four bunches, of uneven length, tapering at their
+ * tips. Drawn with its own random stream over the cell (after the original, which keeps the atlas's shared stream and
+ * so every later cell exactly as it was).
+ */
+export const WILLOW_STRANDS_R25 = true;
+function willowBunches(g: CanvasRenderingContext2D, random: () => number, x0: number, y0: number, size: number): void {
+  g.clearRect(x0, y0, size, size);
+  g.lineCap = 'round';
+  const bunches = [.16 + random() * .08, .4 + random() * .08, .62 + random() * .08, .84 + random() * .06];
+  for (let s = 0; s < 15; s++) {
+    const startX = x0 + size * (bunches[s % 4]! + (random() - .5) * .12), sway = (random() - .5) * size * .14;
+    const bottom = y0 + size * (.55 + random() * .42);
+    for (let t = 0; t <= 1; t += .05) {
+      const px = startX + sway * t * t, py = y0 + 4 + (bottom - y0 - 4) * t, v = Math.round(255 * (.66 + random() * .34));
+      g.strokeStyle = `rgb(${v},${v},${v})`; g.lineWidth = size * .013;
+      for (const side of [-1, 1]) {
+        const length = size * (.028 + random() * .022) * (1 - .5 * t);
+        g.beginPath(); g.moveTo(px, py); g.lineTo(px + side * length * .4, py + length); g.stroke();
+      }
+    }
+  }
+}
+
 function pineTuft(g: CanvasRenderingContext2D, random: () => number, x0: number, y0: number, size: number): void {
   // Bundles of long needles in pairs, fanned from short shoots, packed into a ragged rounded mass.
   g.lineCap = 'round';
@@ -488,6 +514,7 @@ function floraAtlas(): THREE.Texture {
   for (let i = 0; i < 4; i++) mapleCluster(g, random, i * 256, 0, 256);
   for (let i = 0; i < 2; i++) cedarSpray(g, random, i * 256, 256, 256);
   for (let i = 2; i < 4; i++) willowStrands(g, random, i * 256, 256, 256);
+  if (WILLOW_STRANDS_R25) { const own = seeded(2509); for (let i = 2; i < 4; i++) willowBunches(g, own, i * 256, 256, 256); }
   for (let i = 0; i < 2; i++) susukiClump(g, random, i * 512, 512, 512);
   for (let i = 0; i < 4; i++) pineTuft(g, random, i * 256, 1024, 256);
   for (let i = 0; i < 4; i++) grassTuft(g, random, i * 256, 1280, 256);

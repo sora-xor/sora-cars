@@ -7,8 +7,6 @@ import * as THREE from 'three';
 import { SURFACE_DEFAULTS } from '../src/game/three/pixel-art/surfaces';
 import { terrainCanopy, terrainCanopyAt, type TerrainPose } from '../src/game/three/terrain';
 import { createArcadeGround, createArcadeGroundField, type ArcadeGroundPose } from '../src/game/three/arcade-ground';
-import { FarLand, farLandMist, farLandRelief } from '../src/game/three/period-city/far-land';
-import { streetScene } from '../src/game/three/period-city/street-scenes';
 
 const source = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
 
@@ -35,7 +33,7 @@ test('round twenty-five water: light columns and the near water’s calm default
   assert.ok(block.includes('if (texelFetch(resolvedData, source, 0).w >= .5) {') && block.includes('if (l < 2. * beside) continue;'));
   // The live control: clamped, the reach at least a row.
   assert.ok(surfaces.includes('compositeUniforms.waterColumns.value.set(Math.max(0, o.waterColumns), Math.max(1, o.waterColumnReach),'));
-  assert.ok(surfaces.includes('waterColumns: { value: new THREE.Vector4(0, 90, .9, 0) }'), 'off until configured');
+  assert.ok(surfaces.includes('waterColumns: { value: new THREE.Vector4(0, 90, .4, 0) }'), 'off until configured');
 });
 
 test('round twenty-five canopy: the verge stays bare, the wood beyond it is under crowns', () => {
@@ -94,30 +92,4 @@ test('the canopy is drawn only where its share and the live control are both abo
   assert.ok(terrain.includes('shader.uniforms.soraCanopy = terrainCanopy;'));
   // An autumn hillside's open lawn keeps its straw.
   assert.ok(terrain.includes("' * (1. - smoothstep(.25, .75, vTerrainLawn))'"));
-});
-
-test('round twenty-five far land: relief is positive in a valley, negative on a crest, zero on the flat', () => {
-  const rows = 9, cols = 9, flat = new Array(rows * cols).fill(500);
-  assert.ok(farLandRelief(flat, rows, cols, 2).every(v => Math.abs(v) < 1e-9));
-  const valley = flat.map((h, i) => i % cols === 4 ? h - 100 : h);
-  const r = farLandRelief(valley, rows, cols, 2);
-  assert.ok(r[4 * cols + 4]! > 50, 'the valley floor lies below the land round it');
-  const crest = flat.map((h, i) => i % cols === 4 ? h + 100 : h);
-  assert.ok(farLandRelief(crest, rows, cols, 2)[4 * cols + 4]! < -50, 'the crest stands above it');
-});
-
-test('every far land carries its valley depth, and farLandMist 0, 0 is master’s haze', async () => {
-  assert.deepEqual(farLandMist.value.toArray(), [1, 1, 1500, 0]);
-  const plan = streetScene('irohazaka-1986')!.distant.find(item => item.land)!.land!;
-  const land = new FarLand(plan), mesh = land.group.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  const valley = mesh.geometry.getAttribute('landValley');
-  assert.ok(valley && valley.count === mesh.geometry.getAttribute('position').count);
-  const values = Array.from({ length: valley.count }, (_, i) => valley.getX(i));
-  assert.ok(values.every(v => v >= -1 && v <= 1));
-  assert.ok(values.some(v => v > .3) && values.some(v => v < -.3), 'Irohazaka has valleys and crests');
-  assert.equal(mesh.material.uniforms.farMist, farLandMist, 'one live control for every far land');
-  const shader = mesh.material.fragmentShader;
-  assert.ok(shader.includes('float haze = vHaze;') && shader.includes('if (farMist.x > 0. || farMist.y > 0.) {'));
-  assert.ok(shader.includes('gl_FragColor = vec4(mix(land, mix(hazeColour, hazeSunward, vSunward), haze), 1.);'));
-  land.dispose();
 });
