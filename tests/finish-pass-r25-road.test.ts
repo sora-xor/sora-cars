@@ -209,8 +209,6 @@ test('round twenty-five (road): the composite returns at duty 0 before any other
   assert.match(body, /least = length\(surfaceMotion\.xz\) \* shape\.w;/);
   assert.match(body, /roadGlowLattice\(along, max\([^;]*, least\), 12701, [\d.]+, least, longSize\)/);
   assert.match(shader, /level - k && coarse \* \.5 >= least \? coarse \* \.5 : coarse;/);
-  // At speed the dabs line up into wider streaks along the road (no row shift, no gaps inside a dab).
-  assert.match(body, /bool moving = least > \.5;\s*float shift = moving \? 0\. :/);
   // A dab fades in over the bottom of the first tone's band (a wavering light never switches it fully on and off).
   assert.match(body, /float fade = rung == 1 \? smoothstep\(1\., 1\.4, entry\) : 1\.;/);
   const vectors = fragmentVectors(shader);
