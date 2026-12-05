@@ -37,7 +37,7 @@ export interface RoadGlowOptions {
 }
 
 export const ROAD_GLOW_DEFAULTS: RoadGlowOptions = {
-  wetRoadGlow: 1, wetRoadGlowGain: 1.5, wetRoadGlowCap: 0.2, wetRoadGlowDuty: 0.4, wetRoadGlowFloor: 0.1, wetRoadGlowSky: 0,
+  wetRoadGlow: 1, wetRoadGlowGain: 2, wetRoadGlowCap: 0.2, wetRoadGlowDuty: 0.5, wetRoadGlowFloor: 0.1, wetRoadGlowSky: 0,
   wetRoadGlowHold: 0.5, wetRoadGlowCells: 5, wetRoadGlowRows: 1.5, wetRoadGlowStretch: 5,
 };
 
@@ -46,7 +46,7 @@ export const ROAD_GLOW_SCALE = 4;
 /** The road's travel along itself wraps at this many metres (a multiple of every stroke length, so the wrap is seamless). */
 export const ROAD_GLOW_PERIOD = 1024;
 /** Low-res rows above (a light's streak runs down from it) and blocks to each side the glow averages. */
-export const ROAD_GLOW_REACH = { rows: 24, side: 3 } as const;
+export const ROAD_GLOW_REACH = { rows: 24, side: 2 } as const;
 
 /** The glow target's size for an art grid: a quarter each way plus one row of settings. */
 export function roadGlowSize(artWidth: number, artHeight: number): { width: number; height: number } {
@@ -183,6 +183,9 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   float shift = artHash01(ivec3(int(row), longLevel, 12703)) * 64.;
   float column = roadGlowLattice(across + shift, cellMetres * shape.x, 12707, 0., wideSize);
   ivec3 key = ivec3(int(row), int(column), 12709 + longLevel * 32 + int(floor(log2(wideSize * 64.) + .5)));
+  // A dab covers its own stretch of its cell (40-100%): separate marks with asphalt between, not abutting bricks.
+  float inside = fract((across + shift) / wideSize);
+  if (inside < .3 * artHash01(key + ivec3(0, 0, 3)) || inside > 1. - .3 * artHash01(key + ivec3(0, 0, 4))) return vec3(0.);
   float roll = artHash01(key), tone = artHash01(key + ivec3(0, 0, 1));
   // The mirrored light eased to the cap: a dim street still lays its low tones, a bright one never a streak's.
   float lit = stroke.w * (1. - exp(-light / max(stroke.w, 1e-4)));
