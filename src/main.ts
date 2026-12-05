@@ -17,6 +17,7 @@ import './ui/car-builder.css';
 import { MusicStore } from './ui/music-store';
 import { readSceneReadiness, sceneDownloadMarkup, ScenePreparationCover, updateSceneDownloadProgress } from './ui/scene-preparation';
 import { CONTROL as C, LIVERIES, RULES, TRACKS } from './game/rules';
+import { RaceMusic } from './game/race-music';
 import { applyReplayDnf, botControl, copyRace, createRace, raceFinished, rankCars, stepRace, type RaceState } from './game/engine';
 import { GARAGE_RULES, isGarageReplay, localReplayState, validateLocalReplay, type LocalReplay } from './game/garage-replay';
 import { garageBotControl } from './game/garage-ai';
@@ -119,6 +120,9 @@ let spectator: RaceSpectator | null = null;
 const keys = new Set<string>(), touch = new Set<string>();
 const drivingKeys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyX']);
 const audio = new GameAudio(); audio.musicEnabled = true; audio.setVolumes(prefs.music / 100, prefs.effects / 100); audio.setTrack(trackId);
+// OST: the course song cut for the race (GO on the downbeat, last-lap finale, a landing for the placing) and each screen's own song.
+const raceMusic = new RaceMusic(audio, () => ({ view, trackId, preparing: localScenePreparing, countdown, replay: replay !== null, live: networkRace !== null || spectator !== null,
+  race: currentRace, player: playerSlot, lapMm: () => drawnCourse().lapLength * 1000, laps: drawnCourse().laps }));
 function unlockAudio(): void {
   if (audio.context?.state !== 'running') void audio.unlock().catch(() => { /* Retry on the next user gesture. */ });
 }
@@ -364,7 +368,7 @@ function startPractice(imported?: LocalReplay): void {
   controls = 0; lastSoundTick = 0; lastSoundContactTick = -1;
   spectator?.close(); spectator = null;
   networkRace?.stop(); networkRace = null; predictedRace = null;
-  replay = imported ?? null; trackId = imported?.trackId ?? trackId; audio.setTrack(trackId);
+  replay = imported ?? null; trackId = imported?.trackId ?? trackId; raceMusic.startRace(trackId, storyRun === null ? null : CHAPTERS[storyRun]!.id);
   raceNames = imported ? [...imported.names] : storyRun !== null ? storyGrid(storyRun) : [...names];
   playerSlot = imported ? Math.max(0, imported.names.indexOf('YOU')) : 6;
   currentRace = createRace(trackId, raceNames.length); skins = imported ? [...imported.skins] : currentRace.cars.map(c => c.slot === playerSlot ? carId : (c.slot + 1) % 6);
@@ -446,6 +450,7 @@ function playerControls(): number {
 }
 function update(dt: number): void {
   elapsed += dt;
+  raceMusic.frame();
   if (view === 'street') { controls = playerControls(); street.update(dt, controls); return; }
   if (view === 'garage' || ['settings', 'history', 'results', 'story', 'cutscene', 'pit', 'shop', 'custom', 'tuning', 'proofs', 'prove', 'soundtrack'].includes(view)) return;
   if (view === 'race') {
@@ -879,7 +884,7 @@ window.render_game_to_text = () => {
     track: TRACKS[trackId]!.name, tick: currentRace.tick, countdown: Math.max(0, countdown),
     coordinates: 'progress:mm along track; x:mm rightward from road center; speed:mm/tick;30Hz',
     names: raceNames, playerSlot, player: currentRace.cars[playerSlot], cars: currentRace.cars, position: raceResultPlaces(currentRace).get(playerSlot),
-    controls, gamepadActive, music: audio.musicEnabled, musicState: audio.musicState, drivingSound: audio.driveState,
+    controls, gamepadActive, music: audio.musicEnabled, musicState: audio.musicState, raceMusic: raceMusic.state, drivingSound: audio.driveState,
     environment: { rain: environment.rain, wind: environment.wind, contacts: environmentContacts(currentRace),
       nearby: environment.objects.filter(object => Math.abs(object.progress - currentRace.cars[playerSlot]!.progress) < 100000) },
     network: chain.state.phase, stakeEnabled: chain.canStake, previousView, street: streetState,
