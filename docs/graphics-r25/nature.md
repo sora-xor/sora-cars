@@ -24,7 +24,9 @@ Read at native size against iroha-wide, sunrise-wide, harbor-wide, nara-wide, ai
 
 ### Light columns on open water, with the near water calmed (`pixel-art/surfaces.ts`, composite)
 
-**What it does.** Each water cell searches straight up its screen column for the shore, up to 240 rows. It then looks
+**What it does.** Each water cell searches straight up its screen column for the shore: the first cell that is not
+water and is either sky or farther away than the water. A rail, a pier or a car in front of the water is passed over.
+The search covers up to 240 rows, stopping at twice the reach, past which no column can run. It then looks
 along the bank above the shore for the brightest light: 40 samples, in the cell's own column and in its neighbours
 once the water is far enough below the shore. A ripple wobble moves those samples sideways from row to row. The cell
 then lights a horizontal dash in that light's hue, warmed 30% toward gold.
@@ -48,6 +50,14 @@ water reads deep and dark between the columns.
 
 With `waterColumns: 0, waterCalm: 0` the shader takes master's path exactly. The glint share multiplies by 1, and the
 column block is skipped.
+
+**Cost.** The block runs per art cell, on water cells only, and does at most about 720 texel fetches in the worst
+case. Most cells skip the work:
+- A cell whose dash threshold can never be met skips both searches. This covers the 20% of cells at or above 0.8, and
+  every cell whose best possible level could not light it.
+- The shore search stops at twice the reach.
+
+Both early exits leave the output unchanged. The measured frame cost is in `output/dec05/nature/notes.md`.
 
 **Shared-file footprint.** Four SurfaceOptions fields and one SURFACE_DEFAULTS line. One uniform, which keeps the
 fragment-uniform budget test passing. One configure line, one changed glint line and the column block.

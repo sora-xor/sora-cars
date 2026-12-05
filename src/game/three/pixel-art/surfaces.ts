@@ -2882,36 +2882,47 @@ void composite() {
     float span = 1. + floor(artHash01(ivec3(row, 79, 9611)) * 4.);
     float shift = artHash01(ivec3(row, 83, 9613)) * span;
     float pick = artHash01(ivec3(int(floor((float(cell.x) + shift) / span)), row, 9619));
+    // The shore: the first cell up the column that is not water and lies beyond this water (a rail, a pier or a car in
+    // front of the water is passed over). No column runs past twice the reach, so the search stops there; no dash is
+    // lit at or above .8 (below), so most cells skip the search.
     int shore = -1;
-    if (pick < .82) for (int k = 1; k <= 240; k++) {
+    if (pick < .8) for (int k = 1; k <= 240; k++) {
       int y = cell.y + k;
-      if (y >= int(artSize.y)) break;
-      if (artWaterShare(ivec2(cell.x, y)) <= .5) { shore = y; break; }
+      if (y >= int(artSize.y) || float(k) > 2. * waterColumns.y) break;
+      if (artWaterShare(ivec2(cell.x, y)) > .5) continue;
+      vec4 beyond = texelFetch(resolvedData, ivec2(cell.x, y), 0);
+      if (beyond.w >= .5 || beyond.x > depth) { shore = y; break; }
     }
     if (shore > 0) {
       float below = float(shore - cell.y);
       // The row's ripple: a smooth sideways shift that grows toward the camera, so a column wavers instead of
       // standing as a ruled bar, and widens as near ripples do.
       float wobble = (artValueNoise(vec3(float(cell.y) * .41, 7., 0.), 9623) - .5) * 2. * (.8 + below / 30.);
-      int jx = int(floor(wobble + .5)), wide = below > 45. ? 1 : 0;
+      int wx = int(floor(wobble + .5)), wide = below > 45. ? 1 : 0;
+      // A wide light (a lit window band, a shop front) breaks into a few upright streaks with water between, and a
+      // few whole rows of each column go dark (the ripples' troughs), as the cutscenes break every column.
+      float streaks = mix(.35, 1., smoothstep(.32, .62, artValueNoise(vec3(float(cell.x + wx) / 2.5, 0., 0.), 9631)));
+      float trough = step(.22, artHash01(ivec3(row, (cell.x + wx) >> 2, 9637)));
+      // The most a dash here can reach (a light at full level that runs the full twice-reach): look for one only below it.
+      float most = .8 * streaks * trough * (1. - smoothstep(0., 1., below / (2. * waterColumns.y)));
       vec3 light = vec3(0.);
       // The least lamp light rises by day, as the wet road's columns' thresholds do (columnDay: 1 at night).
       float least = waterColumns.z * columnDay, best = 0.;
-      for (int dx = -1; dx <= 1; dx++) {
+      if (pick < most) for (int dx = -1; dx <= 1; dx++) {
         if (abs(dx) > wide) continue;
-        int sx = cell.x + jx + dx;
+        int sx = cell.x + wx + dx;
         if (sx < 0 || sx >= int(artSize.x)) continue;
         for (int k = 0; k < 40; k++) {
-          ivec2 source = ivec2(sx, shore + (k < 16 ? k : 16 + (k - 16) * 2));
-          if (source.y >= int(artSize.y)) break;
-          vec3 c = texelFetch(resolvedColor, source, 0).rgb;
+          ivec2 bank = ivec2(sx, shore + (k < 16 ? k : 16 + (k - 16) * 2));
+          if (bank.y >= int(artSize.y)) break;
+          vec3 c = texelFetch(resolvedColor, bank, 0).rgb;
           float l = artLuminance(c) * surfaceExposure;
           if (l <= best || l <= least) continue;
           // The painted sky's own lights (a far city's windows over the horizon, Honmoku's) count only as points
           // brighter than the sky three cells to either side: an evening sky's broad glow never drops a column.
-          if (texelFetch(resolvedData, source, 0).w >= .5) {
-            float beside = max(artLuminance(texelFetch(resolvedColor, artClamp(source + ivec2(3, 0)), 0).rgb),
-              artLuminance(texelFetch(resolvedColor, artClamp(source - ivec2(3, 0)), 0).rgb)) * surfaceExposure;
+          if (texelFetch(resolvedData, bank, 0).w >= .5) {
+            float beside = max(artLuminance(texelFetch(resolvedColor, artClamp(bank + ivec2(3, 0)), 0).rgb),
+              artLuminance(texelFetch(resolvedColor, artClamp(bank - ivec2(3, 0)), 0).rgb)) * surfaceExposure;
             if (l < 2. * beside) continue;
           }
           best = l; light = c;
@@ -2922,10 +2933,6 @@ void composite() {
         // runs out: the dash's own threshold against the fading level.
         float run = below / (waterColumns.y * clamp(sqrt(best / least) * .6, .5, 2.));
         float level = smoothstep(least, 2. * least, best) * (1. - smoothstep(0., 1., run));
-        // A wide light (a lit window band, a shop front) breaks into a few upright streaks with water between, and a
-        // few whole rows of each column go dark (the ripples' troughs), as the cutscenes break every column.
-        float streaks = mix(.35, 1., smoothstep(.32, .62, artValueNoise(vec3(float(cell.x + jx) / 2.5, 0., 0.), 9631)));
-        float trough = step(.22, artHash01(ivec3(row, (cell.x + jx) >> 2, 9637)));
         // The light's own hue, a little warmer (the cutscenes paint every lamp's column gold, a pale window's included),
         // at a share of its light (capped: a white-hot core mirrors as a pale dash, not a slab).
         vec3 hue = mix(light / max(artLuminance(light), 1e-6), vec3(1., .62, .3) / .6777, .3);

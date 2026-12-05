@@ -21,7 +21,13 @@ test('round twenty-five water: light columns and the near water’s calm default
   assert.ok(block.length > 200, 'the column block sits before the lane-paint mask');
   assert.ok(block.includes('reflection = max(reflection, hue * glow);'));
   // In the painted sky only points (a far city's lights) drop columns, never the evening sky's broad glow.
-  assert.ok(block.includes('if (texelFetch(resolvedData, source, 0).w >= .5) {') && block.includes('if (l < 2. * beside) continue;'));
+  assert.ok(block.includes('if (texelFetch(resolvedData, bank, 0).w >= .5) {') && block.includes('if (l < 2. * beside) continue;'));
+  // A rail, pier or car in front of the water is not its shore: only the sky or something beyond the water is.
+  assert.ok(block.includes('if (beyond.w >= .5 || beyond.x > depth) { shore = y; break; }'));
+  // Still dashes under still lights: nothing in the block reads the clock or the frame.
+  assert.ok(!/artTime|frameIndex|uTime/.test(block), 'the columns do not depend on time');
+  // WebGL 2 loops with constant bounds; the reach only breaks out early.
+  assert.ok(block.includes('for (int k = 1; k <= 240; k++) {') && block.includes('for (int k = 0; k < 40; k++) {'));
   // The live control: clamped, the reach at least a row.
   assert.ok(surfaces.includes('compositeUniforms.waterColumns.value.set(Math.max(0, o.waterColumns), Math.max(1, o.waterColumnReach),'));
   assert.ok(surfaces.includes('waterColumns: { value: new THREE.Vector4(0, 90, .4, 0) }'), 'off until configured');
