@@ -173,15 +173,21 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   // On the asphalt: along the road from the travel (whole metres and fraction), across from the lateral anchoring.
   vec3 rel = world - artCameraWorld[3].xyz;
   float across = dot(rel, groundAcross.xyz) + groundAcross.w;
-  float along = dot(rel, vec3(groundAcross.z, 0., -groundAcross.x)) + stroke.x + stroke.y;
-  float cellMetres = max(artCellWorldSize(depth), 1e-4);
+  float ahead = dot(rel, vec3(groundAcross.z, 0., -groundAcross.x));
+  float along = ahead + stroke.x + stroke.y;
+  // Sizes from the distance ahead of the world point (along) and of its row's centre (across), not from the cell's
+  // depth: a camera bobbing by a fraction of a cell re-split strokes back and forth (A-B-A), and a row's dabs share one
+  // width. The along footprint of a cell grows as distance over the camera's height (cosine floor .08).
+  float reach = max(ahead, .5), height = max(artCameraWorld[3].y - world.y, .3);
   // A stroke is at least a few frames of the camera's travel long (surfaceMotion is per 60 Hz frame), so a stroke and
   // the gap after it each cover several frames: they stream past, never strobe.
   float longSize, wideSize, least = length(surfaceMotion.xz) * shape.w;
-  float row = roadGlowLattice(along, max(cellMetres / max(cosine, .08) * shape.y, least), 12701, ${ROAD_GLOW_PERIOD * 64}., least, longSize);
+  float row = roadGlowLattice(along, max(artCellWorldSize(reach) * min(reach / height, 12.5) * shape.y, least), 12701,
+    ${ROAD_GLOW_PERIOD * 64}., least, longSize);
+  float centre = max(ahead + (floor(along / longSize) + .5) * longSize - along, .5);
   int longLevel = int(floor(log2(longSize * 64.) + .5));
   float shift = artHash01(ivec3(int(row), longLevel, 12703)) * 64.;
-  float column = roadGlowLattice(across + shift, cellMetres * shape.x, 12707, 0., 0., wideSize);
+  float column = roadGlowLattice(across + shift, artCellWorldSize(centre) * shape.x, 12707, 0., 0., wideSize);
   ivec3 key = ivec3(int(row), int(column), 12709 + longLevel * 32 + int(floor(log2(wideSize * 64.) + .5)));
   // A dab covers its own stretch of its cell (40-100%): separate marks with asphalt between, not abutting bricks.
   float inside = fract((across + shift) / wideSize);
