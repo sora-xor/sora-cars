@@ -524,7 +524,8 @@ export interface SurfaceOptions {
    * `waterColumnReach` the rows a bright light's column runs toward the camera, `waterColumnLight` the least light
    * (exposure-scaled luminance, at night; raised by day as the wet road's column thresholds are) that counts as a
    * lamp, `waterCalm` the share of the round-17 sky glints taken out of the near water (0 keeps them all), so near
-   * water reads deep and dark between the columns.
+   * water reads deep and dark between the columns. Off by default (0, 0): the change is under 1% of a full frame, not
+   * visible at sheet size; the tuned values are 1, 90, 0.4 and 0.6 (docs/graphics-r25/nature.md).
    */
   waterColumns: number;
   waterColumnReach: number;
@@ -660,8 +661,8 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
   lampColumnCore: 1.6, lampColumnEdge: 0.6, lampColumnFringe: 0.25, columnBreak: 0,
   groundSpeedStart: 0.15, groundSpeedFull: 0.5, groundSpeedMottle: 0.7, groundRowOctave: 0.5,
   groundFarStart: 35, groundFarEnd: 80, groundFarCalm: 0.85, groundPaintCap: 1.5, wetPatchCap: 6, wetMirrorFloor: 0.06, waterGlint: 0.24, waterGlintLight: 0.75,
-  // Round twenty-five (GFX-NATURE): light columns on open water, the near water calmed.
-  waterColumns: 1, waterColumnReach: 90, waterColumnLight: 0.4, waterCalm: 0.6,
+  // Round twenty-five (GFX-NATURE): light columns on open water, the near water calmed (off; tuned at 1 and 0.6).
+  waterColumns: 0, waterColumnReach: 90, waterColumnLight: 0.4, waterCalm: 0,
   sparkleKeyDry: 0.15, oilHazards: 1,
   foliageTurns: 0.6, foliageClumpCells: 5, foliageClumpOffset: 1.5, foliageHysteresis: 0.12, foliageSmooth: 0.8, foliageMemory: 0,
   groundScroll: 0, groundScrollSpread: 0.5, groundScrollHold: 1, groundScrollStep: 1, groundScrollTurn: 0, temporalScrollShift: 0, groundSlideLengthen: 0,

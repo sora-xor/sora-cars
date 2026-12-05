@@ -1328,7 +1328,8 @@ export class RaceWorld {
         // the road (Wakakusa-yama's summit lawns) grows straw-coloured grass instead.
         this.slope = createSlopeTerrain(course.poses, [], wooded, !course.storySummer && scene?.trees?.kind === 'momiji' ? 1 : 0, (p, side) => districtAt(p, side) === 'park');
         this.road.add(this.slope.group);
-      } else if (open.some(run => run.district === 'forest')) this.road.add(createTerrain(course.poses, 2, (p, side) => districtAt(p, side < 0 ? -1 : 1) !== 'forest'));
+      } else if (open.some(run => run.district === 'forest')) this.road.add(createTerrain(course.poses, 2, (p, side) => districtAt(p, side < 0 ? -1 : 1) !== 'forest',
+        !course.storySummer && scene?.trees?.kind === 'momiji' ? 'autumn' : 'summer'));
       this.cityGround = createGroundHeightSampler(urbanGround);
       // The city ground is clipped out of Nara's forest hills. Only vegetation samples those slopes; lots and
       // roadside structures keep the urban sampler, and the park's grazed lawns remain open.

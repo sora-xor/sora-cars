@@ -1,7 +1,8 @@
 # Graphics round 25 — nature (GFX-NATURE, December 5, 2026)
 
-Mountains, harbour, parks, water and landmarks. Branch `claude/dec05-gfx-nature`. Every kept change sits behind a
-switch whose off value reproduces master's frame. The before | after | target sheets are in the worktree's
+Mountains, harbour, parks, water and landmarks. Branch `claude/dec05-gfx-nature`. Every change sits behind a switch
+whose off value reproduces master's frame. A change is on by default only if it is obvious in a full frame at sheet
+size (760 px cells), without zooming. The before | after | target sheets are in the worktree's
 `output/dec05/nature/` folder.
 
 ## What the cutscenes have that our frames lacked
@@ -22,7 +23,68 @@ Read at native size against iroha-wide, sunrise-wide, harbor-wide, nara-wide, ai
 
 ## Changes (kept, default on)
 
+### Forest canopy on the banks (`terrain.ts`, `arcade-ground.ts`)
+
+**What it does.** Beyond the verge, the banks' ground colour becomes a painted tile of tree crowns. The share is the
+`terrainCanopy` vertex attribute: 0 up to 18 m past the road edge (where the Arcade banks begin), rising to 1 at
+34 m. The tile is a 512² canvas built once per season at load (`canopyTile`):
+- 150 crowns, each with a dark skirt, a body lit from the upper left and 9 leaf clumps;
+- 30% dark conifer spires (18% in autumn) over a dark understory;
+- summer greens, or in autumn crimson, orange and gold among green.
+
+It repeats every 36 m (`CANOPY_TILE`) and is mapped by world position from three sides, weighted by the smooth vertex
+normal. It lives in the world, so it cannot slide, smear or shimmer with the view.
+
+**Where it applies.**
+- The Arcade banks (Hakone, Nikko) and the forest banks of `createTerrain`, which are summer.
+- The autumn city routes' wooded hills (Iimoriyama, Keage), which take the autumn tile (world.ts passes the season).
+- The switchback hillsides (slope terrain) and the Arcade level strip carry no canopy code at all. Their open lawns and
+  litter are what the repaints show.
+
+**Switch.** `terrainCanopy.value` (live; 0 is master's ground exactly). The ground material gets a separate program
+(`-canopy` cache key) only where the canopy is built in.
+
+**Result.** At Hakone at night, the purple moss plane behind the wall becomes a dark green mass of crowns. On Nikko's
+right-hand bank, the bare brown slope becomes wooded. Moving at 40 m/s, A-B-A flicker on the banks is unchanged
+(0.04% at Hakone and 0.01% at Nikko, off and on).
+
+**Cost.**
+- No new draws or triangles.
+- One float attribute per bank vertex, one sampler, three texture fetches per bank pixel, and two 512² textures.
+- Paired in-page frame time, canopy on minus off: +0.22 ms at Hakone (19.0 ms), +0.13 ms at Nikko (23.1 ms) and
+  −0.02 ms on Irohazaka's slope (noise).
+
+**Evidence.**
+- `output/dec05/nature/sheet-canopy.png` (full frames, off | on | target).
+- `output/dec05/nature/sheet-canopy-native.png` (native crops).
+- `output/dec05/nature/canopy-motion/` (moving frames).
+
+### Willows as thin strands in bunches (`period-city/flora.ts`, flora atlas)
+
+**What it does.** The two willow cells of the flora atlas are redrawn after the original strands. They now hold 15
+fine strands in 4 loose bunches, of uneven length, with leaves tapering toward the tips, and the bank shows between
+them. The original strands still draw first and consume the atlas's shared random stream, so every later atlas cell
+is identical to master's.
+
+**Switch.** The atlas is baked once, so the switch is the module constant `WILLOW_STRANDS_R25` (false is master's
+atlas).
+
+**Evidence.** The baseline came from the untouched worktree, compared with the change.
+`output/dec05/nature/sheet-willows.png` (Sarusawa; master | after | target, with native crops).
+
+## Behind a switch, off by default
+
 ### Light columns on open water, with the near water calmed (`pixel-art/surfaces.ts`, composite)
+
+**Why off.** At native crops the columns are right: dark water with broken gold dashes under the far bank's lights,
+closest at Sarusawa. In full frames they change under 1% of the pixels, because the open water is a thin band
+behind a rail:
+- Honmoku: 0.59% at the tuned values, 0.93% at three times the strength and 2.4 times the reach.
+- Sarusawa: 0.31%.
+- The Okazaki canal: 0.13%.
+
+Pushed that hard, Honmoku's many lights merge into a sheet of cream confetti rather than columns. So they are not
+obvious at sheet size. Turning them on is the user's call (`waterColumns: 1, waterCalm: 0.6`).
 
 **What it does.** Each water cell searches straight up its screen column for the shore: the first cell that is not
 water and is either sky or farther away than the water. A rail, a pier or a car in front of the water is passed over.
@@ -42,13 +104,13 @@ then lights a horizontal dash in that light's hue, warmed 30% toward gold.
 **The near water.** `waterCalm` takes 60% of round 17's sky glints out of the water nearer than 25–160 m, so the near
 water reads deep and dark between the columns.
 
-**Switches.** These are live PixelArtOptions:
-- `waterColumns` (1; 0 is off)
+**Switches.** These are live PixelArtOptions. The defaults are off; the tuned values are in brackets:
+- `waterColumns` (0; tuned 1)
 - `waterColumnReach` (90 rows)
 - `waterColumnLight` (0.4)
-- `waterCalm` (0.6; 0 keeps every glint)
+- `waterCalm` (0; tuned 0.6, which takes 60% of the glints out)
 
-With `waterColumns: 0, waterCalm: 0` the shader takes master's path exactly. The glint share multiplies by 1, and the
+With `waterColumns: 0, waterCalm: 0` (the defaults) the shader takes master's path exactly. The glint share multiplies by 1, and the
 column block is skipped.
 
 **Cost.** The block runs per art cell, on water cells only, and does at most about 720 texel fetches in the worst
@@ -57,26 +119,19 @@ case. Most cells skip the work:
   every cell whose best possible level could not light it.
 - The shore search stops at twice the reach.
 
-Both early exits leave the output unchanged. The measured frame cost is in `output/dec05/nature/notes.md`.
+Both early exits leave the output unchanged. Moving at 40 m/s, A-B-A flicker on the water is unchanged (Honmoku
+0.12% off, 0.11% on; Sarusawa 7.46% and 7.49%, which is master's round-17 glints).
 
 **Shared-file footprint.** Four SurfaceOptions fields and one SURFACE_DEFAULTS line. One uniform, which keeps the
 fragment-uniform budget test passing. One configure line, one changed glint line and the column block.
 
-**Evidence.** `output/dec05/nature/sheet-water.png` (Honmoku, Sarusawa, Aizu moat and Okazaki canal; off | on |
-target) and `output/dec05/nature/sheet-water-native.png` (native crops).
+**Evidence.** `output/dec05/nature/sheet-water.png` (full frames: off | tuned | three times | target) and
+`output/dec05/nature/sheet-water-native.png` (native crops).
 
-### Willows as thin strands in bunches (`period-city/flora.ts`, flora atlas)
+## Mood check
 
-**What it does.** The two willow cells of the flora atlas are redrawn after the original strands. They now hold 15
-fine strands in 4 loose bunches, of uneven length, with leaves tapering toward the tips, and the bank shows between
-them. The original strands still draw first and consume the atlas's shared random stream, so every later atlas cell
-is identical to master's.
-
-**Switch.** The atlas is baked once, so the switch is the module constant `WILLOW_STRANDS_R25` (false is master's
-atlas).
-
-**Evidence.** The baseline came from the untouched worktree, compared with the change.
-`output/dec05/nature/sheet-willows.png` (Sarusawa; master | after | target, with native crops).
+`output/dec05/nature/sheet-moods.png`: all switches off against the defaults, at Irohazaka at dawn, midday and the
+summit, Aizu's Iimoriyama in rain, the Okazaki canal at dusk and Nara Park. Only the canopied banks differ.
 
 ## Tried and dropped
 
@@ -88,22 +143,29 @@ atlas).
     Park's hillside it smeared into horizontal red streaks at grazing angles, and that target is an open lawn with
     litter and standing maples, not a canopy.
   - **Why dropped.** The cost per bank pixel was too high for that result on a GPU-bound frame.
-  - **Evidence.** `output/dec05/nature/sheet-canopy-dropped.png`. The patch is kept for a later round in
-    `output/dec05/nature/dropped-canopy.patch`.
+  - **Evidence.** The patch is kept in `output/dec05/nature/dropped-canopy.patch`. The world-space crown tile above
+    replaced it.
 - **Far-land valley mist** (`period-city/far-land.ts`, a per-vertex valley-depth mist). It was not visible on any
   sheet, so it was reverted.
+- **Far ranges as geometry** (`period-city/far-land.ts`, `world.ts`).
+  - **How it worked.** Rings of ridge strips at 900–6000 m, coloured per vertex: each nearer ridge was darker, with
+    mist pooled in the valleys between ridges and a few village lights.
+  - **Result.** Four rounds (`far1/` to `far4/`). At every mountain course the real terrain and FarLand hid the rings.
+    Where they did show, they read as a flat lake-like band. Irohazaka changed 2.7% of pixels, too little to see.
+  - **Why dropped.** Not visible, and wrong where visible. The patch is in
+    `output/dec05/nature/dropped-far-ranges.patch`.
 
 ## Open gaps (ranked)
 
-1. **Wooded slopes still read as bare ground behind sparse trees** (Hakone and Nikko banks, Irohazaka's plateau).
-   - The canopy patch is a start. It needs a way to stand up at grazing angles, perhaps instanced crown cards or a
-     cheaper 2-layer parallax.
-   - It must stay off open lawns.
-   - Its frame cost must be measured.
-2. **Far ranges** still fade evenly into one wedge. Value steps and mist between the ridges would help. This is shared
-   with GFX-LIGHT's aerial stage and `skyline.ts`, which belongs to CITY.
-3. **Conifers** are teal cards. The tint, `CEDAR_TINT`, is in `street.ts`, which belongs to CITY.
-4. **The Nara basin** shows a false-water horizon (a pale streak on the far land at Nara Park), and the Aizu moat runs
+1. **The canopy is flat paint.** Its crowns have no silhouette against the sky or the bank's top edge. The next step
+   is a row of instanced low-poly crowns along each bank's top edge. Irohazaka's plateau (slope terrain) has no
+   canopy, by choice: its targets are open.
+2. **Far ranges** still fade evenly into one wedge. Geometry rings were hidden by the real terrain, so value steps
+   probably belong in FarLand's own shader, or in GFX-LIGHT's aerial stage and `skyline.ts`, which belongs to CITY.
+3. **Water reflections** are right at native size and invisible in a full frame. Making them read needs framings that
+   show more water, or a stronger, calmer mirror. The latter is a design call.
+4. **Conifers** are teal cards. The tint, `CEDAR_TINT`, is in `street.ts`, which belongs to CITY.
+5. **The Nara basin** shows a false-water horizon (a pale streak on the far land at Nara Park), and the Aizu moat runs
    too far. Both need a geography check before any change.
-5. **Keiryū-bashi's rails.** Codex cites Kyoto City records for vermilion rails. This is unverified, so the rails were
+6. **Keiryū-bashi's rails.** Codex cites Kyoto City records for vermilion rails. This is unverified, so the rails were
    left as they are.
