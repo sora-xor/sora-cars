@@ -13,11 +13,11 @@ import { buildLot, SHOP_BOARD_WORDS } from '../src/game/three/period-city/buildi
 import { CityMeshBuilder, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { boardSize, FASCIA_BOARD_WORDS, KERB_TRADE_WORDS, kerbSigns, kerbWord, shortWord, tenantWords, UPSTAIRS_WORDS } from '../src/game/three/period-city/kerb-signs';
 import { createPeriodCityLayout, periodCityGroundCut, periodCityOpenRuns, type PeriodDistrict, type PeriodLot, type PeriodSide, type PeriodTypology } from '../src/game/three/period-city/layout';
-import { KERB_PROFILE, POOL_CURB_GAP, POOL_DEEPEST, POOL_KERB_EXACT, POOL_KERB_SAG, POOL_OVERHANG, POOL_PIECE, poolKerb, poolKerbPieces, roadEdgeAt, roadEdgeKinks, shopPool,
+import { KERB_PROFILE, POOL_CURB_GAP, POOL_DEEPEST, POOL_KERB_EXACT, POOL_KERB_SAG, POOL_OVERHANG, POOL_PIECE, poolBays, poolKerb, poolKerbPieces, poolRuns, roadEdgeAt, roadEdgeKinks, shopPool,
   shopPoolLight, shopPoolMaterial, shopPools, type PoolRoad } from '../src/game/three/period-city/shop-light';
 import { SHOP_PEOPLE, SHOP_ROOM_DECLARATIONS, SHOP_ROOM_KINDS, SHOP_ROOM_LEAST_WIDTH, SHOP_ROOM_TRACE, SHOP_ROOM_WINDOW, shopRoom, shopRoomDay, shopRoomFit, shopRoomKind }
   from '../src/game/three/period-city/shop-rooms';
-import { LOBBY_TILE_TALLEST, SHOP_TILES, shopArt, shopTileLayout } from '../src/game/three/period-city/shop-tiles';
+import { LOBBY_TILE_TALLEST, SHOP_TILES, shopArt, shopTileIndex, shopTileLayout, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
 import { COMMON_VERTICAL_SIGNS, fasciaTitle, printSlice, SIGN_COUNTS, SIGN_REGIONS, signIndex, signPrint, verticalIndex, verticalWord, verticalWordSlice } from '../src/game/three/period-city/signs';
 import { SPRITE_CELL, spriteRow } from '../src/game/three/period-city/street-sprites';
 import { WINDOW_DUSK, WINDOW_LADDER, WINDOW_SASH, WINDOW_TREATMENTS, windowDuskLift, windowDuskWeight, windowLook } from '../src/game/three/period-city/materials';
@@ -75,7 +75,7 @@ test('round twenty-five city: the defaults, and the rooms\' off value is round 2
   // Uniforms wired to the live values; the program's cache key moved with the shader.
   for (const name of ['cityShopRoom = shopRoom', 'cityShopRoomFit = shopRoomFit', 'cityShopRoomDay = shopRoomDay', 'cityShopPeopleReady = shopPeopleLoaded'])
     assert.ok(materials.includes(`shader.uniforms.${name}`), name);
-  assert.ok(materials.includes("'period-city-shop-fronts-v12'"));
+  assert.ok(materials.includes("'period-city-shop-fronts-v13'"));
   const index = await source('game/three/period-city/index.ts');
   assert.ok(index.includes('get shopRoom(): THREE.Vector4 { return shopRoom.value; }'));
   assert.ok(index.includes('get shopRoomFit(): THREE.Vector3 { return shopRoomFit.value; }'));
@@ -84,11 +84,17 @@ test('round twenty-five city: the defaults, and the rooms\' off value is round 2
 test('round twenty-five city: derivatives only in uniform control flow, the back wall read with explicit gradients', () => {
   // srRoomColour runs inside the room branch: no screen derivatives there, its antialiasing comes from the trace's footprint.
   assert.ok(!/\b(dFdx|dFdy|fwidth)\b/.test(SHOP_ROOM_DECLARATIONS));
-  assert.ok(SHOP_ROOM_DECLARATIONS.includes('textureGrad(tex, back, backDx * .7071, backDy * .7071)'));
+  // GFX-CITY-2 (merged-round review): the back wall read at the gradients its caller scaled by the frame's mip bias.
+  assert.ok(SHOP_ROOM_DECLARATIONS.includes('textureGrad(tex, back, backDx, backDy)'));
   const branch = SHOP_ROOM_TRACE.indexOf('if (srInside) {');
   assert.ok(branch > 0);
   assert.ok(!/\b(dFdx|dFdy|fwidth)\b/.test(SHOP_ROOM_TRACE.slice(branch)), 'no derivative inside the branch');
-  assert.ok(SHOP_ROOM_TRACE.slice(0, branch).includes('vec2 srBackDx = dFdx(srBackUv), srBackDy = dFdy(srBackUv);'));
+  // Only first derivatives, each of a varying (GLSL ES leaves a derivative of a value built from derivatives undefined):
+  // the back wall's gradients are worked out from them, not taken with dFdx again.
+  const derivatives = [...SHOP_ROOM_TRACE.matchAll(/\b(?:dFdx|dFdy|fwidth)\(([^()]*)\)/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(derivatives)].sort(), ['srP', 'vMapUv']);
+  assert.equal(derivatives.length, SHOP_ROOM_TRACE.match(/\b(?:dFdx|dFdy|fwidth)\b/g)!.length, 'every derivative of a plain name');
+  assert.ok(SHOP_ROOM_TRACE.includes('vec2 srBackDx = (srLx + srDepthM * (srDx.xy * srIn + srD.xy * srDx.z * srInGrows) / (srIn * srIn) / srDims) / srScale;'));
   // One room kind per tile in the shader's table, in the atlas's order.
   assert.ok(SHOP_ROOM_DECLARATIONS.includes(`const float SHOP_ROOM_KIND[${SHOP_TILES.length}]`));
 });
@@ -117,7 +123,9 @@ test('round twenty-five city: the customers are the street atlas\'s back views, 
 
 test('round twenty-five city: the shipped customers strip is what the script builds from the shipped atlas', (t) => {
   const strip = new URL('../public/assets/r25/city/shop-people-v1.png', import.meta.url), atlas = new URL('../public/assets/sprites/street-people.png', import.meta.url);
-  if (!existsSync(strip) || !existsSync(atlas)) { t.skip('public assets not present'); return; }
+  // Skipped only without the source atlas: a checkout that has it but lacks the strip fails (merged-round review).
+  if (!existsSync(atlas)) { t.skip('the source atlas is not present'); return; }
+  assert.ok(existsSync(strip), 'the shipped customers strip');
   const built = PNG.sync.write(buildShopPeople(PNG.sync.read(readFileSync(atlas))));
   assert.ok(Buffer.compare(built, readFileSync(strip)) === 0);
 });
@@ -125,6 +133,13 @@ test('round twenty-five city: the shipped customers strip is what the script bui
 test('round twenty-five city: the world hands the city its customers', async () => {
   const world = await source('game/three/world.ts');
   assert.ok(world.includes("asset('r25/city/shop-people-v1.png'));"));
+  // GFX-CITY-2 (merged-round review): the optional strip loads outside the scene's managed downloads, so a missing file
+  // leaves the rooms empty rather than telling the player that loading stopped; the frame's mip bias reaches the back wall.
+  const materials = await source('game/three/period-city/materials.ts');
+  assert.ok(materials.includes('people = new THREE.TextureLoader().load(peopleUrl, () => { shopPeopleLoaded.value = 1; }, undefined, () => undefined);'));
+  assert.ok(!materials.includes('new ManagedTextureLoader().load(peopleUrl'));
+  assert.ok(materials.includes('srBackDx *= exp2(cityShopLight.w); srBackDy *= exp2(cityShopLight.w);'));
+  assert.ok(materials.indexOf('srBackDx *= exp2(cityShopLight.w)') < materials.indexOf('srRoomColour(map,'));
 });
 
 test('round twenty-five city: a whole word fits its slice; panels take short names; boards keep the print\'s shape', () => {
@@ -518,8 +533,55 @@ test('GFX-CITY-2: level 1 builds round 25\'s pools exactly; a straight kerb keep
   }
 });
 
+test('GFX-CITY-2: a painted front lays its pools bay by bay, none before a shutter, its open bays lit beside one', () => {
+  assert.equal(poolBays.value, 1);
+  // Runs of lit neighbours, each at its brightest bay's light; an unlit bay breaks a run.
+  assert.deepEqual(poolRuns([{ x0: 2, x1: 4, level: 1 }, { x0: -2, x1: 0, level: .4 }, { x0: 0, x1: 2, level: 0 }, { x0: 4, x1: 5, level: .4 }]),
+    [{ x0: -2, x1: 0, level: .4 }, { x0: 2, x1: 5, level: 1 }]);
+  assert.deepEqual(poolRuns([{ x0: 0, x1: 1, level: 0 }]), []);
+  // Built fronts: each painted bay (a shop face 0.12 m behind the facade) by its tile, read back from its print.
+  const shut = ['shutter', 'shed-doors', 'garage-shutter'].map(id => shopTilePrint(shopTileIndex(id)));
+  const lots = (['shophouse', 'zakkyo'] as const).flatMap(typology => (['town', 'office', 'kanda'] as const).flatMap(district =>
+    Array.from({ length: 60 }, (_, k) => lot(typology, district, 9100 + k * 7, typology === 'zakkyo' ? 9.5 : 7.5, typology === 'zakkyo' ? 5 : 2))));
+  const breaks = (bays: number) => {
+    const was = poolBays.value; poolBays.value = bays;
+    let shuttered = 0, broken = 0;
+    try {
+      for (const item of lots) {
+        const built = build([item], null, 1, 1, 1), shop = built.get('shop')!, pool = built.get('pool');
+        const position = shop.getAttribute('position'), normal = shop.getAttribute('normal'), uv = shop.getAttribute('uv');
+        const lit: [number, number][] = [], closed: [number, number][] = [];
+        for (let i = 0; i < position.count; i += 4) {
+          if (normal.getZ(i) > -.99 || [0, 1, 2, 3].some(c => Math.abs(position.getZ(i + c) - .12) > 1e-4) || position.getY(i) > 1) continue;
+          const us = [0, 1, 2, 3].map(c => uv.getX(i + c)), vs = [0, 1, 2, 3].map(c => uv.getY(i + c)), xs = [0, 1, 2, 3].map(c => position.getX(i + c));
+          const isShut = shut.some(([u0, v0, u1, v1]) => Math.min(...us) >= Math.min(u0, u1) - 1e-4 && Math.max(...us) <= Math.max(u0, u1) + 1e-4
+            && Math.abs(Math.min(...vs) - v0) < 1e-4 && Math.abs(Math.max(...vs) - v1) < 1e-4);
+          (isShut ? closed : lit).push([Math.min(...xs), Math.max(...xs)]);
+        }
+        if (!closed.length) continue;
+        shuttered++;
+        const xs = pool ? Array.from({ length: pool.getAttribute('position').count }, (_, i) => pool.getAttribute('position').getX(i)) : [];
+        // Every pool corner within the overhang of a lit bay, and every lit bay's middle under the pool.
+        const near = xs.every(x => lit.some(([a, c]) => x >= a - POOL_OVERHANG - 1e-4 && x <= c + POOL_OVERHANG + 1e-4));
+        const covered = lit.every(([a, c]) => xs.length > 0 && Math.min(...xs) <= (a + c) / 2 && Math.max(...xs) >= (a + c) / 2);
+        if (!near || !covered) broken++;
+      }
+    } finally { poolBays.value = was; }
+    return { shuttered, broken };
+  };
+  const now = breaks(1), before = breaks(0);
+  console.log(`pools bay by bay: ${now.shuttered} of ${lots.length} fronts have a shutter tile; the frontage-wide choice missed on ${before.broken}, now ${now.broken}`);
+  assert.ok(now.shuttered >= 10, `${now.shuttered} fronts with a shutter tile`);
+  assert.equal(now.broken, 0);
+  assert.ok(before.broken > 0, 'the frontage-wide choice lit a shutter or left an open bay dark');
+});
+
 test('GFX-CITY-2: no pool face lies over the road or off the kerb on Tokyo, Kyoto, Aizu and Nara', { timeout: 1_200_000 }, () => {
   const tolerance = .03, loose = .03, k = KERB_PROFILE, report: string[] = [];
+  // The merged round's review (C1) measured round 25's straight strips on two Tokyo offices: at 6,261.8 m the curb's light
+  // stood over the asphalt, at 4,358.6 m it ended metres landward. Both must have strayed before and be laid on the kerb now
+  // (checked while the layout still places them).
+  const named = new Map(['tokyo-1986 1:-1:62618', 'tokyo-1986 1:-1:43586'].map(name => [name, { found: false, stray: false, pooled: false }]));
   for (const id of ['tokyo-1986', 'kyoto-1986', 'aizu-wakamatsu-1986', 'nara-1986']) {
     const { course, layout, signs } = cityCourse(id), beyond = roadBeyond(course);
     let pooled = 0, pieced = 0, before = 0, strayBefore = 0, facesBefore = 0, facesNow = 0;
@@ -549,8 +611,11 @@ test('GFX-CITY-2: no pool face lies over the road or off the kerb on Tokyo, Kyot
         }
         return stray;
       };
-      if (straight) { before++; facesBefore += straight.getAttribute('position').count / 4; if (measure(straight, false)) strayBefore++; }
+      const known = named.get(`${id} ${item.id}`);
+      if (known) known.found = true;
+      if (straight) { before++; facesBefore += straight.getAttribute('position').count / 4; const stray = measure(straight, false); if (stray) strayBefore++; if (known) known.stray = stray; }
       if (!pool) continue;
+      if (known) known.pooled = true;
       pooled++; facesNow += pool.getAttribute('position').count / 4;
       if (pool.getAttribute('position').count !== straight?.getAttribute('position').count) pieced++;
       measure(pool, true);
@@ -559,7 +624,9 @@ test('GFX-CITY-2: no pool face lies over the road or off the kerb on Tokyo, Kyot
     assert.ok(pooled >= before * .97, `${id}: ${pooled} pooled lots of ${before}`);
     report.push(`${id}: ${before} lots pooled before (${strayBefore} off the kerb or over the road), ${pooled} now, ${pieced} laid in pieces; ${facesBefore} faces before, ${facesNow} now`);
   }
+  report.push(`C1 lots: ${[...named].map(([name, v]) => `${name} ${v.found ? `strayed ${v.stray}, pooled ${v.pooled}` : 'not in the layout'}`).join('; ')}`);
   console.log(report.join('\n'));
+  for (const [name, { found, stray, pooled }] of named) if (found) assert.ok(stray && pooled, `${name}: strayed before ${stray}, pooled now ${pooled}`);
 });
 
 test('GFX-CITY-2: the window look\'s defaults; the dusk lift\'s off value is the share and light before', () => {

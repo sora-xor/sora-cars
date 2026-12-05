@@ -34,6 +34,29 @@ export const shopPoolLight = { value: new THREE.Vector4(2, 2.4, .22, .6) };
  * concrete over part of a piece).
  */
 export const POOL_KERB_EXACT = .004, POOL_KERB_SAG = .004, POOL_PIECE = 2, POOL_PIECE_LEAST = .25;
+/**
+ * GFX-CITY-2 (merged-round review, C4): 1 (the default) lays a painted front's pools bay by bay (`poolRuns`): before each
+ * run of lit bays, none before a shutter, so a lone shutter tile no longer lights the pavement and the open bays beside a
+ * shuttered one keep their light. 0 decides once for the whole front by its first tile, as before. Build time:
+ * PeriodCity.poolBays rebuilds.
+ */
+export const poolBays = { value: 1 };
+/** One bay of a front, its local X span and the light its pool takes (0 none). */
+export interface PoolSpan { readonly x0: number; readonly x1: number; readonly level: number }
+/**
+ * Runs of neighbouring lit bays (level above 0), each at its brightest bay's level: one pool per run, so lit neighbours
+ * share one light (two pools side by side would add up over their overhangs and fade apart between them).
+ */
+export function poolRuns(spans: readonly PoolSpan[]): PoolSpan[] {
+  const runs: PoolSpan[] = [];
+  for (const span of [...spans].sort((p, q) => p.x0 - q.x0)) {
+    const last = runs.at(-1);
+    if (!(span.level > 0) || !(span.x1 > span.x0)) continue;
+    if (last && Math.abs(span.x0 - last.x1) < 1e-6) runs[runs.length - 1] = { x0: last.x0, x1: span.x1, level: Math.max(last.level, span.level) };
+    else runs.push({ ...span });
+  }
+  return runs;
+}
 /** A pool whose kerb lies more than this far (m) off the lot's own clearance anywhere along it is left off (a mouth, a road's end). */
 export const POOL_KERB_WANDER = 1.5;
 /** The drawn road (infrastructure.ts 'Beveled curb and sidewalk'): each pose's edge along its own normal, straight between poses. */

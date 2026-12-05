@@ -10,7 +10,7 @@ import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shop
 import { shedSignAbove, shopArt } from './shop-tiles';
 import { shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
 import { kerbSigns, tenantWords } from './kerb-signs';
-import { shopPoolLight, shopPools } from './shop-light';
+import { poolBays, shopPoolLight, shopPools } from './shop-light';
 import { windowSuites } from './window-suites';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
@@ -119,6 +119,15 @@ export class PeriodCity {
     const next = Number.isFinite(value) ? Math.max(0, Math.min(2, Math.round(value))) : 0;
     if (next === shopPools.value) return;
     shopPools.value = next;
+    this.rebuild();
+  }
+  /** GFX-CITY-2 (shop-light.ts poolBays): 1 lays a painted front's pools bay by bay, none before a shutter tile; 0 decides once for the
+   * whole front by its first tile, as before. Setting it rebuilds the chunks. */
+  get poolBays(): number { return poolBays.value; }
+  set poolBays(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === poolBays.value) return;
+    poolBays.value = next;
     this.rebuild();
   }
   /** GFX-CITY-2 (window-suites.ts): 1 lights the upper floors suite by suite (runs of two to four windows sharing a seed); 0 seeds every

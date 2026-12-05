@@ -5,7 +5,7 @@ import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, ro
 import { boxIndex, COMMON_VERTICAL_SIGNS, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_COUNTS, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
   verticalIndex, verticalWord, verticalWordSlice, vneonIndex, type PrintRect, type SignPools } from './signs';
 import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-signs';
-import { poolKerb, shopPool, shopPools, type PoolRoad } from './shop-light';
+import { poolBays, poolKerb, poolRuns, shopPool, shopPools, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { suiteRuns, suiteSeed, windowSuites } from './window-suites';
 import { FLORA_KIND } from './flora';
@@ -40,6 +40,8 @@ interface Context {
   fascia: string;
   /** GFX-CITY-2: the course's drawn road, where the builder has it: the light pools follow its kerb (shop-light.ts). */
   readonly road: PoolRoad | null;
+  /** GFX-CITY-2: the last painted front's bays (shopTiles), their local X spans and tiles: its pools are laid bay by bay. */
+  bays: readonly { readonly x0: number; readonly x1: number; readonly tile: number }[];
 }
 
 // Period palettes (sRGB). Kanda's mortar and small tiles, Marunouchi's
@@ -650,6 +652,7 @@ function shopTiles(x: Context, x0: number, x1: number, top: number, z: number, t
     b.print = bay.print; b.colour.setRGB((about.lattice ? seed : Math.min(seed, .2)) + (about.set === 'side' ? SIDE_WALL : 0), level, about.set === 'lobby' ? LOBBY_WARMTH : 0);
     b.front('shop', x1 - bay.to, x1 - bay.from, base, base + tall, z);
   });
+  x.bays = bays.map(bay => ({ x0: x1 - bay.to, x1: x1 - bay.from, tile: bay.tile }));
   if (transom && top > tall + .01) { b.colour.set('#2b2826'); b.front('metal', x0, x1, base + tall, base + top, z); }
   return bays[0]!.tile;
 }
@@ -721,8 +724,12 @@ function paintShop(x: Context, title: string, set: ShopTileSet = 'showa'): void 
   const timber = set === 'showa' && x.b.signs !== null && hashInts(lot.seed, 2021, 19) % 100 < 45 ? 'trad' : set;
   x.tile = shopTiles(x, bay.x0, bay.x1, bay.top, SHOP_ART_Z, title, shut ? 'showa' : timber, (lot.seed % 997) / 997 * .2, 1, 0, shut ? shopTileIndex('shutter') : -1);
   // Round 25: every lit painted front lays its pool, a closed bay lit as a trade front included (review of round 25).
-  if (!shut) frontPool(x, bay.x0, bay.x1, 1);
+  // GFX-CITY-2 (poolBays): bay by bay, none before a shutter tile, the open bays beside it lit (merged-round review).
+  if (poolBays.value > 0) for (const run of poolRuns(x.bays.map(item => ({ ...item, level: SHUT_TILES.has(SHOP_TILES[item.tile]!.id) ? 0 : 1 })))) frontPool(x, run.x0, run.x1, run.level);
+  else if (!shut) frontPool(x, bay.x0, bay.x1, 1);
 }
+/** The painted tiles that show a closed front: no light on the pavement before them. */
+const SHUT_TILES: ReadonlySet<string> = new Set(['shutter', 'shed-doors', 'garage-shutter']);
 
 /** The street-level shop: lit interior with shelf silhouettes, or a closed shutter. */
 function shopfront(x: Context, x0: number, x1: number, top: number, open: boolean): void {
@@ -857,8 +864,11 @@ function frontPool(x: Context, x0: number, x1: number, level: number): void {
 }
 /** A painted traditional front's pool: a shop's light, a lit lattice's (a teahouse, a home) softer, none before a shutter. */
 function paintedPool(x: Context, x0: number, x1: number): void {
+  const level = (tile: number) => SHOP_TILES[tile]!.id === 'shutter' ? 0 : SHOP_ROOM_KINDS[tile] === 1 ? 1 : SHOP_TILES[tile]!.lattice ? .4 : 0;
+  // GFX-CITY-2 (poolBays): bay by bay, each run of lit bays at its brightest bay's light; before, the first tile's for the whole front.
+  if (poolBays.value > 0) { for (const run of poolRuns(x.bays.map(item => ({ ...item, level: level(item.tile) })))) frontPool(x, run.x0, run.x1, run.level); return; }
   if (x.tile < 0 || SHOP_TILES[x.tile]!.id === 'shutter') return;
-  frontPool(x, x0, x1, SHOP_ROOM_KINDS[x.tile] === 1 ? 1 : SHOP_TILES[x.tile]!.lattice ? .4 : 0);
+  frontPool(x, x0, x1, level(x.tile));
 }
 
 /**
@@ -2119,7 +2129,7 @@ export function buildLot(b: CityMeshBuilder, lot: PeriodLot, fixtures: CityFixtu
     b.colour.set('#8f8a80'); b.box('stone', -lot.width / 2, lot.width / 2, -lift - .4, 0, 0, lot.depth, 'bt');
   }
   const x: Context = { b, lot, random, extra: seeded(lot.seed ^ 0x2f6b1d3c), detail: lot.row === 1 ? 2 : lot.row === 2 ? 1 : 0,
-    toward: lot.side < 0 ? -1 : 1, fixtures, shop: null, tile: -1, pavement: null, fascia: '', road };
+    toward: lot.side < 0 ? -1 : 1, fixtures, shop: null, tile: -1, pavement: null, fascia: '', road, bays: [] };
   b.pattern = WALL_PATTERN.plain;
   BUILDERS[lot.typology](x);
   b.pattern = WALL_PATTERN.plain;

@@ -990,9 +990,12 @@ function shopTileMaterial(url: string | undefined, dayUrl?: string, peopleUrl?: 
     material.userData.warmTextures = [day];
   } else settleDay();
   // Round 25: the people standing inside the shops (shop-rooms.ts). Without them the rooms stand empty.
+  // GFX-CITY-2 (merged-round review, C6): an optional strip, loaded by an image element outside the scene's managed
+  // downloads: through them a missing file counted as a failed download and the cover said "Loading stopped" while the
+  // race went on preparing. 96 KB, so the progress bar loses nothing to speak of.
   let people: THREE.Texture | null = null;
   if (peopleUrl) {
-    people = new ManagedTextureLoader().load(peopleUrl, () => { shopPeopleLoaded.value = 1; });
+    people = new THREE.TextureLoader().load(peopleUrl, () => { shopPeopleLoaded.value = 1; }, undefined, () => undefined);
     people.colorSpace = THREE.SRGBColorSpace; people.name = 'SORA shop customers';
     material.userData.warmTextures = [...(material.userData.warmTextures ?? []), people];
   }
@@ -1009,6 +1012,8 @@ uniform vec3 cityShopWall;\n${SHOP_ROOM_DECLARATIONS}\nvoid main() {`)
       .replace('#include <map_fragment>', '')
       .replace('#include <color_fragment>', /* glsl */ `${SHOP_ROOM_TRACE}
       vec4 shopPaint = texture2D(map, vMapUv, cityShopLight.w);
+      // The back wall's gradients at the frame's mip bias (merged-round review: it kept a fixed -0.5 as the bias moved).
+      srBackDx *= exp2(cityShopLight.w); srBackDy *= exp2(cityShopLight.w);
       // Round 25: seen into its room (shop-rooms.ts), the painting is the back wall, flanked by shelves, tubes and floor,
       // and a customer may stand between. A figure's own colour is held under a lamp's (a white shirt is no light).
       if (srInside) shopPaint.rgb = srRoomColour(map, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srKind, srSide, cityShopRoom.w, srAa);
@@ -1062,7 +1067,7 @@ uniform vec3 cityShopWall;\n${SHOP_ROOM_DECLARATIONS}\nvoid main() {`)
 reflectedLight.directDiffuse *= (1. - clamp(cityNight, 0., 1.) * cityShopLight.z) * (1. - cityWallGoldenCut * cityShopDay.w * shopDayness);
 reflectedLight.indirectDiffuse *= 1. - clamp(cityNight, 0., 1.) * .7;`);
   };
-  material.customProgramCacheKey = () => 'period-city-shop-fronts-v12';
+  material.customProgramCacheKey = () => 'period-city-shop-fronts-v13';
   return material;
 }
 
