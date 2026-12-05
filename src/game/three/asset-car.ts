@@ -519,7 +519,8 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       else if (material.name === 'RimMaterial') {
         material.metalness = 0.8; material.roughness = 0.3;
         // Round 25 (carWheelFinish): satin alloy by default; the stock finish above stays on userData.
-        material.userData.stockFinish = { metalness: 0.8, roughness: 0.3 };
+        // Its map is dark gunmetal (sRGB 64): lifted 3x, the satin alloy reads silver by day and under the lamps.
+        material.userData.stockFinish = { metalness: 0.8, roughness: 0.3, color: material.color.clone(), lift: 3 };
         setRimFinish(material, true);
         rims.push(material);
       }

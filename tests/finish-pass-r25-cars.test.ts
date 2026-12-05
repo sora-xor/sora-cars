@@ -221,6 +221,11 @@ test('round twenty-five (cars): satin rims by default, the stock finish one swit
   // White wheels were already satin: the finish never makes a rim more metallic or glossier.
   const white = carMaterials(validateCarBuild({ ...stockBuild(0, 'kakeru'), wheelColour: 'white' })).rim;
   assert.equal(white.metalness, .2); assert.equal(white.roughness, RIM_FINISH.roughness);
+  // The detailed coupe's dark gunmetal map is lifted to silver, and comes back exactly when switched off.
+  const coupe = new THREE.MeshStandardMaterial({ metalness: .8, roughness: .3 });
+  coupe.userData.stockFinish = { metalness: .8, roughness: .3, color: coupe.color.clone(), lift: 3 };
+  setRimFinish(coupe, true); assert.deepEqual(coupe.color.toArray(), [3, 3, 3]);
+  setRimFinish(coupe, false); assert.deepEqual(coupe.color.toArray(), [1, 1, 1]); assert.equal(coupe.metalness, .8);
   const loose = new THREE.MeshStandardMaterial({ metalness: .9 });
   setRimFinish(loose, true); assert.equal(loose.metalness, .9, 'a material without a stock finish is left alone');
 });

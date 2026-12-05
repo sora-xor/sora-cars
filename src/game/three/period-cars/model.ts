@@ -55,10 +55,12 @@ export const headLamp = (build?: CarBuild) => build?.headlights === 'yellow' ? {
  */
 export const RIM_FINISH = { metalness: 0.35, roughness: 0.42 } as const;
 export function setRimFinish(material: THREE.MeshStandardMaterial, on: boolean): void {
-  const stock = material.userData.stockFinish as { metalness: number; roughness: number } | undefined;
+  // `lift` brightens a rim whose map is dark gunmetal (the detailed coupe's), so it reads as the paintings' silver.
+  const stock = material.userData.stockFinish as { metalness: number; roughness: number; color?: THREE.Color; lift?: number } | undefined;
   if (!stock) return;
   material.metalness = on ? Math.min(stock.metalness, RIM_FINISH.metalness) : stock.metalness;
   material.roughness = on ? Math.max(stock.roughness, RIM_FINISH.roughness) : stock.roughness;
+  if (stock.color) material.color.copy(stock.color).multiplyScalar(on ? stock.lift ?? 1 : 1);
 }
 /**
  * Round 25 (cars, carFxPaint): a boost flame rooted at its nozzle (the pulse stretches each flame along its own axis;
