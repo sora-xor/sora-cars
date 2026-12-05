@@ -546,7 +546,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     configure(options) {
       if (disposed) return;
       const oldBounce = settings.giBounce, oldAmbient = settings.giAmbient;
-      const oldFineWidth = resolveWetFineWidth(settings), oldGrain = settings.wetFineGrain;
+      const oldFineWidth = resolveWetFineWidth(settings), oldGrain = settings.wetFineGrain, oldRoadGlow = settings.wetRoadGlow > 0;
       for (const key of Object.keys(options) as (keyof PixelArtOptions)[]) {
         const value = options[key];
         if (key === 'toneMapping') {
@@ -561,7 +561,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       applySettings();
       const fineWidth = resolveWetFineWidth(settings);
       if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient)
-          || fineWidth !== oldFineWidth || (fineWidth > 0 && oldGrain !== settings.wetFineGrain)) {
+          || fineWidth !== oldFineWidth || (fineWidth > 0 && oldGrain !== settings.wetFineGrain) || (settings.wetRoadGlow > 0) !== oldRoadGlow) {
         surfaces.resetColourHistory();
         accumulate.reset();
       }

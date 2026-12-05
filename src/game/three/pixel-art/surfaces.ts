@@ -5,6 +5,7 @@ import type { PixelArtGrid } from './grid';
 import { nearestPaletteIndex } from './linework';
 import type { PixelPalette } from './palette';
 import { WET_FINE_GLSL } from './wet-fine';
+import { createRoadGlow, ROAD_GLOW_COMPOSITE_GLSL, ROAD_GLOW_DEFAULTS, type RoadGlowOptions } from './road-glow';
 import {
   artTarget, PIXEL_ART_GRADE, PIXEL_ART_LUT_ADDRESS, stageMaterial,
   type PixelArtSharedUniforms, type PixelArtStage,
@@ -36,7 +37,7 @@ import {
  * lamp pools into amber flecks and adds analytic lamp reflection columns;
  * the sparkle stage adds warm key glints on sunlit ground.
  */
-export interface SurfaceOptions {
+export interface SurfaceOptions extends RoadGlowOptions {
   /** World-anchored asphalt relief shared with the road material; 0 disables it for comparisons. */
   roadRelief: number;
   /** Fraction of ground motion smoothing retained on tagged asphalt, preserving readable aggregate. */
@@ -649,6 +650,8 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
   // Round twenty-five (cars): contact shade and the cars' own mirrors on wet ground.
   carGround: 1, carGroundCore: 0.3, carGroundRim: 0.64, carGroundReach: 0.3, carGroundMirror: 1.2,
   wetFineShoulder: 0, wetFineShoulderCap: 0.14, wetFineShoulderDuty: 0.55, wetFineShoulderSky: 0.5,
+  // Round twenty-five (road): the low-frequency mirror's mid-value strokes (road-glow.ts).
+  ...ROAD_GLOW_DEFAULTS,
   wetRipple: 0, wetRippleCells: 4.5, wetRippleRows: 4, wetRippleHoles: 0.42, wetRipplePebbles: 0.05, wetDrizzle: 0, wetReflectionWarmth: 0.9,
   wetRippleCellsFar: 2.5, wetRippleRowsFar: 11, wetRippleFarStart: 12,
   wetWaves: 1, wetWaveRidge: 0.74, wetWaveRowsNear: 3.5, wetWaveRowsFar: 1.8, wetWaveHorizon: 0.55, wetWaveThreshold: 0.33,
@@ -2301,6 +2304,7 @@ vec3 paintTone(int rung, vec3 hue, float warm) {
   vec3 other = own * min(light, 3. / max(own.r, max(own.g, own.b)));
   return mix(other, ramp / artLuminance(ramp) * light, warm);
 }
+${ROAD_GLOW_COMPOSITE_GLSL}
 // Round twenty-five (cars): each car's footprint (x, z of its centre; yaw + 8 x its contact height in half metres;
 // floor(half length x 50) + half width / 2, 0 for none) and x, y the contact shade's core and rim light multipliers,
 // z the rim's reach (m), w the mirror's height (m; 0: far streaks run through the cars as before).
@@ -2719,6 +2723,11 @@ void composite() {
           level *= smoothstep(.012, .05, level);
           between = max(between, tone * (level / max(artLuminance(tone), 1e-6) / max(surfaceExposure, 1e-4)));
         }
+      }
+      // Round twenty-five (road): the low-frequency mirror's mid-value strokes, on the asphalt (not through a car's mirror).
+      if (!carGroundMirror) {
+        vec3 strokes = roadGlowStrokes(cell, world, depth, cosine);
+        if (artLuminance(strokes) > 0.) between = max(between, strokes);
       }
     }
     reflection = mix(between, streak, cover);
@@ -3500,8 +3509,10 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const spreadUniforms = { wetTraceRaw: { value: traceTarget.texture }, spreadParams: { value: new THREE.Vector2(4, .08) },
     groundAcross: surfaceUniforms.groundAcross, paintSpread: { value: new THREE.Vector2(0, 10) }, surfaceMotion: surfaceUniforms.surfaceMotion,
     surfaceExposure: deps.exposure, paintPeaks: { value: new THREE.Vector4(0, 1.3, 2.4, .15) }, paintSmear: { value: 0 }, paintPeakStep: { value: 2 } };
+  // Round twenty-five (road): the low-frequency mirror the wet composite lays as strokes (its own two small passes).
+  const roadGlow = createRoadGlow(shared, { exposure: deps.exposure, trace: spreadUniforms.wetTraceRaw });
   const compositeUniforms = {
-    roadRelief,
+    roadRelief, roadGlow: roadGlow.texture,
     uWetFine: { value: new THREE.Vector3(0, 1, .6) }, wetTraceRaw: spreadUniforms.wetTraceRaw,
     roadSpeedSmooth: { value: SURFACE_DEFAULTS.roadSpeedSmooth },
     wetEmitterRows: { value: emitterRowsTarget.texture }, useEmitterRows: { value: false },
@@ -3610,6 +3621,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       for (const target of [...surfaceTargets, traceTarget, spreadTarget, wetTarget, ungradedWetTarget, ...historyTargets]) target.setSize(grid.artWidth, grid.artHeight);
       for (const target of scrollTargets) target.setSize(1, grid.artHeight);
       emitterRowsTarget.setSize(grid.artWidth, Math.ceil(grid.artHeight / 32));
+      roadGlow.setSize(grid.artWidth, grid.artHeight);
       emitterRowsInitialized = false;
       historyReset = true;
       scrollReset = true;
@@ -3720,6 +3732,11 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
         frame.draw(emitterRowsMaterial, emitterRowsTarget);
         emitterRowsInitialized = true;
       }
+      // Only on a wet painted road (the fine road's weather; the strokes need the fine road too), by night and dusk.
+      // Night: the night level, or street lamps burning at night strength (dusk: lit while the night level is still 0).
+      roadGlow.render(frame, surfaceUniforms.groundAcross.value,
+        Math.max(nightLevel, ground.heads.count > 0 ? compositeUniforms.fleckSplit.value.w : 0),
+        wetOn && compositeUniforms.uWetFine.value.z > 0.3 && compositeUniforms.paintLevel.value.x > 0.5, frameCount);
       updateCarGround();
       const target = deps.grade && compositeUniforms.compositeGrade.value === 0 ? ungradedWetTarget : wetTarget;
       frame.draw(compositeMaterial, target);
@@ -3733,6 +3750,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     dispose() {
       traceMaterial.dispose(); spreadMaterial.dispose(); emitterRowsMaterial.dispose(); compositeMaterial.dispose();
       traceTarget.dispose(); spreadTarget.dispose(); emitterRowsTarget.dispose(); wetTarget.dispose(); ungradedWetTarget.dispose();
+      roadGlow.dispose();
     },
   };
 
@@ -3796,6 +3814,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       compositeUniforms.fineShoulder.value.set(ground(o.wetFineShoulder, SURFACE_DEFAULTS.wetFineShoulder, 0, 1),
         ground(o.wetFineShoulderCap, SURFACE_DEFAULTS.wetFineShoulderCap, 0, 0.3), ground(o.wetFineShoulderDuty, SURFACE_DEFAULTS.wetFineShoulderDuty, 0, 1),
         ground(o.wetFineShoulderSky, SURFACE_DEFAULTS.wetFineShoulderSky, 0, 2));
+      roadGlow.configure(o);
       compositeUniforms.roadSpeedSmooth.value = Number.isFinite(o.roadSpeedSmooth) ? THREE.MathUtils.clamp(o.roadSpeedSmooth, 0, 1) : 1;
       surface.enabled = o.surfaceField > 0;
       wetOn = o.wetGround > 0;
@@ -3964,7 +3983,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     lampHeads: ground.heads,
     resetColourHistory() { historyReset = true; },
     resetHistory() {
-      historyReset = true; cameraTravel.reset(); lateral.reset(); speedSteps.reset(); turnSteps.reset();
+      historyReset = true; cameraTravel.reset(); lateral.reset(); speedSteps.reset(); turnSteps.reset(); roadGlow.resetHistory();
       pickTime = NaN; surfaceUniforms.pickMotion.value.set(0, 0, 0, 0);
     },
     moverBounds: () => movers.min.map((min, i) => movers.max[i]!.w > 0.5
