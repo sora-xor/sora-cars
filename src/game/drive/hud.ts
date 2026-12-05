@@ -69,6 +69,13 @@ export function drawWreckBanner(ctx: CanvasRenderingContext2D, width: number, he
   ctx.restore();
 }
 
+/** Small HUD text with a dark keyline under it, so it reads over a street lamp or a neon sign as well as the night sky. */
+function ink(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, compact: boolean, maxWidth?: number): void {
+  ctx.save(); ctx.shadowBlur = 0; ctx.lineJoin = 'round'; ctx.lineWidth = compact ? 2.5 : 3; ctx.strokeStyle = 'rgba(12,16,28,.82)';
+  ctx.strokeText(text, x, y, maxWidth); ctx.restore();
+  ctx.fillText(text, x, y, maxWidth);
+}
+
 /** The time to the car just ahead and just behind, with their names, from (x, y) down. */
 export function drawGaps(ctx: CanvasRenderingContext2D, x: number, y: number, feed: RaceFeed, compact: boolean): void {
   const rows = ([['ahead', '↑', '前'], ['behind', '↓', '後']] as const).flatMap(([key, arrow, ja]) => {
@@ -80,8 +87,8 @@ export function drawGaps(ctx: CanvasRenderingContext2D, x: number, y: number, fe
   const line = compact ? 11 : 15;
   rows.forEach((row, i) => {
     ctx.font = `bold ${compact ? 8 : 11}px SoraJP, LabJP, monospace`; ctx.fillStyle = row.close ? '#ffe29b' : '#e9e2d1';
-    ctx.fillText(`${row.arrow} ${row.ja} ${row.name}`, x, y + i * line, compact ? 68 : 150);
-    ctx.textAlign = 'right'; ctx.fillText(`${row.seconds.toFixed(row.seconds < 10 ? 2 : 1)}s`, x + (compact ? 104 : 205), y + i * line); ctx.textAlign = 'left';
+    ink(ctx, `${row.arrow} ${row.ja} ${row.name}`, x, y + i * line, compact, compact ? 68 : 150);
+    ctx.textAlign = 'right'; ink(ctx, `${row.seconds.toFixed(row.seconds < 10 ? 2 : 1)}s`, x + (compact ? 104 : 205), y + i * line, compact); ctx.textAlign = 'left';
   });
   ctx.restore();
 }
@@ -96,15 +103,18 @@ export function drawMoved(ctx: CanvasRenderingContext2D, x: number, y: number, f
   ctx.restore();
 }
 
-/** A story chapter's goal and how it stands, green while it is met. */
-export function drawGoal(ctx: CanvasRenderingContext2D, x: number, y: number, align: CanvasTextAlign, feed: RaceFeed, compact: boolean, maxWidth?: number): void {
+/** A story chapter's goal and how it stands, green while it is met; `oneLine` leaves out the English line (a phone's
+ * top band). */
+export function drawGoal(ctx: CanvasRenderingContext2D, x: number, y: number, align: CanvasTextAlign, feed: RaceFeed, compact: boolean, maxWidth?: number, oneLine = false): void {
   const goal = feed.goal;
   if (!goal) return;
   ctx.save(); ctx.textAlign = align; ctx.shadowColor = 'rgba(12,16,28,.85)'; ctx.shadowBlur = 4;
   ctx.font = `bold ${compact ? 8 : 11}px SoraJP, LabJP, sans-serif`; ctx.fillStyle = goal.met ? '#9fe3a4' : '#ffcf8a';
-  ctx.fillText(`${goal.met ? '✓' : '目標'} ${goal.ja} · ${goal.note.ja}`, x, y, maxWidth);
-  ctx.font = `${compact ? 7 : 9}px Sora, LabSora, sans-serif`; ctx.fillStyle = '#e9e2d1';
-  ctx.fillText(`GOAL: ${goal.en} · ${goal.note.en}`, x, y + (compact ? 10 : 13), maxWidth);
+  ink(ctx, `${goal.met ? '✓' : '目標'} ${goal.ja} · ${goal.note.ja}`, x, y, compact, maxWidth);
+  if (!oneLine) {
+    ctx.font = `${compact ? 7 : 9}px Sora, LabSora, sans-serif`; ctx.fillStyle = '#e9e2d1';
+    ink(ctx, `GOAL: ${goal.en} · ${goal.note.en}`, x, y + (compact ? 10 : 13), compact, maxWidth);
+  }
   ctx.restore();
 }
 
