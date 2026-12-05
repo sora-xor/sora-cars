@@ -66,7 +66,7 @@ const GLOW = 'SORA pixel-art road glow', GATHER = 'SORA pixel-art road glow gath
 
 test('round twenty-five (road): the strokes default on, between the painted ramp\'s low tones', () => {
   const d = SURFACE_DEFAULTS;
-  assert.equal(d.wetRoadGlow, 1, 'on by default (Kanda A-B-A 1.64 to 1.74% accepted for the full-frame gain)');
+  assert.equal(d.wetRoadGlow, 1, 'on by default (Kanda A-B-A 1.64 to 1.78% accepted for the full-frame gain)');
   for (const [key, value] of Object.entries(ROAD_GLOW_DEFAULTS)) assert.equal(d[key as keyof typeof d], value, key);
   // Middle values: the cap sits under the ramp's third tone (orange-gold), over its second (red-orange).
   assert.ok(d.wetRoadGlowCap > WET_PAINT_TONES[1].level && d.wetRoadGlowCap < WET_PAINT_TONES[2].light);

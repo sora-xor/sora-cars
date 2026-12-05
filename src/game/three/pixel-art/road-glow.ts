@@ -38,8 +38,8 @@ export interface RoadGlowOptions {
 
 export const ROAD_GLOW_DEFAULTS: RoadGlowOptions = {
   // On by default (the coordinator's call, 2026-12-05): the clearest full-frame gain of round 25 for a small rise in motion
-  // A-B-A on the wet night road (road pixels reversing per frame, 40 m/s drive: Kanda 1.64 to 1.74%, Yokohama 0.18 to
-  // 0.20%, Hakone 0.22 to 0.25%; dry roads unchanged). wetRoadGlow 0 reproduces the frame without it.
+  // A-B-A on the wet night road (road pixels reversing per frame, 40 m/s drive, off to on in one run: Kanda 1.64 to
+  // 1.78%, Yokohama 0.18 to 0.19%, Hakone 0.22 to 0.24%; dry roads unchanged). wetRoadGlow 0 gives the frame without it.
   wetRoadGlow: 1, wetRoadGlowGain: 2, wetRoadGlowCap: 0.2, wetRoadGlowDuty: 0.5, wetRoadGlowFloor: 0.1, wetRoadGlowSky: 0,
   wetRoadGlowHold: 0.5, wetRoadGlowCells: 5, wetRoadGlowRows: 1.5, wetRoadGlowStretch: 6,
 };
