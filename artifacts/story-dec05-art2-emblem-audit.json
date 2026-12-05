@@ -20,6 +20,13 @@
       "visuallyInspected": true,
       "hasRecognizableReferenceGeometry": true,
       "placement": "Ren's jacket chest (unchanged)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch04-intro-cut13-logo-v4.png",
+      "sha256": "89b58e0f150b8a038ca2145f963dd8974c70ecedb9b02dd1d0ad7301022442be",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "framed poster on the left wall and Aki's sleeve patch (unchanged)"
     }
   ]
 }
