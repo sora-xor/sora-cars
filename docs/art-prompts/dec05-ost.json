@@ -1,0 +1,89 @@
+{
+ "schemaVersion": 1,
+ "createdAt": "2026-12-05",
+ "series": "SORA RECORDS singles of the story themes scored on 2026-12-05 (SR-032, SR-033)",
+ "tool": "Codex CLI (gpt-6.2-astra, reasoning ultra, read-only sandbox) with its built-in image_gen tool; one generation per image, no edits",
+ "codexInstruction": "Use the built-in image_gen tool (not code, do not write or modify any files) to draw exactly one image, then reply with the PNG path only.",
+ "editions": {
+  "omote": "表 OMOTE: the generated sleeve, public/assets/music/covers/<file>-v1.png, byte-identical to the generation.",
+  "ura": "裏 URA: the printed back jacket from npx tsx scripts/compose-covers.mjs, public/assets/music/covers/<file>-v2.png; record in docs/art-prompts/soundtrack-covers-v2.json."
+ },
+ "emblem": "Both 表 sleeves were generated with public/assets/branding/sora-emblem-source.png attached as the exact logo, drawn centred on its white square label at upper left as on the earlier sleeves; the 裏 prints the traced emblem geometry centred on the jacket.",
+ "singles": [
+  {
+   "catalog": "SR-032",
+   "file": "in-her-own-hand",
+   "song": "自筆で / In Her Own Hand",
+   "omote": {
+    "references": [
+     "public/assets/music/covers/midnight-transistor-v1.png",
+     "public/assets/music/covers/carbon-copy-testimony-v1.png",
+     "public/assets/branding/sora-emblem-source.png"
+    ],
+    "prompt": "Make one new original finished square, flat edge-to-edge 1986 Japanese electronic music record sleeve for IN HER OWN HAND, a slow B-flat-minor electronic piano instrumental from the SORA Cars soundtrack (the theme of a bank loan officer who finally signs her own name to the truth). First attachment is an existing record in the collection: use its tiny S O R A wordmark and the white-square emblem label at upper left in roughly the same position and scale, and match its high design standard and airbrush print texture. Second attachment is another sleeve of the same series, for the visual language only (do not copy its objects). Third attachment is the exact logo: inside the white square label, keep the red circle centred, with precisely the two equal white horizontal bars joined by the short centre connector and the two straight diagonal legs cutting through the lower rim, as printed on the existing sleeve. No other text, letters, numbers or captions anywhere.\n\nEntirely original composition in the series' surreal poster logic: ONE monumental, convincingly built object: a giant silver-and-cream 1980s fountain pen nib with a small heart-shaped breather hole and a fine slit, standing upright like a monument slightly right of centre on a deep midnight-indigo plane. From its tip a single continuous thin line of cyan-white ink runs out across the plane: an abstract unbroken looping flourish (not letters, nothing legible) that straightens into a quiet road towards a huge flat coral moon disc low on the horizon. The indigo plane is faintly ruled like the pale blue lines of a ledger page receding in perspective, as if the landscape were paper. A second, offset coral ghost of the ink line lies a few degrees beside it, like a carbon copy that did not quite match. Silver and cream with thin cyan accents, airbrush gradients, heavy fine grain, generous empty space, asymmetric layout, no people, no hands. Give the nib weight, reflections and proper perspective; no photorealism, no collage, no modern objects. Keep the upper-left quiet for the brand label. No title text, no decorative border, no mock-up. Square 1:1.",
+    "generated": "~/.codex/generated_images/01a2462e-8ce4-7c93-bc59-f775e2014cd7/exec-7bac34e5-4ea0-4586-bedb-e0473107f9e8.png",
+    "file": "public/assets/music/covers/in-her-own-hand-v1.png",
+    "sha256": "27c1301697d3ada59227083def49fb40d15cc871a9334ee9756656e435bf4582"
+   },
+   "ura": {
+    "references": [
+     "public/assets/music/covers/carbon-copy-testimony-v1.png"
+    ],
+    "prompt": "Create a new, separate fine-art illustration which will be the central inset on the reverse of a 1986 Japanese electronic music LP, a slow electric-piano instrumental called In Her Own Hand. Unlike the front (a monumental fountain-pen nib on an indigo plane), this is a quiet still life after hours on a bank loan officer's desk in Tokyo, 1986: a closed silver-and-black fountain pen laid diagonally across a neat stack of loan application forms interleaved with blue carbon paper; the top form shows only an abstract signature flourish in fresh dark ink (no legible letters or numbers anywhere); a red rubber name seal (hanko) stands capped and set aside beside a closed vermilion ink pad, deliberately unused; a green-shaded brass banker's desk lamp throws a warm amber pool; cool blue venetian-blind shadows fall in long diagonal stripes across the desk. No people, no hands, no computers, no modern objects, no logos, no writing. Thoughtful original Japanese airbrush / screenprint on matte paper, art-directed colour blocks, emotional and graphically iconic like an 80s electronic album; rich process blue, warm ivory, muted coral and apricot, deep indigo. Shown almost horizontally at desk height with a little view down. Crucial: square, edge-to-edge source, but place the pen, the forms and the seal fully inside the horizontal strip from 27% to 72% of the square height, as that strip becomes a wide landscape window on the printed back jacket; keep the top and bottom bands simple desk surface and wall. No text, letters, numbers, captions, borders or frames. Square 1:1.",
+    "generated": "~/.codex/generated_images/01a2462e-8c96-7aa0-92c3-9d844641951e/exec-1b57fe0e-a9ee-485b-8179-36abcadb36ff.png",
+    "source": "docs/art-prompts/sources/in-her-own-hand-ura.png",
+    "sourceSha256": "0e6e235f30072bfbf35cd13ba2116b8f7abcdc72ffd56e1b37ee398255d4b742",
+    "printCommand": "npx tsx scripts/compose-covers.mjs --only=in-her-own-hand",
+    "printRecord": "docs/art-prompts/soundtrack-covers-v2.json",
+    "window": [
+     0,
+     246,
+     1254,
+     748
+    ],
+    "file": "public/assets/music/covers/in-her-own-hand-v2.png",
+    "sha256": "4f372170b1dcc740369d49171814c6f7fef868ac459cf7fe5333b7852375419c"
+   }
+  },
+  {
+   "catalog": "SR-033",
+   "file": "request-line-1am",
+   "song": "午前一時のリクエスト / Request Line, 1:00 A.M.",
+   "omote": {
+    "references": [
+     "public/assets/music/covers/midnight-transistor-v1.png",
+     "public/assets/music/covers/two-am-relay-v1.png",
+     "public/assets/branding/sora-emblem-source.png"
+    ],
+    "prompt": "Make one new original finished square, flat edge-to-edge 1986 Japanese electronic music record sleeve for REQUEST LINE, 1:00 A.M., a late-night radio instrumental (soft FM electric piano, a high bell pickup, sustained major-ninth pads) from the SORA Cars soundtrack, the music of choosing which story to play next. First attachment is an existing record in the collection: use its tiny S O R A wordmark and the white-square emblem label at upper left in roughly the same position and scale, and match its high design standard and airbrush print texture. Second attachment is another sleeve of the same series, for the visual language only (do not copy its objects). Third attachment is the exact logo: inside the white square label, keep the red circle centred, with precisely the two equal white horizontal bars joined by the short centre connector and the two straight diagonal legs cutting through the lower rim, as printed on the existing sleeve. No other text, letters, numbers or captions anywhere.\n\nEntirely original composition in the series' surreal poster logic: ONE monumental, convincingly built object: a giant cream-and-silver 1980s Japanese push-button desk telephone resting on a deep midnight-indigo plane, slightly left of centre and seen from a low three-quarter angle. Its handset floats a little above the cradle, off the hook, and its long coiled cord rises and loosens into a thin cyan line that rings outward as concentric radio waves across the night sky over a quiet, simplified low-rise 1986 city horizon with a few warm lit windows (no skyscrapers, no towers with lights on top). One small red request lamp glows on the telephone body. The push buttons are blank (no digits). A huge flat coral moon disc sits behind the waves. Silver and cream objects with thin cyan accents, airbrush gradients, heavy fine grain, generous empty space, asymmetric layout, no people. Give the telephone weight and proper perspective; no photorealism, no collage, no modern objects. Keep the upper-left quiet for the brand label. No title text, no decorative border, no mock-up. Square 1:1.",
+    "generated": "~/.codex/generated_images/01a2462e-8a5c-77d1-b3f8-623f734dacaa/exec-3ffa06fb-b7e5-4d3e-a2e9-190272cf450e.png",
+    "file": "public/assets/music/covers/request-line-1am-v1.png",
+    "sha256": "c1ddafa0ff5adecf2c3fb20b064e48606a411fece23f1ee5b3721323429c981f"
+   },
+   "ura": {
+    "source": "public/assets/music/covers/request-line-1am-v1.png",
+    "sourceSha256": "c1ddafa0ff5adecf2c3fb20b064e48606a411fece23f1ee5b3721323429c981f",
+    "note": "The separate reverse-side generation below did not run: Codex reported its usage limit (retry after 2026-12-12). The 裏 instead frames a landscape detail of the 表 below its emblem plaque (window crop y 316–1064 of 1254), as the first 26 back jackets frame their original illustrations. The prompt is kept for a later 裏 variant if wanted.",
+    "unrunPrompt": {
+     "references": [
+      "public/assets/music/covers/two-am-relay-v1.png"
+     ],
+     "prompt": "Create a new, separate fine-art illustration which will be the central inset on the reverse of a 1986 Japanese electronic music LP, a late-night radio instrumental called Request Line, 1:00 A.M. Unlike the front (a monumental telephone whose cord becomes radio waves), this is a quiet still life inside a small pirate radio booth in Tokyo at one in the morning, 1986: a silver 1980s cassette deck with two soft amber VU meters glowing, a cream push-button telephone with one small red lamp lit, a short stack of listener request postcards (blank, no legible writing), a stack of cassette tapes with blank labels, one cassette lifted halfway out of its case, a white enamel coffee mug with a thin curl of steam, a goose-neck microphone at the edge of the frame; through a narrow window strip, a dark blue city night with a few lit windows (no skyscrapers). No people, no hands, no computers, no modern objects, no logos, no writing or numbers on anything. Thoughtful original Japanese airbrush / screenprint on matte paper, art-directed colour blocks, emotional and graphically iconic like an 80s electronic album; deep indigo and process blue night, warm amber meter light, muted coral, ivory. Shown almost horizontally at desk height with a little view down. Crucial: square, edge-to-edge source, but place the deck, the telephone and the cassettes fully inside the horizontal strip from 27% to 72% of the square height, as that strip becomes a wide landscape window on the printed back jacket; keep the top and bottom bands simple. No text, letters, numbers, captions, borders or frames. Square 1:1."
+    },
+    "printCommand": "npx tsx scripts/compose-covers.mjs --only=request-line-1am",
+    "printRecord": "docs/art-prompts/soundtrack-covers-v2.json",
+    "window": [
+     0,
+     316,
+     1254,
+     748
+    ],
+    "file": "public/assets/music/covers/request-line-1am-v2.png",
+    "sha256": "f6cdd81ce0bd86b8c6d5247ed1f19b5ed9b3583e5e2ff6fae29ab9160e07e267"
+   }
+  }
+ ],
+ "notes": [
+  "SR-033 表: the tiny S O R A wordmark's last letter is drawn without a crossbar. A one-letter retouch through image_gen was attempted and stopped at Codex's usage limit; the wordmark varies slightly across the earlier sleeves too, and the emblem itself is exact. Left as generated for the user's decision."
+ ]
+}

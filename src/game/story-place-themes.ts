@@ -1,3 +1,4 @@
+import { arrangeSong, writtenCue, type ArrangedSongSpec, type WrittenCueSpec } from './music-arranger.ts';
 import { composeSong, type SongSpec } from './music-composer.ts';
 import { makeScore, MUSIC_LIBRARY, type MusicScore } from './music-score.ts';
 
@@ -59,9 +60,59 @@ export const PLACE_THEMES: readonly SongSpec[] = [
     hookB: 'A5:1 E5:.5 C#5:.5 r:1 B4:1 | G#4:1 B4:1 E5:1.5 r:.5 | F#5:.5 A5:.5 G#5:1 E5:1 C#5:1 | G#4:2 r:1 E5:1 | A5:1 E5:.5 C#5:.5 r:1 A4:1 | C5:1 E5:1 F#5:1 E5:1 | B4:1.5 G#4:.5 E4:1 r:1 | r:2 F#4:1 B4:1',
     fx: { reverb: .12, delay: .08 } },
 ];
-/** The song a cutscene cue names: a soundtrack composition, or a place theme. */
-export function storySong(track: number): SongSpec {
-  const song = track >= PLACE_THEME_BASE ? PLACE_THEMES[track - PLACE_THEME_BASE] : MUSIC_LIBRARY[track];
+/** Character and screen themes with written middle eights and solos (music-arranger.ts),
+ * numbered after the road themes. Rei Kanzaki's own theme carries her bank storyline; the
+ * story menu has its own late-night radio piece. Both are released as SORA RECORDS singles. */
+export const SCORED_THEME_BASE = 106;
+export const REI_THEME_TRACK = 106;
+export const STORY_MENU_TRACK = 107;
+export const SCORED_THEMES: readonly ArrangedSongSpec[] = [
+  // A low tine piano asks F–D♭–C and leaves the question on the ninth; the chorus turns to
+  // D♭ major, where a second voice holds F above her answer, and the middle eight signs it.
+  // The last chorus rises a half step to B minor for the hearing.
+  { name: 'In Her Own Hand', japanese: '自筆で', file: 'in-her-own-hand', bpm: 84, root: 46, mode: 'minor',
+    groove: 'ballad', bass: 'ballad', arp: 'bells', pad: 'sustain', patches: ['fm-bass', 'epiano', 'glass', 'string-pad'],
+    verse: 'i9 bVImaj7 iv9 V7sus4 | i9 bVImaj7 bIImaj7 V7',
+    chorus: 'bIIImaj9 bVII6 bVImaj7 V7sus4 | bIIImaj9 bVII6 iv9 V7',
+    bridge: 'bVImaj9:8 bVII6:8 | bIIImaj7 bVImaj7 bIImaj7 V7sus4',
+    hookA: 'F5:1.5 Db5:.5 C5:2 | r:1 Bb4:.5 C5:.5 Db5:1 F5:1 | Gb5:1.5 F5:.5 Eb5:1 Db5:1 | C5:3 r:1 | F5:1.5 Db5:.5 C5:2 | r:1 Bb4:.5 C5:.5 Db5:1 Gb5:1 | Eb5:1.5 Db5:.5 Cb5:2 | A4:2 C5:1 r:1',
+    hookB: 'Ab5:1.5 F5:.5 Eb5:1 F5:1 | C6:2 Bb5:1 Ab5:1 | F5:1.5 Gb5:.5 Ab5:1 Bb5:1 | C6:3 r:1 | Ab5:1.5 F5:.5 Eb5:1 F5:1 | Eb6:1.5 Db6:.5 C6:1 Ab5:1 | Db6:1 C6:.5 Bb5:.5 Gb5:1 F5:1 | F5:1.5 A5:.5 C6:2',
+    answerCounter: 'F6:4 | Eb6:2 F6:2 | Db6:4 | Eb6:4 | F6:4 | Ab6:4 | Gb6:2 F6:2 | Eb6:4',
+    bridgeMelody: 'Bb5:3 Ab5:1 | F5:4 | Eb5:1 F5:1 Ab5:2 | Eb6:3 r:1 | Ab5:1.5 F5:.5 C5:2 | Db5:1.5 Eb5:.5 F5:2 | Gb5:1.5 Eb5:.5 Bb4:2 | C5:4',
+    soloMelody: 'F5:.5 Db5:.5 C5:1 r:.5 Db5:.5 F5:.5 Ab5:.5 | Bb5:1.5 Ab5:.5 F5:1 Db5:1 | Gb5:.5 F5:.5 Eb5:1 r:.5 Gb5:.5 Bb5:.5 Db6:.5 | C6:2 Bb5:1 Eb5:1 | F5:.5 Ab5:.5 C6:1 Db6:.5 C6:.5 Ab5:1 | Bb5:.5 Ab5:.5 F5:.5 Gb5:.5 F5:1 Db5:1 | Eb5:.25 Gb5:.25 Bb5:.25 Cb6:.25 Bb5:.25 Gb5:.25 Eb5:.25 Gb5:.25 Bb5:.25 Eb6:.25 Db6:.25 Bb5:.25 Gb5:.25 Bb5:.25 Cb6:.25 Bb5:.25 | B5:.5 Db6:.5 E6:1 Db6:1 Bb5:1',
+    lift: 1, fx: { reverb: .9, delay: 1.1 } },
+  // Choosing a side of the tape: a descending bass under major ninths, a reed melody that
+  // falls by half steps through the chorus, and a written reed solo before the lift to F.
+  { name: 'Request Line, 1:00 A.M.', japanese: '午前一時のリクエスト', file: 'request-line-1am', bpm: 86, root: 51, mode: 'major',
+    groove: 'citypop', swing: .06, bass: 'funk', arp: 'comp', pad: 'sustain', patches: ['round-bass', 'fm-reed', 'epiano', 'vox-pad'],
+    verse: 'Imaj9 V/VII vi9 Imaj7/V | IVmaj9 iii7 ii9 V7sus4',
+    chorus: 'IVmaj9 iii7 bIIImaj7 ii9 | IVmaj9 V/IV iii7:2 vi9:2 ii9:2 V7sus4:2',
+    bridge: 'vi9:4 iii7:4 IVmaj9:8 | bVIImaj9:4 bVImaj7:4 V7sus4:4 V7:4',
+    hookA: 'G5:1.5 F5:.5 G5:1 Bb5:1 | F5:2 D5:.5 Eb5:.5 F5:1 | G5:1.5 Eb5:.5 C5:1 D5:1 | Bb4:2.5 r:.5 G5:1 | C6:1.5 Bb5:.5 G5:1 Ab5:1 | Bb5:2 F5:1 G5:1 | Ab5:1.5 G5:.5 F5:1 Eb5:1 | F5:3 r:1',
+    hookB: 'Eb6:1.5 C6:.5 Bb5:1 G5:1 | D6:1.5 Bb5:.5 F5:2 | Db6:1.5 Bb5:.5 F5:2 | C6:1 Ab5:.5 G5:.5 F5:1 Eb5:1 | Eb5:.5 Ab5:.5 C6:1.5 Bb5:.5 C6:1 | D6:1.5 C6:.5 Bb5:1 F5:1 | G5:1 Bb5:1 Eb6:1.5 D6:.5 | Eb6:1 C6:1 Bb5:2',
+    bridgeMelody: 'G5:2 Bb5:1 D6:1 | D6:3 r:1 | C6:1.5 Bb5:.5 G5:2 | Eb5:4 | F5:1.5 Ab5:.5 C6:2 | Bb5:1.5 Gb5:.5 Eb5:2 | F5:2 Eb5:1 F5:1 | D5:2 r:2',
+    soloMelody: 'G5:.75 F5:.25 G5:.5 Bb5:.5 D6:1 C6:.5 Bb5:.5 | F5:1.5 D5:.5 F5:.5 Bb5:.5 D6:1 | Eb6:.5 D6:.5 C6:.5 Bb5:.5 G5:1 Bb5:1 | G5:2 r:1 Bb5:.5 C6:.5 | Eb6:1.5 C6:.5 Ab5:.5 Bb5:.5 C6:1 | D6:.5 C6:.5 Bb5:.5 G5:.5 F5:1 D5:1 | F5:.25 G5:.25 Ab5:.25 C6:.25 Eb6:.25 C6:.25 Ab5:.25 G5:.25 F5:.25 Ab5:.25 C6:.25 Eb6:.25 F6:.25 Eb6:.25 C6:.25 Ab5:.25 | Bb5:2.5 r:1.5',
+    lift: 2, fx: { reverb: 1.15, delay: .9 } },
+];
+/** A retried race's few lines: a low electric-piano pickup, a fretless-style bass answer and
+ * an open fifth that dies under the crew's reassurance; then the scene is quiet. */
+export const RETRY_CUE_TRACK = 108;
+export const RETRY_CUE: WrittenCueSpec = {
+  name: 'Take a Breath', japanese: '深呼吸', file: 'take-a-breath', bpm: 78, patches: ['round-bass', 'epiano', 'fm-bell', 'warm-pad'], tail: 4096,
+  parts: [
+    { channel: 1, velocity: 70, text: 'r:2 D4:.5 G4:.5 Bb4:1 | D5:1.5 C5:.5 Bb4:2 | Eb5:1.5 D5:.5 C5:1 Bb4:1 | A4:2 C5:1 A4:1 | G4:4' },
+    { channel: 0, velocity: 84, text: 'G2:3.5 F2:.5 | Eb2:2 G2:.5 Bb2:.5 D3:.5 C3:.5 | C2:3 D2:.5 Eb2:.5 | D2:4 | G1:4' },
+    { channel: 3, velocity: 52, text: 'Bb3+D4+F4:4 | Bb3+D4+G4:4 | Bb3+Eb4+G4:4 | A3+D4+G4:2 A3+C4+F#4:2 | G3+D4+G4:4' },
+    { channel: 2, velocity: 44, text: 'r:4 | r:4 | r:4 | r:4 | D6:2 r:2' },
+  ],
+  fx: { reverb: 1.4, delay: .8, chorus: 1.1 },
+};
+/** What a cue track names: enough for the music state, the catalog and the exporters. */
+export interface StorySongInfo { readonly name: string; readonly japanese: string; readonly file: string; readonly bpm: number; }
+/** The song a cutscene cue names: a soundtrack composition, a place theme, a scored theme or the retry cue. */
+export function storySong(track: number): StorySongInfo {
+  const song = track === RETRY_CUE_TRACK ? RETRY_CUE : track >= SCORED_THEME_BASE ? SCORED_THEMES[track - SCORED_THEME_BASE]
+    : track >= PLACE_THEME_BASE ? PLACE_THEMES[track - PLACE_THEME_BASE] : MUSIC_LIBRARY[track];
   if (!song) throw new RangeError('Unknown SORA composition');
   return song;
 }
@@ -70,6 +121,10 @@ const placeScores = new Map<number, MusicScore>();
 export function storyScore(track: number): MusicScore {
   if (track < PLACE_THEME_BASE) return makeScore(track);
   let score = placeScores.get(track);
-  if (!score) { score = composeSong(storySong(track)); placeScores.set(track, score); }
+  if (!score) {
+    storySong(track);
+    score = track === RETRY_CUE_TRACK ? writtenCue(RETRY_CUE) : track >= SCORED_THEME_BASE ? arrangeSong(SCORED_THEMES[track - SCORED_THEME_BASE]!) : composeSong(PLACE_THEMES[track - PLACE_THEME_BASE]!);
+    placeScores.set(track, score);
+  }
   return score;
 }

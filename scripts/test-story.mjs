@@ -209,8 +209,11 @@ try {
   await page.locator('[data-action="pit-go"]').click();
   assert.equal((await read(page)).mode, 'race');
   assert.equal((await read(page)).story.activeChapter, 0);
+  // The race director starts the course song when the countdown does (src/game/race-music.ts).
+  await page.waitForFunction(() => JSON.parse(window.render_game_to_text()).raceMusic.phase === 'racing');
   assert.equal((await read(page)).musicState.source, 'song');
   assert.equal((await read(page)).musicState.track, campaign[0].trackId, 'skip starts the original course race song');
+  assert.equal((await read(page)).raceMusic.track, campaign[0].trackId);
   await page.evaluate(() => window.soraCars.finishPractice());
   const outcome = await read(page);
   assert.equal(outcome.mode, 'cutscene', 'actual simulated result triggers the story outcome');
@@ -373,12 +376,16 @@ try {
       assert.equal((await read(page)).mode, 'pit');
       assert.equal((await read(page)).story.activeChapter, position);
       await page.locator('[data-action="pit-go"]').click();
+      await page.waitForFunction(() => JSON.parse(window.render_game_to_text()).raceMusic.phase === 'racing');
       const race = await read(page);
       assert.equal(race.mode, 'race');
       assert.equal(race.story.activeChapter, position);
       assert.equal(race.names.indexOf('YOU'), race.playerSlot);
       assert.equal(race.musicState.source, 'song');
-      assert.equal(race.musicState.track, chapter.trackId);
+      // The harbor showdown (chapter id 10) races to Outrun the Dawn (library 22), as its grid cue promises.
+      const raceSong = id === 10 ? 22 : chapter.trackId;
+      assert.equal(race.musicState.track, raceSong);
+      assert.equal(race.raceMusic.track, raceSong);
       if (position >= campaign.findIndex(item => item.id === 3)) assert.match(race.names[7], /天宮/);
       chapters.push({ id, position, introLines: count, track: race.track, opponent: race.names[7] });
     }

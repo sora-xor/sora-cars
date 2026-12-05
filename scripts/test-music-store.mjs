@@ -10,7 +10,8 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const before = Object.fromEntries(await Promise.all(sources.map(async path => [path, hash(await readFile(path))])));
 const manifest = JSON.parse(await readFile('src/game/music-assets.generated.json', 'utf8'));
 const trackCount = Object.keys(manifest).length;
-assert.equal(trackCount, 31);
+assert.equal(trackCount, 33);
+assert.ok(manifest['in-her-own-hand'] && manifest['request-line-1am']);
 assert.ok(manifest['meet-me-at-yasukuni']);
 assert.ok(manifest['two-places-set']);
 await mkdir(out, { recursive: true });
@@ -65,8 +66,8 @@ try {
   await complete(`Actual ${trackCount}-track desktop and 390px/320px mobile storefront is readable without horizontal overflow`, async () => {
     const p = await page();
     assert.equal(await p.locator('.record-row').count(), trackCount);
-    assert.equal((await view(p)).state.selected, 'music-two-places-set');
-    assert.match(await p.locator('.record-feature h2').innerText(), /Two Places Set/i);
+    assert.equal((await view(p)).state.selected, 'music-request-line-1am');
+    assert.match(await p.locator('.record-feature h2').innerText(), /Request Line, 1:00 A\.M\./i);
     for (const [name, width, height] of [['desktop', 1440, 1000], ['mobile-390', 390, 844], ['mobile-320', 320, 740]]) {
       await p.setViewportSize({ width, height });
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${name} overflow`);
@@ -167,8 +168,8 @@ try {
     const state = await view(p);
     assert.equal(state.state.purchase, null); assert.equal(state.notifications.length, 0); assert.equal(state.errors.length, 0);
     assert.equal(await p.locator('.record-row').count(), trackCount);
-    assert.equal((await view(p)).state.selected, 'music-two-places-set');
-    assert.match(await p.locator('.record-feature h2').innerText(), /Two Places Set/i); await p.close();
+    assert.equal((await view(p)).state.selected, 'music-request-line-1am');
+    assert.match(await p.locator('.record-feature h2').innerText(), /Request Line, 1:00 A\.M\./i); await p.close();
   });
   await complete('Reconnecting the same account invalidates the previous session purchase completion', async () => {
     const p = await page(), id = await review(p); await p.locator('#record-license-consent').check();

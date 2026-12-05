@@ -158,3 +158,15 @@ The electric piano plays two short pickups as Aki and Daichi leave on the bread 
 The storefront preview runs for 30 seconds. Both sleeves use the same full WAV, MP3 and license. The two edition SKUs are `music-two-places-set` and `music-two-places-set-ura`, each priced at 1 XOR. The store enables checkout when a qualified listing is available.
 
 The two unsigned registration and offer records use the existing SORA Cars Taira collection. Their proposed expiry height comes from the earlier release candidate and needs a fresh check before signing. [SR-031 edition inputs](../artifacts/music-sr031-unsigned-editions.json)
+
+## SR-032 · 自筆で / In Her Own Hand and SR-033 · 午前一時のリクエスト / Request Line, 1:00 A.M.
+
+Two story themes scored in December 2026 follow the street races' songs, so the store lists 33 songs and 66 sleeves and opens on SR-033, the newest release.
+
+- **SR-032 In Her Own Hand** is Rei's theme, heard at her own moments in the story (chapters 2, 3, 6 and 11, and the Nara chapter). The 表 sleeve is a monumental fountain-pen nib drawing one unbroken line towards a coral sun, with a faint coral carbon-copy line beside it. The 裏 jacket shows her desk after hours: the pen laid across the forms, and her name seal capped and set aside.
+- **SR-033 Request Line, 1:00 A.M.** is the story menu's theme. The 表 sleeve is a cream push-button telephone whose coiled cord loosens into radio waves under a coral moon. Its 裏 frames the same telephone below the emblem plaque.
+
+Each record is the game's own performance through the 64-bar form once, with a two-bar written ending, rendered and mastered by `node scripts/export-theme-singles.mjs`. That command writes the WAV, MP3, 30-second preview and MIDI file and enters them in the audio manifest after the routes. The edition SKUs are `music-in-her-own-hand`, `music-in-her-own-hand-ura`, `music-request-line-1am` and `music-request-line-1am-ura`, each 1 XOR, with the same license and artist as the rest of the catalog.
+
+After a new export, `npx tsx scripts/build-music-manifest.mjs` refreshes the catalog's asset hashes. Then `npx tsx scripts/prepare-theme-single-editions.mjs` prepares the unsigned registration and offer records from SR-031's collection, issuer, network and expiry: [SR-032 edition inputs](../artifacts/music-sr032-unsigned-editions.json) and [SR-033 edition inputs](../artifacts/music-sr033-unsigned-editions.json). The offer IDs are deterministic candidates. Check that they and the edition IDs are unused, and that the expiry height is still in the future, before signing. Nothing is minted or offered.
+

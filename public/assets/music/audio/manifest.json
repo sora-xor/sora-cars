@@ -1618,10 +1618,174 @@
         }
       },
       "index": 30
+    },
+    {
+      "file": "in-her-own-hand",
+      "single": "SR-032",
+      "storyTrack": 106,
+      "title": "In Her Own Hand",
+      "japanese": "自筆で",
+      "bpm": 84,
+      "bars": 67,
+      "beats": 268,
+      "noteCount": 1971,
+      "durationSeconds": 192.50857142857143,
+      "scoreSeconds": 191.42857142857142,
+      "sampleRate": 44100,
+      "channels": 2,
+      "bitsPerSample": 16,
+      "integratedLufs": -16,
+      "truePeakDbtp": -1.93,
+      "loudnessRangeLu": 6.2,
+      "peak": 0.798553466796875,
+      "rms": 0.13749748458365468,
+      "wav": {
+        "path": "/assets/music/audio/in-her-own-hand.wav",
+        "bytes": 33958734,
+        "sha256": "d59ab879b25dfcef8e8a52a0b1a63e34489291fb6298a66d243bf71a4416c9b8"
+      },
+      "mp3": {
+        "path": "/assets/music/audio/in-her-own-hand.mp3",
+        "bytes": 7703241,
+        "sha256": "397efd38c80e651a8360be43ed8f77457434dee1e61bc56b41db7aba4edea98e"
+      },
+      "preview": {
+        "path": "/assets/music/audio/in-her-own-hand-preview.mp3",
+        "bytes": 721810,
+        "sha256": "86f996f45fb32ac5118903355c14d4c42b00c7992c99efdc0c4cf51048a9f823",
+        "durationSeconds": 30,
+        "startSeconds": 22.937142857142856
+      },
+      "midi": {
+        "path": "/assets/music/in-her-own-hand.mid",
+        "bytes": 17033,
+        "sha256": "171ad42c4324a898d348b3f95b50758d0d3fbe1c274c05e477d9670e698bb279"
+      },
+      "mastering": {
+        "gainDb": 16.490000000000002,
+        "targetLufs": -16,
+        "ceilingDbtp": -1.5,
+        "input": {
+          "integratedLufs": -32.49,
+          "truePeakDbtp": -18.42,
+          "loudnessRangeLu": 6.2
+        },
+        "ending": "The 64-bar form once; the home dominant resolves into a two-bar written ending, whose final bar of rest fades the releases to silence."
+      },
+      "measurements": {
+        "bandsDb": {
+          "sub": -3.99,
+          "bass": -3.99,
+          "low-mid": -8.7,
+          "mid": -12.41,
+          "presence": -21.95,
+          "air": -25.35
+        },
+        "stereo": {
+          "correlation": 0.8986,
+          "sideToMidDb": -12.67,
+          "balanceDb": -0.44
+        },
+        "silence": {
+          "thresholdDb": -60,
+          "headSeconds": 0.0897,
+          "tailSeconds": 2.4448
+        },
+        "endingJoin": {
+          "seconds": 182.9371,
+          "largestStep": 0.02112,
+          "toP999": 0.154,
+          "toP9999": 0.108
+        },
+        "p999Step": 0.1371
+      },
+      "index": 31
+    },
+    {
+      "file": "request-line-1am",
+      "single": "SR-033",
+      "storyTrack": 107,
+      "title": "Request Line, 1:00 A.M.",
+      "japanese": "午前一時のリクエスト",
+      "bpm": 86,
+      "bars": 67,
+      "beats": 268,
+      "noteCount": 2820,
+      "durationSeconds": 188.0567573696145,
+      "scoreSeconds": 186.97674418604652,
+      "sampleRate": 44100,
+      "channels": 2,
+      "bitsPerSample": 16,
+      "integratedLufs": -16,
+      "truePeakDbtp": -2.67,
+      "loudnessRangeLu": 5.5,
+      "peak": 0.735015869140625,
+      "rms": 0.13668044740398505,
+      "wav": {
+        "path": "/assets/music/audio/request-line-1am.wav",
+        "bytes": 33173464,
+        "sha256": "1a318c7bd36fab1da65a7bee04a415578b4a356fb6d40651a771ce5e00bb362a"
+      },
+      "mp3": {
+        "path": "/assets/music/audio/request-line-1am.mp3",
+        "bytes": 7525639,
+        "sha256": "8b11a33961678ab5ea8139f055e8f1295ff82693a36c958f040a2c16542e3d94"
+      },
+      "preview": {
+        "path": "/assets/music/audio/request-line-1am-preview.mp3",
+        "bytes": 721839,
+        "sha256": "f5b465d6cfdafef120128f86bd19f818f82330443a0bed90ac8b01c3ab17a776",
+        "durationSeconds": 30,
+        "startSeconds": 22.405581395348836
+      },
+      "midi": {
+        "path": "/assets/music/request-line-1am.mid",
+        "bytes": 23743,
+        "sha256": "0d99a53ae05876b596f17f2a8aa38d9c333bcb95df7f0010212a97dc19bed434"
+      },
+      "mastering": {
+        "gainDb": 14.68,
+        "targetLufs": -16,
+        "ceilingDbtp": -1.5,
+        "input": {
+          "integratedLufs": -30.68,
+          "truePeakDbtp": -17.35,
+          "loudnessRangeLu": 5.5
+        },
+        "ending": "The 64-bar form once; the home dominant resolves into a two-bar written ending, whose final bar of rest fades the releases to silence."
+      },
+      "measurements": {
+        "bandsDb": {
+          "sub": -3.76,
+          "bass": -4.86,
+          "low-mid": -7.86,
+          "mid": -10.85,
+          "presence": -22.97,
+          "air": -27.24
+        },
+        "stereo": {
+          "correlation": 0.9072,
+          "sideToMidDb": -13.05,
+          "balanceDb": -0.52
+        },
+        "silence": {
+          "thresholdDb": -60,
+          "headSeconds": 0.0891,
+          "tailSeconds": 2.2489
+        },
+        "endingJoin": {
+          "seconds": 178.6847,
+          "largestStep": 0.02176,
+          "toP999": 0.208,
+          "toP9999": 0.149
+        },
+        "p999Step": 0.1048
+      },
+      "index": 32
     }
   ],
   "synthesizedSource": "Original MUSIC_LIBRARY scores rendered through GameAudio in Chromium OfflineAudioContext",
-  "catalogUpdatedAt": "2026-12-02T11:14:17.817Z",
+  "catalogUpdatedAt": "2026-12-05T15:21:00.552Z",
   "artist": "SORA Cars",
   "suppliedFfmpegVersion": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers",
   "suppliedSourceHashes": {
@@ -1709,6 +1873,21 @@
       "src/game/music-composer.ts": "278af14860031f8953ee052b02563cadc3cd368a76cdd094253b3763fd72341b",
       "src/game/street/route-songs.ts": "e3a9e01bf2a33dfe35510a6482e90aded0683551897017c4b9c42f47f0bb4526",
       "scripts/export-street-songs.mjs": "479f63fb70da43127d2dcdcd434ae509c290848d9717d7adb6beb5c2f6b4ebd1"
+    }
+  },
+  "themeSingles": {
+    "source": "Story theme singles rendered through GameAudio in Chromium OfflineAudioContext (scripts/export-theme-singles.mjs)",
+    "ffmpegVersion": "ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+    "chromiumVersion": "153.0.8010.12",
+    "sourceHashes": {
+      "src/game/audio.ts": "2af35017dc0f82f16ce8d8c86a8ed75161bff542d897e3d20fa2208d5d66dbfc",
+      "src/game/music-synth.ts": "cc19adeaeaef2f02ee9945ec332e05b58b6778ae81f56e081953ccc76485405e",
+      "src/game/music-composer.ts": "278af14860031f8953ee052b02563cadc3cd368a76cdd094253b3763fd72341b",
+      "src/game/music-arranger.ts": "99b96903356a8e58fd769ee977fdad608f54520040e5e7020c5754f680e3b7eb",
+      "src/game/story-place-themes.ts": "065159cd71bf3dd904d42f2cabaa608540137394461831f3fbdd50511378dbc9",
+      "src/game/theme-singles.ts": "4311f6ffca13c5c1c53f2e299d0b785bdbc025346d216fdf953835867b2c9859",
+      "scripts/export-theme-singles.mjs": "286ec044b467d00aab11483da170d9e53c62c3a6286aaa71d3fdb971e0efd340",
+      "scripts/music-measure.mjs": "f3e16c0a185f85031be41edbefe4ec593bee81b7ce4fd75434c0661e8bcfb80d"
     }
   }
 }

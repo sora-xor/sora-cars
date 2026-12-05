@@ -2,6 +2,8 @@ import { MUSIC_LIBRARY } from './music-score';
 import generated from './music-assets.generated.json';
 import suppliedRecordings from './music-supplied-recordings.json';
 import { RELEASED_ROUTE_SONGS } from './street/route-songs';
+import { storySong } from './story-place-themes';
+import { THEME_SINGLES } from './theme-singles';
 
 export interface MusicFile { path: string; bytes: number; sha256: string; }
 export type MusicProvenance = { kind: 'game-synthesizer-score' } | {
@@ -85,7 +87,17 @@ const songs: readonly MusicSong[] = [...MUSIC_LIBRARY.map((song, track): MusicSo
   description: { ja: routeDescriptions[song.route]![0], en: routeDescriptions[song.route]![1] },
   bpm: Math.round(song.sections * 32 * 60 / song.seconds), durationSeconds: assets[song.file]?.durationSeconds ?? song.seconds + 1.08,
   collection: 'Japan Routes', assets: assets[song.file], license: MUSIC_LICENSE, provenance: { kind: 'game-synthesizer-score' },
-}))];
+})), ...THEME_SINGLES.map((single, index): MusicSong => {
+  // Story themes scored after the soundtrack (SR-032 on), sold after the street races' songs: the game's own
+  // performance through the 64-bar form once, with a written ending (scripts/export-theme-singles.mjs).
+  const song = storySong(single.track);
+  return {
+    kind: 'music', track: MUSIC_LIBRARY.length + suppliedRecordings.length + RELEASED_ROUTE_SONGS.length + index, file: single.file,
+    name: { ja: song.japanese, en: song.name }, artist: MUSIC_ARTIST, description: single.description,
+    bpm: song.bpm, durationSeconds: assets[single.file]?.durationSeconds ?? 268 * 60 / song.bpm + 1.08,
+    collection: 'Side B Stories', assets: assets[single.file], license: MUSIC_LICENSE, provenance: { kind: 'game-synthesizer-score' },
+  };
+})];
 /** Each song's 表 followed by its 裏, in catalog order. */
 export const MUSIC_ITEMS: readonly MusicItem[] = songs.flatMap(song => MUSIC_SLEEVES.map(({ id }): MusicItem => ({
   ...song, sku: musicSku(song.file, id), sleeve: id, artwork: id === 'omote' ? song.assets?.cover : song.assets?.coverUra,

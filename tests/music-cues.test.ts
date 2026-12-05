@@ -7,7 +7,7 @@ import { resolveStoryShot } from '../src/game/story-scenes';
 import { CUTSCENE_CUE_SHEETS, resolveCutsceneCue } from '../src/game/music-cues';
 import { MUSIC_LIBRARY, makeScore } from '../src/game/music-score';
 import { STORY_THEMES } from '../src/game/music-themes';
-import { DELIVERY_THEME_TRACK, PLACE_THEMES, PLACE_THEME_BASE, storyScore, storySong } from '../src/game/story-place-themes';
+import { DELIVERY_THEME_TRACK, PLACE_THEMES, PLACE_THEME_BASE, REI_THEME_TRACK, RETRY_CUE_TRACK, storyScore, storySong } from '../src/game/story-place-themes';
 
 /** Cue sheets and cue tests address chapters by stable id, not by place in play order. */
 const byId = (id: number) => CHAPTERS.find(chapter => chapter.id === id)!;
@@ -52,7 +52,8 @@ test('all screenplay sequences have deliberate cues and every camera cut changes
       if (previousShot.shot === shot.shot && previousShot.scene === shot.scene && !sheet.some(beat => beat.from === index)) assert.deepEqual(cue, previous, 'held lines do not restart music');
     });
   }
-  assert.deepEqual([...used].sort((a, b) => a - b), [...Array.from({ length: 16 }, (_, i) => i + 9), ...PLACE_THEMES.map((_, i) => PLACE_THEME_BASE + i)]);
+  // December 2026 (OST): Rei's own theme joins the cue sheets for her own moments.
+  assert.deepEqual([...used].sort((a, b) => a - b), [...Array.from({ length: 16 }, (_, i) => i + 9), ...PLACE_THEMES.map((_, i) => PLACE_THEME_BASE + i), REI_THEME_TRACK]);
 });
 
 test('each road chapter has its own score in the story cue numbering', () => {
@@ -190,7 +191,8 @@ test('audio transport holds on repeated dialogue, morphs on an angle and changes
   assert.equal(audio.musicState.external, true); assert.equal(audio.musicState.audible, false); assert.equal(audio.musicState.volume, .22);
   audio.endCutscene(); assert.equal(audio.musicState.source, 'song'); assert.equal(audio.musicState.cue, null);
   audio.setTrack(1); assert.equal(audio.musicState.title, 'Harbor Signals'); assert.equal(audio.effectsVolume, .63);
-  for (const chapter of CHAPTERS) assert.equal(resolveCutsceneCue(chapter.id, 'retry', 0, resolveStoryShot(RETRY_SCENE, 0)).track, 19);
+  // December 2026 (OST): a retry no longer spends Borrowed Power Waltz; it gets its own short cue, then quiet.
+  for (const chapter of CHAPTERS) assert.equal(resolveCutsceneCue(chapter.id, 'retry', 0, resolveStoryShot(RETRY_SCENE, 0)).track, RETRY_CUE_TRACK);
 });
 
 test('the soundtrack leads the race mix while the engine sounds', () => {

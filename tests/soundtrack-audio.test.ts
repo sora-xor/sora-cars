@@ -8,6 +8,7 @@ import { makeScore, MUSIC_LIBRARY } from '../src/game/music-score.ts';
 import suppliedRecordings from '../src/game/music-supplied-recordings.json';
 import { composeStreetSong, RELEASED_ROUTE_SONGS } from '../src/game/street/route-songs.ts';
 import { storyScore } from '../src/game/story-place-themes.ts';
+import { THEME_SINGLES } from '../src/game/theme-singles.ts';
 import qualification from './fixtures/soundtrack-export-2026-10-28/qualification.json';
 import { compileAudioSource, traceSoundtrack } from './helpers/soundtrack-renderer-trace.ts';
 
@@ -37,7 +38,8 @@ test('downloadable soundtrack covers all 25 current compositions, the approved s
   assert.equal(manifest.schema, 'sora-cars-soundtrack-audio-v1');
   assert.equal(MUSIC_LIBRARY.length, 25, 'The supplied recording does not invent a synthesized score');
   assert.equal(suppliedRecordings.length, 1);
-  assert.equal(manifest.tracks.length, MUSIC_LIBRARY.length + suppliedRecordings.length + RELEASED_ROUTE_SONGS.length);
+  // The story-theme singles (SR-032 on, December 2026) follow the street races' songs; tests/dec05-ost-singles.test.ts checks them.
+  assert.equal(manifest.tracks.length, MUSIC_LIBRARY.length + suppliedRecordings.length + RELEASED_ROUTE_SONGS.length + THEME_SINGLES.length);
   assert.equal(new Set(manifest.tracks.map((track: { file: string }) => track.file)).size, manifest.tracks.length);
   MUSIC_LIBRARY.forEach((song, index) => {
     const track = manifest.tracks[index], score = makeScore(index);

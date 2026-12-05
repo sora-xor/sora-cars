@@ -71,6 +71,10 @@ const SOURCES = {
   'kamogawa-lights': { path: '01a187d4-efe9-7f53-bca2-c67ae88466c1/exec-d524f229-0ee9-4beb-b12f-110b78d091b5.png', sha256: 'a494e4d0f6146d404ecc9f0c39d0d0025dedf30ce622855ffbc287b1d181aad3' },
   'deer-park-afterglow': { path: '01a187d4-eff9-72a0-a387-3313ba8382b8/exec-6c23db1a-9663-40a2-b981-a3df9ba4f9a3.png', sha256: 'beaa7fdc87028aa10421e107622c7a9cf028d90d4a8558247771e8423f7ee0f6' },
   'two-places-set': { inRepo: true, path: 'docs/art-prompts/sources/two-places-set-ura.png', sha256: '45075712d5312f19d6dd37f49975acc207f1d4f9a5928bd8fb2e1939ebcf135b' },
+  // The story themes' singles (docs/art-prompts/dec05-ost.json). SR-032 has its own reverse-side illustration;
+  // SR-033's 裏 frames a detail of its 表 below the emblem plaque, as the first 26 frame their originals.
+  'in-her-own-hand': { inRepo: true, path: 'docs/art-prompts/sources/in-her-own-hand-ura.png', sha256: '0e6e235f30072bfbf35cd13ba2116b8f7abcdc72ffd56e1b37ee398255d4b742' },
+  'request-line-1am': { inRepo: true, path: 'public/assets/music/covers/request-line-1am-v1.png', sha256: 'c1ddafa0ff5adecf2c3fb20b064e48606a411fece23f1ee5b3721323429c981f' },
 };
 // Where each song is set, for the jacket's credit line; Tokyo unless listed.
 const PLACES = { 'forty-eight-turns': 'IROHAZAKA', 'evening-over-tsuruga': 'AIZU-WAKAMATSU', 'kamogawa-lights': 'KYOTO', 'deer-park-afterglow': 'NARA', 'two-places-set': 'YOKOHAMA' };
@@ -87,11 +91,14 @@ const FRAMING = {
   'milk-crates-at-midnight': { cy: 740 }, 'carbon-copy-testimony': { cy: 450 }, 'crown-on-the-grid': { cy: 500 }, 'glass-permission': { cy: 520 },
   'dead-air-confession': { cy: 520 }, 'no-master-key': { cy: 400 }, 'side-b-press-record': { cy: 700 }, 'meet-me-at-yasukuni': { cy: 560 },
   'forty-eight-turns': { cy: 470 }, 'evening-over-tsuruga': { cy: 560 }, 'kamogawa-lights': { cy: 740 }, 'deer-park-afterglow': { cy: 520 },
+  'in-her-own-hand': { cy: 620 }, 'request-line-1am': { cy: 690 },
 };
 // Per-cover retouching beyond the standard top-left lettering removal.
 const RETOUCH = {
   // Drawn without any lettering, so nothing to remove.
-  'forty-eight-turns': [], 'evening-over-tsuruga': [], 'kamogawa-lights': [], 'deer-park-afterglow': [], 'two-places-set': [],
+  'forty-eight-turns': [], 'evening-over-tsuruga': [], 'kamogawa-lights': [], 'deer-park-afterglow': [], 'two-places-set': [], 'in-her-own-hand': [],
+  // The window starts below the 表's emblem plaque and wordmark, so nothing is drawn over.
+  'request-line-1am': [],
   'three-weeks-of-paper': [
     { kind: 'lettering' },
     { kind: 'tokyo-tower', note: 'The source casts a sphere-on-needle TV-tower shadow (Berlin Fernsehturm type) that never stood in 1986 Tokyo. Lift it out of the sky and cast a period-correct Tokyo Tower (1958) shadow on the same diagonal.',
@@ -181,7 +188,7 @@ function emblemSvg(r) {
 function page(cover, index) {
   const number = String(index + 1).padStart(2, '0'), catalog = `SR-${String(index + 1).padStart(3, '0')}`;
   // The denominator is the size of this jacket’s original printing.
-  const printingSize = [26, 30, 31].find(size => index < size) ?? COVERS.length;
+  const printingSize = [26, 30, 31, 33].find(size => index < size) ?? COVERS.length;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
 @font-face{font-family:SoraJP;src:url(https://covers.local/fonts/noto-sans-jp.ttf) format('truetype');font-weight:100 900}
 @font-face{font-family:Sora;src:url(https://covers.local/fonts/sora-regular.woff2) format('woff2');font-weight:400}

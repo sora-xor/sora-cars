@@ -1931,7 +1931,89 @@
      1088
     ]
    }
+  },
+  {
+   "catalog": "SR-032",
+   "file": "in-her-own-hand",
+   "sleeve": "ura",
+   "printed": {
+    "ja": "自筆で",
+    "en": "In Her Own Hand",
+    "collection": "Side B Stories",
+    "description": {
+     "ja": "最後の書類に、自分の字で名前を書く。",
+     "en": "The last form, signed in her own hand."
+    }
+   },
+   "output": {
+    "path": "public/assets/music/covers/in-her-own-hand-v2.png",
+    "sha256": "4f372170b1dcc740369d49171814c6f7fef868ac459cf7fe5333b7852375419c",
+    "bytes": 5308197,
+    "width": 2048,
+    "height": 2048
+   },
+   "source": {
+    "path": "docs/art-prompts/sources/in-her-own-hand-ura.png",
+    "sha256": "0e6e235f30072bfbf35cd13ba2116b8f7abcdc72ffd56e1b37ee398255d4b742"
+   },
+   "retouch": [],
+   "window": {
+    "crop": [
+     0,
+     246,
+     1254,
+     748
+    ],
+    "zoom": 1,
+    "rect": [
+     112,
+     150,
+     1824,
+     1088
+    ]
+   }
+  },
+  {
+   "catalog": "SR-033",
+   "file": "request-line-1am",
+   "sleeve": "ura",
+   "printed": {
+    "ja": "午前一時のリクエスト",
+    "en": "Request Line, 1:00 A.M.",
+    "collection": "Side B Stories",
+    "description": {
+     "ja": "午前一時、ラジオに届いた一枚のリクエストはがき。",
+     "en": "One request card, read on the radio at one in the morning."
+    }
+   },
+   "output": {
+    "path": "public/assets/music/covers/request-line-1am-v2.png",
+    "sha256": "f6cdd81ce0bd86b8c6d5247ed1f19b5ed9b3583e5e2ff6fae29ab9160e07e267",
+    "bytes": 5604625,
+    "width": 2048,
+    "height": 2048
+   },
+   "source": {
+    "path": "public/assets/music/covers/request-line-1am-v1.png",
+    "sha256": "c1ddafa0ff5adecf2c3fb20b064e48606a411fece23f1ee5b3721323429c981f"
+   },
+   "retouch": [],
+   "window": {
+    "crop": [
+     0,
+     316,
+     1254,
+     748
+    ],
+    "zoom": 1,
+    "rect": [
+     112,
+     150,
+     1824,
+     1088
+    ]
+   }
   }
  ],
- "updatedAt": "2026-12-02"
+ "updatedAt": "2026-12-05"
 }

@@ -13,7 +13,8 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const requests = [], misses = [], errors = [], checks = [];
 const manifest = JSON.parse(await readFile('src/game/music-assets.generated.json', 'utf8'));
 const trackCount = Object.keys(manifest).length, packagedAssets = trackCount * 5;
-assert.equal(trackCount, 31);
+assert.equal(trackCount, 33);
+assert.ok(manifest['in-her-own-hand'] && manifest['request-line-1am']);
 assert.ok(manifest['meet-me-at-yasukuni']);
 assert.ok(manifest['two-places-set']);
 const server = createServer(async (request, response) => {
@@ -52,7 +53,7 @@ try {
     await page.evaluate(() => document.fonts.ready);
     await page.waitForFunction(() => document.querySelector('.record-sleeve img').complete && document.querySelector('.record-sleeve img').naturalWidth >= 1024);
     assert.equal(await page.locator('.record-row').count(), trackCount);
-    assert.equal(await page.evaluate(() => JSON.parse(window.render_game_to_text()).soundtrack.selected), 'music-two-places-set');
+    assert.equal(await page.evaluate(() => JSON.parse(window.render_game_to_text()).soundtrack.selected), 'music-request-line-1am', 'The store opens on the newest release');
     assert.equal(await page.locator('.record-availability').innerText().then(t => t.includes('RELEASE IN PREPARATION')), true);
     assert.equal(await page.locator('[data-record^="buy:"]').count(), 0, 'Unreleased site cannot manufacture a buy button');
     const layout = async () => page.evaluate(() => {
