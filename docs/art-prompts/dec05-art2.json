@@ -261,6 +261,28 @@
         "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247e3-2f13-7071-91fb-5de511272e73/exec-4e56ef75-8c57-413a-9042-a15fedd2c1b5.png"
       },
       "sha256": "866ef7c30a143b7ed15f33e9e2a2a6c7b761d8d0bfcedc039db3de90f48bf7d0"
+    },
+    {
+      "id": "sr033-request-line-1am-ura-source",
+      "file": "docs/art-prompts/sources/request-line-1am-ura.png",
+      "mapped": false,
+      "use": "NOT wired. The reverse-side (裏) illustration that SR-033 lacked (output/dec05/ost notes: its own reverse illustration could not be generated before Codex reached its limit). To use it, add it as SOURCES[\"request-line-1am\"] in scripts/compose-covers.mjs (inRepo, sha256 below), choose FRAMING cy (about 600 keeps the microphone top and the card), keep RETOUCH [], and run `npx tsx scripts/compose-covers.mjs --only=request-line-1am`. That rewrites public/assets/music/covers/request-line-1am-v2.png and docs/art-prompts/soundtrack-covers-v2.json, and needs the music asset manifest regenerated and tests/music-*.test.ts and tests/dec05-ost-*.test.ts run.",
+      "change": "1 a.m. on the radio request desk: one request card with unreadable pencil lines, a broadcast microphone, the 表 cream push-button telephone off the hook, a cassette, a plain red on-air lamp and a coral moon over the city. No lettering. One generated edit added the telephone keypad fourth row (12 keys instead of 9).",
+      "references": [
+        "docs/art-prompts/sources/in-her-own-hand-ura.png",
+        "public/assets/music/covers/request-line-1am-v1.png"
+      ],
+      "prompt": "Use your built-in image_gen tool (not code, not Python) to draw exactly ONE new image, square 1254x1254. Do not create, edit or touch any files yourself. When done, reply with only the absolute path of the generated PNG.\n\nThis is the reverse-side (back sleeve) illustration for a 1986 Japanese city-pop single, \"Request Line, 1:00 A.M.\" It must look like a companion to the two attached sleeve illustrations: (1) the reverse illustration of the label's previous single, a quiet airbrushed still life at night, and (2) this single's own front cover, a cream push-button telephone whose cord becomes radio waves under a coral moon.\n\nSTYLE: a 1980s airbrushed album-art still life exactly like attachment 1: smooth soft gradients, gentle film grain, warm amber lamplight against deep navy and violet shadows, a coral-red accent, a calm, simple, uncluttered composition with lots of dark negative space. Not anime, not a photo, not pixel art.\nSUBJECT: one o'clock in the morning on the request desk of a small radio studio, 1986. In a pool of warm desk-lamp light lies ONE picture postcard-sized request card, its back covered in faint grey pencil lines that suggest handwriting but contain NO legible letters or characters. Beside it: a chrome 1980s broadcast microphone on a short desk stand, the same cream push-button telephone as attachment 2 with its handset resting beside it off the hook and its coiled cord trailing, and a single compact cassette. A small round red ON-AIR lamp glows (the lamp is a plain red light, no words on it). Through a dark window band at the top, a faint coral moon glow over a distant low city line. Long soft shadows across the desk.\nPERIOD: only objects that existed in Japan in 1986. No computer screens, no digital displays, no mobile phones.\nNO TEXT ANYWHERE: no letters, numbers, kanji, logos, emblems or labels (the sleeve layout adds its own lettering and seal).\nCOMPOSITION: the sleeve crops a wide landscape window from this square image, roughly the band from 30% to 85% of the height, so keep the card, microphone, telephone and lamp all inside that middle band, centred, with quiet dark space above and below.\n",
+      "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247f4-e7f9-7691-9af5-a61804323416/exec-0a31334c-9e85-4578-b8a0-7deb6cc27c76.png",
+      "fix": {
+        "prompt": "Use your built-in image_gen tool (not code, not Python) to make exactly ONE edited image: an edit of the FIRST attached image, same square 1254x1254 framing. Do not create, edit or touch any files yourself. When done, reply with only the absolute path of the generated PNG.\n\nTHIS IS A MINIMAL CORRECTION EDIT. Keep the whole picture exactly as it is: same composition, airbrushed style, lighting, colours, microphone, red lamp, cassette, request card, handset, cord, window and moon. Change ONLY this:\n1. The cream push-button telephone's keypad has only nine keys (three rows of three). A push-button telephone has TWELVE keys: add a fourth row of three identical blank square keys below the existing three rows, so the keypad is four rows of three, like the telephone in the second attachment. The keys stay blank (no numbers or symbols) and keep the same size, colour, spacing and perspective on the same brushed-metal panel, which may extend slightly to fit them.\nNothing else changes. No text anywhere.\n",
+        "references": [
+          "(the generated illustration above)",
+          "public/assets/music/covers/request-line-1am-v1.png"
+        ],
+        "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247fa-1338-7c31-9d80-e0b90b00dbc3/exec-9afb8d14-ac4d-4b42-b8d3-7c2aa9a6f89e.png"
+      },
+      "sha256": "14acf754205530bd7be930af3026f3cfe32e235a61d71ecbe8a1a4d4dff4e3ac"
     }
   ]
 }
