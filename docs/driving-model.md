@@ -281,7 +281,11 @@ showdown also ahead of Toru), four seeds each:
 Across all chapters AI-on-AI overtakes rose from 18.2 to 21.8 a race, lead
 changes from 3.4 to 3.5, and races finishing with P1 and P2 within a second
 from 17% to 18%; AI hits above 6 m/s rose from 2.7 to 3.3, about five
-mistakes and 27 defensive moves a race. (The first draft, which also blocked on
+mistakes and 27 defensive moves a race. (These lead-change counts include cars
+coasting past the line after the flag, and the hit losses were measured from
+the speed after the hit. The report was fixed on 5 December, when the script's
+default chapter list was also extended to the finale. It has not been re-run
+since.) (The first draft, which also blocked on
 straights and moved across closer attackers, made 24 AI-on-AI overtakes and 56
 defensive moves a race, but cut across cars already committed to the inside.)
 AI pace changed, so `tests/fixtures/garage-balance.json` must be regenerated

@@ -229,11 +229,13 @@ export function measureRace(setup: ChapterRace, kind: PlayerKind, seed = 0): Rac
   let hits = 0, aiHits = 0, walls = 0, battle = 0, lossSum = 0, lossCount = 0, racingOvertakes = 0;
   const pending: { speed: number; until: number; low: number }[] = [];
   while (!race.done) {
+    // The speed going into this tick: a hit's loss counts from before the step it happened in, not after it.
+    const speedBefore = Math.hypot(race.cars[player]!.u, race.cars[player]!.v);
     race.step(race.cars.map(car => car.slot === player ? drive(race) : ai.control(race, car.slot)));
     const p = race.cars[player]!;
     for (const event of race.events) {
       if ((event.kind === 'wall' || event.kind === 'car') && event.strength > 6) {
-        if (event.slot === player) { hits++; pending.push({ speed: Math.hypot(p.u, p.v), until: race.tick + 30, low: Infinity }); } else aiHits++;
+        if (event.slot === player) { hits++; pending.push({ speed: speedBefore, until: race.tick + 30, low: Infinity }); } else aiHits++;
       }
       if (event.slot === player && event.kind === 'wall') walls++;
     }
@@ -256,9 +258,11 @@ export function measureRace(setup: ChapterRace, kind: PlayerKind, seed = 0): Rac
         order[k] = sign;
       }
     }
-    // The lead: the furthest running or finished car.
+    // The lead: the first car across the line once anyone has finished (cars coasting on past the line no longer take
+    // it), until then the furthest car still racing.
     let front = -1;
-    for (const car of race.cars) if (car.status !== DriveStatus.Wrecked && (front < 0 || car.s > race.cars[front]!.s)) front = car.slot;
+    for (const car of race.cars) if (car.status === DriveStatus.Finished && (front < 0 || car.finishTime < race.cars[front]!.finishTime)) front = car.slot;
+    if (front < 0) for (const car of race.cars) if (car.status === DriveStatus.Racing && (front < 0 || car.s > race.cars[front]!.s)) front = car.slot;
     if (front === candidate) leaderStreak++; else { candidate = front; leaderStreak = 1; }
     if (leaderStreak >= SETTLE && candidate !== leader) { if (leader >= 0) leadChanges++; leader = candidate; }
     if (p.status === DriveStatus.Racing && race.cars.some(car => car !== p && car.status === DriveStatus.Racing && Math.abs(courseGap(race.course, p.s, car.s)) < Math.max(10, p.u))) battle++;
