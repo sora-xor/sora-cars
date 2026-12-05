@@ -40,8 +40,9 @@ export const RACE_SECONDS = 300;
 export const AHEAD_SECONDS = 2 * RACE_SECONDS;
 /** The race edit repeats verse, chorus, answer and solo; the finale repeats final chorus, verse and chorus. */
 const RACE_CYCLE = 4 * SECTION, FINALE_CYCLE = 3 * SECTION;
-/** A one-shot's silent tail: the engine loops a score at `beats`, so a coda ends in a long rest. */
-const SILENT_TAIL_BEATS = 4096;
+/** A one-shot's silent tail: the engine loops a score at `beats`, so a coda ends in a long rest (2^20 beats, days at
+ * any tempo; 4096 beats ran out after about half an hour on an idle results screen and the ending played again). */
+const SILENT_TAIL_BEATS = 2 ** 20;
 /** The latest a phrase may still be waited for: past this the score would wrap. */
 const WRAP_GUARD = 2 * PHRASE;
 
