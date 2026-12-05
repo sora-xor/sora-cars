@@ -15,7 +15,8 @@ import type { CarBuild } from './car-builds';
 import { arcadeEnvironmentAt, type TrackEnvironment, type EnvironmentContact } from './environment';
 import { drawHarborShore, drawIllustratedTree, drawIllustratedShop } from './illustrated-scenery';
 import { getRaceWorld } from './three/world';
-import { WRONG_WAY, drawDamageGauge, drawRecoveryBanner, drawWreckBanner } from './drive/hud';
+import { WRONG_WAY, drawCornerCue, drawDamageGauge, drawGaps, drawGoal, drawMoved, drawRaceBanner, drawRecoveryBanner, drawSlipstream, drawWreckBanner } from './drive/hud';
+import type { RaceFeed } from './drive/standings';
 import { PIXEL_OVERLAY_COLOURS, drawAtmosphere, fillArtCells, pixelOverlayGrid, rainColumn } from './three/pixel-art/overlay';
 import { assetUrl } from '../asset-url';
 
@@ -35,6 +36,8 @@ export interface RenderOptions {
   /** Driving model only: RaceV1 ids of roadside objects knocked down, and crash events since the last frame. */
   broken?: readonly number[];
   events?: readonly DriveEvent[];
+  /** Driving model only: gaps, place changes, the final-lap banner and a story goal (drive/standings.ts). */
+  feed?: RaceFeed;
   /** The Arcade course the world draws and the HUD reads: the driving model's when the race runs on it (a local race
    * or its replay). Absent, or for RaceV1 (live races, spectating, RaceV1 replays): the same real road (drive/setup.ts). */
   course?: DriveCourse;
@@ -95,7 +98,7 @@ export class RaceRenderer {
       else if (!options.storySummer && state.trackId !== 1) drawAtmosphere(this.ctx, this.canvas, this.width, this.height, state.trackId === 0 ? 'snow' : 'blossom',
         this.#reducedMotion.matches ? 0 : time, environment.wind);
       if (options.hud && player.speed > 150 && options.camera !== 'aerial') {
-        this.#roadCue(options.course ?? arcadeCourse(state.trackId), player.progress / 1000, player.speed * 0.03, this.width < 400);
+        this.#roadCue(options.course ?? arcadeCourse(state.trackId), player.progress / 1000, player.speed * 0.03, this.width < 400, options.feed);
       }
       if (options.hud) this.#hud(state, options);
       this.#countdown(options);
@@ -302,7 +305,7 @@ export class RaceRenderer {
     if (motion > 0.4) this.#speedLines(player.progress, Math.min(1, (motion - 0.4) * 1.65 + surge * 0.3), horizon);
     if (environment.rain > 0 || !options.storySummer) this.#weather(state, time, environment);
     if (drifting && options.hud) this.#driftFeedback(carX, carY, carWidth, player.vx);
-    if (options.hud && player.speed > 150) this.#roadCue(course, player.progress / 1000, player.speed * 0.03, w < 400);
+    if (options.hud && player.speed > 150) this.#roadCue(course, player.progress / 1000, player.speed * 0.03, w < 400, options.feed);
     // Quiet lens falloff frames the road without putting a screen texture over it.
     const vignette = ctx.createRadialGradient(w * 0.5, h * 0.43, h * 0.28, w * 0.5, h * 0.5, Math.max(w * 0.68, h * 0.72));
     vignette.addColorStop(0, '#10172300'); vignette.addColorStop(1, '#10172355');
@@ -724,7 +727,9 @@ export class RaceRenderer {
     ctx.font = `${compact ? 7 : 9}px SoraJP, monospace`; ctx.fillStyle = '#fff4d8';
     ctx.fillText('旋回力 ↑ · 滑りを操る / CONTROL THE SLIDE', x, y - width * 0.7 + 14);
   }
-  #roadCue(course: DriveCourse, s: number, speed: number, compact: boolean): void {
+  #roadCue(course: DriveCourse, s: number, speed: number, compact: boolean, feed?: RaceFeed): void {
+    // A local driving-model race reads the car's own grip and braking (standings.ts `cornerCue`).
+    if (feed) { drawCornerCue(this.ctx, this.width / 2, compact ? 151 : 97, feed.cue, compact); return; }
     const reach = Math.max(60, speed * speed / 14 + speed * 0.6);
     let brake: number | null = null, line: number | null = null;
     for (let ahead = 0; ahead <= reach; ahead += 5) {
@@ -766,6 +771,15 @@ export class RaceRenderer {
       drawDamageGauge(ctx, pad, hudBottom - (mobile ? 34 : 44), { front, rear, left, right, total: car.damage }, this.#time, mobile);
       if (car.dnf) drawWreckBanner(ctx, w, h);
       else if (car.finishTick === null) drawRecoveryBanner(ctx, w, h, Math.abs(car.heading ?? 0) > WRONG_WAY, car.recovery, this.#time);
+    }
+    // Driving model: the cars either side and the time to them, a place won or lost, the final lap and a story goal.
+    const feed = options.feed;
+    if (feed) {
+      drawMoved(ctx, pad + (mobile ? 55 : 100), mobile ? 40 : 62, feed, mobile);
+      drawGaps(ctx, pad, mobile ? 128 : 112, feed, mobile);
+      drawGoal(ctx, mobile ? pad : w - pad, mobile ? 178 : 162, mobile ? 'left' : 'right', feed, mobile, mobile ? w * 0.55 : Math.min(320, w * 0.36));
+      drawSlipstream(ctx, pad + Math.min(w * 0.26, 180) + 10, hudBottom + 3, feed, mobile, this.#time);
+      if (!car.dnf) drawRaceBanner(ctx, w, h, feed);
     }
     // Progress ribbon provides a compact live view of the entire grid.
     const mapX = w - pad - (mobile ? 30 : 85), mapY = mobile ? 144 : 39, mapH = mobile ? 60 : 100;

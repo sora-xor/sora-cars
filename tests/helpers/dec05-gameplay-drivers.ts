@@ -10,6 +10,7 @@ import { courseGap, courseHeading, sampleCourse } from '../../src/game/drive/cou
 import { atan2, clamp, cos, sin } from '../../src/game/drive/dmath';
 import { DriveStatus, type DriveRace } from '../../src/game/drive/race';
 import { arcadeDriveRace, streetDriveRace } from '../../src/game/drive/setup';
+import { cornerCue } from '../../src/game/drive/standings';
 import { HUMAN_STYLES, HumanDriver, shop } from './garage-drivers';
 
 /** Naive keyboard players, for judging how the game plays rather than the garage's balance. They know nothing of how
@@ -30,6 +31,9 @@ export interface NaiveStyle {
   readonly judgement: number;
   /** Seconds before the driver reacts to a bend it is too fast for. */
   readonly reaction: number;
+  /** Who decides when to brake: the driver's own eye (default), the HUD's corner cue (standings.ts `cornerCue`), or
+   * the Arcade HUD's cue before 2026-12-05 (0.95 g of grip, 7 m/s² of braking). */
+  readonly pedals?: 'eye' | 'cue' | 'oldcue';
 }
 export const NAIVE_STYLES = {
   /** Steady: 0.2 s lag, aims 0.9 s ahead, judges bends about right. */
@@ -40,6 +44,10 @@ export const NAIVE_STYLES = {
   twitchy: { delay: 6, preview: 0.6, press: 0.02, release: 0.004, minPress: 3, judgement: 1, reaction: 0.3 },
   /** Brave: overrates every bend by 12%. */
   brave: { delay: 6, preview: 0.9, press: 0.035, release: 0.008, minPress: 3, judgement: 1.12, reaction: 0.3 },
+  /** Steady hands, braking only when the HUD's corner cue says BRAKE. */
+  cue: { delay: 6, preview: 0.9, press: 0.035, release: 0.008, minPress: 3, judgement: 1, reaction: 0.3, pedals: 'cue' },
+  /** Steady hands, braking when the old Arcade cue said BRAKE. */
+  oldcue: { delay: 6, preview: 0.9, press: 0.035, release: 0.008, minPress: 3, judgement: 1, reaction: 0.3, pedals: 'oldcue' },
 } as const satisfies Record<string, NaiveStyle>;
 export type NaiveName = keyof typeof NAIVE_STYLES;
 
@@ -88,8 +96,15 @@ export class NaiveDriver {
       const corner = (k <= 1e-6 ? 200 : Math.sqrt(mu * 9.81 / k)) * style.judgement;
       allowed = Math.min(allowed, Math.sqrt(corner * corner + 2 * brake * Math.max(0, ahead - speed * style.reaction)));
     }
-    if (speed > allowed * 1.03) { this.#boosting = false; return input | CONTROL.brake; }
-    if (speed < allowed * 0.98) input |= CONTROL.throttle;
+    if (style.pedals === 'cue' || style.pedals === 'oldcue') {
+      // Following the HUD: brake while it says BRAKE, otherwise accelerate.
+      const brakeNow = style.pedals === 'cue' ? !!cornerCue(race, this.slot)?.brake : oldArcadeCue(race, this.slot);
+      if (brakeNow) { this.#boosting = false; return input | CONTROL.brake; }
+      input |= CONTROL.throttle;
+    } else {
+      if (speed > allowed * 1.03) { this.#boosting = false; return input | CONTROL.brake; }
+      if (speed < allowed * 0.98) input |= CONTROL.throttle;
+    }
     // Boost on a straight with a full tank, and keep it going.
     const straight = allowed > spec.topSpeed * 1.1;
     if (input & CONTROL.throttle && straight && (this.#boosting ? car.energy > spec.boostCost * 2 : car.energy >= 1000 - spec.boostRecharge * 2)) {
@@ -97,6 +112,18 @@ export class NaiveDriver {
     } else this.#boosting = false;
     return input;
   }
+}
+
+/** The Arcade HUD's corner cue before 2026-12-05 (renderer.ts `#roadCue`): BRAKE when a bend in reach needed more than
+ * 0.95 g at the speed left after 7 m/s² of braking. */
+export function oldArcadeCue(race: DriveRace, slot: number): boolean {
+  const car = race.cars[slot]!, speed = Math.max(0, car.u), reach = Math.max(60, speed * speed / 14 + speed * 0.6);
+  for (let ahead = 0; ahead <= reach; ahead += 5) {
+    const radius = 1 / Math.max(Math.abs(sampleCourse(race.course, car.s + ahead).kappa), 1e-6);
+    const corner = Math.sqrt(0.95 * 9.81 * radius), allowed = Math.sqrt(corner * corner + 14 * Math.max(0, ahead - speed * 0.6));
+    if (speed > allowed * 1.04) return true;
+  }
+  return false;
 }
 
 // ---- Story chapters as main.ts and street-practice.ts race them ----------------------------------------------------

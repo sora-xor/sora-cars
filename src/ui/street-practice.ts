@@ -14,7 +14,9 @@ import { streetDriver } from '../game/street/test-driver';
 import { decodeStreetReplay, encodeStreetReplay, exportStreetReplay, verifyStreetReplay, StreetReplayPlayback, type StreetReplay } from '../game/street/replay';
 import { readSceneReadiness, sceneDownloadMarkup, updateSceneDownloadProgress } from './scene-preparation';
 import { DriveStreetSession, type DriveStreetState } from '../game/drive/street';
-import type { DriveEvent } from '../game/drive/race';
+import type { DriveEvent, DriveRace } from '../game/drive/race';
+import { RaceFeedTracker, storyFeedGoal } from '../game/drive/standings';
+import { SILENT, carRumble, strongest, type Rumble } from '../game/drive/rumble';
 import { DRIVER_SKILLS, DriveAI } from '../game/drive/ai';
 import { STREET_LANES, driverStyle, streetStoryField } from '../game/drive/drivers';
 import { drivePhysics } from '../game/drive/mode';
@@ -67,6 +69,10 @@ export class StreetPractice {
   readonly #options: Options; readonly #renderer: StreetRaceRenderer;
   #loaded?: LoadedStreetRoute; #session?: StreetRaceSession | DriveStreetSession; #playback?: StreetReplayPlayback;
   #ai?: DriveAI;
+  /** The HUD's gaps, place changes, final-lap banner and story goal, following the race driven or replayed. */
+  #feed?: { race: DriveRace; tracker: RaceFeedTracker; tick: number };
+  /** The player's car's rumble over the ticks since the last frame (drive/rumble.ts). */
+  #felt: Rumble = SILENT;
   /** Driving-model crash events since the last frame, for sparks and flying panels. */
   #events: DriveEvent[] = [];
   #record?: StreetReplay; #song?: HTMLAudioElement; #abort?: AbortController;
@@ -166,7 +172,7 @@ export class StreetPractice {
     this.#completeOpen();
     this.#pauseMusic(); if (this.#song) this.#song.removeAttribute('src'); this.#song = undefined;
     this.#options.audio.stopDrive(); this.#options.audio.setExternalMusic(false);
-    this.#loaded = undefined; this.#session = undefined; this.#playback = undefined; this.#record = undefined; this.#ai = undefined;
+    this.#loaded = undefined; this.#session = undefined; this.#playback = undefined; this.#record = undefined; this.#ai = undefined; this.#feed = undefined;
     this.#current = null; this.#previous = undefined; this.#rivals = []; this.#impact = undefined; this.#playing = false; this.#musicBlocked = false; this.#camera = 'chase'; this.#events = [];
     this.#resyncMusic = true; this.#story = undefined;
     this.#musicSkip = 0; this.#musicAfter = 0; this.#musicPass = 0; this.#musicTarget = 0;
@@ -231,6 +237,7 @@ export class StreetPractice {
         for (let n = 0; n < 450 && !drive.race.done; n++) {
           const state = this.#current!;
           this.#current = drive.step(state.cars.map((_, slot) => slot === 0 ? 0 : this.#bot(state, slot)));
+          this.#trackFeed(drive.race);
         }
         // The music keeps presentation time through the fast-forward, so the coda plays out.
         this.#musicSkip += drive.race.tick - from - dt * 30;
@@ -250,6 +257,8 @@ export class StreetPractice {
             .reduce<{ strength: number; heavy: boolean } | null>((best, event) => !best || event.strength > best.strength
               ? { strength: event.strength, heavy: event.strength > 9 || event.kind === 'prop' && race.props[event.other]?.kind === 'planter' } : best, null);
           if (hit && hit.strength > 1.5) this.#impact = { tick: state.tick, kind: hit.heavy ? 'tree' : 'sign' };
+          if (race) this.#trackFeed(race);
+          if (race && !this.#playback) this.#felt = strongest(this.#felt, carRumble(race, 0));
           if (race && this.#events.length < 400) this.#events.push(...race.events);
           if (state.done) this.#finish();
         }
@@ -259,6 +268,17 @@ export class StreetPractice {
       if (this.#phase === 'results') this.#musicAfter += dt;
       this.#syncAudio();
     } catch (error) { this.#error = String(error); this.#setPhase('error'); }
+  }
+  /** The rumble felt since the last call, once per frame. */
+  takeRumble(): Rumble { const felt = this.#felt; this.#felt = SILENT; return felt; }
+  /** Follow the race tick by tick for the HUD feed; a replay seek or a new race starts it afresh. */
+  #trackFeed(race: DriveRace): void {
+    if (this.#delivery) return;
+    if (this.#feed?.race !== race || race.tick !== this.#feed.tick + 1) {
+      this.#feed = { race, tick: race.tick - 1, tracker: new RaceFeedTracker(this.#record?.names ?? this.#names, this.#record?.playerSlot ?? 0,
+        this.#story && !this.#playback ? storyFeedGoal(this.#story.chapter) : undefined) };
+    }
+    this.#feed.tracker.update(race); this.#feed.tick = race.tick;
   }
   /** Bot controls: the driving model's AI, or the native draft's test driver. */
   #bot(state: StreetRaceState, slot: number): number {
@@ -378,7 +398,8 @@ export class StreetPractice {
       presentationTitles: ['driving', 'countdown'].includes(this.#phase) || !!this.#playback && this.#phase === 'paused',
       presentationTopInset: this.#presentationTopInset,
       deliveryStop: this.#delivery ? { label: DELIVERY_STOPS[this.#delivery.stopsCompleted]!, waiting: this.#delivery.atCounter } : undefined,
-      rain: state.rain, objects: this.#objects, events: this.#events, raceMode: this.#playback ? '再生 / REPLAY' : this.#story ? '物語 / STORY' : '練習 / PRACTICE' }, time);
+      rain: state.rain, objects: this.#objects, events: this.#events,
+      feed: this.#feed && ['driving', 'countdown'].includes(this.#phase) ? this.#feed.tracker.feed(this.#feed.race, this.#feed.race.cars[playerSlot]?.wake ?? false) : undefined, raceMode: this.#playback ? '再生 / REPLAY' : this.#story ? '物語 / STORY' : '練習 / PRACTICE' }, time);
       this.#events = [];
       const scene = readSceneReadiness(this.#options.canvas);
       updateSceneDownloadProgress(this.#options.screen, scene);

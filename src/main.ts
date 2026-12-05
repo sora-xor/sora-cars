@@ -46,6 +46,8 @@ import { StreetPractice, downloadStreetReplay, type StreetStoryResult } from './
 import { DRIVE_RULES, DriveStatus, type DriveEvent, type DriveRace } from './game/drive/race';
 import { DRIVER_SKILLS, DriveAI, type DriverSkill } from './game/drive/ai';
 import { driverStyle } from './game/drive/drivers';
+import { RaceFeedTracker, storyFeedGoal } from './game/drive/standings';
+import { GamepadRumble, SILENT, carRumble, strongest, type Rumble } from './game/drive/rumble';
 import { arcadeCourse, arcadeDriveRace, localArcadeCourse } from './game/drive/setup';
 import type { DriveCourse } from './game/drive/course';
 import { driveBrokenObjects, driveContacts, isDriveReplay, syncDriveState } from './game/drive/arcade';
@@ -80,7 +82,7 @@ let unlockedChapter = loadStoryProgress(), storyRun: number | null = null;
 let storyResult: number | null = null;
 /** The last street-race chapter's finishing order, for its results view. */
 let storyStreet: StreetStoryResult | null = null;
-const prefs = storageRead(prefsKey, { car: 0, track: 0, music: 30, effects: 35, torii: TAIRA_TORII_URL, field: 'club' as FieldId });
+const prefs = storageRead(prefsKey, { car: 0, track: 0, music: 30, effects: 35, torii: TAIRA_TORII_URL, field: 'club' as FieldId, rumble: true as boolean | undefined });
 let carId = LIVERIES[prefs.car] ? prefs.car : 0, trackId = TRACKS[prefs.track] ? prefs.track : 0;
 // The player's car as built in the garage (car-builds.ts): local races draw it, live races announce it to every racer.
 const carBuildKey = 'sora-cars:car-build:v1';
@@ -99,6 +101,8 @@ let garageSave = readGarage(storageRead<unknown>(garageKey, null));
 let raceTunes: CarTune[] | null = null, raceRivals: (Rival | null)[] = [], raceField: FieldId | null = null;
 // Local practice and story races run on the rigid-body driving model; RaceV1 stays for live races and old replays.
 let driveRace: DriveRace | null = null, driveAI: DriveAI | null = null, driveTunes: CarTune[] = [];
+/** The HUD's gaps, place changes, final-lap banner and story goal for the local race (drive/standings.ts). */
+let raceFeed: RaceFeedTracker | null = null;
 /** Crash events since the last drawn frame, for sparks and flying panels. */
 let driveEvents: DriveEvent[] = [];
 /** Arcade practice field when no rival is named: spread skills and lines. */
@@ -307,8 +311,8 @@ function renderScreen(): void {
   else if (view === 'history') {
     const history = getHistory(), streetHistory = getStreetHistory();
     screen.innerHTML = `<div class="workspace"><p class="eyebrow">YOUR SESSIONS / 記録</p><div class="section-heading"><h1>走りの記録。<small class="english-subtitle" lang="en">THE RECORD.</small></h1><label class="small-button upload-label">IMPORT REPLAY ↥<input type="file" id="replay-file" accept="application/json,.json" hidden></label></div><p class="body-copy">Every corner, every overtake. Run it back.</p><div class="history-list">${streetHistory.map((r, i) => `<div class="history-row"><span class="history-rank">${streetRouteStyle(r.routeId).place.ja.slice(0, 1)}<small>${streetRouteStyle(r.routeId).place.ja.slice(1, 2)}</small></span><div><h3>${STREET_ROUTES.find(route => route.id === r.routeId)?.japanese ?? r.routeId}<small lang="en">${STREET_ROUTES.find(route => route.id === r.routeId)?.name ?? ''}</small></h3><p>${new Date(r.savedAt).toLocaleDateString('ja-JP')} · ${formatTime(r.controls.length)} · ローカル記録</p></div><button class="small-button" data-action="street-history-${i}">再計算して再生 <small>VERIFY & REPLAY ↗</small></button><button class="icon-button" data-action="street-download-${i}" aria-label="Export ${STREET_ROUTES.find(route => route.id === r.routeId)?.name ?? r.routeId} replay">↓</button></div>`).join('')}${history.length ? history.map((r, i) => { const s = replayResult(r), you = Math.max(0, r.names.indexOf('YOU')), rank = raceResultPlaces(s).get(you)!; return `<div class="history-row"><span class="history-rank">${String(rank).padStart(2, '0')}<small>/${r.names.length}</small></span><div><h3>${TRACKS[r.trackId]!.japanese}${isGarageReplay(r) ? ' · チューン車' : ''}<small lang="en">${TRACKS[r.trackId]!.name}${isGarageReplay(r) ? ' · TUNED CARS' : ''}</small></h3><p>${new Date(r.savedAt).toLocaleDateString('ja-JP')} · ${r.source.toUpperCase()} · ${formatTime(s.tick)}</p></div><button class="small-button" data-action="replay-${i}">REPLAY ↗</button><button class="icon-button" data-action="export-${i}" aria-label="Export replay">↓</button></div>`; }).join('') : streetHistory.length ? '' : `<div class="empty-state"><span lang="ja">道</span><h3>YOUR STORY STARTS ON THE ROAD.</h3><p>Finish a practice session to save your first replay.</p><button class="text-button" data-action="practice">START DRIVING →</button></div>`}</div></div>`;
-  } else if (view === 'settings') screen.innerHTML = `<div class="workspace settings"><p class="eyebrow">PIT WALL / 設定</p><h1>自分の設定。<small class="english-subtitle" lang="en">YOUR SETUP.</small></h1><div class="settings-grid"><section class="picture-settings" data-bilingual><h2>PICTURE / <span lang="ja">映像</span></h2><button type="button" class="small-button picture-toggle" data-action="pixel-finish" aria-pressed="${getPixelFinish()}" aria-describedby="pixel-finish-description"><span>PIXEL FINISH / <span lang="ja">ピクセル仕上げ</span></span><strong aria-hidden="true">${getPixelFinish() ? 'ON' : 'OFF'}</strong></button><p class="fine-print" id="pixel-finish-description">Finishes the detailed 3D race as hand-drawn pixel art: one art grid and the cutscene colour palette. / <span lang="ja">精細な3Dレースを、カットシーンと同じ色の手描きドット絵に仕上げます。</span></p><p class="fine-print picture-credits"><a href="${base}assets/models/sora-ae86/PROVENANCE.md" target="_blank" rel="noopener">Vehicle art credits</a><a href="${base}assets/materials/PROVENANCE.json" target="_blank" rel="noopener">Scanned material credits</a></p></section><section><h2>SOUND SYSTEM</h2><label class="slider-label">MUSIC <output id="music-level">${Math.round(audio.musicVolume * 100)}%</output><input id="music-volume" type="range" min="0" max="100" value="${audio.musicVolume * 100}"></label><label class="slider-label">ENGINE & EFFECTS <output id="effects-level">${Math.round(audio.effectsVolume * 100)}%</output><input id="effects-volume" type="range" min="0" max="100" value="${audio.effectsVolume * 100}"></label><p class="fine-print">25 original 1980s Japanese electronic-inspired songs. Cutscene music follows the story and camera, with analog bass, FM bells and warm synth pads. Listen here or download the MIDI.</p><button class="record-secondary" data-action="soundtrack">SORA RECORDS · 音源と利用許諾 <small lang="en">THE SOUNDTRACK COLLECTION ↗</small></button><div class="music-downloads">${MUSIC_LIBRARY.map((song, i) => `<div class="radio-track"><button class="text-button" data-action="music-track-${i}">${song.japanese}<small lang="en">${song.name} ▶</small></button><a href="${base}assets/music/${song.file}.mid" download aria-label="${song.name} MIDI">MIDI ↓</a></div>`).join('')}</div></section><section><h2>DRIVER CONTROLS</h2><dl class="control-list"><div><dt>ACCELERATE / BRAKE</dt><dd>W / S <span>↑ / ↓</span></dd></div><div><dt>STEER</dt><dd>A / D <span>← / →</span></dd></div><div><dt>DRIFT</dt><dd>SPACE</dd></div><div><dt>BOOST</dt><dd>SHIFT / X</dd></div><div><dt>PAUSE / FULLSCREEN</dt><dd>ESC / F</dd></div><div><dt>GAMEPAD</dt><dd>R2 gas · L2 brake · A boost · B drift</dd></div></dl><p class="fine-print">Touch controls appear on mobile. Gamepads connect automatically.</p></section><section class="network-settings"><h2>NETWORK</h2><label>TORII ENDPOINT<input id="torii-url" type="url" value="${escape(prefs.torii)}"></label><button class="small-button" data-action="save-network">SAVE ENDPOINT →</button><p class="fine-print">Endpoints provide transport. Native Iroha verifies race proofs and settles XOR. This build requires a release-pinned network identity before wallet signing.</p></section></div></div>`;
-  else if (view === 'race') screen.innerHTML = spectator ? '<div class="peer-status" id="peer-status">Verifying the public feed…</div><div class="replay-controls"><span>SPECTATING / 観戦</span><button data-action="follow-next">FOLLOW NEXT CAR →</button><button data-action="room">SESSION ↗</button><button data-action="home">EXIT ↗</button></div>' : replay ? `<div class="replay-controls"><span>REPLAY / ${escape(replay.source.toUpperCase())}</span><button data-action="replay-camera">${cameraNames[replayCamera]} · C</button><button data-action="replay-speed">${replaySpeed}×</button><button data-action="home">EXIT ↗</button></div>` : `${networkRace ? '<div class="peer-status" id="peer-status">Connecting to the grid…</div><button class="session-button" data-action="room">SESSION / CONNECTIONS ↗</button>' : ''}<div class="race-start-hint ${currentRace.tick > 120 ? 'faded' : ''}"><span>W / ↑ <b>ACCELERATE</b></span><span>A D / ← → <b>STEER</b></span><span>SPACE <b>DRIFT</b></span><span>SHIFT <b>BOOST</b></span></div>${raceTunes ? '<div class="tune-hud" id="tune-hud" data-bilingual><span data-hud="drift" hidden>ドリフト充電 · DRIFT CHARGE</span><span data-hud="draft" hidden>スリップストリーム · SLIPSTREAM</span></div>' : ''}`;
+  } else if (view === 'settings') screen.innerHTML = `<div class="workspace settings"><p class="eyebrow">PIT WALL / 設定</p><h1>自分の設定。<small class="english-subtitle" lang="en">YOUR SETUP.</small></h1><div class="settings-grid"><section class="picture-settings" data-bilingual><h2>PICTURE / <span lang="ja">映像</span></h2><button type="button" class="small-button picture-toggle" data-action="pixel-finish" aria-pressed="${getPixelFinish()}" aria-describedby="pixel-finish-description"><span>PIXEL FINISH / <span lang="ja">ピクセル仕上げ</span></span><strong aria-hidden="true">${getPixelFinish() ? 'ON' : 'OFF'}</strong></button><p class="fine-print" id="pixel-finish-description">Finishes the detailed 3D race as hand-drawn pixel art: one art grid and the cutscene colour palette. / <span lang="ja">精細な3Dレースを、カットシーンと同じ色の手描きドット絵に仕上げます。</span></p><p class="fine-print picture-credits"><a href="${base}assets/models/sora-ae86/PROVENANCE.md" target="_blank" rel="noopener">Vehicle art credits</a><a href="${base}assets/materials/PROVENANCE.json" target="_blank" rel="noopener">Scanned material credits</a></p></section><section><h2>SOUND SYSTEM</h2><label class="slider-label">MUSIC <output id="music-level">${Math.round(audio.musicVolume * 100)}%</output><input id="music-volume" type="range" min="0" max="100" value="${audio.musicVolume * 100}"></label><label class="slider-label">ENGINE & EFFECTS <output id="effects-level">${Math.round(audio.effectsVolume * 100)}%</output><input id="effects-volume" type="range" min="0" max="100" value="${audio.effectsVolume * 100}"></label><p class="fine-print">25 original 1980s Japanese electronic-inspired songs. Cutscene music follows the story and camera, with analog bass, FM bells and warm synth pads. Listen here or download the MIDI.</p><button class="record-secondary" data-action="soundtrack">SORA RECORDS · 音源と利用許諾 <small lang="en">THE SOUNDTRACK COLLECTION ↗</small></button><div class="music-downloads">${MUSIC_LIBRARY.map((song, i) => `<div class="radio-track"><button class="text-button" data-action="music-track-${i}">${song.japanese}<small lang="en">${song.name} ▶</small></button><a href="${base}assets/music/${song.file}.mid" download aria-label="${song.name} MIDI">MIDI ↓</a></div>`).join('')}</div></section><section><h2>DRIVER CONTROLS</h2><dl class="control-list"><div><dt>ACCELERATE / BRAKE</dt><dd>W / S <span>↑ / ↓</span></dd></div><div><dt>STEER</dt><dd>A / D <span>← / →</span></dd></div><div><dt>DRIFT</dt><dd>SPACE</dd></div><div><dt>BOOST</dt><dd>SHIFT / X</dd></div><div><dt>PAUSE / FULLSCREEN</dt><dd>ESC / F</dd></div><div><dt>GAMEPAD</dt><dd>R2 gas · L2 brake · stick / D-pad steer · A boost · B drift</dd></div></dl><button type="button" class="small-button picture-toggle" data-action="rumble" aria-pressed="${prefs.rumble !== false}"><span>RUMBLE / <span lang="ja">振動</span></span><strong aria-hidden="true">${prefs.rumble !== false ? 'ON' : 'OFF'}</strong></button><p class="fine-print">Touch controls appear on mobile. Gamepads connect automatically and rumble with hits, rail scrapes and tyres past their grip. / <span lang="ja">衝突・ガードレール・タイヤの限界をコントローラーの振動で伝えます。</span></p></section><section class="network-settings"><h2>NETWORK</h2><label>TORII ENDPOINT<input id="torii-url" type="url" value="${escape(prefs.torii)}"></label><button class="small-button" data-action="save-network">SAVE ENDPOINT →</button><p class="fine-print">Endpoints provide transport. Native Iroha verifies race proofs and settles XOR. This build requires a release-pinned network identity before wallet signing.</p></section></div></div>`;
+  else if (view === 'race') screen.innerHTML = spectator ? '<div class="peer-status" id="peer-status">Verifying the public feed…</div><div class="replay-controls"><span>SPECTATING / 観戦</span><button data-action="follow-next">FOLLOW NEXT CAR →</button><button data-action="room">SESSION ↗</button><button data-action="home">EXIT ↗</button></div>' : replay ? `<div class="replay-controls"><span>REPLAY / ${escape(replay.source.toUpperCase())}</span><button data-action="replay-camera">${cameraNames[replayCamera]} · C</button><button data-action="replay-speed">${replaySpeed}×</button><button data-action="home">EXIT ↗</button></div>` : `${networkRace ? '<div class="peer-status" id="peer-status">Connecting to the grid…</div><button class="session-button" data-action="room">SESSION / CONNECTIONS ↗</button>' : ''}<div class="race-start-hint ${currentRace.tick > 120 ? 'faded' : ''}">${gamepadActive ? '<span>R2 <b>ACCELERATE</b></span><span>L2 <b>BRAKE</b></span><span>STICK / D-PAD <b>STEER</b></span><span>B <b>DRIFT</b></span><span>A <b>BOOST</b></span>' : '<span>W / ↑ <b>ACCELERATE</b></span><span>S / ↓ <b>BRAKE</b></span><span>A D / ← → <b>STEER</b></span><span>SPACE <b>DRIFT</b></span><span>SHIFT <b>BOOST</b></span>'}</div>${raceTunes ? '<div class="tune-hud" id="tune-hud" data-bilingual><span data-hud="drift" hidden>ドリフト充電 · DRIFT CHARGE</span><span data-hud="draft" hidden>スリップストリーム · SLIPSTREAM</span></div>' : ''}`;
   else if (view === 'results' && storyStreet && storyResult === storyStreet.chapter) screen.innerHTML = streetStoryResults(storyStreet);
   else if (view === 'results') {
     const ranking = rankCars(currentRace), places = raceResultPlaces(currentRace), player = currentRace.cars[playerSlot]!, placement = places.get(playerSlot)!;
@@ -379,7 +383,7 @@ function startPractice(imported?: LocalReplay): void {
   raceRivals = imported || garageSave.stock ? [] : storyRun !== null ? storyRivals(CHAPTERS[storyRun]!.id, raceNames.length, playerSlot) : fieldRivals(raceField!, raceNames.length, playerSlot);
   const tunes = imported ? isGarageReplay(imported) ? imported.tunes : null : currentRace.cars.map(c => c.slot === playerSlot ? garageTune(garageSave) : raceRivals[c.slot]?.tune ?? STOCK_TUNE);
   raceTunes = tunes?.some(tune => !isStockTune(tune)) ? tunes : null;
-  driveRace = null; driveAI = null; wreckFinish = false; driveEvents = [];
+  driveRace = null; driveAI = null; raceFeed = null; wreckFinish = false; driveEvents = [];
   if (imported ? isDriveReplay(imported) : drivePhysics()) {
     driveTunes = imported && isDriveReplay(imported) ? imported.tunes.map(tune => ({ ...tune })) : tunes!.map(tune => ({ ...tune }));
     raceTunes = driveTunes.some(tune => !isStockTune(tune)) ? driveTunes : null;
@@ -388,6 +392,7 @@ function startPractice(imported?: LocalReplay): void {
     // Each rival races as its story self (drivers.ts); a fresh seed makes every retry a different race (the replay records the controls).
     driveAI = new DriveAI(currentRace.cars.map(c => ({ ...(raceRivals[c.slot] ? DRIVER_SKILLS[raceRivals[c.slot]!.skill] : PRACTICE_SKILLS[c.slot]!), lane: LANES[c.slot]!, style: driverStyle(raceNames[c.slot] ?? '') })),
       Math.floor(Math.random() * 0x100000000));
+    raceFeed = new RaceFeedTracker(raceNames, playerSlot, storyRun !== null && !imported ? storyFeedGoal(storyRun) : undefined);
     syncDriveState(currentRace, driveRace);
   }
   raceStats = { offroad: 0, impacts: 0 }; lastAward = null;
@@ -406,6 +411,7 @@ function aiControl(slot: number): number {
 function advanceRace(row: readonly number[]): void {
   if (driveRace) {
     driveRace.step(row); syncDriveState(currentRace, driveRace); setEnvironmentContacts(currentRace, driveContacts(driveRace, currentRace.trackId));
+    raceFeed?.update(driveRace);
     if (driveEvents.length < 400) driveEvents.push(...driveRace.events);
   }
   else if (raceTunes) stepTunedRace(currentRace, row, raceTunes); else stepRace(currentRace, row);
@@ -433,6 +439,11 @@ function trackPlayer(energyBefore: number): void {
 function chooseTrack(id: number): void {
   trackId = (id + TRACKS.length) % TRACKS.length; currentRace = createRace(trackId, 8); audio.setTrack(trackId); savePrefs(); renderScreen();
 }
+const padRumble = new GamepadRumble();
+/** The car's feel on the connected controller (driving model only; Settings › RUMBLE turns it off). */
+function rumbleFor(rumble: Rumble): void {
+  padRumble.apply(navigator.getGamepads?.().find(g => g?.connected), prefs.rumble === false ? SILENT : rumble, performance.now());
+}
 function playerControls(): number {
   if (view === 'street' ? !street.activeInput : view !== 'race' || paused || replay || spectator) return 0;
   let value = 0;
@@ -444,12 +455,12 @@ function playerControls(): number {
   if (keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyX') || touch.has('boost')) value |= C.boost;
   const pad = navigator.getGamepads?.().find(g => g?.connected);
   gamepadActive = !!pad;
-  if (pad) { if (pad.axes[0]! < -0.2) value |= C.left; if (pad.axes[0]! > 0.2) value |= C.right; if (pad.buttons[7]?.pressed) value |= C.throttle; if (pad.buttons[6]?.pressed) value |= C.brake; if (pad.buttons[0]?.pressed) value |= C.boost; if (pad.buttons[1]?.pressed) value |= C.drift; }
+  if (pad) { if (pad.axes[0]! < -0.2 || pad.buttons[14]?.pressed) value |= C.left; if (pad.axes[0]! > 0.2 || pad.buttons[15]?.pressed) value |= C.right; if (pad.buttons[7]?.pressed) value |= C.throttle; if (pad.buttons[6]?.pressed) value |= C.brake; if (pad.buttons[0]?.pressed) value |= C.boost; if (pad.buttons[1]?.pressed) value |= C.drift; }
   return value;
 }
 function update(dt: number): void {
   elapsed += dt;
-  if (view === 'street') { controls = playerControls(); street.update(dt, controls); return; }
+  if (view === 'street') { controls = playerControls(); street.update(dt, controls); rumbleFor(street.takeRumble()); return; }
   if (view === 'garage' || ['settings', 'history', 'results', 'story', 'cutscene', 'pit', 'shop', 'custom', 'tuning', 'proofs', 'prove', 'soundtrack'].includes(view)) return;
   if (view === 'race') {
     if (spectator) { audio.stopDrive(); return; }
@@ -463,7 +474,7 @@ function update(dt: number): void {
     }
     accumulated += dt * (replay ? replaySpeed : 1);
     const frameContacts: EnvironmentContact[] = [];
-    let stepped = false;
+    let stepped = false, felt = SILENT;
     while (accumulated >= 1 / 30 && view === 'race') {
       accumulated -= 1 / 30;
       let row: number[];
@@ -472,6 +483,7 @@ function update(dt: number): void {
       const energyBefore = currentRace.cars[playerSlot]!.energy;
       advanceRace(row);
       if (!replay) trackPlayer(energyBefore);
+      if (driveRace && !replay) felt = strongest(felt, carRumble(driveRace, playerSlot));
       stepped = true; frameContacts.push(...environmentContacts(currentRace));
       if (raceOver()) { finishSession(); break; }
       // Three seconds after a wreck the rest of the field races on to the flag.
@@ -483,6 +495,7 @@ function update(dt: number): void {
       if (driveRace.done) finishSession();
     }
     if (stepped) setEnvironmentContacts(currentRace, frameContacts);
+    if (stepped) rumbleFor(felt);
     if (currentRace.tick > 120) document.querySelector('.race-start-hint')?.classList.add('faded');
     // finishSession can change the view inside the fixed-tick loop. Never restart
     // the engine from the now-finished frame after the results/cutscene silenced it.
@@ -513,7 +526,7 @@ function draw(): void {
   if (view === 'cutscene') { sceneCover.update(null); cutscene.draw(elapsed); return; }
   // The garage's car turns on its own pixel-art turntable (car-viewer.ts) over the showroom floor.
   if (view === 'garage' || view === 'custom') { sceneCover.update(null); renderer.drawShowroom(carId, elapsed, garage.appearance, false, bodyInfo(carBuild.body).mark); return; }
-  else renderer.draw(presentation.sample(networkRace && predictedRace && view === 'race' ? predictedRace : currentRace, performance.now(), manualClock || paused), { storySummer: view === 'race' && storyRun !== null, camera: replay ? replayCameras[replayCamera] : 'chase', contacts: environmentContacts(currentRace), broken: driveRace && view === 'race' ? driveBrokenObjects(driveRace, currentRace.trackId) : undefined, events: driveRace && view === 'race' ? driveEvents : undefined, playerSlot, names: raceNames, skins, appearances: networkRace ? networkRace.appearances : spectator ? spectator.appearances : replay ? replay.appearances : { [playerSlot]: garage.appearance }, builds: drawnBuilds(), course: drawnCourse(), controls: networkRace ? playerControls() : controls, attract: view !== 'race', hud: view === 'race', countdown: view === 'race' && !replay && !networkRace && !spectator ? countdown : undefined, raceMode: spectator ? '観戦 / SPECTATING' : replay ? '再生 / REPLAY' : networkRace ? '対戦 / LIVE' : storyRun !== null ? `物語 / STORY ${storyRun + 1}` : '練習 / PRACTICE' }, elapsed);
+  else renderer.draw(presentation.sample(networkRace && predictedRace && view === 'race' ? predictedRace : currentRace, performance.now(), manualClock || paused), { storySummer: view === 'race' && storyRun !== null, camera: replay ? replayCameras[replayCamera] : 'chase', contacts: environmentContacts(currentRace), broken: driveRace && view === 'race' ? driveBrokenObjects(driveRace, currentRace.trackId) : undefined, events: driveRace && view === 'race' ? driveEvents : undefined, feed: driveRace && raceFeed && view === 'race' ? raceFeed.feed(driveRace, driveRace.cars[playerSlot]!.wake && !raceTunes?.[playerSlot]?.draft) : undefined, playerSlot, names: raceNames, skins, appearances: networkRace ? networkRace.appearances : spectator ? spectator.appearances : replay ? replay.appearances : { [playerSlot]: garage.appearance }, builds: drawnBuilds(), course: drawnCourse(), controls: networkRace ? playerControls() : controls, attract: view !== 'race', hud: view === 'race', countdown: view === 'race' && !replay && !networkRace && !spectator ? countdown : undefined, raceMode: spectator ? '観戦 / SPECTATING' : replay ? '再生 / REPLAY' : networkRace ? '対戦 / LIVE' : storyRun !== null ? `物語 / STORY ${storyRun + 1}` : '練習 / PRACTICE' }, elapsed);
   driveEvents = [];
   const state = readSceneReadiness(canvas);
   // Asset preparation is presentation-only; an authoritative live race or
@@ -765,6 +778,7 @@ async function action(name: string): Promise<void> {
   else if (name === 'replay-speed') { replaySpeed = replaySpeed === 1 ? 2 : replaySpeed === 2 ? 4 : 1; renderScreen(); }
   else if (name.startsWith('replay-')) { const r = getHistory()[Number(name.slice(7))]; if (r) startPractice(r); }
   else if (name.startsWith('export-')) { const r = getHistory()[Number(name.slice(7))]; if (r) exportReplay(r); }
+  else if (name === 'rumble' && view === 'settings') { prefs.rumble = prefs.rumble === false; savePrefs(); renderScreen(); }
   else if (name === 'pixel-finish' && view === 'settings') {
     const enabled = !getPixelFinish();
     setPixelFinish(enabled);

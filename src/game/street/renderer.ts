@@ -1,7 +1,8 @@
 import { streetSampleIndexAtPosition, type CompiledStreetTrack } from './track';
 import type { StreetObject } from './objects';
 import type { DriveEvent } from '../drive/race';
-import { WRONG_WAY, drawDamageGauge, drawRecoveryBanner, drawWreckBanner } from '../drive/hud';
+import { WRONG_WAY, drawCornerCue, drawDamageGauge, drawGaps, drawGoal, drawMoved, drawRaceBanner, drawRecoveryBanner, drawSlipstream, drawWreckBanner } from '../drive/hud';
+import type { RaceFeed } from '../drive/standings';
 import { streetPresentation, type StreetPresentation } from './presentation';
 import { streetRouteStyle } from './routes';
 import { drawHarborShore, drawIllustratedShop, drawIllustratedTree } from '../illustrated-scenery';
@@ -47,6 +48,8 @@ export interface StreetRenderOptions {
   hud?: boolean;
   raceMode?: string;
   deliveryStop?: { label: { ja: string; en: string }; waiting: boolean };
+  /** Driving model only: gaps, place changes, the final-lap banner and a story goal (drive/standings.ts). */
+  feed?: RaceFeed;
   bottomInset?: number;
   /** Hide film titles behind menus/results; paused replay can keep them visible. */
   presentationTitles?: boolean;
@@ -1056,7 +1059,9 @@ export class StreetRaceRenderer {
       ctx.fillText(`次 ${title}  ${Math.ceil(next.distance / 1000)} m`, navigationX, mobile ? 95 : 88, navigationWidth);
     }
     const turn = angle(poseAt(track, car.progressMm + 42000).heading - at.heading);
-    if (Math.abs(turn) > 0.17 && car.status === 0 && kmh > 50) {
+    // A local driving-model race reads the car's own grip and braking (standings.ts `cornerCue`).
+    if (options.feed) { if (car.status === 0) drawCornerCue(ctx, navigationX, mobile ? 117 : 113, options.feed.cue, mobile, aside ? 'right' : 'center', navigationWidth); }
+    else if (Math.abs(turn) > 0.17 && car.status === 0 && kmh > 50) {
       ctx.textAlign = aside ? 'right' : 'center'; ctx.fillStyle = '#ffe3a0'; ctx.font = `bold ${mobile ? 12 : 17}px SoraJP, LabJP, sans-serif`;
       ctx.fillText(`${turn > 0 ? '右' : '左'}カーブ ${turn > 0 ? '»' : '«'}`, navigationX, mobile ? 117 : 113, navigationWidth);
       ctx.font = '8px Sora, LabSora, sans-serif'; ctx.fillText(aside || options.deliveryStop ? 'BRAKE · TURN' : 'BRAKE · TURN · CONTROL THE SLIDE', navigationX, mobile ? 129 : 126, navigationWidth);
@@ -1083,6 +1088,15 @@ export class StreetRaceRenderer {
     if (car.status === 0 && (car.propHitMask ?? 0) > 0) {
       ctx.fillStyle = '#ffd590'; ctx.font = 'bold 10px SoraJP, LabJP, sans-serif';
       ctx.fillText('接触 / IMPACT', pad, bottom - 63);
+    }
+    // Driving model: the cars either side and the time to them, a place won or lost, the final lap and a story goal.
+    const feed = options.deliveryStop ? undefined : options.feed;
+    if (feed) {
+      drawMoved(ctx, pad + 130, mobile ? 66 : 64, feed, mobile);
+      drawGaps(ctx, pad, mobile ? 146 : 86, feed, mobile || w < 700);
+      drawGoal(ctx, mobile ? pad : w - pad, mobile ? 172 : 116, mobile ? 'left' : 'right', feed, mobile, mobile ? w * 0.6 : Math.min(300, w * 0.3));
+      drawSlipstream(ctx, pad, bottom - 78, feed, mobile, state.tick / 30);
+      if (car.status === 0) drawRaceBanner(ctx, w, h, feed);
     }
     // Driving model: damage by zone beside the turbo meter, and a wreck is not a forfeit.
     if (car.damage !== undefined) {
