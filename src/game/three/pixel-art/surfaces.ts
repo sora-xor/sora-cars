@@ -3696,6 +3696,11 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const reflect: PixelArtStage = {
     name: 'reflect', enabled: true,
     setSize() { /* sized by the surface stage */ },
+    // Compile frames also build the road glow's two programs, which a dry or daylit start skips (road-glow.ts `prepare`).
+    prepare(frame) {
+      roadGlow.prepare(frame);
+      if (reflect.enabled) reflect.render(frame);
+    },
     render(frame) {
       if (shared.artSurfaceReady.value < 0.5) return;
       // Lamp columns: brighter and longer on wetter ground, gone on a dry road.
