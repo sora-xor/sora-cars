@@ -188,6 +188,95 @@ vec4 soraCarpetLeaf(vec2 q, float size, float salt, float footprint, float share
 }
 `;
 
+/**
+ * Round twenty-five (GFX-NATURE): the forest canopy on the banks. The cutscenes paint a wooded bank as a mass of crowns,
+ * lit on top, dark in the gaps between them (hakone-forest's banks); Hakone's and Nikko's banks beyond the verge showed
+ * the bare moss scan, a flat purple or grey-brown plane behind a few trees. Beyond the verge (`terrainCanopy` attribute:
+ * 0 to 18 m from the road edge, where the Arcade banks begin, 1 from 34 m) the ground's colour becomes a painted tile of crowns (`canopyTile`:
+ * lit tops, shaded skirts, leaf clumps, a few dark conifer spires over a dark understory), repeating every CANOPY_TILE
+ * metres and mapped by world position from three sides, whichever the bank faces most. It lives in the world: it cannot
+ * slide or smear with the view (a relief-marched height field tried first smeared into streaks at grazing angles).
+ * The switchback hillsides (slope terrain) keep their ground: their open lawns and litter are what the repaints show.
+ * Value 0 is the bare moss exactly (A/B captures); 1 the canopy.
+ */
+export const terrainCanopy = { value: 1 };
+/** The canopy tile's size on the ground (m). */
+export const CANOPY_TILE = 36;
+
+/** How far a point `beyond` metres from the road edge lies under the canopy (0 the verge, 1 the wood). */
+export function terrainCanopyAt(beyond: number): number {
+  return Number.isFinite(beyond) ? THREE.MathUtils.smoothstep(beyond, 18, 34) : 0;
+}
+
+const canopyTiles: (THREE.Texture | null)[] = [null, null];
+/** The painted crowns, in summer greens or (`autumn`) late-autumn crimson, orange and gold among green and conifers. */
+function canopyTile(autumn: boolean): THREE.Texture {
+  const key = autumn ? 1 : 0, cached = canopyTiles[key];
+  if (cached) return cached;
+  if (typeof document === 'undefined') return canopyTiles[key] = new THREE.Texture();
+  const size = 512, canvas = document.createElement('canvas'); canvas.width = canvas.height = size;
+  const g = canvas.getContext('2d')!;
+  let state = key ? 2511 : 2510;
+  const random = () => { state = (state + 0x6D2B79F5) >>> 0; let t = state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  g.fillStyle = key ? '#1e140e' : '#101a10'; g.fillRect(0, 0, size, size);
+  const summer = ['#2c4824', '#365a28', '#24401f', '#3f5f2c'], fall = ['#8a2414', '#a8461a', '#a07020', '#3a4a22', '#7a2a18'];
+  const tones = key ? fall : summer;
+  const crowns = Array.from({ length: 150 }, () => {
+    const conifer = random() < (key ? .18 : .3);
+    const x = random() * size, y = random() * size, r = (conifer ? 15 : 24) + random() * (conifer ? 8 : 16);
+    const tone = conifer ? (random() < .5 ? '#16261a' : '#1c2e1c') : tones[Math.floor(random() * tones.length)]!;
+    // Each crown's leaf clumps are drawn once, so its wrapped copies match across the tile's edges (no seam).
+    const clumps = Array.from({ length: 9 }, () => ({ a: random() * Math.PI * 2, d: Math.sqrt(random()) * .72, r: .15 + random() * .13 }));
+    return { x, y, r, conifer, tone, clumps };
+  });
+  // Upper crowns first (farther up a bank): the lower ones overlap them, as nearer crowns do.
+  crowns.sort((a, b) => a.y - b.y);
+  const hex = (c: THREE.Color) => `#${c.getHexString()}`;
+  for (const c of crowns) for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) {
+    const x = c.x + dx, y = c.y + dy, r = c.r;
+    if (x < -2 * r || x > size + 2 * r || y < -2 * r || y > size + 2 * r) continue;
+    const base = new THREE.Color(c.tone), shade = base.clone().multiplyScalar(.4);
+    const lit = base.clone().lerp(new THREE.Color(key ? '#f4c870' : '#a8c868'), .5);
+    if (c.conifer) {
+      g.fillStyle = hex(shade); g.beginPath(); g.moveTo(x, y - r * 1.7); g.lineTo(x + r * .75, y + r); g.lineTo(x - r * .75, y + r); g.fill();
+      g.fillStyle = c.tone; g.beginPath(); g.moveTo(x, y - r * 1.6); g.lineTo(x + r * .2, y + r * .8); g.lineTo(x - r * .6, y + r * .8); g.fill();
+      continue;
+    }
+    // A dark skirt under the crown, the crown lit from above, and leaf clumps lit on their upper sides.
+    g.fillStyle = hex(shade); g.beginPath(); g.ellipse(x, y + r * .3, r * 1.08, r * .95, 0, 0, Math.PI * 2); g.fill();
+    const body = g.createRadialGradient(x - r * .2, y - r * .5, r * .1, x, y, r);
+    body.addColorStop(0, hex(lit)); body.addColorStop(.5, c.tone); body.addColorStop(1, hex(shade));
+    g.fillStyle = body; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    for (const { a, d, r: cr } of c.clumps) {
+      g.fillStyle = hex((Math.sin(a) < 0 ? lit : shade).clone().lerp(base, .45));
+      g.beginPath(); g.arc(x + Math.cos(a) * d * r, y + Math.sin(a) * d * r, cr * r, 0, Math.PI * 2); g.fill();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping; texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4;
+  return canopyTiles[key] = texture;
+}
+
+const CANOPY_HEADER = /* glsl */ `uniform float soraCanopy;
+uniform sampler2D soraCanopyMap;
+varying vec4 vSoraCanopy;
+varying vec3 vSoraCanopyNormal;
+// The crown tile from three sides by world position, weighted by how squarely the ground faces each (its smooth
+// vertex normal, so the weights carry no triangle edges): a bank's face takes the upright planes (the tile's lit tops
+// up), level ground the plan view.
+vec3 soraCanopyColour(vec3 w) {
+  vec3 b = pow(abs(vSoraCanopyNormal), vec3(4.));
+  b /= b.x + b.y + b.z + 1e-6;
+  return texture2D(soraCanopyMap, w.zy / ${CANOPY_TILE}.).rgb * b.x + texture2D(soraCanopyMap, w.xz / ${CANOPY_TILE}.).rgb * b.y
+    + texture2D(soraCanopyMap, w.xy / ${CANOPY_TILE}.).rgb * b.z;
+}
+`;
+
+/** The canopy over the ground's colour beyond the verge. */
+const canopyFragment = () => /* glsl */ `
+  // Under the live control only (uniform): the tile's mip levels need the whole 2x2 quad to take the branch.
+  if (soraCanopy > 0.) diffuseColor.rgb = mix(diffuseColor.rgb, soraCanopyColour(vSoraCanopy.xyz), soraCanopy * vSoraCanopy.w);`;
+
 /** The autumn banks' finish (round ten), for A/B captures: x the carpet of maple leaves over the litter (0 off), y the
  * lawn's broad patches (0 the one even straw tone). */
 export const terrainAutumnFinish = { value: new THREE.Vector2(1, 1) };
@@ -201,8 +290,10 @@ export const terrainGroundGlare = { value: 0 };
 /** `autumn` (0-1) lays late-autumn leaf litter over the moss, and dries its open lawns to straw (slope terrain of the
  * autumn routes only). */
 /** The banks' scanned moss and grass (vertex colours and `terrainBlend` attributes), for ground built elsewhere. */
-export const terrainGroundMaterial = (autumn = 0): THREE.MeshStandardMaterial => groundMaterial(autumn);
-function groundMaterial(autumn = 0): THREE.MeshStandardMaterial {
+export const terrainGroundMaterial = (autumn = 0, canopy: GroundCanopy = 'summer'): THREE.MeshStandardMaterial => groundMaterial(autumn, canopy);
+/** The canopy's crowns on a ground material (round twenty-five): none (no canopy code at all), summer or autumn. */
+export type GroundCanopy = 'none' | 'summer' | 'autumn';
+function groundMaterial(autumn = 0, canopy: GroundCanopy = 'none'): THREE.MeshStandardMaterial {
   const moss = groundScan('aerial_grass_rock'), grass = groundScan('sparse_grass');
   const material = new THREE.MeshStandardMaterial({ ...moss, color: '#ffffff',
     vertexColors: true, roughness: 0.96, metalness: 0, normalScale: new THREE.Vector2(0.62, 0.62), aoMapIntensity: 0.7 });
@@ -211,7 +302,9 @@ function groundMaterial(autumn = 0): THREE.MeshStandardMaterial {
   // surface texture is sampled once and shared by the roughness and AO paths.
   material.userData.terrainTextures = [moss.map, moss.normalMap, moss.roughnessMap,
     grass.map, grass.normalMap, grass.roughnessMap];
-  material.customProgramCacheKey = () => autumn > 0 ? 'sora-forest-ground-blend-v3-autumn' : 'sora-forest-ground-blend-v2';
+  // The canopy's season is only a uniform (its tile): one program serves both.
+  const canopied = canopy !== 'none';
+  material.customProgramCacheKey = () => (autumn > 0 ? 'sora-forest-ground-blend-v3-autumn' : 'sora-forest-ground-blend-v2') + (canopied ? '-canopy' : '');
   material.onBeforeCompile = shader => {
     shader.uniforms.soraAutumnFinish = terrainAutumnFinish; shader.uniforms.soraGroundGlare = terrainGroundGlare;
     shader.uniforms.soraAutumnGolden = terrainAutumnGolden;
@@ -222,6 +315,14 @@ function groundMaterial(autumn = 0): THREE.MeshStandardMaterial {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 terrainBlend;\nvarying vec2 vTerrainBlend;')
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvTerrainBlend = terrainBlend;');
+    // Round twenty-five: the canopy's world position, normal and share (banks only; the hillsides carry no canopy code).
+    if (canopied) {
+      shader.uniforms.soraCanopy = terrainCanopy;
+      shader.uniforms.soraCanopyMap = { value: canopyTile(canopy === 'autumn') };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float terrainCanopy;\nvarying vec4 vSoraCanopy;\nvarying vec3 vSoraCanopyNormal;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvSoraCanopy = vec4((modelMatrix * vec4(transformed, 1.)).xyz, terrainCanopy);\nvSoraCanopyNormal = normalize(mat3(modelMatrix) * objectNormal);');
+    }
     if (autumn > 0) shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSoraWorld;\nattribute float terrainLawn;\nvarying float vTerrainLawn;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvSoraWorld = (modelMatrix * vec4(transformed, 1.)).xyz;\nvTerrainLawn = terrainLawn;');
@@ -239,7 +340,7 @@ const mat2 soraGrassRotationB = mat2(-0.8137335, 0.5812382, -0.5812382, -0.81373
 vec4 soraGrassSample(sampler2D source, vec2 uvA, vec2 uvB) {
   return mix(texture2D(source, uvA), texture2D(source, uvB), vTerrainBlend.y);
 }
-${autumn > 0 ? AUTUMN_HEADER : ''}vec3 soraGrassNormalSample(vec2 uvA, vec2 uvB) {
+${autumn > 0 ? AUTUMN_HEADER : ''}${canopied ? CANOPY_HEADER : ''}vec3 soraGrassNormalSample(vec2 uvA, vec2 uvB) {
   vec3 a = texture2D(soraGrassNormal, uvA).xyz * 2.0 - 1.0;
   vec3 b = texture2D(soraGrassNormal, uvB).xyz * 2.0 - 1.0;
   // Row-vector multiplication applies the inverse rotation, keeping each
@@ -254,7 +355,7 @@ vec2 soraGrassUvB = soraGrassRotationB * vMapUv * 7.5 + vec2(-29.73, 11.23);
 vec4 soraTerrainSurface = mix(texture2D(roughnessMap, vRoughnessMapUv),
   soraGrassSample(soraGrassSurface, soraGrassUvA, soraGrassUvB), vTerrainBlend.x);
 ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
-  'mix(texture2D(map, vMapUv), soraGrassSample(soraGrassColor, soraGrassUvA, soraGrassUvB), vTerrainBlend.x)')}${autumn > 0 ? AUTUMN_LITTER : ''}`)
+  'mix(texture2D(map, vMapUv), soraGrassSample(soraGrassColor, soraGrassUvA, soraGrassUvB), vTerrainBlend.x)')}${autumn > 0 ? AUTUMN_LITTER : ''}${canopied ? canopyFragment() : ''}`)
       .replace('#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment
         .replace('texture2D( roughnessMap, vRoughnessMapUv )', 'soraTerrainSurface'))
       .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps
@@ -274,12 +375,14 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
  * and continuous world-space blending to suppress repeating texture rows.
  * Native road geometry, car motion, and collision widths are never modified.
  */
-/** `skip(p, side)` leaves a side flat at a progress (a harbour, a river gorge); the flat route ribbon shows there. */
-export function createTerrain(poses: readonly TerrainPose[], style: number, skip?: (p: number, side: number) => boolean): THREE.Group {
+/** `skip(p, side)` leaves a side flat at a progress (a harbour, a river gorge); the flat route ribbon shows there.
+ * `canopy` the season of the canopy's crowns beyond the verge (autumn on the autumn city routes' wooded hills). */
+export function createTerrain(poses: readonly TerrainPose[], style: number, skip?: (p: number, side: number) => boolean,
+  canopy: Exclude<GroundCanopy, 'none'> = 'summer'): THREE.Group {
   const group = new THREE.Group(); group.name = 'SORA continuous forest banks';
   group.userData.terrainProfile = 'continuous-forest-bank-v1';
   if (style === 3 || poses.length < 2) return group;
-  const material = groundMaterial();
+  const material = groundMaterial(0, canopy);
 
   const stationAt = (p: number): TerrainPose => {
     let lo = 0, hi = poses.length - 1;
@@ -317,6 +420,7 @@ export function createTerrain(poses: readonly TerrainPose[], style: number, skip
     while (end < stations.length - 1 && stations[end]! - stations[start]! < 160) end++;
     for (const side of [-1, 1]) {
       const positions: number[] = [], normals: number[] = [], uvs: number[] = [], colors: number[] = [], blends: number[] = [], indices: number[] = [];
+      const canopy: number[] = [];
       for (let row = start; row <= end; row++) for (const distance of columns) {
         const p = stations[row]!;
         positionAt(p, distance, side, position); positions.push(position.x, position.y, position.z);
@@ -334,6 +438,7 @@ export function createTerrain(poses: readonly TerrainPose[], style: number, skip
         colors.push(shade * (style === 2 ? 1.015 : 1), shade, shade * 0.97);
         blends.push(0.25 + noise(position.x * 0.12 - 83, position.z * 0.12 + 27) * 0.35,
           0.12 + noise(position.x * 0.25 + 17, position.z * 0.25 - 91) * 0.76);
+        canopy.push(terrainCanopyAt(distance));
       }
       for (let row = 0; row < end - start; row++) for (let column = 0; column < columns.length - 1; column++) {
         if (skip?.(stations[start + row]!, side) || skip?.(stations[start + row + 1]!, side)) continue;
@@ -346,6 +451,7 @@ export function createTerrain(poses: readonly TerrainPose[], style: number, skip
       geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
       geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
       geometry.setAttribute('terrainBlend', new THREE.Float32BufferAttribute(blends, 2));
+      geometry.setAttribute('terrainCanopy', new THREE.Float32BufferAttribute(canopy, 1));
       geometry.setIndex(indices); geometry.computeBoundingBox(); geometry.computeBoundingSphere();
       const mesh = new THREE.Mesh(geometry, material);
       mesh.name = `Forest bank ${side < 0 ? 'left' : 'right'} ${stations[start]!.toFixed(1)}`;
