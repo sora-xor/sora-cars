@@ -24,6 +24,7 @@ function roadFrame(t: TestContext) {
     beginImageWrite: () => image, endImageWrite() {},
   } satisfies PixelArtFrame;
   surfaces.stages.surface.setSize(frame.grid);
+  shared.artHasPrevious.value = 1;
   surfaces.setWetness(.9, 0);
   surfaces.setNight(1);
   function render() {
@@ -40,7 +41,7 @@ function roadFrame(t: TestContext) {
     assert.ok(draw, 'missing draw ' + name);
     return draw;
   };
-  return { surfaces, render, material, camera, draws };
+  return { surfaces, render, material, camera, draws, shared };
 }
 
 /** Declared non-sampler fragment uniform vectors (the same count as tests/finish-pass-r25-cars.test.ts). */
@@ -85,7 +86,8 @@ test('round twenty-five (road): pure helpers (size, night gate, travel along the
   for (let n = 0; n <= 1.0001; n += .05) { const v = roadGlowNight(n); assert.ok(v >= last && v <= 1); last = v; }
   assert.ok(roadGlowNight(.5) > .9, 'dusk takes nearly all of it');
 
-  // dot(p - camera, forward) + travel holds still for a point on the road while the camera drives and yaws a little.
+  // dot(p - camera, forward) + travel holds still for a point on the road while the camera drives (its level frame:
+  // a yaw turns the lattice about the camera, as it does the ground's lateral dashes).
   const travel = createRoadTravel(), camera = new THREE.PerspectiveCamera(), right = new THREE.Vector4();
   const point = new THREE.Vector3(3.2, 0, -41.5);
   const along = () => {
@@ -110,7 +112,7 @@ test('round twenty-five (road): pure helpers (size, night gate, travel along the
 });
 
 test('round twenty-five (road): on, two small passes before the composite; the settings row carries travel, duty and cap', t => {
-  const { surfaces, render, material, camera } = roadFrame(t);
+  const { surfaces, render, material, camera, shared } = roadFrame(t);
   surfaces.configure(SURFACE_DEFAULTS);
   const names = render();
   const composite = names.indexOf(COMPOSITE), trace = names.indexOf('SORA pixel-art wet trace');
@@ -134,6 +136,16 @@ test('round twenty-five (road): on, two small passes before the composite; the s
   render();
   assert.notEqual(material(COMPOSITE).material.uniforms.roadGlow!.value, first);
   assert.equal(material(COMPOSITE).material.uniforms.roadGlow!.value, material(GLOW).target!.texture);
+  // No history across a camera cut, or on the first frame after the glow comes back on.
+  shared.artHasPrevious.value = 0;
+  render();
+  assert.equal(material(GLOW).material.uniforms.roadGlowParams!.value.y, 0, 'a cut drops the history');
+  shared.artHasPrevious.value = 1;
+  surfaces.configure({ ...d, wetRoadGlow: 0 }); render();
+  surfaces.configure(d); render();
+  assert.equal(material(GLOW).material.uniforms.roadGlowParams!.value.y, 0, 'none on the first frame back on');
+  render();
+  assert.equal(material(GLOW).material.uniforms.roadGlowParams!.value.y, d.wetRoadGlowHold);
   // Settings are bounded.
   surfaces.configure({ ...d, wetRoadGlowGain: NaN, wetRoadGlowCap: 9, wetRoadGlowDuty: -1, wetRoadGlowHold: 4, wetRoadGlowStretch: -3 });
   render();
@@ -193,8 +205,12 @@ test('round twenty-five (road): the composite returns at duty 0 before any other
   assert.match(body, /float along = dot\(rel, vec3\(groundAcross\.z, 0\., -groundAcross\.x\)\) \+ stroke\.x \+ stroke\.y;/);
   assert.match(body, /float across = dot\(rel, groundAcross\.xyz\) \+ groundAcross\.w;/);
   assert.ok(body.includes(`${ROAD_GLOW_PERIOD * 64}.`));
-  // At speed a stroke is several frames of travel long.
-  assert.match(body, /length\(surfaceMotion\.xz\) \* shape\.w/);
+  // At speed a stroke is several frames of travel long, and never splits below that.
+  assert.match(body, /least = length\(surfaceMotion\.xz\) \* shape\.w;/);
+  assert.match(body, /roadGlowLattice\(along, max\([^;]*, least\), 12701, [\d.]+, least, longSize\)/);
+  assert.match(shader, /level - k && coarse \* \.5 >= least \? coarse \* \.5 : coarse;/);
+  // A dab fades in over the bottom of the first tone's band (a wavering light never switches it fully on and off).
+  assert.match(body, /float fade = rung == 1 \? smoothstep\(1\., 1\.4, entry\) : 1\.;/);
   const vectors = fragmentVectors(shader);
   assert.ok(vectors <= 220, 'the composite stays at round 25\'s 220 vectors (needs ' + vectors + ')');
   t.diagnostic('wet composite fragment uniform vectors: ' + vectors);

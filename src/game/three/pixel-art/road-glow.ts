@@ -38,7 +38,7 @@ export interface RoadGlowOptions {
 
 export const ROAD_GLOW_DEFAULTS: RoadGlowOptions = {
   wetRoadGlow: 1, wetRoadGlowGain: 2, wetRoadGlowCap: 0.2, wetRoadGlowDuty: 0.5, wetRoadGlowFloor: 0.1, wetRoadGlowSky: 0,
-  wetRoadGlowHold: 0.5, wetRoadGlowCells: 5, wetRoadGlowRows: 1.5, wetRoadGlowStretch: 5,
+  wetRoadGlowHold: 0.5, wetRoadGlowCells: 5, wetRoadGlowRows: 1.5, wetRoadGlowStretch: 6,
 };
 
 /** Art cells per glow block, each way. */
@@ -147,14 +147,15 @@ uniform sampler2D roadGlow; // round twenty-five (road): the low-frequency mirro
 /**
  * A lattice index along coord (m) with cells of a power-of-two size (from 1/64 m) near target: each cell of the coarser
  * level splits in two at its own point as the target shrinks, so a stroke changes size once as it nears the camera, not
- * every stroke at once. period (cells of 1/64 m; 0 none): the coordinate wraps there, and the indices with it.
+ * every stroke at once. period (cells of 1/64 m; 0 none): the coordinate wraps there, and the indices with it. least
+ * (m): a cell never splits below it (the stroke length the camera's travel needs).
  */
-float roadGlowLattice(float coord, float target, int salt, float period, out float size) {
+float roadGlowLattice(float coord, float target, int salt, float period, float least, out float size) {
   float level = clamp(log2(target * 64.), 0., 14.), k = floor(level);
   float coarse = exp2(k + 1.) / 64.;
   float parent = floor(coord / coarse);
   if (period > 0.) parent = mod(parent, period / exp2(k + 1.));
-  size = artHash01(ivec3(int(mod(parent, 65536.)), int(k), salt)) >= level - k ? coarse * .5 : coarse;
+  size = artHash01(ivec3(int(mod(parent, 65536.)), int(k), salt)) >= level - k && coarse * .5 >= least ? coarse * .5 : coarse;
   float index = floor(coord / size);
   return period > 0. ? mod(index, period * (1. / 64.) / size) : index;
 }
@@ -164,7 +165,7 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   vec4 stroke = texelFetch(roadGlow, ivec2(0, rows), 0);
   if (stroke.z <= 0.) return vec3(0.);
   vec2 p = (vec2(cell) + .5) * ${(1 / ROAD_GLOW_SCALE).toFixed(4)};
-  p.y = min(p.y, float(rows) - .5);
+  p.y = min(p.y, float(rows) - .51);
   vec3 glow = textureLod(roadGlow, p / vec2(size), 0.).rgb;
   float light = artLuminance(glow) * surfaceExposure;
   if (light < 1e-4) return vec3(0.);
@@ -176,12 +177,11 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   float cellMetres = max(artCellWorldSize(depth), 1e-4);
   // A stroke is at least a few frames of the camera's travel long (surfaceMotion is per 60 Hz frame), so a stroke and
   // the gap after it each cover several frames: they stream past, never strobe.
-  float longSize, wideSize;
-  float row = roadGlowLattice(along, max(cellMetres / max(cosine, .08) * shape.y, length(surfaceMotion.xz) * shape.w), 12701,
-    ${ROAD_GLOW_PERIOD * 64}., longSize);
+  float longSize, wideSize, least = length(surfaceMotion.xz) * shape.w;
+  float row = roadGlowLattice(along, max(cellMetres / max(cosine, .08) * shape.y, least), 12701, ${ROAD_GLOW_PERIOD * 64}., least, longSize);
   int longLevel = int(floor(log2(longSize * 64.) + .5));
   float shift = artHash01(ivec3(int(row), longLevel, 12703)) * 64.;
-  float column = roadGlowLattice(across + shift, cellMetres * shape.x, 12707, 0., wideSize);
+  float column = roadGlowLattice(across + shift, cellMetres * shape.x, 12707, 0., 0., wideSize);
   ivec3 key = ivec3(int(row), int(column), 12709 + longLevel * 32 + int(floor(log2(wideSize * 64.) + .5)));
   // A dab covers its own stretch of its cell (40-100%): separate marks with asphalt between, not abutting bricks.
   float inside = fract((across + shift) / wideSize);
@@ -194,8 +194,12 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   // orange-gold (WET_PAINT_TONES' first three) for lamp-warm light, the light's own hue otherwise. The nearest tone,
   // its edges dithered by each stroke's own hash, so neighbouring strokes in one light mostly share a tone.
   float rungs = level < .07 ? level / .07 : level < .16 ? 1. + (level - .07) / .09 : min(2. + (level - .16) / .14, 3.);
-  int rung = int(floor(rungs + .5 + .6 * (artHash01(key + ivec3(0, 0, 2)) - .5)));
+  float entry = rungs + .5 + .6 * (artHash01(key + ivec3(0, 0, 2)) - .5);
+  int rung = int(floor(entry));
   if (rung <= 0) return vec3(0.);
+  // A dab fades in over the bottom of the first tone's band, so a light that wavers a little never switches it fully
+  // on and off from frame to frame.
+  float fade = rung == 1 ? smoothstep(1., 1.4, entry) : 1.;
   vec3 lab = artLinearToOklab(max(glow, vec3(1e-6)));
   float angle = degrees(atan(lab.z, lab.y));
   float warm = smoothstep(38., 56., angle) * (1. - smoothstep(104., 122., angle));
@@ -205,7 +209,7 @@ vec3 roadGlowStrokes(ivec2 cell, vec3 world, float depth, float cosine) {
   warm = max(warm, pale * reflectionWarmth * fleckSplit.w);
   // A cool hue (a blue sign) keeps its colour but only the lowest tone, and darker: the paintings' road is navy there.
   if (warm < .5) rung = 1;
-  return paintTone(min(rung, 3), glow / max(artLuminance(glow), 1e-6), warm) * mix(.6, 1., warm) / max(surfaceExposure, 1e-4);
+  return paintTone(min(rung, 3), glow / max(artLuminance(glow), 1e-6), warm) * (mix(.6, 1., warm) * fade) / max(surfaceExposure, 1e-4);
 }
 `;
 
@@ -274,7 +278,7 @@ export function createRoadGlow(shared: PixelArtSharedUniforms, deps: { exposure:
       }
       gatherUniforms.roadGlowGather.value.set(finite(o.wetRoadGlowSky, d.wetRoadGlowSky, 0, 2), 2, deps.exposure.value);
       frame.draw(gatherMaterial, gatherTarget);
-      const valid = !historyReset && lastDrawn === frames - 1;
+      const valid = !historyReset && lastDrawn === frames - 1 && shared.artHasPrevious.value > 0.5;
       glowUniforms.roadGlowParams.value.set(gain, valid ? finite(o.wetRoadGlowHold, d.wetRoadGlowHold, 0, 0.9) : 0);
       const whole = Math.floor(state.travel);
       glowUniforms.roadGlowStroke.value.set(whole, state.travel - whole, finite(o.wetRoadGlowDuty, d.wetRoadGlowDuty, 0.01, 1),
