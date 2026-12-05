@@ -25,6 +25,28 @@ const UNDER = .9, LENGTH = 7 + UNDER;
  * pixel-art lamp drawing reads it); 1, 1 draws every streak alike, as before.
  */
 export const tailBrake = { length: 1.3, width: 1.2 };
+/**
+ * Round 25 (cars, `carTailReflect`): each lamp's reflection keeps the lens's own width (round 24's fine branch capped
+ * the whole streak, fringe included, to wetFineWidth cells: from the chase camera every car stood on two red threads
+ * running to the frame's edge). A 2-3 cell hot core under the lens, a red shoulder as wide as the lens, broken into
+ * ripple patches that let more asphalt through away from the bumper. Per instance (the flat plane's unused height
+ * scale carries it): brighter and wider under braking, dimmer behind a smoked lens, and faded out as the rear lens
+ * turns away from the camera (from the side or the nose a rear lamp lays no streak toward the viewer).
+ */
+export const TAIL_REFLECT = {
+  /** Rear-lens facing (cosine toward the camera) where the reflection starts / is whole. */
+  facing: [.1, .4] as const,
+  /** Brightness under braking and behind a smoked lens. */
+  braking: 1.3, smoked: .62,
+  /** Share of the plane's length the reflection runs: it fades out before the camera. */
+  reach: .78,
+} as const;
+/** The rear lens's facing toward the camera as the reflection's fade (0 hidden .. 1 whole). */
+export function tailFacingFade(facing: number): number {
+  const [a, b] = TAIL_REFLECT.facing;
+  const t = Math.min(Math.max((facing - a) / (b - a), 0), 1);
+  return t * t * (3 - 2 * t);
+}
 
 export class TailStreaks {
   readonly mesh: THREE.InstancedMesh;
@@ -40,6 +62,10 @@ export class TailStreaks {
   /** 1 while the pixel-art renderer paints the wet road (round twenty-one, wetPaint): the streak is drawn in its tones. */
   private readonly paint = { value: 0 };
   private readonly fineWidth = { value: 0 };
+  /** Round 25: 1 draws the lens-wide reflection (carTailReflect), 0 the earlier branches exactly. */
+  private readonly lookUniform = { value: 0 };
+  private readonly rear = new THREE.Vector3();
+  private readonly toCamera = new THREE.Vector3();
 
   constructor(capacity = 16) {
     // Flat on the road, running back from the lamp (uv.y 0 at the lamp, 1 at the far end).
@@ -51,15 +77,20 @@ export class TailStreaks {
       shader.uniforms.tailArtCell = this.artCell;
       shader.uniforms.tailPaint = this.paint;
       shader.uniforms.tailFineWidth = this.fineWidth;
+      shader.uniforms.tailLook = this.lookUniform;
       shader.uniforms.tailTravel = pavingUniforms.soraPavingTravel;
       shader.vertexShader = shader.vertexShader.replace('void main() {', `varying vec2 vStreak, vStreakWorld;
+varying float vStreakGain;
 void main() {
   vStreak = uv;
+  // Round 25: the flat plane's height scale is its brightness (braking, smoked lens, facing).
+  vStreakGain = length(instanceMatrix[1].xyz);
   vStreakWorld = (modelMatrix * instanceMatrix * vec4(position, 1.)).xz;`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('void main() {', `uniform float tailArtCell, tailPaint, tailFineWidth;
+        .replace('void main() {', `uniform float tailArtCell, tailPaint, tailFineWidth, tailLook;
 uniform vec2 tailTravel;
 varying vec2 vStreak, vStreakWorld;
+varying float vStreakGain;
 // Cycles per metre. Attenuate each world-space ripple over its art-cell footprint
 // and the camera's travel per tick before it can alias into a blinking gap.
 float tailRipple(vec2 frequency) {
@@ -80,7 +111,39 @@ void main() {`)
         // sideways, step in level, crack along their first row or, a share of them, drop to dark road. Art cells on
         // screen, so it holds still under a still car.
         .replace('#include <alphamap_fragment>', /* glsl */ `#include <alphamap_fragment>
-        if (tailFineWidth > 0. && tailPaint > .5 && tailArtCell > 0.) {
+        if (tailLook > .5 && tailPaint > .5 && tailArtCell > 0.) {
+          // Round 25 (cars): the lens's own width. Ripple bands on the art grid's screen rows (2-3 rows deep, their
+          // stretches 4-10 cells long shifting a cell sideways or dropping to the asphalt), as round 21's; a hot core
+          // 2-3 cells wide under the lens near the bumper, a red shoulder across the lens, more of the asphalt showing
+          // through farther from the bumper; nothing past TAIL_REFLECT.reach of the plane.
+          vec2 art = floor(gl_FragCoord.xy / tailArtCell);
+          float wander = fract(sin(floor(art.x / 9.) * 91.7) * 43758.5453), wanderNext = fract(sin((floor(art.x / 9.) + 1.) * 91.7) * 43758.5453);
+          float v = art.y / 2.4 + mix(wander, wanderNext, smoothstep(0., 1., fract(art.x / 9.))) * 1.4;
+          float band = floor(v);
+          float span = mix(4., 10., fract(sin(band * 12.9898) * 43758.5453));
+          float stretch = floor((art.x + fract(sin(band * 78.233) * 43758.5453) * span) / span);
+          float roll = fract(sin(dot(vec2(band, stretch), vec2(12.9898, 78.233)) + 17.31) * 43758.5453);
+          float roll2 = fract(sin(dot(vec2(band, stretch), vec2(39.346, 11.135))) * 43758.5453);
+          float cellUv = max(length(vec2(dFdx(vStreak.x), dFdy(vStreak.x))) * tailArtCell, 1e-5);
+          float x = abs(vStreak.x - .5 - floor((roll2 - .5) * 3. + .5) * cellUv) * 2.;
+          float y = vStreak.y / ${TAIL_REFLECT.reach};
+          float coreHalf = 2.5 * cellUv;
+          float core = (1. - smoothstep(coreHalf, coreHalf + 2. * cellUv, x)) * (1. - smoothstep(.12, .5, y));
+          float shoulder = exp(-2.2 * x * x) * (1. - x * x);
+          // Away from the bumper more of each band's stretches drop to the asphalt.
+          float drop = .18 + .4 * smoothstep(.1, .9, y);
+          float gain = roll < drop ? mix(.0, .22, roll / drop) : mix(.72, 1.22, (roll - drop) / (1. - drop));
+          if (fract(v) * 2.4 < 1. && roll2 < .4) gain *= .14;
+          float level = pow(max(1. - y, 0.), 1.35) * smoothstep(0., .04, vStreak.y) * gain * vStreakGain
+            * (.95 * shoulder + .55 * core);
+          vec3 tone = vec3(.5, .02, .04) * .3 * smoothstep(.06, .08, level);
+          tone = mix(tone, vec3(.78, .03, .04) * .6, smoothstep(.14, .18, level));
+          tone = mix(tone, vec3(1., .05, .04), smoothstep(.3, .38, level));
+          tone = mix(tone, vec3(1., .16, .07) * 1.5, smoothstep(.56, .68, level));
+          tone = mix(tone, vec3(1., .42, .2) * 1.9, smoothstep(.84, 1., level));
+          diffuseColor.rgb = tone;
+          diffuseColor.a *= step(.06, level);
+        } else if (tailFineWidth > 0. && tailPaint > .5 && tailArtCell > 0.) {
           // Cap the road reflection by both the lamp mesh's projected width and
           // its art-cell budget. A distant brake light can stay sub-cell wide.
           float cellUv = max(length(vec2(dFdx(vStreak.x), dFdy(vStreak.x))) * tailArtCell, 1e-6);
@@ -146,6 +209,10 @@ void main() {`)
   /** Resolved wetFine width in art cells, or zero to use the earlier painted tail. */
   setFineWidth(cells: number): void { this.fineWidth.value = cells; }
 
+  /** Round 25 (carTailReflect): 1 the lens-wide reflection, faded by facing and lit by brake and lens; 0 as before. */
+  setLook(look: number): void { this.lookUniform.value = look > 0 ? 1 : 0; }
+  get look(): number { return this.lookUniform.value; }
+
   /** Follow the visible cars; `wetness` (0-1) is the road's; each streak points from its lamp toward `camera`. */
   update(cars: readonly CarModel[], wetness: number, camera: THREE.Vector3): void {
     this.material.opacity = THREE.MathUtils.clamp((wetness - .3) / .55, 0, 1) * .85;
@@ -158,6 +225,17 @@ void main() {`)
         // The streak's length runs along its local -Z: turn that toward the camera across the ground.
         this.turn.setFromAxisAngle(this.up, Math.atan2(this.lamp.x - camera.x, this.lamp.z - camera.z));
         const braking = (car.group.userData.tailLamp as { braking?: boolean } | undefined)?.braking === true;
+        if (this.lookUniform.value > 0) {
+          // Round 25: the rear lens's facing toward the camera fades the reflection; its brightness rides in the
+          // flat plane's height scale (braking, a smoked lens).
+          this.rear.set(0, 0, -1).applyQuaternion(car.group.quaternion);
+          const facing = this.rear.dot(this.toCamera.subVectors(camera, this.lamp).setY(0).normalize());
+          const fade = tailFacingFade(facing);
+          const gain = (braking ? TAIL_REFLECT.braking : 1) * ((car.group.userData.tailLamp as { smoked?: boolean } | undefined)?.smoked === true ? TAIL_REFLECT.smoked : 1);
+          this.reach.set((braking ? tailBrake.width : 1) * fade, gain, (braking ? tailBrake.length : 1) * fade);
+          this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, this.reach));
+          continue;
+        }
         this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, braking ? this.reach.set(tailBrake.width, 1, tailBrake.length) : this.one));
       }
     }
