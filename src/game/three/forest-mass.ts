@@ -41,8 +41,11 @@ export interface ForestSite {
   readonly pose: (p: number) => { readonly x: number; readonly y: number; readonly z: number; readonly heading: number; readonly width: number };
   /** Ground height at a world point (NaN or null where there is none: water, a gorge, beyond the ground's reach). */
   readonly groundAt: (x: number, z: number) => number | null;
-  /** Whether a trunk of `radius` may stand here (clear of other legs of the road and of the period city's lots). */
-  readonly clear: (x: number, z: number, radius: number, p: number) => boolean;
+  /**
+   * Whether a trunk may stand here: at least `road` m past the edge of every other leg of the road (stations more than
+   * 30 m along it from `p`), and `radius` m clear of the period city's lots.
+   */
+  readonly clear: (x: number, z: number, radius: number, p: number, road: number) => boolean;
   /** Whether the land beside the road at `p` on `side` is wooded. */
   readonly wooded: (p: number, side: -1 | 1) => boolean;
   /** The street-lamp heads (world), sorted by x (world-gi.ts courseGiLampHeads). */
@@ -65,13 +68,18 @@ export const FOREST_BANDS = [
 ] as const;
 /** The least distance from the road's edge to any trunk (m): well beyond the cars' rail (0.52 m) and the guard rail (0.6 m). */
 export const FOREST_MIN_BEYOND = FOREST_BANDS[0].from;
-/** A trunk's clearance radius (m) for the world's planting tests, and how far the nearest lamp may stand (m). */
-const TRUNK_CLEAR = 4, LAMP_REACH = 30;
+/**
+ * A trunk's clearance radius (m) from the period city's lots, how far the nearest lamp may stand (m), and how far
+ * along its own leg (m, either way) a tree is kept off the road's edge (the inside of a bend), past which the world's
+ * test of the other legs takes over.
+ */
+const TRUNK_CLEAR = 4, LAMP_REACH = 30, OWN_LEG = 30;
 /** Instances drawn: the window along the road behind and ahead of the player (m), the close and near levels' reach (m). */
 const BEHIND = 50, AHEAD = 560, CLOSE = 35, NEAR = 75;
 /** Floats per planned tree: x, y, z, yaw, width scale, height scale, species, tint r, g, b, lamp x, y, z, lamp gain, p. */
 export const FOREST_STRIDE = 15;
-const CAPACITY = 3200;
+/** Instances per template: the window holds at most about 870 broadleaf and 750 sugi of all levels of detail. */
+const CAPACITY = 1024;
 
 /** Tints (sRGB) per season and species: the broadleaf crowns pick one per tree, the sugi theirs. */
 const TINTS: Record<ForestSeason, { broad: readonly string[]; sugi: readonly string[] }> = {
@@ -101,6 +109,18 @@ export function nearestLamp(lamps: ForestSite['lamps'], x: number, y: number, z:
   return best;
 }
 
+/** Whether a point stands at least FOREST_MIN_BEYOND past the road's edge all along its own leg within OWN_LEG of `p`. */
+function clearOfOwnLeg(site: ForestSite, x: number, z: number, p: number): boolean {
+  for (let d = -OWN_LEG; d <= OWN_LEG; d += 5) {
+    let q = p + d;
+    if (site.circuit) q = ((q % site.length) + site.length) % site.length;
+    else if (q < site.from || q > site.to) continue;
+    const at = site.pose(q);
+    if (Math.hypot(x - at.x, z - at.z) < at.width + FOREST_MIN_BEYOND - 1e-3) return false;
+  }
+  return true;
+}
+
 /**
  * Every tree of a course, planned once: deterministic stations along each side in each band's lanes, each nudged by a
  * hash, kept only where the land is wooded, has ground and is clear. Sorted by progress.
@@ -122,7 +142,8 @@ export function planForest(site: ForestSite): Float32Array {
         const at = site.pose(p), lateral = side * (at.width + beyond);
         const x = at.x + Math.cos(at.heading) * lateral, z = at.z - Math.sin(at.heading) * lateral;
         const ground = site.groundAt(x, z);
-        if (ground === null || !Number.isFinite(ground) || !site.clear(x, z, TRUNK_CLEAR, p)) continue;
+        if (ground === null || !Number.isFinite(ground) || !clearOfOwnLeg(site, x, z, p)
+          || !site.clear(x, z, TRUNK_CLEAR, p, FOREST_MIN_BEYOND)) continue;
         const sugi = r3 < band.sugi ? 1 : 0, list = sugi ? tints.sugi : tints.broad;
         tint.set(list[Math.floor(hash(i, side + 17, b * 16 + lane) * list.length)]!);
         const scale = band.scale[0] + (band.scale[1] - band.scale[0]) * hash(side + 19, b * 16 + lane, i);
@@ -179,7 +200,8 @@ function limb(shape: Shape, a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: 
   }
   for (let i = 0; i < sides; i++) {
     const j = (i + 1) % sides, a0 = base + i * 2, b0 = a0 + 1, a1 = base + j * 2, b1 = a1 + 1;
-    shape.indices.push(a0, b0, a1, b0, b1, a1);
+    // Wound outward (counter-clockwise seen from outside), so the near side of the bark is the side drawn.
+    shape.indices.push(a0, a1, b0, b0, a1, b1);
   }
 }
 
@@ -329,9 +351,11 @@ ${LEAF_NOISE}`)
 float forestClump = 1.;
 if (vForestCrown > .5) {
   float fade = soraForestLeaves.x * (1. - smoothstep(soraForestLeaves.y, soraForestLeaves.z, length(vViewPosition)));
-  float n = forestNoise(vForestWorld * 1.05) * .62 + forestNoise(vForestWorld * 2.9 + 17.) * .38;
-  forestClump = mix(1., .42 + 1.25 * n * n, fade);
-  diffuseColor.rgb *= forestClump;
+  if (fade > 0.) {
+    float n = forestNoise(vForestWorld * 1.05) * .62 + forestNoise(vForestWorld * 2.9 + 17.) * .38;
+    forestClump = mix(1., .42 + 1.25 * n * n, fade);
+    diffuseColor.rgb *= forestClump;
+  }
 }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 if (soraForestNight > 0.) {
@@ -356,8 +380,9 @@ if (soraForestNight > 0.) {
 /** The forest of the current course, drawn from its plan in a window along the road round the player. */
 export class ForestMass {
   readonly group = new THREE.Group();
-  /** Live switch (false: the frame before the round). */
-  enabled = FOREST_MASS_R25;
+  private on = FOREST_MASS_R25;
+  /** The progress last asked for, to place again when the switch turns back on. */
+  private wanted = NaN;
   /** The live look (forestMassLook), for A/B captures. */
   readonly look = forestMassLook;
   private plan: Float32Array = new Float32Array(0);
@@ -401,6 +426,15 @@ export class ForestMass {
   get counts(): number[] { return this.meshes.map(mesh => mesh.count); }
   get planned(): number { return this.plan.length / FOREST_STRIDE; }
 
+  /** Live switch (false: the frame before the round), applied at once. */
+  get enabled(): boolean { return this.on; }
+  set enabled(on: boolean) {
+    if (on === this.on) return;
+    this.on = on;
+    this.group.visible = on && this.planned > 0;
+    if (on && Number.isFinite(this.wanted)) { this.lastProgress = NaN; this.place(this.wanted); }
+  }
+
   /** Plans the course's forest (null: none on this course). */
   setCourse(site: ForestSite | null): void {
     this.site = site;
@@ -413,27 +447,30 @@ export class ForestMass {
   /** Draws the planned trees within the window round `progress`, nearest first (so the nearer crowns hide the rest). */
   place(progress: number): void {
     const site = this.site, plan = this.plan, total = plan.length / FOREST_STRIDE;
-    this.group.visible = this.enabled && total > 0;
-    if (!site || !total || progress === this.lastProgress) return;
+    this.wanted = progress;
+    this.group.visible = this.on && total > 0;
+    if (!this.on || !site || !total || progress === this.lastProgress) return;
     this.lastProgress = progress;
+    // Distances are the world's, from the road at the player: a ridge tree level with the car is still 50-110 m off.
+    const here = site.pose(site.circuit ? ((progress % site.length) + site.length) % site.length : Math.min(Math.max(progress, site.from), site.to));
     const picked: { i: number; d: number }[] = [];
-    const visit = (from: number, to: number, shift: number) => {
+    const visit = (from: number, to: number) => {
       // The plan is sorted by progress: find the run's start by halving.
       let lo = 0, hi = total;
       while (lo < hi) { const mid = (lo + hi) >>> 1; if (plan[mid * FOREST_STRIDE + 14]! < from) lo = mid + 1; else hi = mid; }
       for (let i = lo; i < total; i++) {
         const p = plan[i * FOREST_STRIDE + 14]!;
         if (p >= to) break;
-        picked.push({ i, d: Math.abs(p + shift - progress) });
+        const o = i * FOREST_STRIDE;
+        picked.push({ i, d: Math.hypot(plan[o]! - here.x, plan[o + 2]! - here.z) });
       }
     };
     if (site.circuit) {
       const at = ((progress % site.length) + site.length) % site.length, from = at - BEHIND, to = at + AHEAD;
-      const base = progress - at;
-      visit(Math.max(0, from), Math.min(site.length, to), base);
-      if (from < 0) visit(from + site.length, site.length, base - site.length);
-      if (to > site.length) visit(0, to - site.length, base + site.length);
-    } else visit(progress - BEHIND, progress + AHEAD, 0);
+      visit(Math.max(0, from), Math.min(site.length, to));
+      if (from < 0) visit(from + site.length, site.length);
+      if (to > site.length) visit(0, to - site.length);
+    } else visit(progress - BEHIND, progress + AHEAD);
     picked.sort((a, b) => a.d - b.d);
     for (const mesh of this.meshes) mesh.count = 0;
     for (const { i, d } of picked) {
@@ -450,8 +487,10 @@ export class ForestMass {
     }
     for (let s = 0; s < this.meshes.length; s++) {
       const mesh = this.meshes[s]!;
-      mesh.instanceMatrix.needsUpdate = true;
-      this.tints[s]!.needsUpdate = true; this.lamps[s]!.needsUpdate = true;
+      // Upload only the instances drawn.
+      for (const attribute of [mesh.instanceMatrix, this.tints[s]!, this.lamps[s]!]) {
+        attribute.clearUpdateRanges(); attribute.addUpdateRange(0, mesh.count * attribute.itemSize); attribute.needsUpdate = true;
+      }
       mesh.visible = mesh.count > 0;
     }
   }

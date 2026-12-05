@@ -1443,7 +1443,7 @@ export class RaceWorld {
     // and Nikkō's cherry avenue (style 2) keeps its open dawn views, which a forest behind the cherries closed and darkened.
     this.forestMass.setCourse(this.periodCity.active && course.style !== 2 && course.style !== 3 && !sceneFor(course) && slope && wooded ? { length: course.length, circuit: course.circuit,
       from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), groundAt: slope.heightAt,
-      clear: (x, z, radius, p) => slope.clearOfOtherLegs(x, z, p, radius) && this.periodCity.plantingClear(x, z, radius),
+      clear: (x, z, radius, p, road) => slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),
       wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,
       season: this.momiji && !course.storySummer ? 'autumn' : 'summer' } : null);
   }

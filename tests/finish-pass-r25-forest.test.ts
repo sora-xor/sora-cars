@@ -57,6 +57,26 @@ test('round twenty-five forest: planted only on wooded, grounded, clear land, de
   assert.ok(trees(planForest(site({ from: 200, to: 600 }))).every(tree => tree[14]! >= 200 && tree[14]! <= 600));
 });
 
+test('round twenty-five forest: a hairpin keeps every trunk 6.5 m off both legs and off the inside of its bend', () => {
+  // North 900 m, a left-hand hairpin of 10 m radius, then south on a leg 20 m to the left (its edges 8 m apart).
+  const R = 10, turn = 900, back = turn + Math.PI * R;
+  const pose = (p: number) => p < turn ? { x: 0, y: 0, z: p, heading: 0, width: 6 }
+    : p < back ? { x: R - R * Math.cos((p - turn) / R), y: 0, z: turn + R * Math.sin((p - turn) / R), heading: (p - turn) / R, width: 6 }
+      : { x: 2 * R, y: 0, z: turn - (p - back), heading: Math.PI, width: 6 };
+  const to = 1400, stations = Array.from({ length: to + 1 }, (_, q) => ({ q, ...pose(q) }));
+  // The world's test of the other legs (terrain.ts clearOfOtherLegs): stations more than 30 m along the road away.
+  const clear = (x: number, z: number, _radius: number, p: number, road: number) =>
+    stations.every(s => Math.abs(s.q - p) <= 30 || Math.hypot(x - s.x, z - s.z) >= s.width + road);
+  const list = trees(planForest(site({ to, length: to, pose, clear })));
+  assert.ok(list.length > 500);
+  for (const tree of list) {
+    const nearest = Math.min(...stations.map(s => Math.hypot(tree[0]! - s.x, tree[2]! - s.z) - s.width));
+    assert.ok(nearest >= FOREST_MIN_BEYOND - .4, `a trunk ${nearest.toFixed(2)} m from the road at ${tree[14]!.toFixed(1)} m`);
+  }
+  // Nothing in the 8 m between the legs (the leg back runs south to 431 m).
+  assert.ok(list.every(tree => !(tree[0]! > 6 && tree[0]! < 2 * R - 6 && tree[2]! > turn - (to - back) && tree[2]! < turn)));
+});
+
 test('round twenty-five forest: each tree remembers its nearest lamp head, and only one within reach', () => {
   const lamps = site().lamps;
   assert.equal(nearestLamp(lamps, 40, 7, 0), null, 'nothing over 30 m from a lamp');
@@ -96,18 +116,27 @@ test('round twenty-five forest: the window draws only nearby trees, nearest firs
     for (let i = 0; i < mesh.count; i++) {
       mesh.getMatrixAt(i, matrix); at.setFromMatrixPosition(matrix);
       assert.ok(at.z > 1000 - 51 && at.z < 1000 + 561, 'inside the window');
-      const d = Math.abs(at.z - 1000);
-      assert.ok(d >= last - 6, 'nearest first (within a station’s jitter)'); last = Math.max(last, d);
+      // Nearest first by the world's distance from the road at the player (a ridge tree level with the car is 50 m off).
+      const d = Math.hypot(at.x, at.z - 1000);
+      assert.ok(d >= last - 1e-3, 'nearest first'); last = d;
     }
   }
-  // Close, near and far levels of detail (35 and 75 m along the road), finer nearer.
+  // Close, near and far levels of detail (35 and 75 m off), finer nearer: no ridge tree (52 m or more past the edge) close.
+  for (let i = 0; i < meshes[0]!.count; i++) { meshes[0]!.getMatrixAt(i, matrix); assert.ok(Math.abs(at.setFromMatrixPosition(matrix).x) - 6 < 35); }
   assert.equal(counts.length, 6);
   assert.ok(counts.every(count => count > 0));
   const tris = forest.triangles;
   assert.ok(tris[0]! > tris[1]! && tris[1]! > tris[2]! && tris[3]! > tris[4]! && tris[4]! > tris[5]!);
-  // The switch: off hides the forest on the next placement; no course, no forest.
-  forest.enabled = false; forest.place(1020);
+  // The switch hides the forest at once (no placement while off) and shows it, placed afresh, when turned back on.
+  forest.enabled = false;
   assert.equal(forest.group.visible, false);
+  forest.place(1300);
+  assert.equal(forest.group.visible, false);
+  forest.enabled = true;
+  assert.equal(forest.group.visible, true);
+  meshes[2]!.getMatrixAt(0, matrix);
+  assert.ok(Math.abs(at.setFromMatrixPosition(matrix).z - 1300) < 561, 'placed round where the car is now');
+  // No course, no forest.
   forest.enabled = true; forest.setCourse(null); forest.place(1040);
   assert.equal(forest.group.visible, false); assert.equal(forest.planned, 0);
   // A circuit wraps its window over the line.
@@ -142,7 +171,8 @@ test('round twenty-five forest: the world plants it on its wooded stretches and 
   assert.ok(world.includes('private readonly forestMass = new ForestMass();'));
   assert.ok(world.includes('this.scene.add(this.forestMass.group);'));
   assert.ok(world.includes("wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,"));
-  assert.ok(world.includes('clear: (x, z, radius, p) => slope.clearOfOtherLegs(x, z, p, radius) && this.periodCity.plantingClear(x, z, radius),'));
+  // Every other leg of the road kept as far off as the tree's own (FOREST_MIN_BEYOND), the city's lots by the trunk's radius.
+  assert.ok(world.includes('clear: (x, z, radius, p, road) => slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),'));
   assert.ok(world.includes('this.sceneryCell = cell;\n    this.forestMass.place(progress);'));
   // Not on the city routes (their own lead's streets), Nikkō's cherry avenue (style 2) or a course without the period city.
   assert.ok(world.includes('this.forestMass.setCourse(this.periodCity.active && course.style !== 2 && course.style !== 3 && !sceneFor(course) && slope && wooded ?'));
