@@ -48,6 +48,13 @@
       "visuallyInspected": true,
       "hasRecognizableReferenceGeometry": true,
       "placement": "shutter sign, car door, red toolbox, mug, cassette, Aki's sleeve (unchanged) and Jun's chest patch (new)"
+    },
+    {
+      "path": "public/assets/story/scenes/ch12-victory-cut06-logo-v12.png",
+      "sha256": "366b5c4aa717f4a1b4c9e96381dad339d384232f86f3723c7add217f46979f70",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "white car bonnet, Aki's left sleeve and chest pocket"
     }
   ]
 }
