@@ -2362,3 +2362,46 @@ Kept on purpose: both GI systems lighting the same receivers, which is the stack
 1. Replacing the 13 spot lights with the bounce light, the bigger speed lever, whitened rails by day in the first try, so the spots stay.
 2. Interiors seen through shop fronts are still painted tiles, not the repaints' lit rooms with people.
 3. Dawn and day are unchanged (the true sun makes no extra light there).
+
+## Round twenty-five — December 5, 2026 (light, cars, nature, city, wet road, forest; Opus 5.5 agents with Codex)
+
+The user: "make the in-game graphic look beautiful just like the custscene artwork with amazing details and beautiful rendering and use of light and details in the right places".
+
+Six Opus 5.5 agents each took one area in a worktree of their own (the city had a second pass), with Codex gpt-6.2-astra (ultra) ranking the gaps from NOW | TARGET sheets and reviewing the diffs. Codex was out of usage for part of the day; the nature diff was reviewed by an independent Claude reviewer instead. Each area has its own document, with its switches, evidence and dropped ideas. Every change sits behind a switch whose 0 is the frame before the round.
+
+| Area | Document | On by default | Built, off by default |
+| --- | --- | --- | --- |
+| Light | [light.md](graphics-r25/light.md) | A warm low dawn sun with soft, texel-snapped shadows (`world.dawnSun`, `world.shadowSnap`); haze toward the painted sky's own horizon colour (`aerial`, `nightAerial`); white-hot lamp centres with halation (`glowPractical`) | The finish-light stage: value framing and warm car edges (`FINISH_LIGHT_CANDIDATE`) |
+| Cars | [cars.md](graphics-r25/cars.md) | Lens-wide tail-lamp reflections (`carTailReflect`); a contact shade under each car (`carGround`); satin rims (`carWheelFinish`); sparks, smoke and the boost flame drawn as pixel art (`carFxPaint`) | Wet-road shoulder strokes (`wetFineShoulder`) and tyre spray (`carFxSpray`): both blink in motion |
+| Nature | [nature.md](graphics-r25/nature.md) | A painted crown tile in world space on the Arcade and forest banks; willow strands at Sarusawa | Water light columns (`waterColumns`): they change under 1% of a full frame |
+| City | [city.md](graphics-r25/city.md) | Rooms with customers behind the painted shop fronts (`periodCity.shopRoom`); hanging and standing kerb boards (`kerbSigns`); whole tenant names (`tenantWords`); warm light pools before lit fronts at night, laid on the drawn kerb and bay by bay (`shopPools` 2, `poolBays`); upper floors lit in runs of two to four windows on a ladder of room lights, with a dusk lift (`windowSuites`, `windowLook`); one continuous snow line on the far mountains (`snowLineCut`) | A sill and reveal boost was dropped: not visible |
+| Wet road | [road.md](graphics-r25/road.md) | Lit wet asphalt between the reflections at night and dusk (`wetRoadGlow`) | |
+| Forest | [forest.md](graphics-r25/forest.md) | Massed sugi and broadleaf crowns on Hakone's wooded banks, lit by the street lamps (`forestMass.enabled`); six instanced draws in three levels of detail | The forest on Nikkō and the street routes (they keep their own verges) |
+
+**Decided at the merge** (each on a labelled before | after | target sheet):
+- `wetRoadGlow` is on. It is the clearest full-frame gain of the round at Kanda and Yokohama. Kanda's road flicker in motion rises from 1.64 to 1.78% (A-B-A, `--drive 40 --keep 8`).
+- The glow's strength stays at its defaults (`wetRoadGlowCap` 0.2). A cap of 0.12 calms the orange dabs in Tokyo dusk's right lane but dims Kyoto's road, which is closer to its target at 0.2 (`output/dec05/final/glow-tune/`).
+- The finish-light stage stays off. With `FINISH_LIGHT_CANDIDATE` the frame's edges and foreground darken slightly and nothing else changes at sheet size (`output/dec05/final/sheet-candidate.png`).
+- Water columns stay off, and the forest stays off on Nikkō, as their agents judged.
+
+**Codex review of the merged round** (`output/dec05/review/triage.md`, one row per finding; gpt-6.2-astra ultra, five chunks and a seams pass). Fixed and merged, each with a test that failed before:
+- The road glow's two programs compile with the scene (`road-glow.ts` `prepare`, called from the `reflect` stage in `surfaces.ts`), so the first wet night frame of a race does not compile shaders.
+- In the city: the pool is decided bay by bay, so a lone shutter gets none and a barber beside a shutter gets its own; the room's back-wall gradients come from first derivatives; the optional customers strip loads outside the managed downloads, so a missing file leaves the rooms empty instead of stopping the loading cover; two city tests no longer pass on a broken tree.
+- Outside the renderer: the race ending is played once, a story race that ends on the player's own step still plays its ending, the showdown margin counts the third car, and the garage's oil-grip line is judged on the grip it shows.
+
+**The palette** (`scripts/build-pixel-palette.mjs`): the round's three corrected story paintings joined the palette's inputs. A cold rebuild changed 30 of the 128 entries and broke the livery ramps, so the builder now starts from the committed palette's own core (`--fresh` restores the cold start). Six entries changed, five by 3–4 RGB steps, with every renderer anchor and livery step unchanged; old and new frames differ in at most 0.38% of pixels (`output/dec05/review/palette/sheet-old-new-target.png`).
+
+**Checks** (on `claude/dec05-integrate`): `npx tsc --noEmit -p .` is clean and `npm run build` passes. The full unit suite passes 1100 of 1102 before the palette merge; the two failures were the palette's input list, since fixed (the 14 palette-reading files pass 102 of 102), and the native-source check, which fails only in a worktree path. A browser pass on the built game (practice race, story race, an equal-cars story race, the pit and results screens) showed no console errors.
+
+**Final sheets:** `output/dec05/final/sheets-merged-db233af0-base/` (BEFORE master | AFTER | TARGET, twelve scenes in four sheets, 600 px cells), captured before the palette and canopy-seam merges, which change under 0.4% of a frame.
+
+**Known gaps** (ranked; none blocks play):
+1. Day scenes (Irohazaka, Nara) are almost unchanged by the round. The gain is at night and dusk, with a modest one at dawn.
+2. Tokyo dusk's right lane shows the glow as separate orange dabs.
+3. Large blocky cream reflections at the bottom of the dusk frames are older than the round.
+4. The forest's near crowns read as low-polygon lumps without leaf detail.
+5. Hakone's far mountain is still a snow-capped cone, while the corrected course painting no longer shows Fuji. (The dark notch in its snowfield is fixed.)
+6. A brown wedge crosses the bottom of Hakone's countdown frame. It is on master too (countdown camera only).
+7. Lit windows cover less of the frame than in the targets: Kanda 6.3% against 13.9%, Kyoto 15.5% against 21.3%. The lever is window size in `buildings.ts`, not shading. Tokyo dusk's tower is the other way (10.6% against 9.0%) and its tube-lit rooms read pale cream.
+8. A cropped shop window still shows its room wider than the opening (review row C3); standing the walls at the jamb needs a new per-vertex attribute.
+9. From the review, for the owner to decide: the wet mirror culls at grazing angles and on climbs, a fading car keeps its ground shade, distant cars keep their paint through the haze, and scenery between 470 and 600 m loses its haze (rows L1–L4 and L7–L9).
