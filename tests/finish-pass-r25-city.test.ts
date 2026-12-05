@@ -293,18 +293,19 @@ test('round twenty-five city: the light pools add only their own faces, flat on 
       assert.ok(colour.getX(i) > 0 && colour.getX(i) <= 1, 'a level');
       if (normal.getY(i) > .99) {
         // On the ground. The lot (base 0, rise 0) stands 0.1 m over the urban ground at 0, the road 0.08 above that: the
-        // frontage just above the urban ground out to the walk's back, the raised walk's top (0.18 m over the road, 0.272)
-        // out to its bevel; never past the curb.
+        // frontage's light 0.06 over the road (0.14; the graded urban ground may lie anywhere up to the road's level) out to
+        // the walk's back, the raised walk's top (0.18 m over the road, 0.272) out to its bevel; never past the curb.
         flat++;
         const y = ys[0]!, z0 = Math.max(...zs), z1 = Math.min(...zs);
         assert.ok(ys.every(v => Math.abs(v - y) < 1e-6));
-        if (Math.abs(y - .03) < 1e-4) assert.ok(Math.abs(z0) < 1e-4 && Math.abs(z1 + (3.5 - KERB_PROFILE.back)) < 1e-4, `frontage ${zs}`);
+        if (Math.abs(y - .14) < 1e-4) assert.ok(Math.abs(z0) < 1e-4 && Math.abs(z1 + (3.5 - KERB_PROFILE.back)) < 1e-4, `frontage ${zs}`);
         else assert.ok(Math.abs(y - .272) < 1e-4 && Math.abs(z0 + 3.5 - KERB_PROFILE.walkTo) < 1e-4
           && Math.abs(z1 + 3.5 - KERB_PROFILE.walkFrom) < 1e-4, `walk ${ys} ${zs}`);
-        assert.ok(colour.getZ(i) > 0 && colour.getY(i) + colour.getZ(i) <= 1 + 1e-6, 'its share of the pavement');
+        // Where it starts and how far it runs, in metres from the facade.
+        assert.ok(colour.getZ(i) > 0 && Math.abs(colour.getY(i) - Math.abs(z0)) < 1e-4 && Math.abs(colour.getZ(i) - (z0 - z1)) < 1e-4, 'its metres from the facade');
       } else {
         kerb++;
-        assert.ok(Math.abs(normal.getZ(i)) > .99 && colour.getZ(i) === 0, 'the curb face looks at the road');
+        assert.ok(Math.abs(normal.getZ(i)) > .99 && colour.getZ(i) === 0 && Math.abs(colour.getY(i) - (3.5 - KERB_PROFILE.walkFrom)) < 1e-4, 'the curb face looks at the road');
         assert.ok(zs.every(z => Math.abs(z + 3.5 - KERB_PROFILE.face + .006) < 1e-4), `${zs}`);
         // From the curb's foot (0.04 m) to its lip (0.20 m).
         assert.ok(Math.abs(Math.min(...ys) - .04) < 1e-4 && Math.abs(Math.max(...ys) - .2) < 1e-4, `${ys}`);
@@ -313,15 +314,11 @@ test('round twenty-five city: the light pools add only their own faces, flat on 
     assert.ok(flat >= 30 && kerb >= 10, `${flat} pool faces, ${kerb} curb faces`);
   }
   assert.ok(POOL_OVERHANG > 0 && POOL_OVERHANG < 1.5);
-  // A deep setback: the frontage alone, cut at POOL_DEEPEST and marked (blue 1) to fade before its end. A sloping lot: none.
-  const deep = { ...lot('shophouse', 'kanda', 7001, 6, 2), clearance: 7 }, steep = { ...lot('shophouse', 'kanda', 7001, 6, 2), rise: .2 };
-  const cut = build([deep], null, 1, 1, 1).get('pool')!, cutAt = cut.getAttribute('position'), cutColour = cut.getAttribute('color');
-  assert.ok(cutAt.count >= 4);
-  for (let i = 0; i < cutAt.count; i++) {
-    assert.ok(Math.abs(cutAt.getY(i) - .03) < 1e-4 && cutAt.getZ(i) > -POOL_DEEPEST - 1e-4);
-    assert.equal(cutColour.getZ(i), 1);
-  }
-  assert.ok(!build([steep], null, 1, 1, 1).has('pool'));
+  // A deep setback still lights its walk (dimmer, by its metres from the facade); past POOL_DEEPEST, or on a sloping lot, none.
+  const at = (clearance: number, rise = 0) => build([{ ...lot('shophouse', 'kanda', 7001, 6, 2), clearance, rise }], null, 1, 1, 1).get('pool');
+  const deep = at(7)!, deepColour = deep.getAttribute('color');
+  assert.ok(Array.from({ length: deepColour.count }, (_, i) => deepColour.getY(i)).some(g => g > 5), 'the walk, 5 m and more out');
+  assert.ok(!at(POOL_DEEPEST + 1) && !at(3.5, .2));
   // The material adds light after dark only: it scales by the city's night and never writes depth or casts shadow.
   const night = { value: 0 }, material = shopPoolMaterial(night);
   // Colour added, the scene alpha (the pixel pass's material tag) kept as it was.
@@ -330,7 +327,7 @@ test('round twenty-five city: the light pools add only their own faces, flat on 
   assert.equal(material.depthWrite, false); assert.ok(material.transparent);
   assert.equal(material.uniforms.cityNight, night); assert.equal(material.uniforms.cityShopPool!.value, shopPoolLight.value);
   assert.ok(material.fragmentShader.includes('clamp(cityNight, 0., 1.)'));
-  assert.ok(material.fragmentShader.includes('if (vPool.b > .999) fall *= 1. - smoothstep(.65, 1., share);'));
+  assert.ok(material.fragmentShader.includes('float fall = exp(-metres / max(cityShopPool.y, .01)) * (vPool.b > 0. ? 1. : cityShopPool.w);'));
 });
 
 test('round twenty-five city: the pools are drawn after dark only and cast or take no shadow', async () => {
