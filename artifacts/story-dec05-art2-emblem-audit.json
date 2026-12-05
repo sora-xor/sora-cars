@@ -1,0 +1,18 @@
+{
+  "schema": "sora-cars.story-per-cut-emblem-audit.v1",
+  "passed": true,
+  "scope": "December 5 story corrections and new cut paintings (ART-2). Each file was inspected at native resolution against the exact emblem; the reviewed file paths, emblem placements and exact PNG hashes appear below.",
+  "reference": {
+    "path": "public/assets/branding/sora-emblem-source.png",
+    "sha256": "4c9202c9a44065856dc6d954e8afd6a99787b3a45c1ebad8c31a655e75260a69"
+  },
+  "files": [
+    {
+      "path": "public/assets/story/angles/ledger-detail-v3.png",
+      "sha256": "e8f91f9011b498e9b9170aef4d8a9fd6f4ddd294005a1a1aba6f7fd86b67eed8",
+      "visuallyInspected": true,
+      "hasRecognizableReferenceGeometry": true,
+      "placement": "red toolbox lid and mug at left, SORA cassette label (unchanged from v2)"
+    }
+  ]
+}

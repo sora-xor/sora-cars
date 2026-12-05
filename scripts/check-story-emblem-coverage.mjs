@@ -24,6 +24,7 @@ const auditPaths = [
   'artifacts/story-office-emblem-audit-2026-10-29.json',
   'artifacts/story-street-chapters-emblem-audit-2026-10-29.json',
   'artifacts/story-bubble-emblem-audit.json',
+  'artifacts/story-dec05-art2-emblem-audit.json',
 ];
 const audited = new Map();
 const evidence = [];

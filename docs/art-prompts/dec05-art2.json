@@ -1,0 +1,25 @@
+{
+  "mode": "built-in image_gen (Codex CLI 0.174.0, gpt-6.2-astra, reasoning ultra), 1672x941. Corrections are generated edits of the approved painting (the original is the first attachment) that change only the named defect; new paintings are full generations with the scene's existing paintings as references, followed by a generated emblem/text correction edit where needed.",
+  "date": "2026-12-05",
+  "references": "References were sent as JPEG copies (ffmpeg, alpha dropped, full resolution for the painting being edited, 1400 px wide for other references). The SORA emblem reference is public/assets/branding/sora-emblem-source.png (JPEG, 800 px).",
+  "review": "Every result was inspected at native resolution (faces, hands, text, every emblem, edges) against the original; BEFORE | AFTER sheets are in output/dec05/art2/sheets/ of the main checkout.",
+  "prompts": [
+    {
+      "id": "ch01-intro-ledger-receipt-tax",
+      "file": "public/assets/story/angles/ledger-detail-v3.png",
+      "original": "public/assets/story/angles/ledger-detail-v2.png",
+      "cut": "ch01-intro[4]",
+      "lines": "ch01-intro lines 6-7 (Mei, Aki) over the ledger desk",
+      "mapped": true,
+      "defect": "The Showa 61 (1986) receipt itemized 消費税 (consumption tax), which Japan introduced in 1989.",
+      "change": "消費税 on the 藤沢部品 receipt now reads 工賃 (labour); the amounts still add up (¥12,460 + ¥1,240 = ¥13,700). Nothing else changed.",
+      "references": [
+        "public/assets/story/angles/ledger-detail-v2.png",
+        "public/assets/branding/sora-emblem-source.png"
+      ],
+      "prompt": "Use your built-in image_gen tool (not code, not Python) to make exactly ONE edited image: an edit of the FIRST attached image (a 1672x941 SORA CARS story cutscene painting set in Japan, 1986), keeping the same 1672x941 framing. Do not create, edit or touch any files yourself. When done, reply with only the absolute path of the generated PNG.\n\nTHIS IS A MINIMAL CORRECTION EDIT of an approved painting. Keep everything that is not named below exactly as it is: composition, camera, every other person (faces, hair, clothes, pose), props, colours, lighting, background and the fine hand-painted pixel-art texture. Change ONLY the item(s) listed. Any SORA emblem that is visible must stay the exact emblem (red circle, two equal straight white bars, a short connector only between them, two straight legs cutting through the circle's lower rim), centred on its object. Period: 1986 — nothing later.\nITEMS TO CHANGE:\n1. The small paper receipt at the bottom, left of centre (headed 藤沢部品 and dated S61.4.3), itemizes 消費税 ¥1,240 on its middle line. Japan had no consumption tax in 1986 (Shōwa 61), so that word is an anachronism. Change ONLY the three handwritten characters 消費税 on that line to the two characters 工賃 (labour charge), in the same handwriting, ink, size and position. Keep ¥1,240 and the receipt's other lines (藤沢部品, S61.4.3, 部品代 ¥12,460, 合計 ¥13,700) exactly as they are, and keep every other paper, handwritten word and number, the photographs, the map, the cassette, the toolbox, the mug, the hands and the SORA emblems exactly as they are.\nAttachments: (1) the painting to edit, (2) the exact SORA emblem.\n",
+      "generated": "/Users/takemiyamakoto/.codex/generated_images/01a247d0-8f29-7e53-8820-364d23004e2a/exec-3076ee78-cd65-4d93-b0c7-42084a6b33a6.png",
+      "sha256": "e8f91f9011b498e9b9170aef4d8a9fd6f4ddd294005a1a1aba6f7fd86b67eed8"
+    }
+  ]
+}
