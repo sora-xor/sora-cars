@@ -218,6 +218,8 @@ interface Memory {
   calm: number;
   /** Steering by eye (`Hands`): the car as the driver last saw it, oldest first, the key held and for how long. */
   seen: { s: number; d: number; psi: number; u: number }[]; key: number; held: number;
+  /** Ticks a car has sat on this one's bumper (by-eye drivers wave it through after `YIELD_AFTER`). */
+  heldUp: number;
 }
 /** How fast (m/s) a driver moves off the racing line for traffic, and back. The
  * wheel winds on slowly at speed, so a sudden swerve would overshoot into a rail;
@@ -230,6 +232,8 @@ const DEFEND_REST = 90;
 /** A defender covers the inside but leaves this much of the usable road (m) to the edge: no room for a car there, and
  * no risk of running onto the verge on the way over. */
 const DEFEND_ROOM = 1.2;
+/** Ticks a quicker car sits within 12 m behind a by-eye driver before it moves aside to let it by. */
+const YIELD_AFTER = 90;
 /** Deterministic per-race dice: the race's seed, the driver, a place on the road and a purpose. */
 function dice(seed: number, slot: number, place: number, purpose: number): number {
   let h = (Math.imul(seed, 374761393) + Math.imul(slot + 1, 668265263) + Math.imul(place, 2246822519) + Math.imul(purpose, 3266489917)) >>> 0;
@@ -269,16 +273,19 @@ export class DriveAI {
     if (car.status !== DriveStatus.Racing || race.done) return 0;
     const course = race.course, spec = race.specs[slot]!, skill = this.#skills[slot] ?? DRIVER_SKILLS.club, style = skill.style ?? NEUTRAL_STYLE;
     const line = racingLine(course), memory = this.#memory.get(slot)
-      ?? { braking: newCells(), stuckTicks: 0, reverseTicks: 0, reverseSteer: 0, offset: 0, pressure: 0, bend: null, defence: null, calm: 0, seen: [], key: 0, held: 0 };
+      ?? { braking: newCells(), stuckTicks: 0, reverseTicks: 0, reverseSteer: 0, offset: 0, pressure: 0, bend: null, defence: null, calm: 0, seen: [], key: 0, held: 0, heldUp: 0 };
     this.#memory.set(slot, memory);
+    const craft = this.craft.get(slot) ?? { late: 0, early: 0, defended: 0 };
+    this.craft.set(slot, craft);
+    // Set back on the road by the marshals: drive on.
+    if (race.events.some(event => event.kind === 'recover' && event.slot === slot)) {
+      memory.stuckTicks = 0; memory.reverseTicks = 0; memory.bend = null; memory.defence = null;
+      memory.seen.length = 0; memory.key = 0; memory.held = 0;
+    }
     if (skill.hands) {
       memory.seen.push({ s: car.s, d: car.d, psi: car.psi, u: car.u });
       if (memory.seen.length > skill.hands.delay + 1) memory.seen.shift();
     }
-    const craft = this.craft.get(slot) ?? { late: 0, early: 0, defended: 0 };
-    this.craft.set(slot, craft);
-    // Set back on the road by the marshals: drive on.
-    if (race.events.some(event => event.kind === 'recover' && event.slot === slot)) { memory.stuckTicks = 0; memory.reverseTicks = 0; memory.bend = null; memory.defence = null; }
     // Jammed against a wall or a wreck, or facing the wrong way: back out.
     if (memory.reverseTicks > 0) {
       memory.reverseTicks--;
@@ -307,6 +314,7 @@ export class DriveAI {
       if ((other.u > car.u + 0.5 || gap < 7) && gap < attackGap) { attacker = other; attackGap = gap; }
     }
     const squeeze = attacker ? 0.5 + 0.5 * clamp(1 - attackGap / reachBehind, 0, 1) : 0;
+    if (skill.hands) memory.heldUp = attacker && attackGap < 12 ? memory.heldUp + 1 : Math.max(0, memory.heldUp - 2);
     memory.pressure += (squeeze - memory.pressure) * (squeeze > memory.pressure ? 0.25 : 0.02);
     // The bend to brake for: the sharpest point of the line within braking reach. Once per bend the driver may make a
     // small mistake, more often under pressure and the less composed it is: braking late and running wide (overcooked),
@@ -370,6 +378,8 @@ export class DriveAI {
     const width = Math.max(0.3, sampleCourse(course, car.s + lookahead).halfWidth - 1.15);
     let lateral = racing + skill.lane;
     if (memory.defence) lateral = racing + (memory.defence.side * Math.max(0, width - DEFEND_ROOM) - racing) * (0.6 + 0.4 * style.defend);
+    // A by-eye driver held up long enough by a quicker car waves it through: over to the side away from it.
+    if (skill.hands && attacker && memory.heldUp > YIELD_AFTER) lateral = (car.d >= attacker.d ? 1 : -1) * width;
     let blocked: DriveCar | null = null, blockedGap = Infinity;
     const window = Math.max(18, speed * 1.1) * (0.8 + 0.4 * style.attack);
     for (const other of race.cars) {

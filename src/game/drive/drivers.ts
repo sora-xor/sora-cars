@@ -59,11 +59,11 @@ export function streetStoryField(act: number, names: readonly string[]): DriverS
 /** Steering by eye like a naive keyboard player who judges the road well: 0.17 s late, aiming 0.9 s up the road but
  * never nearer than 14 m (nearer, at a crawl, the car slaloms from lock to lock and never gathers speed). */
 export const BY_EYE: Hands = { delay: 5, preview: 0.9, near: 14, press: 0.035, release: 0.008, minPress: 3 };
-/** The AI tiers, and below club the crew steering by eye, braking early and leaving a margin in every bend. */
-const STREET_SKILLS = {
-  ...DRIVER_SKILLS,
-  novice: { corner: 0.6, brake: 0.5, lane: 0, boostAt: 1001, drift: false, hands: BY_EYE },
-} as const satisfies Record<string, DriverSkill>;
+/** The street crew: steering by eye, braking early (0.45 of the braking) and leaving a margin in every bend (0.55 of the
+ * grip), planned on the road's own curvature. */
+export const STREET_NOVICE: DriverSkill = { corner: 0.55, brake: 0.45, lane: 0, boostAt: 1001, drift: false, hands: BY_EYE };
+/** The AI tiers, and below club the crew. */
+const STREET_SKILLS = { ...DRIVER_SKILLS, novice: STREET_NOVICE } as const satisfies Record<string, DriverSkill>;
 type StreetLevel = keyof typeof STREET_SKILLS;
 /** Street races spread the field across the road. */
 export const STREET_LANES = [0, 0.4, -0.4, 0.8, -0.2, -0.8, 0.2, 0.6] as const;

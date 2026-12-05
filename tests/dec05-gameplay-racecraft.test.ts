@@ -5,7 +5,7 @@ import { STOCK_TUNE } from '../src/game/tuned-engine';
 import { DRIVER_SKILLS, DriveAI, NEUTRAL_STYLE, type DriverSkill, type DriverStyle } from '../src/game/drive/ai';
 import type { DriveCourse } from '../src/game/drive/course';
 import { DriveRace, DriveStatus } from '../src/game/drive/race';
-import { BY_EYE } from '../src/game/drive/drivers';
+import { STREET_NOVICE } from '../src/game/drive/drivers';
 import { arcadeDriveRace } from '../src/game/drive/setup';
 import { vehicleSpec } from '../src/game/drive/vehicle';
 
@@ -98,20 +98,23 @@ test('a crew driver steering by eye keeps to its lane and saws at the wheel: slo
       if (key && key !== last) { switches++; last = key; }
       rows.push(input); race.step([input]); path.push(race.cars[0]!.d);
     }
-    return { car: race.cars[0]!, path, switches, rows };
+    return { car: race.cars[0]!, path, rate: switches / (race.cars[0]!.finishTime / 30), rows };
   };
-  const eye = run({ corner: 0.6, brake: 0.5, lane: 1, boostAt: 1001, drift: false, hands: BY_EYE }), planner = run({ ...DRIVER_SKILLS.club, lane: 1 });
+  // The street crew's own skill, and the same pedals with the planner's predictive wheel.
+  const { hands: _, ...pedals } = STREET_NOVICE;
+  const eye = run({ ...STREET_NOVICE, lane: 1 }), planner = run({ ...pedals, lane: 1 });
   assert.equal(eye.car.status, DriveStatus.Finished);
   assert.equal(planner.car.status, DriveStatus.Finished);
-  assert.ok(eye.car.finishTime > planner.car.finishTime * 1.05, `slower: ${eye.car.finishTime} vs ${planner.car.finishTime} ticks`);
+  assert.ok(eye.car.finishTime > planner.car.finishTime, `slower by eye: ${eye.car.finishTime} vs ${planner.car.finishTime} ticks`);
+  // It weaves: it changes keys clearly more often than the planner does at the same pace.
+  assert.ok(eye.rate > planner.rate * 1.2, `${eye.rate.toFixed(2)} vs ${planner.rate.toFixed(2)} key changes a second`);
   // Never on the rail (road half-width 5 m, rail 0.52 m beyond it, the car's own half-width 0.83 m), at most a wheel
   // on the verge on the way out of the bend.
   assert.ok(Math.max(...eye.path.map(Math.abs)) < 5 + 0.52 - 0.83, `furthest ${Math.max(...eye.path.map(Math.abs)).toFixed(2)} m`);
   // Down the straight it holds its own lane (1 m right), where the planner sets up for the bend on its racing line.
   const straight = (path: number[]) => path.slice(150, 300).reduce((a, b) => a + b, 0) / 150;
   assert.ok(Math.abs(straight(eye.path) - 1) < 0.8, `lane ${straight(eye.path).toFixed(2)} m`);
-  // It weaves: from one key to the other several times a second on average.
-  assert.ok(eye.switches / (eye.car.finishTime / 30) > 1, `${eye.switches} switches`);
+  assert.ok(Math.abs(straight(planner.path) - 1) > 1.5, `planner line ${straight(planner.path).toFixed(2)} m`);
   // Same race, same keys.
-  assert.deepEqual(run({ corner: 0.6, brake: 0.5, lane: 1, boostAt: 1001, drift: false, hands: BY_EYE }).rows, eye.rows);
+  assert.deepEqual(run({ ...STREET_NOVICE, lane: 1 }).rows, eye.rows);
 });

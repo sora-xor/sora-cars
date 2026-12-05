@@ -71,7 +71,7 @@ export function drawWreckBanner(ctx: CanvasRenderingContext2D, width: number, he
 
 /** Small HUD text with a dark keyline under it, so it reads over a street lamp or a neon sign as well as the night sky. */
 function ink(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, compact: boolean, maxWidth?: number): void {
-  ctx.save(); ctx.shadowBlur = 0; ctx.lineJoin = 'round'; ctx.lineWidth = compact ? 2.5 : 3; ctx.strokeStyle = 'rgba(12,16,28,.82)';
+  ctx.save(); ctx.shadowColor = 'transparent'; ctx.lineJoin = 'round'; ctx.lineWidth = compact ? 2.5 : 3; ctx.strokeStyle = 'rgba(12,16,28,.82)';
   ctx.strokeText(text, x, y, maxWidth); ctx.restore();
   ctx.fillText(text, x, y, maxWidth);
 }
