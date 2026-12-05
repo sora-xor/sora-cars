@@ -3,7 +3,7 @@ import { GameAudio, type DriveDetail } from '../game/audio';
 import { raceSongVolume } from '../game/race-mix';
 import { STREET_ROUTES, loadStreetRoute, loadStreetRouteMusic, type LoadedStreetRoute } from '../game/street/assets';
 import { DELIVERY_ROUTE, DELIVERY_MUSIC_SECONDS, DELIVERY_STOPS, HarborDeliverySession } from '../game/street/harbor-delivery';
-import { usesStoryStreetScenery } from '../game/story';
+import { CHAPTERS, usesStoryStreetScenery } from '../game/story';
 import { streetRouteStyle } from '../game/street/routes';
 import { StreetRaceSession, type StreetRaceState } from '../game/street/session';
 import { StreetRaceRenderer } from '../game/street/renderer';
@@ -16,6 +16,7 @@ import { readSceneReadiness, sceneDownloadMarkup, updateSceneDownloadProgress } 
 import { DriveStreetSession, type DriveStreetState } from '../game/drive/street';
 import type { DriveEvent } from '../game/drive/race';
 import { DRIVER_SKILLS, DriveAI } from '../game/drive/ai';
+import { STREET_LANES, driverStyle, streetStoryField } from '../game/drive/drivers';
 import { drivePhysics } from '../game/drive/mode';
 import { rivalCar, storyCar, type CarBuild } from '../game/car-builds';
 
@@ -37,9 +38,14 @@ export interface StreetStoryResult {
   readonly chapter: number; readonly place: number;
   readonly ranking: readonly { readonly name: string; readonly rank: number; readonly time: string; readonly player: boolean; readonly skin: number }[];
 }
-/** The street field: two aces, three pros and two club drivers, spread across the road. */
+/** The practice field: two aces, three pros and two club drivers, spread across the road, each racing as its story self. */
 const STREET_FIELD = [DRIVER_SKILLS.club, DRIVER_SKILLS.ace, DRIVER_SKILLS.pro, DRIVER_SKILLS.club, DRIVER_SKILLS.pro, DRIVER_SKILLS.ace, DRIVER_SKILLS.club, DRIVER_SKILLS.pro]
-  .map((skill, slot) => ({ ...skill, lane: [0, 0.4, -0.4, 0.8, -0.2, -0.8, 0.2, 0.6][slot]! }));
+  .map((skill, slot) => ({ ...skill, lane: STREET_LANES[slot]! }));
+/** The AI for a street race: a story chapter's own drivers at its act's pace, or the practice field; a fresh seed per race. */
+function streetAI(names: readonly string[], story?: StreetStory): DriveAI {
+  const skills = story ? streetStoryField(CHAPTERS[story.chapter]?.act ?? 1, names) : STREET_FIELD.map((skill, slot) => ({ ...skill, style: driverStyle(names[slot] ?? '') }));
+  return new DriveAI(skills, Math.floor(Math.random() * 0x100000000));
+}
 const EMPTY_OBJECTS = Object.freeze([]);
 const crew = ['YOU · 空本アキ', '空井レン', '天羽メイ', '雲野ダイチ', '空木ユイ', '天野ジュン', '空城レイ', 'SORA ゲスト'];
 const esc = (value: unknown) => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -123,7 +129,7 @@ export class StreetPractice {
         if (story && routeId === DELIVERY_ROUTE) {
           this.#session = new HarborDeliverySession();
           this.#camera = 'bumper';
-          this.#ai = new DriveAI(STREET_FIELD);
+          this.#ai = streetAI(this.#names, this.#story);
           this.#song = new Audio(`${import.meta.env.BASE_URL}${this.#session.track.sound.asset}`);
         } else {
           const [loaded, musicUrl] = await Promise.all([loadStreetRoute(routeId), loadStreetRouteMusic(routeId)]);
@@ -142,7 +148,7 @@ export class StreetPractice {
           } else if (drivePhysics()) {
             const skins = this.#names.map((_, slot) => slot === 0 ? this.#skin : slot % 6);
             this.#session = new DriveStreetSession(loaded.bundle.track, loaded.bundle.objects, loaded.bundle.roster, skins);
-            this.#ai = new DriveAI(STREET_FIELD);
+            this.#ai = streetAI(this.#names, this.#story);
           } else this.#session = new StreetRaceSession(loaded.bundle);
         }
         this.#song.preload = 'auto';

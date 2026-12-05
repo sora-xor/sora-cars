@@ -45,6 +45,7 @@ import QRCode from 'qrcode';
 import { StreetPractice, downloadStreetReplay, type StreetStoryResult } from './ui/street-practice';
 import { DRIVE_RULES, DriveStatus, type DriveEvent, type DriveRace } from './game/drive/race';
 import { DRIVER_SKILLS, DriveAI, type DriverSkill } from './game/drive/ai';
+import { driverStyle } from './game/drive/drivers';
 import { arcadeCourse, arcadeDriveRace, localArcadeCourse } from './game/drive/setup';
 import type { DriveCourse } from './game/drive/course';
 import { driveBrokenObjects, driveContacts, isDriveReplay, syncDriveState } from './game/drive/arcade';
@@ -384,7 +385,9 @@ function startPractice(imported?: LocalReplay): void {
     raceTunes = driveTunes.some(tune => !isStockTune(tune)) ? driveTunes : null;
     const course = imported && isDriveReplay(imported) ? arcadeCourse(trackId, imported.roadRevision) : localArcadeCourse(trackId);
     driveRace = arcadeDriveRace(trackId, driveTunes, course);
-    driveAI = new DriveAI(currentRace.cars.map(c => ({ ...(raceRivals[c.slot] ? DRIVER_SKILLS[raceRivals[c.slot]!.skill] : PRACTICE_SKILLS[c.slot]!), lane: LANES[c.slot]! })));
+    // Each rival races as its story self (drivers.ts); a fresh seed makes every retry a different race (the replay records the controls).
+    driveAI = new DriveAI(currentRace.cars.map(c => ({ ...(raceRivals[c.slot] ? DRIVER_SKILLS[raceRivals[c.slot]!.skill] : PRACTICE_SKILLS[c.slot]!), lane: LANES[c.slot]!, style: driverStyle(raceNames[c.slot] ?? '') })),
+      Math.floor(Math.random() * 0x100000000));
     syncDriveState(currentRace, driveRace);
   }
   raceStats = { offroad: 0, impacts: 0 }; lastAward = null;

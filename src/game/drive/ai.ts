@@ -23,7 +23,22 @@ export interface DriverSkill {
   readonly boostAt: number;
   /** Drifts through bends to charge the turbo when the car has drift charge. */
   readonly drift: boolean;
+  /** How the driver races the cars around it; NEUTRAL_STYLE when absent. */
+  readonly style?: DriverStyle;
 }
+/** Racecraft: how a driver races the cars around it. Every value is 0–1. The story's drivers have their own
+ * (drivers.ts); everyone else is NEUTRAL_STYLE. */
+export interface DriverStyle {
+  /** Chance of covering the inside of the next bend when a car attacks from behind: one move, held to the bend. */
+  readonly defend: number;
+  /** Fighting alongside into a bend: how much later the driver brakes, and how early it pulls out to pass. */
+  readonly attack: number;
+  /** Steadiness with a car close behind: low composure multiplies the driver's mistakes under pressure. */
+  readonly composure: number;
+  /** Chance per braking bend of a small error: braking late and running wide, missing the apex, or lifting early. */
+  readonly error: number;
+}
+export const NEUTRAL_STYLE: DriverStyle = { defend: 0.5, attack: 0.5, composure: 0.7, error: 0.012 };
 /** Skill levels, set by their race pace on a clear road: alone at Hakone a club driver takes 2:51, a pro 2:46 and
  * an ace 2:44 in a stock car. Since the car's traction control and ABS leave the tyres their cornering grip
  * (2026-11-13), a driver who brakes into a bend can no longer slide through it on the rear tyres, and the planner
@@ -184,27 +199,55 @@ export function steeringInput(course: DriveCourse, spec: VehicleSpec, car: Drive
   return rightError < leftError - 1e-9 ? CONTROL.right : CONTROL.left;
 }
 
-interface Memory { braking: BrakeCells; stuckTicks: number; reverseTicks: number; reverseSteer: number; offset: number }
+/** Racecraft state: the bend the driver is braking for (and any mistake it makes there) and a defensive move. */
+const enum Mistake { None = 0, Late = 1, Early = 2 }
+interface Bend { readonly s: number; readonly mistake: Mistake; readonly severity: number }
+interface Defence { readonly side: number; readonly attacker: number; readonly until: number }
+interface Memory {
+  braking: BrakeCells; stuckTicks: number; reverseTicks: number; reverseSteer: number; offset: number;
+  /** 0 alone, rising to 1 with a car on the bumper; eases off over a couple of seconds. */
+  pressure: number; bend: Bend | null; defence: Defence | null;
+  /** No new defensive move before this tick: a defence, or a choice not to defend, holds a while. */
+  calm: number;
+}
 /** How fast (m/s) a driver moves off the racing line for traffic, and back. The
  * wheel winds on slowly at speed, so a sudden swerve would overshoot into a rail;
  * at 5 m/s a quicker car stayed boxed in behind the pack. */
 const MOVE_OVER = 8;
+/** A bend sharper than this (1/m) has an inside worth covering. */
+const DEFEND_BEND = 1 / 250;
+/** Ticks after a defence (or a choice not to defend) before the driver considers another. */
+const DEFEND_REST = 90;
+/** Deterministic per-race dice: the race's seed, the driver, a place on the road and a purpose. */
+function dice(seed: number, slot: number, place: number, purpose: number): number {
+  let h = (Math.imul(seed, 374761393) + Math.imul(slot + 1, 668265263) + Math.imul(place, 2246822519) + Math.imul(purpose, 3266489917)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
 
 export class DriveAI {
   readonly #memory = new Map<number, Memory>();
   readonly #skills: readonly DriverSkill[];
+  readonly #seed: number;
   /** Each driver's latest target speed (m/s), for tuning tools. */
   readonly targets = new Map<number, number>();
-  constructor(skills: readonly DriverSkill[]) { this.#skills = skills; }
+  /** Racecraft each driver showed this race, for tests and tuning tools: mistakes made, moves to defend. */
+  readonly craft = new Map<number, { late: number; early: number; defended: number }>();
+  /** `seed` varies the drivers' mistakes and defensive choices from one race to the next; the same seed and the same
+   * race give the same decisions (a replay records the controls either way). */
+  constructor(skills: readonly DriverSkill[], seed = 0) { this.#skills = skills; this.#seed = seed >>> 0; }
 
   control(race: DriveRace, slot: number): number {
     const car = race.cars[slot]!;
     if (car.status !== DriveStatus.Racing || race.done) return 0;
-    const course = race.course, spec = race.specs[slot]!, skill = this.#skills[slot] ?? DRIVER_SKILLS.club;
-    const line = racingLine(course), memory = this.#memory.get(slot) ?? { braking: newCells(), stuckTicks: 0, reverseTicks: 0, reverseSteer: 0, offset: 0 };
+    const course = race.course, spec = race.specs[slot]!, skill = this.#skills[slot] ?? DRIVER_SKILLS.club, style = skill.style ?? NEUTRAL_STYLE;
+    const line = racingLine(course), memory = this.#memory.get(slot)
+      ?? { braking: newCells(), stuckTicks: 0, reverseTicks: 0, reverseSteer: 0, offset: 0, pressure: 0, bend: null, defence: null, calm: 0 };
     this.#memory.set(slot, memory);
+    const craft = this.craft.get(slot) ?? { late: 0, early: 0, defended: 0 };
+    this.craft.set(slot, craft);
     // Set back on the road by the marshals: drive on.
-    if (race.events.some(event => event.kind === 'recover' && event.slot === slot)) { memory.stuckTicks = 0; memory.reverseTicks = 0; }
+    if (race.events.some(event => event.kind === 'recover' && event.slot === slot)) { memory.stuckTicks = 0; memory.reverseTicks = 0; memory.bend = null; memory.defence = null; }
     // Jammed against a wall or a wreck, or facing the wrong way: back out.
     if (memory.reverseTicks > 0) {
       memory.reverseTicks--;
@@ -222,38 +265,113 @@ export class DriveAI {
     const effects = damageEffects(car.damage, car.detached);
     const rain = race.weather(race.tick).rain;
     const mu = spec.grip * effects.grip * (rain ? spec.rainGrip : 1) * skill.corner;
-    // Target speed: the slowest corner within braking reach.
     const speed = Math.max(car.u, 0);
-    let target = brakingSpeed(spec, mu / skill.corner, skill.corner, skill.brake, speed, line.step, ahead => line.curvature[lineIndex(line, course, car.s + ahead)]!, memory.braking, lineIndex(line, course, car.s));
+    // Pressure: a car close behind and lined up, closing or on the bumper.
+    let attacker: DriveCar | null = null, attackGap = Infinity;
+    const reachBehind = Math.max(14, speed * 0.9);
+    for (const other of race.cars) {
+      if (other === car || other.status !== DriveStatus.Racing) continue;
+      const gap = courseGap(course, other.s, car.s);
+      if (gap <= 0 || gap > reachBehind || Math.abs(other.d - car.d) > 3) continue;
+      if ((other.u > car.u + 0.5 || gap < 7) && gap < attackGap) { attacker = other; attackGap = gap; }
+    }
+    const squeeze = attacker ? 0.5 + 0.5 * clamp(1 - attackGap / reachBehind, 0, 1) : 0;
+    memory.pressure += (squeeze - memory.pressure) * (squeeze > memory.pressure ? 0.25 : 0.02);
+    // The bend to brake for: the sharpest point of the line within braking reach. Once per bend the driver may make a
+    // small mistake, more often under pressure and the less composed it is: braking late and running wide (overcooked),
+    // or lifting too early (over-cautious). It lasts until just past the apex.
+    if (memory.bend && car.s > memory.bend.s + 10) memory.bend = null;
+    const horizon = speed * speed / 24 + speed * 0.5 + 15;
+    let apex = -1, sharpest = 0;
+    for (let ahead = 0; ahead <= horizon; ahead += line.step) {
+      const k = line.curvature[lineIndex(line, course, car.s + ahead)]!;
+      if (k > sharpest) { sharpest = k; apex = ahead; }
+    }
+    if (apex >= 0 && cornerSpeed(spec, mu, sharpest) < Math.min(speed, spec.topSpeed) * 0.92 && (!memory.bend || Math.abs(car.s + apex - memory.bend.s) > 25)) {
+      const station = Math.round((car.s + apex) / 5);
+      const chance = style.error * (1 + 3 * memory.pressure * (1 - style.composure));
+      let mistake = Mistake.None;
+      if (dice(this.#seed, slot, station, 1) < chance) {
+        const late = 0.5 + 0.4 * memory.pressure * (1 - style.composure);
+        mistake = dice(this.#seed, slot, station, 2) < late ? Mistake.Late : Mistake.Early;
+        if (mistake === Mistake.Late) craft.late++; else craft.early++;
+      }
+      memory.bend = { s: car.s + apex, mistake, severity: 0.5 + 0.5 * dice(this.#seed, slot, station, 3) };
+    }
+    const bend = memory.bend, severity = bend?.severity ?? 0;
+    // Defend: a car attacking from behind, not yet alongside. One move, to the inside of the next bend (or onto the
+    // attacker's side on a straight), held until that bend or until the attack is over: never back and forth.
+    if (memory.defence) {
+      const threat = race.cars[memory.defence.attacker]!, gap = courseGap(course, threat.s, car.s);
+      if (car.s > memory.defence.until || threat.status !== DriveStatus.Racing || gap > Math.max(25, speed * 1.4) || gap < -2) {
+        memory.defence = null; memory.calm = race.tick + DEFEND_REST;
+      }
+    }
+    if (!memory.defence && attacker && attackGap > 5 && race.tick >= memory.calm) {
+      // The inside of a bend coming up, or the side the attacker has pulled out to on a straight.
+      let side = 0, until = car.s;
+      for (let ahead = 30; ahead <= 150; ahead += 5) {
+        const k = sampleCourse(course, car.s + ahead).kappa;
+        if (Math.abs(k) > DEFEND_BEND) { side = Math.sign(k); until = car.s + ahead + 20; break; }
+      }
+      if (side === 0 && Math.abs(attacker.d - car.d) > 1.2) { side = Math.sign(attacker.d - car.d); until = car.s + 150; }
+      // One decision per attack and stretch of road.
+      if (side !== 0) {
+        if (dice(this.#seed, slot, Math.floor(until / 100), 4 + attacker.slot) < style.defend) { memory.defence = { side, attacker: attacker.slot, until }; craft.defended++; }
+        else memory.calm = race.tick + DEFEND_REST;
+      }
+    }
     // Grinding along a rail at speed: lift until the tyres can pull the car off it.
     const road = sampleCourse(course, car.s);
     const railRoom = road.halfWidth + course.railOffset - spec.halfWidth - Math.abs(car.d);
     const lift = car.wall && railRoom < 0.3 && speed > 20;
     // Choose a line: the racing line, spread a little, moved over for traffic.
-    let sharpest = 0;
-    for (let ahead = 0; ahead <= 15; ahead += line.step) sharpest = Math.max(sharpest, line.curvature[lineIndex(line, course, car.s + ahead)]!);
-    const lookahead = clamp(Math.min(5 + speed * 0.36, 0.75 / Math.max(sharpest, 1e-3)), 6, 30);
+    let sharp = 0;
+    for (let ahead = 0; ahead <= 15; ahead += line.step) sharp = Math.max(sharp, line.curvature[lineIndex(line, course, car.s + ahead)]!);
+    const lookahead = clamp(Math.min(5 + speed * 0.36, 0.75 / Math.max(sharp, 1e-3)), 6, 30);
     const racing = lineOffset(line, course, car.s + lookahead);
-    let lateral = racing + skill.lane;
     const width = Math.max(0.3, sampleCourse(course, car.s + lookahead).halfWidth - 1.15);
+    let lateral = racing + skill.lane;
+    if (memory.defence) lateral = racing + (memory.defence.side * (width - 0.3) - racing) * (0.6 + 0.4 * style.defend);
     let blocked: DriveCar | null = null, blockedGap = Infinity;
+    const window = Math.max(18, speed * 1.1) * (0.8 + 0.4 * style.attack);
     for (const other of race.cars) {
       if (other === car || !race.solid(other)) continue;
       const gap = courseGap(course, car.s, other.s);
-      if (gap <= 0 || gap > Math.max(18, speed * 1.1)) continue;
+      if (gap <= 0 || gap > window) continue;
       const closing = speed - Math.max(0, other.u), sideways = Math.abs(other.psi) > 0.5 || other.u < 8;
       if ((Math.abs(other.d - lateral) < 2.1 || Math.abs(other.d - car.d) < 2.0 || sideways && Math.abs(other.d - car.d) < 3.5)
         && (closing > -1 || gap < 9) && gap < blockedGap) { blocked = other; blockedGap = gap; }
     }
-    let passing = false;
+    // Pace: how much of the tyres the driver uses, and how hard it brakes, in this bend.
+    let corner = skill.corner, effort = skill.brake;
+    if (bend?.mistake === Mistake.Late) { corner = Math.min(1.04, skill.corner + 0.1 * severity); effort = skill.brake * (1 - 0.25 * severity); }
+    else if (bend?.mistake === Mistake.Early) corner = skill.corner * (1 - 0.1 * severity);
+    let passing = false, ceiling = Infinity;
     if (blocked) {
       const left = blocked.d - 2.3, right = blocked.d + 2.3;
       const clearLeft = left >= -width && !this.#occupied(race, car, left), clearRight = right <= width && !this.#occupied(race, car, right);
       passing = clearLeft || clearRight;
-      if (passing) lateral = clearLeft && (!clearRight || Math.abs(left - car.d) <= Math.abs(right - car.d)) ? left : right;
+      if (passing) {
+        // Both sides open: a bold driver takes the inside of the next bend, anyone else the nearer side.
+        let inside = 0;
+        if (clearLeft && clearRight && style.attack >= 0.5) {
+          for (let ahead = 10; ahead <= 120 && inside === 0; ahead += 5) { const k = sampleCourse(course, car.s + ahead).kappa; if (Math.abs(k) > DEFEND_BEND) inside = Math.sign(k); }
+        }
+        lateral = inside > 0 ? right : inside < 0 ? left : clearLeft && (!clearRight || Math.abs(left - car.d) <= Math.abs(right - car.d)) ? left : right;
+        // Alongside into a bend: brake later, by the driver's attack.
+        if (blockedGap < 6 && !bend?.mistake) { corner = Math.min(0.99, corner + 0.02 * style.attack); effort = Math.min(0.97, effort * (1 + 0.15 * style.attack)); }
+      }
       // No way past: hold back and match its speed, braking hard if it has stopped or spun.
-      else target = Math.min(target, Math.max(0, blocked.u) * 0.95 + Math.sqrt(2 * 9 * Math.max(0, blockedGap - 7)));
+      else ceiling = Math.max(0, blocked.u) * 0.95 + Math.sqrt(2 * 9 * Math.max(0, blockedGap - 7));
     }
+    // Target speed: the slowest corner within braking reach. Defending the inside of a bend, the driver plans for the
+    // tighter inside line.
+    const grip = spec.grip * effects.grip * (rain ? spec.rainGrip : 1), inside = memory.defence ? width - 0.3 : 0;
+    const curvature = inside > 0
+      ? (ahead: number) => { const k = Math.abs(sampleCourse(course, car.s + ahead).kappa); return Math.max(line.curvature[lineIndex(line, course, car.s + ahead)]!, k / Math.max(0.3, 1 - k * inside)); }
+      : (ahead: number) => line.curvature[lineIndex(line, course, car.s + ahead)]!;
+    let target = Math.min(ceiling, brakingSpeed(spec, grip, corner, effort, speed, line.step, curvature, memory.braking, lineIndex(line, course, car.s)));
     // Move over, and back onto the line, at a pace the steering can follow.
     memory.offset = clamp(lateral - racing, memory.offset - MOVE_OVER / DRIVE_HZ, memory.offset + MOVE_OVER / DRIVE_HZ);
     lateral = racing + memory.offset;
@@ -284,11 +402,11 @@ export class DriveAI {
     // With drift charge, drift through each bend while steering into it, banking boost for the straight: only where
     // the front tyres alone could hold the bend, because under power the sliding tail holds almost nothing (on real
     // mountain roads, drifting the bends taken at the limit cost more time than the boost won back).
-    const bend = road.kappa;
+    const roadBend = road.kappa;
     const front = spec.cgToRear / (spec.cgToFront + spec.cgToRear);
     const charging = skill.drift && spec.driftCharge > 0 && !car.boosting && car.energy < 1000 - spec.boostRecharge && speed > 25
-      && Math.abs(bend) >= DRIFT_BEND && Math.sign(desired) === Math.sign(bend) && !blocked && (input & CONTROL.throttle) !== 0
-      && cornerSpeed(spec, mu * front, sharpest) > speed;
+      && Math.abs(roadBend) >= DRIFT_BEND && Math.sign(desired) === Math.sign(roadBend) && !blocked && (input & CONTROL.throttle) !== 0
+      && cornerSpeed(spec, mu * front, sharp) > speed;
     // Boost on a clear straight, or past a car once nothing is in the way for a second, once enough energy is banked, and keep a burst going.
     const clearPath = passing && !race.cars.some(other => other !== car && race.solid(other) && Math.abs(other.d - car.d) < 2.4
       && courseGap(course, car.s, other.s) > -2 && courseGap(course, car.s, other.s) < Math.max(30, speed * 1.2));
