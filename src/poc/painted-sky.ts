@@ -131,6 +131,7 @@ export function createPaintedSky() {
   const raceGolden = { value: 0 };
   const raceDawn = { value: 0 };
   const raceDawnToward = { value: RACE_DAWN_TOWARD.map(stop => stop.clone()) };
+  const horizonScratch = new THREE.Vector3(), horizonScratch2 = new THREE.Vector3(), horizonGlow = new THREE.Vector3();
   const raceGoldenAway = { value: RACE_GOLDEN_AWAY.map(stop => stop.clone()) };
   // A route's own far ridges by day (RacingSkyMood.ridges): xyz display colour, w its weight.
   const raceRidge = { value: new THREE.Vector4(0, 0, 0, 0) };
@@ -1237,6 +1238,24 @@ ${strata}
      * (RaceWorld). October 31 (Nikko): RACE_DAWN_TOWARD toward the sun, mauve ridges, a wider glow and backlit puffs.
      */
     setRacingDawn(value: number) { raceDawn.value = Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0, 1) : 0; },
+    /**
+     * Graphics round 25 (pixel-art/atmosphere.ts): the race sky's colour low over the horizon (display sRGB 0-1) toward
+     * the painted sun and away from it, as raceSky paints it about two degrees up (its stops and the golden hours' low
+     * glow), for the haze that carries the distance into it. Writes into `toward` and `away`.
+     */
+    racingHorizon(toward: THREE.Color, away: THREE.Color) {
+      const stop = 1, golden = raceGolden.value, dawn = raceDawn.value;
+      const a = horizonScratch.copy(raceAway.value[stop]!).lerp(raceGoldenAway.value[stop]!, golden * raceCloud.value.z);
+      const t = horizonScratch2.copy(raceToward.value[stop]!).lerp(raceDawnToward.value[stop]!, dawn);
+      // raceSky's glowShare at this elevation (its smoothstep(.05, .2) is .074 at .035 rad: full).
+      const glow = golden * raceGlow.value;
+      const z = raceCloud.value.z;
+      t.lerp(horizonGlow.set(.85 + (.97 - .85) * z, .33 + (.64 - .33) * z, .2 + (.3 - .2) * z), glow * .9);
+      a.lerp(horizonGlow.set(.74 + (.9 - .74) * z, .3 + (.53 - .3) * z, .27 + (.38 - .27) * z), glow * .55);
+      // Raw display values (the working space stores them unconverted).
+      toward.setRGB(t.x, t.y, t.z, THREE.LinearSRGBColorSpace);
+      away.setRGB(a.x, a.y, a.z, THREE.LinearSRGBColorSpace);
+    },
     dispose() { mesh.geometry.dispose(); material.dispose(); cellLookup.dispose(); cells.dispose(); },
   };
 }

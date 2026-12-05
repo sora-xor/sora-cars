@@ -69,6 +69,7 @@ import { pavingUniforms } from './paving-joints';
 import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
+import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
 // coordinates are right-positive. Convert once at the boundary: west = +X,
@@ -764,6 +765,14 @@ export class RaceWorld {
   goldenLamps = GOLDEN_LAMPS;
   /** Round twenty-two: the guard rail's beam takes its galvanized day finish (rail-finish.ts); 0 keeps the steel (A/B captures). */
   railDay = 1;
+  /** Round 25 (light, sun-light.ts): the dawn's raised, stronger key against a cooler, weaker fill; 0 as before (A/B captures). */
+  dawnSun = 1;
+  /** Round 25 (light): the shadow camera moves in whole shadow texels, so still shadows hold still; 0 as before (A/B captures). */
+  shadowSnap = 1;
+  private readonly sunState: SunLightState = { elevation: 0, key: 0, fill: 0, environment: 0 };
+  private readonly trueSun = new THREE.Vector3();
+  private readonly hazeToward = new THREE.Color();
+  private readonly hazeAway = new THREE.Color();
   private readonly railBeam: THREE.MeshStandardMaterial;
   private readonly windowHead = new THREE.Vector3();
   /** The nearest lamp heads, whose spill washes the period city's facades (period-city/materials.ts). */
@@ -2035,8 +2044,17 @@ export class RaceWorld {
     this.blossomDirectCap.value = THREE.MathUtils.lerp(DAY_DIRECT_CAP, BLOSSOM_DIRECT_CAP, night);
     this.foliageDirectCap.value = THREE.MathUtils.lerp(DAY_DIRECT_CAP, FOLIAGE_DIRECT_CAP, night);
     this.barkDirectCap.value = THREE.MathUtils.lerp(DAY_DIRECT_CAP, BARK_DIRECT_CAP, night);
-    this.scene.environmentIntensity = 0.09 + daylight * 0.16 + 0.05 * night + DAWN_ENVIRONMENT * dawn;
-    this.fill.intensity = 0.08 + daylight * 0.12 + 0.12 * night + GOLDEN_FILL * golden + DAWN_FILL * dawn;
+    // Round 25: a dawn moves light from the fill to a raised key (sun-light.ts; dawnSun 0 leaves the values as they were).
+    const sun = this.sunState;
+    sun.elevation = THREE.MathUtils.lerp(THREE.MathUtils.lerp(KEY_ELEVATION, SUNRISE_ELEVATION, swing) + 0.05 * sunrise,
+      GOLDEN_KEY_ELEVATION, golden);
+    sun.environment = 0.09 + daylight * 0.16 + 0.05 * night + DAWN_ENVIRONMENT * dawn;
+    sun.fill = 0.08 + daylight * 0.12 + 0.12 * night + GOLDEN_FILL * golden + DAWN_FILL * dawn;
+    sun.key = 0.6 + 0.9 * dusk + 0.3 * morning + GOLDEN_KEY * golden * (mood.lowSunElevation === undefined ? 1 : 0);
+    const trueElevation = sun.elevation;
+    dawnSunLight(sun, dawn, this.dawnSun);
+    this.scene.environmentIntensity = sun.environment;
+    this.fill.intensity = sun.fill;
     this.fill.color.copy(MOOD.fillSky).lerp(MOOD.fillGolden, golden);
     this.fill.groundColor.copy(MOOD.fillGround).lerp(MOOD.fillGoldenGround, golden);
     const air = daylight * 0.55;
@@ -2048,7 +2066,7 @@ export class RaceWorld {
     // The golden hours' low sun is the brightest light of the day, and its long tree shadows stay warm and open (the
     // late-day routes' repaints paint the road sunlit through the crowns).
     // Not where the route's own hills hide the sun (its sunHeight): there the low sun lights only the far slopes.
-    this.keyLight.intensity = 0.6 + 0.9 * dusk + 0.3 * morning + GOLDEN_KEY * golden * (mood.lowSunElevation === undefined ? 1 : 0);
+    this.keyLight.intensity = sun.key;
     setPeriodCityGolden(golden);
     setRailBeam(this.rails, this.posts.material as THREE.Material, this.railBeam, this.railDay * railDayShare(golden, sunrise));
     // The banks' leaf carpet takes gold leaves in the golden hours only (lamp-lit, they speckled the night verges).
@@ -2063,9 +2081,9 @@ export class RaceWorld {
     const azimuth = KEY_AZIMUTH + mood.sunTurn * (mood.lowSun ? 1 : swing);
     // In a late-day route's golden hours the key stands higher than the painted sun (GOLDEN_KEY_ELEVATION): at the
     // sun's 8-11 degrees it grazed the road and verges, which stayed dark where the repaints bathe them in warm light.
-    const elevation = THREE.MathUtils.lerp(THREE.MathUtils.lerp(KEY_ELEVATION, SUNRISE_ELEVATION, swing) + 0.05 * sunrise,
-      GOLDEN_KEY_ELEVATION, golden);
+    const elevation = sun.elevation;
     this.keyDirection.set(Math.cos(azimuth) * Math.cos(elevation), Math.sin(elevation), Math.sin(azimuth) * Math.cos(elevation));
+    this.trueSun.set(Math.cos(azimuth) * Math.cos(trueElevation), Math.sin(trueElevation), Math.sin(azimuth) * Math.cos(trueElevation));
     setCanopyGapLight(this.keyDirection);
     // A route whose own hills stand higher toward the sun (its sunHeight) keeps solid crowns: its valley lies in their
     // shade, which the race-local shadow map cannot cast, and sun flecks lit Irohazaka's bends (region score 0.351 to
@@ -2079,12 +2097,13 @@ export class RaceWorld {
     this.keyLight.shadow.intensity = 1 - THREE.MathUtils.lerp(GOLDEN_SHADOW_OPEN, behindOpen,
       THREE.MathUtils.smoothstep(-sunAhead, 0.2, 0.8)) * golden;
     this.keyLight.target.position.copy(point(at, 0, 0, 16));
+    if (this.shadowSnap > 0) snapShadowTarget(this.keyLight.target.position, this.keyDirection, this.keyLight.shadow.camera, this.keyLight.shadow.mapSize);
     this.keyLight.position.copy(this.keyLight.target.position).addScaledVector(this.keyDirection, KEY_DISTANCE);
     this.scene.backgroundRotation.y = this.scene.environmentRotation.y = HDR_WARM_BAND_ANGLE - azimuth;
     if (mood.lowSun) {
-      const low = THREE.MathUtils.lerp(elevation, mood.lowSunElevation ?? LOW_SUN_ELEVATION, swing);
+      const low = THREE.MathUtils.lerp(trueElevation, mood.lowSunElevation ?? LOW_SUN_ELEVATION, swing);
       this.paintedSun.set(Math.cos(azimuth) * Math.cos(low), Math.sin(low), Math.sin(azimuth) * Math.cos(low));
-    } else this.paintedSun.copy(this.keyDirection);
+    } else this.paintedSun.copy(this.trueSun);
     const freightYard = course.roadRevision === SHINKO_1986 ? shinkoYardSky(player.p) : 0;
     this.paintedSky.setRacingSky(daylight, this.paintedSun, sunrise, mood, freightYard);
     // A late-day route's afterglow (refine round 4: Akechidaira's repaint, the sun just set ahead): the golden sky holds
@@ -2093,6 +2112,9 @@ export class RaceWorld {
       THREE.MathUtils.smoothstep(daylight, 0.3, 0.5)) : 0);
     // A spring dawn paints its own sky.
     this.paintedSky.setRacingDawn(dawn);
+    // Round 25: the pixel finish's haze carries the distance into the painted sky's own horizon (pixel-art/atmosphere.ts).
+    this.paintedSky.racingHorizon(this.hazeToward, this.hazeAway);
+    this.pixelArt.setAtmosphere(this.paintedSun, this.hazeToward, this.hazeAway, THREE.MathUtils.smoothstep(daylight, .3, .9));
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.invalidateShaderWarmup();
