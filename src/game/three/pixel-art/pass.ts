@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { ACCUMULATE_DEFAULTS, createAccumulate, type AccumulateOptions } from './accumulate';
+import { ATMOSPHERE_DEFAULTS, createAtmosphereStage, type AtmosphereOptions } from './atmosphere';
+import { FINISH_LIGHT_DEFAULTS, createFinishLightStage, type FinishLightOptions } from './finish-light';
 import { CAR_DEFAULTS, carOptionsFromQuery, createCars, type CarOptions } from './cars';
 import { createGiStage, GI_DEFAULTS, type GiOptions } from './gi';
 import { pixelArtGrid, sameGrid, type PixelArtGrid } from './grid';
@@ -18,7 +20,8 @@ export type { PixelArtDebugView, PixelArtFrame, PixelArtStage, PixelArtToneMappi
 export { PIXEL_ART_DEBUG_VIEWS } from './stages';
 
 /** Tunables. Angles are degrees; lightness values are OKLab L. Linework: linework.ts; surfaces and temporal: surfaces.ts; cars: cars.ts. */
-export interface PixelArtOptions extends LineworkOptions, SurfaceOptions, CarOptions, AccumulateOptions, GiOptions {
+export interface PixelArtOptions extends LineworkOptions, SurfaceOptions, CarOptions, AccumulateOptions, GiOptions, AtmosphereOptions,
+  FinishLightOptions {
   /** 'renderer' follows renderer.toneMapping, the race pipeline's single choice. */
   toneMapping: PixelArtToneMapping | 'renderer';
   /** Multiplies renderer.toneMappingExposure (the global exposure). */
@@ -153,6 +156,11 @@ export interface PixelArtPass {
   readonly wetPaintActive: boolean;
   /** Width of a fine wet-road reflection in art cells. Zero selects the earlier tail-lamp streak. */
   readonly wetFineWidth: number;
+  /** Round 25 (cars): carTailReflect, read by the world's tail-lamp reflections. */
+  readonly carTailReflect: number;
+  readonly carWheelFinish: number;
+  readonly carFxPaint: number;
+  readonly carFxSpray: number;
   setDebugView(view: PixelArtDebugView): void;
   debugView(): PixelArtDebugView;
   /** Insert an art-resolution stage after a named stage (resolve, normals, grade, quantize, ...). */
@@ -165,6 +173,10 @@ export interface PixelArtPass {
   setNight(night: number): void;
   /** Round 23: the share of the screen-space ambient fill the hour allows (0 .. 1, 1 by default; world.ts GI_FILL_NIGHT). */
   setGiFill(fill: number): void;
+  /** Round 25 (atmosphere.ts): the painted sun's direction, the sky's horizon colours toward and away from it (display sRGB) and the hour's sun glow. */
+  setAtmosphere(sun: THREE.Vector3, toward: THREE.Color, away: THREE.Color, glow: number): void;
+  /** Round 25 second pass (finish-light.ts): the mood's daylight (0 night, .45 dusk, 1 dawn and day) for the value framing. */
+  setDaylight(daylight: number): void;
   /** Rigid moving objects (the cars, at most 8), anchored in their own frame and reprojected with their motion. */
   setMovers(objects: readonly THREE.Object3D[]): void;
   /** Drop the temporal history (camera cut, course change, seek). */
@@ -225,6 +237,8 @@ const DEFAULTS: PixelArtOptions = {
   ...LINEWORK_DEFAULTS,
   ...SURFACE_DEFAULTS,
   ...GI_DEFAULTS,
+  ...ATMOSPHERE_DEFAULTS,
+  ...FINISH_LIGHT_DEFAULTS,
   ...CAR_DEFAULTS,
   ...ACCUMULATE_DEFAULTS,
   // The orphan-cell cleanup mended palette speckle; in full colour it only erased one-cell detail (lettering strokes,
@@ -240,9 +254,9 @@ const DEFAULTS: PixelArtOptions = {
  * scene is rendered at S x the art grid, resolved to one colour per art cell,
  * graded and tone-mapped once, snapped to the cutscene palette and upscaled to
  * the backing canvas. Every intermediate lives on an explicit target. Stages:
- * resolve, normals, carMask, surface, reflect, gi, grade, carPaint, accumulate,
- * quantize, temporal, lines, carLines, glints, glow, cleanup, foliage, sparkle
- * (then the optional debug view and upscale).
+ * resolve, normals, carMask, surface, reflect, gi, grade, atmosphere, carPaint, accumulate,
+ * quantize, temporal, lines, carLines, glints, glow, cleanup, foliage, sparkle,
+ * finishLight (then the optional debug view and upscale).
  */
 export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass {
   const shared = createSharedUniforms();
@@ -273,6 +287,9 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       grade: { uniforms: grade.uniforms, done: grade.done } });
   const { surface, reflect, temporal, sparkle } = surfaces.stages;
   const gi = createGiStage(shared, grade, surfaces.reflectReady);
+  const atmosphere = createAtmosphereStage(shared, grade.uniforms.toneMappingExposure);
+  const finishLight = createFinishLightStage(shared, linework.carHandoff);
+  finishLight.setLampHeads(surfaces.lampHeads);
   const debug = createDebugStage(shared, quantize.uniforms, gi);
   linework.setLampHeads(surfaces.lampHeads);
   const cars = createCars(shared, PIXEL_PALETTE, { movers: surfaces.movers, exposure: grade.uniforms.toneMappingExposure,
@@ -281,7 +298,8 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     scrollRows: surfaces.scrollRows, scrollParams: surfaces.scrollParams, band: quantize.uniforms });
   const [lines, glints, ...afterGlints] = linework.stages;
   const stages: PixelArtStage[] = [resolve.stage, createNormalStage(shared), cars.stages.mask, surface, reflect, gi.stage, grade.stage,
-    cars.stages.paint, accumulate.stage, quantize.stage, temporal, lines!, cars.stages.lines, glints!, ...afterGlints, sparkle];
+    atmosphere.stage, cars.stages.paint, accumulate.stage, quantize.stage, temporal, lines!, cars.stages.lines, glints!, ...afterGlints, sparkle,
+    finishLight.stage];
   const quad = new FullScreenQuad();
   const compileGeometry = new THREE.PlaneGeometry(2, 2), compileCamera = new THREE.Camera();
   let compiling: Promise<unknown>[] | null = null;
@@ -382,6 +400,8 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     }
     linework.configure(settings);
     gi.configure(settings);
+    atmosphere.configure(settings);
+    finishLight.configure(settings);
     surfaces.configure(settings, gi.stage.enabled);
     cars.configure(settings);
     accumulate.configure(settings);
@@ -526,7 +546,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     configure(options) {
       if (disposed) return;
       const oldBounce = settings.giBounce, oldAmbient = settings.giAmbient;
-      const oldFineWidth = resolveWetFineWidth(settings), oldGrain = settings.wetFineGrain;
+      const oldFineWidth = resolveWetFineWidth(settings), oldGrain = settings.wetFineGrain, oldRoadGlow = settings.wetRoadGlow > 0;
       for (const key of Object.keys(options) as (keyof PixelArtOptions)[]) {
         const value = options[key];
         if (key === 'toneMapping') {
@@ -541,7 +561,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       applySettings();
       const fineWidth = resolveWetFineWidth(settings);
       if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient)
-          || fineWidth !== oldFineWidth || (fineWidth > 0 && oldGrain !== settings.wetFineGrain)) {
+          || fineWidth !== oldFineWidth || (fineWidth > 0 && oldGrain !== settings.wetFineGrain) || (settings.wetRoadGlow > 0) !== oldRoadGlow) {
         surfaces.resetColourHistory();
         accumulate.reset();
       }
@@ -550,6 +570,10 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     get roadReliefStrength() { return settings.roadRelief; },
     get wetPaintActive() { return settings.wetPaint > 0 && settings.wetWaves > 0 && settings.wetGround > 0; },
     get wetFineWidth() { return resolveWetFineWidth(settings); },
+    get carTailReflect() { return settings.carTailReflect; },
+    get carWheelFinish() { return settings.carWheelFinish; },
+    get carFxPaint() { return settings.carFxPaint; },
+    get carFxSpray() { return settings.carFxSpray; },
     setDebugView(view) {
       const index = PIXEL_ART_DEBUG_VIEWS.indexOf(view);
       if (index < 0 || disposed) return;
@@ -573,9 +597,12 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       updateRoadColour();
     },
     setGiFill: value => gi.setFill(value),
+    setAtmosphere: (sun, toward, away, glow) => atmosphere.setSky(sun, toward, away, glow),
+    setDaylight: daylight => finishLight.setDaylight(daylight),
     setNight: value => {
       const next = Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0, 1) : 0;
       gi.setNight(next);
+      atmosphere.setNight(next);
       surfaces.setNight(next);
       cars.setNight(next);
       // The grade's uniforms only (the surfaces' lamp flecks above): nothing else in applySettings depends on the night.

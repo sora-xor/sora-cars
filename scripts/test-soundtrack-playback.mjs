@@ -7,9 +7,10 @@ import { createServer } from 'vite';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(await readFile(path.join(root, 'public/assets/music/audio/manifest.json'), 'utf8'));
-assert.equal(manifest.tracks.length, 31);
+assert.equal(manifest.tracks.length, 33);
 assert.ok(manifest.tracks.some(track => track.file === 'meet-me-at-yasukuni'));
 assert.ok(manifest.tracks.some(track => track.file === 'two-places-set'));
+assert.ok(['in-her-own-hand', 'request-line-1am'].every(file => manifest.tracks.some(track => track.file === file && track.single)));
 const server = await createServer({ root, logLevel: 'error', server: { port: 0, strictPort: false, host: '127.0.0.1' } });
 await server.listen();
 const origin = `http://127.0.0.1:${server.httpServer.address().port}`;

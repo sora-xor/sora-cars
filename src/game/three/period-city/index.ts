@@ -6,12 +6,16 @@ import { farLights } from './far-lights';
 import { cityWires } from './wires';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityOpenAt, periodCityPlantingClear,
   type PeriodCityCourse, type PeriodCityLayout, type PeriodCityOptions, type PeriodOpenRun, type PeriodSide } from './layout';
-import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi } from './materials';
+import { cityNight, enamelSignGlow, periodCityMaterials, setPeriodCityTime, shopHallDay, shopTileDay, shopTileLight, shopTilesFailed, shopWallLight, wallGi, windowLook } from './materials';
 import { shedSignAbove, shopArt } from './shop-tiles';
+import { shopRoom, shopRoomDay, shopRoomFit } from './shop-rooms';
+import { kerbSigns, tenantWords } from './kerb-signs';
+import { poolBays, shopPoolLight, shopPools } from './shop-light';
+import { windowSuites } from './window-suites';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
-import { PeriodSkyline, type PeriodDistant } from './skyline';
+import { PeriodSkyline, snowLineCut, type PeriodDistant } from './skyline';
 import { buildStreet } from './street';
 import { setAutumnFoliage } from '../autumn-foliage';
 import { floraMeshes } from './flora';
@@ -43,6 +47,7 @@ export class PeriodCity {
   private readonly fixtureDistances: number[] = [];
   private readonly people: PeriodPeople;
   private skyline: PeriodSkyline | null = null;
+  private skylineFrom: { readonly origin: { readonly lat: number; readonly lon: number } | null; readonly distant?: readonly PeriodDistant[] } | null = null;
   private sky: PeriodSky | null = null;
   private progress = 0;
   private time = 0;
@@ -58,12 +63,13 @@ export class PeriodCity {
    * `interiorsUrl`: the rooms seen through lit windows; `shopfrontsUrl`: the painted shop fronts (shop-tiles.ts), without
    * which the ground floors are built as before round 21; `spriteLadderUrl`: the street people's size ladder (round 21);
    * `shopfrontsDayUrl`: the shop fronts painted in daylight (round 22), without which the night painting serves at every hour;
-   * `spriteLadder2Urls`: round 22's people ladder, two images within 4096 texels a side.
+   * `spriteLadder2Urls`: round 22's people ladder, two images within 4096 texels a side; `shopPeopleUrl`: the customers
+   * standing inside the shops (round 25, shop-rooms.ts).
    */
   constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string, shopfrontsUrl?: string,
-    spriteLadderUrl?: string, shopfrontsDayUrl?: string, spriteLadder2Urls?: readonly string[]) {
+    spriteLadderUrl?: string, shopfrontsDayUrl?: string, spriteLadder2Urls?: readonly string[], shopPeopleUrl?: string) {
     this.group.name = 'SORA period city (Tokyo 1986)';
-    this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl);
+    this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl);
     this.people = new PeriodPeople(spritesUrl, spriteLadderUrl, spriteLadder2Urls);
     if (!shopfrontsUrl) shopArt.value = 0;
   }
@@ -97,6 +103,67 @@ export class PeriodCity {
     this.rebuild();
   }
 
+  /** Round 25 (kerb-signs.ts): 1 hangs each open painted shop's word on a bracket at head height and stands it on an A-board before
+   * the shop, both facing up and down the street; 0 builds the kerb as round 24 did. Setting it rebuilds the chunks. */
+  get kerbSigns(): number { return kerbSigns.value; }
+  set kerbSigns(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === kerbSigns.value) return;
+    kerbSigns.value = next;
+    this.rebuild();
+  }
+  /** Round 25 (shop-light.ts): 1 lays a warm pool of light on the pavement before every lit front after dark; 0 builds the street as
+   * before; 2 (GFX-CITY-2, the default) lays each pool on the drawn kerb where the road bends. Setting it rebuilds the chunks. */
+  get shopPools(): number { return shopPools.value; }
+  set shopPools(value: number) {
+    const next = Number.isFinite(value) ? Math.max(0, Math.min(2, Math.round(value))) : 0;
+    if (next === shopPools.value) return;
+    shopPools.value = next;
+    this.rebuild();
+  }
+  /** GFX-CITY-2 (shop-light.ts poolBays): 1 lays a painted front's pools bay by bay, none before a shutter tile; 0 decides once for the
+   * whole front by its first tile, as before. Setting it rebuilds the chunks. */
+  get poolBays(): number { return poolBays.value; }
+  set poolBays(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === poolBays.value) return;
+    poolBays.value = next;
+    this.rebuild();
+  }
+  /** GFX-CITY-2 (window-suites.ts): 1 lights the upper floors suite by suite (runs of two to four windows sharing a seed); 0 seeds every
+   * window as before. Setting it rebuilds the chunks. */
+  get windowSuites(): number { return windowSuites.value; }
+  set windowSuites(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === windowSuites.value) return;
+    windowSuites.value = next;
+    this.rebuild();
+  }
+  /** GFX-CITY-2 (materials.ts windowLook), live: x the rooms' brightness and colour ladder, y the room drawn at medium size, the sash and
+   * warm atlas rooms, z the dusk lift. 0 in each as before. */
+  get windowLook(): THREE.Vector3 { return windowLook.value; }
+  /** GFX-CITY-2 (skyline.ts snowLineCut): 1 cuts the far mountains' faces along one snow line; 0 colours whole faces as before.
+   * Setting it rebuilds the skyline. */
+  get snowLineCut(): number { return snowLineCut.value; }
+  set snowLineCut(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === snowLineCut.value) return;
+    snowLineCut.value = next;
+    if (!this.skyline || !this.skylineFrom) return;
+    this.group.remove(this.skyline.group); this.skyline.dispose();
+    this.skyline = new PeriodSkyline(this.skylineFrom.origin, this.skylineFrom.distant); this.group.add(this.skyline.group);
+  }
+  /** The pools' light, live (shop-light.ts shopPoolLight): x at the facade, y its fall to the kerb, z the ends' fade, w the kerb face's share. */
+  get shopPoolLight(): THREE.Vector4 { return shopPoolLight.value; }
+  /** Round 25 (kerb-signs.ts): 1 gives each panel of a stacked tenant sign a whole name; 0 the slices of round 24. Setting it rebuilds the chunks. */
+  get tenantWords(): number { return tenantWords.value; }
+  set tenantWords(value: number) {
+    const next = value > 0 ? 1 : 0;
+    if (next === tenantWords.value) return;
+    tenantWords.value = next;
+    this.rebuild();
+  }
+
   /**
    * Round 23: how far a lit window's light spills over the wall round it, in metres (buildings.ts wallSpillReach). 0
    * builds every facade exactly as before the round. Setting it rebuilds the chunks.
@@ -124,6 +191,15 @@ export class PeriodCity {
   /** A painted side wall's light, live (materials.ts shopWallLight): x the fade of its lit plaster toward the tile's edges, y its level,
    * z its cores' share of the lamp boost. */
   get shopWall(): THREE.Vector3 { return shopWallLight.value; }
+  /** The rooms behind the painted fronts, live (shop-rooms.ts shopRoom): x a shop's depth (m), y a hall's, z the people inside, w the
+   * side walls' shelving. x and y 0 hang the flat paintings of round 22. */
+  get shopRoom(): THREE.Vector4 { return shopRoom.value; }
+  /** By day, the share of the daylight painting's light a room's surfaces keep (shop-rooms.ts shopRoomDay). */
+  get shopRoomDay(): number { return shopRoomDay.value; }
+  set shopRoomDay(value: number) { shopRoomDay.value = Math.max(0, Math.min(1, value)); }
+  /** The share of the window a room's far side wall (x a shop's, y a hall's) or its ceiling and floor (z) may take at a slant, live
+   * (shop-rooms.ts shopRoomFit): the room is no deeper than that allows. */
+  get shopRoomFit(): THREE.Vector3 { return shopRoomFit.value; }
   /** The share of the daylight painting an office hall takes, live (materials.ts shopHallDay): 0 keeps its night painting by day. */
   get shopHall(): number { return shopHallDay.value; }
   set shopHall(value: number) { shopHallDay.value = Math.max(0, Math.min(1, value)); }
@@ -162,6 +238,7 @@ export class PeriodCity {
     this.group.add(this.people.mesh, this.people.shadows);
     this.sky = new PeriodSky(this.layout, this.emblemUrl); this.group.add(this.sky.group);
     if (options.origin || options.distant?.length) {
+      this.skylineFrom = { origin: options.origin ?? null, distant: options.distant };
       this.skyline = new PeriodSkyline(options.origin ?? null, options.distant); this.group.add(this.skyline.group);
     }
     this.group.userData.periodCityStats = { lots: this.layout.lots.length, ...this.layout.stats };
@@ -169,7 +246,7 @@ export class PeriodCity {
 
   clear(): void {
     setAutumnFoliage(0);
-    this.skyline?.dispose(); this.skyline = null;
+    this.skyline?.dispose(); this.skyline = null; this.skylineFrom = null;
     this.sky?.dispose(); this.sky = null;
     for (const chunk of this.chunks.values()) this.dispose(chunk);
     this.chunks.clear(); this.layout = null; this.people.clear(); this.group.clear();
@@ -288,7 +365,7 @@ export class PeriodCity {
     const origin = lots[0] ?? { x: 0, z: 0 };
     const builder = new CityMeshBuilder(origin.x, origin.z, this.buildWithWorldGi), fixtures: CityFixture[] = [];
     builder.snow = this.snow; builder.signs = this.signs;
-    for (const lot of lots) buildLot(builder, lot, fixtures);
+    for (const lot of lots) buildLot(builder, lot, fixtures, layout.course);
     buildOpenGround(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength, this.snow);
     buildStreet(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength);
     const group = new THREE.Group();
@@ -298,6 +375,8 @@ export class PeriodCity {
       mesh.name = `Period city ${key} ${material}`;
       // A painted shop front (round 21) is flat in its opening: it casts no shadow.
       mesh.castShadow = !SHADOWLESS.has(material) && material !== 'shop'; mesh.receiveShadow = material !== 'lamp';
+      // Round 25's light pools (shop-light.ts) are light on the pavement, not a surface: no shadow either way.
+      if (material === 'pool') mesh.castShadow = mesh.receiveShadow = false;
       group.add(mesh);
     }
     // The far street's lamps, lanterns and box signs as glowing points (far-lights.ts).

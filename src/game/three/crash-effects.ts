@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PAINTED_PUFF_GLSL } from './driving-effects';
 
 /** Presentation of crashes from the local driving model: sparks where metal
  * meets metal or rail, smoke from damaged engines, flames on wrecks, and the
@@ -40,13 +41,15 @@ function quadGeometry(count: number, attributes: Record<string, number>): THREE.
 
 export function createCrashEffects(scene: THREE.Scene) {
   const clock = { value: 0 };
+  // Round 25 (cars, carFxPaint): tapered sparks with a hot head, painted engine smoke (0: as before).
+  const painted = { value: 0 };
   // Sparks: bright streaks thrown along the scrape, falling under gravity.
   const sparkGeometry = quadGeometry(SPARKS, { origin: 3, velocity: 3, born: 1 });
   const sparkMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
-    uniforms: { time: clock },
+    uniforms: { time: clock, painted },
     vertexShader: /* glsl */ `
       attribute vec3 origin; attribute vec3 velocity; attribute float born;
-      uniform float time; varying float age; varying vec2 vUv;
+      uniform float time; uniform float painted; varying float age; varying vec2 vUv;
       void main() {
         age = time - born; vUv = uv;
         vec3 world = origin + velocity * age + vec3(0.0, -4.9 * age * age, 0.0);
@@ -55,27 +58,42 @@ export function createCrashEffects(scene: THREE.Scene) {
         vec4 tail = viewMatrix * vec4(world - (velocity + vec3(0.0, -9.8 * age, 0.0)) * 0.06, 1.0);
         vec2 along = head.xy - tail.xy; float len = max(length(along), 1e-4); vec2 dir = along / len; vec2 side = vec2(-dir.y, dir.x);
         vec4 view = mix(tail, head, position.y + 0.5);
-        view.xy += side * position.x * 0.11;
+        // Round 25: a spark tapers from its head to a thread, and its head never shrinks below a few centimetres
+        // (about an art cell at chase distance), so it stays a point of light as its tail falls under a cell.
+        if (painted > 0.5) {
+          if (len < 0.05) view.xy = mix(head.xy - dir * 0.05, head.xy, position.y + 0.5);
+          view.xy += side * position.x * 0.09 * mix(0.25, 1.0, position.y + 0.5);
+        } else view.xy += side * position.x * 0.11;
         gl_Position = projectionMatrix * view;
         if (age < 0.0 || age > 0.55) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       }`,
     fragmentShader: /* glsl */ `
+      uniform float painted;
       varying float age; varying vec2 vUv;
       void main() {
         float fade = 1.0 - smoothstep(0.15, 0.55, age);
         vec3 hot = mix(vec3(1.0, 0.93, 0.62), vec3(1.0, 0.42, 0.12), smoothstep(0.0, 0.4, age));
+        if (painted > 0.5) {
+          // Round 25: a cream head, an orange body and a red thread, in three steps along the streak.
+          float along = vUv.y;
+          if (abs(vUv.x - 0.5) * 2.0 > mix(0.35, 1.0, along)) discard;
+          vec3 tone = along > 0.72 ? vec3(1.0, 0.95, 0.72) : along > 0.34 ? vec3(1.0, 0.55, 0.16) : vec3(0.85, 0.2, 0.06);
+          float heat = along > 0.72 ? 3.2 : along > 0.34 ? 2.2 : 1.2;
+          gl_FragColor = vec4(tone * heat * fade, fade);
+          return;
+        }
         gl_FragColor = vec4(hot * 3.0 * fade, fade);
       }`,
   });
   const sparks = new THREE.Mesh(sparkGeometry, sparkMaterial); sparks.name = 'Crash sparks'; sparks.frustumCulled = false; sparks.renderOrder = 3;
   // Smoke: grey from a hurt engine, black from a wreck.
   const smokeGeometry = quadGeometry(SMOKE, { origin: 3, velocity: 3, born: 1, shade: 2 });
-  const smokeMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { time: clock },
+  const smokeMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { time: clock, painted },
     vertexShader: /* glsl */ `
       attribute vec3 origin; attribute vec3 velocity; attribute float born; attribute vec2 shade;
-      uniform float time; varying float age; varying vec2 vUv; varying vec2 vShade;
+      uniform float time; varying float age; varying vec2 vUv; varying vec2 vShade; varying float vSeed;
       void main() {
-        age = time - born; vUv = uv; vShade = shade;
+        age = time - born; vUv = uv; vShade = shade; vSeed = fract(born * 7.31 + origin.x * 3.7) * 6.28318;
         vec3 world = origin + velocity * age + vec3(0.0, 0.9 * age, 0.0);
         vec4 view = viewMatrix * vec4(world, 1.0);
         view.xy += position.xy * (0.35 + age * (0.6 + shade.y * 0.5));
@@ -83,9 +101,19 @@ export function createCrashEffects(scene: THREE.Scene) {
         if (age < 0.0 || age > 2.4) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       }`,
     fragmentShader: /* glsl */ `
-      varying float age; varying vec2 vUv; varying vec2 vShade;
+      uniform float painted;
+      varying float age; varying vec2 vUv; varying vec2 vShade; varying float vSeed;
+      ${PAINTED_PUFF_GLSL}
       void main() {
         vec2 p = vUv * 2.0 - 1.0; float shape = max(0.0, 1.0 - dot(p, p));
+        if (painted > 0.5) {
+          // Round 25: billows in three hard-cut tones that break up as they rise.
+          float tone;
+          if (paintedPuff(p, vSeed, clamp(age / 2.4, 0.0, 1.0), tone) < 0.5) discard;
+          gl_FragColor = vec4(vec3(vShade.x) * tone, smoothstep(0.0, 0.15, age) * (1.0 - smoothstep(1.2, 2.4, age)) * (0.45 + vShade.y * 0.4));
+          #include <colorspace_fragment>
+          return;
+        }
         float opacity = shape * smoothstep(0.0, 0.15, age) * (1.0 - smoothstep(0.8, 2.4, age)) * (0.25 + vShade.y * 0.4);
         if (opacity < 0.004) discard;
         gl_FragColor = vec4(vec3(vShade.x), opacity);
@@ -136,6 +164,8 @@ export function createCrashEffects(scene: THREE.Scene) {
 
   return {
     stats,
+    /** Round 25 (carFxPaint): tapered sparks and painted engine smoke (true), or as before. */
+    setPainted(on: boolean) { painted.value = on ? 1 : 0; },
     reset() {
       for (const piece of debris) removeDebris(piece);
       debris.length = 0; lastSmoke.length = lastFire.length = 0; lastTime = -Infinity;

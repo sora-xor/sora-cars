@@ -37,6 +37,7 @@ import { createUrbanGround } from './urban-ground';
 import { createArcadeGround, createArcadeGroundField } from './arcade-ground';
 import { createUrbanPavingMaterial } from './urban-paving';
 import { TreeBatch } from './tree-batch';
+import { ForestMass } from './forest-mass';
 import { CANOPY_GAP_SHARE, setCanopyGapLight, setCanopyGapShare } from './canopy-gaps';
 import { VehicleAmbientOcclusion } from './vehicle-ambient';
 import { loadShopProps } from './shop-props';
@@ -69,6 +70,7 @@ import { pavingUniforms } from './paving-joints';
 import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
+import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
 // coordinates are right-positive. Convert once at the boundary: west = +X,
@@ -663,6 +665,8 @@ export class RaceWorld {
   /** A switchback route's single hillside, which also places its trees. */
   private slope: SlopeTerrain | null = null;
   private treeBatch?: TreeBatch;
+  /** Round 25: the wooded stretches' massed forest (forest-mass.ts). */
+  private readonly forestMass = new ForestMass();
   /** The mature trees' shared leaf materials (night canopy light). */
   private readonly foliageMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly vehicleAmbient = new VehicleAmbientOcclusion();
@@ -764,6 +768,14 @@ export class RaceWorld {
   goldenLamps = GOLDEN_LAMPS;
   /** Round twenty-two: the guard rail's beam takes its galvanized day finish (rail-finish.ts); 0 keeps the steel (A/B captures). */
   railDay = 1;
+  /** Round 25 (light, sun-light.ts): the dawn's raised, stronger key against a cooler, weaker fill; 0 as before (A/B captures). */
+  dawnSun = 1;
+  /** Round 25 (light): the shadow camera moves in whole shadow texels, so still shadows hold still; 0 as before (A/B captures). */
+  shadowSnap = 1;
+  private readonly sunState: SunLightState = { elevation: 0, key: 0, fill: 0, environment: 0, shadowRadius: 1 };
+  private readonly trueSun = new THREE.Vector3();
+  private readonly hazeToward = new THREE.Color();
+  private readonly hazeAway = new THREE.Color();
   private readonly railBeam: THREE.MeshStandardMaterial;
   private readonly windowHead = new THREE.Vector3();
   /** The nearest lamp heads, whose spill washes the period city's facades (period-city/materials.ts). */
@@ -832,7 +844,7 @@ export class RaceWorld {
     this.flag = loader.load(asset('sora-flag.png')); this.flag.colorSpace = THREE.SRGBColorSpace;
     this.periodCity = new PeriodCity(asset('branding/sora-emblem-source.png'), asset('sprites/street-people.png'), asset('sprites/window-interiors.png'),
       asset('r22/shops/shopfronts-v3-night.webp'), asset('r21/people/street-people-ladder-v1.png'), asset('r22/shops/shopfronts-v3-day.webp'),
-      [asset('r22/people/street-people-ladder-v2-a.png'), asset('r22/people/street-people-ladder-v2-b.png')]);
+      [asset('r22/people/street-people-ladder-v2-a.png'), asset('r22/people/street-people-ladder-v2-b.png')], asset('r25/city/shop-people-v1.png'));
     this.periodCity.maxTextureSize = this.renderer.capabilities.maxTextureSize;
     this.periodCity.chunkBuilt = chunk => this.warmChunk(chunk);
     this.scene.add(this.periodCity.group);
@@ -907,6 +919,7 @@ export class RaceWorld {
     for (let i = 0; i < 40; i++) { const t = createTree(i % 2, i % 2 === 0); this.trees.push(t); this.scene.add(t); }
     // 20 a side (refine round 4): the autumn routes' maples stand 8 m apart in two rows (see the population below).
     for (let i = 0; i < 40; i++) { const t = createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
+    this.scene.add(this.forestMass.group);
     // Blossom, not leaf: pale pink without the leaf texture, glowing softly as
     // lit night cherries (夜桜) and as petals backlit by the sunrise.
     this.blossom = new THREE.MeshStandardMaterial({ color: '#ffe1ea', vertexColors: true, roughness: .85,
@@ -1328,7 +1341,8 @@ export class RaceWorld {
         // the road (Wakakusa-yama's summit lawns) grows straw-coloured grass instead.
         this.slope = createSlopeTerrain(course.poses, [], wooded, !course.storySummer && scene?.trees?.kind === 'momiji' ? 1 : 0, (p, side) => districtAt(p, side) === 'park');
         this.road.add(this.slope.group);
-      } else if (open.some(run => run.district === 'forest')) this.road.add(createTerrain(course.poses, 2, (p, side) => districtAt(p, side < 0 ? -1 : 1) !== 'forest'));
+      } else if (open.some(run => run.district === 'forest')) this.road.add(createTerrain(course.poses, 2, (p, side) => districtAt(p, side < 0 ? -1 : 1) !== 'forest',
+        !course.storySummer && scene?.trees?.kind === 'momiji' ? 'autumn' : 'summer'));
       this.cityGround = createGroundHeightSampler(urbanGround);
       // The city ground is clipped out of Nara's forest hills. Only vegetation samples those slopes; lots and
       // roadside structures keep the urban sampler, and the park's grazed lawns remain open.
@@ -1423,6 +1437,15 @@ export class RaceWorld {
     });
     this.road.add(infrastructure);
     this.giLampHeads = this.periodCity.active ? courseGiLampHeads(course, p => poseAt(course, p)) : [];
+    // Round 25 (forest-mass.ts): the wooded stretches' massed forest, on the ground the trees already stand on.
+    const slope = this.slope, wooded = districts;
+    // The Arcade passes only: the street routes plant their own verges (period-city flora), which low-poly crowns crowded,
+    // and Nikkō's cherry avenue (style 2) keeps its open dawn views, which a forest behind the cherries closed and darkened.
+    this.forestMass.setCourse(this.periodCity.active && course.style !== 2 && course.style !== 3 && !sceneFor(course) && slope && wooded ? { length: course.length, circuit: course.circuit,
+      from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), groundAt: slope.heightAt,
+      clear: (x, z, radius, p, road) => slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),
+      wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,
+      season: this.momiji && !course.storySummer ? 'autumn' : 'summer' } : null);
   }
 
   private prepareCityBlocks(): void {
@@ -1441,6 +1464,7 @@ export class RaceWorld {
     const cell = Math.floor(progress / 20); if (cell === this.sceneryCell) return;
     const refresh = Number.isNaN(this.sceneryCell);
     this.sceneryCell = cell;
+    this.forestMass.place(progress);
     const place = (group: THREE.Object3D, p: number, side: number, clearance: number, facing = true) => {
       const at = poseAt(course, p); group.position.copy(point(at, side * (at.width + clearance)));
       group.rotation.y = at.heading + (facing ? side === -1 ? -Math.PI / 2 : Math.PI / 2 : 0);
@@ -1676,6 +1700,11 @@ export class RaceWorld {
     this.posts.count = this.rails.count = index; this.posts.instanceMatrix.needsUpdate = this.rails.instanceMatrix.needsUpdate = true;
   }
 
+  /** Round 25 (cars, carTailReflect): the lens-wide tail reflection only where the pixel-art pass paints the wet road. */
+  private tailLook(): number {
+    return this.pixelArtActive && this.pixelArt.wetPaintActive ? this.pixelArt.carTailReflect : 0;
+  }
+
   private updateSceneMatrices(): void {
     this.scene.matrixWorldNeedsUpdate = true;
     this.scene.updateWorldMatrix(false, false);
@@ -1756,6 +1785,7 @@ export class RaceWorld {
         this.crash.debris(piece, velocity, new THREE.Vector3(jitter(2) * 6, jitter(3) * 3, jitter(4) * 6), time, 1, poseAt(course, hazard.p).y);
       }
     }
+    this.crash.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);
     this.crash.update(views, time, reduced, near);
     const stats = this.crash.stats;
     this.output.dataset.crashEffects = `${stats.sparks} ${stats.smoke} ${stats.fire} ${stats.debris}`;
@@ -2035,8 +2065,19 @@ export class RaceWorld {
     this.blossomDirectCap.value = THREE.MathUtils.lerp(DAY_DIRECT_CAP, BLOSSOM_DIRECT_CAP, night);
     this.foliageDirectCap.value = THREE.MathUtils.lerp(DAY_DIRECT_CAP, FOLIAGE_DIRECT_CAP, night);
     this.barkDirectCap.value = THREE.MathUtils.lerp(DAY_DIRECT_CAP, BARK_DIRECT_CAP, night);
-    this.scene.environmentIntensity = 0.09 + daylight * 0.16 + 0.05 * night + DAWN_ENVIRONMENT * dawn;
-    this.fill.intensity = 0.08 + daylight * 0.12 + 0.12 * night + GOLDEN_FILL * golden + DAWN_FILL * dawn;
+    // Round 25: a dawn moves light from the fill to a raised key (sun-light.ts; dawnSun 0 leaves the values as they were).
+    const sun = this.sunState;
+    sun.elevation = THREE.MathUtils.lerp(THREE.MathUtils.lerp(KEY_ELEVATION, SUNRISE_ELEVATION, swing) + 0.05 * sunrise,
+      GOLDEN_KEY_ELEVATION, golden);
+    sun.environment = 0.09 + daylight * 0.16 + 0.05 * night + DAWN_ENVIRONMENT * dawn;
+    sun.fill = 0.08 + daylight * 0.12 + 0.12 * night + GOLDEN_FILL * golden + DAWN_FILL * dawn;
+    sun.key = 0.6 + 0.9 * dusk + 0.3 * morning + GOLDEN_KEY * golden * (mood.lowSunElevation === undefined ? 1 : 0);
+    sun.shadowRadius = 1;
+    const trueElevation = sun.elevation;
+    dawnSunLight(sun, dawn, this.dawnSun);
+    this.keyLight.shadow.radius = sun.shadowRadius;
+    this.scene.environmentIntensity = sun.environment;
+    this.fill.intensity = sun.fill;
     this.fill.color.copy(MOOD.fillSky).lerp(MOOD.fillGolden, golden);
     this.fill.groundColor.copy(MOOD.fillGround).lerp(MOOD.fillGoldenGround, golden);
     const air = daylight * 0.55;
@@ -2048,7 +2089,7 @@ export class RaceWorld {
     // The golden hours' low sun is the brightest light of the day, and its long tree shadows stay warm and open (the
     // late-day routes' repaints paint the road sunlit through the crowns).
     // Not where the route's own hills hide the sun (its sunHeight): there the low sun lights only the far slopes.
-    this.keyLight.intensity = 0.6 + 0.9 * dusk + 0.3 * morning + GOLDEN_KEY * golden * (mood.lowSunElevation === undefined ? 1 : 0);
+    this.keyLight.intensity = sun.key;
     setPeriodCityGolden(golden);
     setRailBeam(this.rails, this.posts.material as THREE.Material, this.railBeam, this.railDay * railDayShare(golden, sunrise));
     // The banks' leaf carpet takes gold leaves in the golden hours only (lamp-lit, they speckled the night verges).
@@ -2063,9 +2104,9 @@ export class RaceWorld {
     const azimuth = KEY_AZIMUTH + mood.sunTurn * (mood.lowSun ? 1 : swing);
     // In a late-day route's golden hours the key stands higher than the painted sun (GOLDEN_KEY_ELEVATION): at the
     // sun's 8-11 degrees it grazed the road and verges, which stayed dark where the repaints bathe them in warm light.
-    const elevation = THREE.MathUtils.lerp(THREE.MathUtils.lerp(KEY_ELEVATION, SUNRISE_ELEVATION, swing) + 0.05 * sunrise,
-      GOLDEN_KEY_ELEVATION, golden);
+    const elevation = sun.elevation;
     this.keyDirection.set(Math.cos(azimuth) * Math.cos(elevation), Math.sin(elevation), Math.sin(azimuth) * Math.cos(elevation));
+    this.trueSun.set(Math.cos(azimuth) * Math.cos(trueElevation), Math.sin(trueElevation), Math.sin(azimuth) * Math.cos(trueElevation));
     setCanopyGapLight(this.keyDirection);
     // A route whose own hills stand higher toward the sun (its sunHeight) keeps solid crowns: its valley lies in their
     // shade, which the race-local shadow map cannot cast, and sun flecks lit Irohazaka's bends (region score 0.351 to
@@ -2079,12 +2120,13 @@ export class RaceWorld {
     this.keyLight.shadow.intensity = 1 - THREE.MathUtils.lerp(GOLDEN_SHADOW_OPEN, behindOpen,
       THREE.MathUtils.smoothstep(-sunAhead, 0.2, 0.8)) * golden;
     this.keyLight.target.position.copy(point(at, 0, 0, 16));
+    if (this.shadowSnap > 0) snapShadowTarget(this.keyLight.target.position, this.keyDirection, this.keyLight.shadow.camera, this.keyLight.shadow.mapSize);
     this.keyLight.position.copy(this.keyLight.target.position).addScaledVector(this.keyDirection, KEY_DISTANCE);
     this.scene.backgroundRotation.y = this.scene.environmentRotation.y = HDR_WARM_BAND_ANGLE - azimuth;
     if (mood.lowSun) {
-      const low = THREE.MathUtils.lerp(elevation, mood.lowSunElevation ?? LOW_SUN_ELEVATION, swing);
+      const low = THREE.MathUtils.lerp(trueElevation, mood.lowSunElevation ?? LOW_SUN_ELEVATION, swing);
       this.paintedSun.set(Math.cos(azimuth) * Math.cos(low), Math.sin(low), Math.sin(azimuth) * Math.cos(low));
-    } else this.paintedSun.copy(this.keyDirection);
+    } else this.paintedSun.copy(this.trueSun);
     const freightYard = course.roadRevision === SHINKO_1986 ? shinkoYardSky(player.p) : 0;
     this.paintedSky.setRacingSky(daylight, this.paintedSun, sunrise, mood, freightYard);
     // A late-day route's afterglow (refine round 4: Akechidaira's repaint, the sun just set ahead): the golden sky holds
@@ -2093,6 +2135,10 @@ export class RaceWorld {
       THREE.MathUtils.smoothstep(daylight, 0.3, 0.5)) : 0);
     // A spring dawn paints its own sky.
     this.paintedSky.setRacingDawn(dawn);
+    // Round 25: the pixel finish's haze carries the distance into the painted sky's own horizon (pixel-art/atmosphere.ts).
+    this.paintedSky.racingHorizon(this.hazeToward, this.hazeAway);
+    this.pixelArt.setAtmosphere(this.paintedSun, this.hazeToward, this.hazeAway, THREE.MathUtils.smoothstep(daylight, .3, .9));
+    this.pixelArt.setDaylight(daylight);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.invalidateShaderWarmup();
@@ -2117,13 +2163,18 @@ export class RaceWorld {
       this.vehicleAmbient.setCar(i, model.group.position, cp.heading + car.yaw, castsAmbient ? opacity : 0);
       model.setAppearance(car.wreck ? sooty(car.color) : car.color, car.accent, car.aero);
       model.setDamage?.(car.detached ?? 0);
+      // Round 25 (cars): satin alloy rims unless a capture switches carWheelFinish off; the painted boost flame.
+      model.setFinish?.(!this.pixelArtActive || this.pixelArt.carWheelFinish > 0, this.pixelArtActive && this.pixelArt.carFxPaint > 0);
       model.animate(car.speed, car.steer, car.braking, car.boosting, time);
       // Distant cars are drawn in their livery's palette ramp.
       this.pixelArt.setMoverColour(i, car.color);
     });
     // Wet roads mirror the tail lamps in long red streaks (the user's rain-night target).
+    this.tailStreaks.setLook(this.tailLook());
     this.tailStreaks.update(this.cars, roadWetness, this.camera.position);
     if (reset) this.effects.reset();
+    // Round 25 (cars): painted smoke and (carFxSpray) wet-road spray, fed the road's wetness.
+    this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);
     this.effects.update(cars.map((car, i) => {
       const cp = poseAt(course, car.p), heading = cp.heading + car.yaw;
       const contacts = (this.cars[i]?.group.userData.rearTyreContacts ?? [[0.7, 0, -1.13], [-0.7, 0, -1.13]]) as number[][];
@@ -2132,7 +2183,7 @@ export class RaceWorld {
         tyre.y = poseAt(course, car.p + contact[2]! * Math.cos(car.yaw) - contact[0]! * Math.sin(car.yaw)).y;
         return tyre;
       }), heading, speed: car.speed, slip: car.slip, braking: car.braking, visible: !car.retired };
-    }), time, wet, this.reduced.matches);
+    }), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather), this.camera.position);
     for (const mesh of this.hazards.values()) mesh.visible = false;
     for (const hazard of hazards) {
       let relative = hazard.p - player.p;
@@ -2293,6 +2344,11 @@ export class RaceWorld {
     this.periodCity.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
     this.tailStreaks.setPaint(this.pixelArtActive && this.pixelArt.wetPaintActive);
     this.tailStreaks.setFineWidth(this.pixelArtActive ? this.pixelArt.wetFineWidth : 0);
+    // Round 25 (cars): the lens-wide reflections, aimed from this frame's camera (placed above); re-laid when the
+    // look changed since the streaks were placed, so a switch never shows one frame of the other look's matrices.
+    const tailLook = this.tailStreaks.look;
+    this.tailStreaks.setLook(this.tailLook());
+    if (this.tailStreaks.look > 0 || tailLook !== this.tailStreaks.look) this.tailStreaks.update(this.cars, this.lastRoadWetness, this.camera.position);
     this.pass.setPixelation(this.renderingMode === 'cinematic' && pixelFinish);
     // Streamed scenery can add materials after world creation. Install the
     // same analytic light-value shader on each newly visible material.

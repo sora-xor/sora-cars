@@ -9,6 +9,8 @@ export interface CarModel {
   animate(speedMetersPerSecond: number, steerRadians: number, braking: boolean, boosting: boolean, time: number): void;
   /** Hide panels that have broken off (CAR_PARTS bit mask, src/game/drive/damage.ts). */
   setDamage?(detached: number): void;
+  /** Round 25: satin alloy rims (carWheelFinish) and the painted boost flame (carFxPaint), or round 24's car. */
+  setFinish?(wheels: boolean, flame: boolean): void;
   /** The panel `bit` as a standalone piece in car space, positioned at its centre, to throw down the road. */
   breakPart?(bit: number): { object: THREE.Object3D; size: number } | null;
   /** Release this car's own materials (shared geometry stays): a car built for one race, replaced by the next. */

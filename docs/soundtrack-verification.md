@@ -2,6 +2,35 @@
 
 The active goal includes a real release. Local tests do not establish issuance, live payment, delivery or publication.
 
+## December 5 additions: SR-032, SR-033 and the race director
+
+Nothing released earlier was regenerated. The 25 original recordings, the supplied recording, the four street songs, their MIDI files, sleeves and export records are byte-identical. `src/game/audio.ts` is unchanged, and the playback-parity checks pass. `qualification.json` re-pins two reviewed sources and nothing else. `music-cues.ts` changed because Rei's cues now play story track 106 and the press-record cue moved to line 10. `story-place-themes.ts` changed because it gained tracks 106–108.
+
+The two new singles, measured on the shipped WAVs by `scripts/music-measure.mjs` and recorded in `manifest.json`:
+
+| | SR-032 In Her Own Hand | SR-033 Request Line, 1:00 A.M. |
+|---|---|---|
+| Duration | 192.509 s | 188.057 s |
+| Loudness, true peak, range | −16.0 LUFS, −1.93 dBTP, 6.2 LU | −16.0 LUFS, −2.67 dBTP, 5.5 LU |
+| Mastering gain | +16.49 dB | +14.68 dB |
+| Bands: sub, bass, low-mid, mid, presence, air | −3.99, −3.99, −8.70, −12.41, −21.95, −25.35 dB | −3.76, −4.86, −7.86, −10.85, −22.97, −27.24 dB |
+| Stereo correlation, side/mid | 0.899, −12.7 dB | 0.907, −13.1 dB |
+| Head and tail silence (−60 dBFS) | 0.090 s, 2.44 s | 0.089 s, 2.25 s |
+| Ending join | 0.15× the 99.9th-percentile step | 0.21× |
+| Notes, MIDI | 1,971, 17,033 B | 2,820, 23,743 B |
+
+`tests/dec05-ost-singles.test.ts` checks:
+
+- the store positions;
+- that the form is the game's performance note for note;
+- that the ending lands on the tonic, within the parts' ranges, with no minor second or ninth, and no louder than the outro;
+- the files, hashes and measurements, and that the export's source hashes match the current sources;
+- the MIDI files, sleeves and unsigned edition records.
+
+The race director (`src/game/race-music.ts`) was rendered through the real `GameAudio` in an OfflineAudioContext by `node scripts/render-music-evidence.mjs`. Three scripted races (win, second place, wreck) and the two themes' in-game loops were rendered. Every race join (GO, finale, coda, home) measures at most 1.29× its recording's 99.9th-percentile sample step. The loop joins reach about 2× only at section downbeats with a crash cymbal, as the released Two Places Set does (1.85–2.11×). The figures are in the OST lead's notes (`output/dec05/ost/notes.md`, outside the repository).
+
+STORY's December 5 campaign text (branch `claude/dec05-story`) was merged with this branch in a scratch tree. There `tests/music-cues.test.ts` and `tests/dec05-ost-themes.test.ts` pass 17 of 17.
+
 ## November 4 source compatibility qualification
 
 The 25 synthesized recordings retain their exact October 28 export records and

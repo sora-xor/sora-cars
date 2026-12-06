@@ -5,6 +5,7 @@ import type { PixelArtGrid } from './grid';
 import { nearestPaletteIndex } from './linework';
 import type { PixelPalette } from './palette';
 import { WET_FINE_GLSL } from './wet-fine';
+import { createRoadGlow, ROAD_GLOW_COMPOSITE_GLSL, ROAD_GLOW_DEFAULTS, type RoadGlowOptions } from './road-glow';
 import {
   artTarget, PIXEL_ART_GRADE, PIXEL_ART_LUT_ADDRESS, stageMaterial,
   type PixelArtSharedUniforms, type PixelArtStage,
@@ -36,7 +37,7 @@ import {
  * lamp pools into amber flecks and adds analytic lamp reflection columns;
  * the sparkle stage adds warm key glints on sunlit ground.
  */
-export interface SurfaceOptions {
+export interface SurfaceOptions extends RoadGlowOptions {
   /** World-anchored asphalt relief shared with the road material; 0 disables it for comparisons. */
   roadRelief: number;
   /** Fraction of ground motion smoothing retained on tagged asphalt, preserving readable aggregate. */
@@ -211,6 +212,31 @@ export interface SurfaceOptions {
   wetFine: number;
   wetFineWidth: number;
   wetFineGrain: number;
+  /**
+   * Round 25 (cars): every car sits on the ground. A two-tone contact shade around its footprint (dry and wet: core
+   * and rim light multipliers, the rim reaching carGroundReach metres out), and on wet ground no far light's streak
+   * through the car's own mirror, where the reflected ray meets the car's box (carGroundMirror metres tall; 0 keeps
+   * the streaks). carGround 0 is round 24's frame exactly.
+   */
+  carGround: number;
+  carGroundCore: number;
+  carGroundRim: number;
+  carGroundReach: number;
+  carGroundMirror: number;
+  /**
+   * Round 25 (cars): mid-value strokes on the fine wet road between the streaks. Where a column carries a light's
+   * widened reflection (or the local mirror of the sky), a share of it (wetFineShoulder; 0 off, round 24 exactly) is
+   * laid as 3-10-cell crosswise strokes on the painted bands' partition (wetFineShoulderDuty of them), capped at
+   * wetFineShoulderCap in exposed light (between the painted ramp's first and second tones), in the painters' low
+   * tones (rust and red-orange for lamp-warm light, the light's own hue otherwise). wetFineShoulderSky: the local
+   * mirror's share. Off by default: the traced columns' light blinks as their winners change under motion and the
+   * strokes spread that blink across the road's gaps (Kanda: A-B-A on the outer thirds 1.7 to 2.9%); driven by the
+   * analytic lamp columns instead they hold still but barely show. 0.22 is the value judged in stills.
+   */
+  wetFineShoulder: number;
+  wetFineShoulderCap: number;
+  wetFineShoulderDuty: number;
+  wetFineShoulderSky: number;
   /** The least Fresnel share wet ground mirrors, where the view looks steeply down at the near road (0: physical). */
   wetFresnelFloor: number;
   /**
@@ -515,6 +541,22 @@ export interface SurfaceOptions {
    */
   waterGlint: number;
   waterGlintLight: number;
+  /**
+   * Round twenty-five (GFX-NATURE): light columns on open water. The cutscenes drop a broken vertical column of
+   * horizontal dashes under every light on the far bank (harbor-wide, yokohama-cranes, the moats at dusk); ours carried
+   * an even sheet of sky-coloured ripple confetti with the city's lights as single dots. Each water cell looks up its
+   * screen column to the shore and along the bank above it for the brightest light, and lights its own dash with
+   * that light's colour, fading with the rows below the shore. `waterColumns` its strength (0 off: master's water),
+   * `waterColumnReach` the rows a bright light's column runs toward the camera, `waterColumnLight` the least light
+   * (exposure-scaled luminance, at night; raised by day as the wet road's column thresholds are) that counts as a
+   * lamp, `waterCalm` the share of the round-17 sky glints taken out of the near water (0 keeps them all), so near
+   * water reads deep and dark between the columns. Off by default (0, 0): the change is under 1% of a full frame, not
+   * visible at sheet size; the tuned values are 1, 90, 0.4 and 0.6 (docs/graphics-r25/nature.md).
+   */
+  waterColumns: number;
+  waterColumnReach: number;
+  waterColumnLight: number;
+  waterCalm: number;
   /** Key glints kept on a dry road (x sparkleKey at wetness 0.2 and below; full from 0.6). */
   sparkleKeyDry: number;
   /** 1: race hazards handed over with setHazards (oil) are drawn as flat outlined dark gloss with 1-cell highlight streaks. */
@@ -605,6 +647,11 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
   wetPaintPeaks: 1, wetPaintPeakStart: 1.1, wetPaintPeakFull: 2.0, wetPaintPeakFloor: 0.15, wetPaintPeakSpan: 12, wetPaintPeakFade: 0.45, wetPaintBroadFade: 1.5,
   wetPaintBroadKeep: 0.16, wetPaintDuskRun: 1, wetPaintSmear: 2.5,
   wetFine: 1, wetFineWidth: 3, wetFineGrain: 1,
+  // Round twenty-five (cars): contact shade and the cars' own mirrors on wet ground.
+  carGround: 1, carGroundCore: 0.3, carGroundRim: 0.64, carGroundReach: 0.3, carGroundMirror: 1.2,
+  wetFineShoulder: 0, wetFineShoulderCap: 0.14, wetFineShoulderDuty: 0.55, wetFineShoulderSky: 0.5,
+  // Round twenty-five (road): the low-frequency mirror's mid-value strokes (road-glow.ts).
+  ...ROAD_GLOW_DEFAULTS,
   wetRipple: 0, wetRippleCells: 4.5, wetRippleRows: 4, wetRippleHoles: 0.42, wetRipplePebbles: 0.05, wetDrizzle: 0, wetReflectionWarmth: 0.9,
   wetRippleCellsFar: 2.5, wetRippleRowsFar: 11, wetRippleFarStart: 12,
   wetWaves: 1, wetWaveRidge: 0.74, wetWaveRowsNear: 3.5, wetWaveRowsFar: 1.8, wetWaveHorizon: 0.55, wetWaveThreshold: 0.33,
@@ -645,6 +692,8 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
   lampColumnCore: 1.6, lampColumnEdge: 0.6, lampColumnFringe: 0.25, columnBreak: 0,
   groundSpeedStart: 0.15, groundSpeedFull: 0.5, groundSpeedMottle: 0.7, groundRowOctave: 0.5,
   groundFarStart: 35, groundFarEnd: 80, groundFarCalm: 0.85, groundPaintCap: 1.5, wetPatchCap: 6, wetMirrorFloor: 0.06, waterGlint: 0.24, waterGlintLight: 0.75,
+  // Round twenty-five (GFX-NATURE): light columns on open water, the near water calmed (off; tuned at 1 and 0.6).
+  waterColumns: 0, waterColumnReach: 90, waterColumnLight: 0.4, waterCalm: 0,
   sparkleKeyDry: 0.15, oilHazards: 1,
   foliageTurns: 0.6, foliageClumpCells: 5, foliageClumpOffset: 1.5, foliageHysteresis: 0.12, foliageSmooth: 0.8, foliageMemory: 0,
   groundScroll: 0, groundScrollSpread: 0.5, groundScrollHold: 1, groundScrollStep: 1, groundScrollTurn: 0, temporalScrollShift: 0, groundSlideLengthen: 0,
@@ -652,6 +701,14 @@ export const SURFACE_DEFAULTS: SurfaceOptions = {
 
 /** Wrap of the scroll registers (cells): a multiple of every dash length (1-6 cells), so a wrap never re-cuts a dash. */
 export const GROUND_SCROLL_WRAP = 60000;
+
+/**
+ * Round 25 (cars): a footprint's yaw (radians, within +-pi) and contact height (m) in one float, yaw + 8 x the height in
+ * whole half metres (the shader decodes the level with floor((z + 4) / 8)). At 2 km the yaw keeps 4 milliradians.
+ */
+export function packCarGroundYaw(yaw: number, height: number): number {
+  return yaw + 8 * Math.round(height * 2);
+}
 
 /** Effective fine-streak width used by the HDR composite and the tail reflection meshes. */
 export function resolveWetFineWidth(o: SurfaceOptions): number {
@@ -1817,6 +1874,7 @@ uniform vec2 stoneDuty;         // streak noise where a broad reflection's strea
 uniform float stoneMirror;      // the share of a cell's own mirror (no light column) an unlit stone keeps
 uniform float mirrorFloor;      // the least the damp-patch cap allows (exposure-scaled luminance)
 uniform vec2 waterGlint;        // round seventeen: x share of water cells catching the sky in ripple dashes (0 off), y their light against the sky's
+uniform vec4 waterColumns;      // round twenty-five: x light columns' strength (0 off), y their reach (rows), z the least lamp light, w near-water calm
 uniform float stoneCrisp;       // 1: a streak's stones are lit together, its edges sharp; 0: each stone picked against the density
 uniform float stoneSideGap;     // the share of a lit stone's tone its side (vertical) gaps keep
 uniform float streakVariety;    // weight of the streaks' slower second octave (0: one frequency)
@@ -2246,6 +2304,43 @@ vec3 paintTone(int rung, vec3 hue, float warm) {
   vec3 other = own * min(light, 3. / max(own.r, max(own.g, own.b)));
   return mix(other, ramp / artLuminance(ramp) * light, warm);
 }
+${ROAD_GLOW_COMPOSITE_GLSL}
+// Round twenty-five (cars): each car's footprint (x, z of its centre; yaw + 8 x its contact height in half metres;
+// floor(half length x 50) + half width / 2, 0 for none) and x, y the contact shade's core and rim light multipliers,
+// z the rim's reach (m), w the mirror's height (m; 0: far streaks run through the cars as before).
+uniform vec4 carGround[${MAX_MOVERS}];
+uniform vec4 carGroundParams;
+uniform vec4 fineShoulder; // round twenty-five: x share of the light (0 off), y cap (exposed), z stroke duty, w the local mirror's share
+float carGroundShade = 1.;
+bool carGroundMirror = false;  // the cell mirrors a car: no far light's streak runs through it
+// foot: the cell's width on the ground (m); the shade's bands are never narrower, so they do not blink as cars move.
+void carGroundAt(vec3 world, vec3 ray, bool wet, float foot) {
+  vec3 bounce = vec3(ray.x, -ray.y, ray.z);  // off level ground
+  for (int i = 0; i < ${MAX_MOVERS}; i++) {
+    vec4 car = carGround[i];
+    if (car.w <= 0.) continue;
+    vec2 size = vec2(fract(car.w) * 2., floor(car.w) / 50.), d = world.xz - car.xy;
+    if (dot(d, d) > (size.y + 9.) * (size.y + 9.)) continue;
+    // Only the road the car stands on (not a street under a bridge, or a bridge over the car).
+    float level = floor((car.z + 4.) / 8.), yaw = car.z - level * 8.;
+    if (abs(world.y - level * .5) > 1.5) continue;
+    float c = cos(yaw), s = sin(yaw);
+    vec2 local = vec2(c * d.x - s * d.y, s * d.x + c * d.y);  // across, along
+    // The body, not the door mirrors (the box's widest part), with rounded corners: no square pool at the corners.
+    vec2 q = abs(local) - (size * vec2(.93, 1.) - .35);
+    float edge = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - .35;
+    // Two tones as the paintings lay them: a near-black band hugging the body, a mid tone beyond it.
+    float core = max(.2 * carGroundParams.z, foot), rim = max(carGroundParams.z, core + foot);
+    carGroundShade = min(carGroundShade, edge < core ? carGroundParams.x : edge < rim ? carGroundParams.y : 1.);
+    if (wet && carGroundParams.w > 0. && bounce.y > 1e-3) {
+      vec2 dir = vec2(c * bounce.x - s * bounce.z, s * bounce.x + c * bounce.z);
+      vec2 inv = 1. / (dir + vec2(dir.x < 0. ? -1e-6 : 1e-6, dir.y < 0. ? -1e-6 : 1e-6));
+      vec2 t0 = (-size - local) * inv, t1 = (size - local) * inv;
+      vec2 enter = min(t0, t1), leave = max(t0, t1);
+      if (max(max(enter.x, enter.y), 0.) <= min(min(leave.x, leave.y), carGroundParams.w / bounce.y)) carGroundMirror = true;
+    }
+  }
+}
 void composite() {
   ivec2 cell = artCell();
   vec4 base = texelFetch(resolvedColor, cell, 0);
@@ -2366,6 +2461,12 @@ void composite() {
     // Lane paint keeps its own crisp cell.
     colour = groundStyle(marking > .5 ? base.rgb : source, ground, dashValue, calm, speed, far, marking, around);
   }
+  if (ground.z > 0. && !water) {
+    vec3 groundWorld = artWorldPosition(vec2(cell) + .5, depth);
+    carGroundAt(groundWorld, artWorldRay(vec2(cell) + .5), fields.y > 0.,
+      distance(artWorldPosition(vec2(cell) + vec2(1.5, .5), depth), groundWorld));
+    colour *= carGroundShade;
+  }
   hdrOut = vec4(colour, marking > .5 ? 1. : 0.);
   if (fields.y <= 0.) return;
   int down = int(columnParams.x), up = int(columnParams.y);
@@ -2399,6 +2500,9 @@ void composite() {
   // horizon, and the cutscene-style repaints run every light's streak to the bottom of the frame (up to 224 cells).
   // Traverse source rows in the same bottom-to-top order, so equal brightness keeps its first source.
   int bottom = max(0, at.y - up), top = min(int(artSize.y) - 1, at.y + down);
+  // Round twenty-five (cars): where the cell mirrors a car, the lights behind the car stay hidden (the trace's own
+  // mirror of the car is kept).
+  if (carGroundMirror) top = at.y;
   int first = bottom >> 5, last = top >> 5;
   int sourceX = paint ? clamp(at.x + jx, 0, int(artSize.x) - 1) : at.x + jx;
   for (int word = first; word <= last; word++) {
@@ -2536,7 +2640,7 @@ void composite() {
   }
   bool lampWon = false;
   vec2 lampColumn = vec2(0.);  // the winning column's centre and width (cells)
-  if (lampColumnParams.z > 0. && emitterCount > 0) {
+  if (lampColumnParams.z > 0. && emitterCount > 0 && !carGroundMirror) {
     // Lamp columns follow the road's wetness more than the damp patches.
     float wet = ground.z * lampColumnParams.z * mix(.55, 1., wetShare / max(ground.z, 1e-3)) * smoothstep(0., .03, fields.y);
     vec3 lamps = (stones ? lampColumns(at, artWorldPosition(vec2(at) + .5, texelFetch(resolvedData, at, 0).x), lampColumn)
@@ -2599,6 +2703,32 @@ void composite() {
       // A bright room contributes a trace of its colour between its individual fixtures.
       // The cap is in exposed units, below the red fringe of the tone ramp.
       between += fineTint * (.008 / (.6 + surfaceExposure * max(max(fineTint.r, fineTint.g), fineTint.b)));
+      // Round twenty-five (cars): mid-value strokes, crosswise, 3-10 cells on the bands' own partition, in the
+      // painters' low tones; the rest of the road between the streaks stays dark.
+      if (fineShoulder.x > 0.) {
+        int band = int(floor(paintV));
+        float span = mix(3., 10., artHash01(ivec3(band, 13, 9331)));
+        float roll = artHash01(ivec3(band, int(floor((float(cell.x) + artHash01(ivec3(band, 17, 9333)) * span) / span)), 9337));
+        vec3 source = fineTint + local * fresnel * wetShare * columnParams.z * fineShoulder.w;
+        float light = artLuminance(source) * surfaceExposure;
+        float level = min(light * fineShoulder.x, fineShoulder.y) * mix(.55, 1., roll / max(fineShoulder.z, 1e-4)) * paintGain;
+        if (roll < fineShoulder.z && level > .012) {
+          vec3 lab = artLinearToOklab(max(source, vec3(1e-6)));
+          float angle = degrees(atan(lab.z, lab.y));
+          float warm = smoothstep(38., 56., angle) * (1. - smoothstep(104., 122., angle));
+          vec3 hue = source / max(artLuminance(source), 1e-6);
+          // A stroke fades in from its threshold and slides between the two tones, so a light that wavers under motion
+          // does not switch whole strokes on and off from frame to frame.
+          vec3 tone = mix(paintTone(1, hue, warm), paintTone(2, hue, warm), smoothstep(.08, .12, level));
+          level *= smoothstep(.012, .05, level);
+          between = max(between, tone * (level / max(artLuminance(tone), 1e-6) / max(surfaceExposure, 1e-4)));
+        }
+      }
+      // Round twenty-five (road): the low-frequency mirror's mid-value strokes, on the asphalt (not through a car's mirror).
+      if (!carGroundMirror) {
+        vec3 strokes = roadGlowStrokes(cell, world, depth, cosine);
+        if (artLuminance(strokes) > 0.) between = max(between, strokes);
+      }
     }
     reflection = mix(between, streak, cover);
     float baseLight = artLuminance(colour);
@@ -2841,7 +2971,9 @@ void composite() {
     int row = cell.y;
     float span = 2. + floor(artHash01(ivec3(row, 71, 9011)) * 4.);
     float shift = artHash01(ivec3(row, 73, 9013)) * span;
-    if (artHash01(ivec3(int(floor((float(cell.x) + shift) / span)), row, 9019)) < waterGlint.x) {
+    // Round twenty-five (waterCalm): the near water keeps few of them (deep and dark between the light columns).
+    float glintShare = waterGlint.x * (1. - waterColumns.w * (1. - smoothstep(25., 160., depth)));
+    if (artHash01(ivec3(int(floor((float(cell.x) + shift) / span)), row, 9019)) < glintShare) {
       vec3 open = vec3(0.);
       for (int k = 1; k <= 60; k++) {
         ivec2 up = ivec2(cell.x, cell.y + k * 3);
@@ -2851,8 +2983,79 @@ void composite() {
       reflection = max(reflection, open * waterGlint.y);
     }
   }
+  // Light columns on open water (round twenty-five, waterColumns): every light on the far bank drops a broken column
+  // of horizontal dashes toward the camera, as the cutscenes paint harbour, moat and pond water at night and dusk.
+  // The cell finds the shore straight up its screen column, then the brightest light on the bank above it (a few
+  // rows of the bank, shifted sideways by the row's ripple), and takes a share of that light's colour, fading over
+  // the rows below the shore (brighter lights run farther). The dashes are screen-row pieces like the glints', so they
+  // hold still under still lights; the column slides through them with its light.
+  if (water && waterColumns.x > 0.) {
+    int row = cell.y;
+    float span = 1. + floor(artHash01(ivec3(row, 79, 9611)) * 4.);
+    float shift = artHash01(ivec3(row, 83, 9613)) * span;
+    float pick = artHash01(ivec3(int(floor((float(cell.x) + shift) / span)), row, 9619));
+    // The shore: the first cell up the column that is not water and lies beyond this water (a rail, a pier or a car in
+    // front of the water is passed over). No column runs past twice the reach, so the search stops there; no dash is
+    // lit at or above .8 (below), so most cells skip the search.
+    int shore = -1;
+    if (pick < .8) for (int k = 1; k <= 240; k++) {
+      int y = cell.y + k;
+      if (y >= int(artSize.y) || float(k) > 2. * waterColumns.y) break;
+      if (artWaterShare(ivec2(cell.x, y)) > .5) continue;
+      vec4 beyond = texelFetch(resolvedData, ivec2(cell.x, y), 0);
+      if (beyond.w >= .5 || beyond.x > depth) { shore = y; break; }
+    }
+    if (shore > 0) {
+      float below = float(shore - cell.y);
+      // The row's ripple: a smooth sideways shift that grows toward the camera, so a column wavers instead of
+      // standing as a ruled bar, and widens as near ripples do.
+      float wobble = (artValueNoise(vec3(float(cell.y) * .41, 7., 0.), 9623) - .5) * 2. * (.8 + below / 30.);
+      int wx = int(floor(wobble + .5)), wide = below > 45. ? 1 : 0;
+      // A wide light (a lit window band, a shop front) breaks into a few upright streaks with water between, and a
+      // few whole rows of each column go dark (the ripples' troughs), as the cutscenes break every column.
+      float streaks = mix(.35, 1., smoothstep(.32, .62, artValueNoise(vec3(float(cell.x + wx) / 2.5, 0., 0.), 9631)));
+      float trough = step(.22, artHash01(ivec3(row, (cell.x + wx) >> 2, 9637)));
+      // The most a dash here can reach (a light at full level that runs the full twice-reach): look for one only below it.
+      float most = .8 * streaks * trough * (1. - smoothstep(0., 1., below / (2. * waterColumns.y)));
+      vec3 light = vec3(0.);
+      // The least lamp light rises by day, as the wet road's columns' thresholds do (columnDay: 1 at night).
+      float least = waterColumns.z * columnDay, best = 0.;
+      if (pick < most) for (int dx = -1; dx <= 1; dx++) {
+        if (abs(dx) > wide) continue;
+        int sx = cell.x + wx + dx;
+        if (sx < 0 || sx >= int(artSize.x)) continue;
+        for (int k = 0; k < 40; k++) {
+          ivec2 bank = ivec2(sx, shore + (k < 16 ? k : 16 + (k - 16) * 2));
+          if (bank.y >= int(artSize.y)) break;
+          vec3 c = texelFetch(resolvedColor, bank, 0).rgb;
+          float l = artLuminance(c) * surfaceExposure;
+          if (l <= best || l <= least) continue;
+          // The painted sky's own lights (a far city's windows over the horizon, Honmoku's) count only as points
+          // brighter than the sky three cells to either side: an evening sky's broad glow never drops a column.
+          if (texelFetch(resolvedData, bank, 0).w >= .5) {
+            float beside = max(artLuminance(texelFetch(resolvedColor, artClamp(bank + ivec2(3, 0)), 0).rgb),
+              artLuminance(texelFetch(resolvedColor, artClamp(bank - ivec2(3, 0)), 0).rgb)) * surfaceExposure;
+            if (l < 2. * beside) continue;
+          }
+          best = l; light = c;
+        }
+      }
+      if (best > least) {
+        // Brighter lights run farther (up to twice the reach), and every column thins into scattered dashes as it
+        // runs out: the dash's own threshold against the fading level.
+        float run = below / (waterColumns.y * clamp(sqrt(best / least) * .6, .5, 2.));
+        float level = smoothstep(least, 2. * least, best) * (1. - smoothstep(0., 1., run));
+        // The light's own hue, a little warmer (the cutscenes paint every lamp's column gold, a pale window's included),
+        // at a share of its light (capped: a white-hot core mirrors as a pale dash, not a slab).
+        vec3 hue = mix(light / max(artLuminance(light), 1e-6), vec3(1., .62, .3) / .6777, .3);
+        float glow = min(best, 2.) * waterColumns.x * mix(.22, .5, level) / max(surfaceExposure, 1e-4);
+        if (pick < .8 * level * streaks * trough) reflection = max(reflection, hue * glow);
+      }
+    }
+  }
   // Lane paint is never painted over by reflections.
   reflection *= 1. - marking;
+  reflection *= mix(1., carGroundShade, .6);
   vec3 total = colour * sheen + reflection;
   hdrOut = vec4(total, min(artLuminance(reflection) / max(artLuminance(total), 1e-6), .99) + (marking > .5 ? 1. : 0.));
 }
@@ -3306,8 +3509,10 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const spreadUniforms = { wetTraceRaw: { value: traceTarget.texture }, spreadParams: { value: new THREE.Vector2(4, .08) },
     groundAcross: surfaceUniforms.groundAcross, paintSpread: { value: new THREE.Vector2(0, 10) }, surfaceMotion: surfaceUniforms.surfaceMotion,
     surfaceExposure: deps.exposure, paintPeaks: { value: new THREE.Vector4(0, 1.3, 2.4, .15) }, paintSmear: { value: 0 }, paintPeakStep: { value: 2 } };
+  // Round twenty-five (road): the low-frequency mirror the wet composite lays as strokes (its own two small passes).
+  const roadGlow = createRoadGlow(shared, { exposure: deps.exposure, trace: spreadUniforms.wetTraceRaw });
   const compositeUniforms = {
-    roadRelief,
+    roadRelief, roadGlow: roadGlow.texture,
     uWetFine: { value: new THREE.Vector3(0, 1, .6) }, wetTraceRaw: spreadUniforms.wetTraceRaw,
     roadSpeedSmooth: { value: SURFACE_DEFAULTS.roadSpeedSmooth },
     wetEmitterRows: { value: emitterRowsTarget.texture }, useEmitterRows: { value: false },
@@ -3317,7 +3522,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     paintRipple: { value: new THREE.Vector4(2, .7, 1, .8) }, paintExtra: { value: new THREE.Vector4(1, .28, 0, 0) }, paintCut: { value: new THREE.Vector4(.58, .7, .22, 1.25) }, paintPeak: { value: new THREE.Vector4(0, 1.5, .16, .45) }, paintDuskRun: { value: 0 },
     rippleParams: { value: new THREE.Vector4(1, 4.5, 4, .42) }, ripplePebbles: { value: .05 }, rippleFar: { value: new THREE.Vector3(2.5, 11, 12) },
     waveParams: { value: new THREE.Vector4(1, .33, .1, .045) }, waveShape: { value: new THREE.Vector4(3.5, 1.8, .55, 12) }, waveJitter: { value: 1.5 },
-    stoneShape: { value: new THREE.Vector4(1, 2.2, 1, 0) }, stoneAspect: { value: new THREE.Vector2(1.4, 2.2) }, stoneTones: { value: new THREE.Vector3(.12, .75, .25) }, stoneDuty: { value: new THREE.Vector2(.57, .64) }, stoneMirror: { value: .6 }, waterGlint: { value: new THREE.Vector2(.24, .75) }, mirrorFloor: { value: .06 }, stoneCrisp: { value: 1 }, stoneSideGap: { value: .8 }, streakVariety: { value: .4 }, stoneJitter: { value: 1 }, stoneCool: { value: 0 }, stoneRamp: { value: new THREE.Vector3(0, 1.2, .65) },
+    stoneShape: { value: new THREE.Vector4(1, 2.2, 1, 0) }, stoneAspect: { value: new THREE.Vector2(1.4, 2.2) }, stoneTones: { value: new THREE.Vector3(.12, .75, .25) }, stoneDuty: { value: new THREE.Vector2(.57, .64) }, stoneMirror: { value: .6 }, waterGlint: { value: new THREE.Vector2(.24, .75) }, waterColumns: { value: new THREE.Vector4(0, 90, .4, 0) }, mirrorFloor: { value: .06 }, stoneCrisp: { value: 1 }, stoneSideGap: { value: .8 }, streakVariety: { value: .4 }, stoneJitter: { value: 1 }, stoneCool: { value: 0 }, stoneRamp: { value: new THREE.Vector3(0, 1.2, .65) },
     waveRidge: { value: .74 }, waveDash: { value: new THREE.Vector4(.6, .15, 5, .2) }, reflectionWarmth: { value: .9 }, surfaceExposure: deps.exposure,
     fleckParams: { value: new THREE.Vector4() },
     fleckShape: { value: new THREE.Vector3() }, groundAmbientTint: { value: new THREE.Vector3(1, 1, 1) }, groundAmbientLevel: { value: .3 },
@@ -3328,6 +3533,9 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     emitterColour: { value: Array.from({ length: MAX_GROUND_EMITTERS }, () => new THREE.Vector3()) },
     lampColumnParams: { value: new THREE.Vector4() }, fleckLit: { value: new THREE.Vector2() }, fleckSplit: { value: new THREE.Vector4(0, 0, 0, 1) }, fleckSplit2: { value: 0 },
     groundMottle: { value: 0 },
+    carGround: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4()) },
+    carGroundParams: { value: new THREE.Vector4(SURFACE_DEFAULTS.carGroundCore, SURFACE_DEFAULTS.carGroundRim, SURFACE_DEFAULTS.carGroundReach, SURFACE_DEFAULTS.carGroundMirror) },
+    fineShoulder: { value: new THREE.Vector4(SURFACE_DEFAULTS.wetFineShoulder, SURFACE_DEFAULTS.wetFineShoulderCap, SURFACE_DEFAULTS.wetFineShoulderDuty, SURFACE_DEFAULTS.wetFineShoulderSky) },
     groundCaps: { value: new THREE.Vector4() }, wallSpeedSmooth: { value: 0 }, groundFar: surfaceUniforms.groundFar, groundAcross: surfaceUniforms.groundAcross,
     speedParams: surfaceUniforms.speedParams, surfaceMotion: surfaceUniforms.surfaceMotion,
     dashParams: surfaceUniforms.dashParams, lampTones: { value: new THREE.Vector4() }, foliageSmooth: { value: 0 },
@@ -3381,6 +3589,23 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const cameraTravel = createCameraTravel();
   const ground = createGroundLights(surfaceUniforms, compositeUniforms);
   let lampColumnsOn = true, flecksOn = true, dryFade = true, ambientScale = 1, lampGain = 1;
+  let carGroundOn = SURFACE_DEFAULTS.carGround > 0;
+  const groundCentre = new THREE.Vector3();
+  /** Round twenty-five (cars): each car's footprint for the composite's contact shade and mirror (allocation-free). */
+  const updateCarGround = () => {
+    for (let i = 0; i < MAX_MOVERS; i++) {
+      const out = compositeUniforms.carGround.value[i]!, object = movers.objects[i];
+      out.set(0, 0, 0, 0);
+      if (!carGroundOn || !object || movers.max[i]!.w < 0.5) continue;
+      const e = object.matrixWorld.elements, lo = movers.min[i]!, hi = movers.max[i]!;
+      const scaleX = Math.hypot(e[0]!, e[1]!, e[2]!), scaleZ = Math.hypot(e[8]!, e[9]!, e[10]!);
+      // A car on its side or roof has no footprint to shade.
+      if (e[5]! < 0.7 * Math.hypot(e[4]!, e[5]!, e[6]!)) continue;
+      groundCentre.set((lo.x + hi.x) / 2, 0, (lo.z + hi.z) / 2).applyMatrix4(object.matrixWorld);
+      const halfWidth = Math.min((hi.x - lo.x) / 2 * scaleX, 1.98), halfLength = Math.max((hi.z - lo.z) / 2 * scaleZ, 0.02);
+      out.set(groundCentre.x, groundCentre.z, packCarGroundYaw(Math.atan2(e[8]!, e[10]!), groundCentre.y), Math.floor(halfLength * 50) + halfWidth / 2);
+    }
+  };
   let mottle = 0, dryMottle = 1, columnFar = SURFACE_DEFAULTS.lampColumnFar, lobeDamp = SURFACE_DEFAULTS.lampLobeDamp, lobeWet = SURFACE_DEFAULTS.lampLobeWet, columnWidth = SURFACE_DEFAULTS.lampColumnWidth;
   let frameCount = 0, lastTemporalFrame = -2, historyIndex = 0, historyReset = true;
   let hazardCount = 0;
@@ -3396,6 +3621,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       for (const target of [...surfaceTargets, traceTarget, spreadTarget, wetTarget, ungradedWetTarget, ...historyTargets]) target.setSize(grid.artWidth, grid.artHeight);
       for (const target of scrollTargets) target.setSize(1, grid.artHeight);
       emitterRowsTarget.setSize(grid.artWidth, Math.ceil(grid.artHeight / 32));
+      roadGlow.setSize(grid.artWidth, grid.artHeight);
       emitterRowsInitialized = false;
       historyReset = true;
       scrollReset = true;
@@ -3470,6 +3696,11 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
   const reflect: PixelArtStage = {
     name: 'reflect', enabled: true,
     setSize() { /* sized by the surface stage */ },
+    // Compile frames also build the road glow's two programs, which a dry or daylit start skips (road-glow.ts `prepare`).
+    prepare(frame) {
+      roadGlow.prepare(frame);
+      if (reflect.enabled) reflect.render(frame);
+    },
     render(frame) {
       if (shared.artSurfaceReady.value < 0.5) return;
       // Lamp columns: brighter and longer on wetter ground, gone on a dry road.
@@ -3506,6 +3737,12 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
         frame.draw(emitterRowsMaterial, emitterRowsTarget);
         emitterRowsInitialized = true;
       }
+      // Only on a wet painted road (the fine road's weather; the strokes need the fine road too), by night and dusk.
+      // Night: the night level, or street lamps burning at night strength (dusk: lit while the night level is still 0).
+      roadGlow.render(frame, surfaceUniforms.groundAcross.value,
+        Math.max(nightLevel, ground.heads.count > 0 ? compositeUniforms.fleckSplit.value.w : 0),
+        wetOn && compositeUniforms.uWetFine.value.z > 0.3 && compositeUniforms.paintLevel.value.x > 0.5, frameCount);
+      updateCarGround();
       const target = deps.grade && compositeUniforms.compositeGrade.value === 0 ? ungradedWetTarget : wetTarget;
       frame.draw(compositeMaterial, target);
       shared.hdr.value = target.texture;
@@ -3518,6 +3755,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     dispose() {
       traceMaterial.dispose(); spreadMaterial.dispose(); emitterRowsMaterial.dispose(); compositeMaterial.dispose();
       traceTarget.dispose(); spreadTarget.dispose(); emitterRowsTarget.dispose(); wetTarget.dispose(); ungradedWetTarget.dispose();
+      roadGlow.dispose();
     },
   };
 
@@ -3573,6 +3811,15 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       compositeUniforms.uWetFine.value.x = resolveWetFineWidth(o);
       compositeUniforms.uWetFine.value.y = Number.isFinite(o.wetFineGrain) ? THREE.MathUtils.clamp(o.wetFineGrain, 0, 2) : SURFACE_DEFAULTS.wetFineGrain;
       roadRelief.value = Number.isFinite(o.roadRelief) ? THREE.MathUtils.clamp(o.roadRelief, 0, 4) : 0;
+      carGroundOn = o.carGround > 0;
+      const ground = (value: number, fallback: number, lo: number, hi: number) => Number.isFinite(value) ? THREE.MathUtils.clamp(value, lo, hi) : fallback;
+      compositeUniforms.carGroundParams.value.set(ground(o.carGroundCore, SURFACE_DEFAULTS.carGroundCore, 0, 1),
+        ground(o.carGroundRim, SURFACE_DEFAULTS.carGroundRim, 0, 1), ground(o.carGroundReach, SURFACE_DEFAULTS.carGroundReach, 0.05, 2),
+        ground(o.carGroundMirror, SURFACE_DEFAULTS.carGroundMirror, 0, 3));
+      compositeUniforms.fineShoulder.value.set(ground(o.wetFineShoulder, SURFACE_DEFAULTS.wetFineShoulder, 0, 1),
+        ground(o.wetFineShoulderCap, SURFACE_DEFAULTS.wetFineShoulderCap, 0, 0.3), ground(o.wetFineShoulderDuty, SURFACE_DEFAULTS.wetFineShoulderDuty, 0, 1),
+        ground(o.wetFineShoulderSky, SURFACE_DEFAULTS.wetFineShoulderSky, 0, 2));
+      roadGlow.configure(o);
       compositeUniforms.roadSpeedSmooth.value = Number.isFinite(o.roadSpeedSmooth) ? THREE.MathUtils.clamp(o.roadSpeedSmooth, 0, 1) : 1;
       surface.enabled = o.surfaceField > 0;
       wetOn = o.wetGround > 0;
@@ -3652,6 +3899,8 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
       compositeUniforms.stoneMirror.value = THREE.MathUtils.clamp(o.wetStoneMirror, 0, 1);
       compositeUniforms.mirrorFloor.value = Math.max(0, o.wetMirrorFloor);
       compositeUniforms.waterGlint.value.set(Math.max(0, o.waterGlint), Math.max(0, o.waterGlintLight));
+      compositeUniforms.waterColumns.value.set(Math.max(0, o.waterColumns), Math.max(1, o.waterColumnReach),
+        Math.max(1e-3, o.waterColumnLight), THREE.MathUtils.clamp(o.waterCalm, 0, 1));
       compositeUniforms.stoneCrisp.value = THREE.MathUtils.clamp(o.wetStoneCrisp, 0, 1);
       compositeUniforms.stoneSideGap.value = THREE.MathUtils.clamp(o.wetStoneSideGap, 0, 1);
       compositeUniforms.streakVariety.value = THREE.MathUtils.clamp(o.wetStreakVariety, 0, 1);
@@ -3739,7 +3988,7 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     lampHeads: ground.heads,
     resetColourHistory() { historyReset = true; },
     resetHistory() {
-      historyReset = true; cameraTravel.reset(); lateral.reset(); speedSteps.reset(); turnSteps.reset();
+      historyReset = true; cameraTravel.reset(); lateral.reset(); speedSteps.reset(); turnSteps.reset(); roadGlow.resetHistory();
       pickTime = NaN; surfaceUniforms.pickMotion.value.set(0, 0, 0, 0);
     },
     moverBounds: () => movers.min.map((min, i) => movers.max[i]!.w > 0.5

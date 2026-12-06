@@ -11,7 +11,7 @@ import { createDetailedDriver } from './driver';
 import { buildColours, isFactoryHachiroku, resolvedBuild, type CarBuild } from '../car-builds';
 import { HACHIROKU_BONNET, HACHIROKU_FRAME, HACHIROKU_WHEEL_WIDTH } from './period-cars/hachiroku';
 import { flareTrack, kitPieces, wheelGeometry } from './period-cars/kit';
-import { carMaterials, headLamp, neonGlow, neonGlowOpacity, NUMBER_SIZE, STANCE, stripeFrame, tailGlow, tintGlass, type CarDecals } from './period-cars/model';
+import { carMaterials, flameColours, flamePulse, headLamp, neonGlow, neonGlowOpacity, NUMBER_SIZE, setFlamePaint, setRimFinish, STANCE, stripeFrame, tailGlow, tintGlass, type CarDecals } from './period-cars/model';
 import { applyFinish, stripeShader, stripeUniforms } from './period-cars/paint';
 
 /**
@@ -339,6 +339,7 @@ async function prepareTemplate(): Promise<Template> {
   const aero = lip;
   const flame = new THREE.ConeGeometry(0.064, 0.38, 12, 1, true);
   flame.rotateX(-Math.PI / 2); flame.translate(0, 0, -0.19);
+  flameColours(flame);
   const breakage = prepareBreakage(surfaces, left);
   // Round 23: detail levels last, after everything that reads a surface's whole index (the shadow index check, the
   // decal projections, the panel sort). Shadow casters expose the original array/count to the shadow-pack baker.
@@ -477,6 +478,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
   const tailLamp = { braking: false, smoked: custom?.tails === 'smoked' }; group.userData.tailLamp = tailLamp;
   let bodyPaint: THREE.MeshStandardMaterial | undefined;
   const customWheels = custom && custom.wheels !== 'stock';
+  const rims: THREE.MeshStandardMaterial[] = [];
   for (const [surfaceIndex, surface] of template.surfaces.entries()) {
     const materialKey = `${surface.material.uuid}:${surface.headlight}`;
     let material = materials.get(materialKey);
@@ -514,7 +516,14 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
         if (plate) { material.map = plate; material.normalMap = null; material.userData.slotPlate = plate; }
       }
       else if (material.name === 'Reflector') { material.metalness = 0.85; material.roughness = 0.18; }
-      else if (material.name === 'RimMaterial') { material.metalness = 0.8; material.roughness = 0.3; }
+      else if (material.name === 'RimMaterial') {
+        material.metalness = 0.8; material.roughness = 0.3;
+        // Round 25 (carWheelFinish): satin alloy by default; the stock finish above stays on userData.
+        // Its map is dark gunmetal (sRGB 64): lifted 3x, the satin alloy reads silver by day and under the lamps.
+        material.userData.stockFinish = { metalness: 0.8, roughness: 0.3, color: material.color.clone(), lift: 3 };
+        setRimFinish(material, true);
+        rims.push(material);
+      }
       if (material.name === 'LampCovers' && material instanceof THREE.MeshPhysicalMaterial) {
         material.transmission = 0; material.opacity = 0.88; material.metalness = 0;
         material.roughness = 0.13; material.clearcoat = 0.7; material.clearcoatRoughness = 0.13;
@@ -640,9 +649,14 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     }
   }
   const lowerColour = custom && custom.lower !== 'stock' ? colours!.lower : undefined;
-  let lastTime: number | null = null, angle = 0, lastColor = '', lastTrim = '', lastDetached = -1;
+  if (kitMaterials) rims.push(kitMaterials.rim);
+  let lastTime: number | null = null, angle = 0, lastColor = '', lastTrim = '', lastDetached = -1, flamePaint = false;
   const car: CarModel = {
     group,
+    setFinish(wheels, paintedFlame) {
+      for (const rim of rims) setRimFinish(rim, wheels);
+      flamePaint = paintedFlame; setFlamePaint(flameMaterial, paintedFlame);
+    },
     setDamage(detached) {
       if (detached === lastDetached) return;
       lastDetached = detached;
@@ -733,7 +747,10 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
       // and they glow red-orange in the pixel art as in the user's concept (dim, they read as dark red blocks).
       for (const material of brakes) material.emissiveIntensity = tails[braking ? 1 : 0];
       tailLamp.braking = braking;
-      exhaust.visible = boosting; exhaust.scale.z = boosting ? 0.9 + Math.sin(now * 37) * 0.14 : 1;
+      exhaust.visible = boosting;
+      // Round 25: painted, the flame stretches from its nozzle; off, the group pulses as before.
+      exhaust.scale.z = flamePaint ? 1 : flamePulse(now, boosting, false);
+      flame.scale.z = flamePaint ? flamePulse(now, boosting, true) : 1;
     },
     dispose() {
       for (const material of paint) nightPaint.delete(material);

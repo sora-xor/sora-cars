@@ -16,19 +16,22 @@ import './ui/tech-garage.css';
 import './ui/car-builder.css';
 import { MusicStore } from './ui/music-store';
 import { readSceneReadiness, sceneDownloadMarkup, ScenePreparationCover, updateSceneDownloadProgress } from './ui/scene-preparation';
+import { circuitCardMarkup, loadingCoverArt, resultArtMarkup } from './ui/screen-art';
+import './ui/screen-art.css';
 import { CONTROL as C, LIVERIES, RULES, TRACKS } from './game/rules';
+import { RaceMusic } from './game/race-music';
 import { applyReplayDnf, botControl, copyRace, createRace, raceFinished, rankCars, stepRace, type RaceState } from './game/engine';
 import { GARAGE_RULES, isGarageReplay, localReplayState, validateLocalReplay, type LocalReplay } from './game/garage-replay';
 import { garageBotControl } from './game/garage-ai';
 import { pitBriefing } from './game/story-pit';
-import { PRACTICE_FIELDS, applyAward, fieldRivals, garageTune, practiceField, raceAward, readGarage, storyRivals, type FieldId, type GarageSave, type RaceAward, type Rival } from './game/garage-tech';
+import { PRACTICE_FIELDS, applyAward, garageTune, practiceField, raceAward, readGarage, type FieldId, type GarageSave, type RaceAward, type Rival } from './game/garage-tech';
 import { STOCK_TUNE, inWake, isStockTune, stepTunedRace, type CarTune } from './game/tuned-engine';
 import { TechGarage, garageSummary, yen } from './ui/tech-garage';
 import { RaceRenderer, formatTime, type ReplayCamera } from './game/renderer';
 import { RacePresentation, raceResultPlaces } from './game/presentation';
 import { getPixelFinish, setPixelFinish } from './game/three/graphics';
 import { GameAudio } from './game/audio';
-import { CHAPTERS, CREW, RETRY_SCENE, migrateStoryProgress, storyGrid, storyObjective, storyObjectiveMet, storyProgress, storyStreetGrid, completeStoryChapter, type Dialogue } from './game/story';
+import { CHAPTERS, RETRY_SCENE, migrateStoryProgress, storyObjective, storyObjectiveMet, storyProgress, storyStreetGrid, completeStoryChapter, type Dialogue } from './game/story';
 import { storyMenu, CutscenePlayer, type CutsceneOptions } from './ui/story';
 import { storyWorkshopRoute } from './game/story-workshop';
 import { ProofWorkshop } from './ui/proofs';
@@ -44,7 +47,10 @@ import type { MultiplayerRaceController } from './network/controller';
 import QRCode from 'qrcode';
 import { StreetPractice, downloadStreetReplay, type StreetStoryResult } from './ui/street-practice';
 import { DRIVE_RULES, DriveStatus, type DriveEvent, type DriveRace } from './game/drive/race';
-import { DRIVER_SKILLS, DriveAI, type DriverSkill } from './game/drive/ai';
+import { DriveAI } from './game/drive/ai';
+import { PRACTICE_NAMES, garageDrivers, garageRace } from './game/garage-grid';
+import { RaceFeedTracker, storyFeedGoal } from './game/drive/standings';
+import { GamepadRumble, SILENT, carRumble, strongest, type Rumble } from './game/drive/rumble';
 import { arcadeCourse, arcadeDriveRace, localArcadeCourse } from './game/drive/setup';
 import type { DriveCourse } from './game/drive/course';
 import { driveBrokenObjects, driveContacts, isDriveReplay, syncDriveState } from './game/drive/arcade';
@@ -60,7 +66,7 @@ type View = 'soundtrack' | 'street' | 'home' | 'prove' | 'proofs' | 'story' | 'c
 const base = import.meta.env.BASE_URL;
 const flag = `${base}assets/sora-flag.png`;
 const escape = (v: unknown) => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-const names = [...CREW.map(c => c.name.ja), 'YOU', 'SORAゲスト'];
+const names = [...PRACTICE_NAMES];
 const prefsKey = 'sora-cars:prefs:v1', historyKey = 'sora-cars:history:v1';
 function storageRead<T>(key: string, fallback: T): T { try { const s = localStorage.getItem(key); return s ? JSON.parse(s) as T : fallback; } catch { return fallback; } }
 const storyKey = 'sora-cars:story:sky-1986', storyOrderKey = 'sora-cars:story:order';
@@ -79,7 +85,7 @@ let unlockedChapter = loadStoryProgress(), storyRun: number | null = null;
 let storyResult: number | null = null;
 /** The last street-race chapter's finishing order, for its results view. */
 let storyStreet: StreetStoryResult | null = null;
-const prefs = storageRead(prefsKey, { car: 0, track: 0, music: 30, effects: 35, torii: TAIRA_TORII_URL, field: 'club' as FieldId });
+const prefs = storageRead(prefsKey, { car: 0, track: 0, music: 30, effects: 35, torii: TAIRA_TORII_URL, field: 'club' as FieldId, rumble: true as boolean | undefined });
 let carId = LIVERIES[prefs.car] ? prefs.car : 0, trackId = TRACKS[prefs.track] ? prefs.track : 0;
 // The player's car as built in the garage (car-builds.ts): local races draw it, live races announce it to every racer.
 const carBuildKey = 'sora-cars:car-build:v1';
@@ -98,11 +104,10 @@ let garageSave = readGarage(storageRead<unknown>(garageKey, null));
 let raceTunes: CarTune[] | null = null, raceRivals: (Rival | null)[] = [], raceField: FieldId | null = null;
 // Local practice and story races run on the rigid-body driving model; RaceV1 stays for live races and old replays.
 let driveRace: DriveRace | null = null, driveAI: DriveAI | null = null, driveTunes: CarTune[] = [];
+/** The HUD's gaps, place changes, final-lap banner and story goal for the local race (drive/standings.ts). */
+let raceFeed: RaceFeedTracker | null = null;
 /** Crash events since the last drawn frame, for sparks and flying panels. */
 let driveEvents: DriveEvent[] = [];
-/** Arcade practice field when no rival is named: spread skills and lines. */
-const PRACTICE_SKILLS: readonly DriverSkill[] = [DRIVER_SKILLS.pro, DRIVER_SKILLS.club, DRIVER_SKILLS.ace, DRIVER_SKILLS.club, DRIVER_SKILLS.pro, DRIVER_SKILLS.club, DRIVER_SKILLS.club, DRIVER_SKILLS.pro];
-const LANES = [0, 0.5, -0.5, 1, -0.3, -1, 0.3, 0.8];
 /** After the player's car is wrecked, the rest of the field races to the flag. */
 let wreckFinish = false;
 let raceStats = { offroad: 0, impacts: 0 }, lastAward: RaceAward | null = null;
@@ -119,6 +124,9 @@ let spectator: RaceSpectator | null = null;
 const keys = new Set<string>(), touch = new Set<string>();
 const drivingKeys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyX']);
 const audio = new GameAudio(); audio.musicEnabled = true; audio.setVolumes(prefs.music / 100, prefs.effects / 100); audio.setTrack(trackId);
+// OST: the course song cut for the race (GO on the downbeat, last-lap finale, a landing for the placing) and each screen's own song.
+const raceMusic = new RaceMusic(audio, () => ({ view, trackId, preparing: localScenePreparing, countdown, replay: replay !== null, live: networkRace !== null || spectator !== null,
+  race: currentRace, player: playerSlot, lapMm: () => drawnCourse().lapLength * 1000, laps: drawnCourse().laps }));
 function unlockAudio(): void {
   if (audio.context?.state !== 'running') void audio.unlock().catch(() => { /* Retry on the next user gesture. */ });
 }
@@ -284,7 +292,7 @@ function renderScreen(): void {
   if (view === 'street') { street.render(); return; }
   if (view === 'home') screen.innerHTML = `<div class="hero-copy"><p class="eyebrow"><span class="tiny-flag">天</span> THE JAPANESE ARCADE RACING CLUB</p><h1><span class="hero-glitch">SORA<span class="hero-glitch-layer hero-glitch-red" aria-hidden="true">SORA</span><span class="hero-glitch-layer hero-glitch-cyan" aria-hidden="true">SORA</span></span><br><em>CARS<span class="title-dot">®</span></em></h1><p class="hero-japanese" lang="ja">次のカーブで、会おう。</p><p class="hero-description">8人の仲間。ひとつのゴール。<br>遠回りして、帰ろう。<span class="english-subtitle" lang="en">Eight drivers. One finish line. Take the long way home.</span></p><div class="hero-actions"><button class="primary" id="start-btn" data-action="practice">走り出そう <small lang="en">START YOUR ENGINE ↗</small></button><button class="text-button" data-action="lobby">XORをかけて対戦 <small lang="en">RACE FOR XOR →</small></button></div><p class="hero-hint">無料練習 · ウォレット不要 <span lang="en">FREE PRACTICE</span></p><button class="story-home-link" data-action="story">物語を始める <span lang="en">JAPAN 1986 · STORY MODE →</span></button></div>
     <div class="hero-side"><span lang="ja">走ることが、自由になる。</span><b>JAPAN 1986</b></div>
-    <div class="circuit-picker"><span class="micro">TONIGHT’S CIRCUIT / ${String(trackId + 1).padStart(2, '0')}</span><div class="circuit-name"><button data-action="track-prev" aria-label="Previous track">←</button><div><h2>${track.japanese}<small lang="en">${track.name}</small></h2><p>${track.location} <span>· ${((drivePhysics() ? localArcadeCourse(trackId).lapLength : track.length / 1000) / 1000).toFixed(1)} KM</span></p></div><button data-action="track-next" aria-label="Next track">→</button></div><div class="track-dots">${TRACKS.map(t => `<button data-action="track-${t.id}" class="${t.id === trackId ? 'active' : ''}" aria-label="Select ${t.name}"></button>`).join('')}</div>${fieldPicker()}${streetEntry()}</div>
+    <div class="circuit-picker">${circuitCardMarkup(trackId)}<span class="micro">TONIGHT’S CIRCUIT / ${String(trackId + 1).padStart(2, '0')}</span><div class="circuit-name"><button data-action="track-prev" aria-label="Previous track">←</button><div><h2>${track.japanese}<small lang="en">${track.name}</small></h2><p>${track.location} <span>· ${((drivePhysics() ? localArcadeCourse(trackId).lapLength : track.length / 1000) / 1000).toFixed(1)} KM</span></p></div><button data-action="track-next" aria-label="Next track">→</button></div><div class="track-dots">${TRACKS.map(t => `<button data-action="track-${t.id}" class="${t.id === trackId ? 'active' : ''}" aria-label="Select ${t.name}"></button>`).join('')}</div>${fieldPicker()}${streetEntry()}</div>
     <div class="edition-stamp"><img src="${flag}" alt="SORA"><span>峠<br><small>STREET SPEC / VOL. 01</small></span></div>`;
   else if (view === 'proofs') proofWorkshop.render();
   else if (view === 'prove') nativeProof.render();
@@ -306,15 +314,16 @@ function renderScreen(): void {
   else if (view === 'history') {
     const history = getHistory(), streetHistory = getStreetHistory();
     screen.innerHTML = `<div class="workspace"><p class="eyebrow">YOUR SESSIONS / 記録</p><div class="section-heading"><h1>走りの記録。<small class="english-subtitle" lang="en">THE RECORD.</small></h1><label class="small-button upload-label">IMPORT REPLAY ↥<input type="file" id="replay-file" accept="application/json,.json" hidden></label></div><p class="body-copy">Every corner, every overtake. Run it back.</p><div class="history-list">${streetHistory.map((r, i) => `<div class="history-row"><span class="history-rank">${streetRouteStyle(r.routeId).place.ja.slice(0, 1)}<small>${streetRouteStyle(r.routeId).place.ja.slice(1, 2)}</small></span><div><h3>${STREET_ROUTES.find(route => route.id === r.routeId)?.japanese ?? r.routeId}<small lang="en">${STREET_ROUTES.find(route => route.id === r.routeId)?.name ?? ''}</small></h3><p>${new Date(r.savedAt).toLocaleDateString('ja-JP')} · ${formatTime(r.controls.length)} · ローカル記録</p></div><button class="small-button" data-action="street-history-${i}">再計算して再生 <small>VERIFY & REPLAY ↗</small></button><button class="icon-button" data-action="street-download-${i}" aria-label="Export ${STREET_ROUTES.find(route => route.id === r.routeId)?.name ?? r.routeId} replay">↓</button></div>`).join('')}${history.length ? history.map((r, i) => { const s = replayResult(r), you = Math.max(0, r.names.indexOf('YOU')), rank = raceResultPlaces(s).get(you)!; return `<div class="history-row"><span class="history-rank">${String(rank).padStart(2, '0')}<small>/${r.names.length}</small></span><div><h3>${TRACKS[r.trackId]!.japanese}${isGarageReplay(r) ? ' · チューン車' : ''}<small lang="en">${TRACKS[r.trackId]!.name}${isGarageReplay(r) ? ' · TUNED CARS' : ''}</small></h3><p>${new Date(r.savedAt).toLocaleDateString('ja-JP')} · ${r.source.toUpperCase()} · ${formatTime(s.tick)}</p></div><button class="small-button" data-action="replay-${i}">REPLAY ↗</button><button class="icon-button" data-action="export-${i}" aria-label="Export replay">↓</button></div>`; }).join('') : streetHistory.length ? '' : `<div class="empty-state"><span lang="ja">道</span><h3>YOUR STORY STARTS ON THE ROAD.</h3><p>Finish a practice session to save your first replay.</p><button class="text-button" data-action="practice">START DRIVING →</button></div>`}</div></div>`;
-  } else if (view === 'settings') screen.innerHTML = `<div class="workspace settings"><p class="eyebrow">PIT WALL / 設定</p><h1>自分の設定。<small class="english-subtitle" lang="en">YOUR SETUP.</small></h1><div class="settings-grid"><section class="picture-settings" data-bilingual><h2>PICTURE / <span lang="ja">映像</span></h2><button type="button" class="small-button picture-toggle" data-action="pixel-finish" aria-pressed="${getPixelFinish()}" aria-describedby="pixel-finish-description"><span>PIXEL FINISH / <span lang="ja">ピクセル仕上げ</span></span><strong aria-hidden="true">${getPixelFinish() ? 'ON' : 'OFF'}</strong></button><p class="fine-print" id="pixel-finish-description">Finishes the detailed 3D race as hand-drawn pixel art: one art grid and the cutscene colour palette. / <span lang="ja">精細な3Dレースを、カットシーンと同じ色の手描きドット絵に仕上げます。</span></p><p class="fine-print picture-credits"><a href="${base}assets/models/sora-ae86/PROVENANCE.md" target="_blank" rel="noopener">Vehicle art credits</a><a href="${base}assets/materials/PROVENANCE.json" target="_blank" rel="noopener">Scanned material credits</a></p></section><section><h2>SOUND SYSTEM</h2><label class="slider-label">MUSIC <output id="music-level">${Math.round(audio.musicVolume * 100)}%</output><input id="music-volume" type="range" min="0" max="100" value="${audio.musicVolume * 100}"></label><label class="slider-label">ENGINE & EFFECTS <output id="effects-level">${Math.round(audio.effectsVolume * 100)}%</output><input id="effects-volume" type="range" min="0" max="100" value="${audio.effectsVolume * 100}"></label><p class="fine-print">25 original 1980s Japanese electronic-inspired songs. Cutscene music follows the story and camera, with analog bass, FM bells and warm synth pads. Listen here or download the MIDI.</p><button class="record-secondary" data-action="soundtrack">SORA RECORDS · 音源と利用許諾 <small lang="en">THE SOUNDTRACK COLLECTION ↗</small></button><div class="music-downloads">${MUSIC_LIBRARY.map((song, i) => `<div class="radio-track"><button class="text-button" data-action="music-track-${i}">${song.japanese}<small lang="en">${song.name} ▶</small></button><a href="${base}assets/music/${song.file}.mid" download aria-label="${song.name} MIDI">MIDI ↓</a></div>`).join('')}</div></section><section><h2>DRIVER CONTROLS</h2><dl class="control-list"><div><dt>ACCELERATE / BRAKE</dt><dd>W / S <span>↑ / ↓</span></dd></div><div><dt>STEER</dt><dd>A / D <span>← / →</span></dd></div><div><dt>DRIFT</dt><dd>SPACE</dd></div><div><dt>BOOST</dt><dd>SHIFT / X</dd></div><div><dt>PAUSE / FULLSCREEN</dt><dd>ESC / F</dd></div><div><dt>GAMEPAD</dt><dd>R2 gas · L2 brake · A boost · B drift</dd></div></dl><p class="fine-print">Touch controls appear on mobile. Gamepads connect automatically.</p></section><section class="network-settings"><h2>NETWORK</h2><label>TORII ENDPOINT<input id="torii-url" type="url" value="${escape(prefs.torii)}"></label><button class="small-button" data-action="save-network">SAVE ENDPOINT →</button><p class="fine-print">Endpoints provide transport. Native Iroha verifies race proofs and settles XOR. This build requires a release-pinned network identity before wallet signing.</p></section></div></div>`;
-  else if (view === 'race') screen.innerHTML = spectator ? '<div class="peer-status" id="peer-status">Verifying the public feed…</div><div class="replay-controls"><span>SPECTATING / 観戦</span><button data-action="follow-next">FOLLOW NEXT CAR →</button><button data-action="room">SESSION ↗</button><button data-action="home">EXIT ↗</button></div>' : replay ? `<div class="replay-controls"><span>REPLAY / ${escape(replay.source.toUpperCase())}</span><button data-action="replay-camera">${cameraNames[replayCamera]} · C</button><button data-action="replay-speed">${replaySpeed}×</button><button data-action="home">EXIT ↗</button></div>` : `${networkRace ? '<div class="peer-status" id="peer-status">Connecting to the grid…</div><button class="session-button" data-action="room">SESSION / CONNECTIONS ↗</button>' : ''}<div class="race-start-hint ${currentRace.tick > 120 ? 'faded' : ''}"><span>W / ↑ <b>ACCELERATE</b></span><span>A D / ← → <b>STEER</b></span><span>SPACE <b>DRIFT</b></span><span>SHIFT <b>BOOST</b></span></div>${raceTunes ? '<div class="tune-hud" id="tune-hud" data-bilingual><span data-hud="drift" hidden>ドリフト充電 · DRIFT CHARGE</span><span data-hud="draft" hidden>スリップストリーム · SLIPSTREAM</span></div>' : ''}`;
+  } else if (view === 'settings') screen.innerHTML = `<div class="workspace settings"><p class="eyebrow">PIT WALL / 設定</p><h1>自分の設定。<small class="english-subtitle" lang="en">YOUR SETUP.</small></h1><div class="settings-grid"><section class="picture-settings" data-bilingual><h2>PICTURE / <span lang="ja">映像</span></h2><button type="button" class="small-button picture-toggle" data-action="pixel-finish" aria-pressed="${getPixelFinish()}" aria-describedby="pixel-finish-description"><span>PIXEL FINISH / <span lang="ja">ピクセル仕上げ</span></span><strong aria-hidden="true">${getPixelFinish() ? 'ON' : 'OFF'}</strong></button><p class="fine-print" id="pixel-finish-description">Finishes the detailed 3D race as hand-drawn pixel art: one art grid and the cutscene colour palette. / <span lang="ja">精細な3Dレースを、カットシーンと同じ色の手描きドット絵に仕上げます。</span></p><p class="fine-print picture-credits"><a href="${base}assets/models/sora-ae86/PROVENANCE.md" target="_blank" rel="noopener">Vehicle art credits</a><a href="${base}assets/materials/PROVENANCE.json" target="_blank" rel="noopener">Scanned material credits</a></p></section><section><h2>SOUND SYSTEM</h2><label class="slider-label">MUSIC <output id="music-level">${Math.round(audio.musicVolume * 100)}%</output><input id="music-volume" type="range" min="0" max="100" value="${audio.musicVolume * 100}"></label><label class="slider-label">ENGINE & EFFECTS <output id="effects-level">${Math.round(audio.effectsVolume * 100)}%</output><input id="effects-volume" type="range" min="0" max="100" value="${audio.effectsVolume * 100}"></label><p class="fine-print">25 original 1980s Japanese electronic-inspired songs. Cutscene music follows the story and camera, with analog bass, FM bells and warm synth pads. Listen here or download the MIDI.</p><button class="record-secondary" data-action="soundtrack">SORA RECORDS · 音源と利用許諾 <small lang="en">THE SOUNDTRACK COLLECTION ↗</small></button><div class="music-downloads">${MUSIC_LIBRARY.map((song, i) => `<div class="radio-track"><button class="text-button" data-action="music-track-${i}">${song.japanese}<small lang="en">${song.name} ▶</small></button><a href="${base}assets/music/${song.file}.mid" download aria-label="${song.name} MIDI">MIDI ↓</a></div>`).join('')}</div></section><section><h2>DRIVER CONTROLS</h2><dl class="control-list"><div><dt>ACCELERATE / BRAKE</dt><dd>W / S <span>↑ / ↓</span></dd></div><div><dt>STEER</dt><dd>A / D <span>← / →</span></dd></div><div><dt>DRIFT</dt><dd>SPACE</dd></div><div><dt>BOOST</dt><dd>SHIFT / X</dd></div><div><dt>PAUSE / FULLSCREEN</dt><dd>ESC / F</dd></div><div><dt>GAMEPAD</dt><dd>R2 gas · L2 brake · stick / D-pad steer · A boost · B drift</dd></div></dl><button type="button" class="small-button picture-toggle" data-action="rumble" aria-pressed="${prefs.rumble !== false}"><span>RUMBLE / <span lang="ja">振動</span></span><strong aria-hidden="true">${prefs.rumble !== false ? 'ON' : 'OFF'}</strong></button><p class="fine-print">Touch controls appear on mobile. Gamepads connect automatically and rumble with hits, rail scrapes and tyres past their grip. / <span lang="ja">衝突・ガードレール・タイヤの限界をコントローラーの振動で伝えます。</span></p></section><section class="network-settings"><h2>NETWORK</h2><label>TORII ENDPOINT<input id="torii-url" type="url" value="${escape(prefs.torii)}"></label><button class="small-button" data-action="save-network">SAVE ENDPOINT →</button><p class="fine-print">Endpoints provide transport. Native Iroha verifies race proofs and settles XOR. This build requires a release-pinned network identity before wallet signing.</p></section></div></div>`;
+  else if (view === 'race') screen.innerHTML = spectator ? '<div class="peer-status" id="peer-status">Verifying the public feed…</div><div class="replay-controls"><span>SPECTATING / 観戦</span><button data-action="follow-next">FOLLOW NEXT CAR →</button><button data-action="room">SESSION ↗</button><button data-action="home">EXIT ↗</button></div>' : replay ? `<div class="replay-controls"><span>REPLAY / ${escape(replay.source.toUpperCase())}</span><button data-action="replay-camera">${cameraNames[replayCamera]} · C</button><button data-action="replay-speed">${replaySpeed}×</button><button data-action="home">EXIT ↗</button></div>` : `${networkRace ? '<div class="peer-status" id="peer-status">Connecting to the grid…</div><button class="session-button" data-action="room">SESSION / CONNECTIONS ↗</button>' : ''}<div class="race-start-hint ${currentRace.tick > 120 ? 'faded' : ''}">${navigator.getGamepads?.().some(pad => pad?.connected) ? '<span>R2 <b>ACCELERATE</b></span><span>L2 <b>BRAKE</b></span><span>STICK / D-PAD <b>STEER</b></span><span>B <b>DRIFT</b></span><span>A <b>BOOST</b></span>' : '<span>W / ↑ <b>ACCELERATE</b></span><span>S / ↓ <b>BRAKE</b></span><span>A D / ← → <b>STEER</b></span><span>SPACE <b>DRIFT</b></span><span>SHIFT <b>BOOST</b></span>'}</div>${raceTunes ? '<div class="tune-hud" id="tune-hud" data-bilingual><span data-hud="drift" hidden>ドリフト充電 · DRIFT CHARGE</span><span data-hud="draft" hidden>スリップストリーム · SLIPSTREAM</span></div>' : ''}`;
   else if (view === 'results' && storyStreet && storyResult === storyStreet.chapter) screen.innerHTML = streetStoryResults(storyStreet);
   else if (view === 'results') {
     const ranking = rankCars(currentRace), places = raceResultPlaces(currentRace), player = currentRace.cars[playerSlot]!, placement = places.get(playerSlot)!;
     const resultLabel = (car: typeof player) => car.finishTick !== null ? formatTime(car.finishTick) : car.dnf ? car.damage !== undefined ? '大破 / WRECKED' : 'FORFEIT' : currentRace.tick < RULES.maxTicks && car.damage === undefined ? 'TECHNICAL WIN' : `${Math.max(0, car.progress / 1000).toFixed(1)} m`;
     // A story race reports its chapter objective rather than a practice placing.
     const story = storyResult !== null && !replay && !networkRace ? { chapter: storyResult, cleared: storyObjectiveMet(storyResult, placement, places.get(7)), objective: storyObjective(storyResult) } : null;
-    screen.innerHTML = `<div class="results-panel"><p class="eyebrow">${story ? `CH. ${String(story.chapter + 1).padStart(2, '0')} · ${story.cleared ? '章クリア / CHAPTER CLEARED' : '目標未達 / OBJECTIVE MISSED'}` : `${replay ? 'REPLAY COMPLETE' : networkRace ? 'LIVE RACE COMPLETE' : 'PRACTICE COMPLETE'} / お疲れ様でした`}</p><div class="result-title"><span>${String(placement).padStart(2, '0')}<small>/${currentRace.cars.length}</small></span><div><h1>${(story ? story.cleared : placement === 1 && (player.finishTick !== null || !player.dnf)) ? 'いい走りだった。' : 'もう一度、走ろう。'}</h1><p>${TRACKS[currentRace.trackId]!.name} · ${resultLabel(player)}</p>${story ? `<p>目標：${escape(story.objective.ja)} / ${escape(story.objective.en)}</p>` : ''}</div></div>${lastAward && !replay && !networkRace ? prizeBox(lastAward, storyResult !== null) : ''}<div class="results-list">${ranking.map(c => `<div class="result-row ${c.slot === playerSlot ? 'you' : ''}"><span>${String(places.get(c.slot)).padStart(2, '0')}</span><i style="background:${drawnBuilds()?.[c.slot] ? paintInfo(drawnBuilds()![c.slot]!.paint).color : LIVERIES[skins[c.slot] ?? 0]!.color}"></i><strong>${escape(raceNames[c.slot])}</strong><span>${resultLabel(c)}</span></div>`).join('')}</div><div class="result-actions">${story ? storyResultActions(story.chapter, story.cleared) : `<button class="primary" data-action="${networkRace ? 'room' : 'rematch'}">${networkRace ? 'SESSION & SETTLEMENT' : 'RUN IT BACK'} <span>↗</span></button>`}${storyResult !== null ?`<button class="text-button" data-action="story-workshop-${Math.min(unlockedChapter, CHAPTERS.length - 1)}">工房で一息 <span lang="en">VISIT THE WORKSHOP →</span></button>` : ''}<button class="text-button" data-action="watch-last">WATCH REPLAY →</button><button class="text-button" data-action="home">ガレージへ <span lang="en">GARAGE</span></button><button class="text-button" data-action="story">物語へ <span lang="en">STORY →</span></button></div><p class="fine-print">${networkRace ? 'Certified simulation result · XOR settlement still requires an accepted native execution proof.' : replay?.source === 'multiplayer' ? 'Replay of a multiplayer session · This view does not authenticate ledger settlement.' : story ? '物語のレース・XORの預け入れや賞金はありません。 / Story race · No XOR was staked or awarded.' : 'Practice session · No XOR was staked or awarded.'}</p></div>`;
+    const won = story ? story.cleared : placement === 1 && (player.finishTick !== null || !player.dnf);
+    screen.innerHTML = `<div class="results-panel">${spectator ? '' : resultArtMarkup(won)}<p class="eyebrow">${story ? `CH. ${String(story.chapter + 1).padStart(2, '0')} · ${story.cleared ? '章クリア / CHAPTER CLEARED' : '目標未達 / OBJECTIVE MISSED'}` : `${replay ? 'REPLAY COMPLETE' : networkRace ? 'LIVE RACE COMPLETE' : 'PRACTICE COMPLETE'} / お疲れ様でした`}</p><div class="result-title"><span>${String(placement).padStart(2, '0')}<small>/${currentRace.cars.length}</small></span><div><h1>${won ? 'いい走りだった。' : 'もう一度、走ろう。'}</h1><p>${TRACKS[currentRace.trackId]!.name} · ${resultLabel(player)}</p>${story ? `<p>目標：${escape(story.objective.ja)} / ${escape(story.objective.en)}</p>` : ''}</div></div>${lastAward && !replay && !networkRace ? prizeBox(lastAward, storyResult !== null) : ''}<div class="results-list">${ranking.map(c => `<div class="result-row ${c.slot === playerSlot ? 'you' : ''}"><span>${String(places.get(c.slot)).padStart(2, '0')}</span><i style="background:${drawnBuilds()?.[c.slot] ? paintInfo(drawnBuilds()![c.slot]!.paint).color : LIVERIES[skins[c.slot] ?? 0]!.color}"></i><strong>${escape(raceNames[c.slot])}</strong><span>${resultLabel(c)}</span></div>`).join('')}</div><div class="result-actions">${story ? storyResultActions(story.chapter, story.cleared) : `<button class="primary" data-action="${networkRace ? 'room' : 'rematch'}">${networkRace ? 'SESSION & SETTLEMENT' : 'RUN IT BACK'} <span>↗</span></button>`}${storyResult !== null ?`<button class="text-button" data-action="story-workshop-${Math.min(unlockedChapter, CHAPTERS.length - 1)}">工房で一息 <span lang="en">VISIT THE WORKSHOP →</span></button>` : ''}<button class="text-button" data-action="watch-last">WATCH REPLAY →</button><button class="text-button" data-action="home">ガレージへ <span lang="en">GARAGE</span></button><button class="text-button" data-action="story">物語へ <span lang="en">STORY →</span></button></div><p class="fine-print">${networkRace ? 'Certified simulation result · XOR settlement still requires an accepted native execution proof.' : replay?.source === 'multiplayer' ? 'Replay of a multiplayer session · This view does not authenticate ledger settlement.' : story ? '物語のレース・XORの預け入れや賞金はありません。 / Story race · No XOR was staked or awarded.' : 'Practice session · No XOR was staked or awarded.'}</p></div>`;
   }
   updateHeader(); japaneseInterface(root);
 }
@@ -327,7 +336,7 @@ function streetStoryResults(result: StreetStoryResult): string {
       ${cleared ? '<p>旧経路 2.4 km ／ 移転案 4.8 km<br>Previous round 2.4 km · Proposed round 4.8 km</p><p>外ふ頭受付印 06:30 / Outer-quay receiving stamp 06:30</p>' : '<p>荷物と伝票を配達所へ。 / Bring the bread and the stamped slip home.</p>'}
       <div class="result-actions">${storyResultActions(chapter, cleared)}<button class="text-button" data-action="story">物語へ / STORY →</button></div></div>`;
   }
-  return `<div class="results-panel"><p class="eyebrow">CH. ${pad(chapter + 1)} · ${cleared ? '章クリア / CHAPTER CLEARED' : '目標未達 / OBJECTIVE MISSED'}</p><div class="result-title"><span>${pad(place)}<small>/${ranking.length}</small></span><div><h1>${cleared ? 'いい走りだった。' : 'もう一度、走ろう。'}</h1><p>${escape(route?.name ?? '')} · ${escape(player?.time ?? '')}</p><p>目標：${escape(objective.ja)} / ${escape(objective.en)}</p></div></div>`
+  return `<div class="results-panel">${resultArtMarkup(cleared)}<p class="eyebrow">CH. ${pad(chapter + 1)} · ${cleared ? '章クリア / CHAPTER CLEARED' : '目標未達 / OBJECTIVE MISSED'}</p><div class="result-title"><span>${pad(place)}<small>/${ranking.length}</small></span><div><h1>${cleared ? 'いい走りだった。' : 'もう一度、走ろう。'}</h1><p>${escape(route?.name ?? '')} · ${escape(player?.time ?? '')}</p><p>目標：${escape(objective.ja)} / ${escape(objective.en)}</p></div></div>`
     + `<div class="results-list">${ranking.map(row => `<div class="result-row ${row.player ? 'you' : ''}"><span>${pad(row.rank)}</span><i style="background:${LIVERIES[row.skin]?.color ?? '#f3ede2'}"></i><strong>${escape(row.name)}</strong><span>${escape(row.time)}</span></div>`).join('')}</div>`
     + `<div class="result-actions">${storyResultActions(chapter, cleared)}<button class="text-button" data-action="story-workshop-${Math.min(unlockedChapter, CHAPTERS.length - 1)}">工房で一息 <span lang="en">VISIT THE WORKSHOP →</span></button><button class="text-button" data-action="street-history-0">走りを再生 <span lang="en">VERIFY & REPLAY →</span></button><button class="text-button" data-action="home">ガレージへ <span lang="en">GARAGE</span></button><button class="text-button" data-action="story">物語へ <span lang="en">STORY →</span></button></div><p class="fine-print">物語の街道レース・同じ車で走り、賞金とXORの授受はありません。 / Story street race · Equal cars, no prize money or XOR.</p></div>`;
 }
@@ -364,27 +373,32 @@ function startPractice(imported?: LocalReplay): void {
   controls = 0; lastSoundTick = 0; lastSoundContactTick = -1;
   spectator?.close(); spectator = null;
   networkRace?.stop(); networkRace = null; predictedRace = null;
-  replay = imported ?? null; trackId = imported?.trackId ?? trackId; audio.setTrack(trackId);
-  raceNames = imported ? [...imported.names] : storyRun !== null ? storyGrid(storyRun) : [...names];
-  playerSlot = imported ? Math.max(0, imported.names.indexOf('YOU')) : 6;
-  currentRace = createRace(trackId, raceNames.length); skins = imported ? [...imported.skins] : currentRace.cars.map(c => c.slot === playerSlot ? carId : (c.slot + 1) % 6);
-  // Garage races tune the player and the rivals; an all-stock grid gives everyone the driving model's stock car (`?physics=native`: the exact RaceV1 circuit).
+  replay = imported ?? null; trackId = imported?.trackId ?? trackId; raceMusic.startRace(trackId, storyRun === null ? null : CHAPTERS[storyRun]!.id);
   raceField = imported || storyRun !== null ? null : selectedField();
+  // The grid (garage-grid.ts): names, the player's slot, the rivals, every car and driver. Garage races tune the player and
+  // the rivals; equal cars put everyone in the stock car. A replay brings its own names and cars.
+  const grid = imported ? null : garageRace(storyRun !== null ? { story: storyRun } : { field: raceField! }, garageSave.stock, garageTune(garageSave));
+  raceNames = grid ? [...grid.names] : [...imported!.names];
+  playerSlot = grid ? grid.playerSlot : Math.max(0, imported!.names.indexOf('YOU'));
+  currentRace = createRace(trackId, raceNames.length); skins = imported ? [...imported.skins] : currentRace.cars.map(c => c.slot === playerSlot ? carId : (c.slot + 1) % 6);
   // The grid's cars: a replay's own, the story's drivers' cars, or a practice field of varied period cars.
   raceBuilds = stockCars ? null : imported ? 'builds' in imported && imported.builds ? imported.builds.map(build => build && { ...build }) : null
     : storyRun !== null ? raceNames.map((name, slot) => slot === playerSlot ? playerRaceBuild() : storyCar(name) ?? stockBuild(skins[slot]!))
     : practiceCars(raceField!, raceNames.length, playerSlot, playerRaceBuild());
   if (raceBuilds && !imported) skins = raceBuilds.map((build, slot) => (build && paintInfo(build.paint).livery) ?? skins[slot]!);
-  raceRivals = imported || garageSave.stock ? [] : storyRun !== null ? storyRivals(CHAPTERS[storyRun]!.id, raceNames.length, playerSlot) : fieldRivals(raceField!, raceNames.length, playerSlot);
-  const tunes = imported ? isGarageReplay(imported) ? imported.tunes : null : currentRace.cars.map(c => c.slot === playerSlot ? garageTune(garageSave) : raceRivals[c.slot]?.tune ?? STOCK_TUNE);
+  raceRivals = grid ? [...grid.rivals] : [];
+  const tunes = grid ? [...grid.tunes] : isGarageReplay(imported!) ? imported.tunes : null;
+  // An all-stock grid gives everyone the driving model's stock car (`?physics=native`: the exact RaceV1 circuit).
   raceTunes = tunes?.some(tune => !isStockTune(tune)) ? tunes : null;
-  driveRace = null; driveAI = null; wreckFinish = false; driveEvents = [];
+  driveRace = null; driveAI = null; raceFeed = null; wreckFinish = false; driveEvents = [];
   if (imported ? isDriveReplay(imported) : drivePhysics()) {
     driveTunes = imported && isDriveReplay(imported) ? imported.tunes.map(tune => ({ ...tune })) : tunes!.map(tune => ({ ...tune }));
     raceTunes = driveTunes.some(tune => !isStockTune(tune)) ? driveTunes : null;
     const course = imported && isDriveReplay(imported) ? arcadeCourse(trackId, imported.roadRevision) : localArcadeCourse(trackId);
     driveRace = arcadeDriveRace(trackId, driveTunes, course);
-    driveAI = new DriveAI(currentRace.cars.map(c => ({ ...(raceRivals[c.slot] ? DRIVER_SKILLS[raceRivals[c.slot]!.skill] : PRACTICE_SKILLS[c.slot]!), lane: LANES[c.slot]! })));
+    // Each rival races as its story self (garage-grid.ts, drivers.ts); a fresh seed makes every retry a different race (the replay records the controls).
+    driveAI = new DriveAI(grid ? grid.drivers : garageDrivers(raceNames, []), Math.floor(Math.random() * 0x100000000));
+    raceFeed = new RaceFeedTracker(raceNames, playerSlot, storyRun !== null && !imported ? storyFeedGoal(storyRun) : undefined);
     syncDriveState(currentRace, driveRace);
   }
   raceStats = { offroad: 0, impacts: 0 }; lastAward = null;
@@ -403,6 +417,7 @@ function aiControl(slot: number): number {
 function advanceRace(row: readonly number[]): void {
   if (driveRace) {
     driveRace.step(row); syncDriveState(currentRace, driveRace); setEnvironmentContacts(currentRace, driveContacts(driveRace, currentRace.trackId));
+    raceFeed?.update(driveRace);
     if (driveEvents.length < 400) driveEvents.push(...driveRace.events);
   }
   else if (raceTunes) stepTunedRace(currentRace, row, raceTunes); else stepRace(currentRace, row);
@@ -430,6 +445,11 @@ function trackPlayer(energyBefore: number): void {
 function chooseTrack(id: number): void {
   trackId = (id + TRACKS.length) % TRACKS.length; currentRace = createRace(trackId, 8); audio.setTrack(trackId); savePrefs(); renderScreen();
 }
+const padRumble = new GamepadRumble();
+/** The car's feel on the connected controller (driving model only; Settings › RUMBLE turns it off). */
+function rumbleFor(rumble: Rumble): void {
+  padRumble.apply(navigator.getGamepads?.().find(g => g?.connected), prefs.rumble === false ? SILENT : rumble, performance.now());
+}
 function playerControls(): number {
   if (view === 'street' ? !street.activeInput : view !== 'race' || paused || replay || spectator) return 0;
   let value = 0;
@@ -441,12 +461,13 @@ function playerControls(): number {
   if (keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyX') || touch.has('boost')) value |= C.boost;
   const pad = navigator.getGamepads?.().find(g => g?.connected);
   gamepadActive = !!pad;
-  if (pad) { if (pad.axes[0]! < -0.2) value |= C.left; if (pad.axes[0]! > 0.2) value |= C.right; if (pad.buttons[7]?.pressed) value |= C.throttle; if (pad.buttons[6]?.pressed) value |= C.brake; if (pad.buttons[0]?.pressed) value |= C.boost; if (pad.buttons[1]?.pressed) value |= C.drift; }
+  if (pad) { if (pad.axes[0]! < -0.2 || pad.buttons[14]?.pressed) value |= C.left; if (pad.axes[0]! > 0.2 || pad.buttons[15]?.pressed) value |= C.right; if (pad.buttons[7]?.pressed) value |= C.throttle; if (pad.buttons[6]?.pressed) value |= C.brake; if (pad.buttons[0]?.pressed) value |= C.boost; if (pad.buttons[1]?.pressed) value |= C.drift; }
   return value;
 }
 function update(dt: number): void {
   elapsed += dt;
-  if (view === 'street') { controls = playerControls(); street.update(dt, controls); return; }
+  raceMusic.frame();
+  if (view === 'street') { controls = playerControls(); street.update(dt, controls); const felt = street.takeRumble(); if (felt) rumbleFor(felt); return; }
   if (view === 'garage' || ['settings', 'history', 'results', 'story', 'cutscene', 'pit', 'shop', 'custom', 'tuning', 'proofs', 'prove', 'soundtrack'].includes(view)) return;
   if (view === 'race') {
     if (spectator) { audio.stopDrive(); return; }
@@ -460,8 +481,10 @@ function update(dt: number): void {
     }
     accumulated += dt * (replay ? replaySpeed : 1);
     const frameContacts: EnvironmentContact[] = [];
-    let stepped = false;
-    while (accumulated >= 1 / 30 && view === 'race') {
+    let stepped = false, felt = SILENT;
+    // Once the rest of the field is being run to the flag (below), no frame steps the player's race again: the clean-run
+    // bookkeeping stops where it stopped, however many frames the fast-forward takes.
+    while (accumulated >= 1 / 30 && view === 'race' && !wreckFinish) {
       accumulated -= 1 / 30;
       let row: number[];
       if (replay) { if (!isGarageReplay(replay) && !isDriveReplay(replay)) applyReplayDnf(currentRace, replay); row = replay.inputs[currentRace.tick] ?? []; if (!row.length) { finishSession(); break; } }
@@ -469,17 +492,21 @@ function update(dt: number): void {
       const energyBefore = currentRace.cars[playerSlot]!.energy;
       advanceRace(row);
       if (!replay) trackPlayer(energyBefore);
+      if (driveRace && !replay) felt = strongest(felt, carRumble(driveRace, playerSlot));
       stepped = true; frameContacts.push(...environmentContacts(currentRace));
       if (raceOver()) { finishSession(); break; }
-      // Three seconds after a wreck the rest of the field races on to the flag.
-      const wrecked = driveRace?.cars[playerSlot];
-      if (!replay && wrecked?.status === DriveStatus.Wrecked && driveRace!.tick - wrecked.wreckTick >= 90) { wreckFinish = true; break; }
+      // Three seconds after a wreck, or two after the flag, the rest of the field races on to the flag at once: no more
+      // waiting twenty seconds at the line for the back of the field.
+      const me = driveRace?.cars[playerSlot];
+      if (!replay && me && (me.status === DriveStatus.Wrecked && driveRace!.tick - me.wreckTick >= 90
+        || me.status === DriveStatus.Finished && driveRace!.tick - me.finishTime >= 60)) { wreckFinish = true; break; }
     }
     if (wreckFinish && driveRace && view === 'race') {
       for (let n = 0; n < 450 && !driveRace.done; n++) { const row = currentRace.cars.map(c => c.slot === playerSlot ? 0 : aiControl(c.slot)); inputs.push(row); advanceRace(row); }
       if (driveRace.done) finishSession();
     }
     if (stepped) setEnvironmentContacts(currentRace, frameContacts);
+    if (stepped) rumbleFor(felt);
     if (currentRace.tick > 120) document.querySelector('.race-start-hint')?.classList.add('faded');
     // finishSession can change the view inside the fixed-tick loop. Never restart
     // the engine from the now-finished frame after the results/cutscene silenced it.
@@ -496,6 +523,7 @@ function update(dt: number): void {
   }
 }
 function draw(): void {
+  sceneCover.setArt(loadingCoverArt(view, view === 'street' ? streetRoute : currentRace.trackId, storyRun));
   if (view === 'soundtrack') { sceneCover.update(null); return; }
   if (view === 'race' && localScenePreparing && scenePreparationError) {
     const state = readSceneReadiness(canvas); sceneCover.update(state); updateSceneDownloadProgress(screen, state); return;
@@ -510,7 +538,7 @@ function draw(): void {
   if (view === 'cutscene') { sceneCover.update(null); cutscene.draw(elapsed); return; }
   // The garage's car turns on its own pixel-art turntable (car-viewer.ts) over the showroom floor.
   if (view === 'garage' || view === 'custom') { sceneCover.update(null); renderer.drawShowroom(carId, elapsed, garage.appearance, false, bodyInfo(carBuild.body).mark); return; }
-  else renderer.draw(presentation.sample(networkRace && predictedRace && view === 'race' ? predictedRace : currentRace, performance.now(), manualClock || paused), { storySummer: view === 'race' && storyRun !== null, camera: replay ? replayCameras[replayCamera] : 'chase', contacts: environmentContacts(currentRace), broken: driveRace && view === 'race' ? driveBrokenObjects(driveRace, currentRace.trackId) : undefined, events: driveRace && view === 'race' ? driveEvents : undefined, playerSlot, names: raceNames, skins, appearances: networkRace ? networkRace.appearances : spectator ? spectator.appearances : replay ? replay.appearances : { [playerSlot]: garage.appearance }, builds: drawnBuilds(), course: drawnCourse(), controls: networkRace ? playerControls() : controls, attract: view !== 'race', hud: view === 'race', countdown: view === 'race' && !replay && !networkRace && !spectator ? countdown : undefined, raceMode: spectator ? '観戦 / SPECTATING' : replay ? '再生 / REPLAY' : networkRace ? '対戦 / LIVE' : storyRun !== null ? `物語 / STORY ${storyRun + 1}` : '練習 / PRACTICE' }, elapsed);
+  else renderer.draw(presentation.sample(networkRace && predictedRace && view === 'race' ? predictedRace : currentRace, performance.now(), manualClock || paused), { storySummer: view === 'race' && storyRun !== null, camera: replay ? replayCameras[replayCamera] : 'chase', contacts: environmentContacts(currentRace), broken: driveRace && view === 'race' ? driveBrokenObjects(driveRace, currentRace.trackId) : undefined, events: driveRace && view === 'race' ? driveEvents : undefined, feed: driveRace && raceFeed && view === 'race' ? raceFeed.feed(driveRace, driveRace.cars[playerSlot]!.wake && !raceTunes?.[playerSlot]?.draft) : undefined, playerSlot, names: raceNames, skins, appearances: networkRace ? networkRace.appearances : spectator ? spectator.appearances : replay ? replay.appearances : { [playerSlot]: garage.appearance }, builds: drawnBuilds(), course: drawnCourse(), controls: networkRace ? playerControls() : controls, attract: view !== 'race', hud: view === 'race', countdown: view === 'race' && !replay && !networkRace && !spectator ? countdown : undefined, raceMode: spectator ? '観戦 / SPECTATING' : replay ? '再生 / REPLAY' : networkRace ? '対戦 / LIVE' : storyRun !== null ? `物語 / STORY ${storyRun + 1}` : '練習 / PRACTICE' }, elapsed);
   driveEvents = [];
   const state = readSceneReadiness(canvas);
   // Asset preparation is presentation-only; an authoritative live race or
@@ -602,7 +630,7 @@ function finishSession(): void {
 function playCutscene(chapter: number, lines: readonly Dialogue[], complete: () => void, options?: CutsceneOptions): void {
   setView('cutscene'); void audio.unlock();
   const phase = lines === RETRY_SCENE ? 'retry' : lines === CHAPTERS[chapter]!.victory ? 'victory' : 'intro';
-  cutscene.show(CHAPTERS[chapter]!, lines, complete, line => audio.setCutsceneCue(resolveCutsceneCue(CHAPTERS[chapter]!.id, phase, line, resolveStoryShot(lines, line))), options);
+  cutscene.show(CHAPTERS[chapter]!, lines, complete, line => raceMusic.cutsceneCue(resolveCutsceneCue(CHAPTERS[chapter]!.id, phase, line, resolveStoryShot(lines, line))), options);
   updateHeader();
 }
 /** Starting a chapter plays its introduction; retrying the race goes straight back to the pre-race garage. */
@@ -659,7 +687,7 @@ function togglePause(): void {
   // Pause gates the output, not physical key state. Keyup still runs while
   // paused, so resuming never needs key repeat or another press to find ↑.
   paused = !paused; controls = 0; touch.clear();
-  if (paused) { audio.stopDrive(); screen.innerHTML = `<div class="pause-panel"><p class="eyebrow">TAKE A BREATHER / 休憩</p><h1>IN THE PITS.</h1><button class="primary" data-action="pause">BACK TO THE ROAD <span>↗</span></button><button class="text-button" data-action="rematch">RESTART SESSION</button><button class="text-button" data-action="home">LEAVE RACE</button></div>`; }
+  if (paused) { audio.stopDrive(); screen.innerHTML = `<div class="pause-panel"><p class="eyebrow">TAKE A BREATHER / 休憩</p><h1>IN THE PITS.</h1><button class="primary" data-action="pause">BACK TO THE ROAD <span>↗</span></button><button class="text-button" data-action="restart">RESTART SESSION</button><button class="text-button" data-action="home">LEAVE RACE</button></div>`; }
   else renderScreen();
   japaneseInterface(screen);
 }
@@ -734,6 +762,9 @@ async function action(name: string): Promise<void> {
     prefs.field = open[(index + (name === 'field-next' ? 1 : open.length - 1)) % open.length]!.id; savePrefs(); renderScreen();
   }
   else if (name === 'practice' || name === 'rematch') { storyRun = null; startPractice(); }
+  // Restarting from the pause menu, like R, races the same chapter again: it used to drop the story run, so a podium on the
+  // restarted race silently earned no chapter credit.
+  else if (name === 'restart') { if (view === 'race' && !networkRace && !spectator) startPractice(); }
   else if (name === 'pit-go') { if (view === 'pit' && storyRun !== null) startPractice(); }
   else if (name.startsWith('chapter-retry-')) startChapter(Number(name.slice(14)), false);
   else if (name.startsWith('chapter-')) startChapter(Number(name.slice(8)));
@@ -762,6 +793,7 @@ async function action(name: string): Promise<void> {
   else if (name === 'replay-speed') { replaySpeed = replaySpeed === 1 ? 2 : replaySpeed === 2 ? 4 : 1; renderScreen(); }
   else if (name.startsWith('replay-')) { const r = getHistory()[Number(name.slice(7))]; if (r) startPractice(r); }
   else if (name.startsWith('export-')) { const r = getHistory()[Number(name.slice(7))]; if (r) exportReplay(r); }
+  else if (name === 'rumble' && view === 'settings') { prefs.rumble = prefs.rumble === false; savePrefs(); renderScreen(); }
   else if (name === 'pixel-finish' && view === 'settings') {
     const enabled = !getPixelFinish();
     setPixelFinish(enabled);
@@ -879,7 +911,7 @@ window.render_game_to_text = () => {
     track: TRACKS[trackId]!.name, tick: currentRace.tick, countdown: Math.max(0, countdown),
     coordinates: 'progress:mm along track; x:mm rightward from road center; speed:mm/tick;30Hz',
     names: raceNames, playerSlot, player: currentRace.cars[playerSlot], cars: currentRace.cars, position: raceResultPlaces(currentRace).get(playerSlot),
-    controls, gamepadActive, music: audio.musicEnabled, musicState: audio.musicState, drivingSound: audio.driveState,
+    controls, gamepadActive, music: audio.musicEnabled, musicState: audio.musicState, raceMusic: raceMusic.state, drivingSound: audio.driveState,
     environment: { rain: environment.rain, wind: environment.wind, contacts: environmentContacts(currentRace),
       nearby: environment.objects.filter(object => Math.abs(object.progress - currentRace.cars[playerSlot]!.progress) < 100000) },
     network: chain.state.phase, stakeEnabled: chain.canStake, previousView, street: streetState,

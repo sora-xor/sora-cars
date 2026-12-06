@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MUSIC_LIBRARY } from '../src/game/music-score.ts';
 import { RELEASED_ROUTE_SONGS } from '../src/game/street/route-songs.ts';
+import { THEME_SINGLES } from '../src/game/theme-singles.ts';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const manifest = JSON.parse(await readFile(path.join(root, 'public/assets/music/audio/manifest.json'), 'utf8'));
@@ -12,10 +13,13 @@ const supplied = JSON.parse(await readFile(path.join(root, 'src/game/music-suppl
 // (scripts/export-street-songs.mjs --store) may sit anywhere among them, since a supplied
 // re-export appends its recordings last; assets are written in catalog order either way.
 const expected = [...MUSIC_LIBRARY, ...supplied].map(song => song.file);
-const others = Array.isArray(manifest.tracks) ? manifest.tracks.filter(track => !track.route) : [], routes = Array.isArray(manifest.tracks) ? manifest.tracks.filter(track => track.route) : [];
+// The story themes' singles (scripts/export-theme-singles.mjs) follow, in catalog order.
+const listed = Array.isArray(manifest.tracks) ? manifest.tracks : [];
+const others = listed.filter(track => !track.route && !track.single), routes = listed.filter(track => track.route), singles = listed.filter(track => track.single);
 if (others.length !== expected.length || others.some((track, index) => track.file !== expected[index])) throw new Error('All current score and supplied recordings are required in catalog order.');
 if (routes.length !== RELEASED_ROUTE_SONGS.length || RELEASED_ROUTE_SONGS.some(song => !routes.some(track => track.file === song.file && track.route === song.route))) throw new Error("Every street race's song is required: run node scripts/export-street-songs.mjs --store.");
-const tracks = [...others, ...RELEASED_ROUTE_SONGS.map(song => routes.find(track => track.file === song.file))];
+if (singles.length !== THEME_SINGLES.length || THEME_SINGLES.some((single, index) => singles[index].file !== single.file || singles[index].single !== single.catalog)) throw new Error('Every theme single is required in catalog order: run node scripts/export-theme-singles.mjs.');
+const tracks = [...others, ...RELEASED_ROUTE_SONGS.map(song => routes.find(track => track.file === song.file)), ...singles];
 const assets = {};
 for (const track of tracks) {
   if (!/^[a-z0-9-]+$/.test(track.file) || assets[track.file]) throw new Error('Invalid or duplicate song.');

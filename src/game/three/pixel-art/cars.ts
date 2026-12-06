@@ -201,6 +201,21 @@ export interface CarOptions {
   carPlateShade: number;
   /** 1: a near car's rear plate carries drawn lettering (a class line and a four-digit serial per car) on its held rectangle. */
   carPlateSerial: number;
+  /**
+   * Round 25 (cars): 1 draws each tail lamp's wet-road reflection as wide as its lens, with a hot core, broken into
+   * ripple patches, lit by the brake and faded as the rear lens turns from the camera, aimed from this frame's camera
+   * (tail-streaks.ts TAIL_REFLECT). 0: round 24's streaks (wetFineWidth cells wide) exactly.
+   */
+  carTailReflect: number;
+  /** Round 25: satin alloy rims that read silver against the tyres (1); 0 the stock metal finish (round 24's car). */
+  carWheelFinish: number;
+  /** Round 25: driving effects as pixel art (hard-cut smoke in stepped tones, tapered sparks, a rooted flame); 0 as before. */
+  carFxPaint: number;
+  /**
+   * Round 25: with carFxPaint, spray behind the rear tyres on a wet road at speed (1). Off by default: in motion the
+   * puffs read as separate grey discs strobing behind the cars, not a fan of mist (output/dec05/cars/notes.md).
+   */
+  carFxSpray: number;
 }
 
 export const CAR_DEFAULTS: CarOptions = {
@@ -224,6 +239,8 @@ export const CAR_DEFAULTS: CarOptions = {
   carLampRelief: 1, carLampHalo: 1, carRearGlassDetail: 0.7, carEmblemCrisp: 1, carEmblemTall: 1, carPlateSerial: 1,
   // Round 22.
   carFarParts: 1, carBrakeLamps: 0.5, carPanelShade: 0.05, carGlassTint: 0.8, carPlateShade: 1, carGlassOver: 1,
+  // Round 25.
+  carTailReflect: 1, carWheelFinish: 1, carFxPaint: 1, carFxSpray: 0,
 };
 
 /**

@@ -56,6 +56,16 @@ function observePass() {
   };
 }
 
+/**
+ * Round 25: the atmosphere stage (pixel-art/atmosphere.ts) runs right after the grade. It must read exactly the fused
+ * grade's image, and the car paint must read the atmosphere's.
+ */
+function assertPaintGraded(capture: ReturnType<typeof observePass>, graded: THREE.Texture | undefined) {
+  const atmosphere = capture.draw('atmosphere');
+  assert.equal(atmosphere.graded, graded);
+  assert.equal(capture.draw('car paint').graded, atmosphere.target!.texture);
+}
+
 for (const benchmark of [false, true]) {
   test('MSAA switches publish the scene target and ' + (benchmark ? 'reuse it for paired benchmarks' : 'release the previous target'), t => {
     if (benchmark) {
@@ -181,7 +191,7 @@ test('setting giBounce to zero restores the original wet HDR and fused grade aft
     assert.equal(wet.material.uniforms.compositeGrade.value, 1);
     const paint = capture.draw('car paint');
     assert.equal(paint.hdr, wet.target!.textures[0]);
-    assert.equal(paint.graded, wet.target!.textures[1]);
+    assertPaintGraded(capture, wet.target!.textures[1]);
     return wet;
   }
   const original = renderOff();
@@ -193,7 +203,7 @@ test('setting giBounce to zero restores the original wet HDR and fused grade aft
   assert.equal(gi.hdr, wet.target!.texture, 'GI receives reflected HDR');
   const paint = capture.draw('car paint');
   assert.equal(paint.hdr, gi.target!.textures[0]);
-  assert.equal(paint.graded, gi.target!.textures[1]);
+  assertPaintGraded(capture, gi.target!.textures[1]);
   assert.ok(!capture.draws.some(d => d.material.name === 'SORA pixel-art grade'), 'GI composite already graded');
   capture.render();
   assert.equal(capture.draw('OKLab accumulation').material.uniforms.accumValid.value, 1);
@@ -275,7 +285,7 @@ test('full daylight skips emitter gathering and a subsequent night rebuilds radi
   capture.render();
   assert.deepEqual(capture.giDraws().map(d => d.material.name), ['SORA pixel-art GI composite']);
   assert.equal(material.uniforms.giNight.value, 0);
-  assert.equal(capture.draw('car paint').graded, capture.draw('GI composite').target!.textures[1]);
+  assertPaintGraded(capture, capture.draw('GI composite').target!.textures[1]);
 
   capture.pass.setNight(1);
   capture.render(700, 1000);

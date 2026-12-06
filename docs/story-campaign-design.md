@@ -10,7 +10,7 @@ On the drive home from Hakone, Aki turns down the radio so Ren can tell her what
 
 The branch pauses the three-week loan call at the end of ID 7. It later reviews the loan files and the delivery slips. Rei hands Aki the letter restoring her original payments before the harbor race begins. Only Toru’s personal options turn on the race result. Several days later the crew records Jun’s programme before leaving for Nikko. They hear it at dawn and return to reopen the garage that afternoon.
 
-Twelve chapters race the three Arcade circuits (Hakone, Yokohama harbor and Nikko). Five race 1986 street routes: Irohazaka, Tokyo, Aizu-Wakamatsu, Kyoto and Nara. The sixth street chapter is a solo bread round on a fictional Yokohama route. The campaign has 18 introductions, 18 aftermaths and a retry scene, totaling 446 dialogue lines. Each chapter has a synopsis and a completion-gated dossier. Locked chapter synopses are concealed.
+Twelve chapters race the three Arcade circuits (Hakone, Yokohama harbor and Nikko). Five race 1986 street routes: Irohazaka, Tokyo, Aizu-Wakamatsu, Kyoto and Nara. The sixth street chapter is a solo bread round on a fictional Yokohama route. The campaign has 18 introductions, 18 aftermaths and a retry scene, totaling 447 dialogue lines. Each chapter has a synopsis and a completion-gated dossier. Locked chapter synopses are concealed.
 
 **Chapter identity and play order.** A chapter's `id` is its stable identity: its cut art (`chNN-intro` is id + 1), its cue sheet, its workshop visit, its rival budgets and its dossier. Its index in `CHAPTERS` (`story-campaign.ts`) is its place in play order. That index drives the menu numbering, unlocks, objectives and saved progress. The five competitive street chapters have IDs 12–16 and are woven in before the finale. ID 17 is the delivery chapter immediately before the hearing.
 
@@ -24,7 +24,7 @@ The competitive objectives require a podium. ID 10 also requires finishing stric
 
 ## Artwork and dialogue
 
-The campaign uses 13 location settings and 285 individually mapped camera cuts. A held line keeps the same painting, and Back restores the earlier cut. The delivery chapter opens at two breakfast settings and ends at the washed bowls. [Artwork and prompts](cutscene-art.md)
+The campaign uses 13 location settings and 287 individually mapped camera cuts. A held line keeps the same painting, and Back restores the earlier cut. The delivery chapter opens at two breakfast settings and ends at the washed bowls. [Artwork and prompts](cutscene-art.md)
 
 `resolveStoryFrame` selects the composition from explicit scene, shot and art directions. A special illustration holds through its dialogue; an explicit camera cut resets it. Back resolves the same original direction. Optional bilingual time/place captions mark phone calls, a flashback, montage cuts, time jumps and the recorded studio performance heard at the present-day Nikko overlook. A caption holds until the next camera cut (`resolveStorySetting`) and is retained in the dialogue log.
 

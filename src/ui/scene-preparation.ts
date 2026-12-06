@@ -1,5 +1,6 @@
 import { assetUrl } from '../asset-url';
 import { assetDownloadProgress } from '../asset-downloads';
+import { DEFAULT_COVER_ART } from './screen-art';
 
 export interface SceneReadiness {
   status: 'loading' | 'ready' | 'failed';
@@ -93,6 +94,7 @@ export function readSceneReadiness(canvas: HTMLCanvasElement): SceneReadiness {
 export class ScenePreparationCover {
   readonly #element: HTMLDivElement;
   #status: SceneReadiness['status'] | null = null;
+  #art = '';
   #disposed = false;
 
   constructor(parent: HTMLElement) {
@@ -104,9 +106,29 @@ export class ScenePreparationCover {
     // The opaque foundation also hides unfinished frames before the artwork decodes.
     Object.assign(this.#element.style, {
       position: 'absolute', inset: '0', zIndex: '-2', pointerEvents: 'none', backgroundColor: '#171124',
-      backgroundImage: `linear-gradient(90deg, #100d1c52, #100d1c18 60%, #100d1c40), url("${assetUrl('assets/story/angles/garage-wide-v2.png')}")`,
     });
+    this.setArt(DEFAULT_COVER_ART);
     parent.append(this.#element);
+  }
+
+  /**
+   * The painting under the panel (an asset path); the course being prepared chooses it. The
+   * previous painting stays until the next one has loaded, so the cover never flashes bare.
+   */
+  setArt(path: string): void {
+    if (this.#disposed || this.#art === path) return;
+    const first = !this.#art;
+    this.#art = path;
+    this.#element.dataset.art = path;
+    const url = assetUrl(path);
+    const show = () => {
+      if (this.#disposed || this.#art !== path) return;
+      this.#element.style.backgroundImage = `linear-gradient(90deg, #100d1c52, #100d1c18 60%, #100d1c40), url("${url}")`;
+    };
+    if (first || typeof Image === 'undefined') { show(); return; }
+    const image = new Image();
+    image.onload = image.onerror = show;
+    image.src = url;
   }
 
   update(state: SceneReadiness | null): void {

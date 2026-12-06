@@ -99,6 +99,27 @@ export function signPrint(kind: SignKind, index: number): PrintRect {
   const region = kind === 'vertical' ? VERTICAL : kind === 'fascia' ? FASCIA : kind === 'board' ? BOARD : kind === 'kana' ? KANA : GUIDE;
   return rect(region, ((index % (region.columns * region.rows)) + region.columns * region.rows) % (region.columns * region.rows));
 }
+/** The atlas index of a vertical sign by its word, the regional words included (signIndex knows the original set only). */
+export function verticalIndex(word: string): number {
+  const index = VERTICAL_WORDS.indexOf(word), local = LOCAL_VERTICAL_WORDS.indexOf(word);
+  if (index >= 0) return index;
+  if (local >= 0) return SIGN_COUNTS.vertical + local;
+  throw new Error(`No vertical sign "${word}".`);
+}
+/** The word a vertical sign prints, by its atlas index ('' past the sets). */
+export function verticalWord(index: number): string {
+  return index >= SIGN_COUNTS.vertical ? LOCAL_VERTICAL_WORDS[index - SIGN_COUNTS.vertical] ?? '' : VERTICAL_WORDS[index] ?? '';
+}
+/**
+ * Round 25: the slice of a vertical sign's print (0 bottom .. 1 top) that holds its whole word and `margin` texels of its
+ * ground either end, centred as the atlas sets it (draw: one character per step, at most 104 texels), never less than `least`.
+ * A tenant panel or a hanging board shows this, so no stroke is cut at its edge.
+ */
+export function verticalWordSlice(index: number, margin = 14, least = .4): [number, number] {
+  const characters = Math.max(1, [...verticalWord(index)].length), step = Math.min(104, (VERTICAL.height - 44) / characters);
+  const half = Math.min(.5, Math.max(least / 2, (characters * step / 2 + margin) / VERTICAL.height));
+  return [.5 - half, .5 + half];
+}
 /** A horizontal slice (0 bottom .. 1 top) of a print, for one tenant panel of a stacked sign. */
 export function printSlice(print: PrintRect, from: number, to: number): PrintRect {
   return [print[0], print[1] + (print[3] - print[1]) * from, print[2], print[1] + (print[3] - print[1]) * to];
@@ -124,6 +145,8 @@ const COMMON_VERTICAL = ['喫茶', '麻雀', '焼肉', '寿司', '中華', '質'
   '理容', '写真', '時計', '電器', 'スナック', '居酒屋', 'ラーメン', 'そば', '天ぷら', '洋食', '旅館', '金融', 'カメラ', 'たばこ', 'レコード', 'ビデオ', 'やきとり'];
 const COMMON_FASCIA = ['喫茶 白鳥', '中華料理 龍門', 'とんかつ 平八', '寿司 政', 'そば処 長寿庵', 'やきとり 鳥八', '松風書店', '丸山時計店',
   '小林薬局', 'レコード 音楽堂', 'SORA 自動車', '純喫茶 夕凪', '居酒屋 さくら', '旅館 山水'];
+/** The common shop words' atlas indices (round 25: a stacked tenant sign on a street without its own pool names its tenants from these). */
+export const COMMON_VERTICAL_SIGNS: readonly number[] = pick(COMMON_VERTICAL, VERTICAL_ALL);
 const COMMON_BOARDS = BOARD_WORDS.flatMap(([title], index) => ['ホテル 湯の花', '三栄海運', 'みなと丸'].includes(title) ? [] : [index]);
 /** Regional sign pools for the street routes; Tokyo and the Arcade keep the whole original set. */
 export const SIGN_REGIONS: Readonly<Record<'kyoto' | 'nara' | 'aizu' | 'nikko', SignPools>> = {

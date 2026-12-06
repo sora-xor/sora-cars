@@ -881,5 +881,61 @@
       "sha256": "00851cdfa0579e2f03ae7df54b04fde8d9224858c583889772590c681194e843"
     },
     "durationSeconds": 138.22285714285715
+  },
+  "in-her-own-hand": {
+    "wav": {
+      "path": "assets/music/audio/in-her-own-hand.wav",
+      "bytes": 33958734,
+      "sha256": "d59ab879b25dfcef8e8a52a0b1a63e34489291fb6298a66d243bf71a4416c9b8"
+    },
+    "mp3": {
+      "path": "assets/music/audio/in-her-own-hand.mp3",
+      "bytes": 7703241,
+      "sha256": "397efd38c80e651a8360be43ed8f77457434dee1e61bc56b41db7aba4edea98e"
+    },
+    "preview": {
+      "path": "assets/music/audio/in-her-own-hand-preview.mp3",
+      "bytes": 721810,
+      "sha256": "86f996f45fb32ac5118903355c14d4c42b00c7992c99efdc0c4cf51048a9f823"
+    },
+    "cover": {
+      "path": "assets/music/covers/in-her-own-hand-v1.png",
+      "bytes": 2841167,
+      "sha256": "27c1301697d3ada59227083def49fb40d15cc871a9334ee9756656e435bf4582"
+    },
+    "coverUra": {
+      "path": "assets/music/covers/in-her-own-hand-v2.png",
+      "bytes": 5308197,
+      "sha256": "4f372170b1dcc740369d49171814c6f7fef868ac459cf7fe5333b7852375419c"
+    },
+    "durationSeconds": 192.50857142857143
+  },
+  "request-line-1am": {
+    "wav": {
+      "path": "assets/music/audio/request-line-1am.wav",
+      "bytes": 33173464,
+      "sha256": "1a318c7bd36fab1da65a7bee04a415578b4a356fb6d40651a771ce5e00bb362a"
+    },
+    "mp3": {
+      "path": "assets/music/audio/request-line-1am.mp3",
+      "bytes": 7525639,
+      "sha256": "8b11a33961678ab5ea8139f055e8f1295ff82693a36c958f040a2c16542e3d94"
+    },
+    "preview": {
+      "path": "assets/music/audio/request-line-1am-preview.mp3",
+      "bytes": 721839,
+      "sha256": "f5b465d6cfdafef120128f86bd19f818f82330443a0bed90ac8b01c3ab17a776"
+    },
+    "cover": {
+      "path": "assets/music/covers/request-line-1am-v1.png",
+      "bytes": 2817982,
+      "sha256": "c1ddafa0ff5adecf2c3fb20b064e48606a411fece23f1ee5b3721323429c981f"
+    },
+    "coverUra": {
+      "path": "assets/music/covers/request-line-1am-v2.png",
+      "bytes": 5604625,
+      "sha256": "f6cdd81ce0bd86b8c6d5247ed1f19b5ed9b3583e5e2ff6fae29ab9160e07e267"
+    },
+    "durationSeconds": 188.0567573696145
   }
 }
