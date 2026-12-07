@@ -100,6 +100,9 @@ export class CityMeshBuilder {
   pattern: number = WALL_PATTERN.plain;
   /** The lit opening the wall faces built meanwhile glow with (round 23), or null: an ordinary wall. */
   spill: WallSpill | null = null;
+  /** Round 26, the real picture: a wall corner below its opening carries its place in the spill negated, so the real wall
+   * finds the face under a sill (its grime streaks); the spill's light reads only the length. */
+  spillBelow = false;
   /** Current print rectangle in the sign atlas (u0, v0, u1, v1). */
   print: [number, number, number, number] = [0, 0, 1, 1];
   /** GFX-CITY-2: a pool piece's corners' metres from the facade, given as their v in place of the print's (shop-light.ts); null: the print's. */
@@ -196,7 +199,7 @@ export class CityMeshBuilder {
       if (key === 'wall' && this.windowSpill) {
         // (along, up, kind + 1, seed): a wall with no opening carries zeros, as a geometry without the attribute reads.
         const spill = this.spill;
-        if (spill) { const [u, v] = spillReach(spill, p[0], p[1]); stream.spills.push(u, v, spill.kind + 1, spill.seed); }
+        if (spill) { const [u, v] = spillReach(spill, p[0], p[1]); stream.spills.push(u, this.spillBelow && p[1] < spill.y0 ? -v : v, spill.kind + 1, spill.seed); }
         else stream.spills.push(0, 0, 0, 0);
       }
       if (metres) {

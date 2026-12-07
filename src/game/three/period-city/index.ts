@@ -498,7 +498,7 @@ export class PeriodCity {
     const lots = layout.chunks.get(key) ?? [];
     const origin = lots[0] ?? { x: 0, z: 0 };
     const builder = new CityMeshBuilder(origin.x, origin.z, this.buildWithWorldGi), fixtures: CityFixture[] = [];
-    builder.snow = this.snow; builder.signs = this.signs;
+    builder.snow = this.snow; builder.signs = this.signs; builder.spillBelow = isRealPicture() && realCity.sillStreaks > 0;
     for (const lot of lots) { buildLot(builder, lot, fixtures, layout.course); yield; }
     buildOpenGround(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength, this.snow);
     yield;
