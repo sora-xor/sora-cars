@@ -164,8 +164,8 @@ void main() {`)
         // pixel pass breaks every other reflection: bands two or three art rows deep whose stretches (5-12 cells) shift
         // sideways, step in level, crack along their first row or, a share of them, drop to dark road. Art cells on
         // screen, so it holds still under a still car.
-        .replace('#include <alphamap_fragment>', /* glsl */ `#include <alphamap_fragment>
-        ${this.real ? REAL_STREAK : ''}
+        .replace('#include <alphamap_fragment>', /* glsl */ `#include <alphamap_fragment>${this.real ? `
+        ${REAL_STREAK}` : ''}
         if (tailLook > .5 && tailPaint > .5 && tailArtCell > 0.) {
           // Round 25 (cars): the lens's own width. Ripple bands on the art grid's screen rows (2-3 rows deep, their
           // stretches 4-10 cells long shifting a cell sideways or dropping to the asphalt), as round 21's; a hot core

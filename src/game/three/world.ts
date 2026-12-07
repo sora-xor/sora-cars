@@ -2399,7 +2399,9 @@ export class RaceWorld {
       : Math.max(1, Math.round(Math.min(this.output.width, this.output.height) / 540)));
     this.tailStreaks.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
     // Round 26: the real picture's people are drawn in the car layer, at its supersample per art cell (real/car-layer.ts).
-    this.periodCity.setArtCell(this.pixelArtActive ? this.artGridSupersample : this.realActive ? carLayerSupersample() : 0);
+    this.periodCity.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
+    // Round 26: the real picture's people are drawn in the car layer, at its supersample per cell.
+    if (this.realActive) this.periodCity.setArtCell(carLayerSupersample());
     this.tailStreaks.setPaint(this.pixelArtActive && this.pixelArt.wetPaintActive);
     this.tailStreaks.setFineWidth(this.pixelArtActive ? this.pixelArt.wetFineWidth : 0);
     // Round 25 (cars): the lens-wide reflections, aimed from this frame's camera (placed above); re-laid when the
