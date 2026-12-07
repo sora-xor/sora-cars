@@ -41,8 +41,11 @@ export const CARS_DEFAULTS = {
    * serial and the roof emblem fall below legibility (output/r26/cars/notes.md, the grid sheet).
    */
   gridRows: 470,
-  /** Scene samples per cell along each axis, and the cars-only render's MSAA samples. */
-  supersample: 2, msaa: 4,
+  /**
+   * Scene samples per cell along each axis, and the cars-only render's MSAA samples. 1 x MSAA 4: 2 x 2 cost 1.7 ms GPU
+   * of the layer's 2.1 at tokyo:0:0.95 for cells a 3x crop barely tells apart (cars/perf/v8, shots/v9 ss1).
+   */
+  supersample: 1, msaa: 4,
   /**
    * How far (art cells) a car mesh's level of detail may deviate from the full mesh in the layer's render
    * (detail-levels.ts DETAIL_VIEW): a cell is several centimetres wide, the full coupe's millimetres are lost in it.

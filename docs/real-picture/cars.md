@@ -33,9 +33,10 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   the world's light (`layerToneAndExposure`).
 - **Cost.** The cars are drawn from a scene of their own (`cars.ownScene`): the cars, the inhabitants and the shown
   lights borrowed each frame (never re-parented) at the world pass's matrices, so three no longer walks the hidden
-  city for the cars' camera nor updates its matrices again (`cars.reuseMatrices`). Each mesh's level of detail is chosen
-  for the art cells (`cars.lodCells`, `DETAIL_VIEW` in detail-levels.ts) instead of for its samples; `cars.supersample`
-  and `cars.msaa` set its samples.
+  city for the cars' camera nor updates its matrices again (`cars.reuseMatrices`). One scene sample per cell with
+  4x MSAA (`cars.supersample` 1, `cars.msaa` 4: 2 x 2 samples cost 1.7 ms of the layer's 2.1 ms GPU at tokyo:0:0.95
+  for cells a 3x crop barely tells apart). Each mesh's level of detail is chosen for the art cells (`cars.lodCells`,
+  `DETAIL_VIEW` in detail-levels.ts) instead of for its samples.
 - **The cars' own light.** Car cells but the lamp clusters leave the layer x `cars.lift` at night (`liftDay` by day),
   their reflections' radiance too: under the frame's exposure the cream car's trunk sat at #594536 where the pixel
   picture finishes it #d5966b; with it the sprite reads bright cream and red, hard cells, as the target's.
