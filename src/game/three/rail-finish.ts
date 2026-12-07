@@ -81,13 +81,19 @@ export function decorateRealRail(material: THREE.MeshStandardMaterial): void {
         vec3 rGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
         float rUp = smoothstep(.2, .7, rGeo.y);
         float rWet = soraRealWet;
-        // Weathered zinc: a darker grey than new (reflectance about .5), the white rust paler and matte.
-        diffuseColor.rgb = vec3(.5, .52, .54) * (.88 + .16 * rSpangle) * mix(1., 1.25, rRust) * (1. - .25 * rLow);
+        // Weathered zinc: a dark grey (reflectance about .42), the white rust paler and matte. The beam's folds that face
+        // down (the troughs under each ridge) see neither the sky nor the lamps: darker still.
+        float rTrough = smoothstep(.1, .6, -rGeo.y);
+        diffuseColor.rgb = vec3(.41, .425, .44) * (.88 + .16 * rSpangle) * mix(1., 1.3, rRust) * (1. - .25 * rLow) * (1. - .45 * rTrough);
         metalnessFactor = mix(.75, .3, rRust) * (1. - .25 * rLow);
         float rDry = mix(.3 + .1 * rSpangle, .72, rRust);
-        // Wet: a film on the faces that look up, beads on the rest; both tighten the lamps' highlights.
-        roughnessFactor = mix(rDry, mix(mix(.2, .45, rRust), mix(.09, .3, rRust), rUp), smoothstep(.3, .8, rWet));
-        soraRailGloss = .45 * (1. - roughnessFactor) * rUp;
+        // Wet: a film on the faces that look up, beads on the rest; both tighten the lamps' highlights, and the spangle
+        // still varies them (the highlight breaks along the beam instead of one even stripe).
+        float rWetRough = mix(mix(.2, .45, rRust), mix(.08, .3, rRust), rUp) + .08 * (rSpangle - .5);
+        roughnessFactor = mix(rDry, rWetRough, smoothstep(.3, .8, rWet));
+        // The faces that look up mirror like the road; the beam's faces toward the road a little (PIPELINE's reflections
+        // run on them too: the street's lights slide along the rail as the car passes).
+        soraRailGloss = mix(.2, .45, rUp) * (1. - roughnessFactor) * (1. - rTrough);
       }
       #include <lights_physical_fragment>`);
   };

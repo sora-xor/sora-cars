@@ -9,11 +9,11 @@ before.
 
 | File | What |
 |---|---|
-| `src/game/three/real/road-glsl.ts` | Shared GLSL and uniforms (`realGroundUniforms`): rain rings, the asphalt's undulations, the basin field and water level, and `soraRealGroundSlope(world, footprint[, gloss])`, which PIPELINE's reflection rays bend by (registered with `setRealGroundSlope`). Pure math, GLSL 3 safe. |
+| `src/game/three/real/road-glsl.ts` | Shared GLSL and uniforms (`realGroundUniforms`): the baked noise texture (`soraRealNoise`, 256², mipmapped: value noise, its gradient, a second noise), rain rings, the asphalt's undulations, the basin field and water level, and `soraRealWaterSlope` / `soraRealGroundSlope(world, footprint, gloss)`, the one slope the materials shade with and PIPELINE's reflection rays bend by (registered with `setRealGroundSlope`). GLSL 3 safe. |
 | `src/game/three/real/road.ts` | `decorateRealAsphalt` (the road), `decorateRealCover` + `REAL_COVERS` (gutter, kerb with tactile blocks, frontage paving), `setRealRoadCrossings`, `updateRealGround`, the `road` options. |
 | `src/game/three/rail-finish.ts` | `decorateRealRail`: galvanized W-beam and posts. |
-| `src/game/three/infrastructure.ts` | `guardrailGeometry(rolled)`: the W-beam with welded (round-shaded) folds; the kerb cover. |
-| `src/game/three/street-pools.ts` | In the real picture every receiver takes the lamp and shop pools through the full BRDF (diffuse and GGX specular). |
+| `src/game/three/infrastructure.ts` | `guardrailGeometry(rolled = isRealPicture())`: the W-beam with welded (round-shaded) folds in the real picture only (world.ts's construction line is unchanged; the pixel and clean pictures keep the faceted beam, A/B at output/r26/road/shots/rail-pixel-ab-sheet.png); the kerb cover. |
+| `src/game/three/street-pools.ts` | In the real picture every receiver takes the lamp and shop pools through the full BRDF (diffuse and GGX specular); the lamps' distribution is LIGHT's (`streetLampProfile`, a road luminaire's batwing). |
 | `src/game/three/period-city/street.ts`, `index.ts` | Zebra flats skipped in the real picture; `PeriodCity.zebraCrossings()` for the road's painted crossings. |
 | `public/assets/r26/road/` | `manhole-cover-v1.webp` (512², 98.7 KB), `drain-grate-v1.webp` (512x256, 45.4 KB): Codex `image_gen`, prompts in `docs/art-prompts/r26-road.json`. |
 
@@ -29,18 +29,24 @@ before.
   (shared `soraRealBasin`, `soraRealWaterLevel`): none on a damp road, about a quarter of a soaked road in rain, mostly in
   the wheel tracks, low basins and the gutter, with long calm filmed stretches between. Paint, manholes, grates part it.
 - Where it rains the road is soaked: `updateRealGround` takes max(race weather, LIGHT's rain in the picture) and wets
-  the road to at least 1.25 x that.
+  the road to at least smoothstep(.02, .3, rain) (a drizzle of .2 soaks it to .7; .3 and over to 1), so the dawn arc's
+  lowered wetness never leaves tan damp patches under rain.
 - Roughness (perceptual): dry .6-.92 by the scan minus tyre polish in the wheel tracks (damp bare aggregate .8-.9); film
-  .25-.45 damp, .06-.14 soaked; standing water .05 (+ unresolved rings). Far off, the share of the aggregate the water
+  .25-.45 damp, .08-.14 soaked; standing water .045-.07 (with unresolved rings). Soaked film and standing water do not
+  overlap, so the gloss alone tells them apart (the shared slope below). Far off, the share of the aggregate the water
   does not fill turns its tilts into roughness (no sparkle). Gloss = 1 - roughness (x (1 - .6 metal)). F0 .04 dry, .02
   under water.
 - Albedo: damp bare aggregate x .72, under a film x .42, under standing water x .33; oil drip lines in the lane centres;
   lighter polished tracks by day. Repairs: in some 31 m stretches a patch of newer (darker, or old and paler) asphalt
   over part of a lane with tar-sealed cut edges; in some 47 m stretches a crack sealed with tar wandering along a lane
   (tar: near-black, roughness .38 dry).
-- Normal: the scan's aggregate, flattened under water; the film follows 2-15 mm undulations; rain rings on standing water
-  (faint on the film); 6 mm wheel-track ruts and the gutter's running water in rain as road-space slopes turned into world
-  slopes with the screen Jacobians. Every band fades by the pixel's footprint before it can alias.
+- Normal: the scan's aggregate, flattened under water; then the water's slope from the final gloss through
+  `soraRealWaterSlope` (rain rings on standing water and, at .6, on the film; under a film the aggregate's tops and the
+  wind's ripple close up, 3-5 mm over 3.5-9 cm, which break each reflection into sharp fragments, and the 2-15 mm
+  undulations farther off), exactly what PIPELINE's
+  reflection pass computes from the gloss it reads back; plus the material's own 6 mm wheel-track ruts and the gutter's
+  running water in rain (road-space slopes turned into world slopes with the screen Jacobians). Every band fades by the
+  pixel's footprint before it can alias; the noise is the baked texture, read at the footprint's mip.
 - Markings in the shader (box-filtered, no ribbons, no z-fight): 15 cm edge lines at .945 w, the 5 m / 5 m dashed divider
   at .48 w, the yellow double centre line; 1986 ladder crossings (梯子型: bars plus rails across their ends, as Japan painted
   them before 1992) and stop lines from `PeriodCity.zebraCrossings()` through a 16 m bucket table (row 0), and the diamond
@@ -55,9 +61,15 @@ before.
 
 `decorateRealCover`: wet only where the face looks up (vertical risers and the poles sharing the kerb's material stay
 matte), filmed in patches while drying like the asphalt, own film roughness (gutter .22 with its running water, kerb
-granite .32, flags .3), porous darkening, faint undulation and rings. The kerb's walkway gets yellow warning blocks (two rows of 30 cm, 5 x 5 domes) at each crossing.
-`decorateRealRail`: zinc as metal (.82), spangle and white-rust patches, grime low, a rain film on faces that look up and
-beads on the rest; gloss at most .45.
+granite and flags .2, so the film mirrors the shop lights in fragments), porous darkening, the shared water slope from its gloss. Pavements are wet grey 1986 flags
+(`slabs`): the kerb's walkway granite kerb stones (.9 m) then 45 cm concrete flags (decorateKerb's running-bond tone off),
+the frontage urban-paving's own flags; each flag its own tone and a 0.4 degree tilt (reflections break flag by flag),
+joints that hold water first, sunken flags (a fifth) standing in water in a downpour, faded to their average where a
+flag spans few pixels (or the joints fade at speed); and worn low spots across the flags (1-2 m, no grid, about a
+tenth of the walkway) standing in water at any speed, gloss over .93, so rain rings land on them. The kerb's walkway gets yellow warning blocks (two rows of 30 cm, 5 x 5 domes) at each crossing.
+`decorateRealRail`: weathered zinc (albedo about .42) as metal (.75), spangle and white-rust patches, grime low, the
+folds that face down darker; wet, a film on the faces that look up (roughness .08-.2, still varied by the spangle) and
+beads on the rest; gloss .45 x (1 - roughness) up, .2 x on the faces toward the road.
 
 ## Live options (`window.__soraReal.configure('road', {...})`)
 
@@ -71,6 +83,8 @@ as a false colour), `ssrPreview` (1: sets PIPELINE's `realSsrOn` while the stub 
 - `setRealGroundSlope(REAL_GROUND_GLSL, realGroundUniforms)` once, in the RaceWorld constructor.
 - `updateRealGround(wetness, rain, time)` per frame from `world.ts`; it also reads the rain LIGHT registers with the
   pipeline (`realLight().rain`, last frame's), so no swap is needed at merge.
-- PIPELINE's reflection rays may call the 3-arg `soraRealGroundSlope(world, footprint, gloss)` (pooled = gloss > .9:
-  level water with rings; film: the undulations and faint rings) or the 2-arg form (basin-only estimate).
+- PIPELINE's reflection rays should call the 3-arg `soraRealGroundSlope(world, footprint, gloss)` with the gloss they
+  read (standing water gloss > .93: rings; film .55-.92: the aggregate, the undulations and rings at .6; under .45,
+  e.g. rails: none): that is the material's
+  own slope. The 2-arg form (a basin-only estimate, not the material's mask) stays until the pass switches.
 - NATURE's water uses `soraRealRipples` (rings: density ramps in from zero rain, the `ripples` option scales height).

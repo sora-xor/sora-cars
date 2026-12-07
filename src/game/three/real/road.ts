@@ -74,7 +74,6 @@ export function realRoadOptions(): RealRoadOptions {
     asphaltUniforms.soraRealAlbedo.value = values.albedo;
     asphaltUniforms.soraRealFilmF0.value = values.filmF0;
     debugUniform.soraRealDebugGloss.value = values.debugGloss;
-
   });
 }
 
@@ -230,12 +229,12 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       float sFromLane = min(abs(sAcross - sLane1), abs(sAcross - sLane2));
       float sRutQ = (sFromLane - .82) / .3, sOilQ = sFromLane / .38;
       float sRut = exp(-sRutQ * sRutQ);
-      float sOil = exp(-sOilQ * sOilQ) * (.55 + .45 * soraRGNoise(vec2(sAlong / 5.3, sAcross)));
+      float sOil = exp(-sOilQ * sOilQ) * (.55 + .45 * soraRGNoiseTex(vec2(sAlong / 5.3, sAcross), sFoot).w);
       float sGutter = smoothstep(sHalf - .7, sHalf - .05, sAcross);
 
       // The scan twice, at two scales and offsets blended by a 7 m field, so its cracks do not repeat in a grid.
       vec2 sScanB = vec2(soraRealRoad.x / 2.45 + .61, sAlong / 2.3 + .29);
-      float sBlend = smoothstep(.3, .7, soraRGNoise(sW.xz / 7.3 + 3.1));
+      float sBlend = smoothstep(.3, .7, soraRGNoiseTex(sW.xz / 7.3 + 3.1, sFoot / 7.3).x);
       vec3 sScan = vec3(.1);
       float sScanRough = .77;
       #ifdef USE_MAP
@@ -252,12 +251,12 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       float sPool = 0.;
       // The basin field only where water can stand at this level (its score reaches .62 at most).
       if (sWet >= .01 && sLowRest + .62 > sLevel) {
-        float sLow = .62 * soraRealBasin(sW.xz) + sLowRest;
+        float sLow = .62 * soraRealBasin(sW.xz, sFoot) + sLowRest;
         sPool = smoothstep(sLevel, sLevel + .035, sLow);
       }
       // A damp road dries in patches: each place is either filmed or bare aggregate (two looks, not one averaged
       // roughness), the filmed share rising with the wetness; the patch edges are filtered to the pixel.
-      float sDamp = soraRGNoise(sW.xz / 3.1 + 9.2);
+      float sDamp = soraRGNoiseTex(sW.xz / 3.1 + 9.2, sFoot / 3.1).w;
       float sEdge = .04 + .5 * sFoot / 3.1;
       float sFilm = smoothstep(-sEdge, sEdge, sDamp - 1.15 + 1.4 * smoothstep(.25, .95, sWet)) * step(.01, sWet);
       // Aggregate tops break through a thin film; a soaked road covers them.
@@ -286,20 +285,21 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
           float sFlowKeep = soraRGKeep(sFoot, .08) * sGutter * soraRealRain;
           if (sFlowKeep > 0.) {
             vec2 sFlowAt = vec2(soraRealRoad.x * 9., (sAlong - soraRealTime * .9) * 3.5);
-            sRoadSlope += soraRGNoiseGradient(sFlowAt) * vec2(9., 3.5) * .0016 * sFlowKeep;
+            sRoadSlope += soraRGNoiseTex(sFlowAt, sFoot * 9.).yz * vec2(9., 3.5) * .0016 * sFlowKeep;
           }
           // Under standing water the surface is the water's: the rut no longer tilts it.
           sSlope += sToWorld * sRoadSlope * (1. - sPool);
         }
       }
 
-      // Roughness (perceptual): dry .6-.92 by the scan, polished wheel tracks; damp .25-.45; soaked .10-.18; standing
-      // water .05-.09. The soaked film and the standing water do not overlap: the gloss alone tells them apart
-      // (road-glsl.ts soraRealWaterSlope, PIPELINE's reflections).
+      // Roughness (perceptual): dry .6-.92 by the scan, polished wheel tracks; damp .25-.45; soaked .08-.14 (low: the
+      // aggregate's slopes break the reflections into sharp fragments, not a blur); standing water .045-.07. The soaked
+      // film and the standing water do not overlap: the gloss alone tells them apart (road-glsl.ts soraRealWaterSlope,
+      // PIPELINE's reflections).
       float sDry = .6 + .32 * sScanRough - .1 * sRut;
       float sSoaked = smoothstep(.6, .95, sWet);
-      float sFilmRough = mix(.25 + .2 * sScanRough, .1 + .08 * smoothstep(.55, .95, sScanRough), sSoaked);
-      float sPoolRough = .05 + .04 * sRings.z;
+      float sFilmRough = mix(.25 + .2 * sScanRough, .08 + .06 * smoothstep(.55, .95, sScanRough), sSoaked);
+      float sPoolRough = .045 + .025 * sRings.z;
 
       // Albedo: the scan near-black when wet (porous asphalt), oil drip lines in the lanes, lighter tyre tracks. Bare
       // aggregate on a damp road is darker too (water held in its pores), without the film's shine.
@@ -526,7 +526,7 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
       float cFoot = max(length(dFdx(cW)), length(dFdy(cW)));
       vec3 cGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
       float cUp = smoothstep(.55, .85, cGeo.y);
-      float cDamp = soraRGNoise(cW.xz / 2.7 + 4.4);
+      float cDamp = soraRGNoiseTex(cW.xz / 2.7 + 4.4, cFoot / 2.7).w;
       // Like the asphalt, a drying pavement is filmed in patches (filtered to the pixel), not one averaged sheen.
       float cEdge = .04 + .5 * cFoot / 2.7;
       float cFilm = smoothstep(-cEdge, cEdge, cDamp - 1.15 + 1.4 * smoothstep(.25, .95, soraRealWet)) * step(.01, soraRealWet) * cUp;
@@ -625,7 +625,9 @@ function SLABS_GLSL(kind: 'kerb' | 'urban'): string {
       // Where a flag spans few pixels its puddle fades to the average (a fifth of the flags, half of each) so it cannot flicker.
       float sSoak = smoothstep(.82, 1., soraRealWet), sDetail = sKeep / max(sOn, 1e-3);
       float sSunk = step(soraPavingHash(sCell + 9.1), .2) * (1. - smoothstep(.3, .46, max(sIn.x, sIn.y)));
-      float sPuddle = sOn * sSoak * mix(.1, sSunk, sDetail);
+      // Worn low spots across the flags (1-2 m, no grid, so no travel fade): standing water at any speed, about a tenth.
+      float sLow = smoothstep(.72, .76, soraRGNoiseTex(cW.xz / 1.4 + vec2(3.7, -8.2), cFoot / 1.4).x + .04 * sSoak);
+      float sPuddle = sOn * ${kind === 'kerb' ? '(1. - sStone) * ' : ''}sSoak * max(sLow, mix(.1, sSunk, sDetail));
       float sJointWet = sJ * smoothstep(.25, .6, soraRealWet) * cUp;
       sPuddle = max(sPuddle * cUp, .8 * sJointWet);
       diffuseColor.rgb *= mix(1., .6, sPuddle);
@@ -641,6 +643,6 @@ function SLABS_GLSL(kind: 'kerb' | 'urban'): string {
 export const REAL_COVERS = {
   // Running water along the gutter; wet granite and concrete flags hold a film that mirrors the shop lights.
   gutter: { dry: .85, wet: .22, darken: .55, albedo: .8, key: 'gutter' },
-  kerb: { dry: .82, wet: .32, darken: .58, albedo: .78, key: 'kerb', tactile: true, slabs: 'kerb' },
-  paving: { dry: .9, wet: .3, darken: .55, key: 'paving', slabs: 'urban' },
+  kerb: { dry: .82, wet: .2, darken: .58, albedo: .78, key: 'kerb', tactile: true, slabs: 'kerb' },
+  paving: { dry: .9, wet: .2, darken: .55, key: 'paving', slabs: 'urban' },
 } as const satisfies Record<string, RealCover>;
