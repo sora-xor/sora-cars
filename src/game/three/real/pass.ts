@@ -252,6 +252,30 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
 
   const drawingBuffer = new THREE.Vector2();
   const savedViewport = new THREE.Vector4(), savedScissor = new THREE.Vector4();
+  /**
+   * An offscreen caller's effective viewport and scissor (review 3 #18): three applies a bound target's own viewport,
+   * scissor and scissor test, so a setViewport / setScissor / setScissorTest the caller made after binding its target
+   * would not survive the pass's final rebind. Saved only for a bound target (the race draws to the canvas).
+   */
+  const offscreen = { viewport: new THREE.Vector4(), scissor: new THREE.Vector4(), scissorTest: false, scissorKnown: false };
+  const restored = new THREE.Vector4();
+  function saveOffscreen(target: THREE.WebGLRenderTarget) {
+    renderer.getCurrentViewport(offscreen.viewport);
+    // three keeps no getter for the effective scissor: the context's (a state query, no GPU wait); none while lost.
+    const gl = renderer.getContext();
+    const box = gl.getParameter(gl.SCISSOR_BOX) as Int32Array | null;
+    offscreen.scissorKnown = box !== null && box.length === 4;
+    if (offscreen.scissorKnown) { offscreen.scissor.fromArray(box!); offscreen.scissorTest = gl.isEnabled(gl.SCISSOR_TEST); }
+    else { offscreen.scissor.copy(target.scissor); offscreen.scissorTest = target.scissorTest; }
+  }
+  /** After the rebind: the caller's overrides, in its target's pixels (independent of the canvas's pixel ratio). */
+  function restoreOffscreen(target: THREE.WebGLRenderTarget) {
+    const ratio = renderer.getPixelRatio();
+    if (!offscreen.viewport.equals(target.viewport)) renderer.setViewport(restored.copy(offscreen.viewport).divideScalar(ratio));
+    if (!offscreen.scissorKnown) return;
+    if (!offscreen.scissor.equals(target.scissor)) renderer.setScissor(restored.copy(offscreen.scissor).divideScalar(ratio));
+    if (offscreen.scissorTest !== target.scissorTest) renderer.setScissorTest(offscreen.scissorTest);
+  }
   const savedClearColor = new THREE.Color();
   const euler = new THREE.Euler(), rotation = new THREE.Matrix4();
   // Dynamic resolution: one TIME_ELAPSED query per frame where the browser has the timer (never Safari), read a few
@@ -714,6 +738,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       renderer.getClearColor(savedClearColor);
       renderer.getViewport(savedViewport);
       renderer.getScissor(savedScissor);
+      if (savedTarget) saveOffscreen(savedTarget);
       const resized = resize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
       renderer.getDrawingBufferSize(drawingBuffer);
       if (drawingBuffer.x !== outputWidth || drawingBuffer.y !== outputHeight || renderer.getPixelRatio() !== 1) {
@@ -728,12 +753,14 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
         draw(scene, camera, time);
       } finally {
         frameTimer.end();
-        // The canvas's viewport and scissor first (three applies them to whatever is bound), the caller's target last.
+        // The canvas's viewport and scissor first (three applies them to whatever is bound), the caller's target last,
+        // then an offscreen caller's own overrides on it.
         renderer.setRenderTarget(null);
         renderer.setViewport(savedViewport);
         renderer.setScissor(savedScissor);
         renderer.setScissorTest(savedScissorTest);
         renderer.setRenderTarget(savedTarget, savedCubeFace, savedMipmapLevel);
+        if (savedTarget) restoreOffscreen(savedTarget);
         renderer.setClearColor(savedClearColor, savedClearAlpha);
         renderer.autoClear = savedAutoClear;
         renderer.xr.enabled = savedXrEnabled;

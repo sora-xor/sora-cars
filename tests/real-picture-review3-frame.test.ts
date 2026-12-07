@@ -262,3 +262,47 @@ test('review 3 #17: a new course discards the GPU times the old one left queued'
     for (let i = 0; i < 30; i++) assert.deepEqual(frame(), { scale: 1, reflections: true }, `frame ${i} after the new course`);
   } finally { pass.dispose(); }
 });
+
+test('review 3 #18: the real pass gives an offscreen caller back its viewport and scissor overrides', async () => {
+  const { createRealPass } = await loadPass();
+  const { renderer, state } = passRenderer();
+  const pass = createRealPass(renderer), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const target = new THREE.WebGLRenderTarget(64, 64), own = new THREE.WebGLRenderTarget(64, 64);
+  own.viewport.set(4, 4, 32, 32); own.scissor.set(6, 6, 20, 20); own.scissorTest = true;
+  const v = new THREE.Vector4();
+  /** The bound target, the effective state and the canvas's own values. */
+  const snapshot = () => ({
+    target: renderer.getRenderTarget(),
+    gl: { viewport: state.gl.viewport.toArray(), scissor: state.gl.scissor.toArray(), scissorTest: state.gl.scissorTest },
+    canvas: { viewport: renderer.getViewport(v).toArray(), scissor: renderer.getScissor(v).toArray(), scissorTest: renderer.getScissorTest() },
+  });
+  const canvas = (test: boolean) => {
+    renderer.setRenderTarget(null); renderer.setViewport(0, 0, 1280, 720); renderer.setScissor(0, 0, 1280, 720); renderer.setScissorTest(test);
+  };
+  const render = () => pass.render(scene, camera, 1280, 720, 0);
+  try {
+    // Codex's case: a 64 x 64 target bound, then an 8 x 8 viewport (and a scissor) set on it.
+    canvas(false);
+    renderer.setRenderTarget(target); renderer.setViewport(0, 0, 8, 8); renderer.setScissor(2, 2, 4, 4); renderer.setScissorTest(true);
+    let before = snapshot();
+    assert.deepEqual(before.gl, { viewport: [0, 0, 8, 8], scissor: [2, 2, 4, 4], scissorTest: true });
+    render();
+    assert.deepEqual(snapshot(), before, 'the overrides survive the pass');
+    // Only the viewport overridden.
+    canvas(false);
+    renderer.setRenderTarget(target); renderer.setViewport(0, 0, 8, 8);
+    before = snapshot(); render();
+    assert.deepEqual(snapshot(), before, 'a viewport override alone');
+    // No override: the target's own viewport and scissor, never the canvas's (whose scissor test is on here).
+    for (const bound of [target, own]) {
+      canvas(true);
+      renderer.setRenderTarget(bound);
+      before = snapshot(); render();
+      assert.deepEqual(snapshot(), before, `the target's own state (${bound === own ? 'its own viewport and scissor' : 'the defaults'})`);
+    }
+    // The canvas, as before: its own viewport and scissor.
+    canvas(true); renderer.setViewport(10, 20, 640, 360); renderer.setScissor(5, 5, 100, 100);
+    before = snapshot(); render();
+    assert.deepEqual(snapshot(), before, 'the canvas');
+  } finally { pass.dispose(); target.dispose(); own.dispose(); }
+});
