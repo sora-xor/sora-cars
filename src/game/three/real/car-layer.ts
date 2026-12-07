@@ -89,13 +89,18 @@ export function ssrLampCarry(lampPixels: number, ndcX: number, ndcY: number, ssr
   return Math.min(1, ssr) * THREE.MathUtils.smoothstep(lampPixels, 3, 10) * edge;
 }
 
-/** The tone map (0 Neutral, 1 ACES, 2 AgX) and exposure the layer finishes under; pure apart from the live options. */
+/**
+ * The tone map (0 Neutral, 1 ACES, 2 AgX) the layer finishes under, the exposure it finishes at (`finish`: the
+ * pipeline's, or `cars.exposure` to light the cars brighter or darker) and the exposure the frame's one tone map applies
+ * (`frame`, which the export divides out so each cell lands on its finished colour). Pure apart from the live options.
+ */
 export function layerToneAndExposure(rendererExposure: number, options: Pick<CarsOptions, 'exposure'> = carsOptions,
-  pipeline: Partial<Record<'tone' | 'exposure', number>> = pipelineValues, lightExposure = realLight().exposure): { tone: number; exposure: number } {
+  pipeline: Partial<Record<'tone' | 'exposure', number>> = pipelineValues, lightExposure = realLight().exposure):
+  { tone: number; finish: number; frame: number } {
   const tone = pipeline.tone === undefined ? 0 : Math.min(2, Math.max(0, Math.round(pipeline.tone)));
-  const exposure = options.exposure > 0 ? options.exposure
-    : pipeline.tone === undefined ? rendererExposure : lightExposure * (pipeline.exposure ?? 1);
-  return { tone, exposure: Number.isFinite(exposure) && exposure > 0 ? exposure : 1 };
+  const frameExposure = pipeline.tone === undefined ? rendererExposure : lightExposure * (pipeline.exposure ?? 1);
+  const frame = Number.isFinite(frameExposure) && frameExposure > 0 ? frameExposure : 1;
+  return { tone, finish: options.exposure > 0 ? options.exposure : frame, frame };
 }
 const TONE_NAMES = ['neutral', 'aces', 'agx'] as const;
 
@@ -236,7 +241,7 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
 const EXPORT_FRAGMENT = /* glsl */ `
 uniform float layerExposure;
 uniform int layerTone;           // the tone map the cells were finished under: 0 Neutral, 1 ACES, 2 AgX (three's curves)
-uniform vec4 layerLamp;          // x tail radiance, y brake radiance, z bulb gain, w 1 at night .. day share
+uniform vec4 layerLamp;          // x tail radiance, y brake radiance (both at this hour, lampRadiance), z bulb gain, w gain
 uniform vec4 layerBraking[2];    // per mover slot (8): braking 0/1
 uniform int layerGlassReach;
 uniform float layerInhabitants;
@@ -244,12 +249,16 @@ layout(location = 0) out vec4 outColour;
 layout(location = 1) out vec4 outRadiance;
 layout(location = 2) out vec4 outDepth;
 vec3 layerLinear(vec3 c) { return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(vec3(.04045), c)); }
-/** Inverse of THREE.NeutralToneMapping (ignoring its slight highlight desaturation), as painted-sky.ts raceRadiance. */
+/** Inverse of THREE.NeutralToneMapping: its highlight desaturation and peak compression undone, then its toe. */
 vec3 neutralInverse(vec3 color) {
   color = min(color, vec3(.995));
-  float peak = max(color.r, max(color.g, color.b));
-  if (peak > .76) color *= (.0576 / (1. - peak) + .52) / peak;
-  float floorLevel = min(color.r, min(color.g, color.b));
+  float newPeak = max(color.r, max(color.g, color.b));
+  if (newPeak > .76) {
+    float peak = .0576 / (1. - newPeak) + .52;
+    float g = 1. - 1. / (.15 * (peak - newPeak) + 1.);
+    color = (color - g * newPeak) / (1. - g) * (peak / newPeak);
+  }
+  float floorLevel = max(min(color.r, min(color.g, color.b)), 0.);
   color += floorLevel < .04 ? .4 * sqrt(floorLevel) - floorLevel : .04;
   return color;
 }
@@ -260,7 +269,7 @@ vec3 acesInverse(vec3 color) {
   vec3 y = clamp(inverse(outputMat) * min(color, vec3(.995)), 0., 1.);
   vec3 a = 1. - .983729 * y, b = .0245786 - .432951 * y, c = -(.000090537 + .238081 * y);
   vec3 v = (-b + sqrt(max(b * b - 4. * a * c, vec3(0.)))) / (2. * a);
-  return max(inverse(inputMat) * v * .6, vec3(0.));
+  return inverse(inputMat) * v * .6;
 }
 vec3 agxContrast(vec3 x) {
   vec3 x2 = x * x, x4 = x2 * x2;
@@ -282,7 +291,7 @@ vec3 agxInverse(vec3 color) {
     lo = mix(lo, mid, below); hi = mix(mid, hi, below);
   }
   vec3 ev = (lo + hi) * .5 * (4.026069 + 12.47393) - 12.47393;
-  return max(inverse(srgbToRec2020) * (inverse(inset) * exp2(ev)), vec3(0.));
+  return inverse(srgbToRec2020) * (inverse(inset) * exp2(ev));
 }
 /** A finished cell's display colour back to scene-linear radiance at the layer's exposure. */
 vec3 layerRadiance(vec3 display) {
@@ -405,6 +414,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
 
   // The contact shadows live in the world pass (added to the scene on the first render, placed by hideForWorld).
   const shadows = new CarContactShadows();
+  shadows.mesh.visible = false;
   let shadowScene: THREE.Scene | null = null;
   let movers: THREE.Object3D[] = [];
   /** The inhabitants the last plan found (tagged `userData.pixelInhabitant`), drawn in the layer while `inhabitants` is on. */
@@ -459,8 +469,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     const braking = exportUniforms.layerBraking.value;
     for (let i = 0; i < 8; i++) braking[i >> 2]!.setComponent(i & 3, inputs.braking[i] ? 1 : 0);
     const n = THREE.MathUtils.clamp(inputs.night, 0, 1);
-    exportUniforms.layerLamp.value.set(Math.max(0, options.lampTail), Math.max(0, options.lampBrake), Math.max(0, options.lampBulb),
-      THREE.MathUtils.lerp(Math.max(0, options.lampDay), 1, n));
+    // The same levels the streaks and spray read (lampRadiance): tail and brake at this hour.
+    exportUniforms.layerLamp.value.set(lampRadiance(n, 0, options), lampRadiance(n, 1, options), Math.max(0, options.lampBulb), 1);
     exportUniforms.layerGlassReach.value = Math.max(1, Math.min(64, Math.round(options.glassDepthReach)));
     exportUniforms.layerInhabitants.value = options.inhabitants > 0 ? 1 : 0;
   }
@@ -478,25 +488,25 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       plan = next.hide; inhabitants = next.inhabitants;
       planScene = scene; planChildren = scene.children.length; planFrame = frames; planInhabitants = withInhabitants;
     }
-    const hidden: THREE.Object3D[] = [];
-    for (const object of plan) if (object.visible) { object.visible = false; hidden.push(object); }
-    const background = scene.background;
-    const autoShadows = renderer.shadowMap.autoUpdate, shadowsNeeded = renderer.shadowMap.needsUpdate;
-    const clearAlpha = renderer.getClearAlpha();
-    renderer.getClearColor(savedClear);
     const finish = layerToneAndExposure(renderer.toneMappingExposure);
-    exportUniforms.layerExposure.value = finish.exposure;
+    exportUniforms.layerExposure.value = finish.frame;
     if (finish.tone !== exportUniforms.layerTone.value) {
       exportUniforms.layerTone.value = finish.tone;
       pass.configure({ toneMapping: TONE_NAMES[finish.tone] });
     }
+    const hidden: THREE.Object3D[] = [];
+    const background = scene.background;
+    const autoShadows = renderer.shadowMap.autoUpdate, shadowsNeeded = renderer.shadowMap.needsUpdate;
+    const clearAlpha = renderer.getClearAlpha();
+    renderer.getClearColor(savedClear);
     const savedExposure = renderer.toneMappingExposure;
     let pending: Promise<void> | null = null;
     try {
+      for (const object of plan) if (object.visible) { object.visible = false; hidden.push(object); }
       scene.background = null;
       renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = false;
       renderer.setClearColor(0x000000, 0);
-      renderer.toneMappingExposure = exportUniforms.layerExposure.value;
+      renderer.toneMappingExposure = finish.finish;
       if (compile) pending = pass.prepare(scene, layerCamera, width, height, time);
       else pass.render(scene, layerCamera, width, height, time);
     } finally {
@@ -514,12 +524,13 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     setMovers(objects) { movers = [...objects]; pass.setMovers(objects); plan = null; },
     setExtras(objects) { extras = [...objects]; plan = null; },
     hideForWorld() {
+      // The contact shadows draw in the world pass only (never in the shadow maps, never in another picture's frame).
       shadows.setStrength(options.shadow);
-      shadows.mesh.visible = options.shadow > 0;
-      if (shadowScene && options.shadow > 0) shadows.update(movers);
+      shadows.mesh.visible = shadowScene !== null && options.shadow > 0;
+      if (shadows.mesh.visible) shadows.update(movers);
       const hidden: THREE.Object3D[] = [];
       for (const object of layerObjects()) if (object.visible) { object.visible = false; hidden.push(object); }
-      return () => { for (const object of hidden) object.visible = true; };
+      return () => { shadows.mesh.visible = false; for (const object of hidden) object.visible = true; };
     },
     render(scene, camera, width, height, time) {
       const w = Math.max(1, Math.round(width > 0 ? width : 1)), h = Math.max(1, Math.round(height > 0 ? height : 1));
@@ -531,6 +542,11 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     },
     async prepare(scene, camera, width, height, time) {
       await draw(scene, camera, width, height, time, true);
+      // The pipeline's warm-up also runs the ordinary render with every draw replaced by a compile, which marks the
+      // pass's palette lookup written when it never was: mark it dirty again (a weight nudged and restored).
+      const weight = pass.options().lightnessWeight;
+      pass.configure({ lightnessWeight: weight + 1e-3 });
+      pass.configure({ lightnessWeight: weight });
     },
     resetHistory() { pass.resetHistory(); },
     dispose() { shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose(); },
