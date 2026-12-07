@@ -133,3 +133,57 @@ test('C2: the real picture\'s autumn verges leave out the plate shrubs and keep 
     assert.deepEqual(pixel.leaves, pixelMerged.leaves); assert.deepEqual(pixel.plants, pixelMerged.plants);
   } finally { REAL_VERGE.shrubs = 0; setPicture('pixel'); }
 });
+
+test('E1: the real picture\'s lamp lens glows with its fixture and is dark by day; the other pictures keep the palette lens', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const never = () => new Promise(() => undefined);
+  const context = new Proxy({} as Record<string | symbol, unknown>, {
+    get: (target, key) => key in target ? target[key] : key === 'measureText' ? () => ({ width: 8 })
+      : key === 'getImageData' || key === 'createImageData' ? (...a: number[]) => {
+        const w = a.length >= 4 ? a[2]! : a[0]!, h = a.length >= 4 ? a[3]! : a[1]!;
+        return { width: w, height: h, data: new Uint8ClampedArray(Math.max(1, w * h * 4)) };
+      }
+      : key === 'createLinearGradient' || key === 'createRadialGradient' || key === 'createPattern' ? () => ({ addColorStop() {} }) : () => undefined,
+    set: (target, key, value) => { target[key] = value; return true; },
+  });
+  const canvas = () => ({ width: 1, height: 1, style: {}, getContext: () => context, addEventListener() {}, toDataURL: () => '' });
+  const globals = globalThis as { document?: unknown; Image?: unknown }, saved = { document: globals.document, Image: globals.Image };
+  globals.document = { createElement: canvas, createElementNS: canvas, fonts: { load: never, ready: never() } };
+  globals.Image = class { src = ''; width = 0; height = 0; onload: unknown = null; onerror: unknown = null; addEventListener() {} removeEventListener() {} decode() { return never(); } };
+  const { runnerImport } = await import('vite'), { fileURLToPath } = await import('node:url');
+  const { module: { createStreetLamp, realLampLensGlow, REAL_LAMP_LENS, LAMP_LENS_FULL, realLight, setPicture } } =
+    await runnerImport<typeof import('./helpers/look-scenery')>(fileURLToPath(new URL('./helpers/look-scenery.ts', import.meta.url)));
+  const lens = (lamp: THREE.Group) => {
+    const lit = lamp.children.map(child => (child as THREE.Mesh).material as THREE.MeshStandardMaterial).filter(m => m.emissive.getHex() === 0xff9d45);
+    assert.equal(lit.length, 1, 'one amber lens'); return lit[0]!;
+  };
+  const glowAt = (material: THREE.MeshStandardMaterial, cd: number) => {
+    realLight.lamps.intensity = cd;
+    material.onBeforeRender({} as THREE.WebGLRenderer, {} as THREE.Scene, {} as THREE.Camera, {} as THREE.BufferGeometry, {} as THREE.Object3D, {} as THREE.Group);
+    return material.emissiveIntensity;
+  };
+  const savedIntensity = realLight.lamps.intensity;
+  try {
+    setPicture('pixel');
+    const palette = lens(createStreetLamp());
+    assert.notEqual(palette.name, 'real-street-lamp-lens');
+    for (const cd of [0, 480]) assert.equal(glowAt(palette, cd), 5, 'the pixel lens is lit whatever the hour, as merged');
+    setPicture('real');
+    const real = lens(createStreetLamp());
+    assert.equal(real.name, 'real-street-lamp-lens'); assert.notEqual(real, palette);
+    assert.equal(lens(createStreetLamp()), real, 'one lens material shared by every real lamp');
+    // The night (420-480 cd) and dusk (400 cd) keys light it fully; it fades with the lamps and is dark by day (0 cd).
+    assert.equal(LAMP_LENS_FULL, 400);
+    assert.deepEqual([0, 200, 400, 420, 480].map(cd => glowAt(real, cd)), [0, 2.5, 5, 5, 5]);
+    assert.equal(realLampLensGlow(Number.NaN), 0); assert.equal(realLampLensGlow(-3), 0);
+    REAL_LAMP_LENS.follow = 0;
+    assert.equal(glowAt(real, 0), 5, '`follow` 0: lit by day, as merged');
+    REAL_LAMP_LENS.follow = 1;
+    // The palette's lens is untouched by the real lens's day.
+    glowAt(real, 0); assert.equal(palette.emissiveIntensity, 5);
+    setPicture('clean'); assert.equal(lens(createStreetLamp()), palette, 'the clean picture shares the pixel lamp');
+  } finally {
+    REAL_LAMP_LENS.follow = 1; realLight.lamps.intensity = savedIntensity; setPicture('pixel');
+    globals.document = saved.document; globals.Image = saved.Image;
+  }
+});

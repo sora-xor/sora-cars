@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { canopyDepthMaterial } from './canopy-gaps';
 import { scannedSurface } from './surfaces';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { isRealPicture } from './graphics';
+import { realLight } from './real/light-state';
 
 /** Meter-scale architecture with scanned surfaces. Frontages face -Z; origins are at ground level. */
 type Random = () => number;
@@ -807,7 +809,8 @@ export function createApartment(seed: number): THREE.Group {
 
 const buildingTemplates = new Map<number, THREE.Group>();
 const treeTemplates = new Map<string, THREE.Group>();
-let lampTemplate: THREE.Group | undefined;
+/** The street lamp per picture family (round 26 review: the real picture's lens is its own material, realLampLens). */
+const lampTemplates = new Map<boolean, THREE.Group>();
 let signTemplate: THREE.Group | undefined;
 const flagMaterials = new WeakMap<THREE.Texture, THREE.MeshStandardMaterial>();
 const shopMaterials = new Map<number, THREE.MeshStandardMaterial>();
@@ -1056,19 +1059,46 @@ export function setFloweringCrown(tree: THREE.Group, maple: boolean): void {
   if (crown) tree.traverse(object => { if (object.userData.canopy) (object as THREE.Mesh).geometry = crown!; });
 }
 
+/**
+ * The real picture's street-lamp lens (critique 3's E1): the palette's amber lamp face, its emission following the
+ * fixture's own intensity as LIGHT sets it each frame (real/light-state.ts `lamps.intensity`, cd): full from
+ * LAMP_LENS_FULL up (every night key and the dusk key light their lamps at 400-480 cd), fading with them toward
+ * sunrise and dark by day, when the lamps are off (it drew a cream-white underside on every lamp in the sun). Unlit,
+ * its glass still takes the daylight. `follow` 0 keeps it lit whatever the hour, as merged (for A/B captures).
+ */
+export const REAL_LAMP_LENS = { follow: 1 };
+export const LAMP_LENS_FULL = 400;
+let realLens: THREE.MeshStandardMaterial | undefined;
+/** The lens's emission for a fixture intensity (cd): the palette's 5 at night, none with the lamps off. */
+export function realLampLensGlow(intensity: number): number {
+  const level = REAL_LAMP_LENS.follow > 0 ? Math.min(Math.max(Number.isFinite(intensity) ? intensity : 0, 0) / LAMP_LENS_FULL, 1) : 1;
+  return materials().light.emissiveIntensity * level;
+}
+/** One shared lens material for the real picture's lamps (made on first real use). */
+export function realLampLens(): THREE.MeshStandardMaterial {
+  if (realLens) return realLens;
+  const lens = realLens = materials().light.clone();
+  lens.name = 'real-street-lamp-lens';
+  lens.onBeforeRender = () => { lens.emissiveIntensity = realLampLensGlow(realLight.lamps.intensity); };
+  return lens;
+}
+
 export function createStreetLamp(): THREE.Group {
-  if (!lampTemplate) {
+  const real = isRealPicture();
+  let template = lampTemplates.get(real);
+  if (!template) {
     const m = materials();
     const batch = new Batch();
     batch.add(new THREE.CylinderGeometry(0.13, 0.21, 0.55, 8), m.metal, new THREE.Vector3(0, 0.275, 0));
     batch.branch(m.metal, new THREE.Vector3(0, 0.4, 0), new THREE.Vector3(0, 6.4, 0), 0.085, 0.055, 8);
     batch.cable(m.metal, [new THREE.Vector3(0, 6.25, 0), new THREE.Vector3(0, 6.8, -0.25), new THREE.Vector3(0, 6.93, -0.9), new THREE.Vector3(0, 6.76, -1.32)], 0.057);
     batch.box(m.metal, 0.42, 0.17, 0.72, 0, 6.71, -1.28);
-    batch.box(m.light, 0.33, 0.035, 0.58, 0, 6.615, -1.28);
-    lampTemplate = batch.finish('painted-street-lamp');
-    lampTemplate.userData.lightPosition = [0, 6.58, -1.28];
+    batch.box(real ? realLampLens() : m.light, 0.33, 0.035, 0.58, 0, 6.615, -1.28);
+    template = batch.finish('painted-street-lamp');
+    template.userData.lightPosition = [0, 6.58, -1.28];
+    lampTemplates.set(real, template);
   }
-  return lampTemplate.clone();
+  return template.clone();
 }
 
 const signPanelGeometry = new THREE.BoxGeometry(1, 1, 1);
