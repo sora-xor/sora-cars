@@ -3,10 +3,13 @@ import * as THREE from 'three';
 /** Three r186 exposes completion per program, including multiple variants of one material. */
 export interface ReadyShaderProgram { readonly usedTimes?: number; isReady(): boolean }
 
-/** Do not query link logs/uniforms until every compiled variant reports completion. */
-export async function waitForShaderPrograms(programs: readonly ReadyShaderProgram[]): Promise<void> {
+/**
+ * Do not query link logs/uniforms until every compiled variant reports completion. `cancelled` ends the wait (review 3
+ * #2: a lost context never completes a program, so a disposed world's warm-up polled it, and kept the world, for ever).
+ */
+export async function waitForShaderPrograms(programs: readonly ReadyShaderProgram[], cancelled = () => false): Promise<void> {
   const pending = new Set(programs);
-  while (pending.size) {
+  while (pending.size && !cancelled()) {
     // Releasing the final material deletes the GL program, even while a previous course is warming.
     for (const program of pending) if (program.usedTimes === 0 || program.isReady()) pending.delete(program);
     if (pending.size) await new Promise(resolve => setTimeout(resolve, 10));

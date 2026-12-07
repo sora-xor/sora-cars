@@ -53,7 +53,7 @@ const g = globalThis as Record<string, unknown>;
 g.document = {
   fonts: { load: () => Promise.resolve([]), ready: Promise.resolve() },
   createElement: () => {
-    const canvas: Record<string, unknown> = { width: 1, height: 1, style: {}, ...listeners, setAttribute() {}, toDataURL: () => '' };
+    const canvas: Record<string, unknown> = { width: 1, height: 1, style: {}, dataset: {}, ...listeners, setAttribute() {}, toDataURL: () => '' };
     canvas.getContext = (kind: string) => kind === '2d' ? fake2d() : kind === 'webgl2' ? fakeGl(canvas) : null;
     return canvas;
   },
@@ -147,5 +147,22 @@ test('a disposed world releases the understory and the cars that arrive late, an
   assert.deepEqual(world.cars, placeholders);
   assert.equal(world.cityBatch, undefined, 'no city blocks batched');
   assert.deepEqual(LOADS.map(key => output.dataset[key]), ['loading', 'loading', 'loading', 'loading']);
+  offline(); await settled();
+});
+
+test('disposing a world ends its warm-up\'s wait for a program its lost context never completes (review 3 #2)', async t => {
+  quiet(t);
+  life.setPicture('pixel'); life.setDrawablePictures(null); harness.layouts = () => true;
+  const world = build();
+  // The last first-use step of a course's warm-up (readyForDrawing), waiting for a program the driver still links.
+  let recovered = false;
+  world.renderer.info.programs = [{ usedTimes: 1, isReady: () => recovered, getUniforms() {} }];
+  const warming = world.readyForDrawing([], world.warmGeneration);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  world.dispose();
+  try {
+    const outcome = await Promise.race([warming.then(() => 'ended'), new Promise(resolve => setTimeout(resolve, 3000, 'still polling'))]);
+    assert.equal(outcome, 'ended', 'the disposed world is not kept alive on a 10 ms timer');
+  } finally { recovered = true; }
   offline(); await settled();
 });

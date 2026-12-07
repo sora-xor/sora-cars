@@ -1278,7 +1278,8 @@ export class RaceWorld {
     // compileAsync tracks material.currentProgram. A later reflection/shadow
     // variant can replace that pointer while an earlier variant still links.
     // Wait on every actual program before a first-use info-log query can block.
-    await waitForShaderPrograms(programs as unknown as ReadyShaderProgram[]);
+    await waitForShaderPrograms(programs as unknown as ReadyShaderProgram[], () => generation !== this.warmGeneration);
+    if (generation !== this.warmGeneration) return;
     const tasks: (() => void)[] = [...programs.map(program => () => {
       // This idle slice can run after the owning course and its last material have been disposed.
       if (program.usedTimes > 0) program.getUniforms();
@@ -1356,6 +1357,8 @@ export class RaceWorld {
     if (this.disposed) return;
     this.disposed = true;
     (this as unknown as { output: HTMLCanvasElement }).output = document.createElement('canvas');
+    // Review 3 #2: its warm-up stops, whatever its lost context still links.
+    this.invalidateShaderWarmup();
     // A real world's light rig changed values every world shares (the bounce fill, the shop pools, the lamp profile, the
     // published camera): put them back as switching away in place does (real/light.ts release), or the next world,
     // pixel or clean, draws its walls and pavements under the real picture's light.

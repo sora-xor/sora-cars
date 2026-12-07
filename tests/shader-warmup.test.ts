@@ -138,3 +138,19 @@ test('a program released during compilation is never queried through its deleted
   await preparation;
   assert.equal(checks, 1);
 });
+
+test('a cancelled wait ends, though a lost context never completes its program (review 3 #2)', async () => {
+  // A lost context's completion query never succeeds, and nothing releases the program of a disposed world.
+  let cancelled = false, recovered = false, checks = 0;
+  const program = { usedTimes: 1, isReady: () => { checks++; return recovered; } };
+  const preparation = waitForShaderPrograms([program], () => cancelled);
+  setTimeout(() => { cancelled = true; }, 30);
+  try {
+    const outcome = await Promise.race([preparation.then(() => 'ended'),
+      new Promise(resolve => setTimeout(resolve, 3000, 'still polling'))]);
+    assert.equal(outcome, 'ended');
+    const after = checks;
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(checks, after, 'and the driver is not queried again');
+  } finally { recovered = true; }
+});
