@@ -41,8 +41,12 @@ stays.
   (the meshes, points, lines and sprites on its camera's layers, without the cars, which the car layer prepares), with
   the scene's lights for that camera.
 - Proofs: `scripts/real-picture-switch.mjs` (`mask`: hides the float extensions from `getExtension`; `switch`: a
-  switched frame against a fresh load of the destination picture; `startup`: the old pictures' ready time and
-  program/draw counts against another build).
+  switched frame against the destination picture drawn in the same page, `--to rebuild,real,pixel`; `startup`: the old
+  pictures' ready time and program/draw counts against another build). Judge a switched world against a rebuilt world
+  of the same picture (`rebuild`), never against the page's first world: that one's pixel pass carries the live race's
+  ground scroll and history (8.67% of the pixel frame at threshold 12 against any newly built pixel world, with no real
+  world between). The chase camera's eased envelopes are reset before the frozen draws (`--raw`, `--views` for
+  digging).
 
 ## Contracts for the other areas
 
@@ -130,6 +134,16 @@ replay at 1080p (pipe-cpu-h, before the cuts): real 11.3 ms median / 15.0 p95, p
 the local probe 2.9, scene matrices 1.3, world pass 1.9, shadow pass 1.7 (0.9 of it the shadow maps), the car layer
 about 1.5, late layer 0.3, all fullscreen passes 0.4, the 2D hand-off 0.04. Cuts in: probe face every second frame
 (real picture), shadow maps without the walk, the instanced batches as rigid scenery (`RaceWorld.rigidBatches`).
+
+## Not shipped: ambient occlusion (round 26)
+
+A depth-only occlusion on the world's ambient light (half resolution, eight samples about the depth normal, a
+depth-aware blur, read a frame late through reprojection) cost 2.4-3.0 ms GPU at 1080p (nara-1986:0:0.5 2.43
+[1.06, 3.00], tokyo:1:0.9 2.99 [0.93, 3.40], paired, null within +-0.3) against a 0.4 ms budget. The materials'
+lookups were free (passes drawn, lookups off: -0.24 / -0.23 ms); moving the three passes to the end of the frame still
+cost 2.59 ms, and an eighth of the rows saved nothing: a fixed cost of the passes on ANGLE Metal, not shading. Dropped.
+The attempt: branch `claude/r26-pipeline-ao-attempt` (951a7baf) and `output/r26/pipeline/ao-dropped/` (v2 patch:
+per-vertex reprojection, early fetch, ping-pong outputs, alpha-cut materials excluded, picture-conditional compile).
 
 ## Measuring
 
