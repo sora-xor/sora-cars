@@ -27,9 +27,9 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   bisection of its contrast polynomial) and divides by the exposure: the frame's one tone map lands every car cell on
   its finished colour (white balance and bloom aside) while the car sits in the world's light
   (`layerToneAndExposure`).
-- **Lamps.** Rear-lens cells (car feature 1) get real radiance (`lampRadiance`: tail at night, brake, a share by day;
-  bulbs hotter), graded by the tone the finish drew (the lit lens tone full, its shade tone about a third), so a lamp
-  block keeps its drawn inner structure in the bloom.
+- **Lamps.** Rear-lens cells (car feature 1) keep the colour the finish drew (deep red housings, one or two hot bulb
+  cells), lifted a little under braking. Lamp light lives in the radiance output and around the car, not in the
+  cells: `lampRadiance` (tail at night, brake, a share by day) drives the reflections, the glow and the spray.
 - **Output** (`CarLayerOutput`, car-contract.ts): `color` premultiplied linear HDR + coverage, `radiance` the cell's lit
   radiance before the pixel finish (smooth HDR body and lamps, for reflection rays), `depth` r = positive view depth
   along the camera axis in metres (glass takes the depth of the body around it), g = car slot + 1, b = kind.
@@ -37,18 +37,31 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   cell, depth-tested against the world (2 % + 5 cm bias): a rail in front of a car covers part of a chunky cell.
   `carLayerRadianceAt` and `carLayerDistanceAt` serve the reflection trace: the layer's GLSL defines
   `CAR_LAYER_RADIANCE`, and the pipeline's trace buffer then takes the cars' pre-quantization radiance (smooth body
-  light, the lamps' real HDR red) where they cover it, so the wet road mirrors the lamps as light, not as palette.
+  light) where they cover it. One owner per receiver: with `cars.lampReflect` 0 (default) the trace sees a lens at its
+  finished colour and the analytic streak owns the lamp's return from the wet road, so a lamp is never mirrored twice.
 
 ## Around the cars (world pass and late layer)
 
-- **Contact shadows** (`real/car-shadows.ts`): one instanced draw of soft rounded-rectangle occluders on the road under
-  the cars, multiplying the colour and leaving the gloss alpha untouched (`cars.shadow`).
-- **Tail-lamp reflections** (`tail-streaks.ts`, real branch): smooth HDR streaks (gaussian across, long falloff toward
-  the camera, road-fixed ripple bands) whose brightness is the lamp's radiance times the wet road's reflectance, less
-  the share the pipeline's screen-space reflections already carry. Never both at full strength: `ssrLampCarry` hands a
-  lamp to the reflections while it is on screen and its lens is big enough for the half-resolution trace to land on
-  (none under ~3 output pixels, all from ~10), so the player's lamps are the reflections' alone and a far rival's
-  (or a lamp just off the frame's edge) are the analytic streak's (`cars.streakSsr` trusts the carry, 0 ignores it).
+- **Contact shadows** (`real/car-shadows.ts`): one instanced draw per frame on the road under the cars: four tight
+  tyre contacts at each model's own tyre positions (`userData.tyreContacts`) blended into a softer undertray over the
+  body's footprint (measured once from its visible opaque meshes, `measureShadowShape`). It multiplies the colour, and
+  the undertray's visibility takes the wet film's gloss (alpha = 1 - gloss) under the chassis (`cars.shadowGloss`):
+  the mirror under a car sees its dark floor, so the pipeline's reflections no longer add the street's light back over
+  the shadow. While the pipeline's reflections are off, a soaked film also darkens where its mirrored view ray meets
+  the car's body box (`wetMirrorAt`, `cars.mirror`); while they run they mirror the car itself.
+- **Lamp reflections** (`tail-streaks.ts`, real branch): each lamp a finite source at its model's own mount
+  (`measureLampMounts`: the 'LampCovers' vertices inside the 'TailightFrame' box, the head lamps at the nose; the
+  AE86's mounts where a model has none), on the car's own road plane (a banked road tilts it), aimed after the final
+  camera placement. A road point lights where its normal mirrors the lamp into the camera: the half vector between the
+  directions to the camera and to the nearest point of the lens, against the film's tilt from ROAD's ground slope
+  (`soraRealGroundSlope`, the field PIPELINE bends its reflection rays by, times `cars.streakFilm`), in an anisotropic
+  lobe (`streakAlong` along the view, `streakAcross` across it). So each car lays two separate tracks with a dark gap,
+  dark right under the bumper where the mirror would need a steep tilt, brightest round the lamp's mirror point and
+  broken where the film tilts away; plus a short soft spill on the road behind the lamp (`streakSpill`). Brightness is
+  the lamp's radiance times the road's reflectance (`streakReflect`); cars facing the camera lay white head-lamp
+  reflections the same way (`lampHead`).
+- **Lamp glow**: a soft red halo round each lit tail lens on the late layer (`cars.lampGlow`), dark over the lens cells
+  themselves so they stay readable.
 - **Effects**: tyre marks stay in the world; tyre smoke, the new soft wet-road spray (lit by the hour and, near the
   car, by its tail lamps), crash sparks, smoke and fire are drawn on the pipeline's late layer (`REAL_LATE_LAYER`),
   after the pixel cars.
@@ -58,6 +71,7 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 
 ## Options (`window.__soraReal.configure('cars', {...})`)
 
-See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, snap, lampTail, lampBrake, lampBulb, lampDay, exposure,
-inhabitants, glassDepthReach, shadow, streaks, streakReflect, streakSsr, spray, sprayNight, sprayDay, sprayTail.
+See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, snap, lampTail, lampBrake, lampBulb, lampDay,
+lampReflect, lampGlow, lampHead, exposure, inhabitants, glassDepthReach, shadow, shadowGloss, mirror, streaks,
+streakReflect, streakSsr, streakAlong, streakAcross, streakFilm, streakSpill, spray, sprayNight, sprayDay, sprayTail.
 The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews).
