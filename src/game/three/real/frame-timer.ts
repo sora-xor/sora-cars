@@ -17,7 +17,7 @@ export interface FrameTimer {
   drop(): void;
   /** Drops the open query and every queued one unread (their frames belong to a scene or size that is gone). */
   discard(): void;
-  /** The newest finished GPU time in ms, once (null when none finished since the last call); a disjoint drops them all. */
+  /** The newest finished GPU time in ms, once (null when none finished since the last call); a disjoint drops them all, the open one too. */
   poll(): number | null;
   dispose(): void;
 }
@@ -66,11 +66,9 @@ export function createFrameTimer(renderer: THREE.WebGLRenderer): FrameTimer {
     discard,
     poll() {
       if (!timer) return null;
-      if (gl.getParameter(timer.GPU_DISJOINT_EXT)) {
-        for (const query of queries) gl.deleteQuery(query);
-        queries.length = 0;
-        return null;
-      }
+      // A disjoint makes every query that ran across it undefined: the open one too (review 3 #16: kept, its invalid
+      // time was read on the next poll).
+      if (gl.getParameter(timer.GPU_DISJOINT_EXT)) { discard(); return null; }
       let fresh: number | null = null;
       while (queries.length > 0 && gl.getQueryParameter(queries[0]!, gl.QUERY_RESULT_AVAILABLE)) {
         const query = queries.shift()!;

@@ -8,6 +8,7 @@ import { createLocalCarReflections } from '../src/game/three/reflections';
 import { setDrawablePictures, setPicture, type Picture } from '../src/game/three/graphics';
 import { realOptions } from '../src/game/three/real/options';
 import { createScaleController } from '../src/game/three/real/scale';
+import { createFrameTimer } from '../src/game/three/real/frame-timer';
 
 const source = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
 
@@ -305,4 +306,30 @@ test('review 3 #18: the real pass gives an offscreen caller back its viewport an
     before = snapshot(); render();
     assert.deepEqual(snapshot(), before, 'the canvas');
   } finally { pass.dispose(); target.dispose(); own.dispose(); }
+});
+
+// ---- #16 (the timer half): a disjoint ----
+
+test('review 3 #16: a disjoint drops the query open across it as well as the queued ones', () => {
+  const { renderer, state } = passRenderer(true);
+  const timer = createFrameTimer(renderer);
+  /** One frame as the real pass runs it: the query opens, the ladder polls inside the frame, the query closes. */
+  const frame = (gpuMs: number, disjoint = false) => {
+    state.gpuMs = gpuMs;
+    timer.begin();
+    state.disjoint = disjoint; // GPU_DISJOINT_EXT reads true once, at the poll after the event
+    const polled = timer.poll();
+    state.disjoint = false;
+    timer.end(); state.frame++;
+    return polled;
+  };
+  try {
+    assert.deepEqual([frame(5), frame(5), frame(5)], [null, 5, 5]);
+    // The disjoint (a GPU reset, a clock change) happens while this frame's query runs: its 900 ms is undefined.
+    assert.equal(frame(900, true), null, 'the poll that sees the disjoint has nothing');
+    const after = [frame(5), frame(5), frame(5)];
+    assert.ok(!after.includes(900), `the frame open across the disjoint is never read: ${JSON.stringify(after)}`);
+    assert.deepEqual(after, [null, 5, 5]);
+    assert.equal(timer.open, false);
+  } finally { timer.dispose(); }
 });
