@@ -61,7 +61,7 @@ export const natureOptions = realOptions('nature', {
    */
   blossomLamp: 6,
   /** Blossom only: the street's bounce light (the world's fill, as on the walls) on the petals, less inside the crown. */
-  blossomFill: 2.5,
+  blossomFill: 4,
   /** Blossom only: the petals' albedo over the photograph's (Yoshino petals are nearly white). */
   blossomAlbedo: 1.3,
 });
@@ -415,7 +415,7 @@ export const natureUniforms = {
   natureSpotShare: { value: .3 },
   natureAmbient: { value: .45 },
   natureBlossomLamp: { value: 6 },
-  natureBlossomFill: { value: 2.5 },
+  natureBlossomFill: { value: 4 },
   natureBlossomAlbedo: { value: 1.3 },
 };
 

@@ -247,6 +247,7 @@ uniform float skyDistance;
 uniform vec3 probePosition;
 uniform float probeRadius;
 uniform float lampRadiance;
+uniform vec2 carCeiling;
 out vec4 fragColor;
 
 vec3 viewPositionAt(vec2 uv, float distance) {
@@ -370,6 +371,14 @@ void main() {
         vec3 lens = texelFetch(traceBuffer, ivec2(min(hitAt, traceSize - 1.0)), 0).rgb;
         lampHit = carHit && lens.r > lampRadiance && lens.r > 4.0 * max(lens.g, lens.b);
         hit = textureLod(traceBuffer, hitUv, 0.0).rgb;
+        // A car cell's light, hue kept, eases from carCeiling.x toward carCeiling.y: a small very bright lens (the car
+        // layer's lamp radiance, when it hands the trace one) can neither blow out nor feed the pyramid a hot spot; the
+        // lamp's light on the film is the analytic streak's (CARS owns it; ownership agreed after m3b).
+        float peak = max(hit.r, max(hit.g, hit.b));
+        if (carHit && peak > carCeiling.x) {
+          float over = peak - carCeiling.x, room = max(carCeiling.y - carCeiling.x, 1e-3);
+          hit *= (carCeiling.x + over / (1.0 + over / room)) / peak;
+        }
         // b is linear in screen space; the ray's own parameter follows 1/w (perspective): u = b k1 / mix(k0, k1, b).
         hitDistance = rayLength * b * k1 / mix(k0, k1, b);
         vec2 edge = min(hitUv, 1.0 - hitUv);

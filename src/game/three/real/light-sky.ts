@@ -59,9 +59,9 @@ vec3 realSky(vec3 dir) {
   // The city's light: a dome low over the horizon on a clear night, the whole deck's underside under cloud.
   vec3 glow = skyCityGlow * (exp(-eh / .1) + skyCloud * (.22 + .12 * mottle) * (1. - .5 * smoothstep(0., 1.2, eh)));
   vec3 sky = mix(clear, over, skyCloud) + glow;
-  // The sun's disc (0.53 degrees) with a little limb darkening.
+  // The sun's disc (0.53 degrees across: its edge from 0.24 to 0.29 degrees off centre) with a little limb darkening.
   float c = dot(dir, skyLight);
-  sky += skySun * smoothstep(.999955, .99998, c) * (1. - skyCloud);
+  sky += skySun * smoothstep(.999987, .999991, c) * (1. - skyCloud);
   // Below the horizon: the haze thickens into the far ground (smoothstep's edges in order: GLSL ES leaves e0 > e1 undefined).
   // Bounded under the half float's 65504 (the day sun's disc).
   return min(mix(sky, skyGround, 1. - smoothstep(-.06, 0., e)), vec3(6e4));
@@ -147,7 +147,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       n[7 + c] = frame.cityGlow[c]! * (1 + frame.cloud * .22);
     }
     n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap;
-    let step = force || !this.environmentTarget ? Infinity : 0;
+    let step = force || !this.environmentTarget || this.drawn[11] !== n[11] ? Infinity : 0;
     for (let i = 0; i < 12 && step < Infinity; i++) {
       const a = this.drawn[i]!, b = n[i]!;
       // The direction in radians-ish (a hundredth is the visible step), the radiances relative.

@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import type { TreeBatch } from './tree-batch';
 import { releaseRealLocalProbe, useRealLocalProbe, type RealLocalProbe } from './real/frame';
+import { isRealPicture } from './graphics';
+import { realOptions } from './real/options';
+
+/** The real picture's probe cadence (real/pass.ts registers `pipeline.probeEvery`); other pictures ignore it. */
+const pipelineValues = realOptions('pipeline', {}) as Partial<Record<'probeEvery', number>>;
 
 export interface LocalReflectionOptions {
   /** 128 resolves nearby architecture at the cars' authored paint/glass roughness. */
@@ -66,7 +71,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileCubemapShader();
   let filtered: THREE.WebGLRenderTarget | null = null;
-  let disposed = false, face = -1, generations = 0, lastStart = -Infinity;
+  let disposed = false, face = -1, generations = 0, lastStart = -Infinity, rested = 0;
   let sourceScene: THREE.Scene | null = null;
   let sourceEnvironment: THREE.Texture | null = null;
   let sourceGiWorld = 1;
@@ -216,6 +221,11 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
         captureLods = [];
         scene.traverse(object => { if (object instanceof THREE.LOD) captureLods.push(object); });
       }
+      // The real picture renders a face (or filters) on every `probeEvery`-th call of a capture: the probe's face render,
+      // its capture state and the filter were 2.9 ms of CPU a frame while driving (output/r26/perf/pipe-cpu-h.txt).
+      const every = face >= 0 && isRealPicture() ? Math.max(1, Math.round(pipelineValues.probeEvery ?? 1)) : 1;
+      if (every > 1 && ++rested < every) { bindCars(cars); return result('idle'); }
+      rested = 0;
       if (face === 6) {
         withCaptureState(scene, cars, () => { filtered = pmrem.fromCubemap(cube.texture, filtered); });
         filtered!.texture.name = 'SORA local reflection roughness-filtered radiance';

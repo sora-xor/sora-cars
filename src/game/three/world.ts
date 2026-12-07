@@ -733,6 +733,17 @@ export class RaceWorld {
   private warmGeneration = 0;
   private sceneryCell = NaN;
   private readonly rigidScenery = new WeakMap<THREE.Object3D, THREE.Matrix4>();
+  /**
+   * The instanced batches' groups (trees, secondary city blocks, plots, gardens): their meshes never move (the batches
+   * write instance matrices only), so they are rigid scenery too. Round 26 CPU cut: their full matrix walk was .13 ms
+   * of the frame's 1.27 ms (output/r26/perf/pipe-cpu-i.txt, the census). `rigidBatches` false restores the walk (A/B).
+   */
+  private readonly batchGroups = new WeakSet<THREE.Object3D>();
+  static rigidBatches = true;
+  private holdRigid(group: THREE.Object3D): void {
+    group.updateMatrixWorld(true);
+    this.rigidScenery.set(group, group.matrixWorld.clone()); this.batchGroups.add(group);
+  }
   private understoryStart = NaN;
   /** Only the current window's seeds keep their sampled roots. */
   private plantHeights = new Map<number, number[]>();
@@ -930,7 +941,7 @@ export class RaceWorld {
       coping: new THREE.MeshStandardMaterial({ ...scannedSurface('grey_plaster_03'), color: '#aaa9a3', normalScale: new THREE.Vector2(.25, .25), roughness: .92 }),
     };
     Object.values(plotMaterials).forEach(material => this.vehicleAmbient.decorate(material));
-    this.cityPlotBatch = new CityPlotBatch(plotMaterials); this.scene.add(this.cityPlotBatch.group);
+    this.cityPlotBatch = new CityPlotBatch(plotMaterials); this.scene.add(this.cityPlotBatch.group); this.holdRigid(this.cityPlotBatch.group);
     const gardenMaterials = {
       clay: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .78,
         normalMap: scannedSurface('beige_wall_001').normalMap, normalScale: new THREE.Vector2(.18, .18) }),
@@ -939,7 +950,7 @@ export class RaceWorld {
       foliage: new THREE.MeshPhysicalMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: .55, clearcoat: .12, clearcoatRoughness: .35 }),
       wood: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 }),
     };
-    this.cityGardenBatch = new CityGardenBatch(gardenMaterials); this.scene.add(this.cityGardenBatch.group);
+    this.cityGardenBatch = new CityGardenBatch(gardenMaterials); this.scene.add(this.cityGardenBatch.group); this.holdRigid(this.cityGardenBatch.group);
     for (let i = 0; i < 40; i++) { const t = createTree(i % 2, i % 2 === 0); this.trees.push(t); this.scene.add(t); }
     // 20 a side (refine round 4): the autumn routes' maples stand 8 m apart in two rows (see the population below).
     // Round 26: the real picture's flowering trees are photographed blossom, maple and summer cherry (real/nature-trees.ts).
@@ -1069,7 +1080,7 @@ export class RaceWorld {
           material.needsUpdate = true;
         }
       });
-      this.scene.add(this.treeBatch.group);
+      this.scene.add(this.treeBatch.group); this.holdRigid(this.treeBatch.group);
       this.detailedHazardTree = assets.createHazardTree;
       for (const [id, old] of this.hazards) {
         if (old.userData.raceHazardKind !== 'tree') continue;
@@ -1091,7 +1102,7 @@ export class RaceWorld {
       });
       await shopfrontReady();
       this.cityBatch = new CityBlockBatch({ buildings: this.buildings.slice(0, 4), apartments: this.apartments.slice(0, 2) });
-      this.scene.add(this.cityBatch.group);
+      this.scene.add(this.cityBatch.group); this.holdRigid(this.cityBatch.group);
       // Once the props are attached, placement moves each complete model as one rigid body.
       // Include every LOD and hidden part when taking its initial world transform.
       for (const group of [...this.buildings, ...this.apartments, ...this.trees, ...this.forest, ...this.woodland, ...this.sakura, ...this.lamps]) {
@@ -1755,7 +1766,7 @@ export class RaceWorld {
     this.scene.updateWorldMatrix(false, false);
     for (const root of this.scene.children) {
       const previous = this.rigidScenery.get(root);
-      if (!previous) { root.updateMatrixWorld(true); continue; }
+      if (!previous || !RaceWorld.rigidBatches && this.batchGroups.has(root)) { root.updateMatrixWorld(true); continue; }
       root.matrixWorldNeedsUpdate = true;
       root.updateWorldMatrix(false, false);
       // Every descendant is parentWorld × its fixed local transform. Identical
