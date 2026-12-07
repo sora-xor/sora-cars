@@ -10,8 +10,12 @@ import * as THREE from 'three';
  * Cost: one draw, 40 instances, about (2 x halo radius)^2 of screen per lamp; a few ALU per covered pixel.
  */
 export const MAX_HALOS = 40;
-/** The halo's reach (m): beyond it the profile is nothing. The lens's radius (m). */
-const HALO_REACH = 2.6, LENS_RADIUS = 0.2;
+/**
+ * The halo's reach (m) near the camera and its most (beyond it the profile is nothing); the lens's radius (m). The wide
+ * glow's width is HALO_ANGLE of the lamp's distance (the droplets' forward lobe holds its angle, so a far lamp's glow is
+ * wider in metres) and never under HALO_WIDE.
+ */
+const HALO_REACH = 2.6, HALO_REACH_MAX = 7, LENS_RADIUS = 0.2, HALO_ANGLE = 0.022, HALO_WIDE = 0.9;
 /** The street lamp's intensity (cd) at which the lens and halo take their authored radiance. */
 const LAMP_REFERENCE = 500;
 
@@ -43,7 +47,7 @@ export class RealHalos {
         attribute vec4 haloAt;
         uniform float haloPixels;
         varying vec2 vOffset;
-        varying float vWeight, vCore, vDistance;
+        varying float vWeight, vCore, vDistance, vWide, vReach;
         void main() {
           vec4 view = viewMatrix * vec4(haloAt.xyz, 1.);
           float distance = length(view.xyz);
@@ -53,7 +57,9 @@ export class RealHalos {
           // size in metres goes with the depth along the view axis (the projection's), not the radial distance.
           float pixelMetres = max(-view.z, .1) / haloPixels;
           vCore = max(${LENS_RADIUS.toFixed(3)}, .75 * pixelMetres);
-          float reach = max(${HALO_REACH.toFixed(2)}, vCore * 3.);
+          vWide = max(${HALO_WIDE.toFixed(2)}, distance * ${HALO_ANGLE.toFixed(3)});
+          float reach = clamp(max(vWide * 3., vCore * 3.), ${HALO_REACH.toFixed(2)}, ${HALO_REACH_MAX.toFixed(1)});
+          vReach = reach;
           vOffset = position.xy * reach;
           view.xy += vOffset;
           vWeight = haloAt.w; vDistance = distance;
@@ -63,14 +69,15 @@ export class RealHalos {
         uniform vec3 haloColour, haloAir;
         uniform float haloCore, haloGain, haloFog;
         varying vec2 vOffset;
-        varying float vWeight, vCore, vDistance;
+        varying float vWeight, vCore, vDistance, vWide, vReach;
         void main() {
           float r = length(vOffset);
           // The lens: a disc of constant radiance whose energy is kept as it widens to a pixel and a half.
           float lens = (1. - smoothstep(vCore * .7, vCore, r)) * haloCore * pow(${LENS_RADIUS.toFixed(3)} / vCore, 2.);
-          // The wet air's forward scatter: a tight bright shell and a soft wider glow, gone by the reach.
-          float shell = exp(-r / .26) * .8 + exp(-r / .9) * .1;
-          shell *= 1. - smoothstep(${(HALO_REACH * 0.6).toFixed(2)}, ${HALO_REACH.toFixed(2)}, r);
+          // The wet air's forward scatter: a tight bright shell and a soft wider glow (its radiance held as it widens with
+          // the lamp's distance: the scatter round a far lamp gathers over a longer path), gone by the reach.
+          float shell = exp(-r / .32) * .8 + exp(-r / vWide) * .24;
+          shell *= 1. - smoothstep(vReach * .6, vReach, r);
           // The same haze as the fog between the lamp and the camera.
           float through = exp(-pow(haloFog * vDistance, 2.));
           // Lens: white-hot (the sodium's colour saturates toward white), the halo the lamp's own colour.

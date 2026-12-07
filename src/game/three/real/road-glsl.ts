@@ -10,9 +10,13 @@ import * as THREE from 'three';
  *
  * - `soraRealRippleSlope(xz, footprint)`: rain rings on standing water (two layers, world-anchored, density by rain).
  * - `soraRealUndulationSlope(xz, footprint)`: the asphalt's shallow undulations that a water film follows.
- * - `soraRealGroundSlope(world, footprint, gloss)`: what a reflection ray should bend by on wet ground, given the
- *   HDR alpha's gloss (1 - a): standing water (gloss >= .9) is level and takes the rings; a film follows the
- *   undulations and takes faint rings.
+ * - `soraRealWaterSlope(rings, xz, footprint, gloss)` / `soraRealGroundSlope(world, footprint, gloss)`: the slope a
+ *   wet surface gives its reflections, from the world position, the footprint and the gloss alone (the HDR alpha's
+ *   1 - a). The asphalt and the covers shade with this very function and their own gloss, so PIPELINE's reflection
+ *   pass, calling it with the gloss it reads back, bends its rays exactly as the shading does: standing water (gloss
+ *   over .91, perceptual roughness .05-.09) takes the rings; a film (roughness .10-.45) follows the undulations and
+ *   takes a fifth of the rings; dry ground (gloss under .45) and the rails (gloss .41 at most) take nothing. Only
+ *   road-coordinate relief (wheel-track ruts, the gutter's flow, flag tilts) stays the material's own.
  *
  * Uniforms (share `realGroundUniforms` into any program that includes the GLSL): soraRealTime (s), soraRealRain
  * (0-1 rain falling), soraRealWet (0-1 road wetness), soraRealRippleGain (0-1+, the option).
@@ -117,17 +121,26 @@ float soraRealWaterLevel() {
   return mix(1.2, .46, smoothstep(.45, 1., soraRealWet)) - .06 * soraRealRain + .45 * (1. - soraRealPuddleGain);
 }
 
-/** World-XZ slope a reflection ray should take on wet ground; gloss is the HDR alpha's 1 - a. */
+/**
+ * The slope a wet surface gives its reflections (world XZ), from its rings (soraRealRipples at the same place and
+ * footprint) and its gloss (1 - perceptual roughness, times the metal's share); see the header.
+ */
+vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss) {
+  if (gloss < .45) return vec2(0.);
+  float pooled = smoothstep(.9, .91, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
+  return rings.xy * (pooled + .2 * film) + (film > 0. ? soraRealUndulationSlope(xz, footprint) * film : vec2(0.));
+}
+
+/** PIPELINE's form: the slope at a world position, its footprint (metres per pixel) and the gloss read back. */
 vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) {
-  // Standing water (roughness about .05) is glossier than the soaked film over the aggregate (about .1-.13).
-  float pooled = smoothstep(.9, .94, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
-  vec3 rings = soraRealRipples(world.xz, footprint);
-  return rings.xy * (pooled + .2 * film) + soraRealUndulationSlope(world.xz, footprint) * film;
+  if (gloss < .45) return vec2(0.);
+  return soraRealWaterSlope(soraRealRipples(world.xz, footprint), world.xz, footprint, gloss);
 }
 
 /**
- * PIPELINE's two-argument form (real/ground-detail.ts): a reflection ray has no road coordinates or gloss, so the
- * standing water is estimated from the world-anchored basin field alone (the material adds wheel tracks and gutter).
+ * The older two-argument form (real/ground-detail.ts's contract), kept until PIPELINE's pass calls the three-argument
+ * form with the gloss it reads: without the gloss it can only estimate the standing water from the basin field, which
+ * is not the material's mask (the material adds wheel tracks, the gutter and the crown).
  */
 vec2 soraRealGroundSlope(vec3 world, float footprint) {
   float level = soraRealWaterLevel();

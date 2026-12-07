@@ -21,16 +21,28 @@ level and material).
   cutoffs per mip level, taken at the level the anisotropic sampler reads; the shadow pass uses the same cutoff and
   wind. No hashed alpha (the pipeline's anti-aliasing is spatial).
 - **Lamp light**: the 16 lamp heads nearest a point 25 m ahead of the camera light the leaves per vertex, LIGHT's
-  street-lamp colour and candela (`realLight.lamps`, one fixture, one radiance; full tuned level at 520 cd): bounded
-  distance fall, a face lobe, and the path from the leaf to the lamp through the crown's sphere (the lamp-facing shell
-  glows, the inside and the far side stay dark), a soft knee so nothing burns white. Thin leaves pass the light through
-  (translucency = albedo squared). The head lamps reach only the crown's outer shell. Lamps fade out toward the edge of
-  the 90 m reach and toward the first lamp left out of the set, so none switches on in one frame.
-- **Rain**: `max(realLight.wet, realLight.rain)` wets leaves (glossier, a sharp lamp glint) and bark; gloss reaches the
+  street-lamp colour and candela (`realLight.lamps`, one fixture, one radiance; full tuned level at 520 cd): a fall
+  near the inverse square to nothing at 12 m, the lamp optic's downward throw (leaves level with the head take a tenth,
+  those above it less), a face lobe, and the length of the leaf-to-lamp segment inside the crown's sphere (the
+  lamp-facing shell glows, the inside and the far side stay dark), a soft knee so nothing burns white. Thin leaves pass
+  the light through (albedo squared; petals half their albedo) only where the viewer looks through the leaf toward the
+  lamp, on the outer leaves. The head lamps reach only the crown's outer shell. Lamps fade out toward the edge of the
+  90 m reach and toward the first lamp left out of the set, so none switches on in one frame.
+- **Night sky**: at night the crowns take `ambient` (.45) of the sky's and the city glow's light, and their inside .4 of
+  that, so a crown stands dark against the sky, lit where a lamp reaches it.
+- **Rain**: `max(realLight.wet, realLight.rain)` wets leaves (glossier, sharp lamp glints on the outer leaves) and bark; gloss reaches the
   pipeline through `decorateRealGloss`.
 - **Wind**: a slow sway growing with height and a small leaf flutter, phased per tree, identical in colour and shadow.
-- **Planters**: concrete kerb boxes (Poly Haven `concrete_pavement_03`) with soil (`forest_ground_04`) and azalea /
-  box shrub cards, wet in the rain.
+- **Planters**: concrete kerb boxes (Poly Haven `concrete_pavement_03`) with soil (`forest_ground_04`) and a clipped
+  azalea / box hedge block (flat top, clad sides, about 60 cm high), wet in the rain.
+
+## Flowering trees (`createRealFloweringTree`)
+
+`world.ts`'s cherry pool (Chidorigafuchi's moat curb, Nikko's Sakura Pass, the momiji routes' maple rows) draws real
+trees in the real picture, instanced by `TreeBatch`: a Somei-Yoshino in full bloom (a low fork into wide limbs, an
+umbrella of 420 blossom-cluster cards from the blossom atlas, 1024 px, 2 x 2 cells, with gaps through it, dark wet
+bark), the mountain atlas's autumn maple, or the cherry in summer leaf (`realFloweringKind`). The painted crowns, their
+pink material and night emission stay in the pixel and clean pictures only.
 
 ## Forests (`forest-mass.ts`, `real/nature-trees.ts`)
 
@@ -56,16 +68,23 @@ edge) show the generated wet andesite rock face. The scanned moss and grass (Pol
 The period city's one water material (moats, canals, rivers, Yokohama's quays, ponds) becomes a rippled near-mirror
 for the pipeline's screen-space reflections: gloss .88 (the city's lamps and windows stream across it down the vertical
 roughness pyramid), three bands of drifting wind ripples filtered by the pixel's footprint (what a pixel cannot draw
-becomes roughness), and ROAD's rain rings (`real/road-glsl.ts`, the same field the reflection rays bend by).
+becomes roughness), and ROAD's rain rings (`real/road-glsl.ts`, the same field the reflection rays bend by). Its
+Fresnel is water's (F0 .02), as the pipeline's reflections take it.
 
 ## Live switches
 
 `window.__soraReal.configure('nature', { ... })`: `lampLeaves`, `lampGain`, `translucency`, `crownDark`, `spotShare`,
-`wind`, `wetSheen`, `leafCutoff`, `treeScale` (build time), `water`, `waterWind`, `waterBody`, `rock`.
+`ambient`, `wind`, `wetSheen`, `leafCutoff`, `treeScale` (build time), `water`, `waterWind`, `waterBody`, `rock`.
+
+## Cost
+
+`TreeBatch` in the real picture updates a LOD only when its traversal reaches it (a placed tree, its shown species),
+not every LOD of the 248 multi-species roots each frame.
 
 ## Files
 
 `src/game/three/real/nature-trees.ts`, `nature-water.ts`, `nature-terrain.ts`; hunks in `world.ts`,
-`forest-mass.ts`, `terrain.ts`, `period-city/flora.ts`. Assets: `public/assets/r26/nature/*.webp`. Scripts:
+`forest-mass.ts`, `terrain.ts`, `tree-batch.ts`, `period-city/flora.ts`. Assets: `public/assets/r26/nature/*.webp`. Scripts:
 `scripts/build-r26-nature-atlas.mjs`, `build-r26-nature-tile.mjs`, `r26-nature-alpha-levels.mjs`. Tests:
-`tests/real-picture-nature-trees.test.ts`, `tests/real-picture-nature-flora.test.ts`.
+`tests/real-picture-nature-trees.test.ts`, `tests/real-picture-nature-flora.test.ts`,
+`tests/real-picture-nature-flowering.test.ts`.
