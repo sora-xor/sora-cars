@@ -82,3 +82,34 @@ test('lamp radiance: brighter under braking and at night, a red lens by day, nev
   assert.equal(lampRadiance(NaN, NaN), lampRadiance(0, 0));
   assert.equal(lampRadiance(1, 1, { lampTail: 6, lampBrake: 2, lampDay: .5 }), 6, 'a brake level below the tail level keeps the tail');
 });
+
+test('tail-lamp reflections: the lamp\'s radiance times the road\'s reflectance, less what the reflections carry', async () => {
+  const { realStreakGain } = await import('../src/game/three/tail-streaks');
+  const base = { lampTail: 6, lampBrake: 22, lampDay: .45, streaks: 1, streakReflect: .3, streakSsr: 0 };
+  assert.ok(Math.abs(realStreakGain(1, false, false, base) - 6 * .3) < 1e-9);
+  assert.ok(Math.abs(realStreakGain(1, true, false, base) - 22 * .3) < 1e-9);
+  assert.ok(realStreakGain(1, false, true, base) < realStreakGain(1, false, false, base), 'a smoked lens is dimmer');
+  // Never both at full strength: with the screen-space reflections carrying it all, the analytic streak is off.
+  assert.equal(realStreakGain(1, true, false, { ...base, streakSsr: 1 }), 0);
+  assert.ok(Math.abs(realStreakGain(1, false, false, { ...base, streakSsr: .5 }) - 6 * .3 * .5) < 1e-9);
+  assert.equal(realStreakGain(1, false, false, { ...base, streaks: 0 }), 0);
+});
+
+test('contact shadow: darkest under the car, soft at its edge, nothing beyond', async () => {
+  const { contactShadowAt, CONTACT_SHADOW } = await import('../src/game/three/real/car-shadows');
+  const centre = contactShadowAt(0, 0, .7);
+  assert.ok(centre <= .7 && centre > .7 * .97, 'the strength is the darkest point');
+  assert.ok(contactShadowAt(0, 1.5, .7) > contactShadowAt(0, CONTACT_SHADOW.halfLength, .7));
+  assert.ok(contactShadowAt(CONTACT_SHADOW.halfWidth * .9, 0, .7) > 0);
+  assert.equal(contactShadowAt(CONTACT_SHADOW.halfWidth, 0, .7), 0);
+  assert.equal(contactShadowAt(0, CONTACT_SHADOW.halfLength, .7), 0);
+  for (let x = 0; x < 2; x += .1) assert.ok(contactShadowAt(x, 0) >= contactShadowAt(x + .1, 0) - 1e-12, 'monotone toward the edge');
+});
+
+test('real spray: dim at night, brighter by day', async () => {
+  const { realSprayLight, CARS_DEFAULTS: defaults } = await import('../src/game/three/real/car-layer');
+  const night = realSprayLight(1, new THREE.Color(), defaults), day = realSprayLight(0, new THREE.Color(), defaults);
+  assert.ok(Math.abs(night.g - defaults.sprayNight) < 1e-9 && Math.abs(day.g - defaults.sprayDay) < 1e-9);
+  assert.ok(day.g > 5 * night.g);
+  assert.ok(night.b > night.r, 'the mist is a little cool');
+});

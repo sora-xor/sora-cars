@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { isRealPicture } from './graphics';
+import { REAL_LATE_LAYER } from './real/late';
 
 export interface DrivingEffectCar {
   rearTyres: readonly THREE.Vector3[];
@@ -74,6 +76,12 @@ export function createDrivingEffects(scene: THREE.Scene) {
   // Round 25 (carFxPaint): painted puffs, spray from wet roads (0: the soft puffs as before).
   const painted = { value: 0 };
   let sprayOn = false;
+  // Round 26 (the real picture, fixed for the life of the race world): smoke and spray are real, soft and translucent,
+  // drawn on the pipeline's late layer (after the pixel cars, depth-tested against them: spray in front of a car veils
+  // it). Spray is a low mist fan from the rear tyres, lit by the hour and, near the car, by its own tail lamps.
+  const real = isRealPicture();
+  const realSpray = { value: 0 };
+  const sprayLight = { value: new THREE.Vector4(.05, .05, .06, 1.5) };
   const position = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
   const birth = new THREE.BufferAttribute(births, 1).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('position', position); geometry.setAttribute('birth', birth);
@@ -101,13 +109,14 @@ export function createDrivingEffects(scene: THREE.Scene) {
   puffGeometry.instanceCount = count;
   const puffMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
     uniforms: { time: clock, tint: { value: new THREE.Color('#9b9ba7') }, painted: painted,
-      sprayTint: { value: new THREE.Color('#b9c6d6') } },
+      sprayTint: { value: new THREE.Color('#b9c6d6') }, realSpray, sprayLight },
     vertexShader: /* glsl */ `
       attribute vec3 origin;
       attribute vec4 motion;
       attribute float particleBirth;
       uniform float time;
       uniform float painted;
+      uniform float realSpray;
       varying vec2 vUv;
       varying float age;
       varying float seed;
@@ -115,7 +124,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
         age = time - particleBirth; seed = motion.w;
         vUv = uv;
         vec3 world = origin + motion.xyz * max(age, 0.0);
-        if (painted > 0.5 && seed < 0.0) {
+        if ((painted > 0.5 || realSpray > 0.5) && seed < 0.0) {
           // Round 25: spray (a negative seed) is thrown low and falls back, a wide flat fan.
           world.y += max(age, 0.0) * 1.1 - age * age * 2.6;
           vec4 view = viewMatrix * vec4(world, 1.0);
@@ -137,12 +146,25 @@ export function createDrivingEffects(scene: THREE.Scene) {
       uniform vec3 tint;
       uniform vec3 sprayTint;
       uniform float painted;
+      uniform float realSpray;
+      uniform vec4 sprayLight; // rgb the hour's light on the mist (linear), a the tail lamps' red glow near the car
       varying vec2 vUv;
       varying float age;
       varying float seed;
       ${PAINTED_PUFF_GLSL}
       void main() {
         vec2 p = vUv * 2.0 - 1.0;
+        if (realSpray > 0.5 && painted < 0.5 && seed < 0.0) {
+          // Round 26: real mist, a soft lumpy fan thinning as it spreads, linear HDR (the pipeline tone-maps once).
+          float age01 = clamp(age / ${SPRAY.life.toFixed(3)}, 0.0, 1.0);
+          float body = max(0.0, 1.0 - dot(p * vec2(1.0, 1.25), p * vec2(1.0, 1.25)));
+          float lumps = 0.75 + 0.25 * sin(p.x * 6.0 + seed * 3.1) * sin(p.y * 7.0 - seed * 1.7 + age * 4.0);
+          float alpha = body * body * lumps * smoothstep(0.0, 0.05, age) * pow(1.0 - age01, 1.6) * 0.34;
+          if (alpha < 0.004) discard;
+          vec3 colour = sprayTint * sprayLight.rgb + vec3(1.0, 0.06, 0.04) * sprayLight.a * exp(-age * 7.0);
+          gl_FragColor = vec4(colour, alpha);
+          return;
+        }
         if (painted > 0.5) {
           // Round 25: painted puffs (dry smoke) and spray, in hard-cut stepped tones.
           bool spray = seed < 0.0;
@@ -167,6 +189,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
     `,
   });
   const puffs = new THREE.Mesh(puffGeometry, puffMaterial); puffs.name = 'Tyre smoke in world space'; puffs.frustumCulled = false; puffs.renderOrder = 2; scene.add(puffs);
+  if (real) puffs.layers.set(REAL_LATE_LAYER);
   let nextMark = 0, markCount = 0, nextPuff = 0, nextSpray = 0, lastTime = -Infinity;
   const previous: (THREE.Vector3[] | undefined)[] = [];
   const lastEmission: number[] = [], lastSpray: number[] = [];
@@ -183,6 +206,15 @@ export function createDrivingEffects(scene: THREE.Scene) {
     reset,
     /** Round 25 (carFxPaint): painted smoke (true), or the soft puffs as before; `spray` (carFxSpray) adds wet-road spray. */
     setPainted(on: boolean, spray = false) { painted.value = on ? 1 : 0; sprayOn = on && spray; },
+    /**
+     * Round 26 (the real picture): soft real spray on wet roads (`on`), its light (linear rgb on the mist) and the tail
+     * lamps' red glow on it near the car. Call after setPainted, which it overrides for the spray.
+     */
+    setRealSpray(on: boolean, light: THREE.Color, tailGlow: number) {
+      realSpray.value = real && on ? 1 : 0;
+      if (real && on) sprayOn = true;
+      sprayLight.value.set(light.r, light.g, light.b, Math.max(0, tailGlow));
+    },
     get painted() { return painted.value > 0.5; },
     get spray() { return sprayOn; },
     /** `wetness` (0-1, the road's; defaults to the rain flag) feeds the spray; cars beyond SPRAY.reach of `eye` throw none. */

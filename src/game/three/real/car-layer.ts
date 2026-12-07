@@ -3,6 +3,7 @@ import type { PixelArtGrid } from '../pixel-art/grid';
 import { createPixelArtPass, type PixelArtOptions, type PixelArtPass } from '../pixel-art/pass';
 import type { GroundEmitter } from '../pixel-art/surfaces';
 import { artTarget, stageMaterial, type PixelArtFrame, type PixelArtStage } from '../pixel-art/stages';
+import type { CarLayer as CarLayerContract, CarLayerModule, CarLayerOutput as CarLayerOutputContract } from './car-contract';
 import { CarContactShadows } from './car-shadows';
 import { realOptions } from './options';
 
@@ -52,9 +53,15 @@ export const CARS_DEFAULTS = {
   /** Tail-lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, the road's reflectance toward a low
    * camera, and the share the pipeline's screen-space reflections already carry (0 until they land). */
   streaks: 1, streakReflect: .3, streakSsr: 0,
+  /** Soft real spray from the rear tyres on wet roads (driving-effects.ts), its light at night and by day, and the tail
+   * lamps' red glow on it near the car (a share of the lamp radiance). */
+  spray: 1, sprayNight: .05, sprayDay: .55, sprayTail: .06,
 };
 export type CarsOptions = typeof CARS_DEFAULTS;
 export const carsOptions: CarsOptions = realOptions('cars', { ...CARS_DEFAULTS });
+
+/** Scene samples per art cell of the layer's render (the people's sprites sample their ladder by it). */
+export function carLayerSupersample(): number { return carLayerGrid(1, 1, 1, carsOptions.supersample).supersample; }
 
 /** The layer's art grid: a PixelArtGrid whose cells are `cell` output pixels square. */
 export interface CarLayerGrid extends PixelArtGrid { readonly cell: number }
@@ -113,6 +120,13 @@ export function lampRadiance(night: number, braking: number, options: Pick<CarsO
   return THREE.MathUtils.lerp(tail, Math.max(tail, Math.max(0, options.lampBrake) * THREE.MathUtils.lerp(.6, 1, n)), b);
 }
 
+/** The real spray's light (linear rgb on the mist) for the hour, into `out`; pure. */
+export function realSprayLight(night: number, out: THREE.Color, options: Pick<CarsOptions, 'sprayNight' | 'sprayDay'> = carsOptions): THREE.Color {
+  const n = THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
+  const level = THREE.MathUtils.lerp(Math.max(0, options.sprayDay), Math.max(0, options.sprayNight), n);
+  return out.setRGB(level * .95, level, level * 1.08);
+}
+
 /** World-side inputs of the layer, written by RaceWorld each frame while the real picture is on. */
 export const carLayerInputs = {
   /** 0 day .. 1 night (world.ts: 1 - dusk). */
@@ -130,8 +144,8 @@ export const carLayerInputs = {
   emitters: [] as GroundEmitter[], emitterCount: 0,
 };
 
-/** What the pipeline composites, valid after `render` until the next call. */
-export interface CarLayerOutput {
+/** What the pipeline composites, valid after `render` until the next call (car-contract.ts plus the layer's extras). */
+export interface CarLayerOutput extends CarLayerOutputContract {
   readonly grid: CarLayerGrid;
   readonly color: THREE.Texture;
   readonly radiance: THREE.Texture;
@@ -141,16 +155,18 @@ export interface CarLayerOutput {
   readonly height: number;
 }
 
-export interface CarLayer {
+export interface CarLayer extends CarLayerContract {
   /** The cars (one group each, in mover-slot order). */
   setMovers(objects: readonly THREE.Object3D[]): void;
+  /** Further pixel-art inhabitants drawn with the cars (besides the scene's objects tagged `userData.pixelInhabitant`). */
+  setExtras(objects: readonly THREE.Object3D[]): void;
   /**
    * Hides the layer's objects for the world pass (the cars, and the pixel-art inhabitants: objects tagged
    * `userData.pixelInhabitant`, found in the scene by the layer's render); returns the restore.
    */
   hideForWorld(): () => void;
   /** Draws the layer for an output of width x height pixels from `camera` (unjittered). */
-  render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): CarLayerOutput | null;
+  render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): CarLayerOutput;
   prepare(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): Promise<void>;
   resetHistory(): void;
   /** The private pixel-art pass (inspection and A/B captures). */
@@ -313,10 +329,11 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   let movers: THREE.Object3D[] = [];
   /** The inhabitants the last plan found (tagged `userData.pixelInhabitant`), drawn in the layer while `inhabitants` is on. */
   let inhabitants: THREE.Object3D[] = [];
+  let extras: THREE.Object3D[] = [];
   let plan: THREE.Object3D[] | null = null;
   let planScene: THREE.Scene | null = null, planFrame = 0, planChildren = -1, planInhabitants = -1;
   let frames = 0;
-  const layerObjects = () => options.inhabitants > 0 ? [...movers, ...inhabitants] : movers;
+  const layerObjects = () => options.inhabitants > 0 ? [...movers, ...inhabitants, ...extras] : movers;
 
   const layerCamera = new THREE.PerspectiveCamera();
   layerCamera.matrixAutoUpdate = false;
@@ -376,7 +393,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     frames++;
     const withInhabitants = options.inhabitants > 0 ? 1 : 0;
     if (!plan || planScene !== scene || scene.children.length !== planChildren || withInhabitants !== planInhabitants || frames - planFrame > 30) {
-      const next = hidePlan(scene, movers, withInhabitants > 0);
+      const next = hidePlan(scene, withInhabitants ? [...movers, ...extras] : movers, withInhabitants > 0);
       plan = next.hide; inhabitants = next.inhabitants;
       planScene = scene; planChildren = scene.children.length; planFrame = frames; planInhabitants = withInhabitants;
     }
@@ -406,9 +423,10 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     return pending;
   }
 
-  return {
+  const layer: CarLayer = {
     pass,
     setMovers(objects) { movers = [...objects]; pass.setMovers(objects); plan = null; },
+    setExtras(objects) { extras = [...objects]; plan = null; },
     hideForWorld() {
       shadows.setStrength(options.shadow);
       shadows.mesh.visible = options.shadow > 0;
@@ -418,10 +436,12 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       return () => { for (const object of hidden) object.visible = true; };
     },
     render(scene, camera, width, height, time) {
-      if (!(width > 0) || !(height > 0)) return null;
+      const w = Math.max(1, Math.round(width > 0 ? width : 1)), h = Math.max(1, Math.round(height > 0 ? height : 1));
       if (shadowScene !== scene) { shadowScene?.remove(shadows.mesh); scene.add(shadows.mesh); shadowScene = scene; }
-      draw(scene, camera, width, height, time, false);
-      return { grid: current!, color: output.textures[0]!, radiance: output.textures[1]!, depth: output.textures[2]!, width, height };
+      draw(scene, camera, w, h, time, false);
+      const grid = current!;
+      return { grid, cell: grid.cell, cellsWide: grid.artWidth, cellsHigh: grid.artHeight,
+        color: output.textures[0]!, radiance: output.textures[1]!, depth: output.textures[2]!, width: w, height: h };
     },
     async prepare(scene, camera, width, height, time) {
       await draw(scene, camera, width, height, time, true);
@@ -429,6 +449,9 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     resetHistory() { pass.resetHistory(); },
     dispose() { shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose(); },
   };
+  // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
+  if (typeof window !== 'undefined') (window as unknown as { __soraCarLayer?: unknown }).__soraCarLayer = { pass, options, layer, output };
+  return layer;
 }
 
 function sameLayerGrid(a: CarLayerGrid, b: CarLayerGrid): boolean {
@@ -463,8 +486,8 @@ vec4 carLayerRadianceAt(vec2 fragCoord, float worldViewDepth) {
   float depth = texelFetch(carLayerDepth, cell, 0).r;
   return radiance.a > 0. && !(depth > worldViewDepth * 1.02 + .05) ? radiance : vec4(0.);
 }
-/** Positive view depth (m) of a layer cell, 0 where it is empty. */
-float carLayerDepthAt(vec2 fragCoord) { return texelFetch(carLayerDepth, carLayerCell(fragCoord), 0).r; }
+/** The car's (or inhabitant's) positive view distance along the camera axis (m) there, 0 where the layer is empty. */
+float carLayerDistanceAt(vec2 fragCoord) { return texelFetch(carLayerDepth, carLayerCell(fragCoord), 0).r; }
 `;
 
 /** Uniform objects for CAR_LAYER_GLSL. */
@@ -475,11 +498,19 @@ export function carLayerUniforms(): Record<string, THREE.IUniform> {
   };
 }
 
-/** Points CAR_LAYER_GLSL's uniforms at this frame's layer output. */
-export function bindCarLayer(uniforms: Record<string, THREE.IUniform>, out: CarLayerOutput): void {
+/**
+ * Adds (first call) and points CAR_LAYER_GLSL's uniforms at this frame's layer output. The grid's lift is measured
+ * against the output the layer was drawn for.
+ */
+export function bindCarLayer(uniforms: Record<string, THREE.IUniform>, out: CarLayerOutputContract): void {
+  if (!uniforms.carLayerGrid) Object.assign(uniforms, carLayerUniforms());
+  const layer = out as Partial<CarLayerOutput>;
   uniforms.carLayerColor!.value = out.color;
-  uniforms.carLayerRadiance!.value = out.radiance;
+  uniforms.carLayerRadiance!.value = layer.radiance ?? out.color;
   uniforms.carLayerDepth!.value = out.depth;
-  (uniforms.carLayerGrid!.value as THREE.Vector4).set(out.grid.cell, out.grid.artHeight * out.grid.cell - out.height,
-    out.grid.artWidth, out.grid.artHeight);
+  const lift = layer.height !== undefined ? out.cellsHigh * out.cell - layer.height : 0;
+  (uniforms.carLayerGrid!.value as THREE.Vector4).set(out.cell, lift, out.cellsWide, out.cellsHigh);
 }
+
+/** The module shape the real pipeline loads (car-contract.ts). */
+export const carLayerModule: CarLayerModule = { createCarLayer, CAR_LAYER_GLSL, bindCarLayer };

@@ -41,6 +41,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       if (debug?.skip) return;
       const out = cars.render(scene, camera, width, height, time);
       if (out && !debug?.noPreview) preview.draw(renderer, out, renderer.toneMappingExposure);
+      preview.drawLate(renderer, scene, camera, width, height, renderer.toneMappingExposure);
     },
     setMovers: objects => cars.setMovers(objects),
     resetHistory: () => cars.resetHistory(),

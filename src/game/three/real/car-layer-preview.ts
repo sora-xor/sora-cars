@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { RACE_TONE_MAPPING } from '../cinematic';
 import { bindCarLayer, CAR_LAYER_GLSL, carLayerUniforms, type CarLayerOutput } from './car-layer';
+import { REAL_LATE_LAYER } from './late';
 
 /**
  * CARS' stand-alone composite (round 26) for the stub real pass: the car layer drawn over an already tone-mapped
@@ -56,8 +58,29 @@ void main() {
     depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false,
   });
   const quad = new FullScreenQuad(material);
+  const lateCamera = new THREE.PerspectiveCamera();
+  lateCamera.matrixAutoUpdate = false; lateCamera.matrixWorldAutoUpdate = false;
+  lateCamera.layers.set(REAL_LATE_LAYER);
   return {
     material,
+    /** The late layer (spray, smoke, sparks) over the canvas, tone-mapped by three at the canvas (no depth test). */
+    drawLate(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, exposure: number) {
+      lateCamera.matrixWorld.copy(camera.matrixWorld); lateCamera.matrixWorldInverse.copy(camera.matrixWorldInverse);
+      lateCamera.projectionMatrix.copy(camera.projectionMatrix); lateCamera.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+      const saved = renderer.getRenderTarget(), autoClear = renderer.autoClear, background = scene.background;
+      const toneMapping = renderer.toneMapping, toneExposure = renderer.toneMappingExposure, autoShadows = renderer.shadowMap.autoUpdate;
+      const viewport = renderer.getViewport(new THREE.Vector4());
+      try {
+        renderer.autoClear = false; scene.background = null; renderer.shadowMap.autoUpdate = false;
+        renderer.toneMapping = RACE_TONE_MAPPING; renderer.toneMappingExposure = exposure;
+        renderer.setRenderTarget(null); renderer.setViewport(0, 0, width, height);
+        renderer.clearDepth();
+        renderer.render(scene, lateCamera);
+      } finally {
+        renderer.setRenderTarget(saved); renderer.setViewport(viewport); renderer.autoClear = autoClear; scene.background = background;
+        renderer.toneMapping = toneMapping; renderer.toneMappingExposure = toneExposure; renderer.shadowMap.autoUpdate = autoShadows;
+      }
+    },
     /** Draws the layer over the canvas (or `target`), output-sized. */
     draw(renderer: THREE.WebGLRenderer, out: CarLayerOutput, exposure: number, depth: { texture: THREE.Texture; near: number; far: number } | null = null,
       target: THREE.WebGLRenderTarget | null = null) {
