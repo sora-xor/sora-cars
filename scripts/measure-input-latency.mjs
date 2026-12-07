@@ -168,7 +168,7 @@ export function analyse(log) {
     const next = steering.slice(i + 1).find(key => key.type === 'keydown');
     if (!up) continue;
     const bit = down.code === 'ArrowLeft' ? 4 : 8;
-    const window = ticks.filter(tick => tick.frame.now > down.handled && (!next || tick.frame.now <= next.handled));
+    const window = ticks.filter(tick => tick.frame.now >= down.handled && (!next || tick.frame.now <= next.handled));
     const first = window.find(tick => tick.bits & bit);
     const held = up.t - down.t;
     if (!first) { rows.push({ code: down.code, held, lost: true, handledDelay: down.handled - down.t, releaseDelay: up.handled - up.t }); continue; }
