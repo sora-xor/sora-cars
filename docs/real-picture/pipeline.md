@@ -42,11 +42,20 @@ stays.
   the scene's lights for that camera.
 - Proofs: `scripts/real-picture-switch.mjs` (`mask`: hides the float extensions from `getExtension`; `switch`: a
   switched frame against the destination picture drawn in the same page, `--to rebuild,real,pixel`; `startup`: the old
-  pictures' ready time and program/draw counts against another build). Judge a switched world against a rebuilt world
-  of the same picture (`rebuild`), never against the page's first world: that one's pixel pass carries the live race's
-  ground scroll and history (8.67% of the pixel frame at threshold 12 against any newly built pixel world, with no real
-  world between). The chase camera's eased envelopes are reset before the frozen draws (`--raw`, `--views` for
-  digging).
+  pictures' ready time and program/draw counts against another build; `proof`: fresh loads of each picture, each
+  switch both ways and a rebuilt world after each). Judge a switched world's pixels against a rebuilt world of the same
+  picture (`rebuild`), never against the page's first world: that one's pixel pass carries the live race's ground
+  scroll and history (8.67% of the pixel frame at threshold 12 against any newly built pixel world, with no real world
+  between; real 6.1%: rain and the grain's phase; clean 0.00%). Two newly built worlds of one picture differ below
+  threshold 12 (clean about 5% of pixels by 1 to 2 levels), so the switch is judged there: 0.00%. Draw calls, triangles
+  and programs are judged against a fresh load: equal, but for one program fewer in every later world (a fresh page
+  compiles the painted plaster's source once before ArchitectureAmbient's bake replaces it). The harness fails by
+  itself (exit code 1) on a shader compile or link error in any step, an unlinked program, a draw with one, an undrawn
+  mesh (shown, in the camera's layers and frustum, neither drawn nor holding a linked program), and in `proof` on any
+  count unequal to the fresh load's or a switched frame unequal to its rebuilt one. Before the frozen draws the chase
+  camera's eased envelopes are reset and every LOD shows all its levels (the switches have hysteresis: a fresh page's
+  trees keep the live race's levels), and every `proof` page draws the first page's frozen race state (`--raw`,
+  `--views` for digging).
 
 ## Contracts for the other areas
 
