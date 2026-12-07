@@ -30,6 +30,7 @@ import { TechGarage, garageSummary, yen } from './ui/tech-garage';
 import { RaceRenderer, formatTime, type ReplayCamera } from './game/renderer';
 import { RacePresentation, raceResultPlaces } from './game/presentation';
 import { probe } from './game/input-probe';
+import { drawDue, nextDrawTime } from './game/race-clock';
 import { getPixelFinish, setPixelFinish } from './game/three/graphics';
 import { GameAudio } from './game/audio';
 import { CHAPTERS, RETRY_SCENE, migrateStoryProgress, storyObjective, storyObjectiveMet, storyProgress, storyStreetGrid, completeStoryChapter, type Dialogue } from './game/story';
@@ -877,7 +878,7 @@ function frame(time: number): void {
   probe({ k: 'f', at: time, now: performance.now() });
   const dt = Math.min(0.1, Math.max(0, (time - lastTime) / 1000)); lastTime = time;
   if (!manualClock) update(dt);
-  if (time - lastRenderTime >= 1000 / 60 - 0.0001) { draw(); lastRenderTime += Math.max(1, Math.floor((time - lastRenderTime + 0.0001) / (1000 / 60))) * (1000 / 60); }
+  if (drawDue(time, lastRenderTime)) { draw(); lastRenderTime = nextDrawTime(time, lastRenderTime); }
   requestAnimationFrame(frame);
 }
 const initialRoute = location.hash.slice(2);
