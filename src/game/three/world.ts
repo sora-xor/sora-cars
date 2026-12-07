@@ -13,6 +13,7 @@ import { createBuilding, createApartment, createTree, createStreetLamp, createSi
 import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } from './cinematic';
 import { createPixelArtPass } from './pixel-art/pass';
 import { createRealPass } from './real/pass';
+import { carLayerInputs } from './real/car-layer';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
 import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -2176,6 +2177,7 @@ export class RaceWorld {
       model.animate(car.speed, car.steer, car.braking, car.boosting, time);
       // Distant cars are drawn in their livery's palette ramp.
       this.pixelArt.setMoverColour(i, car.color);
+      if (this.realActive) { carLayerInputs.colours[i] = car.color; carLayerInputs.braking[i] = car.braking ? 1 : 0; }
     });
     // Wet roads mirror the tail lamps in long red streaks (the user's rain-night target).
     this.tailStreaks.setLook(this.tailLook());
@@ -2274,6 +2276,7 @@ export class RaceWorld {
     this.pixelArtActive = pixelFinish && !this.regionRoute && this.renderingMode !== 'cinematic';
     this.realActive = isRealPicture();
     if (this.realActive && (reset || view !== this.realView)) this.real.resetHistory();
+    if (this.realActive) Object.assign(carLayerInputs, { night: 1 - dusk, wetness: roadWetness, rain: this.weather, daylight, player: slot });
     this.realView = view;
     this.roadFinish.setSpotSpecularLimit(this.pixelArtActive ? PIXEL_ROAD_SPOT_SPECULAR : 0);
     this.roadFinish.setRelief(this.pixelArtActive ? this.pixelArt.roadReliefStrength : 1);

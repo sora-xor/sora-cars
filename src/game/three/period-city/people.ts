@@ -548,6 +548,8 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     material.customProgramCacheKey = () => 'period-city-street-sprites-v9';
     this.mesh = new THREE.InstancedMesh(quad, material, CAPACITY);
     this.mesh.name = 'SORA street people (1986 sprites)';
+    // The real picture draws the inhabitants as pixel-art cells with the cars (real/car-layer.ts), not in its world pass.
+    this.mesh.userData.pixelInhabitant = true;
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.receiveShadow = true;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     // The size of whatever is being drawn into, for the figure's height in art cells.

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { createCinematicPass } from '../cinematic';
+import { createCarLayer } from './car-layer';
+import { createCarLayerPreview } from './car-layer-preview';
 
 /**
  * The real picture: a photorealistic world at display resolution with the cars kept as pixel art on purpose.
@@ -23,11 +25,25 @@ export interface RealPass {
  */
 export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const cinematic = createCinematicPass(renderer);
+  // CARS (stand-alone until the pipeline lands): the world without the cars, then the pixel car layer over it.
+  const cars = createCarLayer(renderer);
+  const preview = createCarLayerPreview();
   return {
-    prepare: (scene, camera, width, height, time) => cinematic.prepare(scene, camera, width, height, time),
-    render: (scene, camera, width, height, time) => cinematic.render(scene, camera, width, height, time),
-    setMovers: () => {},
-    resetHistory: () => {},
-    dispose: () => cinematic.dispose(),
+    prepare: async (scene, camera, width, height, time) => {
+      const restore = cars.hideForWorld();
+      try { await cinematic.prepare(scene, camera, width, height, time); } finally { restore(); }
+      await cars.prepare(scene, camera, width, height, time);
+    },
+    render: (scene, camera, width, height, time) => {
+      const restore = cars.hideForWorld();
+      try { cinematic.render(scene, camera, width, height, time); } finally { restore(); }
+      const debug = (globalThis as { __carLayerDebug?: { skip?: boolean; noPreview?: boolean } }).__carLayerDebug;
+      if (debug?.skip) return;
+      const out = cars.render(scene, camera, width, height, time);
+      if (out && !debug?.noPreview) preview.draw(renderer, out, renderer.toneMappingExposure);
+    },
+    setMovers: objects => cars.setMovers(objects),
+    resetHistory: () => cars.resetHistory(),
+    dispose: () => { cinematic.dispose(); cars.dispose(); preview.dispose(); },
   };
 }
