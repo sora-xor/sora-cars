@@ -206,7 +206,7 @@ test('road paint returns the lights toward the eye (glass beads) and keeps a sky
   assert.ok(f.indexOf('soraRealPaintMask = sMarked;') > f.indexOf('float sMarked = max(sPaint, sYellow);'));
   assert.ok(f.indexOf('soraRealPaintMask = sMarked;') < f.indexOf('#include <lights_physical_fragment>'));
   assert.equal(count(f, 'soraRealPaintMask *= 1. - sIn;'), 2);
-  assert.ok(f.indexOf('soraRealPaintGlow * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);') < f.indexOf('#include <lights_fragment_end>'));
+  assert.ok(f.indexOf('soraRealGlowGain * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);') < f.indexOf('#include <lights_fragment_end>'));
   assert.equal(shader.uniforms.soraRealPaintRetro.value, REAL_ROAD_DEFAULTS.paintRetro);
   assert.equal(shader.uniforms.soraRealPaintGlow.value, REAL_ROAD_DEFAULTS.paintGlow);
 });

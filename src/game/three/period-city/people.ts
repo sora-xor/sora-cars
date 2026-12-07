@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ManagedTextureLoader } from '../asset-texture-loader';
 import { hashInts, poseAt, seeded, type PeriodCityLayout, type PeriodDistrict, type PeriodLocals, type PeriodSide } from './layout';
 import { cityNight } from './materials';
+import { isRealPicture } from '../graphics';
 import { streetCrossings } from './street';
 import { SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER1_ROW_COUNT, SPRITE_LADDER_ROWS, SPRITE_LADDER_UNITS, SPRITE_LAYOUT, SPRITE_PIXELS_PER_METRE, SPRITE_ROWS, ladderRow, spriteLadderLayout, spriteRow,
   type SpriteLadderLayout } from './street-sprites';
@@ -87,6 +88,13 @@ export const PEOPLE_LOOK_OFF: PeopleLook = { crisp: 0, levelBias: 0, snap: 0, sh
 /** Round 21's look: the round-22 picture's "before". */
 export const PEOPLE_LOOK_R21: PeopleLook = { crisp: 1, levelBias: 0, snap: 1, shape: .8, ink: .7, rim: .45, cap: 2, lift: .3, painted: 1, crowd: 1, ladder: 1, tint: 0, shopRim: 0, canopy: 0 };
 export const PEOPLE_LOOK: PeopleLook = { ...PEOPLE_LOOK_R21, snap: 0, crowd: 2, ladder: 2, tint: 1, shopRim: 1, canopy: 1 };
+/**
+ * Round 26 review (critique 3's B3), the real picture only: the share of the night's lift (PeopleLook.lift: a figure's
+ * own colour, toward violet, added whatever light reaches it) its figures keep. Whole, the nearest umbrellas at
+ * tokyo:0:0.95 glowed as sprites before the eye reached the car; at a third the street's own light and the shop fronts'
+ * rim pick them out of the night, and a figure before a dark doorway keeps its silhouette.
+ */
+export const REAL_PEOPLE_NIGHT_LIFT = 1 / 3;
 /** Repainted rows (ladder only) and the shipped rows they stand in for. */
 const PAINTED: Readonly<Record<string, string>> = { obaachan: 'obaachan-painted' };
 
@@ -284,6 +292,8 @@ export class PeriodPeople {
   private readonly cellA: THREE.InstancedBufferAttribute;
   private readonly cellB: THREE.InstancedBufferAttribute;
   private readonly time = { value: 0 };
+  /** The share of the look's night lift drawn (REAL_PEOPLE_NIGHT_LIFT in the real picture, the whole in the others); `configure` applies a change. */
+  nightLift = isRealPicture() ? REAL_PEOPLE_NIGHT_LIFT : 1;
   /** The look, as the shader reads it: (crisp, level bias, snap, shape) and (ink, rim, cap, lift). */
   private look: PeopleLook;
   private readonly lookA = { value: new THREE.Vector4() };
@@ -579,7 +589,7 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   private syncLook(): void {
     const look = this.look;
     this.lookA.value.set(look.crisp, look.levelBias, look.snap, look.shape);
-    this.lookB.value.set(look.ink, look.rim, look.cap, look.lift);
+    this.lookB.value.set(look.ink, look.rim, look.cap, look.lift * this.nightLift);
     this.shopRim.value = look.crisp >= .5 ? look.shopRim : 0;
     this.canopy.value = look.crisp >= .5 ? look.canopy : 0;
   }
