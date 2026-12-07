@@ -237,3 +237,33 @@ test('the layer finishes under the pipeline\'s tone map and exposure, or the ren
   assert.deepEqual(layerToneAndExposure(1.4, { exposure: 3 }, { tone: 1, exposure: 1.3 }, 2), { tone: 1, finish: 3, frame: 2.6 });
   assert.deepEqual(layerToneAndExposure(NaN, { exposure: 0 }, {}, 1), { tone: 0, finish: 1, frame: 1 });
 });
+
+test('a city chunk streamed in beneath a kept group re-plans the layer (Codex review 1 #5)', async () => {
+  const { hidePlan, planCurrent } = await import('../src/game/three/real/car-layer');
+  const { countAttachments, periodCityAttachments } = await import('../src/game/three/period-city/attachments');
+  const scene = new THREE.Scene(), city = new THREE.Group(), people = new THREE.Mesh(), chunk = new THREE.Group(), car = new THREE.Group();
+  people.userData.pixelInhabitant = true;
+  countAttachments(city);
+  city.add(people, chunk); scene.add(city, car);
+  const plan = hidePlan(scene, [car], true);
+  assert.deepEqual(plan.inhabitants, [people]);
+  assert.ok(plan.hide.includes(chunk) && !plan.hide.includes(city) && !plan.hide.includes(people) && !plan.hide.includes(car));
+  const key = (frame: number) => ({ scene, children: scene.children.length, attachments: periodCityAttachments.value, inhabitants: 1, frame });
+  const planned = key(0);
+  assert.ok(planCurrent(planned, key(30)) && !planCurrent(planned, key(31)), 'a plan holds 30 frames');
+  // The streamed chunk joins the city's group: the scene's own child count is unchanged, the old plan misses it.
+  const next = new THREE.Group();
+  city.add(next);
+  assert.equal(scene.children.length, 2);
+  assert.ok(!plan.hide.includes(next), 'the old plan would draw the new chunk in the layer');
+  assert.ok(!planCurrent(planned, key(1)), 'the attach makes the plan stale in the next frame');
+  assert.ok(hidePlan(scene, [car], true).hide.includes(next), 'the new plan hides it');
+  const after = key(2);
+  city.remove(chunk);
+  assert.ok(!planCurrent(after, key(3)), 'a chunk leaving makes it stale too');
+  next.visible = false;
+  const shown = key(4);
+  next.visible = true;
+  assert.ok(planCurrent(shown, key(5)), 'showing or hiding a chunk changes nothing');
+  assert.ok(!planCurrent({ ...planned, scene: new THREE.Scene() }, key(1)) && !planCurrent(key(0), { ...key(1), inhabitants: 0 }));
+});
