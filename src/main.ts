@@ -816,9 +816,9 @@ async function action(name: string): Promise<void> {
   }
 }
 root.addEventListener('click', e => { const target = (e.target as HTMLElement).closest<HTMLElement>('[data-action]'); if (target && !target.hasAttribute('disabled')) void action(target.dataset.action!).catch(e => toast(japaneseError(e))); });
-// Let the picture button keep native Space activation instead of the driving shortcut.
+// Let the picture buttons keep native Space activation instead of the driving shortcut.
 root.addEventListener('keydown', e => {
-  if (e.code === 'Space' && (e.target as HTMLElement).closest('[data-action="pixel-finish"]')) e.stopPropagation();
+  if (e.code === 'Space' && (e.target as HTMLElement).closest('.picture-option')) e.stopPropagation();
 });
 root.addEventListener('input', e => {
   const target = e.target as HTMLInputElement;
