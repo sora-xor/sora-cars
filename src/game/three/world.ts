@@ -12,12 +12,13 @@ import { createCarModel, type CarModel } from './car';
 import { createBuilding, createApartment, createTree, createStreetLamp, createSign, setFloweringCrown, setSignGlow, setWindowLights } from './scenery';
 import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } from './cinematic';
 import { createPixelArtPass } from './pixel-art/pass';
+import { createRealPass } from './real/pass';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
 import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { scannedSurface, scannedSurfacesReady } from './surfaces';
-import { getPixelFinish } from './graphics';
+import { getPixelFinish, isRealPicture } from './graphics';
 import { CAR_DETAIL, loadDetailedCarFleet, setDetailedCarNight } from './asset-car';
 import { soraEmblemTexture, soraStripTexture } from './sora-emblem';
 import { TailStreaks } from './tail-streaks';
@@ -615,6 +616,8 @@ export class RaceWorld {
   readonly pass;
   /** Hand-drawn pixel-art renderer (docs/pixel-art-renderer.md). */
   readonly pixelArt;
+  /** The real picture's pass: a photorealistic world with pixel-art cars (src/game/three/real/). */
+  readonly real;
   /** Round 23: the coupes' screen-space detail levels (asset-car.ts CAR_DETAIL): `.value = 0` draws every triangle. */
   readonly carDetail = CAR_DETAIL;
   /**
@@ -633,6 +636,10 @@ export class RaceWorld {
   private readonly regionRoute = this.renderingMode === 'regions' || this.renderingMode === 'grouped';
   private groupedVisuals = false;
   private pixelArtActive = false;
+  /** True while the real picture draws the frame (`?picture=real`). */
+  private realActive = false;
+  /** Camera view of the last real-picture frame; a change is a cut that resets its temporal history. */
+  private realView: string | null = null;
   /** Camera view of the last pixel-art frame; a change is a cut that resets its temporal history. */
   private pixelArtView: string | null = null;
   private readonly groupedLighting = this.renderingMode === 'grouped' ? createClusteredLighting() : null;
@@ -831,6 +838,7 @@ export class RaceWorld {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.pass = createCinematicPass(this.renderer);
     this.pixelArt = createPixelArtPass(this.renderer);
+    this.real = createRealPass(this.renderer);
     this.localCarReflections = createLocalCarReflections(this.renderer);
     this.groupedVisuals = this.regionRoute && getPixelFinish();
     this.pass.setPaintedPixelGroups(this.groupedVisuals);
@@ -897,7 +905,7 @@ export class RaceWorld {
     Object.assign(this.keyLight.shadow.camera, { left: -48, right: 48, top: 60, bottom: -36, near: 1, far: 190 });
     this.keyLight.shadow.bias = -0.0005; this.keyLight.shadow.normalBias = 0.035;
     for (let i = 0; i < 8; i++) { const car = createCarModel(LIVERIES[i % 6]!.color, this.flag); this.cars.push(car); this.scene.add(car.group); }
-    this.pixelArt.setMovers(this.cars.map(model => model.group));
+    this.pixelArt.setMovers(this.cars.map(model => model.group)); this.real.setMovers(this.cars.map(model => model.group));
     for (let i = 0; i < 48; i++) { const b = createBuilding(i, this.flag); this.buildings.push(b); this.scene.add(b); }
     for (let i = 0; i < 20; i++) { const b = createApartment(i); this.apartments.push(b); this.scene.add(b); b.visible = false; }
     const plotMaterials = {
@@ -1092,7 +1100,7 @@ export class RaceWorld {
       this.cars.splice(0, this.cars.length, ...fleet);
       for (const model of fleet) this.scene.add(model.group);
       carFleet.setStock(fleet);
-      this.pixelArt.setMovers(this.cars.map(model => model.group));
+      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.real.setMovers(this.cars.map(model => model.group));
       output.dataset.carAsset = 'detailed';
     }).catch(error => { output.dataset.carAsset = 'failed'; console.error('Detailed vehicle asset failed to load.', error); });
   }
@@ -2142,7 +2150,7 @@ export class RaceWorld {
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.invalidateShaderWarmup();
-      this.pixelArt.setMovers(this.cars.map(model => model.group));
+      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.real.setMovers(this.cars.map(model => model.group));
     }
     this.cars.forEach((model, i) => {
       const car = cars[i]; model.group.visible = !!car && !(view === 'bumper' && i === slot) && !(car?.retired && i !== slot);
@@ -2264,6 +2272,9 @@ export class RaceWorld {
     // The cinematic composer stays idle, with no region or 2x2 work, while
     // the pixel-art renderer draws the frame.
     this.pixelArtActive = pixelFinish && !this.regionRoute && this.renderingMode !== 'cinematic';
+    this.realActive = isRealPicture();
+    if (this.realActive && (reset || view !== this.realView)) this.real.resetHistory();
+    this.realView = view;
     this.roadFinish.setSpotSpecularLimit(this.pixelArtActive ? PIXEL_ROAD_SPOT_SPECULAR : 0);
     this.roadFinish.setRelief(this.pixelArtActive ? this.pixelArt.roadReliefStrength : 1);
     if (this.pixelArtActive) {
@@ -2386,7 +2397,7 @@ export class RaceWorld {
         if (this.groupedVisuals) this.groupedLighting?.apply(alternateRail);
         prepareSpotlightEarlyOut(this.renderer, alternateRail);
         warming.push(compileFor(this.renderer, this.scene, this.camera, [slick, alternateRail]));
-        warming.push((this.pixelArtActive ? this.pixelArt : this.pass)
+        warming.push((this.pixelArtActive ? this.pixelArt : this.realActive ? this.real : this.pass)
           .prepare(this.scene, this.camera, this.output.width, this.output.height, time));
         if (this.pixelArtActive) warming.push(this.paintedSky.compileArtCells(this.renderer, this.camera, this.scene));
       }, () => materialTextures(this.scene, new THREE.Sphere(this.camera.position.clone(), FIRST_SECONDS_RADIUS)))
@@ -2419,14 +2430,14 @@ export class RaceWorld {
       && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
         this.skyCells.value >= 2);
     try {
-      (this.pixelArtActive ? this.pixelArt : this.pass)
+      (this.pixelArtActive ? this.pixelArt : this.realActive ? this.real : this.pass)
         .render(this.scene, this.camera, this.output.width, this.output.height, time);
     } finally { if (skyCells) this.paintedSky.endArtCells(); }
     // A successful real first frame, after compilation and texture upload, is
     // the readiness boundary. Finishing the compile promise alone is not enough.
     this.output.dataset.shaderAsset = 'detailed';
     this.output.dataset.pixelFinish = String(pixelFinish);
-    this.output.dataset.renderStyle = this.pixelArtActive ? 'pixel-art' : this.groupedVisuals ? 'grouped-pixels' : 'cinematic';
+    this.output.dataset.renderStyle = this.pixelArtActive ? 'pixel-art' : this.realActive ? 'real' : this.groupedVisuals ? 'grouped-pixels' : 'cinematic';
     this.output.dataset.renderer = 'webgl-3d';
     this.output.dataset.sceneMeshes = String(this.renderer.info.memory.geometries);
   }
