@@ -16,6 +16,7 @@ import { publishRealFrame } from './real/frame';
 import { createRealPass } from './real/pass';
 import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
 import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
+import { realLight as realLightState } from './real/light-state';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
 import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -2054,7 +2055,6 @@ export class RaceWorld {
     // the low sun, wet only after dusk; half dry, the leaf carpets on its verges glittered like a wet road).
     const roadWetness = THREE.MathUtils.lerp(THREE.MathUtils.lerp(mood.damp, SUNRISE_ROAD_WETNESS, Math.max(sunrise, golden)), 1, this.weather);
     this.roadFinish.setWetness(roadWetness); this.lastRoadWetness = roadWetness;
-    if (isRealPicture()) updateRealGround(roadWetness, this.weather, time);
     // A soaked night road stays navy under the lamps' own reflections (the rain-night target); dusk keeps its glowing sky.
     // Refine round 4: a damp dusk road is dark too (the street routes' dusk repaints: a navy road between the lights'
     // streaks, where the dusk key and sky lit ours grey-violet); sunrise and afternoon roads keep their light.
@@ -2200,6 +2200,13 @@ export class RaceWorld {
       lampPoolsLit: i => !!closestLamps[i], lampDistance: i => Math.sqrt(closestLamps[i]?.distanceSq ?? Infinity), shopLights: this.shopLights, lampHeads: this.realLampHeads(closestLamps), paintedSky: this.paintedSky,
       headLights: this.headlights, farLamps: this.lampFarLights.points });
     else this.realLighting.release(this.scene, this.lightingTarget?.texture ?? null, this.paintedSky);
+    // Round 26 (pipeline): ONE presentation weather this frame for every real area (road, tail streaks, spray, foliage,
+    // cars, the frame snapshot): the rain LIGHT pictures, just published above (the race's rain, Tokyo's rainy night, or
+    // LIGHT's forced value), else the race's.
+    // Outside the real picture these are the race's own values.
+    const realRain = isRealPicture() && lightOptions.rig > 0 ? realLightState.rain : this.weather;
+    const realWetness = isRealPicture() ? Math.max(roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;
+    if (isRealPicture()) updateRealGround(realWetness, realRain, time);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.invalidateShaderWarmup();
@@ -2233,7 +2240,7 @@ export class RaceWorld {
     });
     // Wet roads mirror the tail lamps in long red streaks (the user's rain-night target).
     this.tailStreaks.setLook(this.tailLook());
-    this.tailStreaks.update(this.cars, roadWetness, this.camera.position);
+    this.tailStreaks.update(this.cars, realWetness, this.camera.position);
     if (reset) this.effects.reset();
     // Round 25 (cars): painted smoke and (carFxSpray) wet-road spray, fed the road's wetness.
     this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);
@@ -2246,7 +2253,7 @@ export class RaceWorld {
         tyre.y = poseAt(course, car.p + contact[2]! * Math.cos(car.yaw) - contact[0]! * Math.sin(car.yaw)).y;
         return tyre;
       }), heading, speed: car.speed, slip: car.slip, braking: car.braking, visible: !car.retired };
-    }), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather), this.camera.position);
+    }), time, wet, this.reduced.matches, Math.max(realWetness, realRain), this.camera.position);
     for (const mesh of this.hazards.values()) mesh.visible = false;
     for (const hazard of hazards) {
       let relative = hazard.p - player.p;
@@ -2320,7 +2327,7 @@ export class RaceWorld {
     this.updateWorldGi(mood, lampIntensity, windowGain);
     // Off the period city the course's own lamps (the window LIGHT lights) light the crowns.
     if (isRealPicture()) updateRealNature(time, this.camera, this.giLampHeads.length ? this.giLampHeads : this.realLenses, mood.lamp, THREE.MathUtils.smoothstep(this.periodCity.night, .3, .65)
-      * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), roadWetness, !this.giLampHeads.length);
+      * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), realWetness, !this.giLampHeads.length);
     if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterGi();
     if (spotLevel > 0) this.streetPools.update(this.shopLights, spotLevel === 2 ? this.lightPools : []);
     const groupedVisuals = this.regionRoute && pixelFinish;
@@ -2335,7 +2342,7 @@ export class RaceWorld {
     this.realActive = isRealPicture();
     const realCut = reset || view !== this.realView;
     if (this.realActive && realCut) this.real.resetHistory();
-    if (this.realActive) Object.assign(carLayerInputs, { night: 1 - dusk, wetness: roadWetness, rain: this.weather, daylight, player: slot });
+    if (this.realActive) Object.assign(carLayerInputs, { night: 1 - dusk, wetness: realWetness, rain: realRain, daylight, player: slot });
     this.realView = this.realActive ? view : null; // re-entering the real picture restarts its history
     this.roadFinish.setSpotSpecularLimit(this.pixelArtActive ? PIXEL_ROAD_SPOT_SPECULAR : 0);
     this.roadFinish.setRelief(this.pixelArtActive ? this.pixelArt.roadReliefStrength : 1);
@@ -2425,6 +2432,8 @@ export class RaceWorld {
     const tailLook = this.tailStreaks.look;
     this.tailStreaks.setLook(this.tailLook());
     if (this.tailStreaks.look > 0 || tailLook !== this.tailStreaks.look) this.tailStreaks.update(this.cars, this.lastRoadWetness, this.camera.position);
+    // Round 26: the real picture's streaks and glow too (Codex's m1b review: aimed after the final camera placement).
+    else if (this.realActive) this.tailStreaks.update(this.cars, realWetness, this.camera.position);
     this.pass.setPixelation(this.renderingMode === 'cinematic' && pixelFinish);
     // Streamed scenery can add materials after world creation. Install the
     // same analytic light-value shader on each newly visible material.
@@ -2495,8 +2504,8 @@ export class RaceWorld {
       && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
         this.skyCells.value >= 2);
     // Round 26 (pipeline): the real picture's one read-only frame snapshot, after everything is placed (real/frame.ts).
-    if (this.realActive) publishRealFrame({ camera: this.camera, view, time, cars: this.cars.map(model => model.group), playerSlot: slot, rain: this.weather,
-      wetness: roadWetness, night: 1 - dusk, reset: realCut }, closestLamps, mood.lamp, lampIntensity);
+    if (this.realActive) publishRealFrame({ camera: this.camera, view, time, cars: this.cars.map(model => model.group), playerSlot: slot, rain: realRain,
+      wetness: realWetness, night: 1 - dusk, reset: realCut }, closestLamps, mood.lamp, lampIntensity);
     try {
       (this.pixelArtActive ? this.pixelArt : this.realActive ? this.real : this.pass)
         .render(this.scene, this.camera, this.output.width, this.output.height, time);

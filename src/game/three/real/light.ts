@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { realOptions } from './options';
 import { realLight } from './light-state';
 import { realLightFrame, whiteBalance, type RealLightFrame, type RealLightInput, type Rgb } from './light-moods';
-import { RealSky } from './light-sky';
+import { RealSky, SUN_CAP } from './light-sky';
 import { RealHalos } from './light-halos';
-import { LIGHT_BOXES, RealRain, type RainLight } from './rain';
+import { RealRain, type RainLight } from './rain';
 import { RealStars } from './light-stars';
 import { installRealFog, RealFog, realFogInstalled } from './light-fog';
 import { isRealPicture } from '../graphics';
@@ -44,11 +44,15 @@ export const lightOptions = realOptions('light', {
   /**
    * The street lamps' light straight down as a share of their peak (a road luminaire's batwing, street-pools.ts): the
    * road under a lamp stays charcoal while the light thrown 60-70 degrees along it lights the wet road's long streaks.
-   * 0: the old downward cone (A/B).
+   * 0: a downward cone (the default since the cone sweep, output/r26/light/cone1: the batwing's peak washes the wet
+   * aggregate between the lamps warm brown where the target holds it black). Kept as an option (e.g. 0.12).
    */
-  lampFloor: 0.12,
-  /** With `lampFloor` 0: the downward cone's half-angle (degrees; 0 keeps world.ts's 60) and penumbra share. */
-  lampCone: 0, lampPenumbra: 0.7,
+  lampFloor: 0,
+  /**
+   * With `lampFloor` 0: the downward cone's half-angle (degrees; 0 keeps world.ts's 60) and penumbra share. 34 degrees
+   * with a soft edge lights a pool under each lamp and leaves the road between them to its reflections.
+   */
+  lampCone: 34, lampPenumbra: 0.5,
   /** Rain streaks: on (1) / off (0), their brightness, the wind across the course (m/s). */
   rainDraw: 1, rainGain: 1, wind: 2.2,
   /** Stars and moon on clear nights (multiplier; 0 off). */
@@ -57,6 +61,8 @@ export const lightOptions = realOptions('light', {
   mist: 1,
   /** The overcast deck's and the city glow's radiance (multiplier; tuning). */
   deck: 1,
+  /** The sun's disc as drawn (scene-linear before exposure: a sensor's clip; 0 the physical disc, A/B). */
+  sunDisc: SUN_CAP,
 });
 /**
  * A drop's scattering efficiency: a drop much larger than the light's wavelength takes twice its cross-section out of the
@@ -68,6 +74,8 @@ const RAIN_GAIN = 2;
 const RAIN_AMBIENT = 0.6;
 /** Lights a drop can take: the nearest lamp lenses, then the shop fronts and the head lamps. */
 const RAIN_LAMPS = 9;
+/** The nearest lamps that get rain boxes of their own (the rest of rain.ts's LIGHT_BOXES go to the beams and shops). */
+const RAIN_BOX_LAMPS = 6;
 /** The brightest stars' radiance on a clear night exposed for the lamps, and the moon's disc (blown to white). */
 const STARS = 0.6, MOON = 30;
 /**
@@ -115,7 +123,11 @@ export interface RealLightApply extends RealLightInput {
 }
 
 /** Defaults we override on shared objects, restored by `release`. */
-interface Saved { giFill: THREE.Vector3; paintedSky: boolean; shopPool: THREE.Vector4; shops: { light: THREE.SpotLight; colour: THREE.Color }[] }
+interface Saved {
+  giFill: THREE.Vector3; paintedSky: boolean; shopPool: THREE.Vector4; shops: { light: THREE.SpotLight; colour: THREE.Color }[];
+  /** world.ts's street lamp cones (`lampCone` narrows them). */
+  lamps: { light: THREE.SpotLight; angle: number; penumbra: number }[];
+}
 
 /** The analytic light layout (world-gi.ts giSpotLevel) the real picture uses: every lamp pool and shop spill drawn by the
  * world-space street-pools field, none as a three.js spot light; null leaves world.ts's own choice. */
@@ -174,7 +186,8 @@ export class RealLighting {
     if (!(o.rig > 0)) return;
     const { scene, keyLight, fill, fog } = targets;
     if (!this.saved) this.saved = { giFill: worldGi.fill.value.clone(), paintedSky: false, shopPool: shopPoolLight.value.clone(),
-      shops: targets.shopLights.map(light => ({ light, colour: light.color.clone() })) };
+      shops: targets.shopLights.map(light => ({ light, colour: light.color.clone() })),
+      lamps: targets.lampPools.map(light => ({ light, angle: light.angle, penumbra: light.penumbra })) };
     let frame = realLightFrame(input, { rain: o.rain >= 0 ? o.rain : undefined, cloud: o.cloud >= 0 ? o.cloud : undefined });
     if (o.deck !== 1) {
       const k = Math.max(o.deck, 0), scale = (c: Rgb): Rgb => [c[0] * k, c[1] * k, c[2] * k];
@@ -195,6 +208,7 @@ export class RealLighting {
       const k = input.keyDirection, azimuth = Math.atan2(k.z, k.x), e = frame.skyElevation;
       this.skyDirection.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
+      this.sky.sunCap = Math.max(o.sunDisc, 0);
       this.sky.update(frame, this.skyDirection, sunVisible);
       this.moonDirection.copy(this.skyDirection);
       if (!this.saved.paintedSky) { targets.paintedSky.setEnabled(false); this.saved.paintedSky = true; }
@@ -217,10 +231,13 @@ export class RealLighting {
     // The pools follow the nearest lamps; each fades out as it nears the edge of that set (the next lamp's distance),
     // so a pool never pops on or off down the road when the order changes (giFade, as the bounce light's emitters).
     const edge = targets.lampDistance(targets.lampPools.length);
-    const cone = o.lampCone > 0 ? THREE.MathUtils.degToRad(Math.min(o.lampCone, 89)) : 0;
+    const cone = o.lampCone > 0 && !(o.lampFloor > 0) ? THREE.MathUtils.degToRad(Math.min(o.lampCone, 89)) : 0;
+    const lampCones = this.saved.lamps;
     targets.lampPools.forEach((light, i) => {
       set(light.color, frame.lampColour);
+      const own = lampCones[i]?.light === light ? lampCones[i] : undefined;
       if (cone > 0) { light.angle = cone; light.penumbra = THREE.MathUtils.clamp(o.lampPenumbra, 0, 1); }
+      else if (own) { light.angle = own.angle; light.penumbra = own.penumbra; }
       light.intensity = targets.lampPoolsLit(i) ? lampIntensity * (Number.isFinite(edge) ? giFade(targets.lampDistance(i), edge) : 1) : 0;
     });
     // Their distribution: a road luminaire's batwing (the analytic field's lamp slots).
@@ -252,10 +269,11 @@ export class RealLighting {
     targets.farLamps.visible = !(o.halos > 0);
     if (targets.camera instanceof THREE.PerspectiveCamera) this.halos.setResolution(input.height, targets.camera.fov);
     if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lampIntensity,
-      frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon);
+      frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon, undefined, this.air.mist > 0 && scene.fog === this.air ? -this.air.far : 0);
 
-    // The lights the rain catches: the nearest lamp lenses, the head lamps' beams, then the farther lamps and the shop
-    // fronts. The first LIGHT_BOXES also get drops of their own (rain.ts): the nearest lamps and the beams.
+    // The lights the rain catches: the nearest lamp lenses, the head lamps' beams, the shop fronts, then the farther
+    // lamps. The first LIGHT_BOXES also get drops of their own (rain.ts): the drizzle in the nearest lamps' light, the
+    // beams and the lit shop fronts, where drops show backlit against the dark.
     const rl = this.rainLights;
     let n = 0;
     const lamp = (i: number) => {
@@ -271,11 +289,11 @@ export class RealLighting {
       rl[n]!.cone = Math.cos(Math.min(light.angle * 1.15, Math.PI));
       n++;
     };
-    const lamps = lampIntensity > 0 ? Math.min(targets.lampHeads.length, RAIN_LAMPS) : 0, first = Math.min(lamps, LIGHT_BOXES - 2);
+    const lamps = lampIntensity > 0 ? Math.min(targets.lampHeads.length, RAIN_LAMPS) : 0, first = Math.min(lamps, RAIN_BOX_LAMPS);
     for (let i = 0; i < first; i++) lamp(i);
     for (const light of targets.headLights) spot(light);
-    for (let i = first; i < lamps && n < rl.length; i++) lamp(i);
     for (const light of targets.shopLights) spot(light);
+    for (let i = first; i < lamps && n < rl.length; i++) lamp(i);
     this.rainLightCount = n;
     set(this.rainAmbient, horizon, RAIN_AMBIENT);
     this.rainTime = input.time;
@@ -340,6 +358,7 @@ export class RealLighting {
     worldGi.fill.value.copy(this.saved.giFill);
     shopPoolLight.value.copy(this.saved.shopPool);
     for (const { light, colour } of this.saved.shops) light.color.copy(colour);
+    for (const { light, angle, penumbra } of this.saved.lamps) { light.angle = angle; light.penumbra = penumbra; }
     // The published camera back to neutral (no real rig is setting it).
     realLight.exposure = 1; realLight.white.set(1, 1, 1); realLight.bloom = 1;
     if (this.saved.paintedSky) paintedSky.setEnabled(true);

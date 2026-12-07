@@ -16,7 +16,7 @@ import { useRealLight } from './frame';
  */
 const fog = new THREE.Color(0, 0, 0);
 export const realLight = {
-  /** Relative to the pipeline's own base exposure (its `pipeline.exposure`, 1.3: the cinematic frame's): 1 = as tuned. */
+  /** Relative to the pipeline's own base exposure (its `pipeline.exposure`): 1 = as tuned. */
   exposure: 1,
   white: new THREE.Vector3(1, 1, 1),
   bloom: 1,

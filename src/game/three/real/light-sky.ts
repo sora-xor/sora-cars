@@ -22,6 +22,8 @@ const CUBE = 512;
 const ENV_CUBE = 256;
 /** A visible step of the sky's radiance (relative), a large one, and the least time between rebuilds for a small one. */
 const REBUILD_STEP = 0.04, REBUILD_LARGE = 0.15, REBUILD_GAP = 0.75;
+/** The sun's disc as drawn by default (RealSky.sunCap): 40 is white through any exposure the moods use, a tight glare. */
+export const SUN_CAP = 40;
 /** The lookup row of the haze's upper half: (12 / 31)^2 x 90 degrees, about 13.5 degrees up. */
 const HAZE_ROW = 12;
 
@@ -97,6 +99,12 @@ export class RealSky {
   private lastBuild = -Infinity;
   /** Rebuilds so far (inspection). */
   generations = 0;
+  /**
+   * The sun's disc as drawn (scene-linear, before exposure; 0: its physical 1.2e5 x the sky beside it). The pipeline's
+   * bloom is a lens glare for lamps: fed the physical disc its wide lobe spread a white veil over a third of the frame
+   * (arcade 2 by day). A sensor clips the disc to white long before that; capped, the glare stays tight round the sun.
+   */
+  sunCap = SUN_CAP;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
     this.lut.name = 'Real sky scatter'; this.lut.colorSpace = THREE.NoColorSpace;
@@ -138,9 +146,9 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       n[4 + c] = frame.overcast[c]! * frame.cloud;
       n[7 + c] = frame.cityGlow[c]! * (1 + frame.cloud * .22);
     }
-    n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = 0;
+    n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap;
     let step = force || !this.environmentTarget ? Infinity : 0;
-    for (let i = 0; i < 11 && step < Infinity; i++) {
+    for (let i = 0; i < 12 && step < Infinity; i++) {
       const a = this.drawn[i]!, b = n[i]!;
       // The direction in radians-ish (a hundredth is the visible step), the radiances relative.
       const d = i < 3 ? Math.abs(a - b) / .01 * REBUILD_STEP : Math.abs(a - b) / Math.max(Math.abs(b), Math.abs(a), 1e-6);
@@ -165,9 +173,9 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     // The far ground below the horizon: the horizon haze, a little darker.
     const horizon = this.horizon(frame);
     u.skyGround.value.set(horizon[0], horizon[1], horizon[2]).multiplyScalar(.55);
-    // The sun's disc: about 1.2e5 times the clear sky beside it by day; kept under half-float range. Drawn into the
-    // background only, after the environment is filtered without it.
-    const sun = frame.skyGain * 600 * sunVisible;
+    // The sun's disc: about 1.2e5 times the clear sky beside it by day, clipped (`sunCap`); kept under half-float range.
+    // Drawn into the background only, after the environment is filtered without it.
+    const disc = frame.skyGain * 600, sun = (this.sunCap > 0 ? Math.min(disc, this.sunCap) : disc) * sunVisible;
     this.draw(sun);
     this.generations++;
     return true;
