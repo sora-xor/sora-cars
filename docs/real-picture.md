@@ -131,6 +131,18 @@ Code, from the independent review (`output/r26/codex/review2-opus.md`; #1–#7 a
 - #10 many tests pin source or GLSL lines; behaviour tests would serve better.
 - #11 two whole-scene rescans every 120 frames and small per-frame allocations.
 
+Code, from Codex's review of the merged round on December 8 (`output/r26/codex/review3/answer.md`; no high-severity
+finding, the merge with the December 7 work found sound), not fixed yet:
+
+- Medium: a world disposed while it loads can still write readiness and poll its lost context (#1, #2); the reflection
+  probe can restart for ever when the car leaves its 24 m radius before a capture ends, as at 225 km/h and 30 fps (#3);
+  on a GPU that cannot draw `real`, the forest and tail tracks are built before the fallback is chosen (#4); the last
+  real scene stays reachable after a switch away (#5); a glass cell with no opaque neighbour draws over foreground
+  geometry (#6); the quality ladder's recovery delay doubles after successful probes at full quality (#7).
+- Low: #8–#21 there (the opt-in governor's level kept across a clean round trip, canvas size after a picture change
+  in Settings, small real-only allocations in the old pictures, reversed `smoothstep` edges in the cloud light, the
+  stars' camera matrix on a cut, and others).
+
 Owner decisions: whether `real` becomes the default picture (it is opt-in; `pixel` stays the default), glass-walled
 offices and a boutique on the Shibuya lots, parked cars in the real picture, the umbrella crowd's density, the car
 cell size (470 rows; the critic suggested 360), and deleting the unused `public/assets/r26/city/shops-v1.webp`.
