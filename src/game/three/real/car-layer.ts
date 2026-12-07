@@ -754,6 +754,18 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     return pending;
   }
 
+  /** Mark the pass's palette lookup dirty (a weight nudged and restored): it is drawn again before its next use. */
+  function repaint() {
+    const weight = pass.options().lightnessWeight;
+    pass.configure({ lightnessWeight: weight + 1e-3 });
+    pass.configure({ lightnessWeight: weight });
+  }
+  // A restored WebGL context recreates the targets empty: the palette lookup and the histories are drawn again
+  // (Codex review 1 #6: the lookup stayed marked clean, every car cell read an empty palette).
+  const canvas = renderer.domElement as HTMLCanvasElement | undefined;
+  const restored = () => { repaint(); pass.resetHistory(); };
+  canvas?.addEventListener?.('webglcontextrestored', restored);
+
   const layer: CarLayer = {
     pass,
     setMovers(objects) { movers = [...objects]; pass.setMovers(objects); plan = null; },
@@ -794,13 +806,14 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       shadows.mesh.visible = shown;
       await Promise.all([draw(scene, camera, width, height, time, true), compiled]);
       // The pipeline's warm-up also runs the ordinary render with every draw replaced by a compile, which marks the
-      // pass's palette lookup written when it never was: mark it dirty again (a weight nudged and restored).
-      const weight = pass.options().lightnessWeight;
-      pass.configure({ lightnessWeight: weight + 1e-3 });
-      pass.configure({ lightnessWeight: weight });
+      // pass's palette lookup written when it never was: mark it dirty again.
+      repaint();
     },
     resetHistory() { pass.resetHistory(); },
-    dispose() { shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose(); },
+    dispose() {
+      canvas?.removeEventListener?.('webglcontextrestored', restored);
+      shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose();
+    },
   };
   // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
   if (typeof window !== 'undefined') (window as unknown as { __soraCarLayer?: unknown }).__soraCarLayer = { pass, options, layer, output, plans: () => plans, plan: () => plan };
