@@ -248,7 +248,7 @@ test('round twenty-three: the sky shader measures its filters in scene pixels th
   assert.ok(world.includes(`const skyCells = this.pixelArtActive && view !== 'aerial' && this.skyCells.value > 0
       && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
         this.skyCells.value >= 2);`));
-  assert.ok(world.includes('} finally { if (skyCells) this.paintedSky.endArtCells(); }'));
+  assert.ok(world.includes('} finally { if (skyCells) this.paintedSky.endArtCells(); this.treeBatch?.showSources(); }'));
   assert.ok(world.includes('if (this.pixelArtActive) warming.push(this.paintedSky.compileArtCells(this.renderer, this.camera, this.scene));'));
   assert.ok(world.includes('this.artGridSupersample = grid.supersample; this.artGridCellsWide = grid.artWidth; this.artGridCellsHigh = grid.artHeight;'));
 });
