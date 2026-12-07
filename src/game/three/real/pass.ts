@@ -39,6 +39,8 @@ const carModule: CarLayerModule = Object.values(carModules)[0] ?? fallbackCarLay
 export const pipelineOptions = realOptions('pipeline', {
   /** World resolution as a share of the output (linear); 0 = the dynamic controller (GPU timer, else frame intervals). */
   scale: 1,
+  /** Most world pixels at a fixed scale (the real picture's canvas can be Retina-sized; the world stays ~1080p). */
+  maxWorldPixels: 1920 * 1080,
   /** World anti-aliasing: 0 none, 1 spatial edge filter, 2 temporal (jittered world, reprojected, can upscale). */
   aa: 1,
   /** Temporal filter: share of the current frame per frame at rest (rises with motion). */
@@ -203,7 +205,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     return query;
   }
   function updateScale(): number {
-    if (pipelineOptions.scale > 0) { lastFrameAt = -1; return THREE.MathUtils.clamp(pipelineOptions.scale, 0.25, 1); }
+    if (pipelineOptions.scale > 0) {
+      lastFrameAt = -1;
+      const cap = Math.sqrt(Math.max(1, pipelineOptions.maxWorldPixels) / Math.max(1, outputWidth * outputHeight));
+      return THREE.MathUtils.clamp(Math.min(pipelineOptions.scale, cap), 0.25, 1);
+    }
     const now = performance.now();
     pollTimer();
     if (lastFrameAt >= 0) dynamicScale = controller.update(now - lastFrameAt, timer ? gpuMs : null);
