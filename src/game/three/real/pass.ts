@@ -45,9 +45,8 @@ export const pipelineOptions = realOptions('pipeline', {
   /** Ray steps of the reflection march and its reach in metres. */
   ssrSteps: 28,
   ssrDistance: 90,
-  /** Vertical stretch of rough films: pyramid levels per unit roughness, and how much near receivers stretch more. */
-  stretch: 3.2,
-  reach: 6,
+  /** Vertical stretch of rough films (multiplies the image-space footprint of each reflection). */
+  stretch: 1,
   /** Bloom strength (multiplied by LIGHT's mood share x 2). */
   bloom: 0.07,
   /** Tone map: 0 Neutral, 1 ACES filmic, 2 AgX. */
@@ -60,7 +59,7 @@ export const pipelineOptions = realOptions('pipeline', {
 });
 
 const BLOOM_LEVELS = 6;
-const STRETCH_LEVELS = 4;
+const STRETCH_LEVELS = 5;
 const SKY_DISTANCE_SHARE = 0.98;
 
 function halfFloatRenderable(renderer: THREE.WebGLRenderer): boolean {
@@ -135,11 +134,12 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   let slopeVersion = -1, envHeight = 256;
   const reflect = fullscreenMaterial('SORA real reflections', reflectFragment(realGroundSlope().glsl), reflectUniforms, cubeUvDefines(envHeight));
   const stretch = fullscreenMaterial('SORA real reflection stretch', STRETCH_FRAGMENT, {
-    source: { value: null }, sourceTexel: { value: new THREE.Vector2() }, across: { value: 1 },
+    source: { value: null }, sourceTexel: { value: new THREE.Vector2() }, across: { value: 1 }, firstLevel: { value: 1 },
   });
   const reflectComposeUniforms: Record<string, THREE.IUniform> = {
     composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
-    projection: { value: projection }, reflections: { value: 1 }, stretch: { value: 3 }, reach: { value: 6 },
+    projection: { value: projection }, reflections: { value: 1 }, stretch: { value: 1 }, traceSize: { value: traceSize },
+    focalPx: { value: 1 },
     level0: { value: reflected.texture },
     ...Object.fromEntries(stretched.map((target, i) => [`level${i + 1}`, { value: target.texture }])),
   };
@@ -163,7 +163,6 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const drawingBuffer = new THREE.Vector2();
   const savedViewport = new THREE.Vector4(), savedScissor = new THREE.Vector4();
   const savedClearColor = new THREE.Color();
-  const shadowLights: THREE.Light[] = [];
   const euler = new THREE.Euler(), rotation = new THREE.Matrix4();
   let outputWidth = 0, outputHeight = 0, frame = 0, disposed = false, compiling = false;
   let lateObjects = true;
@@ -186,16 +185,22 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     traceSize.set(traceWidth, traceHeight);
   }
 
-  /** The cars must cast into the world: render the shadow maps with them visible, before they hide. */
+  // The cars must cast into the world: three draws shadow maps only inside a top-level render (its light state exists
+  // only there), so a render with the cars visible through a camera that sees nothing (a 1 x 1 frustum 10,000 km
+  // ahead, the main camera's layers) updates them; the world pass and the car layer then reuse them.
+  const shadowTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false });
+  const shadowCamera = new THREE.OrthographicCamera(-1e-3, 1e-3, 1e-3, -1e-3, 1e7, 1e7 + 1);
+  shadowCamera.matrixWorldAutoUpdate = false;
   function renderShadows(scene: THREE.Scene, camera: THREE.Camera): boolean {
     const shadows = renderer.shadowMap;
     if (!shadows.enabled || !(shadows.autoUpdate || shadows.needsUpdate)) return false;
-    shadowLights.length = 0;
-    for (const child of scene.children) {
-      const light = child as THREE.Light;
-      if (light.isLight && light.castShadow && light.visible && light.layers.test(camera.layers)) shadowLights.push(light);
+    if (!compiling) {
+      shadowCamera.layers.mask = camera.layers.mask;
+      shadowCamera.matrixWorld.copy(camera.matrixWorld);
+      shadowCamera.matrixWorldInverse.copy(camera.matrixWorldInverse);
+      renderer.setRenderTarget(shadowTarget);
+      renderer.render(scene, shadowCamera);
     }
-    if (!compiling && shadowLights.length > 0) shadows.render(shadowLights, scene, camera);
     return true;
   }
 
@@ -225,6 +230,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     let source = reflected;
     for (const target of stretched) {
       stretch.uniforms.source!.value = source.texture;
+      stretch.uniforms.firstLevel!.value = source === reflected ? 1 : 0;
       (stretch.uniforms.sourceTexel!.value as THREE.Vector2).set(1 / source.width, 1 / source.height);
       fullscreen.draw(renderer, stretch, target);
       source = target;
@@ -316,7 +322,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     }
     reflectComposeUniforms.reflections!.value = ssr ? pipelineOptions.ssr : 0;
     reflectComposeUniforms.stretch!.value = pipelineOptions.stretch;
-    reflectComposeUniforms.reach!.value = pipelineOptions.reach;
+    reflectComposeUniforms.focalPx!.value = camera.projectionMatrix.elements[5]! * traceSize.y / 2;
     renderer.setRenderTarget(lit);
     renderer.clear(false, true, false);
     fullscreen.draw(renderer, reflectCompose, lit);
@@ -387,6 +393,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       for (const material of materials) material.dispose();
       fullscreen.dispose();
       for (const target of targets) target.dispose();
+      shadowTarget.dispose();
       worldDepth.dispose();
     },
   };

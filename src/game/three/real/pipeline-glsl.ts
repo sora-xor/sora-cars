@@ -204,7 +204,7 @@ void main() {
   if (delta.y > 0.0) tMax = min(tMax, (traceSize.y - s0.y) / delta.y); else if (delta.y < 0.0) tMax = min(tMax, -s0.y / delta.y);
   float pixels = length(delta) * tMax;
   vec3 hit = vec3(0.0);
-  float confidence = 0.0;
+  float confidence = 0.0, hitDistance = maxDistance;
   if (pixels > 1.0) {
     float jitter = interleavedNoise(gl_FragCoord.xy);
     float startT = 1.0 / length(delta);
@@ -231,6 +231,7 @@ void main() {
         }
         vec2 hitUv = (s0 + delta * b) / traceSize;
         hit = textureLod(traceBuffer, hitUv, 0.0).rgb;
+        hitDistance = b * rayLength;
         vec2 edge = min(hitUv, 1.0 - hitUv);
         confidence = smoothstep(0.0, 0.05, min(edge.x, edge.y)) * (1.0 - smoothstep(0.75, 1.0, b * rayLength / maxDistance));
         break;
@@ -241,7 +242,8 @@ void main() {
     if (confidence == 0.0 && lastSky.r >= 0.0) { hit = lastSky; confidence = 1.0; }
   }
   confidence *= 1.0 - smoothstep(0.1, 0.5, ray.z);
-  fragColor = vec4(fresnel * mix(fallback, hit, confidence), 1.0);
+  // Alpha: the receiver-to-hit distance (metres, > 0 marks a receiver), which sets the stretch of its reflection.
+  fragColor = vec4(fresnel * mix(fallback, hit, confidence), max(hitDistance, 0.01));
 }
 `;
 }
@@ -251,15 +253,17 @@ export const STRETCH_FRAGMENT = /* glsl */ `
 uniform sampler2D source;
 uniform vec2 sourceTexel;
 uniform float across;
+uniform float firstLevel;
 out vec4 fragColor;
+// The unblurred reflections carry the hit distance in alpha: as a source they count as a receiver mask (0/1).
+vec4 tap(vec2 uv) { vec4 s = textureLod(source, uv, 0.0); return firstLevel > 0.5 ? vec4(s.rgb, min(s.a * 1e4, 1.0)) : s; }
 void main() {
   vec4 sum = vec4(0.0);
   for (int y = 0; y < 4; y++) {
     float dy = (float(y) - 1.5) * sourceTexel.y;
     float wy = (y == 0 || y == 3) ? 1.0 / 8.0 : 3.0 / 8.0;
-    sum += wy * (0.5 * textureLod(source, vUv + vec2(0.0, dy), 0.0)
-      + 0.25 * textureLod(source, vUv + vec2(-across * sourceTexel.x, dy), 0.0)
-      + 0.25 * textureLod(source, vUv + vec2(across * sourceTexel.x, dy), 0.0));
+    sum += wy * (0.5 * tap(vUv + vec2(0.0, dy)) + 0.25 * tap(vUv + vec2(-across * sourceTexel.x, dy))
+      + 0.25 * tap(vUv + vec2(across * sourceTexel.x, dy)));
   }
   fragColor = sum;
 }
@@ -278,18 +282,20 @@ uniform sampler2D level1;
 uniform sampler2D level2;
 uniform sampler2D level3;
 uniform sampler2D level4;
+uniform sampler2D level5;
 uniform vec4 worldRect;
 uniform vec2 projection;
+uniform vec2 traceSize;
+uniform float focalPx;
 uniform float reflections;
 uniform float stretch;
-uniform float reach;
 out vec4 fragColor;
 vec4 levelAt(int i, vec2 uv) {
-  if (i <= 0) return textureLod(level0, uv, 0.0);
   if (i == 1) return textureLod(level1, uv, 0.0);
   if (i == 2) return textureLod(level2, uv, 0.0);
   if (i == 3) return textureLod(level3, uv, 0.0);
-  return textureLod(level4, uv, 0.0);
+  if (i == 4) return textureLod(level4, uv, 0.0);
+  return textureLod(level5, uv, 0.0);
 }
 void main() {
   vec4 base = textureLod(composed, vUv, 0.0);
@@ -300,14 +306,19 @@ void main() {
   gl_FragDepth = depth;
   float gloss = 1.0 - base.a;
   vec3 colour = base.rgb;
-  if (gloss > 0.02 && reflections > 0.0) {
-    float roughness = 1.0 - gloss;
-    // Rough films stretch the mirror image down the screen; near receivers (looking far down the road) stretch most.
-    float level = clamp(stretch * roughness * (1.0 + reach / max(worldZ, 1.0)), 0.0, 4.0);
+  vec4 own = texelFetch(level0, ivec2(min(vUv * traceSize, traceSize - 1.0)), 0);
+  if (gloss > 0.02 && reflections > 0.0 && own.a > 0.0) {
+    // Image-space gathering: the reflection's footprint grows with the film's roughness and with the distance from
+    // the receiver to what it mirrors (own.a), relative to the eye's distance; the pyramid only stretches it down
+    // the screen (grazing wet road), widening it a little across.
+    float r = mix(0.40, 0.08, gloss);
+    float major = clamp(stretch * 2.0 * r * r * focalPx * own.a / (worldZ + own.a), 1.0, 32.0);
+    float level = clamp(log2(major), 0.0, 4.999);
     int lo = int(floor(level));
-    vec4 a = levelAt(lo, vUv), b = levelAt(min(lo + 1, 4), vUv);
-    vec4 r = mix(a, b, fract(level));
-    colour += reflections * gloss * r.rgb / max(r.a, 1e-3) * smoothstep(0.0, 0.25, r.a);
+    vec4 a = lo == 0 ? vec4(own.rgb, 1.0) : levelAt(lo, vUv);
+    vec4 b = levelAt(lo + 1, vUv);
+    vec3 ra = a.rgb / max(a.a, 1e-3), rb = b.rgb / max(b.a, 1e-3);
+    colour += reflections * gloss * mix(ra, rb, fract(level));
   }
   fragColor = vec4(colour, 1.0);
 }
