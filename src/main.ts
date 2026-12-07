@@ -31,7 +31,7 @@ import { RaceRenderer, formatTime, type ReplayCamera } from './game/renderer';
 import { RacePresentation, blendRace, raceResultPlaces } from './game/presentation';
 import { probe } from './game/input-probe';
 import { InputTimeline } from './game/input-timeline';
-import { MAX_FRAME_SECONDS, TICK_SECONDS, drawDue, nextDrawTime, tickBlend } from './game/race-clock';
+import { MAX_FRAME_SECONDS, TICK_SECONDS, drawDue, nextDrawTime, tickBlend, tickDue } from './game/race-clock';
 import { getPixelFinish, setPixelFinish } from './game/three/graphics';
 import { GameAudio } from './game/audio';
 import { CHAPTERS, RETRY_SCENE, migrateStoryProgress, storyObjective, storyObjectiveMet, storyProgress, storyStreetGrid, completeStoryChapter, type Dialogue } from './game/story';
@@ -137,8 +137,13 @@ function eventTime(event?: Event): number {
   const now = performance.now(), stamp = event?.timeStamp ?? now;
   return Number.isFinite(stamp) && stamp > 0 && stamp <= now + 50 ? stamp : now;
 }
+/** The gamepad's controls as of the last frame: key and touch events record their change with these, so they never
+ * read the gamepad themselves (and a page that may not use gamepads only fails where races always read it). */
+let padBits = 0;
 /** Record the held controls after a key, touch, focus or view change. */
-function syncInput(event?: Event): void { input.set(heldControls(), eventTime(event)); }
+function syncInput(event?: Event): void { input.set(keyControls() | padBits, eventTime(event)); }
+/** Set by resuming a paused local race: its next frame races nothing and the keys' timeline starts there. */
+let resumed = false;
 const drivingKeys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyX']);
 const audio = new GameAudio(); audio.musicEnabled = true; audio.setVolumes(prefs.music / 100, prefs.effects / 100); audio.setTrack(trackId);
 // OST: the course song cut for the race (GO on the downbeat, last-lap finale, a landing for the placing) and each screen's own song.
@@ -472,7 +477,9 @@ function playerControls(): number {
   return heldControls();
 }
 /** The controls the keys, touch buttons and first gamepad hold, whatever the race is doing. */
-function heldControls(): number {
+function heldControls(): number { return keyControls() | padControls(); }
+/** The controls the keys and touch buttons hold. */
+function keyControls(): number {
   let value = 0;
   if (keys.has('KeyW') || keys.has('ArrowUp') || touch.has('throttle')) value |= C.throttle;
   if (keys.has('KeyS') || keys.has('ArrowDown') || touch.has('brake')) value |= C.brake;
@@ -480,6 +487,11 @@ function heldControls(): number {
   if (keys.has('KeyD') || keys.has('ArrowRight') || touch.has('right')) value |= C.right;
   if (keys.has('Space') || touch.has('drift')) value |= C.drift;
   if (keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyX') || touch.has('boost')) value |= C.boost;
+  return value;
+}
+/** The first gamepad's controls (a gamepad has no events: it is read when needed). */
+function padControls(): number {
+  let value = 0;
   const pad = navigator.getGamepads?.().find(g => g?.connected);
   gamepadActive = !!pad;
   if (pad) { if (pad.axes[0]! < -0.2 || pad.buttons[14]?.pressed) value |= C.left; if (pad.axes[0]! > 0.2 || pad.buttons[15]?.pressed) value |= C.right; if (pad.buttons[7]?.pressed) value |= C.throttle; if (pad.buttons[6]?.pressed) value |= C.brake; if (pad.buttons[0]?.pressed) value |= C.boost; if (pad.buttons[1]?.pressed) value |= C.drift; }
@@ -489,16 +501,19 @@ function update(dt: number): void {
   elapsed += dt;
   raceMusic.frame();
   // A gamepad has no events: its changes are read once a frame. Off the road no tick reads the keys.
-  if (view === 'street' || view === 'race') input.set(heldControls(), clock); else input.rebase(clock);
+  if (view === 'street' || view === 'race' && !spectator) { padBits = padControls(); input.set(keyControls() | padBits, clock); }
+  else input.rebase(clock);
   if (view === 'street') { street.update(dt, input, clock); controls = street.controls; const felt = street.takeRumble(); if (felt) rumbleFor(felt); return; }
   if (view === 'garage' || ['settings', 'history', 'results', 'story', 'cutscene', 'pit', 'shop', 'custom', 'tuning', 'proofs', 'prove', 'soundtrack'].includes(view)) return;
   if (view === 'race') {
     if (spectator) { input.rebase(clock); audio.stopDrive(); return; }
     if (networkRace) { input.rebase(clock); updateDrivingSound(playerControls()); return; }
+    // A replay races its recorded keys; the player's are not kept for later.
+    if (replay) input.rebase(clock);
     // The race's own time: the end of its newest tick, on the loop's clock. While the race stands still (preparing,
     // paused, before the start) the keys' timeline moves with it, so taps made meanwhile are not raced afterwards.
     const edge = clock - accumulated * 1000;
-    if (localScenePreparing || paused) { input.rebase(edge); audio.stopDrive(); return; }
+    if (localScenePreparing || paused || resumed) { resumed = false; input.rebase(edge); audio.stopDrive(); return; }
     let raced = dt;
     if (countdown > -0.7) {
       countdown -= dt; const cue = Math.ceil(countdown);
@@ -514,7 +529,7 @@ function update(dt: number): void {
     // bookkeeping stops where it stopped, however many frames the fast-forward takes.
     // Each frame runs the ticks up to the one that holds the present moment (its end is at or after the clock), so the
     // picture can be drawn at the present between the last two ticks; each tick takes the keys of its own time.
-    while (accumulated > 0 && view === 'race' && !wreckFinish) {
+    while (tickDue(accumulated) && view === 'race' && !wreckFinish) {
       accumulated -= TICK_SECONDS;
       let row: number[];
       if (replay) { if (!isGarageReplay(replay) && !isDriveReplay(replay)) applyReplayDnf(currentRace, replay); row = replay.inputs[currentRace.tick] ?? []; if (!row.length) { finishSession(); break; } }
@@ -724,7 +739,7 @@ function togglePause(): void {
   if (view !== 'race' || localScenePreparing) return;
   // Pause gates the output, not physical key state. Keyup still runs while
   // paused, so resuming never needs key repeat or another press to find ↑.
-  paused = !paused; controls = 0; touch.clear(); syncInput();
+  paused = !paused; resumed = !paused; controls = 0; touch.clear(); syncInput();
   if (paused) { audio.stopDrive(); screen.innerHTML = `<div class="pause-panel"><p class="eyebrow">TAKE A BREATHER / 休憩</p><h1>IN THE PITS.</h1><button class="primary" data-action="pause">BACK TO THE ROAD <span>↗</span></button><button class="text-button" data-action="restart">RESTART SESSION</button><button class="text-button" data-action="home">LEAVE RACE</button></div>`; }
   else renderScreen();
   japaneseInterface(screen);
@@ -908,7 +923,9 @@ document.addEventListener('visibilitychange', () => {
 });
 function frame(time: number): void {
   probe({ k: 'f', at: time, now: performance.now() });
-  const dt = Math.min(MAX_FRAME_SECONDS, Math.max(0, (time - lastTime) / 1000)); lastTime = time;
+  // Local races keep real time down to 4 fps (race-clock.ts); everything else keeps its old 0.1 s step.
+  const local = view === 'street' || view === 'race' && !networkRace && !spectator;
+  const dt = Math.min(local ? MAX_FRAME_SECONDS : 0.1, Math.max(0, (time - lastTime) / 1000)); lastTime = time;
   if (!manualClock) { clock = time; update(dt); }
   if (drawDue(time, lastRenderTime)) { draw(); lastRenderTime = nextDrawTime(time, lastRenderTime); }
   requestAnimationFrame(frame);

@@ -5,8 +5,15 @@
  * two ticks. A key pressed since the last frame is then in the newest tick, and it shows in the very next picture. */
 export const TICK_SECONDS = 1 / 30;
 
+/** Whether the race owes another tick: more than float residue of time not yet raced (subtracting 1/30 from 0.1
+ * three times leaves 1e-17, which must not run the next tick a frame early, before its keys are known). */
+export function tickDue(accumulated: number): boolean {
+  return accumulated > 1e-9;
+}
+
 /** The longest frame the race catches up on in real time. At 4 fps and above the race keeps time with the clock and
- * the keys' timeline; a longer stall (a hitch, a background tab) is not raced, the race resumes where it stood. */
+ * the keys' timeline; a longer stall (a hitch, a background tab) is not raced, the race resumes where it stood, and
+ * keys pressed in the part it skipped count as taps (input-timeline.ts). */
 export const MAX_FRAME_SECONDS = 0.25;
 
 /** Where the present falls between the two newest ticks (0 the older, 1 the newer) when the race has run
