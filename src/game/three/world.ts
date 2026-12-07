@@ -76,7 +76,8 @@ import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, 
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
-import { createRealStreetTree, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { createRealForestTree, createRealStreetTree, realForestKind, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { decorateRealWater } from './real/nature-water';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
 // coordinates are right-positive. Convert once at the boundary: west = +X,
@@ -864,6 +865,8 @@ export class RaceWorld {
     this.periodCity.maxTextureSize = this.renderer.capabilities.maxTextureSize;
     this.periodCity.chunkBuilt = chunk => this.warmChunk(chunk);
     this.scene.add(this.periodCity.group);
+    // Round 26 NATURE: the real picture's moats, canals and harbour water (real/nature-water.ts).
+    if (isRealPicture()) decorateRealWater(this.periodCity['materials'].water);
     this.scene.add(this.tailStreaks.mesh, this.lampFarLights.points);
     // Lamp windows only for the race camera, placed as it renders (where it stands this frame; placed earlier in the frame
     // they trailed the lamps by the camera's travel and opened dark rings beside them at speed): the reflection probes
@@ -1045,8 +1048,9 @@ export class RaceWorld {
         pine.visible = tree.visible; pine.userData = { ...pine.userData, ...tree.userData };
         this.scene.remove(tree); this.scene.add(pine); this.trees[i] = pine;
       });
-      for (let i = 0; i < 112; i++) { const tree = assets.createMatureTree(i + 40); this.forest.push(tree); this.scene.add(tree); }
-      for (let i = 0; i < 96; i++) { const tree = assets.createMatureTree(i + 152); this.woodland.push(tree); this.scene.add(tree); }
+      const woodsTree = (seed: number) => isRealPicture() ? createRealForestTree(seed) : assets.createMatureTree(seed);
+      for (let i = 0; i < 112; i++) { const tree = woodsTree(i + 40); this.forest.push(tree); this.scene.add(tree); }
+      for (let i = 0; i < 96; i++) { const tree = woodsTree(i + 152); this.woodland.push(tree); this.scene.add(tree); }
       this.treeBatch = new TreeBatch([...this.trees, ...this.forest, ...this.woodland]);
       this.trees[0]?.traverse(object => {
         const material = (object as THREE.Mesh).material;
@@ -1562,7 +1566,7 @@ export class RaceWorld {
       // user's rain-night target), clear of the shopping-street lamps every 16 m.
       const kerb = district === 'kanda';
       place(tree, p, side, kerb ? 1.15 : 2.55, false);
-      if (isRealPicture()) setStreetSpecies(tree, kerb ? 'keyaki' : 'ginkgo');
+      if (isRealPicture()) setStreetSpecies(tree, kerb ? 'keyaki' : 'ginkgo', kerb ? -station * 2.39996 : null);
       tree.scale.setScalar((kerb ? .66 : .62) + modulo(station * 5, 3) * .05);
       tree.rotation.y += station * 2.39996;
       tree.visible = tree.visible && course.style !== 2 && !['moat', 'harbour', 'freight-yard', 'quay'].includes(district ?? 'kanda')
@@ -1623,6 +1627,7 @@ export class RaceWorld {
         && this.periodCity.plantingClear(tree.position.x, tree.position.z, 3);
     };
     populate(this.forest, 8, 65, 4, (tree, station, p, side) => {
+      if (isRealPicture()) setStreetSpecies(tree, realForestKind(station, side, this.momiji && !course.storySummer));
       if (periodCity && course.style === 3) { periodTree(tree, station, p, side, false); return; }
       const variant = modulo(station * 13 + (side > 0 ? 1 : 0), 7);
       const offset = 19 + variant % 3 * 8;
@@ -1646,6 +1651,7 @@ export class RaceWorld {
     // Continue the vegetation up the banks instead of ending every tree at the
     // same shallow roadside strip and exposing an empty hill behind it.
     populate(this.woodland, 12, 70, 6, (tree, station, p, side) => {
+      if (isRealPicture()) setStreetSpecies(tree, realForestKind(station + 5000, side, this.momiji && !course.storySummer));
       if (periodCity && course.style === 3) { periodTree(tree, station, p, side, true); return; }
       const variant = modulo(station * 19 + (side > 0 ? 3 : 0), 11);
       const offset = 54 + variant % 3 * 19;
