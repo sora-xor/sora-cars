@@ -24,7 +24,7 @@ import { launchChromium } from './lib/browser-launch.mjs';
 
 const { PNG } = createRequire(import.meta.url)('pngjs');
 const cfg = { url: 'http://127.0.0.1:5231', out: 'output/r26/pipeline/switch', scene: 'tokyo:0:0.95', size: '1672x941', mode: 'switch',
-  start: 'real', to: 'pixel,real,clean', masks: 'half,none', urls: '', pictures: 'pixel,clean' };
+  start: 'real', to: 'pixel,real,clean', masks: 'half,none', urls: '', pictures: 'pixel,clean', raw: '', views: '' };
 for (let i = 2; i < process.argv.length; i += 2) {
   const key = process.argv[i].replace(/^--/, '');
   if (!(key in cfg) || process.argv[i + 1] === undefined) throw new Error(`Unknown or incomplete option ${process.argv[i]}`);
@@ -79,8 +79,11 @@ async function drive(page) {
 
 /** Freezes the scene state (as tmp/pixel-art/shots.mjs) and installs window.__switch.capture(picture?). */
 async function freeze(page) {
-  await page.evaluate(async scene => {
+  await page.evaluate(async ([scene, raw, views]) => {
     window.requestAnimationFrame = () => 0;
+    // Materials whose uniforms the digest also keeps in full (--raw <regexp on the material name>).
+    window.__switchRaw = raw ? new RegExp(raw) : null;
+    window.__switchViews = views ? views.split(',') : null;
     const entry = path => performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname === path).at(-1)?.name ?? path;
     const [{ getRaceWorld }, graphics, { loadStreetRoute }, { streetPresentation }] = await Promise.all([
       import(entry('/src/game/three/world.ts')), import(entry('/src/game/three/graphics.ts')),
@@ -101,7 +104,9 @@ async function freeze(page) {
     const draw = () => getRaceWorld(canvas).renderStreet(track, state, options, time);
     window.__switch = {
       async capture(picture) {
-        if (picture) graphics.setPicture(picture);
+        // 'rebuild': a fresh world of the same picture (the null for a switch: a new world's own start-up history).
+        if (picture === 'rebuild') { const current = getRaceWorld(canvas); current.realPicture = !current.realPicture; }
+        else if (picture) graphics.setPicture(picture);
         let ok = 0, tries = 0, waits = 0;
         const t0 = performance.now();
         while (ok < 6) {
@@ -110,6 +115,9 @@ async function freeze(page) {
           if (++tries > 8000) throw new Error('World never became ready: ' + JSON.stringify({ ...canvas.dataset }));
           await new Promise(r => setTimeout(r, ok ? 0 : 50));
         }
+        // The chase camera's eased envelopes start from rest in every world: a fresh page's world carries the live
+        // race's (from before the freeze), a switched one starts new; reset, the first frozen draw sets both alike.
+        Object.assign(getRaceWorld(canvas), { speedEnvelope: 0, boostEnvelope: 0, lastProgress: NaN });
         for (let i = 0; i < 24; i++) draw();
         window.__soraPixelArt?.resetHistory?.();
         for (let i = 0; i < 7; i++) draw();
@@ -119,14 +127,65 @@ async function freeze(page) {
         info.autoReset = false; info.reset();
         try { world.renderStreet(track, state, options, time); } finally { info.autoReset = true; }
         const calls = info.render.calls, triangles = info.render.triangles;
-        return { url: world.canvas.toDataURL('image/png'), waits, settleMs: Math.round(performance.now() - t0),
+        // Materials of this world carrying a real-picture decoration (in a pixel or clean world: a leak from a real one).
+        const decorated = new Map();
+        world.scene.traverse(object => {
+          for (const material of [object.material ?? []].flat()) {
+            const key = typeof material.customProgramCacheKey === 'function' ? String(material.customProgramCacheKey()) : '';
+            const marks = key.match(/sora-real[a-z0-9-]*|real3|-real\b/g);
+            if (marks) decorated.set(`${material.type} ${material.name || '(unnamed)'}`, [...new Set(marks)].join(' '));
+          }
+        });
+        // Every material's program key and live uniform values (a digest per material, for diffing a switched world
+        // against a fresh load of the same picture: shared state left behind shows up here).
+        const hash = text => { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return (h >>> 0).toString(36); };
+        const valueText = value => {
+          if (value === null || value === undefined) return String(value);
+          if (typeof value === 'number') return value.toFixed(5);
+          if (typeof value === 'boolean' || typeof value === 'string') return String(value);
+          if (value.isTexture) {
+            const image = value.image ?? {}, data = image.data;
+            let sample = '';
+            if (data && data.length && data.length < 4e6) { let h = 0; for (let i = 0; i < data.length; i += 7) h = (h * 31 + Math.round(data[i] * 1000)) | 0; sample = String(h); }
+            return `tex(${value.name},${value.wrapS},${value.wrapT},${value.minFilter},${value.magFilter},${value.colorSpace},${image.width}x${image.height},${sample},${value.isRenderTargetTexture ? 'rt' : ''})`;
+          }
+          if (value.isColor) return `c(${value.r.toFixed(5)},${value.g.toFixed(5)},${value.b.toFixed(5)})`;
+          if (Array.isArray(value)) return `[${value.map(valueText).join(',')}]`;
+          if (value.elements) return `m(${Array.from(value.elements, v => v.toFixed(4)).join(',')})`;
+          if ('x' in value && 'y' in value) return `v(${['x', 'y', 'z', 'w'].filter(k => k in value).map(k => value[k].toFixed(5)).join(',')})`;
+          if (ArrayBuffer.isView(value)) return `a(${hash(Array.from(value.slice(0, 4096), v => v.toFixed(4)).join(','))})`;
+          return `o(${hash(JSON.stringify(Object.keys(value)))})`;
+        };
+        const digests = new Map();
+        world.scene.traverse(object => {
+          for (const material of [object.material ?? []].flat()) {
+            if (digests.has(material)) continue;
+            const props = world.renderer.properties.get(material), uniforms = props.uniforms ?? {};
+            const key = typeof material.customProgramCacheKey === 'function' ? String(material.customProgramCacheKey()) : '';
+            const parts = Object.keys(uniforms).sort().map(name => `${name}=${valueText(uniforms[name]?.value)}`);
+            const own = ['color', 'emissive', 'roughness', 'metalness', 'envMapIntensity', 'opacity', 'alphaTest', 'transparent', 'visible', 'side']
+              .map(name => `${name}=${valueText(material[name])}`);
+            const raw = window.__switchRaw && window.__switchRaw.test(material.name) ? parts : undefined;
+            digests.set(material, { name: `${material.type} ${material.name || '(unnamed)'}`, key: hash(key), keyText: raw ? key : undefined, uniforms: hash(parts.join(';')), raw,
+              own: hash(own.join(';')), parts: Object.fromEntries(parts.map(part => [part.slice(0, part.indexOf('=')), hash(part)])) });
+          }
+        });
+        // The pixel-art pass's intermediate views of this frame (--views <names>), art resolution, for locating a difference.
+        const inspected = window.__switchViews && canvas.dataset.renderStyle === 'pixel-art'
+          ? window.__soraPixelArt?.inspectViews?.(window.__switchViews) ?? null : null;
+        const views = inspected ? { width: inspected.width, height: inspected.height,
+          data: Object.fromEntries(Object.entries(inspected.views).map(([name, rows]) => [name, btoa(Array.from(rows, c => String.fromCharCode(c)).join(''))])) } : null;
+        return { url: world.canvas.toDataURL('image/png'), views, waits, settleMs: Math.round(performance.now() - t0),
+          materials: [...digests.values()],
+          pixelOptions: window.__soraPixelArt?.options?.() ?? null, realOptions: window.__soraReal?.options?.() ?? null,
+          realDecorated: [...decorated].map(([name, marks]) => `${name}: ${marks}`).sort(),
           programs: info.programs?.length ?? null, calls, triangles,
           programNames: (info.programs ?? []).map(program => program.name).sort(),
           geometries: info.memory.geometries, textures: info.memory.textures,
           picture: graphics.racePicture?.() ?? graphics.getPicture(), chosen: graphics.getPicture(), style: canvas.dataset.renderStyle, drawable: canvas.dataset.drawablePictures };
       },
     };
-  }, scene);
+  }, [scene, cfg.raw, cfg.views]);
 }
 
 function stats(png) {
@@ -158,7 +217,7 @@ try {
           const shot = await page.evaluate(() => window.__switch.capture(null));
           const name = `${tag}-startup-${picture}-${build.name}-${k}.png`;
           await writeFile(`${out}/${name}`, Buffer.from(shot.url.split(',')[1], 'base64'));
-          const { url: _, ...rest } = shot;
+          const { url: _, views: _views, ...rest } = shot;
           console.log(JSON.stringify({ build: build.name, picture, readyMs, ...rest, file: name, errors: errors.slice(0, 4) }));
         } finally { await page.close(); }
       }
@@ -175,8 +234,16 @@ try {
         const shot = await page.evaluate(picture => window.__switch.capture(picture), picture);
         const name = picture === null ? `${tag}-${cfg.start}-fresh.png` : `${tag}-${i}-${picture}-switched.png`;
         await writeFile(`${out}/${name}`, Buffer.from(shot.url.split(',')[1], 'base64'));
+        await writeFile(`${out}/${name.replace(/\.png$/, '.materials.json')}`, JSON.stringify({ materials: shot.materials, pixelOptions: shot.pixelOptions, realOptions: shot.realOptions }));
+        for (const [view, data] of Object.entries(shot.views?.data ?? {})) {
+          const png = new PNG({ width: shot.views.width, height: shot.views.height }), rows = Buffer.from(data, 'base64');
+          // Rows come from the top.
+          rows.copy(png.data, 0, 0, Math.min(rows.length, png.data.length));
+          await writeFile(`${out}/${name.replace(/\.png$/, `.view-${view}.png`)}`, PNG.sync.write(png));
+        }
         console.log(JSON.stringify({ file: name, picture: shot.picture, chosen: shot.chosen, style: shot.style, drawable: shot.drawable,
-          waits: shot.waits, settleMs: shot.settleMs, seconds: Math.round((Date.now() - t0) / 1000), errors: errors.slice(0, 4) }));
+          waits: shot.waits, settleMs: shot.settleMs, seconds: Math.round((Date.now() - t0) / 1000), errors: errors.slice(0, 4),
+          programs: shot.programs, programNames: shot.programNames, realDecorated: shot.realDecorated }));
       }
     } finally { await page.close(); }
   } else {
