@@ -36,7 +36,10 @@ export interface CarLayerModule {
    * fragCoordPx is gl_FragCoord.xy of an OUTPUT-size draw (bottom-left origin, centres at .5) and worldViewZ the
    * world's distance along the view axis in metres there. Returns premultiplied linear rgb + coverage, zero where the
    * world hides the car. Also `float carLayerDistanceAt(vec2 fragCoordPx)`: the car's view distance in metres there,
-   * 0 where no car covers it (the reflections trace against it, so a ray from the road meets the car's own lamps).
+   * 0 where no car covers it (the reflections trace against it, so a ray from the road meets the car's own lamps);
+   * `bool carLayerInFront(float carZ, float worldViewZ)`: the one visibility test carLayerAt uses, for every consumer
+   * that decides whether the car or the world is in front (bloom, trace, late layer: Codex review 1 #8); and
+   * `float carLayerFrontDepth(float carZ, float worldViewZ)`: the view distance kept there (the car's where it shows).
    */
   CAR_LAYER_GLSL: string;
   /** Adds/updates the layer's uniforms in a material's uniforms table for one output. */

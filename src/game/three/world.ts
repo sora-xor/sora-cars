@@ -2255,7 +2255,8 @@ export class RaceWorld {
     });
     // Wet roads mirror the tail lamps in long red streaks (the user's rain-night target).
     this.tailStreaks.setLook(this.tailLook());
-    this.tailStreaks.update(this.cars, realWetness, this.camera.position);
+    // (The real picture lays its streaks once, after this frame's camera is placed, below: Codex review 1 #22.)
+    if (!isRealPicture()) this.tailStreaks.update(this.cars, realWetness, this.camera.position);
     if (reset) this.effects.reset();
     // Round 25 (cars): painted smoke and (carFxSpray) wet-road spray, fed the road's wetness.
     this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);

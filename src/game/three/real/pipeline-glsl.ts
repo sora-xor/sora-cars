@@ -144,8 +144,7 @@ void main() {
   if (bloomCore > 0.0 || bloomWide > 0.0) {
     glare = bloomCore * textureLod(bloom0, vUv, 0.0).rgb;
     float carZ = carGlare < 1.0 ? carLayerDistanceAt(gl_FragCoord.xy) : 0.0;
-    float onCar = carZ > 0.0
-      && carZ < viewDistance(textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r, projection) ? 1.0 : 0.0;
+    float onCar = carLayerInFront(carZ, viewDistance(textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r, projection)) ? 1.0 : 0.0;
     float spread = mix(1.0, carGlare, onCar);
     if (spread > 0.0) glare += spread * (bloomCore * (bicubic(bloom1, vUv) + bicubic(bloom2, vUv))
       + bloomWide * (bicubic(bloom3, vUv) + bicubic(bloom4, vUv) + bicubic(bloom5, vUv)));
@@ -208,7 +207,7 @@ void main() {
   vec4 carRadiance = carLayerRadianceAt(carPx, worldZ);
   if (carRadiance.a > 0.0 && carRadianceOn > 0.5) radiance = carRadiance.rgb;
 #endif
-  fragColor = vec4(radiance, carZ > 0.0 ? min(carZ, worldZ) : worldZ);
+  fragColor = vec4(radiance, carLayerFrontDepth(carZ, worldZ));
 }
 `;
 }
@@ -461,7 +460,7 @@ void main() {
   float rawDepth = textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r;
   float worldZ = viewDistance(rawDepth, projection);
   float carZ = carLayerDistanceAt(gl_FragCoord.xy);
-  float depth = carZ > 0.0 && carZ < worldZ ? 0.5 * (projection.y / carZ - projection.x) + 0.5 : rawDepth;
+  float depth = carLayerInFront(carZ, worldZ) ? 0.5 * (projection.y / carZ - projection.x) + 0.5 : rawDepth;
   gl_FragDepth = depth;
   float gloss = 1.0 - base.a;
   vec3 colour = debugView == 0 ? base.rgb : debugView == 1 ? vec3(gloss) * 0.4 : vec3(0.0);

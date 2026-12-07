@@ -41,13 +41,16 @@ float carLayerDistanceAt(vec2 fragCoordPx) {
   float ndc = texelFetch(carLayerDepth, texel, 0).r * 2.0 - 1.0;
   return carLayerProjection.y / (ndc + carLayerProjection.x);
 }
+// The one visibility test the composite, bloom, trace and late layer share (Codex review 1 #8).
+bool carLayerInFront(float carZ, float worldViewZ) { return carZ > 0.0 && carZ <= worldViewZ * 1.003 + 0.03; }
+float carLayerFrontDepth(float carZ, float worldViewZ) { return carLayerInFront(carZ, worldViewZ) ? carZ : worldViewZ; }
 vec4 carLayerAt(vec2 fragCoordPx, float worldViewZ) {
   ivec2 texel = carLayerTexel(fragCoordPx);
   vec4 colour = texelFetch(carLayerColor, texel, 0);
   if (colour.a <= 0.0) return vec4(0.0);
   float ndc = texelFetch(carLayerDepth, texel, 0).r * 2.0 - 1.0;
   float viewZ = carLayerProjection.y / (ndc + carLayerProjection.x);
-  return viewZ <= worldViewZ * 1.003 + 0.03 ? colour : vec4(0.0);
+  return carLayerInFront(viewZ, worldViewZ) ? colour : vec4(0.0);
 }
 `;
 
