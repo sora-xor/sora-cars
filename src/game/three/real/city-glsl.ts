@@ -37,6 +37,13 @@ float rcFresnel(float f0, float cosTheta) { float k = 1. - clamp(cosTheta, 0., 1
  */
 export const RC_FACADE_GLSL = /* glsl */ `
 struct RcFinish { float tone; float height; float rough; float gloss; float glazed; float joint; vec2 tilt; };
+// Round 26 (rcOpt7.y, realCity.stucco): painted boards and precast panels weather by day as the period's walls do, in
+// broad stains and long runs down the face from the roof's edge and the ledges.
+float rcWeathered(vec2 m, vec3 world) {
+  float stain = rcFbm(m / vec2(2.3, 1.4) + world.xz * .011 + 5.3);
+  float runs = rcNoise(vec2(m.x * 1.3 + world.x * .02 + world.z * .02, m.y * .08));
+  return 1. - rcOpt7.y * (.14 * smoothstep(.5, .85, stain) + .12 * smoothstep(.55, .9, runs));
+}
 RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float wet) {
   RcFinish f = RcFinish(1., 0., .9, 0., 0., 0., vec2(0.));
   // x: unit along; y: course height; z: stagger; w: joint width (m). Real sizes: 二丁掛け tile 227 x 60, brick 210 x 60,
@@ -45,9 +52,15 @@ RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float 
     : pattern < 3.5 ? vec4(.9, 0., 0., .012) : pattern < 4.5 ? vec4(1.8, 1.2, 0., .016) : pattern < 5.5 ? vec4(.05, .05, 0., .0045)
     : vec4(0., .21, 0., .012);
   if (pattern < .5) {
-    // Mortar-washed stucco / painted concrete: broad blotches, fine trowel texture, form-tie holes on a third of them.
+    // Mortar-washed stucco / painted concrete: broad blotches, fine trowel texture; round 26 (rcOpt7.y, realCity.stucco)
+    // a storey-scale wash and the sprayed finish (吹付けタイル) of the period's walls as relief: a stipple of 2-4 cm bumps,
+    // gone where it is sub-pixel.
     float blotch = rcFbm(m / vec2(1.7, 1.1) + world.xz * .013);
-    f.tone = 1. - .16 * smoothstep(.45, .85, blotch) + .05 * (rcNoise(m * 7.3) - .5) * (1. - smoothstep(.02, .08, max(fw.x, fw.y)));
+    float fine = 1. - smoothstep(.02, .08, max(fw.x, fw.y)), stipple = 1. - smoothstep(.008, .03, max(fw.x, fw.y));
+    float wash = rcNoise(vec2(m.x * .21 + world.x * .01, m.y * .09 + world.z * .01));
+    f.tone = 1. - mix(.16, .2, rcOpt7.y) * smoothstep(.45, .85, blotch) - .1 * rcOpt7.y * (wash - .5) + mix(.05, .06, rcOpt7.y) * (rcNoise(m * 7.3) - .5) * fine;
+    float bump = rcNoise(m * 31.) * .6 + rcNoise(m * 67. + 3.1) * .4;
+    f.height = (bump - .5) * .003 * stipple * rcOpt7.y;
     f.rough = .88; f.gloss = .02;
     return f;
   }
@@ -87,12 +100,12 @@ RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float 
       f.glazed = -rust; // negative: rust (the material reads it as an oxide tint)
     } else {
       // Vertical seams: painted board or metal panels.
-      f.tone = 1. - joint * .45 + .06 * (id - .5) * resolved;
+      f.tone = (1. - joint * .45 + .06 * (id - .5) * resolved) * rcWeathered(m, world);
       f.height = -joint * .006; f.rough = .6; f.gloss = .08;
     }
   } else if (pattern < 4.5) {
     // Cladding panels (precast concrete): dark sealant joints, form-tie holes on a 600 x 450 grid, each panel its tone.
-    f.tone = mix(1., .9 + .16 * id, resolved) - joint * .5;
+    f.tone = (mix(1., .9 + .16 * id, resolved) - joint * .5) * rcWeathered(m, world);
     f.tilt = (vec2(rcHash(vec2(floor(along) + 7.3, row + 2.1)), rcHash(vec2(row + 4.4, floor(along) + 9.2))) - .5) * .02 * resolved;
     vec2 tie = abs(fract(m / vec2(.6, .45)) - .5) * vec2(.6, .45);
     float hole = (1. - smoothstep(.012, .012 + max(fw.x, fw.y), length(tie))) * (1. - smoothstep(.02, .05, max(fw.x, fw.y)));

@@ -119,7 +119,9 @@ function opening(x: Context, f: Facade, x0: number, x1: number, y0: number, y1: 
   }
   if (detail === 2) b.box('metal', x0, x1, y1 - .05, y1, recess - .05, recess - .005, 'bk');
   b.colour.copy(f.trim); b.spill = spill;
-  b.box('wall', x0 - .05, x1 + .05, y0 - .06, y0, -.05, 0, 'bk');
+  // Round 26, the real picture: the sill stands out a hand's breadth (a deep shadow line under it by day).
+  const deep = realSills();
+  b.box('wall', x0 - (deep ? .08 : .05), x1 + (deep ? .08 : .05), y0 - (deep ? .08 : .06), y0, deep ? -.11 : -.05, 0, 'bk');
   b.spill = null;
   // A little rain hood (霧除け) over the windows of a third of the homes, as the cutscenes' houses have them (refine
   // round 4); chosen by the lot, so no draw from its streams.
@@ -202,7 +204,10 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
           // Rain streaks run down 1980s concrete and tile below the sills.
           const half = (c - a) * (.12 + random() * .18), mid = (a + c) / 2;
           b.colour.copy(f.wall).multiplyScalar(.8);
+          // (Round 26: the real picture's wall draws its own streaks under the sills, soft-edged: b.spillBelow.)
+          b.mute = b.spillBelow;
           b.front('wall', mid - half, mid + half, Math.max(y0 + .1, ws - 1 - random() * 1.4), ws - .07, -.02);
+          b.mute = false;
         }
       }
       edge = c;
@@ -212,6 +217,8 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
 }
 /** Round 26, the real picture: punched office and zakkyo floors glazed as long bands (realCity.windowBands; build time). */
 const realBands = () => isRealPicture() && realCity.windowBands > 0;
+/** Round 26, the real picture: deeper window sills (realCity.deepSills; build time). */
+const realSills = () => isRealPicture() && realCity.deepSills > 0;
 const evenColumns = (x0: number, x1: number, count: number, width: number) =>
   Array.from({ length: count }, (_, i) => [x0 + (x1 - x0) * (i + .5) / count, width] as const);
 const levels = (ground: number, storey: number, storeys: number) => Array.from({ length: storeys + 1 }, (_, i) => i === 0 ? 0 : ground + (i - 1) * storey);
@@ -385,6 +392,15 @@ function parapet(x: Context, colour: THREE.Color, w: number, d: number, h: numbe
   b.box('wall', -w / 2, w / 2, h, h + height, d - thickness, d, 'bf');
   b.box('wall', -w / 2, -w / 2 + thickness, h, h + height, thickness, d - thickness, 'bfk');
   b.box('wall', w / 2 - thickness, w / 2, h, h + height, thickness, d - thickness, 'bfk');
+  // Round 26, the real picture: a steel pipe railing over most flat roofs' street edge (realCity.roofRails; the target's
+  // roof lines), by the lot's hash.
+  if (x.detail && isRealPicture() && realCity.roofRails > 0 && (hashInts(x.lot.seed, 26, 51) >>> 0) % 10 < 6) {
+    const top = h + height, posts = Math.max(2, Math.round(w / 1.8));
+    b.colour.set('#8e908c');
+    b.box('metal', -w / 2 + .08, w / 2 - .08, top + 1.02, top + 1.07, .03, .08, 'b');
+    b.box('metal', -w / 2 + .08, w / 2 - .08, top + .52, top + .55, .04, .07, 'b');
+    for (let i = 0; i <= posts; i++) { const px = -w / 2 + .1 + (w - .2) * i / posts; b.box('metal', px - .025, px + .025, top, top + 1.02, .03, .08, 'b'); }
+  }
 }
 
 /** Rooftop plant: elevator room, water tank on its stand, cooling tower, antennas, a billboard. */
@@ -1807,7 +1823,9 @@ function parking(x: Context): void {
     if (random() < .45) continue;
     // A period saloon in its bay.
     const cx = -w / 2 + w * (i + .5) / bays, z0 = d * .35, body = colour(random, ['#e8e4da', '#3a4a6a', '#7a2a2a', '#b8b4aa', '#2a2a2e', '#c8b07a']);
-    parkedCar(b, cx, z0, body);
+    // Round 26: the real picture draws no box-built saloons (they read as placeholders beside its photographic street;
+    // the race's cars are its only cars). The same draws either way.
+    if (!isRealPicture()) parkedCar(b, cx, z0, body);
   }
 }
 
@@ -1985,7 +2003,11 @@ function house(x: Context): void {
       // A carport roof with a parked saloon.
       b.colour.set('#6a6a70'); b.box('metal', -w / 2, -w / 2 + .1, 0, 2.3, z + .4, z + .5, 'b'); b.box('metal', -w / 2 + 3, -w / 2 + 3.1, 0, 2.3, z + .4, z + .5, 'b');
       b.box('metal', -w / 2 - .1, -w / 2 + 3.2, 2.3, 2.38, z + .3, -.1);
-      parkedCar(b, -w / 2 + 1.55, z + .75, colour(random, ['#e8e4da', '#3a4a6a', '#7a2a2a', '#b8b4aa']));
+      const body = colour(random, ['#e8e4da', '#3a4a6a', '#7a2a2a', '#b8b4aa']);
+      // Round 26, the real picture: no box-built saloon; the family's bicycles stand under the roof instead (by the lot).
+      if (!isRealPicture()) parkedCar(b, -w / 2 + 1.55, z + .75, body);
+      else for (let i = 0; i < 1 + hashInts(lot.seed, 26, 7) % 2; i++)
+        bicycle(b, -w / 2 + .9 + i * .75, z + 1.1 + i * .5, new THREE.Color(['#c8c8cc', '#a8323a', '#2f4f8a', '#d8c070'][hashInts(lot.seed, 26, 8 + i) % 4]!));
     }
   }
   rooftopAntenna(x, w, d, h + 1);

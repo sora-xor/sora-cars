@@ -16,10 +16,11 @@ function lot(typology: PeriodTypology, district: PeriodDistrict, seed: number, w
   return { id: `${typology}-${seed}`, seed, typology, district, row: 1, side: seed % 2 ? 1 : -1, p: 0, x: 0, z: 0, yaw: 0, clearance: 3.5, width, depth: 11, storeys,
     base: 0, rise: 0, footprint: { x: 0, z: 5.5, yaw: 0, halfX: width / 2, halfZ: 5.5 } };
 }
-function build(picture: 'pixel' | 'real', lots: readonly PeriodLot[]): Map<CityMaterialKey, THREE.BufferGeometry> {
+function build(picture: 'pixel' | 'real', lots: readonly PeriodLot[], spillBelow = false): Map<CityMaterialKey, THREE.BufferGeometry> {
   setPicture(picture);
   try {
     const builder = new CityMeshBuilder(0, 0);
+    builder.spillBelow = spillBelow;
     for (const item of lots) buildLot(builder, item, []);
     return builder.finish();
   } finally { setPicture('pixel'); }
@@ -71,6 +72,27 @@ test('real zakkyo and punched offices glaze long bands between narrow piers; swi
   } finally { configureReal('city', { windowBands: was }); }
 });
 
+test('under a sill the wall carries its place in the spill negated, only when the builder asks (the real picture\'s grime)', () => {
+  const lots = Array.from({ length: 6 }, (_, k) => lot('zakkyo', 'kanda', 6100 + k * 41, 9.5, 6));
+  const plain = values(build('real', lots).get('wall'), 'citySpill'), below = values(build('real', lots, true).get('wall'), 'citySpill');
+  assert.ok(plain.every((v, i) => i % 4 !== 1 || v >= 0), 'no negated place unless asked');
+  // The pixel picture's hard-edged strips under some sills are left out (b.mute: their draws kept), the wall's own
+  // soft grime in their place.
+  assert.ok(below.length < plain.length, 'the strips under the sills are dropped');
+  let negated = 0;
+  for (let i = 0; i < below.length; i += 4) if (below[i + 1]! < 0) {
+    negated++;
+    assert.ok(below[i + 2]! > .5, 'only corners of an opening\'s spill');
+  }
+  assert.ok(negated > 0, 'some corners lie below their openings');
+  // Only the sign changes: the light reads the length, so with the strips dropped in both builds the places agree.
+  const lengths = (spills: number[]) => spills.filter((_, i) => i % 4 === 1).map(Math.abs).sort((p, q) => p - q);
+  const plainKept = lengths(plain), belowKept = lengths(below);
+  assert.ok(belowKept.every(v => plainKept.includes(v)), 'every place in the spill as without the sign');
+  // The pixel picture builds as before: its builder never asks.
+  assert.ok(values(build('pixel', lots).get('wall'), 'citySpill').every((v, i) => i % 4 !== 1 || v >= 0));
+});
+
 test('a lit window lights realCity.spillReach x as far over the real picture\'s wall', () => {
   const at = (picture: 'pixel' | 'real') => { setPicture(picture); try { return wallSpill(.5, WINDOW_KIND.office, 0, 1, 1, 2); } finally { setPicture('pixel'); } };
   assert.equal(at('pixel').left, wallSpillReach.value);
@@ -78,7 +100,7 @@ test('a lit window lights realCity.spillReach x as far over the real picture\'s 
   assert.ok(realCity.spillReach >= 1);
 });
 
-test('the real wall\'s wet splash and the tiles\' lean stand behind their switches', () => {
+test('the real wall draws grime under the sills and the stucco\'s relief behind their switches', () => {
   const uniforms: CityUniformSet = {
     windows: { value: new THREE.Vector4(.5, 1, .1, .5) }, cityNight: { value: 1 }, windowLook: { value: new THREE.Vector3(1, 1, 1) },
     upperGain: { value: 1 }, lobbyShare: { value: 2 }, lampHeads: { value: [] }, lampWash: { value: .5 }, groundLights: { value: 1 },
@@ -88,6 +110,8 @@ test('the real wall\'s wet splash and the tiles\' lean stand behind their switch
   const shader: RealShader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
   realWallShader(shader, uniforms, null);
   const source = shader.fragmentShader;
+  assert.ok(source.includes('vRcSpill.y < 0. && abs(vRcSpill.x) < .02') && source.includes('rcSillGrime'), 'grime under the sills');
+  assert.ok(source.includes('* stipple * rcOpt7.y'), 'the stucco relief on its switch');
   assert.ok(source.includes('float rcSplash = rcWet * rcUpright') && source.includes('rcOpt6.z'), 'the wet splash low on the wall');
   assert.ok(source.includes('rcOpt6.w > 0.'), 'the tiles\' lean on its switch');
 });
@@ -121,6 +145,7 @@ test('the street\'s small lamps are listed for the walls round them in the real 
 
 test('round 26\'s city switches register with their defaults', () => {
   const defaults = realOptionDefaults().city!;
-  for (const key of ['wallSplash', 'tileTilt', 'windowBands', 'streetLights', 'litSpread', 'spillReach', 'wallLamps'])
+  for (const key of ['wallSplash', 'tileTilt', 'windowBands', 'streetLights', 'litSpread', 'glassFaces', 'roofRails', 'sillStreaks', 'deepSills', 'spillReach', 'stucco', 'wallLamps'])
     assert.ok(typeof defaults[key] === 'number', key);
+  assert.equal(defaults.glassFaces, 2);
 });

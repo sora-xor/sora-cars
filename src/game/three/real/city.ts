@@ -103,9 +103,21 @@ export const realCity = realOptions('city', {
    * 1 + litSpread x (its hash - 0.6), so at LIGHT's night share of 0.9 one block is lit throughout and another has about
    * a third of its rooms dark (most stay lit: v10 at 1.1 and 0.3 left the 0:0.62 office half dark); 0 every building alike. */
   litSpread: .8,
+  /** A window's reflecting faces: 2 adds the inner face's reflection (the pair reflects 2R / (1 + R): 7.7 % head on, the
+   * sky and the street over the dark rooms by day); 1 one face. */
+  glassFaces: 2,
+  /** 1: a pipe railing over most flat roofs' street edge (buildings.ts parapet; build time); 0 none. */
+  roofRails: 1,
+  /** 1: grime streaks run down from every sill (the wall faces under the windows, period-city geometry's spillBelow;
+   * build time); 0 the pixel picture's darker strips under some sills. */
+  sillStreaks: 1,
+  /** 1: window sills stand out 11 cm, 8 cm thick (build time); 0 the pixel picture's 5 cm. */
+  deepSills: 1,
   /** The lit windows' light reaches this many times wallSpillReach over the wall round them (build time); 1 as the
    * pixel picture. */
   spillReach: 1.6,
+  /** 1: plain stucco and concrete walls take a storey-scale wash and the sprayed finish's relief; 0 round 25's. */
+  stucco: 1,
   /** The small lamps at the street (an entrance lamp, a lantern, a pair of drink machines, a projecting lightbox's tubes)
    * light the wall round them, the eight ahead of the car (period-city index.ts placeWallLamps, `realWallLamps`); 0 none.
    * Live. */
@@ -192,7 +204,7 @@ function syncOptions(): void {
   options4.value.set(realCity.litShare, realCity.nightIndirect, realCity.boutiqueDepth, realCity.neonGain);
   options5.value.set(realCity.debug, realCity.floodGain, realCity.lod, realCity.perfProbe);
   options6.value.set(realCity.homeLit, realCity.officeLit, realCity.wallSplash, realCity.tileTilt);
-  options7.value.set(0, 0, realCity.wallLamps, 0);
+  options7.value.set(realCity.glassFaces, realCity.stucco, realCity.wallLamps, 0);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -306,7 +318,18 @@ if (rcUpright > .5) {
   float foot = 1. - smoothstep(.2 + .35 * rcNoise(vec2(rcM.x * 2.7, 1.)), .95, rcM.y);
   float n1 = rcNoise(vec2(rcM.x * 5.1, rcM.y * .22 + vRcWorld.x * .013)), n2 = rcNoise(vec2(rcM.x * 13.7, rcM.y * .5));
   rcStreak = smoothstep(.58, .86, n1 * .7 + n2 * .3) * smoothstep(.8, 3., rcM.y);
+  // Under a sill (the face directly below its opening: along 0, its place negated, period-city spillBelow): dirt washed
+  // off the sill runs down the wall in uneven drips, each its own length, all gone within the spill's reach (the face may
+  // end there, at its room's edge).
+  float rcSillGrime = 0.;
+  if (vRcSpill.z > .5 && vRcSpill.y < 0. && abs(vRcSpill.x) < .02) {
+    float below = -vRcSpill.y, drip = rcNoise(vec2(rcM.x * 11. + vRcSpill.w * 40., 2.)) * .6 + rcNoise(vec2(rcM.x * 31., 5.)) * .4;
+    float run = .25 + .75 * rcNoise(vec2(rcM.x * 6.3 + vRcSpill.w * 17., 7.));
+    rcSillGrime = max(smoothstep(.45, .8, drip) * (1. - smoothstep(run * .45, run, below)), (1. - smoothstep(.05, .3, below)) * .55);
+    rcStreak = max(rcStreak, rcSillGrime);
+  }
   diffuseColor.rgb *= 1. - .3 * foot - .16 * rcStreak * (1. - rcFin.glazed * .5);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.62, .6, .58), rcSillGrime * (1. - rcFin.glazed * .4));
 }
 // Wet: porous surfaces darken; everything gains a film, more in the streaks and on flat ledges, and most at the foot of
 // the wall, where the splash off the pavement keeps the bottom metre or so soaked (a sheen that mirrors the street).
@@ -421,6 +444,15 @@ float rcSeed = vRcWindow.x, rcKind = vRcWindow.y;
 {
   float w1 = fract(rcSeed * 71.3 + .2) - .5, w2 = fract(rcSeed * 37.9 + .7) - .5;
   normal = normalize(normal + (rcTn * w1 + rcBn * w2) * .018);
+}`)
+    .replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
+// The pane's inner face reflects too (glassFaces 2): R + (1 - R)^2 R / (1 - R^2) = 2R / (1 + R) of the light, the sky and
+// the street over the rooms by day; the sash (metal) as it was.
+if (rcOpt7.x > 1.5) {
+  vec2 rcEdge = min(vRcPane, 1. - vRcPane) * rcDims;
+  float rcFaces = 2. / (1. + rcFresnel(.04, abs(dot(normalize(normal), normalize(vViewPosition)))));
+  float rcGlassPart = step(.045, min(rcEdge.x, rcEdge.y));
+  reflectedLight.indirectSpecular *= mix(1., rcFaces, rcGlassPart); reflectedLight.directSpecular *= mix(1., rcFaces, rcGlassPart);
 }`)
     .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
 {
