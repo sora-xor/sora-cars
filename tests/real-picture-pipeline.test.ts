@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
-import { cubeUvDefines, jitterTerms, reprojectUv } from '../src/game/three/real/pass-math';
+import { cubeUvSize, jitterTerms, reprojectUv } from '../src/game/three/real/pass-math';
 import { realGroundSlope, setRealGroundSlope } from '../src/game/three/real/ground-detail';
-import { reflectFragment } from '../src/game/three/real/pipeline-glsl';
+import { REAL_GRADE_GLSL, reflectFragment } from '../src/game/three/real/pipeline-glsl';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost } from '../src/game/three/real/scale';
 
 const physical = THREE.ShaderLib.physical.fragmentShader;
@@ -127,7 +127,7 @@ test('jitter: Halton(2,3) centred sub-pixel offsets, cycle of 8, mean near zero'
 });
 
 test('cube-UV defines match three r186 for a 256-high PMREM', () => {
-  assert.deepEqual(cubeUvDefines(256), { CUBEUV_TEXEL_WIDTH: String(1 / 336), CUBEUV_TEXEL_HEIGHT: String(1 / 256), CUBEUV_MAX_MIP: '6.0' });
+  assert.deepEqual(cubeUvSize(256, new THREE.Vector3()).toArray(), [1 / 336, 1 / 256, 6]);
 });
 
 test('temporal: the jitter terms move a projected point by exactly the jitter in world pixels', () => {
@@ -160,4 +160,24 @@ test('temporal: reprojection returns last frame\'s uv of a static point for a mo
   // A point behind last frame's camera (it turned round) does not reproject.
   place(-1.16, 0.035 + Math.PI);
   assert.equal(reprojectUv(uv[0]!, uv[1]!, depth, current.clone().invert().elements, viewProjection().elements), null);
+});
+
+test('grade: the exported inverse undoes the grade (cars land on their finished colours)', () => {
+  // A line-by-line JS mirror of REAL_GRADE_GLSL (asserted to still read as written).
+  assert.match(REAL_GRADE_GLSL, /c = 0\.18 \* pow\(max\(c, 0\.0\) \/ 0\.18, vec3\(contrast\)\);/);
+  assert.match(REAL_GRADE_GLSL, /return 0\.18 \* pow\(c \/ 0\.18, vec3\(1\.0 \/ max\(contrast, 1e-3\)\)\);/);
+  const luma = (c: number[]) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  const grade = (c: number[], k: number, s: number) => {
+    const g = c.map(v => 0.18 * (Math.max(v, 0) / 0.18) ** k), l = luma(g);
+    return g.map(v => Math.max(l + (v - l) * s, 0));
+  };
+  const inverse = (c: number[], k: number, s: number) => {
+    const l = luma(c), u = c.map(v => Math.max(l + (v - l) / s, 0));
+    return u.map(v => 0.18 * (v / 0.18) ** (1 / k));
+  };
+  // Exact inside the gamut the saturation keeps positive (a lens past it loses only the channel the grade clipped).
+  for (const colour of [[0.02, 0.015, 0.01], [0.3, 0.25, 0.2], [1.2, 0.2, 0.1], [0.05, 0.06, 0.09]]) {
+    const back = inverse(grade(colour, 1.2, 1.1), 1.2, 1.1);
+    colour.forEach((v, i) => assert.ok(Math.abs(back[i]! - v) < 1e-9 * Math.max(1, v), `${colour} -> ${back}`));
+  }
 });

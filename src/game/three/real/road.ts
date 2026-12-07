@@ -266,13 +266,11 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       sCover = max(sCover, sPool);
       soraRealWetCover = sCover;
 
-      // Rain rings on the standing water (faint on the film); unresolved rings become roughness.
+      // Rain rings on the standing water (faint on the film); unresolved rings become roughness. The slope they and the
+      // undulations give is taken from the final gloss below (soraRealWaterSlope), as PIPELINE's reflections take it.
       vec3 sRings = vec3(0.);
       vec2 sSlope = vec2(0.);
-      if (sCover > 0.) {
-        sRings = soraRealRipples(sW.xz, sFoot);
-        sSlope = sRings.xy * (sPool + .2 * sCover * (1. - sPool)) + soraRealUndulationSlope(sW.xz, sFoot) * sCover * (1. - sPool);
-      }
+      if (sCover > 0.) sRings = soraRealRipples(sW.xz, sFoot);
       // Road-space relief to world slopes: the screen Jacobians give road metres to world metres (a rotation).
       {
         mat2 sJw = mat2(dFdx(sW.xz), dFdy(sW.xz)), sJr = mat2(dFdx(soraRealRoad.xy), dFdy(soraRealRoad.xy));
@@ -295,12 +293,13 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         }
       }
 
-      // Roughness (perceptual): dry .6-.92 by the scan, polished wheel tracks; damp .2-.4; standing water .05.
+      // Roughness (perceptual): dry .6-.92 by the scan, polished wheel tracks; damp .25-.45; soaked .10-.18; standing
+      // water .05-.09. The soaked film and the standing water do not overlap: the gloss alone tells them apart
+      // (road-glsl.ts soraRealWaterSlope, PIPELINE's reflections).
       float sDry = .6 + .32 * sScanRough - .1 * sRut;
-      // A damp road's film is patchy and rough (.25-.45); a soaked one is water over the aggregate (.07-.17).
       float sSoaked = smoothstep(.6, .95, sWet);
-      float sFilmRough = mix(.25 + .2 * sScanRough, .06 + .08 * sScanRough, sSoaked);
-      float sPoolRough = .05 + .08 * sRings.z;
+      float sFilmRough = mix(.25 + .2 * sScanRough, .1 + .08 * smoothstep(.55, .95, sScanRough), sSoaked);
+      float sPoolRough = .05 + .04 * sRings.z;
 
       // Albedo: the scan near-black when wet (porous asphalt), oil drip lines in the lanes, lighter tyre tracks. Bare
       // aggregate on a damp road is darker too (water held in its pores), without the film's shine.
@@ -453,13 +452,15 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       metalnessFactor = sMetal;
       soraRealGroundGloss = (1. - sRough) * (1. - .6 * sMetal);
       diffuseColor.rgb = sAlbedo;
+      // The water's slope from the gloss (exactly what the reflection pass computes), plus the ruts' and the gutter's.
+      sSlope += soraRealWaterSlope(sRings, sW.xz, sFoot, soraRealGroundGloss);
 
       // Normal: the scan's aggregate, flattened under water, plus the film's undulations and the rings.
       vec3 sGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
       vec3 sN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
       // A soaked film fills the voids: only the aggregate's tops still tilt it (the rest is roughness).
       sN = normalize(mix(sN, sGeo, max(sFlat, max(.6 * sMarked, sFar))));
-      vec3 sTilt = vec3(sSlope.x, 0., sSlope.y) * (1. - .7 * sMarked);
+      vec3 sTilt = vec3(sSlope.x, 0., sSlope.y);
       sN = normalize(sN - (sTilt - sN * dot(sTilt, sN)));
       normal = normalize((viewMatrix * vec4(sN, 0.)).xyz);
     }`, 'before', 'real asphalt');
@@ -537,7 +538,8 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
       ${cover.slabs ? SLABS_GLSL(cover.slabs) : ''}
       ${cover.tactile ? TACTILE_GLSL : ''}
       soraRealGroundGloss = (1. - roughnessFactor) * cUp;
-      vec2 cSlope = soraRealUndulationSlope(cW.xz, cFoot) * .6 * cFilm + soraRealRipples(cW.xz, cFoot).xy * .15 * cFilm + cSlabSlope;
+      // The water's slope from the gloss, exactly as the reflection pass takes it; the flags' tilt is the cover's own.
+      vec2 cSlope = cSlabSlope + soraRealGroundSlope(cW, cFoot, soraRealGroundGloss);
       vec3 cN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
       cN = normalize(mix(cN, cGeo, .5 * cFilm));
       vec3 cTilt = vec3(cSlope.x, 0., cSlope.y);
@@ -620,8 +622,10 @@ function SLABS_GLSL(kind: 'kerb' | 'urban'): string {
       diffuseColor.rgb *= mix(1., (.9 + .2 * sTone) * (1. - .45 * sJ), sOn);
       // In a downpour a sunken flag stands in water, filled from its middle out; the joints hold water first.
       vec2 sIn = abs(fract(sQ) - .5);
-      float sSunk = step(soraPavingHash(sCell + 9.1), .2) * smoothstep(.82, 1., soraRealWet);
-      float sPuddle = sOn * sSunk * (1. - smoothstep(.3, .46, max(sIn.x, sIn.y)));
+      // Where a flag spans few pixels its puddle fades to the average (a fifth of the flags, half of each) so it cannot flicker.
+      float sSoak = smoothstep(.82, 1., soraRealWet), sDetail = sKeep / max(sOn, 1e-3);
+      float sSunk = step(soraPavingHash(sCell + 9.1), .2) * (1. - smoothstep(.3, .46, max(sIn.x, sIn.y)));
+      float sPuddle = sOn * sSoak * mix(.1, sSunk, sDetail);
       float sJointWet = sJ * smoothstep(.25, .6, soraRealWet) * cUp;
       sPuddle = max(sPuddle * cUp, .8 * sJointWet);
       diffuseColor.rgb *= mix(1., .6, sPuddle);

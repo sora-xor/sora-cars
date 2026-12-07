@@ -55,6 +55,8 @@ const EARTH = 6360e3, TOP = 6420e3, H_R = 8e3, H_M = 1.2e3;
 const BETA_R: Rgb = [5.8e-6, 13.5e-6, 33.1e-6];
 const BETA_M = 21e-6, MIE_EXTINCTION = 1.11, MIE_G = 0.76;
 const VIEW_STEPS = 12, LIGHT_STEPS = 6;
+/** The horizon's lift (rad, about 3.4 degrees): skyScatter. */
+const HORIZON_LIFT = 0.06;
 
 function rayToTop(height: number, mu: number): number {
   // Distance from radius `height` along a ray with cosine `mu` to the atmosphere's top.
@@ -97,7 +99,10 @@ export function sourceTransmittance(elevation: number): Rgb {
  * ground and the haze above it are handled by the fog and the scene).
  */
 export function skyScatter(elevation: number, azimuth: number, lightElevation: number): Rgb {
-  const e = Math.max(elevation, 0.002);
+  // Single scattering leaves the last degrees above the horizon dark and orange (the light scattered there is put out
+  // again over hundreds of kilometres of air); multiple scattering fills them with the bright haze a camera sees. The
+  // view is lifted smoothly by HORIZON_LIFT there, which keeps the gradient above it.
+  const e = Math.hypot(Math.max(elevation, 0), HORIZON_LIFT);
   const view: Rgb = [Math.cos(e) * Math.cos(azimuth), Math.sin(e), Math.cos(e) * Math.sin(azimuth)];
   const light: Rgb = [Math.cos(lightElevation), Math.sin(lightElevation), 0];
   const mu = view[0] * light[0] + view[1] * light[1] + view[2] * light[2];
@@ -244,8 +249,10 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
     // samples ~(29, 38, 49) in its JPEG); it also feeds the environment, the facades' sky light.
     skyGain: 0, overcast: [0.043, 0.049, 0.062], cityGlow: [0.018, 0.021, 0.025],
     // The air brought forward: about 80%, 57%, 19% through 50, 100, 200 m of street in the rain (haze x1.5, mist x1.6).
-    fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 520, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
-    windowsUpper: 0.78, windowsGround: 0.95, windowGain: 4, windowCool: 0.3, diffuser: 3.6, signs: 0.6,
+    fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 420, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
+    // The street is lit by its rooms, fronts and signs, the lamps its accents (m1b): more upper rooms lit (CITY's real
+    // glass keeps about .6 of them), signs and diffusers a little brighter.
+    windowsUpper: 0.9, windowsGround: 0.95, windowGain: 4, windowCool: 0.3, diffuser: 4.2, signs: 0.8,
     giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 1,
   },
   mountain: {
@@ -274,13 +281,21 @@ const DUSK_KEY: MoodKey = {
   giFill: [0.05, 0.055, 0.08], giFillShare: 0.25, exposure: 0.95, kelvin: 5200, bloom: 0.5,
 };
 
-/** Sunrise / day (daylight 1): a low warm sun, long shadows, a physically lit sky, morning mist, lamps nearly out. */
+/**
+ * Sunrise / day (daylight 1): a low warm sun, long shadows, a physically lit sky, morning mist, lamps nearly out.
+ * Calibrated as a photograph at f/8 (round 26 m1b: the sky at gain 200 lit the scene five to seventeen times more than
+ * the sun did and its horizon, the haze's colour, glowed at 3-4 times white): the sky now stands to the sun as a clear
+ * sky does (its light on the ground a third of the sun's normal light at 8 degrees; a white wall facing the sun about
+ * eight times the blue zenith beside it), the hemisphere fill is only the ground's bounce (the sky's own PMREM is the
+ * sky light), and the exposure puts sunlit asphalt in the low mid-tones and a sunlit white wall just under the shoulder.
+ */
 const DAY_KEY: MoodKey = {
-  cloud: 0.15, rain: 0, key: 2.6, fill: 0.25, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
-  skyGain: 200, overcast: [0.5, 0.52, 0.56], cityGlow: [0, 0, 0],
-  fogDensity: 0.0024, mist: 0.0015, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4, shopPool: 0, shopPoolFall: 1.5, shopPoolKerb: 0.2,
+  cloud: 0.15, rain: 0, key: 2.6, fill: 0.1, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
+  skyGain: 20, overcast: [0.5, 0.52, 0.56], cityGlow: [0, 0, 0],
+  // A clear day's air: half the light gone over 700 m (a hazy 1986 city morning, not a fog); dawn thickens it.
+  fogDensity: 0.0013, mist: 0.0012, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4, shopPool: 0, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.35, windowsGround: 0.55, windowGain: 0.7, windowCool: 0.1, diffuser: 0.8, signs: 0,
-  giFill: [0.05, 0.055, 0.07], giFillShare: 0, exposure: 0.85, kelvin: 5600, bloom: 0.25,
+  giFill: [0.05, 0.055, 0.07], giFillShare: 0, exposure: 1.45, kelvin: 6000, bloom: 0.25,
 };
 
 /** Rain on any mood: overcast, wetter air, more glare, a little more fill from the bright cloud deck by day. */
@@ -303,6 +318,8 @@ export function sunElevationAt(daylight: number): number {
   }
   return 8 * Math.PI / 180;
 }
+/** Geometric interpolation (a zero end interpolates linearly). */
+const logLerp = (a: number, b: number, t: number) => a > 0 && b > 0 ? a * Math.pow(b / a, t) : lerp(a, b, t);
 const lerp3 = (a: Rgb, b: Rgb, t: number): Rgb => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const clamp01 = (x: number) => Math.min(Math.max(Number.isFinite(x) ? x : 0, 0), 1);
 const smoothstep = (a: number, b: number, x: number) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -343,7 +360,11 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   const daylight = clamp01(input.daylight);
   const dusk = clamp01(daylight / 0.45), morning = clamp01((daylight - 0.45) / 0.55);
   const nightKey = NIGHT_KEYS[input.night] ?? NIGHT_KEYS.city;
-  let key = mixKeys(mixKeys(nightKey, DUSK_KEY, smoothstep(0, 1, dusk)), DAY_KEY, smoothstep(0, 1, morning));
+  const duskShare = smoothstep(0, 1, dusk), dayShare = smoothstep(0, 1, morning);
+  let key = mixKeys(mixKeys(nightKey, DUSK_KEY, duskShare), DAY_KEY, dayShare);
+  // The sky's gain is the sun's light in the scene's pre-exposed scale (the camera opens up some four stops from day to
+  // dusk): it moves by ratios, not differences.
+  key = { ...key, skyGain: logLerp(logLerp(nightKey.skyGain, DUSK_KEY.skyGain, duskShare), DAY_KEY.skyGain, dayShare) };
   // The mood's own rain (Tokyo's rainy night) fades out with the night; the race's weather adds to it at any hour.
   const moodRain = key.rain * (1 - smoothstep(0.15, 0.45, daylight));
   const rain = clamp01(override.rain ?? Math.max(moodRain, input.weather));
@@ -369,12 +390,13 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   const moonKey = NIGHT_KEYS[input.night]?.key ?? 0;
   const keyIntensity = (moon ? moonKey * (1 - smoothstep(MOON_UNTIL - 0.12, MOON_UNTIL - 0.02, daylight)) : key.key * sunUp)
     * direct * (1 - rain * (1 - RAIN.key));
-  // Golden hours and dawn keep the world.ts schedule's warmth: a little more key, a warmer white balance.
+  // Golden hours and dawn keep the world.ts schedule's warmth: a little more key, a warmer white balance (a camera set
+  // to a higher colour temperature renders the light warmer; a lower one, as at night, cools it).
   const fogDensity = key.fogDensity * (1 + (RAIN.fogDensity - 1) * rain) * (1 + 0.35 * dawn);
   // The ground mist: rain's spray over the road, and dawn's mist lying in the valleys (three times the hour's own).
   const mist = key.mist * (1 + (RAIN.mist - 1) * rain) * (1 + 2 * dawn);
   const lampsOn = clamp01(input.lampsOn);
-  const kelvin = key.kelvin - 600 * golden - 400 * dawn;
+  const kelvin = key.kelvin + 700 * golden + 400 * dawn;
   return {
     night, cloud, rain, skyElevation, moon,
     keyColour, keyIntensity: keyIntensity * (1 + 0.25 * golden),

@@ -3,7 +3,7 @@
 //
 //   node scripts/build-r26-nature-atlas.mjs <out-dir> <layout.json>
 //
-// layout.json: { "size": 2048, "cells": 4, "normalSize": 1024, "name": "street-leaves",
+// layout.json: { "size": 2048, "cells": 4, "normalSize": 1024, "name": "street-leaves", ["twig": "dark",]
 //   "rows": [ { "source": "gen/ginkgo-raw.png", "quadrants": [0, 1, 2, 3] }, ... ] }
 // Each source is a 2 x 2 sheet of transparent-background clusters; every chosen quadrant fills one atlas cell (row-major).
 // A row may also list "cells": [{ "source": ..., "quadrant": n }] to mix sheets.
@@ -188,7 +188,9 @@ for (const { r, c, source: path, quadrant } of entries) {
       nx += smooth[i + 1] - smooth[i - 1]; ny += smooth[i + cell] - smooth[i - cell];
       a += cleaned.alpha[i];
       const R = cleaned.rgb[i * 3], G = cleaned.rgb[i * 3 + 1];
-      twig += R > G * .92 ? 1 : 0;
+      // Brown twigs and stalks; for blossom ("twig": "dark"), only the dark wood (pale pink petals are thin too).
+      const B = cleaned.rgb[i * 3 + 2], L = (R * .3 + G * .59 + B * .11) / 255;
+      twig += (layout.twig === 'dark' ? L < .38 && R > G : R > G * .92) ? 1 : 0;
     }
     const s = ratio * ratio; nx /= s; ny /= s; a /= s; twig /= s;
     // Image y runs down; the texture's v (and tangent-space +y) runs up after flipY, so +ny in the image is -y.

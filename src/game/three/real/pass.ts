@@ -2,14 +2,14 @@ import * as THREE from 'three';
 import { createCinematicPass } from '../cinematic';
 import type { CarLayer, CarLayerModule, CarLayerOutput } from './car-contract';
 import { fallbackCarLayer } from './car-fallback';
-import { realLight } from './frame';
+import { realLight, realLocalProbe } from './frame';
 import { colourTarget, Fullscreen, fullscreenMaterial } from './fullscreen';
 import { realSsrOn } from './gloss';
 import { realGroundSlope } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
-import { cubeUvDefines, jitterTerms } from './pass-math';
+import { cubeUvSize, jitterTerms } from './pass-math';
 import {
   BLOOM_DOWN_FRAGMENT, composeFragment, OUTPUT_FRAGMENT, reflectComposeFragment, reflectFragment,
   STRETCH_FRAGMENT, TEMPORAL_FRAGMENT, traceBufferFragment,
@@ -40,8 +40,10 @@ export const pipelineOptions = realOptions('pipeline', {
   /**
    * World resolution as a share of the output (linear, within `maxWorldPixels`); 0 = the dynamic controller (GPU timer,
    * else frame intervals) walking the quality ladder (`QUALITY_LADDER` in scale.ts: world scale, then reflection steps).
+   * Players get the ladder; automated browsers (captures, the perf harness: `navigator.webdriver`) a fixed full frame,
+   * so their stills never depend on the machine's load (they set 0 to measure the ladder).
    */
-  scale: 1,
+  scale: typeof navigator !== 'undefined' && navigator.webdriver ? 1 : 0,
   /** Most world pixels at a fixed scale (the real picture's canvas can be Retina-sized; the world stays ~1080p). */
   maxWorldPixels: 1920 * 1080,
   /** World anti-aliasing: 0 none, 1 spatial edge filter, 2 temporal (jittered world, reprojected, can upscale). */
@@ -50,26 +52,35 @@ export const pipelineOptions = realOptions('pipeline', {
   feedback: 0.1,
   /** Screen-space reflections on the wet receivers: strength (0 = off, the materials keep their environment). */
   ssr: 1,
+  /** Resolution budgets of the effects, in rows (whatever the output: Retina and 4K canvases keep the same cost): the
+   * reflection trace runs at the output / a whole divisor (at least 2) with at most `ssrRows` rows, the bloom chain
+   * starts at the output / a whole divisor (at least 2) nearest `bloomRows` rows. */
+  ssrRows: 720,
+  bloomRows: 540,
   /** Ray steps of the reflection march and its reach in metres. */
   ssrSteps: 28,
   ssrDistance: 90,
   /** Vertical stretch of rough films (multiplies the image-space footprint of each reflection). */
   stretch: 1,
   /** Bloom strength (multiplied by LIGHT's mood share x 2); 0 skips the chain. */
-  bloom: 0.07,
+  bloom: 0.1,
   /** Weight of the wide glare lobe (the 1/16 .. 1/64 levels) against the core (1/2 .. 1/8). */
-  bloomWide: 1,
-  /** Bloom soft knee (scene-linear luminance at which a pixel sends half its light into the glare); 0 = none. */
-  bloomKnee: 0,
+  bloomWide: 2.5,
+  /** Bloom soft knee (scene-linear luminance at which a pixel sends half its light into the glare; 0 = none): the
+   * wide lobe carries the lamps, not a veil over the dark street. */
+  bloomKnee: 0.5,
   /** 1 draws the car layer every frame; 0 reuses the last one (measurement only). */
   cars: 1,
   /** Tone map: 0 Neutral, 1 ACES filmic, 2 AgX. */
   tone: 1,
-  /** Multiplier on LIGHT's per-mood exposure. */
-  exposure: 1.3,
-  /** Scene-linear contrast about mid grey before the tone map (1 = none) and saturation about luminance. */
-  contrast: 1,
-  saturation: 1,
+  /** Multiplier on LIGHT's per-mood exposure (m1b's 1.3 read a stop hot: tan asphalt). */
+  exposure: 1,
+  /** Scene-linear contrast about mid grey before the tone map (1 = none: deeper blacks, hotter practicals above 1) and
+   * saturation about luminance. */
+  contrast: 1.2,
+  saturation: 1.1,
+  /** Rays that miss on screen take the local street probe's light (1) or the scene's sky environment (0). */
+  probe: 1,
   /** The trace mirrors the car layer's smooth radiance where it offers one (1) or its finished pixel colour (0). */
   carRadiance: 1,
   /** Debug view: 0 the picture, 1 gloss (HDR alpha), 2 the reflections alone, 3 ray results (green hit, red miss). */
@@ -148,7 +159,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const traceUniforms: Record<string, THREE.IUniform> = {
     composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
     projection: { value: projection }, outputSize: { value: outputSize }, traceSize: { value: traceSize }, depthJitter: { value: depthJitter },
-    carRadianceOn: { value: 1 },
+    carRadianceOn: { value: 1 }, carSpan: { value: 2 },
   };
   const traceBuild = fullscreenMaterial('SORA real trace buffer', traceBufferFragment(carModule.CAR_LAYER_GLSL), traceUniforms);
 
@@ -160,10 +171,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     traceSize: { value: traceSize }, rayProjection: { value: rayProjection }, rayInverseProjection: { value: rayInverseProjection },
     rayCameraWorld: { value: rayCameraWorld }, envRotation: { value: envRotation }, envIntensity: { value: 1 },
     hasEnv: { value: 0 }, skyFallback: { value: skyFallback }, maxDistance: { value: 90 }, steps: { value: 28 },
-    skyDistance: { value: 1e9 },
+    skyDistance: { value: 1e9 }, cubeUvSize: { value: cubeUvSize(256, new THREE.Vector3()) },
+    probePosition: { value: new THREE.Vector3() }, probeRadius: { value: 0 },
   };
-  let slopeVersion = -1, envHeight = 256;
-  const reflect = fullscreenMaterial('SORA real reflections', reflectFragment(realGroundSlope().glsl), reflectUniforms, cubeUvDefines(envHeight));
+  let slopeVersion = -1;
+  const reflect = fullscreenMaterial('SORA real reflections', reflectFragment(realGroundSlope().glsl), reflectUniforms);
   const stretch = fullscreenMaterial('SORA real reflection stretch', STRETCH_FRAGMENT, {
     source: { value: null }, sourceTexel: { value: new THREE.Vector2() }, across: { value: 1 }, firstLevel: { value: 1 },
   });
@@ -250,21 +262,30 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   let lateObjects = true;
   let carOutput: CarLayerOutput | null = null;
 
+  let traceDivisor = 2, bloomDivisor = 2;
+  /** The effects' divisors of the output (pure in the output height and the row budgets). */
+  function divisors(height: number): [number, number] {
+    const ssrRows = Math.max(90, pipelineOptions.ssrRows), bloomRows = Math.max(90, pipelineOptions.bloomRows);
+    return [Math.max(2, Math.ceil(height / ssrRows)), Math.max(2, Math.round(height / bloomRows))];
+  }
   function resize(width: number, height: number) {
-    if (width === outputWidth && height === outputHeight) return;
+    const [traceBy, bloomBy] = divisors(height);
+    if (width === outputWidth && height === outputHeight && traceBy === traceDivisor && bloomBy === bloomDivisor) return;
+    traceDivisor = traceBy; bloomDivisor = bloomBy;
     outputWidth = width; outputHeight = height;
     world.setSize(width, height);
     composed.setSize(width, height);
     lit.setSize(width, height);
     for (const target of histories) target.setSize(width, height);
     historyValid = false;
-    const traceWidth = Math.max(1, Math.ceil(width / 2)), traceHeight = Math.max(1, Math.ceil(height / 2));
+    const traceWidth = Math.max(1, Math.ceil(width / traceDivisor)), traceHeight = Math.max(1, Math.ceil(height / traceDivisor));
     trace.setSize(traceWidth, traceHeight);
     reflected.setSize(traceWidth, traceHeight);
     stretched.forEach((target, i) => target.setSize(traceWidth, Math.max(1, Math.ceil(traceHeight / 4 ** (i + 1)))));
-    bloomDown.forEach((target, i) => target.setSize(Math.max(1, Math.ceil(width / 2 ** (i + 1))), Math.max(1, Math.ceil(height / 2 ** (i + 1)))));
+    bloomDown.forEach((target, i) => target.setSize(Math.max(1, Math.ceil(width / bloomDivisor / 2 ** i)), Math.max(1, Math.ceil(height / bloomDivisor / 2 ** i))));
     outputSize.set(width, height);
     traceSize.set(traceWidth, traceHeight);
+    traceUniforms.carSpan!.value = traceDivisor;
   }
   temporal.uniforms.outputSize!.value = outputSize;
 
@@ -287,25 +308,32 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     return true;
   }
 
-  /** Keeps the reflection program in step with ROAD's ground slope and the environment's PMREM size. */
+  /**
+   * Keeps the reflection program in step with ROAD's ground slope, and binds the misses' light: the local street probe
+   * when `pipeline.probe` is on and it is ready, else the scene's environment (sizes are uniforms: no recompile).
+   */
   function updateReflectProgram(scene: THREE.Scene) {
     const slope = realGroundSlope();
-    const env = scene.environment as THREE.Texture | null;
-    const cubeUv = env !== null && env.mapping === THREE.CubeUVReflectionMapping && (env.image as { height?: number } | null)?.height;
-    const height = cubeUv ? (env!.image as { height: number }).height : envHeight;
-    if (slope.version !== slopeVersion || height !== envHeight) {
-      slopeVersion = slope.version; envHeight = height;
+    if (slope.version !== slopeVersion) {
+      slopeVersion = slope.version;
       reflect.dispose();
-      const fresh = fullscreenMaterial('SORA real reflections', reflectFragment(slope.glsl), reflectUniforms, cubeUvDefines(envHeight));
-      reflect.fragmentShader = fresh.fragmentShader; reflect.defines = fresh.defines; reflect.needsUpdate = true;
+      const fresh = fullscreenMaterial('SORA real reflections', reflectFragment(slope.glsl), reflectUniforms);
+      reflect.fragmentShader = fresh.fragmentShader; reflect.needsUpdate = true;
       fresh.dispose();
       for (const [name, uniform] of Object.entries(slope.uniforms)) reflectUniforms[name] = uniform;
     }
-    reflectUniforms.hasEnv!.value = cubeUv ? 1 : 0;
-    reflectUniforms.envMap!.value = cubeUv ? env : null;
-    reflectUniforms.envIntensity!.value = scene.environmentIntensity;
-    euler.copy(scene.environmentRotation);
-    envRotation.setFromMatrix4(rotation.makeRotationFromEuler(euler)).transpose();
+    const probe = pipelineOptions.probe > 0 ? realLocalProbe() : null;
+    const env = probe ? probe.texture : scene.environment as THREE.Texture | null;
+    const height = env !== null && env.mapping === THREE.CubeUVReflectionMapping ? (env.image as { height?: number } | null)?.height ?? 0 : 0;
+    reflectUniforms.hasEnv!.value = height > 0 ? 1 : 0;
+    reflectUniforms.envMap!.value = height > 0 ? env : null;
+    if (height > 0) cubeUvSize(height, reflectUniforms.cubeUvSize!.value as THREE.Vector3);
+    reflectUniforms.probeRadius!.value = probe && height > 0 ? probe.radius : 0;
+    if (probe) (reflectUniforms.probePosition!.value as THREE.Vector3).copy(probe.position);
+    // The probe holds world directions at captured radiance; the scene's environment turns and scales with the scene.
+    reflectUniforms.envIntensity!.value = probe ? 1 : scene.environmentIntensity;
+    if (probe) envRotation.identity();
+    else { euler.copy(scene.environmentRotation); envRotation.setFromMatrix4(rotation.makeRotationFromEuler(euler)).transpose(); }
   }
 
   /** The vertical-only reflection pyramid. */
@@ -328,7 +356,9 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     let source: THREE.WebGLRenderTarget = lit;
     bloomDown.forEach((target, i) => {
       bloomDownMaterial.uniforms.source!.value = source.texture;
-      (bloomDownMaterial.uniforms.sourceTexel!.value as THREE.Vector2).set(1 / source.width, 1 / source.height);
+      // The first level may skip more than one octave (bloomRows): its taps spread to cover the whole footprint.
+      const spread = i === 0 ? bloomDivisor / 2 : 1;
+      (bloomDownMaterial.uniforms.sourceTexel!.value as THREE.Vector2).set(spread / source.width, spread / source.height);
       bloomDownMaterial.uniforms.karis!.value = i === 0 ? 1 : 0;
       bloomDownMaterial.uniforms.knee!.value = Math.max(0, pipelineOptions.bloomKnee);
       fullscreen.draw(renderer, bloomDownMaterial, target);
@@ -440,7 +470,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       reflectUniforms.steps!.value = Math.round(THREE.MathUtils.clamp(Math.min(pipelineOptions.ssrSteps, rung.ssrSteps), 4, 64));
       reflectUniforms.skyDistance!.value = (perspective.far ?? 1e9) * SKY_DISTANCE_SHARE;
       fullscreen.draw(renderer, reflect, reflected);
-      drawStretch();
+      // The pyramid only where a film stretches its reflection.
+      if (pipelineOptions.stretch > 0 || compiling) drawStretch();
     }
     reflectComposeUniforms.reflections!.value = ssr ? pipelineOptions.ssr : 0;
     reflectComposeUniforms.stretch!.value = pipelineOptions.stretch;
