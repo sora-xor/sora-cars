@@ -12,6 +12,7 @@ import { decorateRoadFinish } from '../src/game/three/road-finish';
 import { decorateKerb } from '../src/game/three/paving-joints';
 import { guardrailGeometry } from '../src/game/three/infrastructure';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 
 const renderer = {} as THREE.WebGLRenderer;
 function program() {
@@ -172,9 +173,20 @@ test('the pixel and clean pictures build the guard rail as before: only the real
   const infrastructure = readFileSync(new URL('../src/game/three/infrastructure.ts', import.meta.url), 'utf8');
   assert.match(infrastructure, /export function guardrailGeometry\(rolled = isRealPicture\(\)\)/);
   const plain = guardrailGeometry(), faceted = guardrailGeometry(false), rolled = guardrailGeometry(true);
-  assert.deepEqual(Array.from(plain.getAttribute('position').array), Array.from(faceted.getAttribute('position').array));
-  assert.deepEqual(Array.from(plain.getAttribute('normal').array), Array.from(faceted.getAttribute('normal').array));
-  assert.notDeepEqual(Array.from(rolled.getAttribute('normal').array), Array.from(faceted.getAttribute('normal').array));
+  // Pinned: the digest of claude/r26-base's guardrailGeometry() (positions, normals, uvs, index), so the pixel and clean
+  // beam cannot drift together with this code. The default (outside the real picture) is that same beam.
+  const digest = (geometry: THREE.BufferGeometry) => {
+    const hash = createHash('sha256');
+    for (const name of ['position', 'normal', 'uv']) {
+      const attribute = geometry.getAttribute(name);
+      if (attribute) hash.update(name).update(Buffer.from(new Float32Array(attribute.array as ArrayLike<number>).buffer));
+    }
+    if (geometry.index) hash.update('index').update(Buffer.from(new Uint32Array(geometry.index.array as ArrayLike<number>).buffer));
+    return hash.digest('hex').slice(0, 32);
+  };
+  assert.equal(digest(faceted), 'f850cc3fa3bd6697e3944a019b225039');
+  assert.equal(digest(plain), 'f850cc3fa3bd6697e3944a019b225039');
+  assert.notEqual(digest(rolled), digest(faceted));
 });
 
 test('road paint returns the lights toward the eye (glass beads) and keeps a sky-glow floor; the asphalt does not', () => {
