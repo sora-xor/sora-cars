@@ -1,0 +1,287 @@
+#!/usr/bin/env node
+// real-picture-perf.mjs: paired in-page GPU cost of parts of the REAL picture's frame at a named scene (round 26,
+// PIPELINE), adapted from round 23's perf-scene.mjs (method: memory note gpu-frame-measurement.md).
+//
+// The field is placed like tmp/pixel-art/shots.mjs places it (tokyo:0:0.95, arcade0, nara-1986:0.05:0.05 ...) and the
+// tool draws frames itself, one per animation frame, creeping the field back and forth by --step metres per frame so
+// shadows, probes and streaming all run. Each toggle alternates its baseline (a) and variant (b) EVERY DRAWN FRAME
+// (a b b a a b b a ..., paired as (a b) (b a) ...) inside one page; each frame (the world's draw plus the game's
+// WebGL -> 2D canvas drawImage handoff) is timed with one EXT_disjoint_timer_query_webgl2 TIME_ELAPSED query; the
+// result is the median of adjacent paired differences (a - b) with a 95% bootstrap interval, plus each state's median.
+// Whole-run comparisons and per-pass timers are useless on this shared machine.
+//
+//   node scripts/real-picture-perf.mjs --url http://127.0.0.1:5201 --scene tokyo:0:0.95 --toggles null,ssr,bloom
+//     [--frames 160] [--out dir] [--tag name] [--step 0.25] [--span 12] [--size 1920x1080] [--file my-toggles.mjs]
+//     [--query picture=real]
+//
+// Built-in toggles (see TOGGLES below; --file adds or overrides): null (a = b: the noise floor), clean (real -> the
+// clean picture's cinematic pass), post (every pipeline stage after the world off), ssr, bloom, aa, cars, scale90,
+// scale75, scale50, steps16. Any lead can test its own feature with a file exporting
+// { name: { a: 'js', b: 'js', note } }: each string runs in the page with (world, T) before every frame of its state;
+// `T.real(area, values)` = window.__soraReal.configure, `T.main(fn)` runs fn just before the world's main render
+// and undoes what it returns after it, `T.hide(pred)` hides matching objects for one frame.
+// Wrap every run in /Users/takemiyamakoto/dev/sora-cars/tmp/dec05/capture-lock.sh.
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launchChromium } from './lib/browser-launch.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const cfg = { url: 'http://127.0.0.1:5201', out: resolve(here, '../output/r26/perf'), scene: 'tokyo:0:0.95', size: '1920x1080', toggles: 'null',
+  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0' };
+const P = values => `T.real('pipeline', ${JSON.stringify(values)});`;
+const BASE = P({ scale: 1, aa: 1, ssr: 1, bloom: 0.07, grain: 0.012, vignette: 0.22, ssrSteps: 28 });
+/** Built-in toggles of the real picture (a = its default frame unless noted). */
+const TOGGLES = {
+  null: { a: BASE, b: BASE, note: 'a = b: the measurement floor' },
+  clean: { a: `${BASE} T.picture('real');`, b: `T.picture('clean');`, note: 'the whole real pass vs the clean picture (cinematic pass, 4x MSAA) on the same scene' },
+  post: { a: BASE, b: P({ aa: 0, ssr: 0, bloom: 0, grain: 0, vignette: 0 }), note: 'every pipeline stage after the world pass and car layer' },
+  ssr: { a: BASE, b: P({ ssr: 0 }), note: 'reflections: trace buffer, march, stretch pyramid' },
+  steps16: { a: BASE, b: P({ ssrSteps: 16 }), note: 'reflection march 28 -> 16 steps' },
+  bloom: { a: BASE, b: P({ bloom: 0 }), note: 'bloom chain' },
+  aa: { a: BASE, b: P({ aa: 0 }), note: 'world edge filter' },
+  cars: { a: BASE, b: `${BASE} T.real('pipeline', { cars: 0 });`, note: 'car layer render + composite lookups' },
+  scale90: { a: BASE, b: P({ scale: 0.9 }), note: 'world at 90% linear' },
+  scale75: { a: BASE, b: P({ scale: 0.75 }), note: 'world at 75% linear' },
+  scale50: { a: BASE, b: P({ scale: 0.5 }), note: 'world at 50% linear' },
+};
+for (let i = 2; i < process.argv.length; i += 2) {
+  const key = process.argv[i].replace(/^--/, '');
+  if (!(key in cfg) || process.argv[i + 1] === undefined) throw new Error(`Unknown or incomplete option ${process.argv[i]}`);
+  cfg[key] = process.argv[i + 1];
+}
+const [width, height] = cfg.size.split('x').map(Number);
+const all = { ...TOGGLES, ...(cfg.file ? (await import(pathToFileURL(resolve(cfg.file)).href)).default : {}) };
+const names = cfg.toggles ? cfg.toggles.split(',') : [];
+for (const name of names) if (!all[name] || name.startsWith('__')) throw new Error(`Unknown toggle ${name}; known: ${Object.keys(all).join(', ')}`);
+const sceneId = cfg.scene, tag = cfg.tag || sceneId.replace(/[^a-z0-9_-]/gi, '_');
+const arcade = /^arcade([0-2])(?:@([\d.]+))?$/.exec(sceneId);
+const scene = arcade ? { id: sceneId, arcade: Number(arcade[1]), lap: arcade[2] === undefined ? null : Number(arcade[2]) }
+  : (([head, chapter, lap]) => ({ id: sceneId, route: head === 'tokyo' ? 'tokyo-1986' : head, chapter: +chapter, lap: +lap }))(sceneId.split(':'));
+const out = resolve(cfg.out), url = cfg.url.replace(/\/$/, '');
+await mkdir(out, { recursive: true });
+
+const median = v => { const s = v.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : NaN; };
+const browser = await launchChromium({ headless: true, args: ['--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+  '--disable-backgrounding-occluded-windows', '--use-angle=metal'] });
+const lines = [];
+const say = line => { lines.push(line); console.log(line); };
+try {
+  const errors = [], started = Date.now();
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+  page.on('pageerror', e => errors.push(e.message.slice(0, 300)));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); else if (m.text().startsWith('perf ')) say('# ' + m.text()); });
+  await page.addInitScript(() => { performance.setResourceTimingBufferSize(100000); window.__nativeRaf = window.requestAnimationFrame.bind(window); });
+  await page.routeWebSocket(target => target.host === new URL(url).host, socket => socket.send(JSON.stringify({ type: 'connected' })));
+  await page.goto(`${url}/?${cfg.query}${scene.route ? `#/street/${scene.route}` : ''}`, { waitUntil: 'domcontentloaded', timeout: 600000 });
+  await page.waitForFunction(() => window.soraCars && window.render_game_to_text && window.advanceTime && document.fonts.status === 'loaded', null, { timeout: 900000 });
+  await page.evaluate(arcade => { window.advanceTime(0); if (arcade !== undefined) { window.soraCars.setTrack(arcade); window.soraCars.startPractice(); } }, scene.arcade);
+  await page.waitForFunction(street => {
+    const s = JSON.parse(window.render_game_to_text());
+    return s.graphics.status === 'ready' && !s.graphics.preparing && (street ? s.mode === 'street' && s.street?.phase === 'ready' : s.mode === 'race');
+  }, !!scene.route, { timeout: 1200000, polling: 250 });
+  if (scene.route) await page.locator('[data-action="street-start"]').click();
+  await page.keyboard.down('ArrowUp');
+  await page.evaluate(street => {
+    for (let i = 0; i < 600; i++) {
+      const s = JSON.parse(window.render_game_to_text());
+      if (street ? s.street?.phase === 'driving' : s.countdown === 0 && s.tick > 0) break;
+      window.advanceTime(1000 / 60);
+    }
+    for (let i = 0; i < 150; i++) window.advanceTime(1000 / 60);
+  }, !!scene.route);
+  await page.keyboard.up('ArrowUp');
+  const info = await page.evaluate(async ({ scene, step, span }) => {
+    window.requestAnimationFrame = () => 0; // stop the live loop; frames below use the native one
+    const entry = path => performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname === path).at(-1)?.name ?? path;
+    const { getRaceWorld } = await import(entry('/src/game/three/world.ts'));
+    const canvas = document.querySelector('#race-canvas'), world = getRaceWorld(canvas);
+    if (!world) throw new Error('WebGL race renderer unavailable');
+    const text = JSON.parse(window.render_game_to_text());
+    let state, track, options;
+    if (scene.route) {
+      const [{ loadStreetRoute }, { streetPresentation }] = await Promise.all([import(entry('/src/game/street/assets.ts')), import(entry('/src/game/street/presentation.ts'))]);
+      const { bundle } = await loadStreetRoute(scene.route);
+      track = bundle.track;
+      state = structuredClone(text.street.fullStreetState);
+      const shift = Math.round(scene.lap * track.lengthMm) - state.cars[text.playerSlot].progressMm;
+      for (const car of state.cars) car.progressMm += shift;
+      let tick = 0;
+      while (tick < 20000 && streetPresentation(track, tick).dawn < scene.chapter) tick += 3;
+      state.tick = tick;
+      options = { playerSlot: text.playerSlot, names: text.names, controls: 1, hud: false, objects: bundle.objects, rain: 0 };
+    } else {
+      state = structuredClone(window.soraCars.state());
+      if (scene.lap !== null) {
+        const lapLength = window.soraCars.trackLength?.() ?? state.cars.reduce((m, c) => Math.max(m, c.progress), 0);
+        const shift = Math.round(scene.lap * lapLength) - state.cars[text.playerSlot].progress;
+        for (const car of state.cars) car.progress += shift;
+      }
+      options = { playerSlot: text.playerSlot, names: text.names, controls: 1, hud: false, skins: state.cars.map(c => c.slot === text.playerSlot ? 0 : (c.slot + 1) % 6) };
+    }
+    const time = state.tick / 30, progress = track ? 'progressMm' : 'progress', unit = track ? 1000 : 1000;
+    // Frame i: the field creeps `step` metres per frame along a triangular path of +-span metres, the clock runs at 30 Hz.
+    const period = Math.max(2, Math.round(2 * span / Math.max(step, 1e-6)));
+    const offset = i => { const k = i % (2 * period); return (k < period ? k : 2 * period - k) * step - span; };
+    const moved = structuredClone(state);
+    const draw = i => {
+      const shift = offset(i) * unit;
+      for (let c = 0; c < state.cars.length; c++) moved.cars[c][progress] = state.cars[c][progress] + shift;
+      return track ? world.renderStreet(track, moved, options, time + i / 30) : world.renderArcade(moved, options, time + i / 30);
+    };
+    const ready = () => ['sceneryAsset', 'carAsset', 'understoryAsset', 'lightingAsset', 'groundAsset', 'shaderAsset'].every(key => canvas.dataset[key] === 'detailed');
+    const raf = () => new Promise(r => window.__nativeRaf(r));
+    let ok = 0, tries = 0;
+    while (ok < 6) { draw(0); if (ready()) ok++; else ok = 0; if (++tries > 6000) throw new Error('World never became ready: ' + JSON.stringify({ ...canvas.dataset })); await new Promise(r => setTimeout(r, ok ? 0 : 50)); }
+    const renderer = world.renderer, gl = renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    const out2d = canvas.getContext('2d');
+    // Hooks around the beauty render of the frame (the shadow pass runs inside it; probe faces are separate renders).
+    const graphics = await import(entry('/src/game/three/graphics.ts'));
+    const T = window.__perfT = { world, pre: [], everyRender: [], frame: 0, handle: window.__soraPixelArt, store: {}, entry,
+      real: (area, values) => window.__soraReal.configure(area, values), picture: name => graphics.setPicture(name) };
+    const nativeRender = renderer.render.bind(renderer);
+    renderer.render = (s, c) => {
+      const mainPass = s === world.scene && c === world.camera;
+      const undo = [];
+      for (const fn of T.everyRender) { const u = fn(s, c, mainPass); if (u) undo.push(u); }
+      if (mainPass) for (const fn of T.pre) { const u = fn(); if (u) undo.push(u); }
+      if (T.skipRender && T.skipRender(s, c, mainPass)) { for (let k = undo.length - 1; k >= 0; k--) undo[k](); return; }
+      try { return nativeRender(s, c); } finally { for (let k = undo.length - 1; k >= 0; k--) undo[k](); }
+    };
+    T.main = fn => { T.pre.push(fn); };
+    T.every = fn => { T.everyRender.push(fn); };
+    T.hide = pred => T.main(() => { const hidden = []; world.scene.traverse(o => { if (o !== world.scene && o.visible && pred(o)) { o.visible = false; hidden.push(o); } }); return () => { for (const o of hidden) o.visible = true; }; });
+    T.cfg = options => T.handle?.configure(options);
+    T.lights = role => { const found = []; world.scene.traverse(o => { if (!o.isSpotLight) return; const r = Math.abs(o.distance - 12) < 0.01 ? 'shops' : Math.abs(o.angle - 0.35) < 0.01 ? 'heads' : 'lamps'; if (role === 'all' || role === r) found.push(o); }); return found; };
+    T.dim = role => T.main(() => { const saved = T.lights(role).map(l => [l, l.intensity]); for (const [l] of saved) l.intensity = 0; return () => { for (const [l, v] of saved) l.intensity = v; }; });
+    T.names = pattern => o => { for (let p = o; p; p = p.parent) if (pattern.test(p.name)) return true; return false; };
+    const pending = [];
+    const poll = () => {
+      if (!ext) return;
+      const disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT);
+      for (let k = pending.length - 1; k >= 0; k--) {
+        const e = pending[k];
+        if (!gl.getQueryParameter(e.q, gl.QUERY_RESULT_AVAILABLE)) continue;
+        if (!disjoint) e.frame.gpu = gl.getQueryParameter(e.q, gl.QUERY_RESULT) / 1e6;
+        gl.deleteQuery(e.q); pending.splice(k, 1);
+      }
+    };
+    renderer.info.autoReset = false;
+    const run = async (toggle, frames, warm) => {
+      const fn = code => code ? new Function('world', 'T', code) : () => {};
+      const a = fn(toggle.a), b = fn(toggle.b);
+      if (toggle.setup) await new (Object.getPrototypeOf(async function () {}).constructor)('world', 'T', toggle.setup)(world, T);
+      const records = [];
+      for (let i = -warm; i < frames; i++) {
+        // a b b a a b b a ...: every adjacent pair still differs, and each state lands on even and odd frames alike (the
+        // reflection probe runs a 10-frame cycle, so plain alternation tied a state to the same cube faces: the null
+        // toggle then read 1.15 ms [0.25, 2.61]).
+        const variant = ((i + 4000) & 3) === 1 || ((i + 4000) & 3) === 2;
+        T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null;
+        (variant ? b : a)(world, T);
+        poll();
+        renderer.info.reset();
+        const q = ext ? gl.createQuery() : null;
+        if (q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+        const t0 = performance.now();
+        const source = draw(T.frame++);
+        out2d.drawImage(source, 0, 0, canvas.width, canvas.height);
+        const cpu = performance.now() - t0;
+        if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
+        const frame = { state: variant ? 'b' : 'a', cpu, gpu: null, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, ready: ready() };
+        if (q) pending.push({ q, frame });
+        if (i >= 0) records.push(frame);
+        await raf();
+        // A variant that needs new programs: wait out the world's (and three's) compilation without recording.
+        if (!frame.ready) { let n = 0; while (!ready() && n++ < 2000) { draw(T.frame); await new Promise(r => setTimeout(r, 50)); } }
+      }
+      T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null; a(world, T);
+      for (let n = 0; n < 240 && pending.length; n++) { await raf(); poll(); }
+      return records;
+    };
+    window.__perfRun = run;
+    const census = world.scene.children.map(o => { let meshes = 0, tris = 0; o.traverse(m => { if (!m.isMesh && !m.isPoints) return; meshes++; const g = m.geometry; const n = g?.index ? g.index.count : g?.attributes?.position?.count ?? 0; tris += Math.floor(n / 3) * (m.isInstancedMesh ? m.count : m.isBatchedMesh ? 1 : 1); }); return { name: o.name || o.type, type: o.type, visible: o.visible, meshes, tris }; });
+    return { art: window.__soraPixelArt?.grid?.() ?? null, timer: !!ext, period, census, real: window.__soraReal?.options?.() ?? null,
+      gpu: (() => { const d = gl.getExtension('WEBGL_debug_renderer_info'); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : 'unknown'; })(),
+      lights: T.lights('all').map(l => ({ role: Math.abs(l.distance - 12) < 0.01 ? 'shop' : Math.abs(l.angle - 0.35) < 0.01 ? 'head' : 'lamp', intensity: +l.intensity.toFixed(1) })) };
+  }, { scene, step: Number(cfg.step), span: Number(cfg.span) });
+  say(`# ${sceneId} ${width}x${height} ${cfg.query}; ${info.gpu}`);
+  say(`# real options: ${JSON.stringify(info.real?.pipeline ?? null)}`);
+  say(`# step ${cfg.step} m/frame over +-${cfg.span} m; frames per toggle ${cfg.frames}; load ready after ${Math.round((Date.now() - started) / 1000)} s; timer ${info.timer}`);
+  say(`# spot lights now: ${info.lights.map(l => `${l.role}:${l.intensity}`).join(' ')}`);
+  if (cfg.census !== '0') { const groups = new Map(); for (const o of info.census) { const key = o.name.replace(/\d+/g, '#'); const g = groups.get(key) ?? { n: 0, visible: 0, meshes: 0, tris: 0 }; g.n++; g.visible += o.visible ? 1 : 0; g.meshes += o.meshes; g.tris += o.tris; groups.set(key, g); }
+    say('# scene children (name, count, visible, meshes, nominal triangles):'); for (const [key, g] of [...groups].sort((x, y) => y[1].tris - x[1].tris).slice(0, 60)) say(`#   ${key.slice(0, 60).padEnd(60)} x${g.n} vis ${g.visible} meshes ${g.meshes} tris ${g.tris}`); }
+  say('toggle                 base GPU ms   variant GPU ms   paired saving (a-b) ms [95% bootstrap]      % of base   n pairs   CPU a-b ms [95%]        draws a/b      tris a/b');
+  const results = {};
+  // The condition every toggle starts from and is returned to: --pre, else the toggle file's __pre (the round-23 file
+  // sets the 7b75fd5f frame: the speedups off), else nothing.
+  const pre = cfg.pre || all.__pre || '';
+  if (pre) say(`# condition before each toggle: ${pre}`);
+  for (const name of names) {
+    if (pre) await page.evaluate(code => new Function('world', 'T', code)(window.__perfT.world, window.__perfT), pre);
+    const frames = await page.evaluate(([toggle, frames, warm]) => window.__perfRun(toggle, frames, warm), [all[name], Number(cfg.frames), Number(cfg.warm)]);
+    const paired = key => {
+      const diffs = [];
+      for (let i = 1; i < frames.length; i++) {
+        const p = frames[i - 1], c = frames[i];
+        if (p.state === c.state || !Number.isFinite(p[key]) || !Number.isFinite(c[key])) continue;
+        diffs.push(c.state === 'b' ? p[key] - c[key] : c[key] - p[key]);
+        i++; // disjoint pairs: (a b) (b a) (a b) ...
+      }
+      const boot = [];
+      for (let k = 0; k < 2000; k++) { const sample = new Array(diffs.length); for (let j = 0; j < diffs.length; j++) sample[j] = diffs[Math.floor(Math.random() * diffs.length)]; boot.push(median(sample)); }
+      boot.sort((x, y) => x - y);
+      return { n: diffs.length, median: median(diffs), lo: boot[49], hi: boot[1949] };
+    };
+    const of = (state, key) => median(frames.filter(f => f.state === state).map(f => f[key]));
+    const gpu = paired('gpu'), cpu = paired('cpu'), baseGpu = of('a', 'gpu'), variantGpu = of('b', 'gpu');
+    results[name] = { gpu, cpu, baseGpu, variantGpu, baseCpu: of('a', 'cpu'), variantCpu: of('b', 'cpu'), calls: [of('a', 'calls'), of('b', 'calls')], tris: [of('a', 'tris'), of('b', 'tris')], note: all[name].note ?? '' };
+    say(`${name.padEnd(22)} ${baseGpu.toFixed(2).padStart(11)} ${variantGpu.toFixed(2).padStart(16)}   ${gpu.median.toFixed(2).padStart(7)} [${gpu.lo?.toFixed(2)}, ${gpu.hi?.toFixed(2)}]`.padEnd(88)
+      + `${(100 * gpu.median / baseGpu).toFixed(1).padStart(6)}%  ${String(gpu.n).padStart(7)}   ${cpu.median.toFixed(2).padStart(6)} [${cpu.lo?.toFixed(2)}, ${cpu.hi?.toFixed(2)}]`.padEnd(48)
+      + `  ${of('a', 'calls')}/${of('b', 'calls')}  ${(of('a', 'tris') / 1e6).toFixed(2)}M/${(of('b', 'tris') / 1e6).toFixed(2)}M`);
+    await writeFile(`${out}/${tag}-${name}-frames.json`, JSON.stringify(frames));
+  }
+  if (cfg.uploads !== '0') {
+    // Buffer and texture uploads per frame, by the object being drawn when they happen (plain frames, the condition above).
+    if (pre) await page.evaluate(code => new Function('world', 'T', code)(window.__perfT.world, window.__perfT), pre);
+    const report = await page.evaluate(async n => {
+      const T = window.__perfT, world = T.world, renderer = world.renderer, proto = WebGL2RenderingContext.prototype;
+      const tally = new Map(); let current = '(outside a draw)';
+      const add = (kind, bytes) => { const key = `${kind} | ${current}`; const e = tally.get(key) ?? { calls: 0, bytes: 0 }; e.calls++; e.bytes += bytes; tally.set(key, e); };
+      const size = v => v == null ? 0 : typeof v === 'number' ? v : v.byteLength ?? 0;
+      const saved = {};
+      for (const name of ['bufferData', 'bufferSubData']) { saved[name] = proto[name]; proto[name] = function (...a) { add(name, name === 'bufferSubData' && a.length >= 5 ? (a[4] || size(a[2]) - (a[3] || 0)) * (a[2]?.BYTES_PER_ELEMENT ?? 1) : size(a[1] ?? a[2])); return saved[name].apply(this, a); }; }
+      for (const name of ['texImage2D', 'texSubImage2D', 'texImage3D', 'texSubImage3D']) { saved[name] = proto[name]; proto[name] = function (...a) { const data = a[a.length - 1]; add(name, size(data) || (data && data.width ? data.width * data.height * 4 : 0)); return saved[name].apply(this, a); }; }
+      const direct = renderer.renderBufferDirect;
+      renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
+        let name = object.name || object.type; for (let p = object.parent, d = 0; p && d < 3; p = p.parent, d++) if (p.name) { name = `${p.name} > ${name}`; break; }
+        current = `${name} [${material.name || material.type}]`;
+        try { return direct.call(this, camera, scene, geometry, material, object, group); } finally { current = '(outside a draw)'; }
+      };
+      await window.__perfRun({ a: '', b: '' }, n, 0);
+      renderer.renderBufferDirect = direct; for (const name of Object.keys(saved)) proto[name] = saved[name];
+      return [...tally].map(([key, e]) => ({ key, ...e }));
+    }, Number(cfg.uploads) > 1 ? Number(cfg.uploads) : 120);
+    const n = Number(cfg.uploads) > 1 ? Number(cfg.uploads) : 120;
+    say(`# uploads over ${n} plain frames (bytes and calls per frame, by the draw that triggered them):`);
+    for (const e of report.sort((x, y) => y.bytes - x.bytes).slice(0, 30)) say(`upload ${(e.bytes / n / 1024).toFixed(1).padStart(9)} KiB/frame ${(e.calls / n).toFixed(2).padStart(7)} calls/frame  ${e.key.slice(0, 150)}`);
+  }
+  if (cfg.profile !== '0') {
+    // Main-thread profile of plain frames (the condition above), aggregated by function: self time per drawn frame.
+    if (pre) await page.evaluate(code => new Function('world', 'T', code)(window.__perfT.world, window.__perfT), pre);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+    await cdp.send('Profiler.start');
+    const n = Number(cfg.profile) > 1 ? Number(cfg.profile) : 240;
+    const frames = await page.evaluate(([toggle, frames]) => window.__perfRun(toggle, frames, 0), [{ a: '', b: '' }, n]);
+    const { profile } = await cdp.send('Profiler.stop');
+    const dt = profile.timeDeltas ?? [], self = new Map(), byId = new Map(profile.nodes.map(node => [node.id, node]));
+    profile.samples.forEach((id, i) => { const node = byId.get(id), f = node.callFrame; const key = `${f.functionName || '(anonymous)'} ${f.url.replace(/^.*\/(src|node_modules)\//, '$1/').replace(/\?.*$/, '')}:${f.lineNumber + 1}`; self.set(key, (self.get(key) ?? 0) + (dt[i] ?? 0) / 1000); });
+    const total = [...self.values()].reduce((x, y) => x + y, 0), cpu = median(frames.map(f => f.cpu));
+    say(`# CPU profile over ${n} frames: draw() median ${cpu.toFixed(2)} ms per frame; sampled ${(total / n).toFixed(2)} ms per frame in all (idle and GC included)`);
+    for (const [key, ms] of [...self].sort((x, y) => y[1] - x[1]).slice(0, 40)) say(`cpu ${(ms / n).toFixed(3).padStart(8)} ms/frame ${(100 * ms / total).toFixed(1).padStart(5)}%  ${key}`);
+  }
+  say(`# errors: ${errors.length ? errors.slice(0, 6).join(' | ') : 'none'}; total ${Math.round((Date.now() - started) / 1000)} s`);
+  await writeFile(`${out}/${tag}${names.length ? '-' + names.slice(0, 3).join('+') : ''}${names.length > 3 ? '+more' : ''}.txt`, lines.join('\n') + '\n');
+  await writeFile(`${out}/${tag}${names.length ? '-' + names.slice(0, 3).join('+') : ''}${names.length > 3 ? '+more' : ''}.json`, JSON.stringify({ scene: sceneId, info, results }, null, 1));
+} finally { await browser.close(); }

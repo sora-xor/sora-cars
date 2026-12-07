@@ -364,3 +364,83 @@ void main() {
   fragColor = vec4(up + weight * textureLod(current, vUv, 0.0).rgb, 1.0);
 }
 `;
+
+/**
+ * Temporal anti-aliasing with upscaling (option `pipeline.aa` = 2): the world is drawn with a Halton sub-pixel jitter
+ * at a dynamic scale; each output pixel gathers the 3 x 3 jittered world samples around it (Blackman-Harris weights by
+ * their distance in unjittered world pixels), reprojects last frame's output from the nearest depth (camera-only
+ * motion: the world pass has no cars), clips it to the neighbourhood's YCoCg variance box and blends.
+ */
+export const TEMPORAL_FRAGMENT = COMMON + /* glsl */ `
+uniform sampler2D worldColor;
+uniform sampler2D worldDepth;
+uniform sampler2D history;
+uniform vec4 worldRect;
+uniform vec2 worldSize;
+uniform vec2 outputSize;
+uniform vec2 jitter;
+uniform mat4 currentToWorld;
+uniform mat4 previousViewProjection;
+uniform float historyValid;
+uniform float feedback;
+out vec4 fragColor;
+vec3 toYCoCg(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 fromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+vec3 historyAt(vec2 uv) {
+  // Catmull-Rom in 5 bilinear taps.
+  vec2 position = uv * outputSize, centre = floor(position - 0.5) + 0.5, f = position - centre;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2, tc12 = (centre + w2 / w12) / outputSize, tc0 = (centre - 1.0) / outputSize, tc3 = (centre + 2.0) / outputSize;
+  vec3 result = textureLod(history, vec2(tc12.x, tc0.y), 0.0).rgb * (w12.x * w0.y)
+    + textureLod(history, vec2(tc0.x, tc12.y), 0.0).rgb * (w0.x * w12.y)
+    + textureLod(history, tc12, 0.0).rgb * (w12.x * w12.y)
+    + textureLod(history, vec2(tc3.x, tc12.y), 0.0).rgb * (w3.x * w12.y)
+    + textureLod(history, vec2(tc12.x, tc3.y), 0.0).rgb * (w12.x * w3.y);
+  float weight = (w12.x * w0.y) + (w0.x * w12.y) + (w12.x * w12.y) + (w3.x * w12.y) + (w12.x * w3.y);
+  return max(result / weight, vec3(0.0));
+}
+void main() {
+  // This output pixel's centre in (unjittered) world pixels; world texel k holds the scene at k + .5 - jitter.
+  vec2 at = vUv * worldSize;
+  ivec2 base = ivec2(floor(at + jitter));
+  ivec2 limit = ivec2(worldSize) - 1;
+  vec3 sum = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0);
+  float weights = 0.0, closest = 1.0, glossAlpha = 1.0, nearestDistance = 1e9;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec2 texel = clamp(base + ivec2(x, y), ivec2(0), limit);
+    vec4 sampleColour = texelFetch(worldColor, texel, 0);
+    vec2 offset = vec2(texel) + 0.5 - jitter - at;
+    float d2 = dot(offset, offset);
+    float w = exp(-2.29 * d2);
+    vec3 c = toYCoCg(compressHdr(sampleColour.rgb));
+    sum += c * w; weights += w; m1 += c; m2 += c * c;
+    closest = min(closest, texelFetch(worldDepth, texel, 0).r);
+    if (d2 < nearestDistance) { nearestDistance = d2; glossAlpha = sampleColour.a; }
+  }
+  vec3 current = sum / max(weights, 1e-4);
+  vec3 mean = m1 / 9.0, sigma = sqrt(max(m2 / 9.0 - mean * mean, 0.0));
+  vec3 lo = mean - 1.25 * sigma, hi = mean + 1.25 * sigma;
+  // Reproject the output pixel with the nearest depth around it (camera motion only).
+  vec4 worldPosition = currentToWorld * vec4(vUv * 2.0 - 1.0, closest * 2.0 - 1.0, 1.0);
+  worldPosition /= worldPosition.w;
+  // (The sky reprojects as its far-plane point: 1 m of travel moves it by a fraction of a pixel.)
+  vec4 previous = previousViewProjection * worldPosition;
+  vec2 previousUv = previous.xy / previous.w * 0.5 + 0.5;
+  bool inside = all(greaterThan(previousUv, vec2(0.0))) && all(lessThan(previousUv, vec2(1.0)));
+  vec3 result = current;
+  if (historyValid > 0.5 && inside && previous.w > 0.0) {
+    vec3 past = toYCoCg(compressHdr(historyAt(previousUv)));
+    // Clip toward the neighbourhood mean (not a plain clamp: keeps hue).
+    vec3 centre = 0.5 * (hi + lo), extent = 0.5 * (hi - lo) + 1e-4, v = past - centre;
+    vec3 units = abs(v / extent);
+    float scale = max(units.x, max(units.y, units.z));
+    if (scale > 1.0) past = centre + v / scale;
+    float motion = length((vUv - previousUv) * outputSize);
+    float alpha = clamp(feedback + motion * 0.02, feedback, 0.5);
+    // Upscaling: where no current sample lies near this pixel, lean on history a little more.
+    alpha *= clamp(weights / 1.2, 0.35, 1.0);
+    result = mix(past, current, alpha);
+  }
+  fragColor = vec4(expandHdr(fromYCoCg(result)), glossAlpha);
+}
+`;
