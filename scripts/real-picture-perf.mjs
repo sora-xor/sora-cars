@@ -12,10 +12,10 @@
 //
 //   node scripts/real-picture-perf.mjs --url http://127.0.0.1:5201 --scene tokyo:0:0.95 --toggles null,ssr,bloom
 //     [--frames 160] [--out dir] [--tag name] [--step 0.25] [--span 12] [--size 1920x1080] [--file my-toggles.mjs]
-//     [--query picture=real]
+//     [--query picture=real] [--rain 0..1 (street scenes' rain; the hero is night rain: --rain 1)]
 //
 // Built-in toggles (see TOGGLES below; --file adds or overrides): null (a = b: the noise floor), clean (real -> the
-// clean picture's cinematic pass), post (every pipeline stage after the world off), ssr, bloom, aa, cars, scale90,
+// clean picture's cinematic pass), pixel (real -> the pixel picture), post (every pipeline stage after the world off), ssr, bloom, aa, cars, scale90,
 // scale75, scale50, steps16. Any lead can test its own feature with a file exporting
 // { name: { a: 'js', b: 'js', note } }: each string runs in the page with (world, T) before every frame of its state;
 // `T.real(area, values)` = window.__soraReal.configure, `T.main(fn)` runs fn just before the world's main render
@@ -28,13 +28,14 @@ import { launchChromium } from './lib/browser-launch.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cfg = { url: 'http://127.0.0.1:5201', out: resolve(here, '../output/r26/perf'), scene: 'tokyo:0:0.95', size: '1920x1080', toggles: 'null',
-  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0' };
+  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0' };
 const P = values => `T.real('pipeline', ${JSON.stringify(values)});`;
 const BASE = P({ scale: 1, aa: 1, ssr: 1, bloom: 0.07, grain: 0.012, vignette: 0.22, ssrSteps: 28 });
 /** Built-in toggles of the real picture (a = its default frame unless noted). */
 const TOGGLES = {
   null: { a: BASE, b: BASE, note: 'a = b: the measurement floor' },
   clean: { a: `${BASE} T.picture('real');`, b: `T.picture('clean');`, note: 'the whole real pass vs the clean picture (cinematic pass, 4x MSAA) on the same scene' },
+  pixel: { a: `${BASE} T.picture('real');`, b: `T.picture('pixel');`, note: 'the whole real pass vs the pixel picture on the same scene' },
   post: { a: BASE, b: P({ aa: 0, ssr: 0, bloom: 0, grain: 0, vignette: 0 }), note: 'every pipeline stage after the world pass and car layer' },
   ssr: { a: BASE, b: P({ ssr: 0 }), note: 'reflections: trace buffer, march, stretch pyramid' },
   steps16: { a: BASE, b: P({ ssrSteps: 16 }), note: 'reflection march 28 -> 16 steps' },
@@ -91,7 +92,7 @@ try {
     for (let i = 0; i < 150; i++) window.advanceTime(1000 / 60);
   }, !!scene.route);
   await page.keyboard.up('ArrowUp');
-  const info = await page.evaluate(async ({ scene, step, span }) => {
+  const info = await page.evaluate(async ({ scene, step, span, rain }) => {
     window.requestAnimationFrame = () => 0; // stop the live loop; frames below use the native one
     const entry = path => performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname === path).at(-1)?.name ?? path;
     const { getRaceWorld } = await import(entry('/src/game/three/world.ts'));
@@ -109,7 +110,7 @@ try {
       let tick = 0;
       while (tick < 20000 && streetPresentation(track, tick).dawn < scene.chapter) tick += 3;
       state.tick = tick;
-      options = { playerSlot: text.playerSlot, names: text.names, controls: 1, hud: false, objects: bundle.objects, rain: 0 };
+      options = { playerSlot: text.playerSlot, names: text.names, controls: 1, hud: false, objects: bundle.objects, rain };
     } else {
       state = structuredClone(window.soraCars.state());
       if (scene.lap !== null) {
@@ -204,7 +205,7 @@ try {
     return { art: window.__soraPixelArt?.grid?.() ?? null, timer: !!ext, period, census, real: window.__soraReal?.options?.() ?? null,
       gpu: (() => { const d = gl.getExtension('WEBGL_debug_renderer_info'); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : 'unknown'; })(),
       lights: T.lights('all').map(l => ({ role: Math.abs(l.distance - 12) < 0.01 ? 'shop' : Math.abs(l.angle - 0.35) < 0.01 ? 'head' : 'lamp', intensity: +l.intensity.toFixed(1) })) };
-  }, { scene, step: Number(cfg.step), span: Number(cfg.span) });
+  }, { scene, step: Number(cfg.step), span: Number(cfg.span), rain: Number(cfg.rain) });
   say(`# ${sceneId} ${width}x${height} ${cfg.query}; ${info.gpu}`);
   say(`# real options: ${JSON.stringify(info.real?.pipeline ?? null)}`);
   say(`# step ${cfg.step} m/frame over +-${cfg.span} m; frames per toggle ${cfg.frames}; load ready after ${Math.round((Date.now() - started) / 1000)} s; timer ${info.timer}`);
