@@ -14,6 +14,8 @@ import { SIGN_REGIONS } from '../src/game/three/period-city/signs';
 import { setPicture } from '../src/game/three/graphics';
 import { configureReal } from '../src/game/three/real/options';
 import { realCity, realWallLamps } from '../src/game/three/real/city';
+import { shopTilesFailed } from '../src/game/three/period-city/materials';
+import { shopArt } from '../src/game/three/period-city/shop-tiles';
 
 // Round 26 (CITY, the real picture): a period-city chunk far ahead streams in over several frames, a lot or one
 // material's geometry per slice, its warm-up on a frame of its own, then its objects shown a few per frame; a course
@@ -197,6 +199,33 @@ test('round 26 review3 #13: the pixel and clean pictures neither walk the chunks
     }
   } finally {
     for (const slot of slots) slot.set(0, 0, 0, 0);
+    setPicture('pixel');
+  }
+});
+
+test('round 26 review3 #14: a failed painted shop atlas builds the pixel and clean cities without it, never the real one', () => {
+  const shopMeshes = (c: PeriodCity) => c.group.children.flatMap(chunk => chunk.children).filter(mesh => mesh.name.endsWith(' shop')).length;
+  try {
+    shopTilesFailed.value = true;
+    setPicture('pixel');
+    const pixel = city();
+    pixel.update(start, true);
+    assert.equal(shopArt.value, 0, 'pixel: the ground floors as before round 21');
+    assert.equal(shopMeshes(pixel), 0);
+    assert.equal(pixel.shopArt, 0);
+    setPicture('real');
+    const real = city();
+    real.update(start, true);
+    assert.equal(shopArt.value, 2, 'real: its photographed fronts do not need the painting');
+    assert.ok(shopMeshes(real) > 0, 'real: the shop fronts are built');
+    setPicture('clean');
+    const clean = city();
+    clean.update(start, true);
+    assert.equal(shopArt.value, 0, 'clean: without the painting again');
+    assert.equal(shopMeshes(clean), 0);
+  } finally {
+    shopTilesFailed.value = false;
+    shopArt.value = 2;
     setPicture('pixel');
   }
 });

@@ -964,7 +964,8 @@ export const enamelSignGlow = { value: .25 };
 const shopDayLoaded = { value: 0 };
 /** 1 once the shop customers' sprites (round 25, shop-rooms.ts) have loaded. */
 const shopPeopleLoaded = { value: 0 };
-/** Set when the shop-front atlas cannot be loaded: the city then builds its ground floors without it (index.ts). */
+/** Set when the painted shop-front atlas (the pixel and clean pictures') cannot be loaded: their city then builds its ground
+ * floors without it (index.ts); the real picture's photographed fronts do not use it. */
 export const shopTilesFailed = { value: false };
 /**
  * Painted street-level shop fronts (shop-tiles.ts): each face shows one tile of the atlas, a shop drawn front-on and
