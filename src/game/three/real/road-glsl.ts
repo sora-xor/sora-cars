@@ -1,12 +1,15 @@
 import * as THREE from 'three';
+import { pavingUniforms } from '../paving-joints';
 
 /**
  * The real picture's wet ground (round 26, ROAD): the GLSL shared by the ground materials and by PIPELINE's
  * reflection pass, so the reflections break up exactly where the lit surface does.
  *
  * Every field is anchored to world (or road) metres, analytic where it can be and filtered by the pixel's footprint
- * (metres per pixel), so nothing crawls or boils at 250 km/h: a band that a pixel cannot resolve fades out and its
- * slope variance goes into roughness instead.
+ * (metres per pixel): a band that a pixel cannot resolve fades out and its slope variance goes into roughness instead.
+ * In motion each band's filter also reaches along the camera's travel over one 60 Hz frame (1.16 m at 250 km/h), as a
+ * camera's shutter would: a band the camera crosses within a frame is averaged along the travel rather than sampled
+ * afresh each frame (which boils), and keeps its detail across the travel. Standing, nothing changes.
  *
  * - `soraRealRippleSlope(xz, footprint)`: rain rings on standing water (two layers, world-anchored, density by rain).
  * - `soraRealUndulationSlope(xz, footprint)`: the asphalt's shallow undulations that a water film follows.
@@ -21,7 +24,9 @@ import * as THREE from 'three';
  * - `soraRGNoiseTex(p, footprint)`: the baked, mip-filtered value noise and its gradient (`soraRealNoise`).
  *
  * Uniforms (share `realGroundUniforms` into any program that includes the GLSL): soraRealTime (s), soraRealRain
- * (0-1 rain falling), soraRealWet (0-1 road wetness), soraRealRippleGain (0-1+, the option).
+ * (0-1 rain falling), soraRealWet (0-1 road wetness), soraRealRippleGain (0-1+, the option), soraRealTravel (the
+ * camera's travel per simulation tick: the paving joints' own uniform, which world.ts sets each frame), soraRealMotion
+ * (the option: 0 ignores the travel, for A/B).
  */
 /** Lattice cells per side of the noise texture, and its texels per cell. */
 const NOISE_CELLS = 32, NOISE_TEXELS = 8;
@@ -55,7 +60,8 @@ export function createRealNoiseTexture(): THREE.DataTexture {
   texture.name = 'Real ground noise';
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true; texture.colorSpace = THREE.NoColorSpace;
+  // Anisotropy serves the moving reads (textureGrad along the travel); the standing reads pick their level explicitly.
+  texture.generateMipmaps = true; texture.anisotropy = 16; texture.colorSpace = THREE.NoColorSpace;
   texture.needsUpdate = true;
   return texture;
 }
@@ -69,6 +75,9 @@ export const realGroundUniforms = {
   soraRealRippleGain: { value: 1 },
   soraRealPuddleGain: { value: 1 },
   soraRealFineGain: { value: 1 },
+  /** The camera's travel over the ground per 30 Hz simulation tick (m, world XZ): the very uniform world.ts sets. */
+  soraRealTravel: pavingUniforms.soraPavingTravel,
+  soraRealMotion: { value: 1 },
 };
 
 /** The baked ground noise, made on its first use (a real program's compile or the road's registration). */
@@ -90,6 +99,8 @@ uniform float soraRealWet;
 uniform float soraRealRippleGain;
 uniform float soraRealPuddleGain;
 uniform float soraRealFineGain;
+uniform vec2 soraRealTravel;
+uniform float soraRealMotion;
 
 float soraRGHash(vec2 p) {
   vec3 h = fract(vec3(p.xyx) * .1031);
@@ -125,6 +136,22 @@ vec4 soraRGNoiseTex(vec2 p, float footprint) {
 /** 1 where a band of this wavelength (m) is resolved by the footprint (m per pixel), 0 where it would alias. */
 float soraRGKeep(float footprint, float wavelength) { return 1. - smoothstep(.18, .45, footprint / wavelength); }
 
+/** The camera's travel over the ground in one 60 Hz frame (m, world XZ); zero standing (and with the option at 0). */
+vec2 soraRGTravel() { return soraRealTravel * (.5 * soraRealMotion); }
+
+/**
+ * soraRGNoiseTex for a pixel the camera carries along (p, footprint and travel in lattice units): the filter reaches
+ * along the frame's travel and keeps the pixel's own footprint across it (textureGrad, the texture's anisotropic taps;
+ * past 16 footprints the hardware widens it across too). Where the travel is under the footprint, soraRGNoiseTex.
+ */
+vec4 soraRGNoiseMoving(vec2 p, float footprint, vec2 travel) {
+  float t = length(travel);
+  if (t <= footprint) return soraRGNoiseTex(p, footprint);
+  vec2 along = travel * ${(1 / NOISE_CELLS).toFixed(5)}, across = vec2(-travel.y, travel.x) * (footprint / t * ${(1 / NOISE_CELLS).toFixed(5)});
+  vec4 s = textureGrad(soraRealNoise, p * ${(1 / NOISE_CELLS).toFixed(5)}, along, across);
+  return vec4(s.x, s.yz * 3. - 1.5, s.w);
+}
+
 /**
  * One layer of rain rings: a drop per cell per period, at a random place and time; the ring (out to reach metres)
  * stays inside its cell, so no neighbour search. Returns the height gradient (dh/dx, dh/dz) in metres per metre.
@@ -149,11 +176,15 @@ vec2 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
   return r > 1e-5 ? d / r * dh : vec2(0.);
 }
 
-/** Rain rings on standing water (two scales), faded where the pixel cannot resolve them. .z: unresolved share. */
+/**
+ * Rain rings on standing water (two scales), faded where the pixel cannot resolve them or the camera crosses them
+ * within a frame (a ring is world-anchored: in motion it would flicker from place to place). .z: unresolved share.
+ */
 vec3 soraRealRipples(vec2 xz, float footprint) {
   float rain = soraRealRain, gain = soraRealRippleGain;
   if (rain <= 0. || gain <= 0.) return vec3(0.);
-  float nearKeep = soraRGKeep(footprint, .04), farKeep = soraRGKeep(footprint, .07);
+  float moving = max(footprint, length(soraRGTravel()));
+  float nearKeep = soraRGKeep(moving, .04), farKeep = soraRGKeep(moving, .07);
   vec2 slope = vec2(0.);
   // Small, sparse and brief: rings to 4.5 and 7 cm (each drop its own size, anywhere in its cell), gone in about
   // a third of a second, in at most a third of the cells a period (none in a drizzle's first drops); the option scales
@@ -175,10 +206,11 @@ float soraRGSpeck(float footprint, float wavelength) { return 1. - smoothstep(.3
  * two from 4 cm cross-faded like mip levels (each world-anchored, so stationary), at a fixed slope of 1.6%: every lamp
  * column and tail-lamp track breaks into a stack of short dashes with dark gaps, a few pixels tall at any distance
  * (finer toward the horizon, a tyre's width at 10 m). No band is fixed at the 10-20 cm cell scale, so close up there
- * is nothing to fold a reflection into a net of loops. Each band fades by the footprint.
+ * is nothing to fold a reflection into a net of loops. Each band fades by the footprint; in motion each is averaged
+ * along the frame's travel (soraRGNoiseMoving), so the dashes smooth into the column instead of boiling.
  */
 vec2 soraRealUndulationSlope(vec2 xz, float footprint) {
-  vec2 g = vec2(0.);
+  vec2 g = vec2(0.), travel = soraRGTravel();
   float grain = soraRGSpeck(footprint, .025), grit = soraRGSpeck(footprint, .016);
   float mid = soraRGKeep(footprint, .7), broad = soraRGKeep(footprint, 1.7);
   float fineLod = log2(max(footprint * 3., .04) / .04), fineK = floor(fineLod), fineT = fineLod - fineK;
@@ -186,17 +218,17 @@ vec2 soraRealUndulationSlope(vec2 xz, float footprint) {
   float fine = .016 * soraRealFineGain * (1. - smoothstep(5., 6., fineLod));
   if (fine > 0.) {
     float l0 = .04 * exp2(fineK), l1 = 2. * l0;
-    g += fine * (1. - fineT) * soraRGNoiseTex(xz / l0 + vec2(17.3, -9.1) * fineK, footprint / l0).yz;
-    g += fine * fineT * soraRGNoiseTex(xz / l1 + vec2(17.3, -9.1) * (fineK + 1.), footprint / l1).yz;
+    g += fine * (1. - fineT) * soraRGNoiseMoving(xz / l0 + vec2(17.3, -9.1) * fineK, footprint / l0, travel / l0).yz;
+    g += fine * fineT * soraRGNoiseMoving(xz / l1 + vec2(17.3, -9.1) * (fineK + 1.), footprint / l1, travel / l1).yz;
   }
-  if (grain > 0.) g += soraRGNoiseTex(xz / .025 + vec2(-7.9, 3.3), footprint / .025).yz * (.0016 / .025) * grain;
+  if (grain > 0.) g += soraRGNoiseMoving(xz / .025 + vec2(-7.9, 3.3), footprint / .025, travel / .025).yz * (.0016 / .025) * grain;
   if (grit > 0.) {
     // Sampled in a frame turned 37 degrees; its gradient turned back.
-    vec2 turned = mat2(.799, .602, -.602, .799) * xz;
-    g += mat2(.799, -.602, .602, .799) * soraRGNoiseTex(turned / .016 + vec2(21.4, -11.6), footprint / .016).yz * (.0009 / .016) * grit;
+    mat2 turn = mat2(.799, .602, -.602, .799);
+    g += transpose(turn) * soraRGNoiseMoving(turn * xz / .016 + vec2(21.4, -11.6), footprint / .016, turn * travel / .016).yz * (.0009 / .016) * grit;
   }
-  if (mid > 0.) g += soraRGNoiseTex(xz / .7 + vec2(37.3, -19.7), footprint / .7).yz * (.004 / .7) * mid;
-  if (broad > 0.) g += soraRGNoiseTex(xz / 1.7 + vec2(-51.6, 23.1), footprint / 1.7).yz * (.01 / 1.7) * broad;
+  if (mid > 0.) g += soraRGNoiseMoving(xz / .7 + vec2(37.3, -19.7), footprint / .7, travel / .7).yz * (.004 / .7) * mid;
+  if (broad > 0.) g += soraRGNoiseMoving(xz / 1.7 + vec2(-51.6, 23.1), footprint / 1.7, travel / 1.7).yz * (.01 / 1.7) * broad;
   return g;
 }
 
