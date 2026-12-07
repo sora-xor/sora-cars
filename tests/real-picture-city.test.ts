@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { SHOP_TILES, SHOP_TILE_GRID } from '../src/game/three/period-city/shop-tiles';
 import { SHOP_ROOM_KINDS } from '../src/game/three/period-city/shop-rooms';
 import {
-  REAL_CITY_ASSETS, REAL_CITY_GLOSS, REAL_SHOP_KINDS, realAwningShader, realCity, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
+  REAL_CITY_ASSETS, REAL_CITY_GLOSS, REAL_SHOP_KINDS, realAwningShader, realCity, realNeonShader, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
   type CityUniformSet, type RealShader,
 } from '../src/game/three/real/city';
 import { realGlossFragment } from '../src/game/three/real/gloss';
@@ -18,6 +19,15 @@ const uniforms = (): CityUniformSet => ({
   shopRoom: { value: new THREE.Vector4(1.3, 2.4, 1, 1) }, shopRoomFit: { value: new THREE.Vector3(.4, .3, .45) }, shopRoomDay: { value: .8 }, signs: { value: 1 },
 });
 
+/** The pixel picture's neon program as materials.ts leaves it (sharpPrints' mip and the tube modes' last line), for the real edit to land on. */
+function neonSource(shader: RealShader): void {
+  const source = readFileSync(new URL('../src/game/three/period-city/materials.ts', import.meta.url), 'utf8');
+  const line = 'totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;';
+  assert.ok(source.includes(line) && source.includes("'texture2D( emissiveMap, vEmissiveMapUv, -1. )'"), 'the neon material changed');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <emissivemap_fragment>', `${THREE.ShaderChunk.emissivemap_fragment.replace('texture2D( emissiveMap, vEmissiveMapUv )', 'texture2D( emissiveMap, vEmissiveMapUv, -1. )')}\n{ ${line} }`);
+}
+
 test('every real material edit lands in three\'s physical program (no silent miss)', () => {
   const cases: [string, (shader: RealShader) => void, string[]][] = [
     ['wall', s => realWallShader(s, uniforms(), null), ['rcFinish(rcM', 'rcBump(-vViewPosition', 'rcEmitters(vRcWorld', 'roughnessFactor = rcRough', 'vRcPattern = cityPattern']],
@@ -27,6 +37,7 @@ test('every real material edit lands in three\'s physical program (no silent mis
     ['sign', s => realSignShader(s, uniforms()), ['tubes = .8', 'vRcWorld = (modelMatrix']],
     ['metal', s => realMetalShader(s), ['roughnessFactor = mix(.45']],
     ['awning', s => realAwningShader(s), ['rcGlossOut = .05']],
+    ['neon', s => { neonSource(s); realNeonShader(s); }, ['rcOpt4.w, smoothstep(.5, .95', 'vec3 tube = texture2D(emissiveMap, vEmissiveMapUv).rgb']],
   ];
   for (const [name, edit, markers] of cases) {
     const shader = physical();

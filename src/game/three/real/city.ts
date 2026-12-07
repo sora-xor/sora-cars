@@ -42,6 +42,9 @@ export const realCity = realOptions('city', {
   nightIndirect: .3,
   /** The boutique's recess (m): the 'mannequins' hall, its mannequins standing at three depths in it. */
   boutiqueDepth: 3.2,
+  /** Bare neon tubes against the board's painted glow (emission hierarchy: printed ink 0 < lit panel < bare tube): the
+   * print's tube cores times this, its painted halo dimmed (the pipeline's bloom draws the glow). */
+  neonGain: 3.5,
   /** How far a printed or enamel board keeps a glow of its own (0: none, lit by the street only). */
   printGlow: 0,
   /** Glass gloss written for the pipeline's reflections (0-1). */
@@ -107,7 +110,7 @@ function syncOptions(): void {
   options.value.set(realCity.roomGain, realCity.shopGain, realCity.signGain, realCity.printGlow);
   options2.value.set(realCity.glassGloss, realCity.tileGloss, realCity.wallWet, realCity.lampWash);
   options3.value.set(realCity.wallFill, realCity.wallEmitters, realCity.roomDay, realCity.glossOut);
-  options4.value.set(realCity.litShare, realCity.nightIndirect, realCity.boutiqueDepth, 0);
+  options4.value.set(realCity.litShare, realCity.nightIndirect, realCity.boutiqueDepth, realCity.neonGain);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -588,6 +591,24 @@ function realSign(u: CityUniformSet, base: THREE.MeshStandardMaterial): THREE.Me
   return material;
 }
 
+/**
+ * Neon tube signs (the pixel picture's neon material, kept): the tube cores burn brightest of anything on a sign, the
+ * print's painted halo dims (bloom glows them instead), lit box signs and paper lanterns (mode 4) stay panels; the print
+ * is sampled at its natural mip (the pixel picture's sharper mip crawls in a photograph).
+ */
+export function realNeonShader(shader: RealShader): void {
+  shareOptions(shader);
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', `${UNIFORMS_GLSL}\nvoid main() {\n  float rcGlossOut = .15;`)
+    .replace('texture2D( map, vMapUv, -1. )', 'texture2D( map, vMapUv )')
+    .replace('texture2D( emissiveMap, vEmissiveMapUv, -1. )', 'texture2D( emissiveMap, vEmissiveMapUv )')
+    .replace('totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;', /* glsl */ `totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;
+        if (vNeon.y < 3.5) {
+          vec3 tube = texture2D(emissiveMap, vEmissiveMapUv).rgb;
+          totalEmissiveRadiance *= mix(.35, rcOpt4.w, smoothstep(.5, .95, max(tube.r, max(tube.g, tube.b))));
+        }`);
+}
+
 /** Painted steel and aluminium (frames, pipes, machines, rails), wet in the rain. */
 /** realMetal's program edits (pure: tests run them on three's own shader source). */
 export function realMetalShader(shader: RealShader): void {
@@ -664,6 +685,7 @@ export function realCityMaterials(base: Readonly<Record<CityMaterialKey, THREE.M
   decorate(base.awning, 'real-awning-v1', realAwningShader);
   decorate(base.roof, 'real-wet-v1', shader => realWetShader(shader, .04, .35));
   decorate(base.stone, 'real-wet-v1', shader => realWetShader(shader, .02, .25));
+  decorate(base.neon, 'real-neon-v1', realNeonShader);
   const real = {
     wall: realWall(u),
     glass: realGlass(u, rooms),
@@ -672,6 +694,6 @@ export function realCityMaterials(base: Readonly<Record<CityMaterialKey, THREE.M
     metal: realMetal(),
   };
   // Last, after every other decorator: the pipeline's reflections read each material's gloss from the alpha.
-  for (const material of [...Object.values(real), base.awning, base.roof, base.stone]) decorateRealGloss(material, REAL_CITY_GLOSS);
+  for (const material of [...Object.values(real), base.awning, base.roof, base.stone, base.neon]) decorateRealGloss(material, REAL_CITY_GLOSS);
   return real;
 }
