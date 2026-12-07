@@ -40,8 +40,10 @@ export const pipelineOptions = realOptions('pipeline', {
   /**
    * World resolution as a share of the output (linear, within `maxWorldPixels`); 0 = the dynamic controller (GPU timer,
    * else frame intervals) walking the quality ladder (`QUALITY_LADDER` in scale.ts: world scale, then reflection steps).
+   * Players get the ladder; automated browsers (captures, the perf harness: `navigator.webdriver`) a fixed full frame,
+   * so their stills never depend on the machine's load (they set 0 to measure the ladder).
    */
-  scale: 1,
+  scale: typeof navigator !== 'undefined' && navigator.webdriver ? 1 : 0,
   /** Most world pixels at a fixed scale (the real picture's canvas can be Retina-sized; the world stays ~1080p). */
   maxWorldPixels: 1920 * 1080,
   /** World anti-aliasing: 0 none, 1 spatial edge filter, 2 temporal (jittered world, reprojected, can upscale). */
@@ -50,6 +52,11 @@ export const pipelineOptions = realOptions('pipeline', {
   feedback: 0.1,
   /** Screen-space reflections on the wet receivers: strength (0 = off, the materials keep their environment). */
   ssr: 1,
+  /** Resolution budgets of the effects, in rows (whatever the output: Retina and 4K canvases keep the same cost): the
+   * reflection trace runs at the output / a whole divisor (at least 2) with at most `ssrRows` rows, the bloom chain
+   * starts at the output / a whole divisor (at least 2) nearest `bloomRows` rows. */
+  ssrRows: 720,
+  bloomRows: 540,
   /** Ray steps of the reflection march and its reach in metres. */
   ssrSteps: 28,
   ssrDistance: 90,
@@ -152,7 +159,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const traceUniforms: Record<string, THREE.IUniform> = {
     composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
     projection: { value: projection }, outputSize: { value: outputSize }, traceSize: { value: traceSize }, depthJitter: { value: depthJitter },
-    carRadianceOn: { value: 1 },
+    carRadianceOn: { value: 1 }, carSpan: { value: 2 },
   };
   const traceBuild = fullscreenMaterial('SORA real trace buffer', traceBufferFragment(carModule.CAR_LAYER_GLSL), traceUniforms);
 
@@ -255,21 +262,30 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   let lateObjects = true;
   let carOutput: CarLayerOutput | null = null;
 
+  let traceDivisor = 2, bloomDivisor = 2;
+  /** The effects' divisors of the output (pure in the output height and the row budgets). */
+  function divisors(height: number): [number, number] {
+    const ssrRows = Math.max(90, pipelineOptions.ssrRows), bloomRows = Math.max(90, pipelineOptions.bloomRows);
+    return [Math.max(2, Math.ceil(height / ssrRows)), Math.max(2, Math.round(height / bloomRows))];
+  }
   function resize(width: number, height: number) {
-    if (width === outputWidth && height === outputHeight) return;
+    const [traceBy, bloomBy] = divisors(height);
+    if (width === outputWidth && height === outputHeight && traceBy === traceDivisor && bloomBy === bloomDivisor) return;
+    traceDivisor = traceBy; bloomDivisor = bloomBy;
     outputWidth = width; outputHeight = height;
     world.setSize(width, height);
     composed.setSize(width, height);
     lit.setSize(width, height);
     for (const target of histories) target.setSize(width, height);
     historyValid = false;
-    const traceWidth = Math.max(1, Math.ceil(width / 2)), traceHeight = Math.max(1, Math.ceil(height / 2));
+    const traceWidth = Math.max(1, Math.ceil(width / traceDivisor)), traceHeight = Math.max(1, Math.ceil(height / traceDivisor));
     trace.setSize(traceWidth, traceHeight);
     reflected.setSize(traceWidth, traceHeight);
     stretched.forEach((target, i) => target.setSize(traceWidth, Math.max(1, Math.ceil(traceHeight / 4 ** (i + 1)))));
-    bloomDown.forEach((target, i) => target.setSize(Math.max(1, Math.ceil(width / 2 ** (i + 1))), Math.max(1, Math.ceil(height / 2 ** (i + 1)))));
+    bloomDown.forEach((target, i) => target.setSize(Math.max(1, Math.ceil(width / bloomDivisor / 2 ** i)), Math.max(1, Math.ceil(height / bloomDivisor / 2 ** i))));
     outputSize.set(width, height);
     traceSize.set(traceWidth, traceHeight);
+    traceUniforms.carSpan!.value = traceDivisor;
   }
   temporal.uniforms.outputSize!.value = outputSize;
 
@@ -340,7 +356,9 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     let source: THREE.WebGLRenderTarget = lit;
     bloomDown.forEach((target, i) => {
       bloomDownMaterial.uniforms.source!.value = source.texture;
-      (bloomDownMaterial.uniforms.sourceTexel!.value as THREE.Vector2).set(1 / source.width, 1 / source.height);
+      // The first level may skip more than one octave (bloomRows): its taps spread to cover the whole footprint.
+      const spread = i === 0 ? bloomDivisor / 2 : 1;
+      (bloomDownMaterial.uniforms.sourceTexel!.value as THREE.Vector2).set(spread / source.width, spread / source.height);
       bloomDownMaterial.uniforms.karis!.value = i === 0 ? 1 : 0;
       bloomDownMaterial.uniforms.knee!.value = Math.max(0, pipelineOptions.bloomKnee);
       fullscreen.draw(renderer, bloomDownMaterial, target);
@@ -452,7 +470,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       reflectUniforms.steps!.value = Math.round(THREE.MathUtils.clamp(Math.min(pipelineOptions.ssrSteps, rung.ssrSteps), 4, 64));
       reflectUniforms.skyDistance!.value = (perspective.far ?? 1e9) * SKY_DISTANCE_SHARE;
       fullscreen.draw(renderer, reflect, reflected);
-      drawStretch();
+      // The pyramid only where a film stretches its reflection.
+      if (pipelineOptions.stretch > 0 || compiling) drawStretch();
     }
     reflectComposeUniforms.reflections!.value = ssr ? pipelineOptions.ssr : 0;
     reflectComposeUniforms.stretch!.value = pipelineOptions.stretch;

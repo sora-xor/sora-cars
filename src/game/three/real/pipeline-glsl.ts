@@ -164,20 +164,26 @@ uniform vec2 projection;
 uniform vec2 outputSize;
 uniform vec2 traceSize;
 uniform float carRadianceOn;
+uniform int carSpan;
 out vec4 fragColor;
 void main() {
   // Trace texel centres are the march's convention (uv = fragment / trace size; odd output sizes included).
   vec2 uv = gl_FragCoord.xy / traceSize;
-  vec2 outputPx = uv * outputSize;
   vec3 radiance = textureLod(composed, uv, 0.0).rgb;
   float worldZ = viewDistance(textureLod(worldDepth, depthUv(uv, worldRect, depthJitter), 0.0).r, projection);
-  // The nearest car cell among this texel's 2 x 2 output pixels, so one-cell lamps and rails stay hittable.
+  // The nearest car cell among the output pixels this texel covers (carSpan x carSpan, the trace's divisor), so
+  // one-cell lamps and rails stay hittable.
   float carZ = 0.0;
-  vec2 carPx = outputPx - 0.5;
-  for (int k = 0; k < 4; k++) {
-    vec2 px = outputPx + vec2(float(k & 1), float(k >> 1)) - 0.5;
-    float z = carLayerDistanceAt(px);
-    if (z > 0.0 && (carZ == 0.0 || z < carZ)) { carZ = z; carPx = px; }
+  vec2 corner = (gl_FragCoord.xy - 0.5) * outputSize / traceSize;
+  vec2 carPx = corner + 0.5;
+  for (int y = 0; y < 4; y++) {
+    if (y >= carSpan) break;
+    for (int x = 0; x < 4; x++) {
+      if (x >= carSpan) break;
+      vec2 px = floor(corner) + vec2(float(x), float(y)) + 0.5;
+      float z = carLayerDistanceAt(px);
+      if (z > 0.0 && (carZ == 0.0 || z < carZ)) { carZ = z; carPx = px; }
+    }
   }
 #ifdef CAR_LAYER_RADIANCE
   // CARS: the road mirrors the cars' pre-quantization radiance (smooth body light, the lamps' real HDR red).
