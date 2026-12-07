@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
-import { cubeUvSize, jitterTerms, reprojectUv } from '../src/game/three/real/pass-math';
+import { cubeUvSize, jitterTerms, reprojectUv, shadowUnlit } from '../src/game/three/real/pass-math';
 import { realGroundSlope, setRealGroundSlope } from '../src/game/three/real/ground-detail';
 import { REAL_GRADE_GLSL, reflectFragment } from '../src/game/three/real/pipeline-glsl';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost } from '../src/game/three/real/scale';
@@ -184,4 +184,23 @@ test('grade: contrast on luminance alone keeps colour ratios, and the exported i
     const contrastOnly = grade(colour, 1.2, 1);
     assert.ok(Math.abs(contrastOnly[0]! / contrastOnly[2]! - colour[0]! / colour[2]!) < 1e-9 * colour[0]! / colour[2]!);
   }
+});
+
+test('shadows: a light that gives no light keeps its map undrawn, never before its map exists, and is drawn again once lit (critique 2 F1)', () => {
+  const key = new THREE.DirectionalLight(0xffffff, 0);
+  key.castShadow = true;
+  // Never drawn: drawn this frame whatever its light (a receiver must not sample a missing map).
+  assert.equal(shadowUnlit(key), false);
+  key.shadow.map = new THREE.WebGLRenderTarget(4, 4);
+  assert.equal(shadowUnlit(key), true, 'intensity 0 (Tokyo\'s overcast night)');
+  // Dawn: the first frame with any light is drawn (no stale map under a lit key).
+  key.intensity = 1e-6;
+  assert.equal(shadowUnlit(key), false);
+  key.color.setRGB(0, 0, 0);
+  assert.equal(shadowUnlit(key), true, 'black colour');
+  key.color.setRGB(0, 0, 1e-6);
+  assert.equal(shadowUnlit(key), false, 'any channel lit');
+  // Program-defining state is never touched.
+  assert.equal(key.castShadow, true);
+  key.shadow.map.dispose();
 });

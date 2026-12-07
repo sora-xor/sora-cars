@@ -9,7 +9,7 @@ import { REAL_LATE_LAYER } from './late';
 import { createStaticShadowCache, isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticCasterSignature, staticShadowFrames } from './shadows';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
-import { cubeUvSize, jitterTerms } from './pass-math';
+import { cubeUvSize, jitterTerms, shadowUnlit } from './pass-math';
 import {
   BLOOM_DOWN_FRAGMENT, composeFragment, outputFragment, reflectComposeFragment, reflectFragment,
   STRETCH_FRAGMENT, TEMPORAL_FRAGMENT, traceBufferFragment,
@@ -100,6 +100,8 @@ export const pipelineOptions = realOptions('pipeline', {
   /** Shadow maps from the cached shadow-casting lights in an empty render (1), or the old walk of the world for a
    * camera that sees nothing (0; for A/B only). */
   shadowCasters: 1,
+  /** A light that gives no light keeps its last shadow map (1) or has it drawn every frame (0; A/B only). */
+  skipUnlit: 1,
   /** Red radiance above which (and 4x its green and blue) a traced car cell counts as a lit lens for lamp ownership. */
   lampRadiance: 0.6,
   /** A traced car cell's light (largest channel, hue kept) eases off above `lensKnee` toward `lensCeiling`. */
@@ -358,6 +360,9 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     casters.length = 0;
     for (const light of allCasters) {
       if (!light.castShadow || (light.layers.mask & mask) === 0) continue;
+      // A light that gives no light (Tokyo's overcast night key) shades nothing: its map is left as it is (critique 2
+      // F1; castShadow stays, so no program changes). Once it exists: a receiver must never sample a missing map.
+      if (pipelineOptions.skipUnlit > 0 && shadowUnlit(light)) continue;
       let shown: THREE.Object3D | null = light;
       while (shown && shown !== scene && shown.visible) shown = shown.parent;
       if (shown === scene && scene.visible) casters.push(light);
@@ -382,6 +387,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
         for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
         renderer.render(scene, shadowCamera); return true;
       }
+      if (lights.length === 0) return true;
       if (staticLights.length > 0) {
         const signature = staticCasterSignature(staticCasters, scene);
         for (const light of staticLights) if (staticFrames.due(light, signature, staticCache.has(light))) staticDue.push(light);

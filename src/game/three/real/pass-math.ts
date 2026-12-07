@@ -1,6 +1,16 @@
 import * as THREE from 'three';
 /** Pure helpers of the real pass (tested without a GPU). */
 
+/**
+ * True for a shadow-casting light whose map would shade nothing this frame: its intensity or colour is 0 (every
+ * receiver multiplies the shadow by the light's colour), and its map exists (a receiver must never sample a missing
+ * one: drawn once, it is kept). The frame it gives light again it is drawn before any receiver reads it (critique 2 F1).
+ */
+export function shadowUnlit(light: THREE.Light): boolean {
+  const colour = light.color;
+  return light.intensity * Math.max(colour.r, colour.g, colour.b) === 0 && (light as THREE.DirectionalLight).shadow?.map != null;
+}
+
 /** three r186's cube-UV (PMREM) layout constants for an image `imageHeight` px high (as its WebGLProgram computes the
  * defines): (texel width, texel height, max mip). */
 export function cubeUvSize(imageHeight: number, out: THREE.Vector3): THREE.Vector3 {

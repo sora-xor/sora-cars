@@ -9,7 +9,7 @@ parts, `car-fallback.ts`, and the contracts other areas use).
 
 | # | Stage | Target | Notes |
 |---|---|---|---|
-| 0 | Shadow maps | three's | Drawn inside a top-level render through a camera that sees nothing (a 1 x 1 frustum 10,000 km ahead, the main camera's layers), with the cars VISIBLE, so they cast into the world; the world and car passes then reuse them (three keeps light state only inside `render()`, so `shadowMap.render` cannot be called on its own). |
+| 0 | Shadow maps | three's | Drawn inside a top-level render through a camera that sees nothing (a 1 x 1 frustum 10,000 km ahead, the main camera's layers), with the cars VISIBLE, so they cast into the world; the world and car passes then reuse them (three keeps light state only inside `render()`, so `shadowMap.render` cannot be called on its own). A light that gives no light (intensity x colour 0: Tokyo's overcast night key) keeps its last map undrawn once it has one (`shadowUnlit`, `skipUnlit`); `castShadow` stays, so no program changes, and the first frame it gives light again draws it before any receiver reads it. |
 | 1 | World | RGBA16F + DEPTH24 texture at the largest world `maxWorldPixels` allows (a 4K canvas keeps a ~1080p target), drawn in a scaled viewport from its corner | The scene without the cars (`carLayer.hideForWorld()`), single sample, linear HDR, alpha = 1 - gloss (`gloss.ts`). `realSsrOn` is 1 only during this pass. |
 | 2 | Car layer | CARS' `real/car-layer.ts` (picked up by `import.meta.glob`), else `car-fallback.ts` | Unjittered camera, art grid of whole output pixels, premultiplied HDR + coverage, smooth radiance for the trace; GLSL `carLayerAt` / `carLayerDistanceAt` (/ `carLayerRadianceAt`). Preparation calls only the layer's own `prepare`. |
 | 3+4 | World anti-aliasing and car composite | output size, one pass | `aa` 1 (default): FXAA-class edge filter on display-referred luma, combined with the upscale from the world viewport, inside the car composite. `aa` 2: temporal upscaling first (Halton jitter, depth reprojection, YCoCg variance clip, Catmull-Rom history; the two output-size histories are allocated on the first temporal frame and stay 1 x 1 otherwise). Then the nearest art cells, depth-tested per output pixel against the world (a rail in front cuts a cell); depth is read where the (jittered) world shows each pixel. |
@@ -87,9 +87,10 @@ See `pipelineOptions` in `real/pass.ts`: `scale` (0 = dynamic: the default for p
 `maxWorldPixels`, `aa`, `feedback`, `ssr`, `ssrRows`, `bloomRows`, `ssrSteps`, `ssrDistance`, `stretch`, `gatherRough`, `gatherSharp`, `bloom`, `carGlare`,
 `bloomWide`, `bloomKnee`, `cars`, `tone`, `exposure`, `contrast`, `saturation`, `veil`, `chromaToe`, `probe`, `carRadiance`, `grain`,
 `vignette`, and `debug` (1 gloss, 2 reflections alone, 3 ray results: green hit, blue a lit car lens, red miss; 4 ownership: red lamp share, green gloss), `lampRadiance`,
-`lensKnee` / `lensCeiling` (a traced car cell's light, hue kept), and two CPU switches: `probeEvery` (2: the local
-probe renders a face every second frame in the real picture) and `shadowCasters` (1: the shadow maps from the cached
-shadow-casting lights inside an empty render; 0 walks the whole world for a camera that sees nothing, for A/B).
+`lensKnee` / `lensCeiling` (a traced car cell's light, hue kept), and the CPU switches: `probeEvery` (2: the local
+probe renders a face every second frame in the real picture), `shadowCasters` (1: the shadow maps from the cached
+shadow-casting lights inside an empty render; 0 walks the whole world for a camera that sees nothing, for A/B) and
+`skipUnlit` (1: a light that gives no light keeps its last shadow map; 0 draws it every frame, for A/B).
 
 ## Frame budget and slow GPUs (the quality ladder)
 
