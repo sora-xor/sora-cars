@@ -10,7 +10,8 @@ import { CONTROL } from './rules';
  *
  * - a tick takes the keys held at its middle moment, so a press is raced for its length to the nearest tick. The race
  *   runs up to the tick that holds the present (so the picture can show the present), and that tick takes the keys
- *   held now: a press is always in the very next frame's ticks and picture;
+ *   held now, including any handed over after the frame's time but before its callback ran: a press is always in the
+ *   very next frame's ticks and picture;
  * - a press that no tick took (a tap between two ticks' middles) is owed one tick, raced next: a tap is never lost,
  *   and two taps are two ticks;
  * - taps are raced in the order pressed, one steering way per tick: a tap one way and then the other are raced one
@@ -86,8 +87,10 @@ export class InputTimeline {
     const start = this.#start;
     this.#start = end;
     // The tick's middle (after a stall the race skipped, the middle of the tick-length it did race), or now for the
-    // tick that holds the present.
-    const moment = end > now + 1e-6 ? now : Math.max(start, end - TICK_MS) + TICK_MS / 2;
+    // tick that holds the present: the frame's time, or the newest change if one was handed over since (a frame's
+    // callback runs some milliseconds after its time), up to the tick's end.
+    const newest = this.#changes.length ? this.#changes[this.#changes.length - 1]!.time : now;
+    const moment = end > now + 1e-6 ? Math.min(end, Math.max(now, newest)) : Math.max(start, end - TICK_MS) + TICK_MS / 2;
     let state = this.#base, used = 0;
     for (; used < this.#changes.length && this.#changes[used]!.time <= moment; used++) {
       const { bits } = this.#changes[used]!, down = bits & ~state, up = state & ~bits, order = ++this.#order;

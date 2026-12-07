@@ -10,16 +10,18 @@ const TICK_MS = TICK_SECONDS * 1000;
 const RATES = [1000 / 60, 1000 / 30, 50, 1000 / 15, 100];
 
 /** main.ts's local race loop over the given frame times: each frame runs the ticks up to the one that holds the
- * present; key changes arrive with the frame after them. Returns each tick's bits and the frame that ran it. */
-function raceFrames(frames: readonly number[], changes: readonly { time: number; bits: number }[]) {
+ * present; key changes arrive with the frame after them, or (`lag`) with the frame whose callback runs after them,
+ * up to `lag(i)` ms after frame i's time. Returns each tick's bits, its frame and end, and when its callback ran. */
+function raceFrames(frames: readonly number[], changes: readonly { time: number; bits: number }[], lag: (frame: number) => number = () => 0) {
   const input = new InputTimeline(); input.rebase(0);
   let accumulated = 0, last = 0, next = 0;
-  const ticks: { bits: number; frame: number; end: number }[] = [];
-  for (const clock of frames) {
-    while (next < changes.length && changes[next]!.time <= clock) { input.set(changes[next]!.bits, changes[next]!.time); next++; }
+  const ticks: { bits: number; frame: number; end: number; seen: number }[] = [];
+  frames.forEach((clock, i) => {
+    const seen = clock + lag(i);
+    while (next < changes.length && changes[next]!.time <= seen) { input.set(changes[next]!.bits, changes[next]!.time); next++; }
     accumulated += Math.min(MAX_FRAME_SECONDS, (clock - last) / 1000); last = clock;
-    while (tickDue(accumulated)) { accumulated -= TICK_SECONDS; const end = clock - accumulated * 1000; ticks.push({ bits: input.tick(end, clock), frame: clock, end }); }
-  }
+    while (tickDue(accumulated)) { accumulated -= TICK_SECONDS; const end = clock - accumulated * 1000; ticks.push({ bits: input.tick(end, clock), frame: clock, end, seen }); }
+  });
   return ticks;
 }
 /** Frames every `period` ms (the first at `phase`). Real frames fall anywhere against the race's ticks, so the tests
@@ -90,6 +92,26 @@ test('the tick that holds the present takes the keys held now; a later release e
   assert.equal(input.tick(TICK_MS, 20), CONTROL.right);
   input.set(0, 25);
   assert.equal(input.tick(TICK_MS * 2, 50), 0, 'released after the first tick was read: the next tick is straight');
+});
+
+test('a key handed over after the frame time but before its callback runs is in that frame\'s newest tick', () => {
+  // The frame's time is 100 ms; its callback runs at 108 ms, after a press stamped 103 ms was handed over.
+  const input = new InputTimeline(); input.rebase(0);
+  assert.equal(input.tick(TICK_MS * 3, 100), 0);
+  input.set(CONTROL.left, 103);
+  assert.equal(input.tick(TICK_MS * 4, 100), CONTROL.left);
+  // Not a change stamped after the tick's end: that belongs to the next tick.
+  const late = new InputTimeline(); late.rebase(0);
+  late.set(CONTROL.right, TICK_MS + 5);
+  assert.equal(late.tick(TICK_MS, 30), 0);
+  assert.equal(late.tick(TICK_MS * 2, 60), CONTROL.right);
+  // At 60 fps with callbacks 0-15 ms after the frames' times: every press held at a callback that runs a tick is raced in it.
+  for (let i = 0; i < 200; i++) {
+    const frames = Array.from({ length: 60 }, (_, k) => 7 + k * 1000 / 60), lags = frames.map((_, k) => (k * 7.31 + i) % 15);
+    const at = 300 + i * 2.37, ticks = raceFrames(frames, press(at, 150), k => lags[k]!);
+    const first = ticks.find(tick => tick.seen >= at)!;
+    assert.ok(first.bits & CONTROL.left, `press at ${at.toFixed(1)}: frame ${first.frame.toFixed(1)} seen ${first.seen.toFixed(1)}`);
+  }
 });
 
 test('changes stamped before what a tick already read count at once; rebase forgets taps but keeps held keys', () => {
@@ -252,7 +274,9 @@ test('random key play at random frame rates: every press raced, nothing raced be
     const events = kept.flatMap(p => [{ time: p.down, bit: p.bit, down: true }, { time: p.up, bit: p.bit, down: false }]).sort((x, y) => x.time - y.time);
     let bits = 0;
     const changes = events.map(event => ({ time: event.time, bits: bits = event.down ? bits | event.bit : bits & ~event.bit }));
-    const ticks = raceFrames(frames, changes);
+    // Each frame's callback runs up to 15 ms after its time (never after the next frame's), with the events handed over by then.
+    const lags = frames.map((clock, i) => rnd() * Math.min(15, ((frames[i + 1] ?? clock + period) - clock) * 0.9));
+    const ticks = raceFrames(frames, changes, i => lags[i]!);
     const last = Math.max(...kept.map(p => p.up));
     for (const bit of keys) {
       const mine = kept.filter(p => p.bit === bit);
@@ -263,8 +287,8 @@ test('random key play at random frame rates: every press raced, nothing raced be
       const free = mine.filter(p => !kept.some(q => q.bit === opposite && q.down <= p.down && q.up >= p.up));
       assert.ok(raced.length >= free.length, `run ${run}: ${free.length} presses of ${bit}, ${raced.length} ticks`);
       if (!mine.length) { assert.equal(raced.length, 0); continue; }
-      // Nothing before the first press is raced (a tick raced at a frame before the press cannot carry it).
-      assert.ok(raced.every(t => t.frame >= mine[0]!.down), `run ${run}: ${bit} raced before its first press`);
+      // Nothing before the first press is raced: not by a callback that ran before it, nor in a tick that ended before it.
+      assert.ok(raced.every(t => t.seen >= mine[0]!.down && t.end >= mine[0]!.down), `run ${run}: ${bit} raced before its first press`);
       // Within the presses' own lengths, give or take a tick each, and a few taps that had to wait their turn.
       const bound = mine.reduce((sum, p) => sum + Math.max(1, Math.ceil((p.up - p.down) / TICK_MS) + 1), 0);
       assert.ok(raced.length <= bound, `run ${run}: ${bit}: ${raced.length} ticks for presses worth at most ${bound}`);
