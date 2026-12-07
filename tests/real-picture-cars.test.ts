@@ -85,9 +85,14 @@ test('lamp radiance: brighter under braking and at night, a red lens by day, nev
 
 test('tail-lamp reflections: the lamp\'s radiance times the film\'s reflectance', async () => {
   const { realStreakGain } = await import('../src/game/three/tail-streaks');
-  const base = { lampTail: 6, lampBrake: 25, lampDay: .45, streaks: 1, streakReflect: .08 };
-  assert.ok(Math.abs(realStreakGain(1, false, false, base) - 6 * .08) < 1e-9);
+  const base = { lampTail: 6, lampBrake: 25, lampDay: .45, streaks: 1, streakReflect: .08, streakPeak: 0 };
+  assert.ok(Math.abs(realStreakGain(1, false, false, base) - 6 * .08) < 1e-9, 'no peak: the lamp times the return');
   assert.ok(Math.abs(realStreakGain(1, true, false, base) - 25 * .08) < 1e-9, 'brighter under braking');
+  // Held under the peak: a braking lamp brighter than a tail lamp, never past the peak (deep red, never orange-white).
+  const held = { ...base, streakReflect: .13, streakPeak: .9 };
+  const tail = realStreakGain(1, false, false, held), brake = realStreakGain(1, true, false, held);
+  assert.ok(tail > .45 && tail < .65, `tail ${tail}`);
+  assert.ok(brake > tail && brake < .9, `brake ${brake}`);
   assert.ok(realStreakGain(1, false, true, base) < realStreakGain(1, false, false, base), 'a smoked lens is dimmer');
   assert.ok(realStreakGain(0, false, false, base) < realStreakGain(1, false, false, base), 'a tail lamp by day is barely a light');
   assert.equal(realStreakGain(1, false, false, { ...base, streaks: 0 }), 0);
@@ -104,6 +109,39 @@ test('the streak and the trace mirror the lamp at one level; the cars\' own ligh
   assert.equal(carLift(.5, { lift: 3, liftDay: 1 }), 2);
   assert.equal(carLift(NaN, { lift: NaN, liftDay: NaN }), 1);
   assert.ok(carLift(1) >= 1, 'never darker than the world at night');
+});
+
+test('tail-lamp reflections follow ROAD\'s film: a mirror track where filmed, a few patches damp, only a glow dry', async () => {
+  const { realStreakWet, roadFilmedShare, roadFilmLift, ROAD_FILM } = await import('../src/game/three/tail-streaks');
+  const { decorateRealAsphalt } = await import('../src/game/three/real/road');
+  const { createRealNoiseTexture } = await import('../src/game/three/real/road-glsl');
+  // ROAD's own curve, read from its asphalt shader: the streak keys to the same numbers.
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRealAsphalt(material);
+  const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+    defines: {} } as unknown as THREE.WebGLProgramParametersWithUniforms;
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const curve = /sLift = ([\d.]+) \* smoothstep\(([\d.]+), ([\d.]+), sWet\) - ([\d.]+);/.exec(shader.fragmentShader);
+  assert.ok(curve, 'the asphalt\'s curve');
+  assert.deepEqual(curve!.slice(1).map(Number), [ROAD_FILM.gain, ROAD_FILM.from, ROAD_FILM.to, ROAD_FILM.drop], 'one curve');
+  assert.ok(shader.fragmentShader.includes(`soraRGNoiseTex(sW.xz / ${ROAD_FILM.cell} + ${ROAD_FILM.offset}, sFoot / ${ROAD_FILM.cell}).w + sLift`),
+    'the same patches');
+  // The share from the noise (as ROAD's own test counts it).
+  const noise = createRealNoiseTexture().image.data as Uint8Array, n = noise.length / 4;
+  const counted = (wet: number) => { const lift = roadFilmLift(wet); let c = 0; for (let i = 0; i < n; i++) if (noise[i * 4 + 3]! / 255 + lift > 0) c++; return c / n; };
+  for (const wet of [0, .45, .55, .6, .65, .7, .75, .85, 1]) assert.ok(Math.abs(roadFilmedShare(wet) - counted(wet)) < 1e-9, `share at ${wet}`);
+  assert.equal(roadFilmedShare(.45), 0); assert.equal(roadFilmedShare(.85), 1);
+  assert.ok(roadFilmedShare(.6) > .05 && roadFilmedShare(.6) < .25, 'a damp night road: a few wet patches');
+  const options = { streakGlowDry: .3 };
+  const dry = realStreakWet(.45, options), damp = realStreakWet(.6, options), wet = realStreakWet(1, options);
+  assert.equal(dry.track, 0, 'no film, no mirror track');
+  assert.ok(dry.lift <= -1, 'the shader lays it nowhere');
+  assert.ok(Math.abs(dry.glow - .3) < 1e-12, 'but the lamp keeps its glow behind it');
+  assert.ok(damp.track > 0 && damp.track < wet.track && damp.length < wet.length, 'damp: shorter, on a few patches');
+  assert.ok(damp.glow > 0 && damp.glow < dry.glow, 'the glow gives way to the film');
+  assert.deepEqual(wet, { track: 1, length: 1, glow: 0, lift: roadFilmLift(1) }, 'soaked: the broken track alone, no red haze between');
+  assert.ok(wet.lift > 0, 'filmed everywhere');
+  assert.equal(realStreakWet(NaN, options).track, 0);
 });
 
 test('the layer inverts the pipeline\'s grade as its output clamps it', async () => {
