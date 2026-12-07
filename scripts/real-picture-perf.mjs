@@ -20,7 +20,7 @@
 // { name: { a: 'js', b: 'js', note } }: each string runs in the page with (world, T) before every frame of its state;
 // `T.real(area, values)` = window.__soraReal.configure, `T.main(fn)` runs fn just before the world's main render
 // and undoes what it returns after it, `T.hide(pred)` hides matching objects for one frame.
-// Wrap every run in /Users/takemiyamakoto/dev/sora-cars/tmp/dec05/capture-lock.sh.
+// Wrap every run: /Users/takemiyamakoto/dev/sora-cars/tmp/dec05/capture-lock.sh perl -e 'alarm 480; exec @ARGV' node ...
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -74,13 +74,15 @@ try {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); else if (m.text().startsWith('perf ')) say('# ' + m.text()); });
   await page.addInitScript(() => { performance.setResourceTimingBufferSize(100000); window.__nativeRaf = window.requestAnimationFrame.bind(window); });
   await page.routeWebSocket(target => target.host === new URL(url).host, socket => socket.send(JSON.stringify({ type: 'connected' })));
-  await page.goto(`${url}/?${cfg.query}${scene.route ? `#/street/${scene.route}` : ''}`, { waitUntil: 'domcontentloaded', timeout: 600000 });
-  await page.waitForFunction(() => window.soraCars && window.render_game_to_text && window.advanceTime && document.fonts.status === 'loaded', null, { timeout: 900000 });
+  await page.goto(`${url}/?${cfg.query}${scene.route ? `#/street/${scene.route}` : ''}`, { waitUntil: 'domcontentloaded', timeout: 240000 });
+  await page.waitForFunction(() => window.soraCars && window.render_game_to_text && window.advanceTime && document.fonts.status === 'loaded', null, { timeout: 300000 });
   await page.evaluate(arcade => { window.advanceTime(0); if (arcade !== undefined) { window.soraCars.setTrack(arcade); window.soraCars.startPractice(); } }, scene.arcade);
+  // Fail fast (the capture lock is shared): a scene that failed to prepare throws; at most 7 minutes to ready.
   await page.waitForFunction(street => {
     const s = JSON.parse(window.render_game_to_text());
+    if (s.graphics.status === 'failed' || s.street?.phase === 'error') throw new Error('scene failed to prepare: ' + (s.graphics.message ?? s.street?.message ?? ''));
     return s.graphics.status === 'ready' && !s.graphics.preparing && (street ? s.mode === 'street' && s.street?.phase === 'ready' : s.mode === 'race');
-  }, !!scene.route, { timeout: 1200000, polling: 250 });
+  }, !!scene.route, { timeout: 420000, polling: 250 });
   if (scene.route) await page.locator('[data-action="street-start"]').click();
   await page.keyboard.down('ArrowUp');
   await page.evaluate(street => {
