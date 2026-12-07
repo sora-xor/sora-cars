@@ -412,6 +412,11 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         }
       }
 
+      // Far off, the aggregate's tilts are finer than a pixel: they become roughness (Toksvig-like), not sparkle.
+      // Water fills the aggregate (the share flattened below); only the exposed share's tilts become roughness.
+      float sFlat = max(sPool, mix(.7, .94, sSoaked) * sCover);
+      float sFar = smoothstep(.015, .06, sFoot);
+      sRough = mix(sRough, max(sRough, .55), .6 * sFar * (1. - sFlat));
       roughnessFactor = sRough;
       metalnessFactor = sMetal;
       soraRealGroundGloss = (1. - sRough) * (1. - .6 * sMetal);
@@ -421,7 +426,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       vec3 sGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
       vec3 sN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
       // A soaked film fills the voids: only the aggregate's tops still tilt it (the rest is roughness).
-      sN = normalize(mix(sN, sGeo, max(max(sPool, mix(.7, .94, sSoaked) * sCover), .6 * sMarked)));
+      sN = normalize(mix(sN, sGeo, max(sFlat, max(.6 * sMarked, sFar))));
       vec3 sTilt = vec3(sSlope.x, 0., sSlope.y) * (1. - .7 * sMarked);
       sN = normalize(sN - (sTilt - sN * dot(sTilt, sN)));
       normal = normalize((viewMatrix * vec4(sN, 0.)).xyz);
