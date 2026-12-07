@@ -601,3 +601,72 @@ test('the layer draws the tiles its objects touched in this frame and the two be
   tiles.begin(); tiles.markAll(); assert.equal(tiles.finish(true), false);
   tiles.forget(); assert.equal(frame(), false); assert.equal(frame(), false);
 });
+
+/** A renderer that records nothing: enough to build a pixel-art pass or a car layer in Node (the finish-pass tests' pattern). */
+function stubRenderer(): THREE.WebGLRenderer {
+  const noop = () => {};
+  return {
+    capabilities: { maxSamples: 4 }, xr: { enabled: false }, toneMappingExposure: 1, toneMapping: THREE.NeutralToneMapping,
+    getRenderTarget: () => null, setRenderTarget: noop, getDrawingBufferSize: (size: THREE.Vector2) => size.set(1672, 941),
+    getPixelRatio: () => 1, setDrawingBufferSize: noop, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+    getScissorTest: () => false, setScissorTest: noop, getViewport: noop, setViewport: noop, getScissor: noop, setScissor: noop,
+    getClearAlpha: () => 0, getClearColor: noop, setClearColor: noop, clear: noop, async compileAsync() {}, render: noop,
+  } as unknown as THREE.WebGLRenderer;
+}
+
+test('a disposed car layer leaves no inspection handle behind: the last real scene is not kept (Codex review 3 #5)', async () => {
+  const { createCarLayer } = await import('../src/game/three/real/car-layer');
+  const global = globalThis as { window?: unknown };
+  const had = 'window' in global, saved = global.window;
+  const page: { __soraCarLayer?: { layer: unknown } } = {};
+  global.window = page;
+  try {
+    const first = createCarLayer(stubRenderer());
+    assert.equal(page.__soraCarLayer?.layer, first, 'captures inspect the live layer');
+    // A new real world is built before the old one is released: the old one's dispose leaves the new handle.
+    const second = createCarLayer(stubRenderer());
+    first.dispose();
+    assert.equal(page.__soraCarLayer?.layer, second);
+    // A switch to pixel or clean releases the last real world: nothing of it stays reachable from the page.
+    second.dispose();
+    assert.equal(page.__soraCarLayer, undefined);
+  } finally {
+    if (had) global.window = saved; else delete global.window;
+  }
+});
+
+test('the old pictures allocate and upload none of the real cars\' extra room (Codex review 3 #12)', async () => {
+  const { createPixelArtPass, LAYER_MAX_QUADS } = await import('../src/game/three/pixel-art/pass');
+  const { TailStreaks } = await import('../src/game/three/tail-streaks');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  // The layer mode's tile rectangles (two triangles of clip-space positions and uvs per rectangle), counted as the pass
+  // is built: only a car layer's pass holds them.
+  const tileLengths = new Set([LAYER_MAX_QUADS * 6 * 3, LAYER_MAX_QUADS * 6 * 2]);
+  const tileBytes = (build: () => unknown) => {
+    const original = globalThis.Float32Array;
+    let bytes = 0;
+    globalThis.Float32Array = new Proxy(original, {
+      construct(target, args: unknown[]) {
+        const array = Reflect.construct(target, args) as Float32Array;
+        if (tileLengths.has(array.length)) bytes += array.byteLength;
+        return array;
+      },
+    });
+    try { build(); } finally { globalThis.Float32Array = original; }
+    return bytes;
+  };
+  const layerMode = { grid: (w: number, h: number) => carLayerGrid(w, h), cells: () => null };
+  assert.equal(tileBytes(() => createPixelArtPass(stubRenderer()).dispose()), 0, 'the pixel picture\'s pass holds no tile buffers');
+  assert.equal(tileBytes(() => createPixelArtPass(stubRenderer(), layerMode).dispose()), LAYER_MAX_QUADS * 6 * 5 * 4, 'a car layer\'s pass does');
+  // The wet tail streaks' instance matrices, uploaded every frame: master's 16 in the old pictures (1,024 bytes), room
+  // for the head lamps' reflections too in the real picture.
+  const before = getPicture();
+  try {
+    for (const [picture, bytes] of [['pixel', 1024], ['clean', 1024], ['real', 2048]] as const) {
+      setPicture(picture);
+      const streaks = new TailStreaks(16);
+      assert.equal(streaks.mesh.instanceMatrix.array.byteLength, bytes, picture);
+      streaks.dispose();
+    }
+  } finally { setPicture(before); }
+});

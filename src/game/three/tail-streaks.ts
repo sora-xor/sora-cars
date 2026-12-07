@@ -521,8 +521,9 @@ void main() {`);
       };
     }
     this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real16' : 'sora-tail-streaks-v8';
-    // Room for the real picture's head-lamp reflections too (two per car facing the camera).
-    this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity * 2);
+    // Room for the real picture's head-lamp reflections too (two per car facing the camera); the other pictures keep
+    // master's room, whose instance matrices are uploaded every frame (Codex review 3 #12).
+    this.mesh = new THREE.InstancedMesh(geometry, this.material, this.real ? capacity * 2 : capacity);
     this.mesh.name = 'Wet-road tail lamp streaks';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
