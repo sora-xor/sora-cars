@@ -14,7 +14,7 @@ import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } fr
 import { createPixelArtPass } from './pixel-art/pass';
 import { publishRealFrame } from './real/frame';
 import { createRealPass } from './real/pass';
-import { lightOptions, RealLighting, realSpotLevel } from './real/light';
+import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
 import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -1887,7 +1887,9 @@ export class RaceWorld {
     this.periodCity.animate(player.p, this.reduced.matches ? 0 : time, this.lastRoadWetness);
     const playerPosition = point(at, player.lateral);
     const closestLamps = this.closestLamps;
-    for (const lamp of closestLamps) lamp.distanceSq = lamp.position.distanceToSquared(playerPosition);
+    // The real picture spends its pools on the road the camera sees: nearest a point ahead of the car (real/light.ts).
+    const poolCentre = isRealPicture() && lightOptions.rig > 0 ? point(at, player.lateral, 0, REAL_POOL_AHEAD) : playerPosition;
+    for (const lamp of closestLamps) lamp.distanceSq = lamp.position.distanceToSquared(poolCentre);
     // Use the original pool order when lamps are equidistant, including after reversing through the course.
     closestLamps.sort((a, b) => a.distanceSq - b.distanceSq || a.id - b.id);
     this.lightPools.forEach((light, i) => {
@@ -2284,6 +2286,7 @@ export class RaceWorld {
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
     this.updateWorldGi(mood, lampIntensity, windowGain);
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterGi();
     if (spotLevel > 0) this.streetPools.update(this.shopLights, spotLevel === 2 ? this.lightPools : []);
     const groupedVisuals = this.regionRoute && pixelFinish;
     if (groupedVisuals !== this.groupedVisuals) {

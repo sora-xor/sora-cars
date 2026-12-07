@@ -53,8 +53,9 @@ vec3 realSky(vec3 dir) {
   // The sun's disc (0.53 degrees) with a little limb darkening.
   float c = dot(dir, skyLight);
   sky += skySun * smoothstep(.999955, .99998, c) * (1. - skyCloud);
-  // Below the horizon: the haze thickens into the far ground.
-  return mix(sky, skyGround, smoothstep(0., -.06, e));
+  // Below the horizon: the haze thickens into the far ground (smoothstep's edges in order: GLSL ES leaves e0 > e1 undefined).
+  // Bounded under the half float's 65504 (the day sun's disc).
+  return min(mix(sky, skyGround, 1. - smoothstep(-.06, 0., e)), vec3(6e4));
 }`;
 
 export class RealSky {
@@ -131,7 +132,9 @@ void main() {
     n[3] = frame.skyGain; n[4] = frame.cloud;
     n.set(frame.overcast, 5); n.set(frame.cityGlow, 8); n[11] = sunVisible; n[12] = frame.night;
     let changed = force || !(this.environmentTarget);
-    for (let i = 0; i < 13 && !changed; i++) {
+    // Under a full overcast with no clear-sky share the light's direction changes nothing visible.
+    const hidden = frame.cloud >= 0.999 && frame.skyGain * (1 - frame.cloud) <= 0 && sunVisible <= 0;
+    for (let i = hidden ? 3 : 0; i < 13 && !changed; i++) {
       const a = this.drawn[i]!, b = n[i]!;
       // Two percent of the value (or a hundredth of a radian for the direction) is the visible step.
       if (!(Math.abs(a - b) <= Math.max(Math.abs(b) * .02, i < 3 ? .01 : 1e-5))) changed = true;
@@ -139,7 +142,7 @@ void main() {
     if (!changed) return false;
     this.drawn.set(n);
     const elevation = Math.asin(THREE.MathUtils.clamp(light.y, -1, 1));
-    if (!(Math.abs(elevation - this.lutElevation) < .009)) {
+    if (!(Math.abs(elevation - this.lutElevation) < .009) && !(hidden && Number.isFinite(this.lutElevation))) {
       this.lutElevation = elevation;
       fillSkyLut(this.lutData, elevation);
       for (let i = 0; i < this.lutData.length; i++) this.lutHalf[i] = THREE.DataUtils.toHalfFloat(this.lutData[i]!);

@@ -197,6 +197,8 @@ export interface RealLightFrame {
   readonly mist: number;
   /** Street-lamp pools: colour (unit luminance), intensity (cd at the pool spot) and the lens/halo gain. */
   readonly lampColour: Rgb; readonly lampIntensity: number; readonly lampHalo: number;
+  /** The lamps' level against the course's night (0 by day .. 1 at night): their bounce light (world-gi.ts) follows it. */
+  readonly lampLevel: number;
   /** Shop-front spill (cd per fixture) and colour. */
   readonly shopColour: Rgb; readonly shopIntensity: number;
   /**
@@ -238,8 +240,11 @@ interface MoodKey {
 const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
   city: {
     cloud: 1, rain: 1, key: 0.0, fill: 0.018, fillSky: [0.55, 0.62, 0.8], fillGround: [0.36, 0.34, 0.33],
-    skyGain: 0, overcast: [0.0075, 0.0105, 0.0165], cityGlow: [0.016, 0.0175, 0.022],
-    fogDensity: 0.0042, mist: 0.0012, lamp: 'sodium', lampIntensity: 520, halo: 1, shop: 1.1, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
+    // The deck: a discernible blue-grey ceiling over black rooflines (Codex critique row 2: the target's upper sky
+    // samples ~(29, 38, 49) in its JPEG); it also feeds the environment, the facades' sky light.
+    skyGain: 0, overcast: [0.043, 0.049, 0.062], cityGlow: [0.018, 0.021, 0.025],
+    // The air brought forward: about 80%, 57%, 19% through 50, 100, 200 m of street in the rain (haze x1.5, mist x1.6).
+    fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 520, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     windowsUpper: 0.78, windowsGround: 0.95, windowGain: 4, windowCool: 0.3, diffuser: 3.6, signs: 0.6,
     giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 1,
   },
@@ -379,7 +384,9 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     environment: 1,
     fogColour: [0, 0, 0], fogDensity, mist,
     lampColour: lampColour(key.lamp), lampIntensity: key.lampIntensity * lampsOn,
-    lampHalo: key.halo * lampsOn * (1 + (RAIN.halo - 1) * rain),
+    lampLevel: nightKey.lampIntensity > 0 ? key.lampIntensity / nightKey.lampIntensity : 0,
+    // The halo's gain (its light also scales with the lamp's intensity, which carries lampsOn: applied once).
+    lampHalo: key.halo * (1 + (RAIN.halo - 1) * rain),
     shopColour: lampColour('incandescent'), shopIntensity: key.shop,
     shopPool: key.shopPool, shopPoolFall: key.shopPoolFall, shopPoolKerb: key.shopPoolKerb,
     windowsUpper: key.windowsUpper, windowsGround: key.windowsGround, windowGain: key.windowGain, windowCool: key.windowCool,
