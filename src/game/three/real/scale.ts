@@ -102,12 +102,14 @@ export function rungCost(rung: QualityRung, shares: { world: number; reflections
   return 1 - shares.world - shares.reflections + shares.world * rung.scale ** 2 + reflections;
 }
 
+function halton(n: number, base: number): number { let f = 1, r = 0; while (n > 0) { f /= base; r += f * (n % base); n = Math.floor(n / base); } return r; }
+
 /**
  * Halton(2, 3) sub-pixel jitter, centred (-.5..+.5 pixel), for frame `index` of an `length`-sample cycle (tests and
  * the optional temporal filter).
  */
-export function haltonJitter(index: number, length = 8): [number, number] {
+export function haltonJitter(index: number, length = 8, out: [number, number] = [0, 0]): [number, number] {
   const i = (index % length) + 1;
-  const halton = (n: number, base: number) => { let f = 1, r = 0; while (n > 0) { f /= base; r += f * (n % base); n = Math.floor(n / base); } return r; };
-  return [halton(i, 2) - 0.5, halton(i, 3) - 0.5];
+  out[0] = halton(i, 2) - 0.5; out[1] = halton(i, 3) - 0.5;
+  return out;
 }
