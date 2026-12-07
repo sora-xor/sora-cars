@@ -300,11 +300,12 @@ float rcSeed = vRcWindow.x, rcKind = vRcWindow.y;
   float level = 1.;
   float h = fract(rcSeed * 911.71 + .57), tv = fract(rcSeed * 13.71 + .11);
   vec3 colour;
-  if (rcKind > .5 && rcKind < 1.5) colour = h < .35 ? vec3(1., .86, .66) : vec3(.93, .95, 1.);
+  if (rcKind > .5 && rcKind < 1.5) colour = h < .45 ? vec3(1., .8, .56) : h < .8 ? vec3(1., .91, .78) : vec3(.9, .95, 1.);
   else if (rcKind < .5) colour = tv < cityWindows.z * .5 ? vec3(.42, .55, 1.) * .6 : h < .3 ? vec3(.95, .96, 1.) : vec3(1., .68, .4);
   else colour = vec3(1., .84, .62);
   if (lobby < .5 && hall < .5 && rcKind < 1.5) level = cityWindowLadder(rcSeed, rcKind, colour).w;
   if (hall > .5) level = 1.4;
+level *= .7 + .5 * fract(rcSeed * 1371.3 + .41);
   vec3 light = colour * level * lit * cityWindows.y * rcOpt.x * (lobby < .5 && rcKind < 1.5 ? cityUpperGain : 1.);
   vec3 alb;
   vec3 room = rcRoom(o, dir, rcDims, rcSeed, kindRoom, light, rcMpp, dist, alb);
@@ -371,6 +372,25 @@ const CLOSED = new Set(['shutter', 'shed-doors', 'garage-shutter']);
 export const REAL_SHOP_KINDS: readonly number[] = SHOP_TILES.map(tile => tile.set === 'side' || CLOSED.has(tile.id) ? 0
   : tile.set === 'lobby' || tile.set === 'dock' ? 2 : tile.lattice ? 3 : 1);
 if (SHOP_ROOM_KINDS.length !== REAL_SHOP_KINDS.length) throw new Error('Real shop kinds must match the atlas');
+/**
+ * A photographed shop's room (the real atlas): the back wall is the photograph; the side walls, ceiling and floor continue
+ * its own edges into the depth (its last strip of shelves, its ceiling and floor stretched toward the glass), darker
+ * toward the street, so the room stays photographic where round 25's drew procedural shelving for the paintings.
+ */
+const RS_ROOM_GLSL = /* glsl */ `
+vec3 rsRoomColour(sampler2D tex, float face, vec3 at, vec2 back, vec2 backDx, vec2 backDy, vec2 cell, vec2 dims, float depth, float side, float aa) {
+  if (face < .5) return textureGrad(tex, back, backDx, backDy).rgb;
+  float s = clamp(-at.z / max(depth, .01), 0., 1.);
+  vec2 local = at.xy / dims;
+  if (face < 1.5) local.x = (side > 0. ? SR_WIN.z : SR_WIN.x) - side * (1. - s) * .16;
+  else if (face < 2.5) local.y = SR_WIN.w - (1. - s) * .07;
+  else local.y = SR_WIN.y + (1. - s) * .09;
+  local = clamp(local, SR_WIN.xy, SR_WIN.zw);
+  float lod = log2(max(aa * SR_SIZE.x / max(dims.x, .5), 1.));
+  vec3 c = textureLod(tex, srAtlas(cell, local), lod).rgb;
+  return c * (face < 1.5 ? mix(.6, .95, s) : face < 2.5 ? mix(.7, 1., s) : mix(.45, .8, s));
+}`;
+
 const kinds = `const float RS_KIND[${REAL_SHOP_KINDS.length}] = float[${REAL_SHOP_KINDS.length}](${REAL_SHOP_KINDS.map(k => `${k}.`).join(', ')});`;
 
 /** The shop fronts: photographic interiors traced as rooms behind plate glass. */
@@ -383,12 +403,12 @@ export function realShopShader(shader: RealShader, u: CityUniformSet, peopleText
   // The trace reads the room kinds from the real atlas's table: lattice fronts are rooms here (3, drawn behind a lattice).
   const trace = SHOP_ROOM_TRACE.replace('float srKind = SHOP_ROOM_KIND[srTile];', 'float srKind = RS_KIND[srTile]; float rsLattice = step(2.5, srKind); srKind = min(srKind, 2.);');
   shader.fragmentShader = shader.fragmentShader
-    .replace('void main() {', `${UNIFORMS_GLSL}uniform vec4 cityWindows; uniform float cityNight; uniform vec4 cityShopLight;\n${SHOP_ROOM_DECLARATIONS}\n${kinds}\n${RC_COMMON_GLSL}\nvoid main() {\n  float rcGlossOut = 0.;`)
+    .replace('void main() {', `${UNIFORMS_GLSL}uniform vec4 cityWindows; uniform float cityNight; uniform vec4 cityShopLight;\n${SHOP_ROOM_DECLARATIONS}\n${kinds}\n${RC_COMMON_GLSL}\n${RS_ROOM_GLSL}\nvoid main() {\n  float rcGlossOut = 0.;`)
     .replace('#include <map_fragment>', '')
     .replace('#include <color_fragment>', /* glsl */ `${trace}
 vec3 rsRoom;
 vec2 rsLocal = clamp(srLocal, 0., 1.);
-if (srInside) rsRoom = srRoomColour(map, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srKind, srSide, cityShopRoom.w, srAa);
+if (srInside) rsRoom = rsRoomColour(map, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srSide, srAa);
 else rsRoom = texture2D(map, srAtlas(srCellId, clamp(srLocal, SR_WIN.xy, SR_WIN.zw))).rgb;
 // The customers stay pixel art (the world is real, its people are not).
 if (srPerson.a > 0.) rsRoom = srPerson.rgb * min(1., .5 / max(dot(srPerson.rgb, vec3(.2126, .7152, .0722)), 1e-3));
@@ -498,6 +518,49 @@ function realMetal(): THREE.MeshStandardMaterial {
   return material;
 }
 
+/**
+ * Chains a real-picture edit after a material's own program edits (the base materials the real picture keeps: awnings,
+ * roofs, stone), keeping its cache key as a prefix.
+ */
+function decorate(material: THREE.Material, key: string, edit: (shader: RealShader) => void): void {
+  const previous = material.onBeforeCompile, previousKey = material.customProgramCacheKey;
+  const baseKey = previousKey === THREE.Material.prototype.customProgramCacheKey ? () => previous.toString() : () => previousKey.call(material);
+  material.onBeforeCompile = (shader, renderer) => { previous.call(material, shader, renderer); edit(shader); };
+  material.customProgramCacheKey = () => `${baseKey()}:${key}`;
+}
+
+/** Canvas awnings: a woven cloth, darker and glossier when wet, glowing with the shop light under it rather than evenly. */
+export function realAwningShader(shader: RealShader): void {
+  shareOptions(shader);
+  shader.vertexShader = shader.vertexShader
+    .replace('void main() {', 'varying vec3 vRcWorld;\nvoid main() {')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRcWorld = (modelMatrix * vec4(transformed, 1.)).xyz;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', `${UNIFORMS_GLSL}varying vec3 vRcWorld;\n${RC_COMMON_GLSL}\nvoid main() {\n  float rcGlossOut = .05;`)
+    .replace('totalEmissiveRadiance += diffuseColor.rgb * clamp(cityNight, 0., 1.) * .25;', /* glsl */ `
+  {
+    // The weave (fades with distance), soiling along the valance, rain soaking the cloth.
+    vec2 w = vRcWorld.xz * 380. + vRcWorld.y * 380.;
+    float fine = 1. - smoothstep(.002, .006, length(fwidth(vRcWorld)));
+    diffuseColor.rgb *= 1. + fine * .08 * (rcNoise(w) - .5) - .12 * rcNoise(vRcWorld.xz * 1.7 + vRcWorld.y * 3.);
+    float wet = rcWeather.x * rcOpt2.z;
+    diffuseColor.rgb *= 1. - .3 * wet;
+    rcGlossOut = .05 + .25 * wet;
+    // Lit from the shop below and behind: the underside and the cloth's lower edge glow, the top less.
+    float under = gl_FrontFacing ? .35 : 1.;
+    totalEmissiveRadiance += diffuseColor.rgb * clamp(cityNight, 0., 1.) * .3 * under;
+  }`)
+    .replace('#include <opaque_fragment>', GLOSS_OUT);
+}
+
+/** Roof tiles and stone: wet in the rain (gloss into the alpha), otherwise as they were. */
+export function realWetShader(shader: RealShader, dry: number, wet: number): void {
+  shareOptions(shader);
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', `${UNIFORMS_GLSL}\nvoid main() {\n  float rcGlossOut = ${dry.toFixed(3)} + ${wet.toFixed(3)} * rcWeather.x * rcOpt2.z;`)
+    .replace('#include <opaque_fragment>', GLOSS_OUT);
+}
+
 function roomsTexture(url: string): { texture: THREE.Texture; ready: { value: number } } {
   const ready = { value: 0 };
   const texture = new ManagedTextureLoader().load(url, () => { ready.value = 1; }, undefined, () => undefined);
@@ -512,6 +575,10 @@ function roomsTexture(url: string): { texture: THREE.Texture; ready: { value: nu
 export function realCityMaterials(base: Readonly<Record<CityMaterialKey, THREE.Material>>, u: CityUniformSet, shopPeopleUrl?: string,
   root = import.meta.env.BASE_URL): Partial<Record<CityMaterialKey, THREE.Material>> {
   const rooms = roomsTexture(`${root}${REAL_CITY_ASSETS.rooms}`);
+  // The kept materials take their real-picture edits in place (this set is the real picture's own).
+  decorate(base.awning, 'real-awning-v1', realAwningShader);
+  decorate(base.roof, 'real-wet-v1', shader => realWetShader(shader, .04, .35));
+  decorate(base.stone, 'real-wet-v1', shader => realWetShader(shader, .02, .25));
   return {
     wall: realWall(u),
     glass: realGlass(u, rooms),
