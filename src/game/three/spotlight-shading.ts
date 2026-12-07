@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 
 const installed = new WeakSet<THREE.WebGLRenderer>();
-const decorators = new WeakMap<THREE.WebGLRenderer, (material: THREE.Material) => void>();
+/**
+ * Materials wrapped once for every installed renderer (round 26, PIPELINE): a race world has its own renderer, and a
+ * Settings change across real and not real builds a fresh world while module-level materials (the period city's, the
+ * shop interiors', the nature assets') are shared. A wrapper per renderer chained another layer and key suffix onto
+ * every shared material at each switch (a rebuilt pixel world compiled 8 more programs than the page's first) and kept
+ * the disposed renderers reachable from the materials.
+ */
+const materials = new WeakSet<THREE.Material>();
 const directCall = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
 const rectAreaCall = 'RE_Direct_RectArea( rectAreaLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
 /** Program cache suffix of the guarded light chunk. */
@@ -27,53 +34,8 @@ function guardLoop(source: string, marker: string, call: string, condition: stri
  * The condition is one uniform for the whole draw, so no fragments diverge.
  */
 export function installSpotlightEarlyOut(renderer: THREE.WebGLRenderer): void {
-  if (installed.has(renderer)) return;
-  const source = THREE.ShaderChunk.lights_fragment_begin;
-  // Retain Three's default shading if a future shader layout no longer matches.
-  const spots = guardLoop(source, '#if ( NUM_SPOT_LIGHTS > 0 )', directCall, 'directLight.visible');
-  if (spots === null) return;
-  const guarded = guardLoop(spots, '#if ( NUM_RECT_AREA_LIGHTS > 0 )', rectAreaCall, 'rectAreaLight.color != vec3( 0.0 )') ?? spots;
-  const shadowChunk = THREE.ShaderChunk.shadowmap_vertex;
-  const singleShadow = shadowChunk.replace('directionalShadowMatrix[ i ]', 'soraDirectionalShadow');
+  if (installed.has(renderer) || !chunks()) return;
   installed.add(renderer);
-
-  const materials = new WeakSet<THREE.Material>();
-  const decorate = (material: THREE.Material) => {
-    if (!(material as THREE.MeshStandardMaterial).isMeshStandardMaterial || materials.has(material)) return;
-    materials.add(material);
-    const compile = material.onBeforeCompile, key = material.customProgramCacheKey;
-    // Three's default key reads onBeforeCompile.toString(). Preserve the old
-    // hook's identity before replacing it; custom keys may remain dynamic.
-    const defaultKey = key === THREE.Material.prototype.customProgramCacheKey ? key.call(material) : undefined;
-    material.onBeforeCompile = function (shader, activeRenderer) {
-      compile.call(this, shader, activeRenderer);
-      if (activeRenderer === renderer) {
-        shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', guarded);
-        // Three uploads a mat4 array on every material refresh. Its single-matrix path skips
-        // an unchanged value, as on the race courses sharing one directional shadow map.
-        const shadows = shader.uniforms.directionalShadowMatrix;
-        if (shadows && singleShadow !== shadowChunk && shader.vertexShader.includes('#include <shadowmap_pars_vertex>')
-          && shader.vertexShader.includes('#include <shadowmap_vertex>')) {
-          shader.uniforms.soraDirectionalShadow = { get value() { return shadows.value[0]; } };
-          shader.vertexShader = shader.vertexShader
-            .replace('#include <shadowmap_pars_vertex>', `#include <shadowmap_pars_vertex>
-              #if NUM_DIR_LIGHT_SHADOWS == 1
-                uniform mat4 soraDirectionalShadow;
-              #endif`)
-            .replace('#include <shadowmap_vertex>', `#if NUM_DIR_LIGHT_SHADOWS == 1
-              ${singleShadow}
-              #else
-                #include <shadowmap_vertex>
-              #endif`);
-        }
-      }
-    };
-    material.customProgramCacheKey = function () {
-      return `${defaultKey ?? key.call(this)}:${LIGHT_EARLY_OUT_KEY}`;
-    };
-    material.needsUpdate = true;
-  };
-  decorators.set(renderer, decorate);
   const renderBufferDirect = renderer.renderBufferDirect;
   renderer.renderBufferDirect = function (...args) {
     // This public entry point precedes Three's program selection. Decorating
@@ -84,11 +46,62 @@ export function installSpotlightEarlyOut(renderer: THREE.WebGLRenderer): void {
   };
 }
 
+/** The guarded light chunk and the single-shadow vertex chunk, from Three's own (null if the layout no longer matches). */
+let guardedChunks: { guarded: string; shadowChunk: string; singleShadow: string } | null | undefined;
+function chunks() {
+  if (guardedChunks !== undefined) return guardedChunks;
+  const source = THREE.ShaderChunk.lights_fragment_begin;
+  // Retain Three's default shading if a future shader layout no longer matches.
+  const spots = guardLoop(source, '#if ( NUM_SPOT_LIGHTS > 0 )', directCall, 'directLight.visible');
+  if (spots === null) return guardedChunks = null;
+  const guarded = guardLoop(spots, '#if ( NUM_RECT_AREA_LIGHTS > 0 )', rectAreaCall, 'rectAreaLight.color != vec3( 0.0 )') ?? spots;
+  const shadowChunk = THREE.ShaderChunk.shadowmap_vertex;
+  return guardedChunks = { guarded, shadowChunk, singleShadow: shadowChunk.replace('directionalShadowMatrix[ i ]', 'soraDirectionalShadow') };
+}
+
+/** Wraps a standard material once; its guard applies when an installed renderer compiles it, never another one. */
+function decorate(material: THREE.Material): void {
+  const found = chunks();
+  if (!found || !(material as THREE.MeshStandardMaterial).isMeshStandardMaterial || materials.has(material)) return;
+  materials.add(material);
+  const { guarded, shadowChunk, singleShadow } = found;
+  const compile = material.onBeforeCompile, key = material.customProgramCacheKey;
+  // Three's default key reads onBeforeCompile.toString(). Preserve the old
+  // hook's identity before replacing it; custom keys may remain dynamic.
+  const defaultKey = key === THREE.Material.prototype.customProgramCacheKey ? key.call(material) : undefined;
+  material.onBeforeCompile = function (shader, activeRenderer) {
+    compile.call(this, shader, activeRenderer);
+    if (installed.has(activeRenderer)) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', guarded);
+      // Three uploads a mat4 array on every material refresh. Its single-matrix path skips
+      // an unchanged value, as on the race courses sharing one directional shadow map.
+      const shadows = shader.uniforms.directionalShadowMatrix;
+      if (shadows && singleShadow !== shadowChunk && shader.vertexShader.includes('#include <shadowmap_pars_vertex>')
+        && shader.vertexShader.includes('#include <shadowmap_vertex>')) {
+        shader.uniforms.soraDirectionalShadow = { get value() { return shadows.value[0]; } };
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <shadowmap_pars_vertex>', `#include <shadowmap_pars_vertex>
+            #if NUM_DIR_LIGHT_SHADOWS == 1
+              uniform mat4 soraDirectionalShadow;
+            #endif`)
+          .replace('#include <shadowmap_vertex>', `#if NUM_DIR_LIGHT_SHADOWS == 1
+            ${singleShadow}
+            #else
+              #include <shadowmap_vertex>
+            #endif`);
+      }
+    }
+  };
+  material.customProgramCacheKey = function () {
+    return `${defaultKey ?? key.call(this)}:${LIGHT_EARLY_OUT_KEY}`;
+  };
+  material.needsUpdate = true;
+}
+
 /** Decorate every standard material in `scene` now, so renderer.compile()
  * builds the same programs its draws will use (draws decorate lazily). */
 export function prepareSpotlightEarlyOut(renderer: THREE.WebGLRenderer, scene: THREE.Object3D): void {
-  const decorate = decorators.get(renderer);
-  if (!decorate) return;
+  if (!installed.has(renderer)) return;
   scene.traverse(object => {
     const material = (object as THREE.Mesh).material;
     if (material) for (const each of Array.isArray(material) ? material : [material]) decorate(each);
