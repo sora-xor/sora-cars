@@ -93,3 +93,43 @@ test('B7: a far lamp\'s wide glow holds its energy as it widens, so a far row\'s
   }
   halos.dispose();
 });
+
+test('C2: the real picture\'s autumn verges leave out the plate shrubs and keep every other plant where it was', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { compileStreetTrack } = await import('../scripts/lib/street-track-compiler');
+  const { streetRouteAuthoring } = await import('../scripts/lib/street-routes');
+  const { streetScene } = await import('../src/game/three/period-city/street-scenes');
+  const { createPeriodCityLayout } = await import('../src/game/three/period-city/layout');
+  const { CityMeshBuilder } = await import('../src/game/three/period-city/geometry');
+  const { buildStreet, REAL_VERGE } = await import('../src/game/three/period-city/street');
+  const { setPicture } = await import('../src/game/three/graphics');
+  const track = compileStreetTrack(JSON.parse(readFileSync(new URL(`../${streetRouteAuthoring('nara-1986').track}`, import.meta.url), 'utf8')));
+  const scene = streetScene('nara-1986')!, [start] = scene.street!.litter![0]!;
+  const poses = track.samples.map(s => ({ p: s.progressMm / 1000, x: -s.eastMm / 1000, z: s.northMm / 1000, y: s.elevationMm / 1000,
+    heading: -s.headingMicroturn * Math.PI * 2 / 1e6, width: s.halfWidthMm / 1000 }));
+  const nearest = (x: number, z: number) => poses.reduce((best, pose) => Math.hypot(pose.x - x, pose.z - z) < Math.hypot(best.x - x, best.z - z) ? pose : best);
+  const layout = createPeriodCityLayout({ length: track.lengthMm / 1000, circuit: false, poses }, { groundHeightAt: (x, z) => nearest(x, z).y - .2,
+    districtAt: () => 'forest', street: { footbridges: [], guides: [], litter: [[start, start + 600]] } });
+  const build = (shrubs: number) => {
+    REAL_VERGE.shrubs = shrubs;
+    const b = new CityMeshBuilder(0, 0); buildStreet(b, layout, start + 400, start + 480);
+    const meshes = b.finish(), count = (key: string) => meshes.get(key as never)?.toNonIndexed().getAttribute('position').count ?? 0;
+    return { ground: count('ground') / 3, leaves: Array.from(meshes.get('leaf' as never)!.toNonIndexed().getAttribute('position').array as Float32Array),
+      plants: [...b.flora] };
+  };
+  try {
+    setPicture('real');
+    assert.equal(REAL_VERGE.shrubs, 0, 'the real picture leaves them out by default');
+    const without = build(0), merged = build(1);
+    // About thirty triangles a shrub: dozens of shrubs in 80 m of autumn verge, all gone.
+    assert.ok(merged.ground - without.ground > 30 * 20, `${merged.ground - without.ground} triangles of plate shrubs left out`);
+    // Their random draws are still taken: the leaves and the modelled plants (the photographed bushes) do not move.
+    assert.ok(without.plants.length > 0);
+    assert.deepEqual(without.plants, merged.plants); assert.deepEqual(without.leaves, merged.leaves);
+    // The pixel picture draws them, whatever the real picture's option.
+    setPicture('pixel');
+    const pixel = build(0), pixelMerged = build(1);
+    assert.equal(pixel.ground, pixelMerged.ground); assert.equal(pixel.ground, merged.ground);
+    assert.deepEqual(pixel.leaves, pixelMerged.leaves); assert.deepEqual(pixel.plants, pixelMerged.plants);
+  } finally { REAL_VERGE.shrubs = 0; setPicture('pixel'); }
+});

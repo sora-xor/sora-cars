@@ -306,7 +306,7 @@ const SHRUB_TONES = ['#8f2a1a', '#b5461c', '#cf7a22', '#b8902c', '#6e4122', '#2d
  * darker than the shrub's own tone and turned its own way, so the art cells catch a speckled, lit-and-shaded mass as the
  * repaints paint undergrowth. Solid six-sided mounds read as faceted gems. About thirty triangles.
  */
-function shrub(b: CityMeshBuilder, random: () => number, x: number, y: number, z: number, radius: number, height: number): void {
+function shrub(b: CityMeshBuilder, random: () => number, x: number, y: number, z: number, radius: number, height: number, draw = true): void {
   const tone = SHRUB_TONES[Math.floor(random() * SHRUB_TONES.length)]!, normal = new THREE.Vector3(), across = new THREE.Vector3(), along = new THREE.Vector3();
   for (let n = 0; n < 14; n++) {
     // A point in the mound's upper half-ellipsoid, denser toward its middle; plates face mostly up and out.
@@ -317,10 +317,17 @@ function shrub(b: CityMeshBuilder, random: () => number, x: number, y: number, z
     const turn = random() * Math.PI, u = across.clone().multiplyScalar(Math.cos(turn) * size).addScaledVector(along, Math.sin(turn) * size);
     const v = across.clone().multiplyScalar(-Math.sin(turn) * size * .7).addScaledVector(along, Math.cos(turn) * size * .7);
     groundTone(b, tone, random, .55);
-    b.face('ground', [[cx - u.x, cy - u.y, cz - u.z], [cx - v.x, cy - v.y, cz - v.z], [cx + u.x, cy + u.y, cz + u.z], [cx + v.x, cy + v.y, cz + v.z]],
+    if (draw) b.face('ground', [[cx - u.x, cy - u.y, cz - u.z], [cx - v.x, cy - v.y, cz - v.z], [cx + u.x, cy + u.y, cz + u.z], [cx + v.x, cy + v.y, cz + v.z]],
       [normal.x, normal.y, normal.z]);
   }
 }
+/**
+ * Round 26 review (critique 3's C2), the real picture only: its verges leave out the plate shrubs (`shrubs` 0), whose
+ * flat orange plates read as chips and opaque diamonds among its photographed bushes (flora.ts buildBush), which carry
+ * those patches; their random draws are still taken, so every other plant stands where it did. 1 draws them, as merged
+ * (read when a chunk is built: PeriodCity.rebuild after a change). The other pictures always draw them.
+ */
+export const REAL_VERGE = { shrubs: 0 };
 /** Course frames and six-metre bank samples shared by the chunk's leaves, retaining walls and parapets. */
 function bankStations(layout: PeriodCityLayout) {
   const poses = new Map<number, ReturnType<typeof poseAt>>();
@@ -529,7 +536,7 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
         if (random() < .45) continue;
         const off = SHOULDER + .2 + random() * Math.min(5, reach - 1), x = side * (w + off), z = random() * 2 - 1;
         const y = verge(b, layout, roadY, x, z), radius = .35 + random() * .45;
-        if (y !== null && clear(off - radius)) shrub(b, random, x, y, z, radius, radius * (.9 + random() * .6));
+        if (y !== null && clear(off - radius)) shrub(b, random, x, y, z, radius, radius * (.9 + random() * .6), !real || REAL_VERGE.shrubs > 0);
       }
       // Low grass tufts carpet the bank beyond the shoulder, thickest near the road (the repaints' golden banks). Their own
       // stream, so the planting after them is unchanged.
