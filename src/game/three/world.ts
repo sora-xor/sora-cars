@@ -1944,6 +1944,8 @@ export class RaceWorld {
     const preparation = this.spotWarmups.get(this.warmSpotLayout);
     if (preparation && preparation.state !== 'ready') return;
     const player = cars[slot]; if (!player) return;
+    // The real picture's quality ladder times the whole WebGL frame from here (sky, probe, world, cars, post).
+    if (isRealPicture()) this.real.beginFrame();
     const at = poseAt(course, player.p), ahead = poseAt(course, player.p + 20);
     const reset = !Number.isFinite(this.lastProgress) || player.p < this.lastProgress - 5 || Math.abs(player.p - this.lastProgress) > 100;
     const dt = reset ? 1 : clamp(time - this.lastTime, 0, 0.1); this.lastTime = time; this.lastProgress = player.p;

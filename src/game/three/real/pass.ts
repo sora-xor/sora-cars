@@ -21,6 +21,11 @@ import {
 export interface RealPass {
   /** Prepare the active scene and the pass's own programs without drawing a frame. */
   prepare(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): Promise<void>;
+  /**
+   * The start of the race's WebGL frame (before the sky, the local probe and the rest of its GPU work): the quality
+   * ladder's GPU timer measures from here to the end of `render` (Codex review #4). Without the call it starts in render.
+   */
+  beginFrame(): void;
   /** Dimensions are physical output pixels. The caller owns camera projection. */
   render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): void;
   /** The cars (one group each): drawn as the pixel-art layer, never by the photorealistic world pass. */
@@ -224,6 +229,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const timer = renderer.extensions.has('EXT_disjoint_timer_query_webgl2')
     ? renderer.extensions.get('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } : null;
   const queries: WebGLQuery[] = [];
+  /** The query `beginFrame` started, ended by `render` (or dropped by the next beginFrame if render never came). */
+  let frameQuery: WebGLQuery | null = null;
   const controller = createScaleController({ steps: QUALITY_LADDER.map(rung => rung.scale), costs: QUALITY_LADDER.map(rung => rungCost(rung)) });
   let lastFrameAt = -1, rung: QualityRung = QUALITY_LADDER[0]!;
   /** The newest finished GPU time, once (null when none finished since the last call); a disjoint drops them all. */
@@ -547,6 +554,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   }
 
   return {
+    beginFrame() {
+      if (disposed) return;
+      if (frameQuery && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); gl.deleteQuery(frameQuery); }
+      frameQuery = compiling || pipelineOptions.scale > 0 ? null : beginTimer();
+    },
     async prepare(scene, camera, width, height, time) {
       if (disposed) return;
       // Run the exact frame with every draw replaced by an asynchronous compile, under the targets each draw uses.
@@ -575,7 +587,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       if (drawingBuffer.x !== outputWidth || drawingBuffer.y !== outputHeight || renderer.getPixelRatio() !== 1) {
         renderer.setDrawingBufferSize(outputWidth, outputHeight, 1);
       }
-      const query = compiling || pipelineOptions.scale > 0 ? null : beginTimer();
+      const query = frameQuery ?? (compiling || pipelineOptions.scale > 0 ? null : beginTimer());
+      frameQuery = null;
       try {
         renderer.xr.enabled = false;
         renderer.autoClear = false;
@@ -604,6 +617,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       fullscreen.dispose();
       for (const query of queries) gl.deleteQuery(query);
       queries.length = 0;
+      if (frameQuery && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); gl.deleteQuery(frameQuery); frameQuery = null; }
       for (const target of targets) target.dispose();
       shadowTarget.dispose();
       worldDepth.dispose();
