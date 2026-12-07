@@ -32,9 +32,11 @@ level and material).
   photograph's thinness, the crown's shell). The head lamps reach only the crown's outer shell. Lamps fade out toward the edge of the
   90 m reach and toward the first lamp left out of the set, so none switches on in one frame.
 - **The street's spill**: the lamp heads' and lit shop fronts' bounce (`world-gi.ts` emitters at LIGHT's levels and
-  reach) and LIGHT's night fill reach the leaves per vertex as they reach the ground (`spill` 1.5 of the ground's share,
+  reach) and LIGHT's night fill reach the leaves per vertex as they reach the ground (`spill` .25 of the ground's share,
   `spillInside` .25 of it inside the crown): the leaves facing a lamp or a lit shop front are warm green with their
   shapes showing, the thin ones glow toward it, wet ones glint, the far side falls to dark. Bark takes the same spill.
+  (`spill` was 1.5 before LIGHT's Tokyo night fill and its four-times lamp spill on the walls; LIGHT set .25 so a crown
+  matches the target's dark green, mean luma 32-44 against its 36: `output/r26/light/sweep/crowns1`.)
 - **Night sky**: at night the crowns take `ambient` (.45) of the sky's and the city glow's light, and their inside .4 of
   that, so a crown stands dark against the sky, lit where a lamp reaches it.
 - **Day**: leaves keep `leafColour` (.78) of the photographs' colour (clusters shot against white read too saturated in

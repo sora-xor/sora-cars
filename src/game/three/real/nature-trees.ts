@@ -68,9 +68,12 @@ export const natureOptions = realOptions('nature', {
   /**
    * Leaves and bark (not petals): the street's spill on them, as on the ground (world-gi.ts: the lamp heads' and lit shop
    * fronts' bounce at LIGHT's levels and reach, and the night fill), on the leaves facing it, glinting on wet leaves
-   * (0: none; 1: the ground's share).
+   * (0: none; 1: the ground's share). LIGHT's balance since its Tokyo night fill (.075, .08, .095 at full share) and its
+   * lamps' spill on the walls (four times world.ts's level): at 1.5 every crown at 0:0.95 stood an even yellow-green as
+   * by day, brighter than the lit shop fronts (crown luma 94-120 against the target's 36); at .25 a crown is dark green
+   * (32-44) with warm leaves only toward its lamp, the leaf shapes still read (output/r26/light/sweep/crowns1).
    */
-  spill: 1.5,
+  spill: .25,
   /** The share of the spill the inside of a crown keeps (the outer leaves take all of it). */
   spillInside: .25,
   /**
