@@ -203,3 +203,30 @@ test('disabling and disposing restores source layers and releases only instance-
   assert.equal(batch.group.children.length, 0);
   assert.equal(a.mesh.layers.mask, 5); assert.equal(b.mesh.layers.mask, 10);
 });
+
+test('source trees that draw nothing leave the scene walks between hideSources and the next update', () => {
+  const f = fixture(), plain = f.tree(-2, -10), lit = f.tree(2, -10), hidden = f.tree(0, -10);
+  // A tree that also carries something the renderer draws itself (a lamp) stays in the walks.
+  lit.group.add(new THREE.PointLight());
+  hidden.group.visible = false;
+  const batch = new TreeBatch([plain.group, lit.group, hidden.group]); f.scene.add(batch.group);
+  f.update(batch);
+  assert.equal(batch.holdsOnlySources(plain.group), true);
+  assert.equal(batch.holdsOnlySources(lit.group), false);
+  batch.hideSources();
+  assert.deepEqual([plain.group.visible, lit.group.visible, hidden.group.visible], [false, true, false]);
+  batch.hideSources();
+  batch.showSources();
+  assert.deepEqual([plain.group.visible, lit.group.visible, hidden.group.visible], [true, true, false],
+    'restores only what it hid, once, however often it was asked');
+  batch.hideSources();
+  f.update(batch);
+  assert.equal(plain.group.visible, true, 'the next update restores them first');
+  batch.hideSources();
+  batch.setEnabled(false);
+  assert.equal(plain.group.visible, true, 'switching the batch off restores them');
+  assert.equal(batch.holdsOnlySources(plain.group), false, 'and their meshes draw again');
+  batch.hideSources();
+  assert.equal(plain.group.visible, true);
+  batch.dispose();
+});

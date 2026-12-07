@@ -5,7 +5,7 @@ const decorators = new WeakMap<THREE.WebGLRenderer, (material: THREE.Material) =
 const directCall = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
 const rectAreaCall = 'RE_Direct_RectArea( rectAreaLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
 /** Program cache suffix of the guarded light chunk. */
-export const LIGHT_EARLY_OUT_KEY = 'sora-spotlight-early-out-v2';
+export const LIGHT_EARLY_OUT_KEY = 'sora-spotlight-early-out-v3';
 
 /** Guard the one call inside the loop that starts at `marker`; null if the layout no longer matches. */
 function guardLoop(source: string, marker: string, call: string, condition: string): string | null {
@@ -17,8 +17,28 @@ function guardLoop(source: string, marker: string, call: string, condition: stri
   return source.slice(0, start) + loop.replace(call, `if ( ${condition} ) { ${call} }`) + source.slice(end);
 }
 
+const spotFetch = 'spotLight = spotLights[ i ];';
+
+/**
+ * Wrap the rest of each spot light's loop body (direction, attenuation, cookie, shadow and BRDF) in `condition`; null if
+ * the layout no longer matches. Every later light loop writes `directLight` before reading it, so a skipped body
+ * leaves nothing behind.
+ */
+function guardSpotBody(source: string, condition: string): string | null {
+  const start = source.indexOf('#if ( NUM_SPOT_LIGHTS > 0 )');
+  const end = source.indexOf('#pragma unroll_loop_end', start);
+  if (start < 0 || end < 0) return null;
+  const loop = source.slice(start, end);
+  const fetch = loop.indexOf(spotFetch), close = loop.lastIndexOf('}');
+  if (loop.split(spotFetch).length !== 2 || close < fetch) return null;
+  const at = fetch + spotFetch.length;
+  return source.slice(0, start) + loop.slice(0, at) + ` if ( ${condition} ) {` + loop.slice(at, close) + '} ' + loop.slice(close)
+    + source.slice(end);
+}
+
 /** Skip the physical BRDF only when Three has already found exactly zero spot
- * illumination. The light's attenuation, cookies and shadows stay unchanged.
+ * illumination, and the whole light when its colour is exactly black. A lit
+ * light's attenuation, cookies and shadows stay unchanged.
  * This saves the many out-of-range street/shop/headlight fragment evaluations.
  *
  * Rect area lights get the same exact skip while their colour is zero: their
@@ -32,7 +52,11 @@ export function installSpotlightEarlyOut(renderer: THREE.WebGLRenderer): void {
   // Retain Three's default shading if a future shader layout no longer matches.
   const spots = guardLoop(source, '#if ( NUM_SPOT_LIGHTS > 0 )', directCall, 'directLight.visible');
   if (spots === null) return;
-  const guarded = guardLoop(spots, '#if ( NUM_RECT_AREA_LIGHTS > 0 )', rectAreaCall, 'rectAreaLight.color != vec3( 0.0 )') ?? spots;
+  // A black spot light (a late-day route's lamps by afternoon, a pool slot with no lamp near) contributes exactly
+  // nothing: skip its direction, attenuation, cookie and shadow as well, on one uniform for the whole draw (no
+  // fragments diverge).
+  const black = guardSpotBody(spots, 'spotLight.color != vec3( 0.0 )') ?? spots;
+  const guarded = guardLoop(black, '#if ( NUM_RECT_AREA_LIGHTS > 0 )', rectAreaCall, 'rectAreaLight.color != vec3( 0.0 )') ?? black;
   const shadowChunk = THREE.ShaderChunk.shadowmap_vertex;
   const singleShadow = shadowChunk.replace('directionalShadowMatrix[ i ]', 'soraDirectionalShadow');
   installed.add(renderer);
@@ -75,12 +99,14 @@ export function installSpotlightEarlyOut(renderer: THREE.WebGLRenderer): void {
   };
   decorators.set(renderer, decorate);
   const renderBufferDirect = renderer.renderBufferDirect;
-  renderer.renderBufferDirect = function (...args) {
+  renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
     // This public entry point precedes Three's program selection. Decorating
     // once here also covers asynchronously loaded and newly created materials,
     // without traversing the scene again or editing global ShaderChunk state.
-    decorate(args[3]);
-    return renderBufferDirect.apply(this, args);
+    // It runs for every draw (about 1,000 a race frame with the shadow and
+    // probe passes): fixed parameters and a direct call, no rest array and apply.
+    if ((material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && !materials.has(material)) decorate(material);
+    return renderBufferDirect.call(this, camera, scene, geometry, material, object, group);
   };
 }
 
