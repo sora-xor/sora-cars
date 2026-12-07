@@ -3,7 +3,8 @@ import * as THREE from 'three';
 /**
  * The real picture's air (round 26, LIGHT): the exp2 haze that dissolves the far city, plus a ground mist whose density
  * falls off with height (scale height MIST_HEIGHT), integrated analytically along each view ray. For a ray from the
- * camera (CAMERA_HEIGHT over the ground under it) rising dh over its length d:
+ * camera (hc over the ground under it: the chase camera's CAMERA_HEIGHT, the bumper's, the aerial view's) rising dh over
+ * its length d:
  *
  *   optical depth = rho0 * d * e^(-hc/H) * (1 - e^(-dh/H)) / (dh/H)
  *
@@ -12,13 +13,13 @@ import * as THREE from 'three';
  * Three's fog chunks are patched once, and only in a page that draws the real picture (`installRealFog`): the pixel and
  * clean pictures compile the stock chunks. The patch keeps three's exp2 and linear branches as they are and adds one
  * more, chosen by a sentinel no stock fog uses: a linear `THREE.Fog` whose `far` is negative (`RealFog`). Its `near`
- * carries the haze density (exp2, per metre) and `-far` the mist's density at the ground (per metre). Every other fog
- * draws exactly as before. Cost: one varying and a few ALU per fogged fragment.
+ * carries the haze density (exp2, per metre) and `-far` the mist's density at the camera's height (per metre: the
+ * ground's times e^(-hc/H), set on the CPU per frame). Every other fog draws exactly as before. Cost: one varying and a few ALU per fogged fragment.
  */
 export const MIST_HEIGHT = 6;
-/** The chase camera's height over the road (m): the mist's ground is taken under the camera. */
+/** The chase camera's height over the road (m), until the frame's own is known: the mist's ground is under the camera. */
 export const CAMERA_HEIGHT = 2.5;
-/** Deepest hollow (in scale heights below the camera's ground) the mist integral follows: valleys fill, never blow up. */
+/** Deepest hollow (in scale heights below the camera) the mist integral follows: valleys fill, never blow up. */
 const HOLLOW = 3;
 
 let installed = false;
@@ -44,7 +45,7 @@ export function installRealFog(): void {
 			float soraHaze = fogNear * vFogDepth;
 			float soraRise = max( ( vSoraFogHeight - cameraPosition.y ) / ${MIST_HEIGHT.toFixed(1)}, - ${HOLLOW.toFixed(1)} );
 			float soraPath = abs( soraRise ) > 1e-3 ? ( 1.0 - exp( - soraRise ) ) / soraRise : 1.0 - 0.5 * soraRise;
-			float soraMist = - fogFar * vFogDepth * ${Math.exp(-CAMERA_HEIGHT / MIST_HEIGHT).toFixed(4)} * soraPath;
+			float soraMist = - fogFar * vFogDepth * soraPath;
 			fogFactor = 1.0 - exp( - soraHaze * soraHaze - soraMist );
 		} else {
 			fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
@@ -54,19 +55,30 @@ export function installRealFog(): void {
 /** Whether the patch is in (the real fog's sentinel would draw as no fog at all without it). */
 export function realFogInstalled(): boolean { return installed; }
 
-/** The real picture's fog: `haze` (exp2 density per metre) and `mist` (ground density per metre); colour as any fog. */
+/**
+ * The real picture's fog: `haze` (exp2 density per metre), `mist` (ground density per metre) and the camera's height
+ * over the ground under it (m); colour as any fog.
+ */
 export class RealFog extends THREE.Fog {
+  private ground = 0;
+  private height = CAMERA_HEIGHT;
   constructor() { super(0x000000, 0, -1e-9); this.name = 'Real picture air'; }
   set haze(density: number) { this.near = Math.max(density, 0); }
   get haze(): number { return this.near; }
-  /** Kept strictly negative even with no mist: the sentinel selects the real branch. */
-  set mist(density: number) { this.far = -Math.max(density, 1e-9); }
-  get mist(): number { return -this.far; }
+  set mist(density: number) { this.ground = Math.max(density, 0); this.place(); }
+  get mist(): number { return this.ground; }
+  set cameraHeight(metres: number) { this.height = Number.isFinite(metres) ? Math.max(metres, 0) : CAMERA_HEIGHT; this.place(); }
+  get cameraHeight(): number { return this.height; }
+  /** The mist's density at the camera; kept strictly negative even with no mist: the sentinel selects the real branch. */
+  private place(): void { this.far = -Math.max(this.ground * Math.exp(-this.height / MIST_HEIGHT), 1e-9); }
 }
 
-/** The same transmittance on the CPU (tests, the halos): `rise` is the target's height over the camera (m). */
-export function airTransmittance(haze: number, mist: number, distance: number, rise: number): number {
+/**
+ * The same transmittance on the CPU (tests, the halos): `rise` is the target's height over the camera (m),
+ * `cameraHeight` the camera's over the ground under it.
+ */
+export function airTransmittance(haze: number, mist: number, distance: number, rise: number, cameraHeight = CAMERA_HEIGHT): number {
   const r = Math.max(rise / MIST_HEIGHT, -HOLLOW);
   const path = Math.abs(r) > 1e-3 ? (1 - Math.exp(-r)) / r : 1 - 0.5 * r;
-  return Math.exp(-((haze * distance) ** 2) - mist * distance * Math.exp(-CAMERA_HEIGHT / MIST_HEIGHT) * path);
+  return Math.exp(-((haze * distance) ** 2) - mist * distance * Math.exp(-cameraHeight / MIST_HEIGHT) * path);
 }

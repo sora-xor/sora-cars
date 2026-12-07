@@ -10,8 +10,11 @@ import { REAL_LATE_LAYER } from './late';
  * all but vanishes against the dark; a faint share of the sky's light keeps the nearest drops readable.
  *
  * World-anchored: every drop has a fixed seed in a box that wraps round a point ahead of the camera, three boxes for
- * three depth bands (near, middle, far), so the rain parallaxes and streams past at speed instead of sliding with the
- * lens. One instanced draw (two triangles a drop), additive into the HDR world before the tone map, depth tested.
+ * three depth bands (near, middle, far), each centred ahead by its own depth, so the rain parallaxes and streams past at
+ * speed instead of sliding with the lens. A fourth share of the drops is spent in small boxes round the lights the rain
+ * catches (lamp lenses, shop fronts, head-lamp beams), where drops are backlit against the dark: importance sampling,
+ * not more rain. Each drawn drop stands for the drops of its box's volume at one density (`representation`), so every
+ * box shows the same rain. One instanced draw (two triangles a drop), additive into the HDR world before the tone map, depth tested.
  * Splashes and ripples on the ground belong to ROAD; the head lamps' beams catch the rain here (as two of the lights).
  *
  * Cost: one draw, up to RAIN_DROPS instances (8 vertices of work each incl. the light loop over RAIN_LIGHTS), fragment
@@ -19,9 +22,27 @@ import { REAL_LATE_LAYER } from './late';
  */
 export const RAIN_DROPS = 3000;
 export const RAIN_LIGHTS = 16;
-/** The three bands' boxes (m): near streaks, the street's middle distance, the far rain in front of the towers. */
-const BANDS = [9, 26, 70] as const;
-const BAND_SHARE = [0.36, 0.38, 0.26] as const;
+/**
+ * The boxes (m): near streaks, the street's middle distance, the far rain in front of the towers, and the boxes round
+ * each of the first LIGHT_BOXES lights. Each depth band's box is centred AHEAD by that share of its own size.
+ */
+const BANDS = [9, 26, 70, 5] as const;
+const BAND_SHARE = [0.22, 0.3, 0.18, 0.3] as const;
+const BAND_AHEAD = 0.42;
+export const LIGHT_BOXES = 8;
+/**
+ * The rain's density in drawn-drop terms (visible drops per cubic metre; heavy rain carries a few hundred of all sizes),
+ * and the most drops one drawn streak may stand for (the middle and far bands reach it; beyond it the rain is the haze's).
+ */
+export const RAIN_DENSITY = 5, RAIN_REPRESENTATION_CAP = 60;
+
+/** How many drops of the rain's density one drawn drop of each box stands for (its volume over its drawn drops). */
+export function rainRepresentation(density = RAIN_DENSITY, drops = RAIN_DROPS): [number, number, number, number] {
+  return BANDS.map((box, band) => {
+    const count = Math.max(Math.round(drops * BAND_SHARE[band]!) / (band === 3 ? LIGHT_BOXES : 1), 1);
+    return Math.min(Math.max(density * box ** 3 / count, 0), RAIN_REPRESENTATION_CAP);
+  }) as [number, number, number, number];
+}
 
 /**
  * A light the rain catches: position, colour, intensity (cd) and its beam: `direction` (unit, where it shines) and
@@ -37,11 +58,14 @@ export class RealRain {
   private readonly beams = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector4(0, -1, 0, -1));
   readonly uniforms = {
     rainCentre: { value: new THREE.Vector3() },
+    rainForward: { value: new THREE.Vector3(0, 0, -1) },
+    rainRepresentation: { value: new THREE.Vector4(...rainRepresentation()) },
+    rainBoxCount: { value: 0 },
     rainTime: { value: 0 },
     rainFall: { value: new THREE.Vector3(0, -8.5, 0) },
     rainCameraVelocity: { value: new THREE.Vector3() },
     rainShutter: { value: 1 / 90 },
-    rainBox: { value: new THREE.Vector3(...BANDS) },
+    rainBox: { value: new THREE.Vector4(...BANDS) },
     rainAmount: { value: 0 },
     rainViewport: { value: new THREE.Vector2(1920, 1080) },
     rainLights: { value: this.lights },
@@ -84,7 +108,9 @@ export class RealRain {
       transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
       vertexShader: /* glsl */ `
         attribute vec4 rainSeed;
-        uniform vec3 rainCentre, rainFall, rainCameraVelocity, rainBox;
+        uniform vec3 rainCentre, rainForward, rainFall, rainCameraVelocity;
+        uniform vec4 rainBox, rainRepresentation;
+        uniform int rainBoxCount;
         uniform float rainTime, rainShutter, rainAmount, rainFog, rainGain, rainWidth;
         uniform vec2 rainViewport;
         uniform vec4 rainLights[${RAIN_LIGHTS}];
@@ -97,8 +123,16 @@ export class RealRain {
         varying float vSide;
         void main() {
           int band = int(rainSeed.w);
-          float box = band == 0 ? rainBox.x : band == 1 ? rainBox.y : rainBox.z;
+          float box = rainBox[band], represents = rainRepresentation[band];
           float jitter = fract(rainSeed.w);
+          // The box's centre: ahead of the camera by its depth, or round its light (in the light's beam, half a box on).
+          vec3 centre = rainCentre + rainForward * box * ${BAND_AHEAD.toFixed(2)};
+          int slot = int(fract(jitter * 13.71) * ${LIGHT_BOXES.toFixed(1)});
+          if (band == 3) {
+            if (slot >= rainBoxCount) { gl_Position = vec4(2., 2., 2., 1.); vLight = vec3(0.); vSide = 0.; return; }
+            vec4 aim = rainLightBeams[slot];
+            centre = rainLights[slot].xyz + (aim.w > -.99 ? aim.xyz * box * .5 : vec3(0.));
+          }
           // Rain rate: drops beyond the amount are not drawn (collapsed off screen).
           if (jitter > rainAmount) { gl_Position = vec4(2., 2., 2., 1.); vLight = vec3(0.); vSide = 0.; return; }
           // Each drop falls at its own speed (terminal velocity 6-9 m/s for 1-3 mm drops); the wind's drift is integrated
@@ -106,7 +140,7 @@ export class RealRain {
           float speed = .8 + .35 * fract(jitter * 7.31);
           vec3 fall = vec3(rainFall.x, rainFall.y * speed, rainFall.z);
           vec3 seeded = rainSeed.xyz * box + vec3(0., rainFall.y * speed * rainTime, 0.) + rainWind;
-          vec3 world = rainCentre + mod(seeded - rainCentre, box) - .5 * box;
+          vec3 world = centre + mod(seeded - centre, box) - .5 * box;
           // The streak: where the drop is and where it was, relative to the camera, during the exposure.
           vec3 relative = fall - rainCameraVelocity;
           vec4 head = projectionMatrix * viewMatrix * vec4(world, 1.);
@@ -145,10 +179,11 @@ export class RealRain {
           // The exposure spreads the drop's light along its streak: the drop's area over the streak's drawn area (the
           // cross profile keeps .6 of a full-width quad), so a fast or far streak is fainter per pixel and no floor
           // makes energy.
-          float coverage = min(1., 3.14159 * width * width / (4. * max(1., width) * (streak + 1.) * .6));
+          // (The drawn length is the true streak plus the half pixel padded at each end.)
+          float coverage = min(1., 3.14159 * width * width / (4. * max(1., width) * (length(along) + 1.) * .6));
           float air = exp(-pow(rainFog * distance, 2.));
           float near = smoothstep(1., 2.5, distance);
-          vLight = (light + rainAmbient) * rainGain * coverage * air * near;
+          vLight = (light + rainAmbient) * rainGain * represents * coverage * air * near;
         }`,
       fragmentShader: /* glsl */ `
         varying vec3 vLight;
@@ -189,8 +224,9 @@ export class RealRain {
     this.lastCamera.copy(camera.position);
     u.rainCameraVelocity.value.copy(this.velocity);
     camera.getWorldDirection(this.forward);
-    // The boxes wrap round a point ahead of the camera, so few drops are spent behind it.
-    u.rainCentre.value.copy(camera.position).addScaledVector(this.forward, BANDS[0] * 0.3);
+    // The depth bands' boxes wrap round points ahead of the camera (the shader centres each by its size).
+    u.rainCentre.value.copy(camera.position);
+    u.rainForward.value.copy(this.forward);
     u.rainTime.value = still ? 0 : time;
     u.rainFall.value.set(wind.x, -8.2, wind.z);
     // The wind's drift so far (integrated, so a gust bends the streaks without teleporting the drops).
@@ -206,6 +242,7 @@ export class RealRain {
       count++;
     }
     u.rainLightCount.value = count;
+    u.rainBoxCount.value = Math.min(count, LIGHT_BOXES);
     u.rainAmbient.value.copy(ambient);
     u.rainFog.value = fogDensity;
     u.rainGain.value = gain;

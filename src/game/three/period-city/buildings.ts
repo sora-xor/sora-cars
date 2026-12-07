@@ -8,7 +8,7 @@ import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-s
 import { poolBays, poolKerb, poolRuns, shopPool, shopPools, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { isRealPicture } from '../graphics';
-import { REAL_VENDING_FRONTS, realTilePrint } from '../real/city';
+import { REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_VENDING_FRONTS, realTilePrint } from '../real/city';
 import { suiteRuns, suiteSeed, windowSuites } from './window-suites';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
@@ -238,7 +238,9 @@ function shell(x: Context, f: Facade, w: number, d: number, h: number, roof = tr
     const board = pickSign(x.b.signs, 'board', random);
     b.print = x.lot.warehouseFlankName ? signPrint('fascia', signIndex('fascia', '三栄倉庫')) : signPrint('board', board);
     b.colour.copy(ENAMEL_SIGN);
+    if (isRealPicture()) b.colour.setRGB(...REAL_FLOODLIT_SIGN); // Real picture: lit by its own floodlights.
     b.side('sign', toward * (w / 2 + .03), d / 2 - aw / 2, d / 2 + aw / 2, y, y + ah, toward);
+    if (isRealPicture()) realFloodlights(b, toward * (w / 2 + .03), d / 2 - aw / 2, d / 2 + aw / 2, y + ah, ah, toward);
     advertised = { side: toward, z0: d / 2 - aw / 2, z1: d / 2 + aw / 2, y0: y, y1: y + ah };
   }
   // Japanese flanks are mostly blank; a few stair and toilet windows. A low block draws its own grid instead: these keep
@@ -292,6 +294,23 @@ function lowFlankGrid(x: Context, f: Facade, w: number, d: number, h: number, ke
  * shed's flank at Nikkō's start filled a fifth of the frame (finish pass, round ten). Chosen by the lot's own seed,
  * so the building and its street life are as they were. Where a neighbour stands against the flank they are hidden.
  */
+/**
+ * Real picture: the floodlights over a painted flank board (real/city.ts REAL_FLOODLIGHTS, whose light the board's shader
+ * draws): steel arms out from the wall over its top edge, a lamp head on each. No draws of the lot's streams.
+ */
+function realFloodlights(b: CityMeshBuilder, face: number, z0: number, z1: number, top: number, height: number, toward: -1 | 1): void {
+  const keep = b.colour.clone(), n = Math.round((z1 - z0) / height) * REAL_FLOODLIGHTS.perHeight;
+  const out = toward * REAL_FLOODLIGHTS.out * height, y = top + REAL_FLOODLIGHTS.lift * height;
+  for (let i = 0; i < n; i++) {
+    const z = z0 + (z1 - z0) * (i + .5) / n;
+    b.colour.set('#2c2c30');
+    b.box('metal', Math.min(face, face + out), Math.max(face, face + out), y + .06, y + .1, z - .025, z + .025, 'b');
+    b.box('metal', Math.min(face, face + out * .3), Math.max(face, face + out * .3), top - .05, y + .1, z - .02, z + .02, 'b');
+    b.colour.set('#ffd9a0');
+    b.box('lamp', face + out - .11, face + out + .11, y - .08, y + .06, z - .13, z + .13, 't'); // its lens faces down
+  }
+  b.colour.copy(keep);
+}
 /** The vertex colour that marks a sign face as enamel or paint on a wall, not a lit box (materials.ts: it keeps little light of its own). */
 const ENAMEL_SIGN = new THREE.Color(0, 0, 1);
 function tinSigns(x: Context, w: number, d: number, h: number): void {
@@ -593,6 +612,7 @@ function shopClutter(x: Context, w: number): void {
       if (board < 0) continue;
       b.colour.set('#3a3632'); b.box('metal', px - .3, px + .3, 0, .08, z - .2, z + .2);
       b.print = printSlice(signPrint('vertical', board), .2, .8); b.colour.set('#f0ece2');
+      if (isRealPicture()) b.colour.copy(ENAMEL_SIGN); // A painted board: lit by the street, not from within.
       b.face('sign', [[px - .27, .08, z - .12], [px + .27, .08, z - .12], [px + .27, 1.05, z + .02], [px - .27, 1.05, z + .02]], [0, .14, -.99]);
     }
   }
@@ -2047,6 +2067,7 @@ function warehouse(x: Context): void {
     // allows at its own proportions (review of round 22). `shedSignAbove` 0 keeps it across the doors.
     const across = Math.min(w * .35, 7), above = Math.min(across, h - .3 - SHED_CANOPY_TOP);
     b.colour.set('#d8d2c8');
+    if (isRealPicture()) b.colour.copy(ENAMEL_SIGN); // Paint on the shed: lit by the street, not from within.
     if (art22() && detail && shedSignAbove.value > 0 && above > .6) b.front('sign', -above, above, h - .3 - above, h - .3, -.1);
     else b.front('sign', -across, across, h - .4 - across, h - .4, -.1);
     b.colour.copy(shade(sheet, .85)); b.gableRoof('roof', -w / 2, w / 2, 0, d, h, 1.6, .3);

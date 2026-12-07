@@ -1,4 +1,3 @@
-const PIXEL_FINISH_KEY = 'sora-cars:pixel-finish:v1';
 const PICTURE_KEY = 'sora-cars:picture:v1';
 
 /**
@@ -25,8 +24,6 @@ export function getPicture(): Picture {
     if (isPicture(query)) return picture = query;
     const saved = window.localStorage.getItem(PICTURE_KEY);
     if (isPicture(saved)) return picture = saved;
-    const finish = window.localStorage.getItem(PIXEL_FINISH_KEY);
-    if (finish === 'true' || finish === 'false') return picture = finish === 'true' ? 'pixel' : 'clean';
   } catch { /* The picture controls also work without browser storage. */ }
   return picture = 'pixel';
 }
@@ -35,7 +32,6 @@ export function setPicture(next: Picture): void {
   picture = next;
   try {
     window.localStorage.setItem(PICTURE_KEY, next);
-    if (next !== 'real') window.localStorage.setItem(PIXEL_FINISH_KEY, String(next === 'pixel'));
   } catch { /* Keep the choice for this visit when storage is unavailable. */ }
 }
 

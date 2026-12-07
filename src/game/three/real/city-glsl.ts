@@ -114,21 +114,24 @@ RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float 
 export const RC_ROOM_GLSL = /* glsl */ `
 vec4 rcRoomAtlas(vec2 cell, vec2 at, float lod) {
   // A back-wall cell of the 4 x 4 atlas, inside a small margin (the gutters are cut away by the build).
-  vec2 uv = (cell + vec2(.02) + clamp(at, 0., 1.) * .96) / 4.;
-  return textureLod(rcRooms, vec2(uv.x, 1. - uv.y), lod);
+  // Rows counted from the atlas's top; the texture's v runs up (flipY), as \`at\` does (floor 0, ceiling 1).
+  vec2 uv = (vec2(cell.x, 3. - cell.y) + vec2(.02) + clamp(at, 0., 1.) * .96) / 4.;
+  return textureLod(rcRooms, uv, lod);
 }
 vec3 rcRoom(vec3 o, vec3 d, vec2 dims, float seed, float kind, vec3 light, float mpp, float distanceM, out vec3 albedoOut) {
   bool office = kind > .5 && kind < 1.5, lobby = kind > 3.5, home = kind < .5;
   float h1 = fract(seed * 517.37 + .13), h2 = fract(seed * 911.71 + .57), h3 = fract(seed * 263.9 + .71);
   // The room's box (m, the pane's lower left at the origin): wider than the pane, floor under the sill, ceiling over the head.
   float sill = lobby ? .05 : dims.y > 1.85 ? .08 : .88;
-  float x0 = -(office ? 1.4 : lobby ? 2.2 : .45), x1 = dims.x - x0;
+  // An office is open plan: it runs on past the pane (its photographs repeat every 4.5 m along it), so a driving view
+  // down the facade looks along the floor into the depth, not at a plaster wall beside each pane.
+  float x0 = -(office ? 4.2 : lobby ? 2.2 : .45), x1 = dims.x - x0;
   float y0 = -sill, y1 = dims.y + (office ? .42 : lobby ? .7 : .3);
   float D = office ? 5.6 + 1.6 * h3 : lobby ? 7. : 3.4 + .8 * h3;
-  vec3 inv = 1. / max(abs(d), vec3(1e-4)) * sign(d + 1e-9);
-  float tx = (d.x > 0. ? x1 - o.x : x0 - o.x) * inv.x;
-  float ty = (d.y > 0. ? y1 - o.y : y0 - o.y) * inv.y;
-  float tz = (D - o.z) * inv.z;
+  // A ray parallel to a pair of walls never meets them (the back wall bounds it).
+  float tz = (D - o.z) / max(d.z, 1e-4);
+  float tx = d.x > 1e-5 ? (x1 - o.x) / d.x : d.x < -1e-5 ? (x0 - o.x) / d.x : tz;
+  float ty = d.y > 1e-5 ? (y1 - o.y) / d.y : d.y < -1e-5 ? (y0 - o.y) / d.y : tz;
   float t = min(tx, min(ty, tz));
   vec3 p = o + d * t;
   float aa = mpp * (distanceM + t) / max(distanceM, .01);
@@ -138,8 +141,10 @@ vec3 rcRoom(vec3 o, vec3 d, vec2 dims, float seed, float kind, vec3 light, float
   if (t == tz) {
     // The back wall: the photographic atlas (offices rows 0-1, homes rows 2-3), its width spread over the room's.
     vec2 cell = vec2(floor(h1 * 4.), home ? 2. + step(.5, h2) : step(.5, h2));
-    vec2 at = vec2((p.x - x0) / (x1 - x0), (p.y - y0) / (y1 - y0));
-    float lod = log2(max(aa * 380. / max(x1 - x0, .5), 1.));
+    float span = office ? 4.5 : x1 - x0, bay = floor((p.x - x0) / span);
+    if (office) cell.x = mod(cell.x + bay, 4.);
+    vec2 at = vec2((p.x - x0 - bay * span) / span, (p.y - y0) / (y1 - y0));
+    float lod = log2(max(aa * 380. / max(span, .5), 1.));
     alb = rcRoomsReady > .5 ? rcRoomAtlas(cell, at, lod).rgb * .9 : vec3(.45, .42, .38);
     fall = 1.;
   } else if (t == ty && d.y > 0.) {
@@ -164,8 +169,16 @@ vec3 rcRoom(vec3 o, vec3 d, vec2 dims, float seed, float kind, vec3 light, float
     alb = (home ? vec3(.42, .36, .22) : vec3(.2, .22, .2)) * (1. - .2 * step(.47, max(g.x, g.y)));
     fall = .8;
   } else {
-    // A side wall: painted plaster; offices steel cabinets along its foot, homes a tansu.
+    // A side wall: painted plaster; offices steel cabinets along its foot, homes a tansu. Seen at a driving angle a near
+    // room is mostly side wall: there it shows another of the atlas's photographs (shelves, a calendar, a doorway)
+    // along its depth, a little darker than the back wall.
     alb = home ? vec3(.62, .55, .44) : vec3(.6, .6, .56);
+    float wallPhoto = rcRoomsReady > .5 ? 1. - smoothstep(.02, .045, aa) : 0.;
+    if (wallPhoto > 0.) {
+      vec2 cell2 = vec2(floor(fract(h1 + .5 + (d.x > 0. ? .25 : 0.)) * 4.), home ? 2. + step(.5, fract(h2 + .5)) : step(.5, fract(h2 + .5)));
+      vec2 at2 = vec2(clamp(p.z / D, 0., 1.), (p.y - y0) / (y1 - y0));
+      alb = mix(alb, rcRoomAtlas(cell2, at2, log2(max(aa * 380. / max(D, .5), 1.))).rgb * .8, wallPhoto);
+    }
     float tall = office ? 1.1 : .9;
     float cabinet = step(p.y, y0 + tall) * step(.6, p.z) * step(p.z, D - .5);
     float drawers = 1. - .4 * (1. - smoothstep(.01, .01 + aa, abs(fract((p.y - y0) / .37) - .5) * .37 - .17));

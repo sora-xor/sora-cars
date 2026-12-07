@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { SHOP_TILES, SHOP_TILE_GRID } from '../src/game/three/period-city/shop-tiles';
 import { SHOP_ROOM_KINDS } from '../src/game/three/period-city/shop-rooms';
 import {
-  REAL_CITY_ASSETS, REAL_CITY_GLOSS, REAL_SHOP_KINDS, realAwningShader, realCity, realNeonShader, realSkyline, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
+  REAL_CITY_ASSETS, REAL_CITY_GLOSS, REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_SHOP_KINDS, realAwningShader, realCity, realNeonShader, realSkyline, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
   type CityUniformSet, type RealShader,
 } from '../src/game/three/real/city';
 import { realGlossFragment } from '../src/game/three/real/gloss';
@@ -33,12 +33,12 @@ test('every real material edit lands in three\'s physical program (no silent mis
   const cases: [string, (shader: RealShader) => void, string[]][] = [
     ['wall', s => realWallShader(s, uniforms(), null), ['rcFinish(rcM', 'rcBump(-vViewPosition', 'rcEmitters(vRcWorld', 'roughnessFactor = rcRough', 'vRcPattern = cityPattern']],
     ['glass', s => realGlassShader(s, uniforms(), { texture: null, ready: { value: 0 } }), ['rcRoom(o, dir', 'vRcWindow = cityWindow', 'normal = normalize(normal + (rcTn']],
-    ['shop', s => realShopShader(s, uniforms(), null, { value: 0 }), ['RS_KIND[srTile]', 'rsRadiance', 'roughnessFactor = mix(.04', 'rsRoom = rsBoutique(map',
+    ['shop', s => realShopShader(s, uniforms(), null, { value: 0 }), ['RS_KIND[srTile]', 'rsRadiance', 'mix(.04, rsTimber > .5 ? .7 : .38, rsFrame)', 'float rsShut = srTile ==', 'rsRoom = rsBoutique(map',
       `rsShowpiece = srTile == ${SHOP_TILES.findIndex(t => t.id === 'mannequins')} ? 1. : 0.`, 'rsShowpiece > .5 ? rcOpt4.z : cityShopRoom.y', 'max(rsMid, rsMullions)']],
-    ['sign', s => realSignShader(s, uniforms()), ['tubes = .8', 'vRcWorld = (modelMatrix']],
+    ['sign', s => realSignShader(s, uniforms()), ['tubes = .8', 'vRcWorld = (modelMatrix', 'level = rcOpt5.y * rcFlood(cell.xy, cell.z)']],
     ['metal', s => realMetalShader(s), ['roughnessFactor = mix(.45']],
     ['awning', s => realAwningShader(s), ['rcGlossOut = .05']],
-    ['neon', s => { neonSource(s); realNeonShader(s); }, ['rcOpt4.w, smoothstep(.5, .95', 'vec3 tube = texture2D(emissiveMap, vEmissiveMapUv).rgb']],
+    ['neon', s => { neonSource(s); realNeonShader(s); }, ['rcOpt4.w, smoothstep(.5, .95', 'max(emissiveColor.r, max(emissiveColor.g, emissiveColor.b))']],
   ];
   for (const [name, edit, markers] of cases) {
     const shader = physical();
@@ -96,4 +96,30 @@ test('the far towers take the night haze, and their lights dim through it; by da
   realSkyline(day, new THREE.Color(1, 1, 1), 1);
   assert.deepEqual(day.toArray(), [.3, .2, .4]);
   realLight.haze.setRGB(0, 0, 0);
+});
+
+test('a flood-lit board: its own marker, its lamps normalised to a mean of 1 over the board (the GLSL constants)', () => {
+  assert.notDeepEqual([...REAL_FLOODLIT_SIGN], [0, 0, 1]);
+  assert.notDeepEqual([...REAL_FLOODLIT_SIGN], [1, 1, 1]);
+  const shader = physical();
+  realSignShader(shader, uniforms());
+  const norm = /aspect < 3\. \? ([\d.]+) : ([\d.]+)/.exec(shader.fragmentShader);
+  assert.ok(norm, 'rcFlood normalises per aspect');
+  const { out, lift, aim, perHeight } = REAL_FLOODLIGHTS;
+  const flood = (cx: number, cy: number, aspect: number) => {
+    const ay = aim - 1 - lift, az = -out, al = Math.hypot(ay, az), n = aspect * perHeight;
+    let e = 0;
+    for (let i = 0; i < n; i++) {
+      const lx = (i + .5) / n * aspect - cx * aspect, ly = 1 + lift - cy, r2 = lx * lx + ly * ly + out * out, r = Math.sqrt(r2);
+      e += Math.max((-ly * ay - out * az) / al / r, 0) ** 3 * (out / r) / r2;
+    }
+    return e;
+  };
+  for (const [aspect, k] of [[2, Number(norm[1])], [4, Number(norm[2])]] as const) {
+    let sum = 0, count = 0;
+    for (let i = 0; i < 80; i++) for (let j = 0; j < 40; j++) { sum += flood((i + .5) / 80, (j + .5) / 40, aspect); count++; }
+    assert.ok(Math.abs(sum / count * k - 1) < .02, `aspect ${aspect}: mean ${(sum / count * k).toFixed(3)}`);
+    // Bright near the lamps, falling across the ink: the top fifth at least three times the foot.
+    assert.ok(flood(.5 / aspect / perHeight, .85, aspect) > 3 * flood(.5 / aspect / perHeight, .05, aspect));
+  }
 });

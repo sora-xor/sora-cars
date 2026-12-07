@@ -13,6 +13,9 @@
 //   node scripts/real-picture-perf.mjs --url http://127.0.0.1:5201 --scene tokyo:0:0.95 --toggles null,ssr,bloom
 //     [--frames 160] [--out dir] [--tag name] [--step 0.25] [--span 12] [--size 1920x1080] [--file my-toggles.mjs]
 //     [--query picture=real] [--rain 0..1 (street scenes' rain; the hero is night rain: --rain 1)]
+//     [--drive <to lap>:<km/h>] (after the toggles: a moving replay from the scene's lap to <to lap> at that speed, one
+//     drawn frame per animation frame, every frame timed; reports median and p95 of GPU time and of the frame interval,
+//     the share over 16.7 ms, per third of the drive; e.g. --scene tokyo:0:0.25 --drive 0.95:100 --toggles '')
 //
 // Built-in toggles (see TOGGLES below; --file adds or overrides): null (a = b: the noise floor), clean (real -> the
 // clean picture's cinematic pass), pixel (real -> the pixel picture), post (every pipeline stage after the world off), ssr, bloom, aa, cars, scale90,
@@ -20,7 +23,7 @@
 // { name: { a: 'js', b: 'js', note } }: each string runs in the page with (world, T) before every frame of its state;
 // `T.real(area, values)` = window.__soraReal.configure, `T.main(fn)` runs fn just before the world's main render
 // and undoes what it returns after it, `T.hide(pred)` hides matching objects for one frame.
-// Wrap every run in /Users/takemiyamakoto/dev/sora-cars/tmp/dec05/capture-lock.sh.
+// Wrap every run: /Users/takemiyamakoto/dev/sora-cars/tmp/dec05/capture-lock.sh perl -e 'alarm 480; exec @ARGV' node ...
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -28,9 +31,13 @@ import { launchChromium } from './lib/browser-launch.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cfg = { url: 'http://127.0.0.1:5201', out: resolve(here, '../output/r26/perf'), scene: 'tokyo:0:0.95', size: '1920x1080', toggles: 'null',
-  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0' };
+  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0', drive: '' };
 const P = values => `T.real('pipeline', ${JSON.stringify(values)});`;
-const BASE = P({ scale: 1, aa: 1, ssr: 1, bloom: 0.07, grain: 0.012, vignette: 0.22, ssrSteps: 28 });
+// Every frame first returns EVERY area's options to the values they had when the toggle started (the registered
+// defaults, or what --pre set), then runs its state's code; so BASE needs no values of its own, and a variant's change
+// can never leak into its baseline (Codex's m1b review: the old BASE omitted cars: 1, so after the first b frame the
+// baseline kept the frozen car layer).
+const BASE = '';
 /** Built-in toggles of the real picture (a = its default frame unless noted). */
 const TOGGLES = {
   null: { a: BASE, b: BASE, note: 'a = b: the measurement floor' },
@@ -41,7 +48,7 @@ const TOGGLES = {
   steps16: { a: BASE, b: P({ ssrSteps: 16 }), note: 'reflection march 28 -> 16 steps' },
   bloom: { a: BASE, b: P({ bloom: 0 }), note: 'bloom chain' },
   aa: { a: BASE, b: P({ aa: 0 }), note: 'world edge filter' },
-  cars: { a: BASE, b: `${BASE} T.real('pipeline', { cars: 0 });`, note: 'car layer render + composite lookups' },
+  cars: { a: BASE, b: P({ cars: 0 }), note: 'car layer render + composite lookups (check the draws a/b column differs)' },
   scale90: { a: BASE, b: P({ scale: 0.9 }), note: 'world at 90% linear' },
   scale75: { a: BASE, b: P({ scale: 0.75 }), note: 'world at 75% linear' },
   scale50: { a: BASE, b: P({ scale: 0.5 }), note: 'world at 50% linear' },
@@ -74,13 +81,15 @@ try {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); else if (m.text().startsWith('perf ')) say('# ' + m.text()); });
   await page.addInitScript(() => { performance.setResourceTimingBufferSize(100000); window.__nativeRaf = window.requestAnimationFrame.bind(window); });
   await page.routeWebSocket(target => target.host === new URL(url).host, socket => socket.send(JSON.stringify({ type: 'connected' })));
-  await page.goto(`${url}/?${cfg.query}${scene.route ? `#/street/${scene.route}` : ''}`, { waitUntil: 'domcontentloaded', timeout: 600000 });
-  await page.waitForFunction(() => window.soraCars && window.render_game_to_text && window.advanceTime && document.fonts.status === 'loaded', null, { timeout: 900000 });
+  await page.goto(`${url}/?${cfg.query}${scene.route ? `#/street/${scene.route}` : ''}`, { waitUntil: 'domcontentloaded', timeout: 240000 });
+  await page.waitForFunction(() => window.soraCars && window.render_game_to_text && window.advanceTime && document.fonts.status === 'loaded', null, { timeout: 300000 });
   await page.evaluate(arcade => { window.advanceTime(0); if (arcade !== undefined) { window.soraCars.setTrack(arcade); window.soraCars.startPractice(); } }, scene.arcade);
+  // Fail fast (the capture lock is shared): a scene that failed to prepare throws; at most 7 minutes to ready.
   await page.waitForFunction(street => {
     const s = JSON.parse(window.render_game_to_text());
+    if (s.graphics.status === 'failed' || s.street?.phase === 'error') throw new Error('scene failed to prepare: ' + (s.graphics.message ?? s.street?.message ?? ''));
     return s.graphics.status === 'ready' && !s.graphics.preparing && (street ? s.mode === 'street' && s.street?.phase === 'ready' : s.mode === 'race');
-  }, !!scene.route, { timeout: 1200000, polling: 250 });
+  }, !!scene.route, { timeout: 420000, polling: 250 });
   if (scene.route) await page.locator('[data-action="street-start"]').click();
   await page.keyboard.down('ArrowUp');
   await page.evaluate(street => {
@@ -171,6 +180,8 @@ try {
     const run = async (toggle, frames, warm) => {
       const fn = code => code ? new Function('world', 'T', code) : () => {};
       const a = fn(toggle.a), b = fn(toggle.b);
+      const baseline = window.__soraReal?.options?.() ?? {};
+      const restore = () => { for (const [area, values] of Object.entries(baseline)) window.__soraReal.configure(area, values); };
       if (toggle.setup) await new (Object.getPrototypeOf(async function () {}).constructor)('world', 'T', toggle.setup)(world, T);
       const records = [];
       for (let i = -warm; i < frames; i++) {
@@ -179,6 +190,7 @@ try {
         // toggle then read 1.15 ms [0.25, 2.61]).
         const variant = ((i + 4000) & 3) === 1 || ((i + 4000) & 3) === 2;
         T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null;
+        restore();
         (variant ? b : a)(world, T);
         poll();
         renderer.info.reset();
@@ -196,11 +208,40 @@ try {
         // A variant that needs new programs: wait out the world's (and three's) compilation without recording.
         if (!frame.ready) { let n = 0; while (!ready() && n++ < 2000) { draw(T.frame); await new Promise(r => setTimeout(r, 50)); } }
       }
-      T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null; a(world, T);
+      T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null; restore();
       for (let n = 0; n < 240 && pending.length; n++) { await raf(); poll(); }
       return records;
     };
     window.__perfRun = run;
+    // The moving replay: the field drives from the scene's lap to `toLap` at `metresPerFrame` (60 Hz frames).
+    window.__perfDrive = async (toLap, metresPerFrame, maxFrames) => {
+      if (!track) throw new Error('--drive needs a street scene');
+      const distance = (toLap - scene.lap) * track.lengthMm / 1000;
+      // At most maxFrames: a longer drive goes faster (reported).
+      metresPerFrame = Math.max(metresPerFrame, Math.abs(distance) / maxFrames);
+      const frames = Math.max(1, Math.round(Math.abs(distance) / metresPerFrame));
+      const records = [];
+      let last = performance.now();
+      for (let i = 0; i < frames; i++) {
+        const shift = Math.sign(distance) * i * metresPerFrame * 1000;
+        for (let c = 0; c < state.cars.length; c++) moved.cars[c][progress] = state.cars[c][progress] + shift;
+        poll();
+        const q = ext ? gl.createQuery() : null;
+        if (q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+        const t0 = performance.now();
+        const source = world.renderStreet(track, moved, options, time + i / 60);
+        out2d.drawImage(source, 0, 0, canvas.width, canvas.height);
+        const cpu = performance.now() - t0;
+        if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
+        const frame = { i, lap: scene.lap + (toLap - scene.lap) * i / frames, cpu, gpu: null, interval: 0, scale: canvas.dataset.realScale ?? null };
+        if (q) pending.push({ q, frame });
+        records.push(frame);
+        await raf();
+        const now = performance.now(); frame.interval = now - last; last = now;
+      }
+      for (let n = 0; n < 240 && pending.length; n++) { await raf(); poll(); }
+      return { records, kmh: metresPerFrame * 60 * 3.6, metres: Math.abs(distance) };
+    };
     const census = world.scene.children.map(o => { let meshes = 0, tris = 0; o.traverse(m => { if (!m.isMesh && !m.isPoints) return; meshes++; const g = m.geometry; const n = g?.index ? g.index.count : g?.attributes?.position?.count ?? 0; tris += Math.floor(n / 3) * (m.isInstancedMesh ? m.count : m.isBatchedMesh ? 1 : 1); }); return { name: o.name || o.type, type: o.type, visible: o.visible, meshes, tris }; });
     return { art: window.__soraPixelArt?.grid?.() ?? null, timer: !!ext, period, census, real: window.__soraReal?.options?.() ?? null,
       gpu: (() => { const d = gl.getExtension('WEBGL_debug_renderer_info'); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : 'unknown'; })(),
@@ -241,6 +282,26 @@ try {
       + `${(100 * gpu.median / baseGpu).toFixed(1).padStart(6)}%  ${String(gpu.n).padStart(7)}   ${cpu.median.toFixed(2).padStart(6)} [${cpu.lo?.toFixed(2)}, ${cpu.hi?.toFixed(2)}]`.padEnd(48)
       + `  ${of('a', 'calls')}/${of('b', 'calls')}  ${(of('a', 'tris') / 1e6).toFixed(2)}M/${(of('b', 'tris') / 1e6).toFixed(2)}M`);
     await writeFile(`${out}/${tag}-${name}-frames.json`, JSON.stringify(frames));
+  }
+  if (cfg.drive) {
+    const [toLap, kmh] = cfg.drive.split(':').map(Number);
+    if (pre) await page.evaluate(code => new Function('world', 'T', code)(window.__perfT.world, window.__perfT), pre);
+    const drive = await page.evaluate(([to, mpf]) => window.__perfDrive(to, mpf, 1500), [toLap, kmh / 3.6 / 60]);
+    const frames = drive.records;
+    const pct = (v, q) => { const s = v.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : NaN; };
+    const line = (label, list) => {
+      const gpu = list.map(f => f.gpu), interval = list.slice(1).map(f => f.interval), cpu = list.map(f => f.cpu);
+      const over = gpu.filter(g => g > 1000 / 60).length / Math.max(1, gpu.filter(Number.isFinite).length);
+      say(`${label.padEnd(26)} frames ${String(list.length).padStart(5)}  GPU median ${pct(gpu, .5).toFixed(2)} p95 ${pct(gpu, .95).toFixed(2)} max ${pct(gpu, 1).toFixed(2)} ms`
+        + ` (${(100 * over).toFixed(1)}% over 16.7)  interval median ${pct(interval, .5).toFixed(1)} p95 ${pct(interval, .95).toFixed(1)} ms  CPU median ${pct(cpu, .5).toFixed(2)} p95 ${pct(cpu, .95).toFixed(2)} ms`);
+    };
+    say(`# moving replay ${scene.lap} -> ${toLap}: ${drive.metres.toFixed(0)} m at ${drive.kmh.toFixed(0)} km/h (${frames.length} frames at 60 Hz steps; at most 1500)`);
+    line('whole drive', frames);
+    for (let k = 0; k < 3; k++) {
+      const part = frames.slice(Math.floor(k * frames.length / 3), Math.floor((k + 1) * frames.length / 3));
+      if (part.length) line(`lap ${part[0].lap.toFixed(2)}-${part.at(-1).lap.toFixed(2)}`, part);
+    }
+    await writeFile(`${out}/${tag}-drive-frames.json`, JSON.stringify(frames));
   }
   if (cfg.uploads !== '0') {
     // Buffer and texture uploads per frame, by the object being drawn when they happen (plain frames, the condition above).

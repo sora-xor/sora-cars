@@ -5,6 +5,7 @@ import { REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from '.
 import { decorateRealGloss, realSsrOn } from './gloss';
 import { setRealGroundSlope } from './ground-detail';
 import { realLight } from './frame';
+import { KERB_STONE, KERB_STONE_END } from '../paving-joints';
 
 /**
  * The real picture's ground (round 26, ROAD): wet asphalt that reads as a photograph, physically based so PIPELINE's
@@ -85,16 +86,30 @@ const crossingUniforms = {
 };
 crossingUniforms.soraRealCrossings.value.needsUpdate = true;
 
-/** The course's ladder crossings (梯子型, as Japan painted them before 1992) and their stop lines, by progress (m). */
+/** Where the diamond marks before a crossing lie (m along the traffic before its near edge) and their extent. */
+export const CROSSING_DIAMONDS = [30, 50] as const, DIAMOND_HALF = [.75, 2.5] as const;
+
+/**
+ * The course's ladder crossings (梯子型, as Japan painted them before 1992) and their stop lines, by progress (m).
+ * Row 0 of the table: per 16 m of the course, the crossing painted there; row 1: the crossing whose diamond marks
+ * (横断歩道あり, 30 and 50 m before it on each approach) lie there.
+ */
 export function setRealRoadCrossings(crossings: readonly number[]): void {
   const valid = crossings.filter(p => Number.isFinite(p) && p > -1e5);
-  const buckets = Math.max(1, Math.min(8192, Math.ceil((Math.max(0, ...valid) + 8) / CROSSING_BUCKET) + 1));
-  const data = new Float32Array(buckets).fill(-1e6);
+  const reach = CROSSING_DIAMONDS[1] + DIAMOND_HALF[1] + 6;
+  const buckets = Math.max(1, Math.min(8192, Math.ceil((Math.max(0, ...valid) + reach) / CROSSING_BUCKET) + 1));
+  const data = new Float32Array(buckets * 2).fill(-1e6);
+  const fill = (row: number, p: number, from: number, to: number) => {
+    for (let k = Math.max(0, Math.floor(from / CROSSING_BUCKET)); k <= Math.floor(to / CROSSING_BUCKET) && k < buckets; k++) data[row * buckets + k] = p;
+  };
   for (const p of valid) {
-    for (let k = Math.max(0, Math.floor((p - 2.5) / CROSSING_BUCKET)); k <= Math.floor((p + 6.5) / CROSSING_BUCKET) && k < buckets; k++) data[k] = p;
+    fill(0, p, p - 2.5, p + 6.5);
+    // Approaching on the left (toward +progress) before p; on the right (toward -progress) beyond its far rail at p + 4.
+    fill(1, p, p - reach + 6, p - CROSSING_DIAMONDS[0] + DIAMOND_HALF[1] + 1);
+    fill(1, p, p + 4 + CROSSING_DIAMONDS[0] - DIAMOND_HALF[1] - 1, p + 4 + reach - 6);
   }
   crossingUniforms.soraRealCrossings.value.dispose();
-  const texture = new THREE.DataTexture(data, buckets, 1, THREE.RedFormat, THREE.FloatType);
+  const texture = new THREE.DataTexture(data, buckets, 2, THREE.RedFormat, THREE.FloatType);
   texture.name = 'Real road crossings'; texture.needsUpdate = true;
   crossingUniforms.soraRealCrossings.value = texture;
   crossingUniforms.soraRealCrossingBuckets.value = buckets;
@@ -106,10 +121,11 @@ export function updateRealGround(wetness: number, rain: number, time: number): v
   const clamp = (v: number) => Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, 1) : 0;
   // The rain falling in the picture, when LIGHT publishes one (real/light-state.ts `rain`: Tokyo's night chapter rains
   // in the real picture even when the race's weather is dry). It is set after the world's update, so this is the last
-  // frame's (LIGHT smooths it). Where it rains the road is soaked.
+  // frame's (LIGHT smooths it). Where rain is falling at all (streaks in the picture) the road is soaked: a road under
+  // rain is never patchy, whatever the hour's dry-out (the dawn arc lowers the game's wetness toward .2).
   const pictured = (realLight() as { rain?: unknown }).rain;
   const falling = Math.max(clamp(rain), typeof pictured === 'number' ? clamp(pictured) : 0);
-  realGroundUniforms.soraRealWet.value = clamp(Math.max(clamp(wetness), Math.min(1, 1.25 * falling)) + o.wetBias);
+  realGroundUniforms.soraRealWet.value = clamp(Math.max(clamp(wetness), THREE.MathUtils.smoothstep(falling, .02, .3)) + o.wetBias);
   realGroundUniforms.soraRealRain.value = falling;
   // Wrapped well before float precision suffers; ring cells re-seed per period, so the wrap is invisible.
   realGroundUniforms.soraRealTime.value = Number.isFinite(time) ? time % 4096 : 0;
@@ -130,9 +146,9 @@ function chain(material: THREE.Material, key: string,
   material.needsUpdate = true;
 }
 
-function replace(source: string, anchor: string, text: string, where: 'before' | 'after', what: string): string {
+function replace(source: string, anchor: string, text: string, where: 'before' | 'after' | 'replace', what: string): string {
   if (!source.includes(anchor)) throw new Error(`Unsupported ${what} shader layout (${anchor})`);
-  return source.replace(anchor, where === 'before' ? `${text}\n${anchor}` : `${anchor}\n${text}`);
+  return source.replace(anchor, where === 'replace' ? text : where === 'before' ? `${text}\n${anchor}` : `${anchor}\n${text}`);
 }
 
 /** The gloss as a false colour (option debugGloss). PIPELINE's decorateRealGloss writes the HDR alpha itself. */
@@ -250,13 +266,11 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       sCover = max(sCover, sPool);
       soraRealWetCover = sCover;
 
-      // Rain rings on the standing water (faint on the film); unresolved rings become roughness.
+      // Rain rings on the standing water (faint on the film); unresolved rings become roughness. The slope they and the
+      // undulations give is taken from the final gloss below (soraRealWaterSlope), as PIPELINE's reflections take it.
       vec3 sRings = vec3(0.);
       vec2 sSlope = vec2(0.);
-      if (sCover > 0.) {
-        sRings = soraRealRipples(sW.xz, sFoot);
-        sSlope = sRings.xy * (sPool + .2 * sCover * (1. - sPool)) + soraRealUndulationSlope(sW.xz, sFoot) * sCover * (1. - sPool);
-      }
+      if (sCover > 0.) sRings = soraRealRipples(sW.xz, sFoot);
       // Road-space relief to world slopes: the screen Jacobians give road metres to world metres (a rotation).
       {
         mat2 sJw = mat2(dFdx(sW.xz), dFdy(sW.xz)), sJr = mat2(dFdx(soraRealRoad.xy), dFdy(soraRealRoad.xy));
@@ -279,12 +293,13 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         }
       }
 
-      // Roughness (perceptual): dry .6-.92 by the scan, polished wheel tracks; damp .2-.4; standing water .05.
+      // Roughness (perceptual): dry .6-.92 by the scan, polished wheel tracks; damp .25-.45; soaked .10-.18; standing
+      // water .05-.09. The soaked film and the standing water do not overlap: the gloss alone tells them apart
+      // (road-glsl.ts soraRealWaterSlope, PIPELINE's reflections).
       float sDry = .6 + .32 * sScanRough - .1 * sRut;
-      // A damp road's film is patchy and rough (.25-.45); a soaked one is water over the aggregate (.07-.17).
       float sSoaked = smoothstep(.6, .95, sWet);
-      float sFilmRough = mix(.25 + .2 * sScanRough, .06 + .08 * sScanRough, sSoaked);
-      float sPoolRough = .05 + .08 * sRings.z;
+      float sFilmRough = mix(.25 + .2 * sScanRough, .1 + .08 * smoothstep(.55, .95, sScanRough), sSoaked);
+      float sPoolRough = .05 + .04 * sRings.z;
 
       // Albedo: the scan near-black when wet (porous asphalt), oil drip lines in the lanes, lighter tyre tracks. Bare
       // aggregate on a damp road is darker too (water held in its pores), without the film's shine.
@@ -348,6 +363,22 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         }
       }
       sDivider *= 1. - sClear; sCentre *= 1. - sClear;
+      // Diamond marks (横断歩道あり): a lane-wide rhombus outline in each approaching lane, 30 and 50 m before it.
+      if (sBucket >= 0 && float(sBucket) < soraRealCrossingBuckets) {
+        float sDP = texelFetch(soraRealCrossings, ivec2(sBucket, 1), 0).r;
+        // Traffic keeps left: lateral > 0 runs toward +progress.
+        float sBefore = soraRealRoad.x > 0. ? sDP - sAlong : sAlong - (sDP + 4.);
+        float sV = sBefore - (sBefore < ${(CROSSING_DIAMONDS[0] + CROSSING_DIAMONDS[1]) / 2}. ? ${CROSSING_DIAMONDS[0]}. : ${CROSSING_DIAMONDS[1]}.);
+        float sU = sAcross - (sAcross < .5 * (sLane1 + sLane2) ? sLane1 : sLane2);
+        vec2 sAB = vec2(${DIAMOND_HALF[0]}, ${DIAMOND_HALF[1]});
+        if (abs(sV) < sAB.y + .3 && abs(sU) < sAB.x + .3) {
+          // Signed distance to the rhombus' sides (metres), its pixel footprint along their normal.
+          vec2 sNrm = normalize(vec2(1. / sAB.x, 1. / sAB.y));
+          float sD = (abs(sU) / sAB.x + abs(sV) / sAB.y - 1.) / length(vec2(1. / sAB.x, 1. / sAB.y));
+          float sDF = sNrm.x * sFx + sNrm.y * sFy;
+          sDivider = max(sDivider, soraRealBand(sD, -.2, 0., sDF));
+        }
+      }
       float sPaint = max(max(sEdgeLine, sDivider), sZebra), sYellow = sCentre;
       vec3 sPaintColour = vec3(.62, .61, .58);
       // The wear and tone noise only where there is paint (most of the road has none).
@@ -412,17 +443,24 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         }
       }
 
+      // Far off, the aggregate's tilts are finer than a pixel: they become roughness (Toksvig-like), not sparkle.
+      // Water fills the aggregate (the share flattened below); only the exposed share's tilts become roughness.
+      float sFlat = max(sPool, mix(.7, .94, sSoaked) * sCover);
+      float sFar = smoothstep(.015, .06, sFoot);
+      sRough = mix(sRough, max(sRough, .55), .6 * sFar * (1. - sFlat));
       roughnessFactor = sRough;
       metalnessFactor = sMetal;
       soraRealGroundGloss = (1. - sRough) * (1. - .6 * sMetal);
       diffuseColor.rgb = sAlbedo;
+      // The water's slope from the gloss (exactly what the reflection pass computes), plus the ruts' and the gutter's.
+      sSlope += soraRealWaterSlope(sRings, sW.xz, sFoot, soraRealGroundGloss);
 
       // Normal: the scan's aggregate, flattened under water, plus the film's undulations and the rings.
       vec3 sGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
       vec3 sN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
       // A soaked film fills the voids: only the aggregate's tops still tilt it (the rest is roughness).
-      sN = normalize(mix(sN, sGeo, max(max(sPool, mix(.7, .94, sSoaked) * sCover), .6 * sMarked)));
-      vec3 sTilt = vec3(sSlope.x, 0., sSlope.y) * (1. - .7 * sMarked);
+      sN = normalize(mix(sN, sGeo, max(sFlat, max(.6 * sMarked, sFar))));
+      vec3 sTilt = vec3(sSlope.x, 0., sSlope.y);
       sN = normalize(sN - (sTilt - sN * dot(sTilt, sN)));
       normal = normalize((viewMatrix * vec4(sN, 0.)).xyz);
     }`, 'before', 'real asphalt');
@@ -450,6 +488,11 @@ export interface RealCover {
   key: string;
   /** The kerb (paving-joints.ts decorateKerb's varyings): 1986 warning blocks on the walkway at crossings. */
   tactile?: boolean;
+  /**
+   * Jointed flags, wet joint by joint: 'kerb' (decorateKerb's walkway: granite kerb stones, then 45 cm grey concrete
+   * flags in place of its running-bond planks) or 'urban' (urban-paving.ts's frontage flags, its soraSlab* values).
+   */
+  slabs?: 'kerb' | 'urban';
 }
 
 /**
@@ -473,6 +516,7 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
         soraRealCoverPosition = instanceMatrix * soraRealCoverPosition;
       #endif
       soraRealCoverWorld = (modelMatrix * soraRealCoverPosition).xyz;`, 'after', 'real cover');
+    if (cover.slabs === 'kerb') fragment = replace(fragment, KERB_TONE, KERB_TONE.replace('soraPavingStrength)', 'soraPavingStrength * 0.)'), 'replace', 'real kerb flags');
     fragment = REAL_GROUND_GLSL + 'varying vec3 soraRealCoverWorld;\nuniform float soraRealDebugGloss;\nfloat soraRealGroundGloss = 0.;\nfloat soraRealWetCover = 0.;\n'
       + (cover.tactile ? 'uniform highp sampler2D soraRealCrossings;\nuniform float soraRealCrossingBuckets;\n' : '') + fragment;
     if (cover.tactile) Object.assign(shader.uniforms, crossingUniforms);
@@ -490,9 +534,12 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
       // Risers and vertical faces darken a little in rain (splash), never mirror.
       diffuseColor.rgb *= ${(cover.albedo ?? 1).toFixed(3)} * mix(1., ${cover.darken.toFixed(3)}, cFilm) * (1. - .12 * soraRealWet * (1. - cUp));
       roughnessFactor = mix(${cover.dry.toFixed(3)}, ${cover.wet.toFixed(3)}, cFilm);
+      vec2 cSlabSlope = vec2(0.);
+      ${cover.slabs ? SLABS_GLSL(cover.slabs) : ''}
       ${cover.tactile ? TACTILE_GLSL : ''}
       soraRealGroundGloss = (1. - roughnessFactor) * cUp;
-      vec2 cSlope = soraRealUndulationSlope(cW.xz, cFoot) * .6 * cFilm + soraRealRipples(cW.xz, cFoot).xy * .15 * cFilm;
+      // The water's slope from the gloss, exactly as the reflection pass takes it; the flags' tilt is the cover's own.
+      vec2 cSlope = cSlabSlope + soraRealGroundSlope(cW, cFoot, soraRealGroundGloss);
       vec3 cN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
       cN = normalize(mix(cN, cGeo, .5 * cFilm));
       vec3 cTilt = vec3(cSlope.x, 0., cSlope.y);
@@ -536,10 +583,64 @@ const TACTILE_GLSL = /* glsl */ `
         }
       }`;
 
+/** decorateKerb's own tone line (paving-joints.ts), switched off where the real kerb draws its flags. */
+const KERB_TONE = 'diffuseColor.rgb *= mix(1., soraTone, soraPavingStrength);';
+
+/**
+ * Jointed flags in the wet (real picture): each flag a grey concrete (or granite kerb stone) of its own tone, set a
+ * hair out of level (its film tilts the reflections flag by flag), joints that hold water (dark, then pooled), and in a
+ * downpour some sunken flags standing in a puddle. Uses paving-joints.ts's soraJoint / soraPavingHash / travel fade.
+ */
+function SLABS_GLSL(kind: 'kerb' | 'urban'): string {
+  const coords = kind === 'kerb' ? /* glsl */ `
+      // Kerb stones (.9 m granite) to ${KERB_STONE_END} m beyond the edge, then 45 cm flags in a grid.
+      float sStone = step(soraKerbEdge, ${KERB_STONE_END.toFixed(3)});
+      vec2 sQ = sStone > .5 ? vec2(soraKerbAlong / ${KERB_STONE.toFixed(3)}, soraKerbEdge / ${KERB_STONE_END.toFixed(3)})
+        : vec2(soraKerbAlong, soraKerbEdge - ${KERB_STONE_END.toFixed(3)}) / .45;
+      vec2 sF = sStone > .5 ? vec2(sAlongStep / ${KERB_STONE.toFixed(3)}, sEdgeStep / ${KERB_STONE_END.toFixed(3)}) : vec2(sAlongStep, sEdgeStep) / .45;
+      float sTravel = soraTravelKeep(length(soraPavingTravel) / (sStone > .5 ? ${KERB_STONE.toFixed(3)} : .45));
+      float sOn = step(.2, soraKerbEdge) * step(soraKerbEdge, 1.7);
+      float sJ = sOn * max(soraJoint(sQ.x, sF.x, sStone > .5 ? .014 : .03) * sTravel, sStone > .5 ? 0. : soraJoint(sQ.y, sF.y, .03));
+      sJ = max(sJ, sOn * (1. - smoothstep(.5 * max(.02, 2. * sEdgeStep), max(.02, 2. * sEdgeStep), abs(soraKerbEdge - ${KERB_STONE_END.toFixed(3)}))) * soraSlabKeep(sEdgeStep / .3));
+      vec2 sCell = floor(sQ) + vec2(sStone * 37.);
+      float sKeep = sOn * soraSlabKeep(max(sF.x, sF.y)) * sTravel;
+      // Granite kerb stones light grey with a speckle; the flags a cooler concrete grey.
+      vec3 sGrey = vec3(dot(diffuseColor.rgb, vec3(.3, .55, .15)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, sGrey * (sStone > .5 ? vec3(1.02, 1.02, 1.04) : vec3(.9, .93, .97)), sOn * .8);` : /* glsl */ `
+      // urban-paving.ts's frontage: its 45 cm flags (soraSlab, its joints already darkened), concrete only.
+      vec2 sQ = soraSlab, sF = soraSlabStep;
+      float sOn = soraUrbanPavingWeight;
+      float sJ = soraSlabJoint * sOn;
+      vec2 sCell = floor(sQ);
+      float sKeep = sOn * soraSlabDetail;
+      vec3 sGrey = vec3(dot(diffuseColor.rgb, vec3(.3, .55, .15)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, sGrey * vec3(.92, .94, .98), sOn * .6);`;
+  return /* glsl */ `{
+      ${kind === 'kerb' ? 'float sAlongStep = max(fwidth(soraKerbAlong), 1e-4), sEdgeStep = max(fwidth(soraKerbEdge), 1e-4);' : ''}
+      ${coords}
+      float sTone = soraPavingHash(sCell + 5.3);
+      diffuseColor.rgb *= mix(1., (.9 + .2 * sTone) * (1. - .45 * sJ), sOn);
+      // In a downpour a sunken flag stands in water, filled from its middle out; the joints hold water first.
+      vec2 sIn = abs(fract(sQ) - .5);
+      // Where a flag spans few pixels its puddle fades to the average (a fifth of the flags, half of each) so it cannot flicker.
+      float sSoak = smoothstep(.82, 1., soraRealWet), sDetail = sKeep / max(sOn, 1e-3);
+      float sSunk = step(soraPavingHash(sCell + 9.1), .2) * (1. - smoothstep(.3, .46, max(sIn.x, sIn.y)));
+      float sPuddle = sOn * sSoak * mix(.1, sSunk, sDetail);
+      float sJointWet = sJ * smoothstep(.25, .6, soraRealWet) * cUp;
+      sPuddle = max(sPuddle * cUp, .8 * sJointWet);
+      diffuseColor.rgb *= mix(1., .6, sPuddle);
+      roughnessFactor = mix(roughnessFactor, .06, sPuddle);
+      cFilm = max(cFilm, sPuddle);
+      soraRealWetCover = max(soraRealWetCover, sPuddle);
+      // Each flag a hair out of level (about 0.4 degrees): its film breaks the reflections flag by flag.
+      cSlabSlope = (vec2(soraPavingHash(sCell + 1.7), soraPavingHash(sCell + 3.1)) - .5) * .014 * sKeep * cFilm * (1. - sPuddle);
+    }`;
+}
+
 /** The road's covers by kind (concrete gutter, granite kerb and concrete flags). */
 export const REAL_COVERS = {
   // Running water along the gutter; wet granite and concrete flags hold a film that mirrors the shop lights.
   gutter: { dry: .85, wet: .22, darken: .55, albedo: .8, key: 'gutter' },
-  kerb: { dry: .82, wet: .32, darken: .58, albedo: .78, key: 'kerb', tactile: true },
-  paving: { dry: .9, wet: .3, darken: .55, key: 'paving' },
+  kerb: { dry: .82, wet: .32, darken: .58, albedo: .78, key: 'kerb', tactile: true, slabs: 'kerb' },
+  paving: { dry: .9, wet: .3, darken: .55, key: 'paving', slabs: 'urban' },
 } as const satisfies Record<string, RealCover>;

@@ -9,6 +9,7 @@ import { realGlossFragment } from '../src/game/three/real/gloss';
 import { realGroundSlope } from '../src/game/three/real/ground-detail';
 import { useRealLight } from '../src/game/three/real/frame';
 import { decorateRoadFinish } from '../src/game/three/road-finish';
+import { decorateKerb } from '../src/game/three/paving-joints';
 
 const renderer = {} as THREE.WebGLRenderer;
 function program() {
@@ -47,12 +48,20 @@ test('the real asphalt composes after the road finish and hands its gloss to PIP
   for (const name of Object.keys(realGroundUniforms)) assert.equal(shader.uniforms[name], realGroundUniforms[name as keyof typeof realGroundUniforms]);
   assert.ok(shader.uniforms.soraRealManhole && shader.uniforms.soraRealGrate, 'decals bound');
   assert.equal(material.transparent, false);
+  // The water's slope comes from the final gloss through the function PIPELINE's reflections call (one mask, not two).
+  assert.ok(f.indexOf('soraRealGroundGloss = (1. - sRough)') < f.indexOf('sSlope += soraRealWaterSlope(sRings, sW.xz, sFoot, soraRealGroundGloss);'));
 });
 
 test('ground covers wet only what faces up and keep their own film roughness', () => {
+  // As infrastructure.ts composes it: decorateKerb's joints, then the real cover.
   const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateKerb(material);
   decorateRealCover(material, REAL_COVERS.kerb);
   const shader = program(); material.onBeforeCompile(shader, renderer);
+  // The real kerb draws its own wet flags in place of decorateKerb's tone.
+  assert.ok(shader.fragmentShader.includes('diffuseColor.rgb *= mix(1., soraTone, soraPavingStrength * 0.);'));
+  assert.ok(shader.fragmentShader.includes('cFilm = max(cFilm, sPuddle);'));
+  assert.ok(shader.fragmentShader.includes('vec2 cSlope = cSlabSlope + soraRealGroundSlope(cW, cFoot, soraRealGroundGloss);'));
   assert.ok(shader.fragmentShader.includes('float cUp = smoothstep(.55, .85, cGeo.y);'));
   assert.ok(shader.fragmentShader.includes(`roughnessFactor = mix(${REAL_COVERS.kerb.dry.toFixed(3)}, ${REAL_COVERS.kerb.wet.toFixed(3)}, cFilm);`));
   assert.ok(shader.fragmentShader.includes('soraRealGroundGloss = (1. - roughnessFactor) * cUp;'));
@@ -82,7 +91,11 @@ test('the ground uniforms follow the game and the live options, clamped', () => 
   useRealLight(light);
   updateRealGround(.3, 0, 0);
   assert.equal(realGroundUniforms.soraRealRain.value, .6);
-  assert.ok(Math.abs(realGroundUniforms.soraRealWet.value - .75) < 1e-9);
+  assert.equal(realGroundUniforms.soraRealWet.value, 1);
+  // Even a drizzle in the picture soaks a road the dawn has half dried.
+  light.rain = .2;
+  updateRealGround(.2, 0, 0);
+  assert.ok(realGroundUniforms.soraRealWet.value > .7);
   light.rain = 0;
   updateRealGround(.3, 0, 0);
   assert.equal(realGroundUniforms.soraRealWet.value, .3);
@@ -100,6 +113,7 @@ test('the ground uniforms follow the game and the live options, clamped', () => 
 
 test('the shared reflection GLSL exposes the slope PIPELINE bends its rays by', () => {
   for (const fn of ['vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss)', 'vec3 soraRealRipples(vec2 xz, float footprint)',
+    'vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss)',
     'vec2 soraRealUndulationSlope(vec2 xz, float footprint)']) assert.ok(REAL_GROUND_GLSL.includes(fn), fn);
   // No uniform shares a name with a function (GLSL would reject the program).
   const uniforms = [...REAL_GROUND_GLSL.matchAll(/uniform float (\w+);/g)].map(m => m[1]!);

@@ -471,7 +471,8 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
     },
     render(scene, camera, width, height, time) {
       if (disposed || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
-      if (!grid || grid.outputWidth !== Math.max(1, Math.round(width))
+      // A layer's grid is its own option (it can change at a fixed output size): ask it every frame.
+      if (layer || !grid || grid.outputWidth !== Math.max(1, Math.round(width))
         || grid.outputHeight !== Math.max(1, Math.round(height))) {
         const next = layer ? layer.grid(width, height) : pixelArtGrid(width, height);
         if (!sameGrid(grid, next)) resize(next);
