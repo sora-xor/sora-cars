@@ -13,7 +13,7 @@ import { createBuilding, createApartment, createTree, createStreetLamp, createSi
 import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } from './cinematic';
 import { createPixelArtPass } from './pixel-art/pass';
 import { publishRealFrame } from './real/frame';
-import { createRealPass } from './real/pass';
+import { createRealPass, type RealPass } from './real/pass';
 import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
 import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
 import { realLight as realLightState } from './real/light-state';
@@ -624,10 +624,21 @@ export class RaceWorld {
   readonly pass;
   /** Hand-drawn pixel-art renderer (docs/pixel-art-renderer.md). */
   readonly pixelArt;
-  /** The real picture's pass: a photorealistic world with pixel-art cars (src/game/three/real/). */
-  readonly real;
+  private realPass: RealPass | null = null;
+  private realRig: RealLighting | null = null;
+  /**
+   * The real picture's pass: a photorealistic world with pixel-art cars (src/game/three/real/). Created with a real
+   * world, and never for pixel or clean (Codex review #11): they pay nothing for it.
+   */
+  get real(): RealPass {
+    if (!this.realPass) {
+      this.realPass = createRealPass(this.renderer);
+      this.realPass.setMovers(this.cars.map(model => model.group));
+    }
+    return this.realPass;
+  }
   /** The real picture's light rig (real/light.ts): applied after the mood machinery while the real picture draws. */
-  private readonly realLighting: RealLighting;
+  private get realLighting(): RealLighting { return this.realRig ??= new RealLighting(this.renderer, this.scene); }
   /** Round 23: the coupes' screen-space detail levels (asset-car.ts CAR_DETAIL): `.value = 0` draws every triangle. */
   readonly carDetail = CAR_DETAIL;
   /**
@@ -874,8 +885,8 @@ export class RaceWorld {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.pass = createCinematicPass(this.renderer);
     this.pixelArt = createPixelArtPass(this.renderer);
-    this.real = createRealPass(this.renderer);
-    this.realLighting = new RealLighting(this.renderer, this.scene);
+    // The real picture's own pass and light rig (its rain, air and sky) exist only in a real world.
+    if (this.realPicture) { void this.real; void this.realLighting; }
     this.localCarReflections = createLocalCarReflections(this.renderer);
     this.groupedVisuals = this.regionRoute && getPixelFinish();
     this.pass.setPaintedPixelGroups(this.groupedVisuals);
@@ -948,7 +959,7 @@ export class RaceWorld {
     Object.assign(this.keyLight.shadow.camera, { left: -48, right: 48, top: 60, bottom: -36, near: 1, far: 190 });
     this.keyLight.shadow.bias = -0.0005; this.keyLight.shadow.normalBias = 0.035;
     for (let i = 0; i < 8; i++) { const car = createCarModel(LIVERIES[i % 6]!.color, this.flag); this.cars.push(car); this.scene.add(car.group); }
-    this.pixelArt.setMovers(this.cars.map(model => model.group)); this.real.setMovers(this.cars.map(model => model.group));
+    this.pixelArt.setMovers(this.cars.map(model => model.group)); this.realPass?.setMovers(this.cars.map(model => model.group));
     for (let i = 0; i < 48; i++) { const b = createBuilding(i, this.flag); this.buildings.push(b); this.scene.add(b); }
     for (let i = 0; i < 20; i++) { const b = createApartment(i); this.apartments.push(b); this.scene.add(b); b.visible = false; }
     const plotMaterials = {
@@ -1148,7 +1159,7 @@ export class RaceWorld {
       this.cars.splice(0, this.cars.length, ...fleet);
       for (const model of fleet) this.scene.add(model.group);
       carFleet.setStock(fleet);
-      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.real.setMovers(this.cars.map(model => model.group));
+      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.realPass?.setMovers(this.cars.map(model => model.group));
       output.dataset.carAsset = 'detailed';
     }).catch(error => { output.dataset.carAsset = 'failed'; console.error('Detailed vehicle asset failed to load.', error); });
   }
@@ -1283,7 +1294,7 @@ export class RaceWorld {
     if (this.disposed) return;
     this.disposed = true;
     (this as unknown as { output: HTMLCanvasElement }).output = document.createElement('canvas');
-    try { this.localCarReflections.dispose(); this.real.dispose(); } finally {
+    try { this.localCarReflections.dispose(); this.realPass?.dispose(); } finally {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
     }
@@ -2242,7 +2253,7 @@ export class RaceWorld {
       scene: this.scene, camera: this.camera, keyLight: this.keyLight, fill: this.fill, fog: this.fog, lampPools: this.lightPools,
       lampPoolsLit: i => !!closestLamps[i], lampDistance: i => Math.sqrt(closestLamps[i]?.distanceSq ?? Infinity), shopLights: this.shopLights, lampHeads: this.realLampHeads(closestLamps), paintedSky: this.paintedSky,
       headLights: this.headlights, farLamps: this.lampFarLights.points });
-    else this.realLighting.release(this.scene, this.lightingTarget?.texture ?? null, this.paintedSky);
+    else this.realRig?.release(this.scene, this.lightingTarget?.texture ?? null, this.paintedSky);
     // Round 26 (pipeline): ONE presentation weather this frame for every real area (road, tail streaks, spray, foliage,
     // cars, the frame snapshot): the rain LIGHT pictures, just published above (the race's rain, Tokyo's rainy night, or
     // LIGHT's forced value), else the race's.
@@ -2253,7 +2264,7 @@ export class RaceWorld {
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.invalidateShaderWarmup();
-      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.real.setMovers(this.cars.map(model => model.group));
+      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.realPass?.setMovers(this.cars.map(model => model.group));
     }
     this.cars.forEach((model, i) => {
       const car = cars[i]; model.group.visible = !!car && !(view === 'bumper' && i === slot) && !(car?.retired && i !== slot);
