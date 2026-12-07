@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import type { PixelArtGrid } from '../pixel-art/grid';
 import { createPixelArtPass, type PixelArtOptions, type PixelArtPass } from '../pixel-art/pass';
-import type { GroundEmitter } from '../pixel-art/surfaces';
+import { GROUND_EMITTER_NOMINAL, type GroundEmitter } from '../pixel-art/surfaces';
 import { artTarget, stageMaterial, type PixelArtFrame, type PixelArtStage } from '../pixel-art/stages';
 import type { CarLayer as CarLayerContract, CarLayerModule, CarLayerOutput as CarLayerOutputContract } from './car-contract';
 import { CarContactShadows } from './car-shadows';
-import { realLight } from './frame';
+import { realFrame, realLight, type RealEmitter } from './frame';
+import { realLight as realLightState } from './light-state';
 import { DETAIL_VIEW } from '../detail-levels';
 import { periodCityAttachments } from '../period-city/attachments';
 import { realOptions } from './options';
@@ -294,9 +295,30 @@ export const carLayerInputs = {
   /** Per mover slot: livery colour (sRGB hex) and braking 0/1. */
   colours: [] as string[],
   braking: [] as number[],
-  /** Street-lamp heads for the rear glass's lamp catches (the pixel picture's ground emitters). */
-  emitters: [] as GroundEmitter[], emitterCount: 0,
 };
+
+/** Lamp heads the rear glass catches (the pixel pass's CAR_STREET_LAMPS). */
+const GLASS_LAMPS = 8;
+/** A street lamp's intensity (cd) at which its head reads full in the glass (world.ts LAMP_LENS: level 1 at 620 cd). */
+const GLASS_LAMP_FULL = 620;
+
+/**
+ * The rear glass's lamp heads (Codex review 1 #19: the real picture fed none, so the glass never caught a lamp): the
+ * world's nearby-lamp selection (`lamps`, realFrame's, nearest first) at the real rig's lamp intensity (cd), as the
+ * pixel pass's ground emitters (heads only, level intensity / GROUND_EMITTER_NOMINAL = cd / 620). Returns the count.
+ */
+export function glassLampHeads(lamps: readonly RealEmitter[], candela: number, out: GroundEmitter[]): number {
+  const level = Number.isFinite(candela) ? Math.max(0, candela) / GLASS_LAMP_FULL : 0;
+  let count = 0;
+  for (const lamp of lamps) {
+    if (count >= GLASS_LAMPS || !(level > 0)) break;
+    const head = out[count] ??= { position: new THREE.Vector3(), groundY: 0, color: new THREE.Color(), intensity: 0, width: 1.2, head: true, maxCells: 0 };
+    head.position.copy(lamp.position); head.groundY = lamp.position.y; head.color.copy(lamp.color);
+    head.intensity = GROUND_EMITTER_NOMINAL * level;
+    count++;
+  }
+  return count;
+}
 
 /** What the pipeline composites, valid after `render` until the next call (car-contract.ts plus the layer's extras). */
 export interface CarLayerOutput extends CarLayerOutputContract {
@@ -343,6 +365,9 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
   lightChromaCompression: 0, nightLightChromaCompression: 0, plumStrength: 0, groundLift: 0, nightFoliageOlive: 0,
   // The lamps' red bloom on the cells around them is the pipeline's (optical bloom on real radiance).
   carLampHalo: 0,
+  // The nearby lamps (glassLampHeads) light the rear glass's catches only: no pixel rim light on the bodies (the real
+  // lamps already light them).
+  carRimLamp: 0,
   sceneSamples: 4,
 };
 
@@ -621,6 +646,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const savedClear = new THREE.Color();
   let lastColours: string[] = [];
   let lastNight = -1, lastWet = -1, lastRain = -1, lastDaylight = -1;
+  const glassHeads: GroundEmitter[] = [];
 
   function placeCamera(camera: THREE.Camera, width: number, height: number, grid: CarLayerGrid) {
     const source = camera as THREE.PerspectiveCamera;
@@ -653,7 +679,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     for (let i = 0; i < inputs.colours.length && i < 8; i++) {
       if (inputs.colours[i] && inputs.colours[i] !== lastColours[i]) { pass.setMoverColour(i, inputs.colours[i]!); lastColours[i] = inputs.colours[i]!; }
     }
-    pass.setGroundEmitters(inputs.emitters, inputs.emitterCount);
+    pass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.intensity, glassHeads));
     const braking = exportUniforms.layerBraking.value;
     for (let i = 0; i < 8; i++) braking[i >> 2]!.setComponent(i & 3, inputs.braking[i] ? 1 : 0);
     const n = THREE.MathUtils.clamp(inputs.night, 0, 1);

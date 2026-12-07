@@ -17,7 +17,10 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   descending only into groups that hold a light or a kept object). The plan of lights and inhabitants is re-read when
   the scene's child count, the period city's attachment count (`period-city/attachments.ts`: a streamed chunk attached
   beneath the city's group, Codex review 1 #5) or the people switch changes, and every 30 frames (`planCurrent`).
-  Shadow maps are not re-rendered (the cars sit in the world's shadows); the scene's background is not drawn.
+  Shadow maps are not re-rendered (the cars sit in the world's shadows); the scene's background is not drawn. The
+  rear glass catches the nearby street lamps (`glassLampHeads`: the world's nearest lamps from `realFrame.lamps` at
+  LIGHT's lamp intensity, review #19); the pixel rim light from lamps stays off (`carRimLamp` 0: the real lamps light
+  the bodies).
 - **The grid.** `carLayerGrid(w, h, rows)`: square cells of a whole number of output pixels,
   `cell = round(min(w, h) / rows)`, anchored at the output's top-left (the last column and row may run past the
   output). The scene render uses the camera's projection followed by a clip-space affine (`gridClipAffine`) that maps

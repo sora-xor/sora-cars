@@ -267,3 +267,19 @@ test('a city chunk streamed in beneath a kept group re-plans the layer (Codex re
   assert.ok(planCurrent(shown, key(5)), 'showing or hiding a chunk changes nothing');
   assert.ok(!planCurrent({ ...planned, scene: new THREE.Scene() }, key(1)) && !planCurrent(key(0), { ...key(1), inhabitants: 0 }));
 });
+
+test('the rear glass catches the nearby lamps at the real rig\'s intensity (Codex review 1 #19)', async () => {
+  const { glassLampHeads, LAYER_PIXEL_OPTIONS } = await import('../src/game/three/real/car-layer');
+  const lamps = Array.from({ length: 11 }, (_, i) => ({ position: new THREE.Vector3(i, 6.6, -10 * i), color: new THREE.Color(1, .56, .2), intensity: 0 }));
+  const out: import('../src/game/three/pixel-art/surfaces').GroundEmitter[] = [];
+  assert.equal(glassLampHeads(lamps, 0, out), 0, 'lamps off (day): no catches');
+  assert.equal(glassLampHeads(lamps, NaN, out), 0);
+  assert.equal(glassLampHeads(lamps, 900, out), 8, 'the eight nearest (the pass\'s CAR_STREET_LAMPS)');
+  assert.ok(out[0]!.position.equals(lamps[0]!.position) && out[7]!.position.equals(lamps[7]!.position) && out[0]!.head === true);
+  // Level = intensity / GROUND_EMITTER_NOMINAL (5): 620 cd reads full, as the pixel picture's lamps.
+  assert.ok(Math.abs(out[3]!.intensity / 5 - 900 / 620) < 1e-9);
+  assert.equal(glassLampHeads(lamps.slice(0, 2), 620, out), 2);
+  assert.ok(Math.abs(out[1]!.intensity - 5) < 1e-9);
+  // The lamps light the glass only: no pixel rim light on the bodies.
+  assert.equal(LAYER_PIXEL_OPTIONS.carRimLamp, 0);
+});
