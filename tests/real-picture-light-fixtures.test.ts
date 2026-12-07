@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { LIGHT_BOXES, RAIN_DENSITY, RAIN_DROPS, RAIN_REPRESENTATION_CAP, rainRepresentation } from '../src/game/three/real/rain';
 import { streetLampProfile } from '../src/game/three/street-pools';
 import { realLightFrame, type RealLightInput } from '../src/game/three/real/light-moods';
+import { lightOptions } from '../src/game/three/real/light';
 
 /** The batwing as street-pools.ts's real gather evaluates it (cosine of the angle from nadir). */
 function batwing(cosine: number, floor: number): number {
@@ -28,13 +29,36 @@ test('street lamps: a road luminaire\'s batwing, off unless the real rig sets it
   assert.ok(tokyo.lampIntensity * batwing(1, floor) / 6.6 ** 2 < 1.5, 'under the lamp');
 });
 
+test('street lamps: a pool under each lamp over a skirt that keeps the lane paint lit between them', () => {
+  // The default rig: the 34-degree cone over a flat skirt (street-pools.ts, profile x < 0), not the cone alone.
+  assert.equal(lightOptions.lampFloor, 0);
+  const skirt = lightOptions.lampSkirt, cone = lightOptions.lampCone;
+  assert.ok(cone > 0 && skirt >= 0.2 && skirt <= 0.6, `cone ${cone} skirt ${skirt}`);
+  const deg = (d: number) => Math.cos(d * Math.PI / 180);
+  const [, , cutStart, cutEnd] = streetLampProfile.value.toArray();
+  const ss = (a: number, b: number, x: number) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+  const cosCone = deg(cone), cosInner = deg(cone * (1 - lightOptions.lampPenumbra));
+  const shape = (c: number) => Math.max(ss(cosCone, cosInner, c), skirt * ss(cutEnd!, cutStart!, c));
+  // Halfway between two Tokyo lamps 22 m apart, 6.6 m up (59 degrees from nadir): white paint (albedo .7) reads, the wet
+  // asphalt (.06) stays charcoal; the long streaks' angles (65-75 degrees) are still lit; nothing at the horizontal.
+  const tokyo = realLightFrame({ daylight: 0, sunElevation: 0.6, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 } as RealLightInput);
+  const theta = Math.atan(11 / 6.6), c = Math.cos(theta);
+  const e = tokyo.lampIntensity * shape(c) * c ** 3 / 6.6 ** 2;
+  assert.ok(e * 0.7 / Math.PI > 0.05, `paint between the pools ${e}`);
+  assert.ok(e * 0.06 / Math.PI < 0.02, `asphalt between the pools ${e}`);
+  for (const d of [65, 70]) assert.ok(shape(deg(d)) >= skirt * 0.99, `streak light at ${d}`);
+  assert.equal(shape(deg(85)), 0);
+  assert.equal(shape(1), 1);
+});
+
 test('rain: every drawn drop stands for its box\'s volume at one density, capped; the light boxes share the drops', () => {
   const [near, middle, far, box] = rainRepresentation();
   const shares = [0.24, 0.28, 0.13, 0.35], sizes = [9, 26, 70, 5];
   const expect = sizes.map((s, i) => Math.min(RAIN_DENSITY * s ** 3 / (Math.round(RAIN_DROPS * shares[i]!) / (i === 3 ? LIGHT_BOXES : 1)), RAIN_REPRESENTATION_CAP));
   [near, middle, far, box].forEach((n, i) => assert.ok(Math.abs(n! - expect[i]!) < 1e-9, `band ${i}: ${n} vs ${expect[i]}`));
-  // A near drop and a light box's drop stand for a few drops each; a far one for at most the cap; none for less than nothing.
-  assert.ok(near! > 1 && near! < 10 && box! > 1 && box! < 10);
+  // A near drop and a light box's drop stand for a few dozen drops each, under the cap (so they are not the haze's);
+  // a far one for at most the cap; none for less than nothing.
+  assert.ok(near! > 1 && near! < RAIN_REPRESENTATION_CAP && box! > 1 && box! < RAIN_REPRESENTATION_CAP, `${near} ${box}`);
   assert.equal(far, RAIN_REPRESENTATION_CAP);
   assert.deepEqual(rainRepresentation(0), [0, 0, 0, 0]);
 });

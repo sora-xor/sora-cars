@@ -5,11 +5,13 @@ import { isRealPicture } from './graphics';
 // two exact 24-bit integers (six four-bit indices per channel, zero terminates each list).
 const POOLS = 11, GRID = 16, CELL = 8;
 /**
- * The real picture's street-lamp distribution (round 26, LIGHT sets it from real/light.ts): a road luminaire's batwing.
- * Little light straight down, rising as the square of a smoothstep to its peak 60-70 degrees from nadir along the road
- * (where a wet road's long streaks are lit from), cut off toward the horizontal. x: the share straight down (0 keeps the spot's own cone), y: cos of the
- * angle the peak is reached at, z and w: cos where the cut-off starts and where it ends. Read only by the real
- * picture's receivers; a lamp slot carries it when x > 0 (its reach stored negative).
+ * The real picture's street-lamp distribution (round 26, LIGHT sets it from real/light.ts). x > 0: a road luminaire's
+ * batwing: x is the share straight down, rising as the square of a smoothstep to its peak 60-70 degrees from nadir along
+ * the road (where a wet road's long streaks are lit from). x < 0: the spot's own cone (the pool under the lamp) over a
+ * flat skirt at -x of its peak, so the lamp still reaches the road and its paint between the pools and lights the long
+ * streaks on the wet road. Both cut off toward the horizontal: z and w are the cos where the cut-off starts and ends; y
+ * the cos the batwing's peak is reached at. x 0 keeps the spot's own cone alone. Read only by the real picture's
+ * receivers; a lamp slot carries it when x is not 0 (its reach stored negative).
  */
 export const streetLampProfile = { value: new THREE.Vector4(0, 0.423, 0.309, 0.139) };
 const TEXELS = GRID * (GRID + 3);
@@ -39,14 +41,17 @@ function gather(receiver: Receiver, physical = false): string {
         vec3 dir = delta * inversesqrt(max(d2, 1.e-8));
         vec4 aim = texelFetch(soraStreetPools, ivec2(slot, ${GRID + 1}), 0);
         float cosine = dot(dir, aim.xyz);
-        ${physical ? `// A street lamp's batwing (streetLampProfile), or the spot's own cone.
+        ${physical ? `// A street lamp's batwing or cone over a skirt (streetLampProfile), or the spot's own cone.
         bool soraBatwing = at.w < 0.;
         if (cosine <= (soraBatwing ? soraLampProfile.w : aim.w)) continue;
         vec4 source = texelFetch(soraStreetPools, ivec2(slot, ${GRID + 2}), 0);
-        float soraRise = 1. - smoothstep(soraLampProfile.y, 1., cosine);
-        float shape = soraBatwing
-          ? mix(soraLampProfile.x, 1., soraRise * soraRise) * smoothstep(soraLampProfile.w, soraLampProfile.z, cosine)
-          : smoothstep(aim.w, source.w, cosine);
+        float shape = smoothstep(aim.w, source.w, cosine);
+        if (soraBatwing) {
+          float soraCut = smoothstep(soraLampProfile.w, soraLampProfile.z, cosine);
+          float soraRise = 1. - smoothstep(soraLampProfile.y, 1., cosine);
+          shape = soraLampProfile.x > 0. ? mix(soraLampProfile.x, 1., soraRise * soraRise) * soraCut
+            : max(shape, -soraLampProfile.x * soraCut);
+        }
         float edge = 1. - relative * relative;
         float energy = shape * edge * edge / max(.01, d2);` : `if (cosine <= aim.w) continue;
         vec4 source = texelFetch(soraStreetPools, ivec2(slot, ${GRID + 2}), 0);
@@ -133,8 +138,8 @@ export class StreetPoolField {
       if (!(radius > 0) || !light) continue;
       const p = this.position.setFromMatrixPosition(light.matrixWorld);
       const axis = this.aim.setFromMatrixPosition(light.target.matrixWorld).sub(p).normalize().negate();
-      // The real picture's lamps carry its batwing (streetLampProfile): their reach is stored negative.
-      const batwing = slot >= shops.length && streetLampProfile.value.x > 0 && isRealPicture();
+      // The real picture's lamps carry its profile (streetLampProfile, batwing or skirt): their reach is stored negative.
+      const batwing = slot >= shops.length && streetLampProfile.value.x !== 0 && isRealPicture();
       if (this.write(slot, GRID, p.x, p.y, p.z, (batwing ? -1 : 1) / (radius * radius))) reindex = true;
       if (this.write(slot, GRID + 1, axis.x, axis.y, axis.z, Math.cos(light.angle))) changed = true;
       const intensity = light.intensity, colour = light.color;
