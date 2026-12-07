@@ -635,8 +635,10 @@ float rsDay = 1. - clamp(cityNight, 0., 1.);
 // A flat side wall's own lamps (door lamps, a lit window, vending machines, a phone box: the photograph's brightest
 // parts) burn at a lit shop's level and the wall round them keeps a little of the photograph's light.
 float rsKey = smoothstep(.3, .75, dot(rsRoom, vec3(.2126, .7152, .0722)));
-vec3 rsRadiance = pow(rsRoom, vec3(1.5)) * mix(.03, 1., rsLit) * rcOpt.y * max(cityWindows.y, rsDay * .35)
-  * (rsFlat > .5 ? (rsShut > .5 ? .06 : .25 + 1.1 * rsKey) * cityWindows.y / max(cityWindows.y, rsDay * .35) : 1.);
+// A flat front's lamps at the night's window gain alone (never 0/0 with the windows out on a night street: Codex review
+// #10); a room behind glass keeps a daylight share.
+vec3 rsRadiance = pow(rsRoom, vec3(1.5)) * mix(.03, 1., rsLit) * rcOpt.y
+  * (rsFlat > .5 ? (rsShut > .5 ? .06 : .25 + 1.1 * rsKey) * cityWindows.y : max(cityWindows.y, rsDay * .35));
 float rsNv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
 float rsFres = rsFlat > .5 ? 0. : rcFresnel(.04, rsNv);
 rcGlossOut = rsFlat > .5 ? .06 + .25 * rcWeather.x * rcOpt2.z : mix(rcOpt2.x, rsTimber > .5 ? .05 : .2, rsFrame);

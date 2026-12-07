@@ -52,6 +52,14 @@ test('every real material edit lands in three\'s physical program (no silent mis
   }
 });
 
+test('a flat shop front never divides by the night\'s window gain (no NaN with the windows out: Codex review #10)', () => {
+  const shader = physical();
+  realShopShader(shader, uniforms(), null, { value: 0 });
+  const at = shader.fragmentShader.indexOf('vec3 rsRadiance'), line = shader.fragmentShader.slice(at, shader.fragmentShader.indexOf(';', at));
+  assert.ok(at >= 0 && line.includes('* cityWindows.y : max(cityWindows.y, rsDay * .35))'), line);
+  assert.ok(!/\/\s*max\(cityWindows\.y/.test(shader.fragmentShader), 'a division by the window gain');
+});
+
 test('the shop trace reads the real atlas\'s room kinds', () => {
   const shader = physical();
   realShopShader(shader, uniforms(), null, { value: 0 });
