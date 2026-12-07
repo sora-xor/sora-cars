@@ -65,17 +65,19 @@ before.
   reflection pass computes from the gloss it reads back; plus the material's own 6 mm wheel-track ruts and the gutter's
   running water in rain (road-space slopes turned into world slopes with the screen Jacobians). Every band fades by the
   pixel's footprint before it can alias; the noise is the baked texture, read at the footprint's mip.
-- In motion, each band's filter also reaches along the camera's travel over one 60 Hz frame (`soraRGTravel()`: half
-  the paving joints' per-tick travel, `soraPavingTravel`, which world.ts sets from the player's speed; 1.16 m at 250
-  km/h), as a camera's shutter would. The noise bands read through `soraRGNoiseMoving` (textureGrad: the footprint
-  stretched along the travel and kept across it, the noise texture's 16 anisotropic taps; past 16 footprints the
-  hardware widens it across too); the rain rings fade once a frame's travel nears their size (their slope becomes
-  roughness); the stones' sparkle reads its facets the same way (`soraRealFacetShare`); the gutter's flow too. A band
-  the camera crosses within a frame is averaged along the travel instead of sampled afresh each frame, which boiled
-  (the 4-30 cm bands at 250 km/h moved several wavelengths a frame): the dashes smooth into the lamp's column and the
-  tail-lamp track (CARS's streak reads the same undulations, so it follows), and come back as the car slows. Standing,
-  every read is the standing one: nothing softens at rest. PIPELINE's reflection rays bend by the same slope, so they
-  follow without a change of their own.
+- In motion, each band's filter is also anisotropic: the pixel's footprint plus the camera's travel over one 60 Hz
+  frame (`soraRGTravel()`: half the paving joints' per-tick travel, `soraPavingTravel`, which world.ts sets from the
+  player's speed; 1.16 m at 250 km/h) along the direction of motion, applied analytically to each band's one read
+  (`soraRGNoiseMoving`, the critic's zero-cost form; no extra samples). The gradient's component along the travel
+  fades as the travel nears the band's wavelength (`soraRGKeep(t, 1.)` in wavelengths), so a band the camera crosses
+  within a frame no longer boils; across the travel the band keeps what averaging it over the travel would leave of
+  its spread, about sqrt(.45 / t) (a tenth of the grain at 250 km/h). The stones' facet share narrows about its mean
+  the same way (the square root of the stones in the footprint over those crossed); the rain rings fade once a
+  frame's travel nears their size (their slope becomes roughness); the gutter's flow too. The dashes smooth into the
+  lamp's column and the tail-lamp track (CARS's streak reads the same undulations, so it follows), and come back as
+  the car slows. Standing, every read is the standing one, bit for bit. PIPELINE's reflection rays bend by the same
+  slope, so they follow without a change of their own. The first version sampled along the travel (textureGrad, 16
+  anisotropic taps a read): calm, but 1.6-1.8 ms a frame at speed (paired, p10), so it was replaced.
 - Markings in the shader (box-filtered, no ribbons, no z-fight): 15 cm edge lines at .945 w, the 5 m / 5 m dashed divider
   at .48 w, the yellow double centre line; 1986 ladder crossings (梯子型: bars plus rails across their ends, as Japan painted
   them before 1992) and stop lines from `PeriodCity.zebraCrossings()` through a 16 m bucket table (row 0), and the diamond

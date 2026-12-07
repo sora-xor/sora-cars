@@ -272,18 +272,16 @@ float soraRealSparkle = 1.;
 /** The tilted stone tops' glints here (0 none): their wide lobe's share of each lamp (soraRealPaintDirect). */
 float soraRealGlint = 0.;
 /**
- * The facets' share in a pixel's footprint (uv in facet cells / 512; travel the frame's, in the same units): standing,
- * the implicit footprint; moving, the footprint reaches along the travel too (textureGrad), so a stone the camera
- * crosses within a frame is averaged rather than glinting afresh each frame. Derivatives taken in uniform flow.
+ * The facets' share in a pixel's footprint (uv in facet cells / 512; travel the frame's, in the same units): the one
+ * implicit read; moving, its spread about the mean narrows as averaging it over the stones the camera crosses within
+ * a frame would (the square root of the stones in the footprint over those along the travel), so a stone is not
+ * glinting afresh each frame. Standing, the read exactly. Derivatives taken in uniform flow.
  */
 float soraRealFacetShare(vec2 uv, vec2 travel) {
-  vec2 dx = dFdx(uv), dy = dFdy(uv);
-  if (travel == vec2(0.)) return texture(soraRealFacets, uv).r;
-  float t = length(travel);
-  vec2 along = travel / t, across = vec2(-along.y, along.x);
-  float width = max(abs(dot(dx, across)), abs(dot(dy, across)));
-  float reach = max(t, max(abs(dot(dx, along)), abs(dot(dy, along))));
-  return textureGrad(soraRealFacets, uv, along * reach, across * width).r;
+  float share = texture(soraRealFacets, uv).r;
+  if (travel == vec2(0.)) return share;
+  float stones = max(1., ${FACET_CELLS}. * max(length(dFdx(uv)), length(dFdy(uv)))), crossed = ${FACET_CELLS}. * length(travel);
+  return crossed <= stones ? share : mix(${FACET_SHARE.toFixed(2)}, share, sqrt(stones / crossed));
 }
 `;
 
