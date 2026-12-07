@@ -5,11 +5,12 @@ import * as THREE from 'three';
 import { SHOP_TILES, SHOP_TILE_GRID } from '../src/game/three/period-city/shop-tiles';
 import { SHOP_ROOM_KINDS } from '../src/game/three/period-city/shop-rooms';
 import {
-  REAL_CITY_ASSETS, REAL_CITY_GLOSS, REAL_SHOP_KINDS, realAwningShader, realCity, realNeonShader, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
+  REAL_CITY_ASSETS, REAL_CITY_GLOSS, REAL_SHOP_KINDS, realAwningShader, realCity, realNeonShader, realSkyline, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
   type CityUniformSet, type RealShader,
 } from '../src/game/three/real/city';
 import { realGlossFragment } from '../src/game/three/real/gloss';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
+import { realLight } from '../src/game/three/real/light-state';
 
 const physical = (): RealShader => ({ uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader });
 const uniforms = (): CityUniformSet => ({
@@ -83,4 +84,16 @@ test('city options register with defaults and reject unknown keys', () => {
 
 test('assets are new files under public/assets/r26/city', () => {
   for (const path of Object.values(REAL_CITY_ASSETS)) assert.match(path, /^assets\/r26\/city\/[a-z0-9-]+\.webp$/);
+});
+
+test('the far towers take the night haze, and their lights dim through it; by day they keep their own colour', () => {
+  realLight.haze.setRGB(.05, .04, .03);
+  const walls = new THREE.Color(.3, .2, .4), lights = new THREE.Color(1, 1, 1);
+  realSkyline(walls, lights, 0);
+  assert.ok(Math.abs(walls.r - (.05 * .8 + .004)) < 1e-6 && Math.abs(walls.b - (.03 * .8 + .007)) < 1e-6);
+  assert.equal(lights.r, realCity.skylineLights);
+  const day = new THREE.Color(.3, .2, .4);
+  realSkyline(day, new THREE.Color(1, 1, 1), 1);
+  assert.deepEqual(day.toArray(), [.3, .2, .4]);
+  realLight.haze.setRGB(0, 0, 0);
 });
