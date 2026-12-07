@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LIGHT_BOXES, RAIN_DENSITY, RAIN_DROPS, RAIN_REPRESENTATION_CAP, rainRepresentation } from '../src/game/three/real/rain';
 import { streetLampProfile } from '../src/game/three/street-pools';
+import * as THREE from 'three';
 import { realLightFrame, realRoadWetness, skyScatter, twilightScatter, type RealLightInput } from '../src/game/three/real/light-moods';
+import { natureMaterials, natureUniforms } from '../src/game/three/real/nature-trees';
 import { lightOptions } from '../src/game/three/real/light';
 
 /** The batwing as street-pools.ts's real gather evaluates it (cosine of the angle from nadir). */
@@ -161,4 +163,20 @@ test('by day the sun stands to the sky as on a clear day: 2.5-4 times its light 
   assert.ok(low > 0.8 && low < 2, `10 degrees: ${low.toFixed(2)}`);
   assert.ok(mid > 2.5 && mid < 4, `30 degrees: ${mid.toFixed(2)}`);
   assert.ok(high > 3 && high < 5.5 && high > mid && mid > low, `45 degrees: ${high.toFixed(2)}`);
+});
+
+test('night blossom: the petals take the lamps\' and the fill\'s light at their own share, which never lights a day frame', () => {
+  const shader = { uniforms: {} as Record<string, THREE.IUniform>, defines: {} as Record<string, unknown>,
+    vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+  natureMaterials('blossom').foliage.onBeforeCompile(shader as never, null as never);
+  // Both the lamp heads' light on the petals and the street's fill go through the petals' spill (.5: at 1 the crowns
+  // stood brighter than the lit shop fronts), the light that crossed the crown in the petals' colour again.
+  assert.match(shader.fragmentShader, /vNatureLamp \* natureBlossomLamp \* natureBlossomSpill/);
+  assert.match(shader.fragmentShader, /soraGiLevel\.y \* natureBlossomFill \* natureBlossomSpill/);
+  assert.match(shader.fragmentShader, /natureBlossomRose \* vNatureDeep/);
+  assert.equal(natureUniforms.natureBlossomSpill.value, 0.5);
+  // By day neither reaches the petals (no fill share, the lamps out), so a day frame is as it was.
+  const day = realLightFrame({ daylight: 1, sunElevation: 0.6, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 });
+  assert.equal(day.giFillShare, 0);
+  assert.equal(day.lampIntensity, 0);
 });
