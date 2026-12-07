@@ -49,19 +49,27 @@ export function pointIrradiance(intensity: number, distance: number, cosine = 1,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The atmosphere (single scattering, Nishita 1993; constants as in Bruneton & Neyret 2008, ozone as in Bruneton 2017).
+// The atmosphere (single scattering, Nishita 1993; Mie as in Bruneton & Neyret 2008; Rayleigh and ozone per channel).
 // ---------------------------------------------------------------------------------------------------------------
 const EARTH = 6360e3, TOP = 6420e3, H_R = 8e3, H_M = 1.2e3;
-const BETA_R: Rgb = [5.8e-6, 13.5e-6, 33.1e-6];
+/**
+ * Rayleigh scattering per metre at sea level for the picture's linear sRGB channels: lambda^-4 averaged over each
+ * channel's sensitivity (CIE 1931 through sRGB's matrix, equal-energy light), not the usual single wavelengths 680, 550
+ * and 440 nm (5.8, 13.5, 33.1). Red at 680 nm scattered a quarter too little: the sky lit by a low sun too cyan, the sun
+ * itself too red.
+ */
+const BETA_R: Rgb = [7.33e-6, 13.74e-6, 32.64e-6];
 const BETA_M = 21e-6, MIE_EXTINCTION = 1.11, MIE_G = 0.76;
 const VIEW_STEPS = 12, LIGHT_STEPS = 6;
 /**
- * Ozone's absorption (per metre at the layer's peak; it scatters nothing), in a layer peaking at 25 km and gone at 10 and
- * 40 (critique 2's C2). Its Chappuis band takes the orange and green out of light that has crossed a long slant of air:
- * without it the sky lit by a low sun came out cyan-green (a wall facing away from a 6-degree sun took G above B, the
- * Tokyo sunrise's plaster G - R +17), and the sun a little less red.
+ * Ozone's absorption (per metre at the layer's peak, 300 Dobson units; it scatters nothing), in a layer peaking at 25
+ * km and gone at 10 and 40 (critique 2's C2), averaged over the channels as Rayleigh's is. The Chappuis band peaks at
+ * 600 nm, inside the red channel: it takes red and some green out of light that has crossed a long slant of air and
+ * leaves blue, which is why the zenith stays blue after sunset. The single wavelengths (0.650, 1.881, 0.085 per 1000 km
+ * at 680, 550 and 440 nm) took green three times as fast as red and turned a set sun's sky magenta
+ * (kyoto-1986:0:0.5, round 26 m7b: the open shade's light R 1.47 : G .85 : B 1.04 at unit luminance).
  */
-const BETA_O: Rgb = [0.650e-6, 1.881e-6, 0.085e-6];
+const BETA_O: Rgb = [2.66e-6, 1.71e-6, 0];
 const ozone = (height: number) => Math.max(0, 1 - Math.abs(height - 25e3) / 15e3);
 /** The horizon's lift (rad, about 3.4 degrees): skyScatter. */
 const HORIZON_LIFT = 0.06;
