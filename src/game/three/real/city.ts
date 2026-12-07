@@ -81,6 +81,13 @@ export const realCity = realOptions('city', {
   roomDay: .3,
   /** 1 writes the gloss into the alpha; 0 leaves the alpha at 1 (A/B). */
   glossOut: 1,
+  /** Streaming (period-city/index.ts): milliseconds of chunk building per frame, a lot or one material's geometry at a
+   * time, while the chunk is still far ahead; 0 builds a whole chunk in the frame it is wanted, as before round 26. */
+  streamMs: 1,
+  /** Streaming: megabytes of a new chunk's geometry shown (so uploaded) per frame; 0 shows a chunk whole once built. */
+  streamMB: 1.5,
+  /** 1: the far towers' walls take the real picture's air (its fog, by their placed distance) in every mood; 0 unfogged. */
+  skylineAir: 1,
 });
 
 /** Wetness of the facades and rain falling in the picture: LIGHT's frame (real/light-state.ts), read at every upload. */
@@ -103,6 +110,17 @@ export function realSkyline(walls: THREE.Color, lights: THREE.Color, daylight: n
   walls.setRGB(THREE.MathUtils.lerp(walls.r, haze.r * .8 + .004, night), THREE.MathUtils.lerp(walls.g, haze.g * .8 + .005, night),
     THREE.MathUtils.lerp(walls.b, haze.b * .8 + .007, night));
   lights.multiplyScalar(realCity.skylineLights);
+}
+
+/**
+ * The far towers' and ridges' walls in the real picture's air (LIGHT's fog, real/light-fog.ts: haze and ground mist by
+ * their placed distance, 400-520 m) in every mood: by day they stand pale in the haze instead of as black cut-outs, at
+ * night they sink into it under their lit floors. The skyline calls this every frame; the other pictures keep the walls
+ * unfogged, as before (their material never changes there).
+ */
+export function realSkylineAir(walls: THREE.MeshBasicMaterial, real: boolean): void {
+  const fog = real && realCity.skylineAir > 0;
+  if (walls.fog !== fog) { walls.fog = fog; walls.needsUpdate = true; }
 }
 
 /** The uniforms the period city shares with its materials (materials.ts hands them over). */

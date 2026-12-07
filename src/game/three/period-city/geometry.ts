@@ -275,7 +275,14 @@ export class CityMeshBuilder {
 
   /** One BufferGeometry per material used. */
   finish(): Map<CityMaterialKey, THREE.BufferGeometry> {
-    const result = new Map<CityMaterialKey, THREE.BufferGeometry>();
+    return new Map(this.finishEach());
+  }
+
+  /**
+   * The same geometries one material at a time (round 26: the real picture streams a chunk in over several frames); the
+   * streams clear once the last is taken.
+   */
+  *finishEach(): Generator<[CityMaterialKey, THREE.BufferGeometry]> {
     for (const [key, stream] of this.streams) {
       if (!stream.positions.length) continue;
       const geometry = new THREE.BufferGeometry();
@@ -337,9 +344,8 @@ export class CityMeshBuilder {
         radiusSq = Math.max(radiusSq, dx * dx + dy * dy + dz * dz);
       }
       geometry.boundingSphere = new THREE.Sphere(center, Math.sqrt(radiusSq));
-      result.set(key, geometry);
+      yield [key, geometry];
     }
     this.streams.clear();
-    return result;
   }
 }
