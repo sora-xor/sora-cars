@@ -315,3 +315,45 @@ test('the dry glow behind a lamp follows the night and the brake: none by day un
   assert.equal(realStreakGlowShare(NaN, false), 0);
   assert.equal(realStreakGlowShare(7, false), 1);
 });
+
+test('the tail-lamp tracks stay dashes in motion and deep red under the grade (m7c: ROAD\'s travel averaging, PIPELINE\'s ratio-keeping grade)', async () => {
+  const { TailStreaks, realStreakMotion } = await import('../src/game/three/tail-streaks');
+  const { realGroundUniforms, REAL_GROUND_GLSL } = await import('../src/game/three/real/road-glsl');
+  const { REAL_GRADE_GLSL } = await import('../src/game/three/real/pipeline-glsl');
+  const { realRoadOptions } = await import('../src/game/three/real/road');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  // ROAD's film read averages every band along the frame's travel times soraRealMotion; the track's dashes are those
+  // bands read at the pixel's narrow side, so it binds a motion of its own (the road's full travel made solid bars).
+  assert.match(REAL_GROUND_GLSL, /vec2 soraRGTravel\(\) \{ return soraRealTravel \* \(\.5 \* soraRealMotion\); \}/);
+  const before = getPicture();
+  try {
+    setPicture('real');
+    const streaks = new TailStreaks(4);
+    const material = streaks.mesh.material as THREE.MeshBasicMaterial;
+    const shader = {
+      uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.basic.uniforms),
+      vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader,
+    } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    assert.ok(shader.fragmentShader.includes('soraRealUndulationSlope(at.xz, footprint)'), 'the real track reads ROAD\'s film');
+    assert.notEqual(shader.uniforms.soraRealMotion, realGroundUniforms.soraRealMotion, 'not the road\'s full travel averaging');
+    streaks.update([], 1, new THREE.Vector3());
+    assert.equal(shader.uniforms.soraRealMotion!.value, realStreakMotion(realRoadOptions().motion));
+    streaks.dispose();
+  } finally { setPicture(before); }
+  // At 250 km/h the camera crosses 1.16 m a 60 Hz frame: a speck stretches by at most the film's grain band (2.5 cm;
+  // its finest band is 1.6 cm, the fine one 4 cm), at the target's 63 km/h by under 1 cm. The road option at 0 (its
+  // A/B) turns it off here too.
+  const frame = (kmh: number) => kmh / 3.6 / 60;
+  assert.ok(frame(250) * realStreakMotion(1) <= .025);
+  assert.ok(frame(63) * realStreakMotion(1) < .01);
+  assert.ok(realStreakMotion(1) > 0, 'world-anchored dashes still take a little of the travel');
+  assert.equal(realStreakMotion(0), 0);
+  assert.equal(realStreakMotion(NaN), 0);
+  // Deep red under the grade: the grade keeps colour ratios (contrast on Rec. 709 luminance), so the track's hue before
+  // the tone map is its tint's; the tints are the per-channel grade's (1, .03, .02) and (1, .14, .05) raised to its 1.2.
+  // If the grade changes again, re-derive streakTint* (the old tints under this grade went orange, m7c).
+  assert.match(REAL_GRADE_GLSL, /c \*= graded \/ max\(l, 1e-10\);/);
+  for (const [value, old] of [[CARS_DEFAULTS.streakTintG, .03], [CARS_DEFAULTS.streakTintB, .02], [CARS_DEFAULTS.streakCoreG, .14],
+    [CARS_DEFAULTS.streakCoreB, .05]] as const) assert.ok(value <= old ** 1.2 + 5e-4, `${value} against ${old} ** 1.2`);
+});

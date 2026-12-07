@@ -158,6 +158,22 @@ export const CARS_DEFAULTS = {
    */
   streakWidth: .7, streakCore: .8,
   /**
+   * The track's tint (red 1): green and blue along it, then in its hot core (critique 2 B3: deep red, never orange).
+   * PIPELINE's grade keeps colour ratios since a5a1ebd1 (contrast on luminance; the per-channel power had raised every
+   * ratio to the contrast, 1.2), so these are the old (1, .03, .02) and (1, .14, .05) raised to 1.2: the track lands on
+   * the deep red it had (red pixels' mean (182, 44, 20) at tokyo:0:0.95 against (195, 44, 15) before; the old tints
+   * under the new grade gave (183, 56, 28), m7c).
+   */
+  streakTintG: .015, streakTintB: .009, streakCoreG: .094, streakCoreB: .027,
+  /**
+   * The track's share of ROAD's travel averaging (tail-streaks.ts realStreakMotion; road.ts `motion`): ROAD's film
+   * bands are averaged along the camera's travel over a frame, and the track's dashes are those bands read at the
+   * pixel's narrow side, so the full travel smoothed them into solid bars (m7c; .05 already merged them at
+   * tokyo:0:0.95's capture). At .02 a dash stretches about 2 cm along the travel at 250 km/h (the film's grain band)
+   * and stays a speck at race speeds.
+   */
+  streakMotion: .02,
+  /**
    * The lamp's short red glow on the bare asphalt right behind it (a share of the track's peak). The mirror track itself
    * follows ROAD's film (tail-streaks.ts realStreakWet: on the filmed patches only, by the road's own curve; its own
    * wetness ramp left the arcade's clear night, wetness .6, a sixth filmed, with full red tracks, m4c); the glow stays
