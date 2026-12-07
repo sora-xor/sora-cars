@@ -87,8 +87,9 @@ function giFadeStep(pass: PixelArtPass, change: string): OptionStep {
       if (instant || fade === target) settle();
     },
     settling: () => fade !== target,
+    finish() { if (fade !== target) settle(); },
     tick(now) {
-      if (fade === target) return;
+      if (fade === target || !Number.isFinite(now)) return;
       const step = Number.isFinite(last) ? Math.min(Math.max(now - last, 0), 100) / GOVERNOR_GI_FADE_MS : 0;
       last = now;
       fade = target > fade ? Math.min(target, fade + step) : Math.max(target, fade - step);
@@ -141,8 +142,9 @@ export function createRaceGovernor(pass: PixelArtPass): RaceGovernor {
     const full = candidates.msaa.saved()?.sceneSamples ?? pass.options().sceneSamples;
     pass.keepSceneSamples(governor.enabled ? [full, GOVERNOR_REDUCED_SAMPLES] : []);
   };
+  const tick = (now: number) => { for (const step of steps) step.tick(now); };
   const race: RaceGovernor = {
-    frame: now => governor.frame(now),
+    frame(now) { tick(now); governor.frame(now); },
     get level() { return governor.level; },
     get enabled() { return governor.enabled; },
     setEnabled(enabled) {
@@ -157,7 +159,7 @@ export function createRaceGovernor(pass: PixelArtPass): RaceGovernor {
     begin(now, next, scene, idle = false) {
       if (next !== course) { course = next; governor.restart(); warmGrid = null; }
       if (scene !== preparation) { preparation = scene; warmGrid = null; }
-      for (const step of steps) step.tick(now);
+      tick(now);
       // An untimed frame leaves a gap in the timed ones: the clock cuts it out.
       if (!idle) governor.frame(now);
     },

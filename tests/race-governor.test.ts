@@ -170,3 +170,31 @@ test('switching off, a forced level and a new course change the GI light at once
   assert.deepEqual(options, { sceneSamples: 4, giBounce: 1 });
   assert.equal(log.at(-1)!.fade ?? 1, 1, 'full light');
 });
+
+test('an instant change ends a fade the level did not cross; frame() alone advances fades too', () => {
+  const { pass, options, log, clock } = fakePass();
+  const race = createRaceGovernor(pass);
+  const kanda = {};
+  const interval = () => (options.giBounce === 0 ? 1000 / 60 : 25);
+  let now = 0;
+  for (; now < 8000; now += interval()) { clock.now = now; race.begin(now, kanda, 0); }
+  assert.equal(race.level, 2);
+  // Ten good seconds: the trial back to level 1 starts the fade in; mid-fade, force(1) (the level it is at) ends it.
+  const mark = log.length;
+  for (; log.slice(mark).filter(entry => entry.fade !== undefined && entry.fade > 0 && entry.fade < 1).length < 5; now += 1000 / 60) {
+    clock.now = now; race.begin(now, kanda, 0);
+  }
+  assert.equal(race.level, 1);
+  race.force(1);
+  assert.equal(log.at(-1)!.fade, 1, 'the full light at once');
+  assert.equal(options.giBounce, 1);
+  assert.equal(race.state().forced, 1);
+  // Through frame() only (no begin), a governed fade still runs and ends.
+  race.force(null);
+  const second = fakePass();
+  const other = createRaceGovernor(second.pass);
+  for (let t = 0; t < 20000; t += second.options.giBounce === 0 ? 1000 / 60 : 25) other.frame(t);
+  assert.equal(other.level, 2);
+  assert.equal(second.options.giBounce, 0, 'the fade ended and the stage is off');
+  assert.ok(other.state().lastWindow!.at > 15000, 'windows are still judged');
+});
