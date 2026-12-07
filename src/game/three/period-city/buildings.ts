@@ -593,6 +593,7 @@ function shopClutter(x: Context, w: number): void {
       if (board < 0) continue;
       b.colour.set('#3a3632'); b.box('metal', px - .3, px + .3, 0, .08, z - .2, z + .2);
       b.print = printSlice(signPrint('vertical', board), .2, .8); b.colour.set('#f0ece2');
+      if (isRealPicture()) b.colour.copy(ENAMEL_SIGN); // A painted board: lit by the street, not from within.
       b.face('sign', [[px - .27, .08, z - .12], [px + .27, .08, z - .12], [px + .27, 1.05, z + .02], [px - .27, 1.05, z + .02]], [0, .14, -.99]);
     }
   }
@@ -2047,6 +2048,7 @@ function warehouse(x: Context): void {
     // allows at its own proportions (review of round 22). `shedSignAbove` 0 keeps it across the doors.
     const across = Math.min(w * .35, 7), above = Math.min(across, h - .3 - SHED_CANOPY_TOP);
     b.colour.set('#d8d2c8');
+    if (isRealPicture()) b.colour.copy(ENAMEL_SIGN); // Paint on the shed: lit by the street, not from within.
     if (art22() && detail && shedSignAbove.value > 0 && above > .6) b.front('sign', -above, above, h - .3 - above, h - .3, -.1);
     else b.front('sign', -across, across, h - .4 - across, h - .4, -.1);
     b.colour.copy(shade(sheet, .85)); b.gableRoof('roof', -w / 2, w / 2, 0, d, h, 1.6, .3);

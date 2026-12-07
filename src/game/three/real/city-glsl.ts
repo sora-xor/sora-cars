@@ -114,8 +114,9 @@ RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float 
 export const RC_ROOM_GLSL = /* glsl */ `
 vec4 rcRoomAtlas(vec2 cell, vec2 at, float lod) {
   // A back-wall cell of the 4 x 4 atlas, inside a small margin (the gutters are cut away by the build).
-  vec2 uv = (cell + vec2(.02) + clamp(at, 0., 1.) * .96) / 4.;
-  return textureLod(rcRooms, vec2(uv.x, 1. - uv.y), lod);
+  // Rows counted from the atlas's top; the texture's v runs up (flipY), as \`at\` does (floor 0, ceiling 1).
+  vec2 uv = (vec2(cell.x, 3. - cell.y) + vec2(.02) + clamp(at, 0., 1.) * .96) / 4.;
+  return textureLod(rcRooms, uv, lod);
 }
 vec3 rcRoom(vec3 o, vec3 d, vec2 dims, float seed, float kind, vec3 light, float mpp, float distanceM, out vec3 albedoOut) {
   bool office = kind > .5 && kind < 1.5, lobby = kind > 3.5, home = kind < .5;
@@ -125,10 +126,10 @@ vec3 rcRoom(vec3 o, vec3 d, vec2 dims, float seed, float kind, vec3 light, float
   float x0 = -(office ? 1.4 : lobby ? 2.2 : .45), x1 = dims.x - x0;
   float y0 = -sill, y1 = dims.y + (office ? .42 : lobby ? .7 : .3);
   float D = office ? 5.6 + 1.6 * h3 : lobby ? 7. : 3.4 + .8 * h3;
-  vec3 inv = 1. / max(abs(d), vec3(1e-4)) * sign(d + 1e-9);
-  float tx = (d.x > 0. ? x1 - o.x : x0 - o.x) * inv.x;
-  float ty = (d.y > 0. ? y1 - o.y : y0 - o.y) * inv.y;
-  float tz = (D - o.z) * inv.z;
+  // A ray parallel to a pair of walls never meets them (the back wall bounds it).
+  float tz = (D - o.z) / max(d.z, 1e-4);
+  float tx = d.x > 1e-5 ? (x1 - o.x) / d.x : d.x < -1e-5 ? (x0 - o.x) / d.x : tz;
+  float ty = d.y > 1e-5 ? (y1 - o.y) / d.y : d.y < -1e-5 ? (y0 - o.y) / d.y : tz;
   float t = min(tx, min(ty, tz));
   vec3 p = o + d * t;
   float aa = mpp * (distanceM + t) / max(distanceM, .01);
