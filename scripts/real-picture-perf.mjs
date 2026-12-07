@@ -18,6 +18,8 @@
 //     the share over 16.7 ms, per third of the drive; e.g. --scene tokyo:0:0.25 --drive 0.95:100 --toggles '')
 //     [--driveFrames 1500] [--cpu real,pixel] (with --drive: one drive per picture with every world method, its
 //     sub-objects' methods and each kind of renderer.render timed in the page, inclusive; median and p95 per frame)
+//     [--matrices 1] (with --drive: per scene child, its full matrix update's time, descendants, and the frames in which
+//     a descendant's local matrix changed, it gained descendants, or the child itself moved: the rigid-subtree census)
 //
 // Built-in toggles (see TOGGLES below; --file adds or overrides): null (a = b: the noise floor), clean (real -> the
 // clean picture's cinematic pass), pixel (real -> the pixel picture), post (every pipeline stage after the world off), ssr, bloom, aa, cars, scale90,
@@ -33,7 +35,7 @@ import { launchChromium } from './lib/browser-launch.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cfg = { url: 'http://127.0.0.1:5201', out: resolve(here, '../output/r26/perf'), scene: 'tokyo:0:0.95', size: '1920x1080', toggles: 'null',
-  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0', drive: '', driveFrames: '1500', cpu: '' };
+  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0', drive: '', driveFrames: '1500', cpu: '', matrices: '' };
 const P = values => `T.real('pipeline', ${JSON.stringify(values)});`;
 // Every frame first returns EVERY area's options to the values they had when the toggle started (the registered
 // defaults, or what --pre set), then runs its state's code; so BASE needs no values of its own, and a variant's change
@@ -359,6 +361,7 @@ try {
         const cpu = performance.now() - t0;
         P?.add('frame: renderStreet + handoff', cpu);
         P?.frameEnd();
+        window.__perfAfterFrame?.();
         if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
         const frame = { i, lap: scene.lap + (toLap - scene.lap) * i / frames, cpu, gpu: null, interval: 0, scale: canvas.dataset.realScale ?? null };
         if (q) pending.push({ q, frame });
@@ -454,6 +457,45 @@ try {
       say(`# sampled self time per frame, drive:${picture} (top 30; ${frames.length} frames; includes idle and GC):`);
       for (const [key, ms] of [...self].sort((x, y) => y[1] - x[1]).slice(0, 30)) say(`self ${picture.padEnd(5)} ${(ms / frames.length).toFixed(3).padStart(7)} ms/frame  ${key.slice(0, 140)}`);
     }
+  }
+  if (cfg.matrices && cfg.drive) {
+    // Rigid-subtree census over the same drive (the picture of --query; the census itself costs, so no timing above).
+    const [toLap, kmh] = cfg.drive.split(':').map(Number);
+    const rows = await page.evaluate(async ([to, mpf, n]) => {
+      const world = window.__perfT.world, scene = world.scene, rigid = world.rigidScenery;
+      const stats = new Map(), local = new Map(), rootWorld = new Map();
+      let frame = 0;
+      window.__perfAfterFrame = () => {
+        frame++;
+        for (const root of scene.children) {
+          let s = stats.get(root);
+          if (!s) stats.set(root, s = { name: root.name || root.type, type: root.type, rigid: rigid.has(root), autoUpdate: root.matrixAutoUpdate, frames: 0, ms: 0, count: 0, changed: 0, added: 0, moved: 0, first: frame });
+          s.frames++;
+          const t = performance.now(); root.updateMatrixWorld(true); s.ms += performance.now() - t;
+          const was = rootWorld.get(root), now = root.matrixWorld.elements;
+          if (was && was.some((v, k) => v !== now[k])) s.moved++;
+          rootWorld.set(root, Float64Array.from(now));
+          let changed = false, added = false, count = 0;
+          root.traverse(o => {
+            if (o === root) return;
+            count++;
+            const e = o.matrix.elements, m = local.get(o);
+            if (!m) { local.set(o, Float64Array.from(e)); if (s.frames > 1) added = true; return; }
+            for (let k = 0; k < 16; k++) if (m[k] !== e[k]) { changed = true; m.set(e); break; }
+          });
+          s.count = Math.max(s.count, count);
+          if (changed) s.changed++;
+          if (added) s.added++;
+        }
+      };
+      try { await window.__perfDrive(to, mpf, n); } finally { window.__perfAfterFrame = null; }
+      return [...stats.values()].map(s => ({ ...s, ms: s.ms / s.frames }));
+    }, [toLap, kmh / 3.6 / 60, Number(cfg.matrices) > 1 ? Number(cfg.matrices) : 600]);
+    say(`# matrix census per scene child over the drive (full updateMatrixWorld ms/frame; frames with a descendant's local change, new descendants, the child moved):`);
+    for (const r of rows.sort((a, b) => b.ms - a.ms).slice(0, 60))
+      say(`matrices ${r.name.slice(0, 44).padEnd(44)} ${r.type.padEnd(14)} ${r.rigid ? 'rigid' : '     '} desc ${String(r.count).padStart(6)} ms ${r.ms.toFixed(3).padStart(6)}  local ${String(r.changed).padStart(4)}  added ${String(r.added).padStart(4)}  moved ${String(r.moved).padStart(4)}  of ${r.frames}`);
+    const total = rows.reduce((a, r) => a + r.ms, 0), still = rows.filter(r => !r.rigid && r.changed === 0 && r.added === 0);
+    say(`# full update of every child ${total.toFixed(2)} ms/frame; children never changing below the root (not rigid yet): ${still.length}, ${still.reduce((a, r) => a + r.ms, 0).toFixed(2)} ms/frame`);
   }
   if (cfg.uploads !== '0') {
     // Buffer and texture uploads per frame, by the object being drawn when they happen (plain frames, the condition above).
