@@ -151,11 +151,11 @@ vec3 rcRoom(vec3 o, vec3 d, vec2 dims, float seed, float kind, vec3 light, float
       alb *= 1. - .25 * (1. - smoothstep(.006, .006 + aa, min(g.x, g.y)));
       float rowZ = fract((p.z - .9) / 1.8) * 1.8, alongX = fract((p.x + 10.) / 1.85) * 1.85;
       float fitting = (1. - smoothstep(.09, .09 + aa, abs(rowZ - .9))) * (1. - smoothstep(.62, .62 + aa, abs(alongX - .92)));
-      lamp = fitting * 7.;
+      lamp = fitting * 3.2;
     } else {
       vec2 c = vec2((x0 + x1) * .5 + (h2 - .5) * .6, D * .45);
       float r = length(p.xz - c);
-      lamp = (1. - smoothstep(.2, .2 + aa, r)) * (h3 < .5 ? 5. : 3.5);
+      lamp = (1. - smoothstep(.2, .2 + aa, r)) * (h3 < .5 ? 3. : 2.2);
       alb *= 1. + .4 * (1. - smoothstep(.2, 1.4, r));
     }
   } else if (t == ty) {

@@ -27,12 +27,17 @@ import { RC_COMMON_GLSL, RC_FACADE_GLSL, RC_ROOM_GLSL } from './city-glsl';
 
 /** Live switches: `window.__soraReal.configure('city', {...})`. */
 export const realCity = realOptions('city', {
-  /** The lit rooms' light (times the city's window gain), scene-linear. */
-  roomGain: 1.6,
-  /** The shops' interiors' light (times the photo's own radiance). */
-  shopGain: 2.2,
+  /** The lit rooms' light (times the city's window gain, 2 at night), scene-linear. */
+  roomGain: .6,
+  /** The shops' interiors' light (times the photo's own radiance and the window gain). */
+  shopGain: .9,
   /** A lightbox sign face's light (times the night's sign level). */
-  signGain: 2.4,
+  signGain: 1.1,
+  /** The upper rooms' lit share against the city's (suites stay whole; .6 leaves broad dark areas). */
+  litShare: .6,
+  /** The share of the environment's diffuse light the facades keep at full night (the stand-in dusk sky lit them grey;
+   * LIGHT's real night environment may want 1). */
+  nightIndirect: .3,
   /** How far a printed or enamel board keeps a glow of its own (0: none, lit by the street only). */
   printGlow: 0,
   /** Glass gloss written for the pipeline's reflections (0-1). */
@@ -90,10 +95,12 @@ export interface RealShader { uniforms: Record<string, THREE.IUniform>; vertexSh
 const options = { value: new THREE.Vector4() };
 const options2 = { value: new THREE.Vector4() };
 const options3 = { value: new THREE.Vector4() };
+const options4 = { value: new THREE.Vector4() };
 function syncOptions(): void {
   options.value.set(realCity.roomGain, realCity.shopGain, realCity.signGain, realCity.printGlow);
   options2.value.set(realCity.glassGloss, realCity.tileGloss, realCity.wallWet, realCity.lampWash);
   options3.value.set(realCity.wallFill, realCity.wallEmitters, realCity.roomDay, realCity.glossOut);
+  options4.value.set(realCity.litShare, realCity.nightIndirect, 0, 0);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -101,9 +108,9 @@ realOptions('city', {}, syncOptions);
 const GLOSS_OUT = /* glsl */ `#include <opaque_fragment>
   if (rcOpt3.w > .5) gl_FragColor.a = 1. - clamp(rcGlossOut, 0., 1.);`;
 
-const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec2 rcWeather;\n';
+const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec2 rcWeather;\n';
 function shareOptions(shader: RealShader): void {
-  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcWeather = weather;
+  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcWeather = weather;
 }
 
 /** Bump from a height field's screen derivatives (Mikkelsen), with the surface's own metres per pixel. */
@@ -211,6 +218,7 @@ rcPigment = diffuseColor.rgb;`)
 normal = rcBump(-vViewPosition, normal, vec2(dFdx(rcHeight), dFdy(rcHeight)), faceDirection);`)
     .replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
 {
+  reflectedLight.indirectDiffuse *= mix(1., rcOpt4.y, clamp(cityNight, 0., 1.));
   vec3 rcWorldN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
   vec3 rcV = normalize(cameraPosition - vRcWorld);
   if (rcOpt3.y > 0.) {
@@ -297,6 +305,8 @@ float rcSeed = vRcWindow.x, rcKind = vRcWindow.y;
   float dist = length(rcP);
   // The room's light: lit by suite (cityWindowLit, window-suites.ts), at the ladder's level, in a real lamp colour.
   float lit = dark > .5 ? 0. : cityWindowLit(rcSeed, rcKind);
+// Fewer upper rooms lit than the pixel picture's (suites stay whole: the seed decides), leaving broad dark areas.
+if (lobby < .5 && hall < .5 && rcKind < 1.5 && rcSeed >= cityWindows.x * rcOpt4.x) lit = 0.;
   float level = 1.;
   float h = fract(rcSeed * 911.71 + .57), tv = fract(rcSeed * 13.71 + .11);
   vec3 colour;
@@ -431,7 +441,7 @@ vec3 rsFrameColour = rsTimber > .5 || rsLattice > .5 ? vec3(.11, .07, .045) : ve
 diffuseColor.rgb = rsFrameColour * rsFrame;
 float rsDay = 1. - clamp(cityNight, 0., 1.);
 // The room's own light (the photograph's radiance), dim when the shop is shut; by day a share of its albedo.
-vec3 rsRadiance = rsRoom * rsRoom * mix(.03, 1., rsLit) * rcOpt.y * max(cityWindows.y, rsDay * .35);
+vec3 rsRadiance = pow(rsRoom, vec3(1.5)) * mix(.03, 1., rsLit) * rcOpt.y * max(cityWindows.y, rsDay * .35);
 float rsNv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
 float rsFres = rcFresnel(.04, rsNv);
 rcGlossOut = mix(rcOpt2.x, rsTimber > .5 ? .05 : .2, rsFrame);
