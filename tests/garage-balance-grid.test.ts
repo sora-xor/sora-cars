@@ -29,7 +29,7 @@ test('practice and story races put the right drivers and cars on the grid', () =
   for (const use of ['raceNames = grid ? [...grid.names]', 'playerSlot = grid ? grid.playerSlot', 'raceRivals = grid ? [...grid.rivals]', 'const tunes = grid ? [...grid.tunes]',
     'new DriveAI(grid ? grid.drivers : garageDrivers(raceNames, []), Math.floor(Math.random() * 0x100000000))',
     // A fast-forward to the flag stops the clean-run bookkeeping for good (the harness's `watching`).
-    "while (accumulated >= 1 / 30 && view === 'race' && !wreckFinish)"]) {
+    "while (tickDue(accumulated) && view === 'race' && !wreckFinish)"]) {
     assert.ok(main.includes(use), `main.ts races the grid it built: ${use}`);
   }
   // Practice: the crew, YOU in slot 6 and the guest; the field's rivals at their skills in their cars, each driver as

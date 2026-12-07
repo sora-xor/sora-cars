@@ -245,10 +245,15 @@ test('round twenty-three: the sky shader measures its filters in scene pixels th
   assert.ok(world.includes('const SKY_CELLS_DEFAULT = 2;'));
   // Aerial uses the original far-depth sky draw at either nonzero setting, including the default.
   assert.ok(world.includes('this.paintedSky.setDepthOccluded(true);'));
-  assert.ok(world.includes(`const skyCells = this.pixelArtActive && view !== 'aerial' && this.skyCells.value > 0
-      && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
-        this.skyCells.value >= 2);`));
-  assert.ok(world.includes('} finally { if (skyCells) this.paintedSky.endArtCells(); }'));
+  assert.ok(world.includes(`skyCells = this.pixelArtActive && view !== 'aerial' && this.skyCells.value > 0
+        && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
+          this.skyCells.value >= 2);`));
+  // Begun inside the try whose finally ends the sky cells (and brings the batch's source trees back first).
+  const begun = world.indexOf('skyCells = this.pixelArtActive'), opened = world.lastIndexOf('try {', begun);
+  assert.match(world.slice(world.lastIndexOf('let skyCells = false;', opened), opened), /^let skyCells = false;\s*$/);
+  assert.ok(world.indexOf('} finally { this.treeBatch?.showSources(); if (skyCells) this.paintedSky.endArtCells(); }', begun) > begun);
+  assert.ok(world.indexOf('this.treeBatch?.hideSources();', opened) > opened && world.indexOf('this.treeBatch?.hideSources();', opened) < begun,
+    'the trees are hidden inside the same try');
   assert.ok(world.includes('if (this.pixelArtActive) warming.push(this.paintedSky.compileArtCells(this.renderer, this.camera, this.scene));'));
   assert.ok(world.includes('this.artGridSupersample = grid.supersample; this.artGridCellsWide = grid.artWidth; this.artGridCellsHigh = grid.artHeight;'));
 });

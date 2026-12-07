@@ -39,6 +39,9 @@ export class TreeBatch {
   private readonly captureView = new THREE.Frustum();
   private readonly captureCenter = new THREE.Vector3();
   private enabled = true;
+  /** Source trees with nothing of their own the renderer draws: every mesh in them is a batch source. */
+  private readonly sourceOnly = new Set<THREE.Object3D>();
+  private readonly hidden: THREE.Object3D[] = [];
 
   constructor(private readonly trees: readonly THREE.Group[]) {
     this.group.name = 'Instanced authored trees';
@@ -76,16 +79,50 @@ export class TreeBatch {
       this.batches.push(batch);
       for (const { mesh } of sources) this.sourceBatch.set(mesh, batch);
     }
+    for (const tree of trees) {
+      let draws = false;
+      tree.traverse(object => {
+        const drawn = (object as THREE.Mesh).isMesh || (object as THREE.Points).isPoints || (object as THREE.Line).isLine || (object as THREE.Sprite).isSprite;
+        if ((drawn && object.layers.mask !== 0) || (object as THREE.Light).isLight) draws = true;
+      });
+      if (!draws) this.sourceOnly.add(tree);
+    }
+  }
+
+  /** Whether `object` is a source tree that draws nothing of its own while the batch draws it (its LODs pick sources only). */
+  holdsOnlySources(object: THREE.Object3D): boolean {
+    return this.enabled && this.sourceOnly.has(object);
+  }
+
+  /**
+   * Takes what the visible source trees hold out of the renderer's scene walks (beauty, shadow map, reflection faces)
+   * until showSources(). They draw nothing there, yet every walk visited their meshes and updated their LODs, which
+   * update() has already placed for this camera. A tree's own visibility stays scenery placement's: only its children
+   * are hidden, so a frame lost before showSources() cannot leave placement reading or writing a batch-hidden tree
+   * (update() restores them before it reads visibility).
+   */
+  hideSources(): void {
+    if (!this.enabled || this.hidden.length > 0) return;
+    for (const tree of this.sourceOnly) if (tree.visible) for (const child of tree.children) {
+      if (child.visible) { child.visible = false; this.hidden.push(child); }
+    }
+  }
+
+  showSources(): void {
+    for (const child of this.hidden) child.visible = true;
+    this.hidden.length = 0;
   }
 
   /** Also used by visual comparison tooling to render the original source trees. */
   setEnabled(enabled: boolean): void {
+    this.showSources();
     this.enabled = enabled; this.group.visible = enabled;
     for (const batch of this.batches) for (const source of batch.sources)
       source.mesh.layers.mask = enabled ? 0 : source.mask;
   }
 
   update(camera: THREE.PerspectiveCamera, light: THREE.DirectionalLight): void {
+    this.showSources();
     if (!this.enabled) return;
     camera.updateMatrixWorld();
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);

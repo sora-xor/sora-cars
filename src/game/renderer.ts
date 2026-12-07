@@ -41,6 +41,8 @@ export interface RenderOptions {
   /** The Arcade course the world draws and the HUD reads: the driving model's when the race runs on it (a local race
    * or its replay). Absent, or for RaceV1 (live races, spectating, RaceV1 replays): the same real road (drive/setup.ts). */
   course?: DriveCourse;
+  /** The race is paused (presentation only): the frame governor (three/race-governor.ts) does not learn from these frames. */
+  paused?: boolean;
 }
 interface RoadPoint { x: number; y: number; half: number; z: number; scale: number; progress: number; }
 const asset = (name: string) => assetUrl(`assets/${name}`);
