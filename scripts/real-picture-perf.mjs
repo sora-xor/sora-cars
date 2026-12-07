@@ -16,16 +16,19 @@
 //     [--drive <to lap>:<km/h>] (after the toggles: a moving replay from the scene's lap to <to lap> at that speed, one
 //     drawn frame per animation frame, every frame timed; reports median and p95 of GPU time and of the frame interval,
 //     the share over 16.7 ms, per third of the drive; e.g. --scene tokyo:0:0.25 --drive 0.95:100 --toggles '')
-//     [--driveFrames 1500] [--cpu real,pixel] (with --drive: one drive per picture with every world method, its
-//     sub-objects' methods and each kind of renderer.render timed in the page, inclusive; median and p95 per frame)
+//     [--driveFrames 1500] [--cpu real] (with --drive: one drive per picture with every world method, its
+//     sub-objects' methods and each kind of renderer.render timed in the page, inclusive; median and p95 per frame;
+//     pictures on the page's side of real / not real only: a change across it builds a fresh world (Codex review #3),
+//     so compare real with pixel or clean by two runs, each with its own --query picture=...)
 //     [--cpuBefore js --cpuAfter js] (with --cpu: each picture's drive twice, after each code (run in the page with
 //     (world, T)); the order alternates between pictures: before after, after before, ...)
 //     [--matrices 1] (with --drive: per scene child, its full matrix update's time, descendants, and the frames in which
 //     a descendant's local matrix changed, it gained descendants, or the child itself moved: the rigid-subtree census)
 //
-// Built-in toggles (see TOGGLES below; --file adds or overrides): null (a = b: the noise floor), clean (real -> the
-// clean picture's cinematic pass), pixel (real -> the pixel picture), post (every pipeline stage after the world off), ssr, bloom, aa, cars, scale90,
-// scale75, scale50, steps16. Any lead can test its own feature with a file exporting
+// Built-in toggles (see TOGGLES below; --file adds or overrides): null (a = b: the noise floor), post (every pipeline
+// stage after the world off), ssr, bloom, aa, cars, scale90, scale75, scale50, steps16. (The real -> clean and real ->
+// pixel toggles are gone: a picture change across real / not real builds a fresh world, so it cannot alternate per frame
+// in one page; each picture's cost comes from its own page load.) Any lead can test its own feature with a file exporting
 // { name: { a: 'js', b: 'js', note } }: each string runs in the page with (world, T) before every frame of its state;
 // `T.real(area, values)` = window.__soraReal.configure, `T.main(fn)` runs fn just before the world's main render
 // and undoes what it returns after it, `T.hide(pred)` hides matching objects for one frame.
@@ -47,8 +50,6 @@ const BASE = '';
 /** Built-in toggles of the real picture (a = its default frame unless noted). */
 const TOGGLES = {
   null: { a: BASE, b: BASE, note: 'a = b: the measurement floor' },
-  clean: { a: `${BASE} T.picture('real');`, b: `T.picture('clean');`, note: 'the whole real pass vs the clean picture (cinematic pass, 4x MSAA) on the same scene' },
-  pixel: { a: `${BASE} T.picture('real');`, b: `T.picture('pixel');`, note: 'the whole real pass vs the pixel picture on the same scene' },
   post: { a: BASE, b: P({ aa: 0, ssr: 0, bloom: 0, grain: 0, vignette: 0 }), note: 'every pipeline stage after the world pass and car layer' },
   ssr: { a: BASE, b: P({ ssr: 0 }), note: 'reflections: trace buffer, march, stretch pyramid' },
   steps16: { a: BASE, b: P({ ssrSteps: 16 }), note: 'reflection march 28 -> 16 steps' },
@@ -68,6 +69,11 @@ const [width, height] = cfg.size.split('x').map(Number);
 const all = { ...TOGGLES, ...(cfg.file ? (await import(pathToFileURL(resolve(cfg.file)).href)).default : {}) };
 const names = cfg.toggles ? cfg.toggles.split(',') : [];
 for (const name of names) if (!all[name] || name.startsWith('__')) throw new Error(`Unknown toggle ${name}; known: ${Object.keys(all).join(', ')}`);
+{
+  const pagePicture = new URLSearchParams(cfg.query).get('picture') ?? 'pixel';
+  const across = (cfg.cpu ? cfg.cpu.split(',') : []).filter(picture => (picture === 'real') !== (pagePicture === 'real'));
+  if (across.length) throw new Error(`--cpu ${across.join(',')}: a picture change across real / not real builds a fresh world (Codex review #3); run it with its own --query picture=${across[0]}`);
+}
 const sceneId = cfg.scene, tag = cfg.tag || sceneId.replace(/[^a-z0-9_-]/gi, '_');
 const arcade = /^arcade([0-2])(?:@([\d.]+))?$/.exec(sceneId);
 const scene = arcade ? { id: sceneId, arcade: Number(arcade[1]), lap: arcade[2] === undefined ? null : Number(arcade[2]) }

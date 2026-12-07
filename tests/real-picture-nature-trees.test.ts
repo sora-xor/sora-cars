@@ -135,8 +135,11 @@ test('trees: the lamps fade out toward the first lamp left out of the set (none 
 
 test('trees: a settings switch into or out of the real picture builds a fresh world and city materials (review2)', async () => {
   const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
-  assert.match(world, /readonly builtReal = isRealPicture\(\);/);
-  assert.match(world, /if \(built && built\.builtReal !== isRealPicture\(\)\) \{ built\.renderer\.dispose\(\); built\.renderer\.forceContextLoss\(\); worlds\.delete\(canvas\); \}/);
+  // PIPELINE owns the switch (Codex review #3): the world records the picture family it was built for (the effective
+  // picture, after the GPU's float support), and a change across it disposes the world (its canvas, passes and context).
+  assert.match(world, /readonly realPicture: boolean;/);
+  assert.match(world, /this\.realPicture = isRealPicture\(\);/);
+  assert.match(world, /if \(cached && cached\.realPicture !== isRealPicture\(\)\) \{ cached\.dispose\(\); worlds\.delete\(canvas\); \}/);
   const materials = await readFile(new URL('../src/game/three/period-city/materials.ts', import.meta.url), 'utf8');
   // The city keeps one material set per picture family (CITY, Codex review #3), asked for again at every course.
   assert.match(materials, /const family = isRealPicture\(\) \? 'real' : 'legacy', kept = sets\.get\(family\);/);
