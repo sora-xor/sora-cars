@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import type { PixelArtGrid } from '../pixel-art/grid';
 import { createPixelArtPass, type PixelArtOptions, type PixelArtPass } from '../pixel-art/pass';
-import type { GroundEmitter } from '../pixel-art/surfaces';
+import { GROUND_EMITTER_NOMINAL, type GroundEmitter } from '../pixel-art/surfaces';
 import { artTarget, stageMaterial, type PixelArtFrame, type PixelArtStage } from '../pixel-art/stages';
 import type { CarLayer as CarLayerContract, CarLayerModule, CarLayerOutput as CarLayerOutputContract } from './car-contract';
 import { CarContactShadows } from './car-shadows';
-import { realLight } from './frame';
+import { realFrame, realLight, type RealEmitter } from './frame';
+import { realLight as realLightState } from './light-state';
 import { DETAIL_VIEW } from '../detail-levels';
+import { periodCityAttachments } from '../period-city/attachments';
 import { realOptions } from './options';
 import { REAL_GRADE_GLSL } from './pipeline-glsl';
 
@@ -40,8 +42,11 @@ export const CARS_DEFAULTS = {
    * serial and the roof emblem fall below legibility (output/r26/cars/notes.md, the grid sheet).
    */
   gridRows: 470,
-  /** Scene samples per cell along each axis, and the cars-only render's MSAA samples. */
-  supersample: 2, msaa: 4,
+  /**
+   * Scene samples per cell along each axis, and the cars-only render's MSAA samples. 1 x MSAA 4: 2 x 2 cost 1.7 ms GPU
+   * of the layer's 2.1 at tokyo:0:0.95 for cells a 3x crop barely tells apart (cars/perf/v8, shots/v9 ss1).
+   */
+  supersample: 1, msaa: 4,
   /**
    * How far (art cells) a car mesh's level of detail may deviate from the full mesh in the layer's render
    * (detail-levels.ts DETAIL_VIEW): a cell is several centimetres wide, the full coupe's millimetres are lost in it.
@@ -50,6 +55,27 @@ export const CARS_DEFAULTS = {
   lodCells: .5,
   /** 1 holds the player's car on a fixed sub-cell phase: it moves across the screen in whole cells, never crawls. */
   snap: 1,
+  /**
+   * 1 draws the layer with the world pass's matrices (drawn just before it, nothing moves between): no second
+   * scene.updateMatrixWorld over the whole city.
+   */
+  reuseMatrices: 1,
+  /**
+   * 1 draws the cars from a scene of their own (the cars, the inhabitants and the shown lights, at the world pass's
+   * matrices; PIPELINE's CPU breakdown: three walked the whole hidden city for the cars' camera, 1.7-2.9 ms a
+   * frame); 0 hides the world in the scene itself.
+   */
+  ownScene: 1,
+  /**
+   * Far cars' small parts (wheels' discs and calipers, mirrors, wipers, kit pieces): a mesh whose bounding sphere's
+   * radius covers less than this many art cells is left out of the layer's render (one draw call each; at most a
+   * sliver of one cell's colour). The lamps, plate, emblem, flags and numbers always draw. 0 draws every part.
+   */
+  farCells: 0,
+  /** 1 lights the cars with the scene's shown lights (the own scene); 0 with none: a measurement switch only. */
+  layerLights: 1,
+  /** 1 draws the cars and people into the layer's scene target; 0 draws an empty scene (stages only): measurement only. */
+  layerScene: 1,
   /**
    * Lamp radiance (scene-linear, before exposure) of a lit tail lens at night, under braking, and the share by day: the
    * planned levels (PIPELINE's finding after m1b: at 1.3 / 4.2 a lamp mirrored at about .1 sank below the street's own
@@ -269,9 +295,30 @@ export const carLayerInputs = {
   /** Per mover slot: livery colour (sRGB hex) and braking 0/1. */
   colours: [] as string[],
   braking: [] as number[],
-  /** Street-lamp heads for the rear glass's lamp catches (the pixel picture's ground emitters). */
-  emitters: [] as GroundEmitter[], emitterCount: 0,
 };
+
+/** Lamp heads the rear glass catches (the pixel pass's CAR_STREET_LAMPS). */
+const GLASS_LAMPS = 8;
+/** A street lamp's intensity (cd) at which its head reads full in the glass (world.ts LAMP_LENS: level 1 at 620 cd). */
+const GLASS_LAMP_FULL = 620;
+
+/**
+ * The rear glass's lamp heads (Codex review 1 #19: the real picture fed none, so the glass never caught a lamp): the
+ * world's nearby-lamp selection (`lamps`, realFrame's, nearest first) at the real rig's lamp intensity (cd), as the
+ * pixel pass's ground emitters (heads only, level intensity / GROUND_EMITTER_NOMINAL = cd / 620). Returns the count.
+ */
+export function glassLampHeads(lamps: readonly RealEmitter[], candela: number, out: GroundEmitter[]): number {
+  const level = Number.isFinite(candela) ? Math.max(0, candela) / GLASS_LAMP_FULL : 0;
+  let count = 0;
+  for (const lamp of lamps) {
+    if (count >= GLASS_LAMPS || !(level > 0)) break;
+    const head = out[count] ??= { position: new THREE.Vector3(), groundY: 0, color: new THREE.Color(), intensity: 0, width: 1.2, head: true, maxCells: 0 };
+    head.position.copy(lamp.position); head.groundY = lamp.position.y; head.color.copy(lamp.color);
+    head.intensity = GROUND_EMITTER_NOMINAL * level;
+    count++;
+  }
+  return count;
+}
 
 /** What the pipeline composites, valid after `render` until the next call (car-contract.ts plus the layer's extras). */
 export interface CarLayerOutput extends CarLayerOutputContract {
@@ -291,9 +338,10 @@ export interface CarLayer extends CarLayerContract {
   setExtras(objects: readonly THREE.Object3D[]): void;
   /**
    * Hides the layer's objects for the world pass (the cars, and the pixel-art inhabitants: objects tagged
-   * `userData.pixelInhabitant`, found in the scene by the layer's render); returns the restore.
+   * `userData.pixelInhabitant`, found in the scene by the layer's render); returns the restore. `reflections`: this
+   * frame's effective reflection strength (the pipeline's: 0 when its trace does not run); omitted, the configured one.
    */
-  hideForWorld(): () => void;
+  hideForWorld(reflections?: number): () => void;
   /** Draws the layer for an output of width x height pixels from `camera` (unjittered). */
   render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): CarLayerOutput;
   prepare(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): Promise<void>;
@@ -317,6 +365,9 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
   lightChromaCompression: 0, nightLightChromaCompression: 0, plumStrength: 0, groundLift: 0, nightFoliageOlive: 0,
   // The lamps' red bloom on the cells around them is the pipeline's (optical bloom on real radiance).
   carLampHalo: 0,
+  // The nearby lamps (glassLampHeads) light the rear glass's catches only: no pixel rim light on the bodies (the real
+  // lamps already light them).
+  carRimLamp: 0,
   sceneSamples: 4,
 };
 
@@ -442,11 +493,12 @@ void main() {
 }`;
 
 /**
- * The layer's scene plan: every object but the layer's own (the movers, and the inhabitants: objects tagged
- * `userData.pixelInhabitant`) and the lights is hidden, descending only into groups that hold a light or a kept object.
+ * The layer's scene plan: the scene's lights and inhabitants (objects tagged `userData.pixelInhabitant`), and (for
+ * `ownScene` 0) every object but the layer's own and the lights to hide, descending only into groups that hold a
+ * light or a kept object.
  */
-function hidePlan(scene: THREE.Scene, movers: readonly THREE.Object3D[], withInhabitants: boolean):
-  { hide: THREE.Object3D[]; inhabitants: THREE.Object3D[] } {
+export function hidePlan(scene: THREE.Scene, movers: readonly THREE.Object3D[], withInhabitants: boolean):
+  { hide: THREE.Object3D[]; inhabitants: THREE.Object3D[]; lights: THREE.Object3D[] } {
   const lights: THREE.Object3D[] = [], inhabitants: THREE.Object3D[] = [];
   scene.traverse(object => {
     if ((object as THREE.Light).isLight) lights.push(object);
@@ -468,7 +520,30 @@ function hidePlan(scene: THREE.Scene, movers: readonly THREE.Object3D[], withInh
     }
   };
   visit(scene);
-  return { hide, inhabitants };
+  return { hide, inhabitants, lights };
+}
+
+/** What a plan was made under: the scene, its child count, the period city's attachment count, the people switch, the frame. */
+export interface PlanKey { scene: THREE.Scene | null; children: number; attachments: number; inhabitants: number; frame: number }
+
+/**
+ * True while a plan made under `planned` still holds `now` (re-read every 30 frames regardless). Codex review 1 #5: the
+ * period city attaches a streamed chunk beneath its group (kept for its street people), the scene's own child count
+ * unchanged, so a plan re-read on that count alone drew the new buildings as pixel art for up to 30 frames; CITY's
+ * count of the city's attachments (period-city/attachments.ts) moves with every chunk attached or detached.
+ */
+export function planCurrent(planned: PlanKey, now: PlanKey): boolean {
+  return planned.scene === now.scene && planned.children === now.children && planned.attachments === now.attachments
+    && planned.inhabitants === now.inhabitants && now.frame - planned.frame <= 30;
+}
+
+/** True when `object` and every ancestor up to `scene` is visible (false when it hangs outside the scene). */
+function shownIn(object: THREE.Object3D, scene: THREE.Scene, skip: ReadonlySet<THREE.Object3D>): boolean {
+  for (let o: THREE.Object3D | null = object; o; o = o.parent) {
+    if (!o.visible || skip.has(o)) return false;
+    if (o === scene) return true;
+  }
+  return false;
 }
 
 export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
@@ -508,14 +583,60 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const shadows = new CarContactShadows();
   shadows.mesh.visible = false;
   let shadowScene: THREE.Scene | null = null;
+  const attachShadows = (scene: THREE.Scene | null) => {
+    if (!scene || shadowScene === scene) return;
+    shadowScene?.remove(shadows.mesh); scene.add(shadows.mesh); shadowScene = scene;
+  };
   let movers: THREE.Object3D[] = [];
   /** The inhabitants the last plan found (tagged `userData.pixelInhabitant`), drawn in the layer while `inhabitants` is on. */
   let inhabitants: THREE.Object3D[] = [];
   let extras: THREE.Object3D[] = [];
   let plan: THREE.Object3D[] | null = null;
-  let planScene: THREE.Scene | null = null, planFrame = 0, planChildren = -1, planInhabitants = -1;
+  let lights: THREE.Object3D[] = [];
+  // The cars' own scene: its children are borrowed each frame (never re-parented), its matrices the world pass's.
+  const own = new THREE.Scene();
+  own.name = 'SORA real car layer (own scene)';
+  own.matrixWorldAutoUpdate = false;
+  const ownSkip = new Set<THREE.Object3D>();
+  function fillOwn(scene: THREE.Scene): THREE.Scene {
+    const objects = layerObjects();
+    own.children.length = 0;
+    ownSkip.clear();
+    if (options.layerScene > 0) for (const object of objects) { own.children.push(object); ownSkip.add(object); }
+    // A light inside a car (its head lamps) comes with the car; a light under a hidden group lights nothing.
+    if (options.layerLights > 0) for (const light of lights) if (shownIn(light, scene, ownSkip)) own.children.push(light);
+    own.fog = scene.fog; own.environment = scene.environment; own.environmentIntensity = scene.environmentIntensity;
+    own.environmentRotation.copy(scene.environmentRotation); own.background = null;
+    return own;
+  }
+  const planned: PlanKey = { scene: null, children: -1, attachments: -1, inhabitants: -1, frame: 0 };
+  let plans = 0;
   let frames = 0;
   const layerObjects = () => options.inhabitants > 0 ? [...movers, ...inhabitants, ...extras] : movers;
+  // The movers' meshes that may drop out far away (re-read with the plan: a build's kit changes them).
+  let parts: { mesh: THREE.Mesh; mover: THREE.Object3D }[] = [];
+  const sphere = new THREE.Sphere(), eye = new THREE.Vector3();
+  function readParts() {
+    parts = [];
+    for (const mover of movers) mover.traverse(object => {
+      if ((object as THREE.Mesh).isMesh && !ALWAYS_DRAWN.test(object.name)) parts.push({ mesh: object as THREE.Mesh, mover });
+    });
+  }
+  /** Hide the movers' parts smaller than `cells` art cells (radius) seen by `camera`; pushes them to `hidden`. */
+  function dropFarParts(camera: THREE.Camera, cells: number, hidden: THREE.Object3D[]) {
+    const source = camera as THREE.PerspectiveCamera;
+    if (!source.isPerspectiveCamera || !current) return;
+    const perUnit = current.artHeight * source.zoom / (2 * Math.tan(THREE.MathUtils.degToRad(source.fov) / 2));
+    eye.setFromMatrixPosition(camera.matrixWorld);
+    for (const { mesh, mover } of parts) {
+      if (!mesh.visible || !mover.visible) continue;
+      const geometry = mesh.geometry;
+      if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+      sphere.copy(geometry.boundingSphere!).applyMatrix4(mesh.matrixWorld);
+      const distance = eye.distanceTo(sphere.center);
+      if (distance > sphere.radius && sphere.radius * perUnit < cells * distance) { mesh.visible = false; hidden.push(mesh); }
+    }
+  }
 
   const layerCamera = new THREE.PerspectiveCamera();
   layerCamera.matrixAutoUpdate = false;
@@ -525,6 +646,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const savedClear = new THREE.Color();
   let lastColours: string[] = [];
   let lastNight = -1, lastWet = -1, lastRain = -1, lastDaylight = -1;
+  const glassHeads: GroundEmitter[] = [];
 
   function placeCamera(camera: THREE.Camera, width: number, height: number, grid: CarLayerGrid) {
     const source = camera as THREE.PerspectiveCamera;
@@ -557,7 +679,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     for (let i = 0; i < inputs.colours.length && i < 8; i++) {
       if (inputs.colours[i] && inputs.colours[i] !== lastColours[i]) { pass.setMoverColour(i, inputs.colours[i]!); lastColours[i] = inputs.colours[i]!; }
     }
-    pass.setGroundEmitters(inputs.emitters, inputs.emitterCount);
+    pass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.intensity, glassHeads));
     const braking = exportUniforms.layerBraking.value;
     for (let i = 0; i < 8; i++) braking[i >> 2]!.setComponent(i & 3, inputs.braking[i] ? 1 : 0);
     const n = THREE.MathUtils.clamp(inputs.night, 0, 1);
@@ -578,10 +700,12 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     feedInputs();
     frames++;
     const withInhabitants = options.inhabitants > 0 ? 1 : 0;
-    if (!plan || planScene !== scene || scene.children.length !== planChildren || withInhabitants !== planInhabitants || frames - planFrame > 30) {
+    const now: PlanKey = { scene, children: scene.children.length, attachments: periodCityAttachments.value, inhabitants: withInhabitants, frame: frames };
+    if (!plan || !planCurrent(planned, now)) {
       const next = hidePlan(scene, withInhabitants ? [...movers, ...extras] : movers, withInhabitants > 0);
-      plan = next.hide; inhabitants = next.inhabitants;
-      planScene = scene; planChildren = scene.children.length; planFrame = frames; planInhabitants = withInhabitants;
+      plan = next.hide; inhabitants = next.inhabitants; lights = next.lights; plans++;
+      readParts();
+      Object.assign(planned, now);
     }
     const finish = layerToneAndExposure(renderer.toneMappingExposure);
     exportUniforms.layerExposure.value = finish.frame;
@@ -599,39 +723,63 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     const clearAlpha = renderer.getClearAlpha();
     renderer.getClearColor(savedClear);
     const savedExposure = renderer.toneMappingExposure, savedDetail = DETAIL_VIEW.heightScale;
+    const autoMatrices = scene.matrixWorldAutoUpdate;
     let pending: Promise<void> | null = null;
     try {
       // Levels of detail for the art cells (MAX_PIXEL_ERROR .5 sample = .5 / S cells): lodCells cells instead.
       if (options.lodCells > 0) DETAIL_VIEW.heightScale = .5 / (options.lodCells * current.supersample);
-      for (const object of plan) if (object.visible) { object.visible = false; hidden.push(object); }
-      scene.background = null;
+      if (options.reuseMatrices > 0 && !compile) scene.matrixWorldAutoUpdate = false;
+      const ownScene = options.ownScene > 0 && !compile;
+      if (!ownScene) {
+        for (const object of plan) if (object.visible) { object.visible = false; hidden.push(object); }
+        scene.background = null;
+      }
+      if (options.farCells > 0 && !compile) dropFarParts(camera, options.farCells, hidden);
+      const target = ownScene ? fillOwn(scene) : scene;
       renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = false;
       renderer.setClearColor(0x000000, 0);
       renderer.toneMappingExposure = finish.finish;
       if (compile) pending = pass.prepare(scene, layerCamera, width, height, time);
-      else pass.render(scene, layerCamera, width, height, time);
+      else pass.render(target, layerCamera, width, height, time);
     } finally {
       DETAIL_VIEW.heightScale = savedDetail;
+      scene.matrixWorldAutoUpdate = autoMatrices;
       renderer.toneMappingExposure = savedExposure;
       scene.background = background;
       renderer.shadowMap.autoUpdate = autoShadows; renderer.shadowMap.needsUpdate = shadowsNeeded;
       renderer.setClearColor(savedClear, clearAlpha);
       for (const object of hidden) object.visible = true;
+      own.children.length = 0; ownSkip.clear(); own.fog = null; own.environment = null;
     }
     return pending;
   }
+
+  /** Mark the pass's palette lookup dirty (a weight nudged and restored): it is drawn again before its next use. */
+  function repaint() {
+    const weight = pass.options().lightnessWeight;
+    pass.configure({ lightnessWeight: weight + 1e-3 });
+    pass.configure({ lightnessWeight: weight });
+  }
+  // A restored WebGL context recreates the targets empty: the palette lookup and the histories are drawn again
+  // (Codex review 1 #6: the lookup stayed marked clean, every car cell read an empty palette).
+  const canvas = renderer.domElement as HTMLCanvasElement | undefined;
+  const restored = () => { repaint(); pass.resetHistory(); };
+  canvas?.addEventListener?.('webglcontextrestored', restored);
 
   const layer: CarLayer = {
     pass,
     setMovers(objects) { movers = [...objects]; pass.setMovers(objects); plan = null; },
     setExtras(objects) { extras = [...objects]; plan = null; },
-    hideForWorld() {
+    hideForWorld(reflections) {
       // The contact shadows draw in the world pass only (never in the shadow maps, never in another picture's frame).
+      // They join the movers' scene before its first world draw, the warm-up's included (Codex review 1 #12: attached
+      // on the first live car render, after preparation, their shader compiled in a race frame).
+      attachShadows(sceneOf(movers));
       shadows.setStrength(options.shadow);
       // One owner per receiver: while the pipeline's reflections run they mirror the car itself (a pale body lit by
       // the street is brighter than the night sky it hides), so the darkening stands in for them only when they are off.
       shadows.setMirror(options.mirror * THREE.MathUtils.smoothstep(carLayerInputs.wetness, .3, .85)
-        * (1 - THREE.MathUtils.clamp(pipelineValues.ssr ?? 0, 0, 1)));
+        * (1 - THREE.MathUtils.clamp(reflections ?? pipelineValues.ssr ?? 0, 0, 1)));
       shadows.setGloss(options.shadowGloss);
       shadows.mesh.visible = shadowScene !== null && shadows.active;
       if (shadows.mesh.visible) shadows.update(movers);
@@ -641,27 +789,49 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     },
     render(scene, camera, width, height, time) {
       const w = Math.max(1, Math.round(width > 0 ? width : 1)), h = Math.max(1, Math.round(height > 0 ? height : 1));
-      if (shadowScene !== scene) { shadowScene?.remove(shadows.mesh); scene.add(shadows.mesh); shadowScene = scene; }
+      attachShadows(scene);
       draw(scene, camera, w, h, time, false);
       const grid = current!;
       return { grid, cell: grid.cell, cellsWide: grid.artWidth, cellsHigh: grid.artHeight,
         color: output.textures[0]!, radiance: output.textures[1]!, depth: output.textures[2]!, width: w, height: h };
     },
     async prepare(scene, camera, width, height, time) {
-      await draw(scene, camera, width, height, time, true);
+      // The contact shadows join the scene and compile here, with the layer's own preparation (Codex review 1 #12: the
+      // pipeline's warm-up compiles each draw's own drawables and skips the movers': attached on the first live render,
+      // their shader compiled in a race frame).
+      attachShadows(scene);
+      const shown = shadows.mesh.visible;
+      shadows.mesh.visible = true;
+      const compiled = renderer.compileAsync(shadows.mesh, camera, scene);
+      shadows.mesh.visible = shown;
+      await Promise.all([draw(scene, camera, width, height, time, true), compiled]);
       // The pipeline's warm-up also runs the ordinary render with every draw replaced by a compile, which marks the
-      // pass's palette lookup written when it never was: mark it dirty again (a weight nudged and restored).
-      const weight = pass.options().lightnessWeight;
-      pass.configure({ lightnessWeight: weight + 1e-3 });
-      pass.configure({ lightnessWeight: weight });
+      // pass's palette lookup written when it never was: mark it dirty again.
+      repaint();
     },
     resetHistory() { pass.resetHistory(); },
-    dispose() { shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose(); },
+    dispose() {
+      canvas?.removeEventListener?.('webglcontextrestored', restored);
+      shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose();
+    },
   };
   // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
-  if (typeof window !== 'undefined') (window as unknown as { __soraCarLayer?: unknown }).__soraCarLayer = { pass, options, layer, output };
+  if (typeof window !== 'undefined') (window as unknown as { __soraCarLayer?: unknown }).__soraCarLayer = { pass, options, layer, output, plans: () => plans, plan: () => plan };
   return layer;
 }
+
+/** The scene the first of `objects` that hangs in one belongs to. */
+function sceneOf(objects: readonly THREE.Object3D[]): THREE.Scene | null {
+  for (const object of objects) {
+    let root = object;
+    while (root.parent) root = root.parent;
+    if ((root as THREE.Scene).isScene) return root as THREE.Scene;
+  }
+  return null;
+}
+
+/** Car meshes the far-parts cut never drops: the lamps, the plate, the emblem and flags, the racing number. */
+const ALWAYS_DRAWN = /LampCovers|LicensePlate|SORA|Racing number|Primary/;
 
 function sameLayerGrid(a: CarLayerGrid, b: CarLayerGrid): boolean {
   return a.artWidth === b.artWidth && a.artHeight === b.artHeight && a.cell === b.cell && a.supersample === b.supersample;
