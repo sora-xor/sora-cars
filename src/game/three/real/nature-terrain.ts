@@ -95,6 +95,27 @@ export const REAL_FLOOR_AFTER = /* glsl */ `
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.13, .125, .118) * (.75 + .5 * soraNoise(q / .15) * fine + .25 * (1. - fine)), stone);
   }`;
 
+/**
+ * The banks' leaf carpet at true size in the real picture (critique 2 E1; terrain.ts AUTUMN_LITTER): the painted
+ * carpet's cells are .42 m (leaves about 34 cm across) and two and four times that further off, as a repaint draws a
+ * bank's leaves equally large on the canvas everywhere. Here the cells are 8.5 cm (leaves 7-8.5 cm, an iroha-momiji's),
+ * at one size only, drawn while a leaf spans about seven pixels or more and melting into the litter's colour beyond.
+ * terrain.ts applies it to the whole ground shader of the real picture (its painted literal unchanged); each swapped line
+ * must occur exactly once there, or this throws.
+ */
+export function realLeafCarpet(glsl: string): string {
+  const swaps: [string, string][] = [
+    ['log2(max(footprint, 1e-4) / .01134)), level = min(floor(octave), 2.)', 'log2(max(footprint, 1e-4) / .0023)), level = 0.'],
+    ['float size = .42 * exp2(level);', 'float size = .085;'],
+    ['(1. - smoothstep(1., 1.5, t));', '(1. - smoothstep(2., 2.6, t));'],
+  ];
+  for (const [from, to] of swaps) {
+    if (glsl.split(from).length !== 2) throw new Error(`realLeafCarpet: the carpet changed (${from})`);
+    glsl = glsl.replace(from, to);
+  }
+  return glsl;
+}
+
 export const REAL_ROCK_VERTEX_HEADER = 'varying vec3 vNatureRockWorld;\nvarying vec3 vNatureRockNormal;';
 export const REAL_ROCK_VERTEX = `vNatureRockWorld = (modelMatrix * vec4(transformed, 1.)).xyz;
 vNatureRockNormal = normalize(mat3(modelMatrix) * objectNormal);`;

@@ -22,7 +22,7 @@ function compile(material: THREE.Material): { vertexShader: string; fragmentShad
   return shader;
 }
 
-test('real picture: fallen leaves lie dull, curled at the rim, wet and glossy in the rain; outside it nothing changes', async () => {
+test('real picture: fallen leaves lie at true size in small drifts, dull, curled at the rim, wet in the rain; outside it nothing changes', async () => {
   const { decorateRealLitter } = await import('../src/game/three/real/nature-litter');
   setPicture('pixel');
   const plain = leafMaterial();
@@ -38,18 +38,48 @@ test('real picture: fallen leaves lie dull, curled at the rim, wet and glossy in
   assert.match(shader.fragmentShader, /roughnessFactor = mix\(roughnessFactor, \.3, natureWet\)/);
   // The gloss channel (PIPELINE's helper) carries the wet film.
   assert.match(shader.fragmentShader, /soraRealGloss = clamp\(float\(\.55 \* natureWet\)/);
-  assert.match(real.customProgramCacheKey(), /test-leaves:r26-nature-litter-v2/);
-  // The rim's span is taken before the outline's discard and only read after it: no derivative follows the discard
-  // (screen derivatives are undefined there at the cut edge; Codex review1 #21).
-  const frag = shader.fragmentShader, discard = frag.indexOf('discard;');
-  assert.ok(frag.indexOf('float natureLitterSpan = max(fwidth(vLeaf.x), fwidth(vLeaf.y));') < frag.indexOf('#include <color_fragment>'));
-  assert.ok(discard > 0 && frag.indexOf('float natureSpan = natureLitterSpan;') > discard);
+  assert.match(real.customProgramCacheKey(), /test-leaves:r26-nature-litter-v4/);
+  const frag = shader.fragmentShader;
+  // Each painted square is a drift of small leaves: two grids of four cells across it (critique 2 E1), and the city's
+  // own cut is disarmed (its leaf frame a point inside the leaf, its shape the diamond) before it runs, re-armed after.
+  assert.match(frag, /vec2 g = \(q \+ 1\.\) \* 2\. \+ k \* \.5/);
+  assert.match(frag, /natureLitterCell\(natureQ, 0\., natureSeed\), natureCellB = natureLitterCell\(natureQ, 1\., natureSeed\)/);
+  const disarm = frag.indexOf('#define vLeaf vec2(0.)'), city = frag.indexOf('#include <color_fragment>'), rearm = frag.indexOf('#undef vLeaf');
+  assert.ok(frag.indexOf('vec2 natureQ = vLeaf;') < disarm && disarm < city && city < rearm, 'read the leaf frame, disarm, the city\'s cut, re-arm');
+  assert.ok(frag.indexOf('#define cityLeafShape 0.') > 0);
+  // Every screen derivative is taken before the first discard (Codex review1 #21: undefined after it at the cut edge).
+  const discard = frag.indexOf('discard;');
+  assert.ok(discard > 0 && frag.indexOf('float natureQSpan = max(fwidth(natureQ.x), fwidth(natureQ.y));') < discard);
   assert.doesNotMatch(frag.slice(discard), /fwidth|dFdx|dFdy/);
   // Not the leaf material: refused loudly rather than compiled wrong.
   const other = new THREE.MeshStandardMaterial();
   decorateRealLitter(other);
   assert.throws(() => compile(other), /fallen-leaf/);
   setPicture('pixel');
+});
+
+test('real picture: a road leaf rests clear of the lane paint and the wheel paths; kerb drifts lie in the gutter', async () => {
+  const { realLitterAcross } = await import('../src/game/three/real/nature-litter');
+  for (const half of [2.6, 3.5, 5.5]) {
+    // real/road.ts's paint: centre .07-.19, divider .48 half +-.075, edge .945 half +-.075; wheel paths at each lane's
+    // centre +-.82 (+-.3 wide).
+    const paint: [number, number][] = [[.07, .19], [.48 * half - .075, .48 * half + .075], [.945 * half - .075, .945 * half + .075]];
+    const lane1 = .5 * (.08 + .48 * half), lane2 = .5 * (.48 + .945) * half;
+    const ruts = [lane1 - .82, lane1 + .82, lane2 - .82, lane2 + .82];
+    let last = -Infinity;
+    for (let i = 0; i <= 200; i++) {
+      const x = (half - .6) * i / 200, rest = realLitterAcross(x, half, false), a = Math.abs(rest);
+      assert.ok(rest >= last - 1e-9, 'monotonic'); last = rest;
+      // A drift reaches about .22 m from its middle: clear of the lines, and of a wheel path (.3 m each side of its middle).
+      for (const [from, to] of paint) assert.ok(a <= from - .25 + 1e-9 || a >= to + .25 - 1e-9, `blown leaf at ${a.toFixed(2)} clear of the paint ${from}-${to} (half ${half})`);
+      if (half >= 3) for (const rut of ruts) assert.ok(Math.abs(a - rut) >= .52 - 1e-9, `blown leaf at ${a.toFixed(2)} off the wheel path at ${rut.toFixed(2)} (half ${half})`);
+      assert.equal(Math.sign(realLitterAcross(-x - 1e-6, half, false)), -1, 'its own side');
+    }
+    for (let i = 0; i <= 50; i++) {
+      const x = half - 1.8 + 2.1 * i / 50, rest = realLitterAcross(x, half, true);
+      assert.ok(rest > .945 * half + .075 + .1 && rest <= half + .3 + 1e-9, `drift at ${rest.toFixed(2)} in the gutter (half ${half})`);
+    }
+  }
 });
 
 test('real picture: blossom petals are nearly white, glow beside a lamp and take the street\'s bounce light; bark takes a wet sheen', async () => {
@@ -76,7 +106,7 @@ test('real picture: blossom petals are nearly white, glow beside a lamp and take
   assert.match(street.fragmentShader, /#else\s*\/\/ Leaves in the light[^\n]*\n\s*diffuseColor\.rgb = mix\(vec3\(dot\(diffuseColor\.rgb/);
   // A cut-out leaf's fragments are discarded only after the normal map's derivative tangent frame (Codex review2).
   for (const s of [blossom, street]) {
-    const decide = s.fragmentShader.indexOf('natureDrop = diffuseColor.a < natureCut;'), normal = s.fragmentShader.indexOf('natureNormalTexel.xyz * 2.0 - 1.0');
+    const decide = s.fragmentShader.indexOf('natureDrop = natureAlpha < natureCut;'), normal = s.fragmentShader.indexOf('natureNormalTexel.xyz * 2.0 - 1.0');
     const drop = s.fragmentShader.indexOf('if (natureDrop) discard;');
     assert.ok(decide > 0 && normal > decide && drop > normal, 'decide, then the normal map, then discard');
   }

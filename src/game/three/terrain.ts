@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MAPLE_LEAF_GLSL } from './maple-leaf-glsl';
 import { ManagedTextureLoader } from './asset-texture-loader';
 import { isRealPicture } from './graphics';
-import { REAL_CANOPY_TILE, REAL_FLOOR_AFTER, REAL_FLOOR_BEFORE, REAL_ROCK_FRAGMENT, REAL_ROCK_HEADER, REAL_ROCK_NORMAL, REAL_ROCK_UNDER_CANOPY, REAL_ROCK_VERTEX, REAL_ROCK_VERTEX_HEADER, realCanopyTile,
+import { REAL_CANOPY_TILE, REAL_FLOOR_AFTER, REAL_FLOOR_BEFORE, REAL_ROCK_FRAGMENT, realLeafCarpet, REAL_ROCK_HEADER, REAL_ROCK_NORMAL, REAL_ROCK_UNDER_CANOPY, REAL_ROCK_VERTEX, REAL_ROCK_VERTEX_HEADER, realCanopyTile,
   shareRealTerrainUniforms } from './real/nature-terrain';
 
 export interface TerrainPose { x: number; y: number; z: number; heading: number; width: number; p: number }
@@ -310,7 +310,7 @@ function groundMaterial(autumn = 0, canopy: GroundCanopy = 'none'): THREE.MeshSt
   // Round 26: the real picture's photographed canopy and bare rock on steep banks (real/nature-terrain.ts).
   const real = isRealPicture();
   material.customProgramCacheKey = () => (autumn > 0 ? 'sora-forest-ground-blend-v3-autumn' : 'sora-forest-ground-blend-v2') + (canopied ? '-canopy' : '')
-    + (real ? '-r26-real-v2' : '');
+    + (real ? '-r26-real-v3' : '');
   material.onBeforeCompile = shader => {
     shader.uniforms.soraAutumnFinish = terrainAutumnFinish; shader.uniforms.soraGroundGlare = terrainGroundGlare;
     shader.uniforms.soraAutumnGolden = terrainAutumnGolden;
@@ -378,6 +378,8 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
         .replace('texture2D( aoMap, vAoMapUv ).r', 'soraTerrainSurface.r'))
       // Grass, moss and soil mirror nothing (terrainGroundGlare).
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular *= soraGroundGlare; reflectedLight.indirectSpecular *= soraGroundGlare;');
+    // Round 26: the real picture's leaf carpet at true size (real/nature-terrain.ts).
+    if (autumn > 0 && real) shader.fragmentShader = realLeafCarpet(shader.fragmentShader);
   };
   return material;
 }

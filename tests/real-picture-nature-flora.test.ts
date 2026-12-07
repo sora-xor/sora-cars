@@ -66,7 +66,8 @@ test('real picture: the period city\'s maples and cedars are the photographed tr
     assert.ok(mesh.castShadow && mesh.customDepthMaterial && mesh.userData.sharedGeometry);
     mesh.computeBoundingBox();
     const height = mesh.boundingBox!.max.y - mesh.boundingBox!.min.y;
-    if (/maple crown/.test(mesh.name)) assert.ok(height > 4 && height < 7.5, `maple ${height}`);
+    // A maple's crown (every colour variant's) tops out at the painted 6.5 m tree's height, its leaves 3.8 m deep or more.
+    if (/maple crown/.test(mesh.name)) assert.ok(height > 3.8 && height < 7.5 && mesh.boundingBox!.max.y > 5.9 && mesh.boundingBox!.max.y < 7.5, `maple ${height}, top ${mesh.boundingBox!.max.y}`);
     if (/sugi crown/.test(mesh.name)) assert.ok(height > 18 && height < 26, `sugi ${height}`);
   }
   // A crimson maple turns its photographs redder than a gold one (instance colour on the crown).
@@ -120,7 +121,7 @@ test('real picture: the period city\'s plants take the lamps\' direct light and 
   assert.match(shader.vertexShader, /relative = d2 \/ 900\.0/);
   assert.match(shader.vertexShader, /shape \* edge \* edge \/ max\(\.01, d2\)/);
   assert.match(shader.fragmentShader, /outgoingLight \+= vNatureFloraLamp \* BRDF_Lambert\(diffuseColor\.rgb\)/);
-  assert.match(foliage.customProgramCacheKey(), /r26-flora-crown-v8.*r26-flora-v1/);
+  assert.match(foliage.customProgramCacheKey(), /r26-flora-crown-v10.*r26-flora-v1/);
   // At the lamps' tuned level the plants take its 520 cd; by day none.
   const { updateRealNature, natureUniforms } = await import('../src/game/three/real/nature-trees');
   const camera = new THREE.PerspectiveCamera();
@@ -128,7 +129,7 @@ test('real picture: the period city\'s plants take the lamps\' direct light and 
   assert.equal(natureUniforms.natureFloraLamp.value.x, 520);
   updateRealNature(0, camera, [], new THREE.Color(1, .6, .3), 0, 0);
   assert.equal(natureUniforms.natureFloraLamp.value.x, 0);
-  const decide = shader.fragmentShader.indexOf('natureDrop = diffuseColor.a < natureCut;');
+  const decide = shader.fragmentShader.indexOf('natureDrop = natureAlpha < natureCut;');
   const normal = shader.fragmentShader.indexOf('#include <normal_fragment_maps>'), drop = shader.fragmentShader.indexOf('if (natureDrop) discard;');
   assert.ok(decide > 0 && normal > decide && drop > normal, 'decide, then the normal map, then discard');
   setPicture('pixel');

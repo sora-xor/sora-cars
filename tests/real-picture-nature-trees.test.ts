@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { buildStreetTree, createRealStreetTree, natureOptions, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, updateRealNature } from '../src/game/three/real/nature-trees';
+import { buildStreetTree, createRealStreetTree, natureMaterials, natureOptions, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, treeVariants, updateRealNature } from '../src/game/three/real/nature-trees';
+import { setPicture } from '../src/game/three/graphics';
+import { realLeafCarpet } from '../src/game/three/real/nature-terrain';
 
 const triangles = (g: THREE.BufferGeometry) => g.index!.count / 3;
 const finite = (g: THREE.BufferGeometry) => Object.values(g.attributes).every(a => Array.from(a.array as Float32Array).every(Number.isFinite));
@@ -145,4 +147,91 @@ test('trees: a settings switch into or out of the real picture builds a fresh wo
   const materials = await readFile(new URL('../src/game/three/period-city/materials.ts', import.meta.url), 'utf8');
   // The city keeps one material set per picture family (CITY, Codex review #3), asked for again at every course.
   assert.match(materials, /const family = isRealPicture\(\) \? 'real' : 'legacy', kept = sets\.get\(family\);/);
+});
+
+/** Each leaf card's atlas column in the maple row (its corners' smallest u), its vertex shade and its half-size. */
+function mapleCards(leaves: THREE.BufferGeometry): { column: number; shade: number; size: number }[] {
+  const uv = leaves.getAttribute('uv'), colour = leaves.getAttribute('color'), position = leaves.getAttribute('position'), cards = [];
+  for (let i = 0; i < uv.count; i += 4) {
+    const u = Math.min(uv.getX(i), uv.getX(i + 1), uv.getX(i + 2), uv.getX(i + 3));
+    const size = new THREE.Vector3().fromBufferAttribute(position, i).distanceTo(new THREE.Vector3().fromBufferAttribute(position, i + 2)) / 2 / Math.SQRT2;
+    cards.push({ column: Math.round(u * 4), shade: colour.getX(i), size });
+  }
+  return cards;
+}
+
+test('trees: a maple is mostly its own colour, its variants differ, darker inside, in hand-sized clusters (critique 2 C6)', () => {
+  assert.equal(treeVariants('maple'), 3); assert.equal(treeVariants('keyaki'), 2);
+  const dominant: number[] = [];
+  for (const variant of [0, 1, 2]) {
+    const cards = mapleCards(buildStreetTree('maple', 6155 + variant * 37, 0, variant).leaves);
+    assert.ok(cards.length >= 1300, `${cards.length} clusters`);
+    assert.ok(cards.every(card => card.size < .3), 'clusters at most .58 m across');
+    const counts = [0, 1, 2, 3].map(c => cards.filter(card => card.column === c).length);
+    const top = counts.indexOf(Math.max(...counts));
+    // Mostly one colour (with its step toward gold inside), never all four equally (the confetti).
+    assert.ok(counts[top]! / cards.length > .45, `variant ${variant}: ${counts.join('/')}`);
+    // Its own colour and at most the next toward gold (a red tree's inside is never olive-dark gold).
+    assert.ok(counts.every((n, c) => n === 0 || c === top || c === top + 1), `variant ${variant}: ${counts.join('/')}`);
+    dominant.push(top);
+    // Its sunlit shell is its own colour more than its inside is.
+    const shades = cards.map(card => card.shade).sort((a, b) => a - b), quartile = Math.floor(cards.length / 4);
+    const bright = cards.filter(card => card.shade >= shades[cards.length - quartile]!), dark = cards.filter(card => card.shade <= shades[quartile]!);
+    assert.ok(shades[0]! < .3 && shades[quartile]! < .6, `a dark inside (${shades[0]!.toFixed(2)}, ${shades[quartile]!.toFixed(2)})`);
+    const share = (list: typeof cards) => list.filter(card => card.column === top).length / list.length;
+    assert.ok(share(bright) > share(dark), `variant ${variant}: shell ${share(bright).toFixed(2)} against inside ${share(dark).toFixed(2)}`);
+  }
+  assert.deepEqual(dominant, [0, 1, 2], 'crimson, scarlet and orange trees');
+});
+
+test('trees: a sugi crown has an opaque core of dense needles inside its sprays (critique 2 C5)', () => {
+  for (const level of [0, 1, 2] as const) {
+    const { leaves } = buildStreetTree('sugi', 7, level), uv = leaves.getAttribute('uv'), position = leaves.getAttribute('position');
+    const inWindow = (i: number) => Math.abs(uv.getX(i) - .5569) <= .003 && Math.abs(uv.getY(i) - .9119) <= .003;
+    const core: { y: number; r: number }[] = [];
+    for (let i = 0; i < uv.count; i++) if (inWindow(i)) core.push({ y: position.getY(i), r: Math.hypot(position.getX(i), position.getZ(i)) });
+    assert.ok(core.length >= [74, 32, 22][level]!, `level ${level}: ${core.length} core vertices`);
+    // Inside the inner sprays (the whorls reach 2.95 m at the crown's foot, the inner sprays 45% of that), well short of them.
+    const widest = Math.max(...core.map(v => v.r));
+    assert.ok(widest < 1.3, `core ${widest.toFixed(2)} m wide`);
+    // Drawn in to a point at its foot (no flat underside below the lowest sprays) and clear of the crown's lowest whorls.
+    const lowest = Math.min(...core.map(v => v.y)), foot = core.filter(v => v.y < lowest + 1.2);
+    assert.ok(foot.every(v => v.r < .6), `foot ${Math.max(...foot.map(v => v.r)).toFixed(2)} m wide`);
+    assert.ok(lowest > 8, `core from ${lowest.toFixed(1)} m (the crown from 6-7.2 m)`);
+    // Last in the index (drawn behind the sprays in front of it), from userData.coreFrom.
+    const index = leaves.getIndex()!, from = leaves.userData.coreFrom as number;
+    assert.ok(from > 0 && from < index.count);
+    for (let k = from; k < index.count; k++) assert.ok(inWindow(index.getX(k)), `index ${k} is not the core's`);
+  }
+});
+
+test('trees: the mountain atlas\'s tree cards fade to a ragged edge (no straight card edge at a silhouette); street cards do not', () => {
+  setPicture('real');
+  const compile = (material: THREE.Material) => {
+    const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader, defines: {} };
+    material.onBeforeCompile(shader as never, undefined as never);
+    return shader.fragmentShader;
+  };
+  const mountain = natureMaterials('mountain'), street = natureMaterials('street');
+  for (const fragment of [compile(mountain.foliage), compile(mountain.depth)]) {
+    // The photograph's own texel (the same in the colour and shadow passes) for the ragged line; off with `cardEdge` 0.
+    assert.match(fragment, /if \(vMapUv\.y > \.25 && natureEdge > \.17 && natureCardEdge > 0\.\) \{[\s\S]*sampledDiffuseColor\.rgb[\s\S]*natureAlpha \*= 1\. - natureCardEdge \* smoothstep\(\.4, 1\., natureEdge/);
+    assert.match(fragment, /natureDrop = natureAlpha < natureCut;/);
+  }
+  assert.doesNotMatch(compile(street.foliage), /natureEdge/);
+  setPicture('pixel');
+});
+
+test('terrain: the real picture draws the banks\' leaf carpet at true size, the other pictures as painted', async () => {
+  const terrain = await readFile(new URL('../src/game/three/terrain.ts', import.meta.url), 'utf8');
+  const litter = terrain.slice(terrain.indexOf('const AUTUMN_LITTER = /* glsl */ `') + 34, terrain.indexOf('`;', terrain.indexOf('const AUTUMN_LITTER')));
+  const real = realLeafCarpet(litter);
+  assert.match(real, /float size = \.085;/);
+  assert.match(real, /log2\(max\(footprint, 1e-4\) \/ \.0023\)\), level = 0\./);
+  assert.doesNotMatch(real, /exp2\(level\)/);
+  assert.match(terrain, /if \(autumn > 0 && real\) shader\.fragmentShader = realLeafCarpet\(shader\.fragmentShader\);/);
+  // Each swap must find its line once in the whole terrain shader.
+  assert.throws(() => realLeafCarpet(litter + litter), /carpet changed/);
+  assert.throws(() => realLeafCarpet('float size = 1.;'), /carpet changed/);
 });
