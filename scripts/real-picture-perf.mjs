@@ -16,6 +16,8 @@
 //     [--drive <to lap>:<km/h>] (after the toggles: a moving replay from the scene's lap to <to lap> at that speed, one
 //     drawn frame per animation frame, every frame timed; reports median and p95 of GPU time and of the frame interval,
 //     the share over 16.7 ms, per third of the drive; e.g. --scene tokyo:0:0.25 --drive 0.95:100 --toggles '')
+//     [--driveFrames 1500] [--cpu real,pixel] (with --drive: one drive per picture with every world method, its
+//     sub-objects' methods and each kind of renderer.render timed in the page, inclusive; median and p95 per frame)
 //
 // Built-in toggles (see TOGGLES below; --file adds or overrides): null (a = b: the noise floor), clean (real -> the
 // clean picture's cinematic pass), pixel (real -> the pixel picture), post (every pipeline stage after the world off), ssr, bloom, aa, cars, scale90,
@@ -31,7 +33,7 @@ import { launchChromium } from './lib/browser-launch.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cfg = { url: 'http://127.0.0.1:5201', out: resolve(here, '../output/r26/perf'), scene: 'tokyo:0:0.95', size: '1920x1080', toggles: 'null',
-  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0', drive: '' };
+  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0', drive: '', driveFrames: '1500', cpu: '' };
 const P = values => `T.real('pipeline', ${JSON.stringify(values)});`;
 // Every frame first returns EVERY area's options to the values they had when the toggle started (the registered
 // defaults, or what --pre set), then runs its state's code; so BASE needs no values of its own, and a variant's change
@@ -69,6 +71,81 @@ const scene = arcade ? { id: sceneId, arcade: Number(arcade[1]), lap: arcade[2] 
 const out = resolve(cfg.out), url = cfg.url.replace(/\/$/, '');
 await mkdir(out, { recursive: true });
 
+/**
+ * In-page CPU profiler (--cpu): wraps the world's methods, its sub-objects' methods, scene.updateMatrixWorld, the
+ * shadow map's render, each kind of renderer.render and the WebGL -> 2D drawImage handoff with performance.now(),
+ * inclusive (a nested name's time is also in its caller's). Per frame sums; median, p95 and mean over the frames.
+ */
+function installProfiler() {
+  window.__perfProfilerMake = (world, extra = []) => {
+    const renderer = world.renderer, prof = new Map();
+    let on = false, worldPasses = 0, wrapped = 0;
+    const add = (name, ms) => { let e = prof.get(name); if (!e) prof.set(name, e = { frame: 0, calls: 0, list: [] }); e.frame += ms; e.calls++; };
+    const wrap = (owner, key, name) => {
+      const fn = owner[key];
+      if (typeof fn !== 'function' || fn.__prof) return;
+      const timed = function (...args) {
+        if (!on) return fn.apply(this, args);
+        const t = performance.now();
+        try { return fn.apply(this, args); } finally { add(name, performance.now() - t); }
+      };
+      timed.__prof = true; owner[key] = timed; wrapped++;
+    };
+    const plain = value => {
+      if (!value || typeof value !== 'object' || Array.isArray(value) || value === renderer || value instanceof Map || value instanceof Set
+        || ArrayBuffer.isView(value) || value instanceof HTMLElement || value instanceof WebGL2RenderingContext) return false;
+      for (const k in value) if (k.startsWith('is') && value[k] === true) return false; // three's own objects and maths
+      return true;
+    };
+    const methods = object => {
+      const names = new Set();
+      for (let p = Object.getPrototypeOf(object); p && p !== Object.prototype; p = Object.getPrototypeOf(p))
+        for (const k of Object.getOwnPropertyNames(p)) { const d = Object.getOwnPropertyDescriptor(p, k); if (k !== 'constructor' && typeof d?.value === 'function') names.add(k); }
+      for (const k of Object.keys(object)) if (typeof object[k] === 'function') names.add(k);
+      return [...names];
+    };
+    for (const k of methods(world)) wrap(world, k, `world.${k}`);
+    for (const [prop, value] of Object.entries(world)) if (plain(value)) for (const k of methods(value)) wrap(value, k, `world.${prop}.${k}`);
+    wrap(world.scene, 'updateMatrixWorld', 'three: world.scene.updateMatrixWorld (inside each render of the scene)');
+    wrap(renderer.shadowMap, 'render', 'three: shadowMap.render (inside a render)');
+    for (const [owner, key, name] of extra) wrap(owner, key, name);
+    const render = renderer.render;
+    renderer.render = function (scene, camera) {
+      if (!on) return render.call(this, scene, camera);
+      const kind = scene === world.scene && camera === world.camera ? (worldPasses++ ? 'render: world scene, main camera, again (late layer)' : 'render: world pass (world scene, main camera)')
+        : camera.isOrthographicCamera && camera.near > 1e6 ? 'render: shadow pass (real pass)'
+        : camera.parent?.isCubeCamera || camera.parent?.parent?.isCubeCamera ? `render: cube face (${scene === world.scene ? 'world probe' : 'sky'})`
+        : scene === world.scene ? 'render: world scene, other camera (car layer / pixel stage)'
+        : scene.isMesh ? 'render: fullscreen pass' : 'render: other';
+      const t = performance.now();
+      try { return render.call(this, scene, camera); } finally { add(kind, performance.now() - t); }
+    };
+    const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) {
+      if (!on || source !== renderer.domElement) return drawImage.call(this, source, ...rest);
+      const t = performance.now();
+      try { return drawImage.call(this, source, ...rest); } finally { add('handoff: WebGL canvas -> 2D drawImage', performance.now() - t); }
+    };
+    let frames = 0;
+    return window.__perfProfiler = {
+      wrapped: () => wrapped, add,
+      set: value => { on = value; prof.clear(); frames = 0; },
+      frameStart: () => { worldPasses = 0; },
+      frameEnd: () => { if (!on) return; frames++; for (const e of prof.values()) { e.list.push(e.frame); e.frame = 0; } },
+      result: () => [...prof].map(([name, e]) => {
+        const v = [...Array(Math.max(0, frames - e.list.length)).fill(0), ...e.list].sort((a, b) => a - b);
+        return { name, median: v[(v.length - 1) >> 1], p95: v[Math.min(v.length - 1, Math.floor(.95 * v.length))], mean: v.reduce((a, b) => a + b, 0) / v.length, calls: e.calls / frames };
+      }),
+      frames: () => frames,
+    };
+  };
+}
+const profileRows = (picture, rows, frames) => {
+  say(`# CPU per frame, ${picture} picture, ${frames} frames (inclusive ms; a nested name's time is also in its caller's): median p95 mean calls/frame`);
+  for (const r of rows.filter(r => r.mean >= 0.03 || r.name.startsWith('frame') || r.name.startsWith('game')).sort((a, b) => b.mean - a.mean).slice(0, 48))
+    say(`cpu ${picture.padEnd(5)} ${r.name.slice(0, 78).padEnd(78)} ${r.median.toFixed(2).padStart(6)} ${r.p95.toFixed(2).padStart(6)} ${r.mean.toFixed(2).padStart(6)} ${r.calls.toFixed(1).padStart(7)}`);
+};
+
 const median = v => { const s = v.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : NaN; };
 const browser = await launchChromium({ headless: true, args: ['--disable-background-timer-throttling', '--disable-renderer-backgrounding',
   '--disable-backgrounding-occluded-windows', '--use-angle=metal'] });
@@ -100,6 +177,52 @@ try {
     }
     for (let i = 0; i < 150; i++) window.advanceTime(1000 / 60);
   }, !!scene.route);
+  const pictures = cfg.cpu ? cfg.cpu.split(',') : [];
+  if (pictures.length && scene.route) {
+    // The game's own frame (--cpu): window.advanceTime(1/60 s) = the street game step (StreetPractice.update) and its
+    // draw (presentation, the world, the handoff, speed lines, HUD), with the player holding the throttle; one block of
+    // frames per picture, after it reaches ready. The live loop stops here (the frames below use the native rAF).
+    await page.evaluate(installProfiler);
+    const game = await page.evaluate(async ({ pictures, frames }) => {
+      window.requestAnimationFrame = () => 0;
+      const entry = path => performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname === path).at(-1)?.name ?? path;
+      const [{ getRaceWorld }, graphics, { StreetPractice }, { StreetRaceRenderer }] = await Promise.all(['/src/game/three/world.ts',
+        '/src/game/three/graphics.ts', '/src/ui/street-practice.ts', '/src/game/street/renderer.ts'].map(path => import(entry(path))));
+      const canvas = document.querySelector('#race-canvas'), world = getRaceWorld(canvas);
+      const P = window.__perfProfilerMake(world, [[StreetPractice.prototype, 'update', 'game step: StreetPractice.update'],
+        [StreetPractice.prototype, 'draw', 'game draw: StreetPractice.draw'], [StreetRaceRenderer.prototype, 'draw', 'game draw: StreetRaceRenderer.draw']]);
+      const raf = () => new Promise(r => window.__nativeRaf(r));
+      const ready = () => ['sceneryAsset', 'carAsset', 'understoryAsset', 'lightingAsset', 'groundAsset', 'shaderAsset'].every(key => canvas.dataset[key] === 'detailed');
+      const result = {};
+      for (const picture of pictures) {
+        graphics.setPicture(picture);
+        for (let i = 0, ok = 0; i < 4000 && (ok < 30 || i < 60); i++) { window.advanceTime(1000 / 60); ok = ready() ? ok + 1 : 0; await raf(); }
+        P.set(true);
+        const intervals = [];
+        let last = performance.now();
+        for (let i = 0; i < frames; i++) {
+          P.frameStart();
+          const t0 = performance.now();
+          window.advanceTime(1000 / 60);
+          P.add('frame: advanceTime (game step + draw)', performance.now() - t0);
+          P.frameEnd();
+          await raf();
+          const now = performance.now(); intervals.push(now - last); last = now;
+        }
+        const text = JSON.parse(window.render_game_to_text());
+        result[picture] = { rows: P.result(), frames: P.frames(), wrapped: P.wrapped(), kmh: (text.player?.speedMmPerTick ?? 0) * 30 * 3.6 / 1000,
+          intervals: intervals.slice(1).sort((a, b) => a - b), isolated: crossOriginIsolated };
+        P.set(false);
+      }
+      graphics.setPicture(pictures[0]);
+      return result;
+    }, { pictures, frames: Number(cfg.driveFrames) > 0 ? Math.min(900, Number(cfg.driveFrames)) : 600 });
+    for (const [picture, r] of Object.entries(game)) {
+      const iv = r.intervals;
+      say(`# game frame (advanceTime 1/60 s, throttle held, ${picture}): ${r.frames} frames; player ${r.kmh.toFixed(0)} km/h at the end; rAF interval median ${iv[(iv.length - 1) >> 1]?.toFixed(1)} p95 ${iv[Math.floor(.95 * iv.length)]?.toFixed(1)} ms; ${r.wrapped} functions timed; crossOriginIsolated ${r.isolated}`);
+      profileRows(`game:${picture}`, r.rows, r.frames);
+    }
+  }
   await page.keyboard.up('ArrowUp');
   const info = await page.evaluate(async ({ scene, step, span, rain }) => {
     window.requestAnimationFrame = () => 0; // stop the live loop; frames below use the native one
@@ -228,10 +351,14 @@ try {
         poll();
         const q = ext ? gl.createQuery() : null;
         if (q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+        const P = window.__perfProfiler;
+        P?.frameStart();
         const t0 = performance.now();
         const source = world.renderStreet(track, moved, options, time + i / 60);
         out2d.drawImage(source, 0, 0, canvas.width, canvas.height);
         const cpu = performance.now() - t0;
+        P?.add('frame: renderStreet + handoff', cpu);
+        P?.frameEnd();
         if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
         const frame = { i, lap: scene.lap + (toLap - scene.lap) * i / frames, cpu, gpu: null, interval: 0, scale: canvas.dataset.realScale ?? null };
         if (q) pending.push({ q, frame });
@@ -283,11 +410,27 @@ try {
       + `  ${of('a', 'calls')}/${of('b', 'calls')}  ${(of('a', 'tris') / 1e6).toFixed(2)}M/${(of('b', 'tris') / 1e6).toFixed(2)}M`);
     await writeFile(`${out}/${tag}-${name}-frames.json`, JSON.stringify(frames));
   }
-  if (cfg.drive) {
+  const drives = !cfg.drive ? [] : pictures.length ? pictures : [''];
+  if (cfg.drive && pictures.length) await page.evaluate(() => { if (!window.__perfProfiler) window.__perfProfilerMake(window.__perfT.world); });
+  for (const picture of drives) {
     const [toLap, kmh] = cfg.drive.split(':').map(Number);
     if (pre) await page.evaluate(code => new Function('world', 'T', code)(window.__perfT.world, window.__perfT), pre);
-    const drive = await page.evaluate(([to, mpf]) => window.__perfDrive(to, mpf, 1500), [toLap, kmh / 3.6 / 60]);
+    let cdp = null;
+    if (picture) {
+      // Switch picture and draw it (unrecorded, up to its readiness), then time the drive's phases and sample its stacks.
+      await page.evaluate(name => window.__perfT.picture(name), picture);
+      await page.evaluate(() => window.__perfRun({ a: '', b: '' }, 40, 20));
+      await page.evaluate(() => window.__perfProfiler.set(true));
+      cdp = await page.context().newCDPSession(page);
+      await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 250 }); await cdp.send('Profiler.start');
+    }
+    const drive = await page.evaluate(([to, mpf, n]) => window.__perfDrive(to, mpf, n), [toLap, kmh / 3.6 / 60, Number(cfg.driveFrames)]);
     const frames = drive.records;
+    let sampled = null;
+    if (picture) {
+      sampled = (await cdp.send('Profiler.stop')).profile;
+      await cdp.detach();
+    }
     const pct = (v, q) => { const s = v.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : NaN; };
     const line = (label, list) => {
       const gpu = list.map(f => f.gpu), interval = list.slice(1).map(f => f.interval), cpu = list.map(f => f.cpu);
@@ -301,7 +444,16 @@ try {
       const part = frames.slice(Math.floor(k * frames.length / 3), Math.floor((k + 1) * frames.length / 3));
       if (part.length) line(`lap ${part[0].lap.toFixed(2)}-${part.at(-1).lap.toFixed(2)}`, part);
     }
-    await writeFile(`${out}/${tag}-drive-frames.json`, JSON.stringify(frames));
+    await writeFile(`${out}/${tag}-drive${picture ? '-' + picture : ''}-frames.json`, JSON.stringify(frames));
+    if (picture) {
+      const { rows, n } = await page.evaluate(() => { const P = window.__perfProfiler, r = { rows: P.result(), n: P.frames() }; P.set(false); return r; });
+      profileRows(`drive:${picture}`, rows, n);
+      // Self time by function from the sampled stacks (idle and GC included in the total).
+      const dt = sampled.timeDeltas ?? [], self = new Map(), byId = new Map(sampled.nodes.map(node => [node.id, node]));
+      sampled.samples.forEach((id, i) => { const f = byId.get(id).callFrame; const key = `${f.functionName || '(anonymous)'} ${f.url.replace(/^.*\/(src|node_modules)\//, '$1/').replace(/\?.*$/, '')}:${f.lineNumber + 1}`; self.set(key, (self.get(key) ?? 0) + (dt[i] ?? 0) / 1000); });
+      say(`# sampled self time per frame, drive:${picture} (top 30; ${frames.length} frames; includes idle and GC):`);
+      for (const [key, ms] of [...self].sort((x, y) => y[1] - x[1]).slice(0, 30)) say(`self ${picture.padEnd(5)} ${(ms / frames.length).toFixed(3).padStart(7)} ms/frame  ${key.slice(0, 140)}`);
+    }
   }
   if (cfg.uploads !== '0') {
     // Buffer and texture uploads per frame, by the object being drawn when they happen (plain frames, the condition above).
