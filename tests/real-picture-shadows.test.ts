@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { isStaticShadowLight, markStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticShadowFrames } from '../src/game/three/real/shadows';
+import { readFile } from 'node:fs/promises';
+import { isStaticCaster, isStaticShadowLight, markStaticCaster, markStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticCasterSignature,
+  staticShadowFrames } from '../src/game/three/real/shadows';
 import { REAL_LATE_LAYER } from '../src/game/three/real/late';
 
-// Round 26 (PIPELINE): a static sun-shadow light's map is drawn only when its snapped frame moves (or its owner asks);
-// three's own renders never redraw it.
+// Round 26 (PIPELINE): a static sun-shadow light's static casters are drawn into a cached map only when its snapped frame
+// moves, the static casters shown change, or its owner asks; every frame its own map takes the moving casters and the
+// cached depth is merged in. Three's own renders never redraw it.
 
 function sun(): THREE.DirectionalLight {
   const light = new THREE.DirectionalLight(0xffffff, 1);
@@ -32,7 +35,7 @@ test('a static light is drawn when its snapped frame moves, when its owner asks,
   const drawn: number[] = [];
   for (let frame = 0; frame < 200; frame++) {
     place(light, frame * 0.25, 8); // 0.25 m a frame (15 m/s at 60 Hz), snapped to 8 m
-    if (frames.due(light)) { drawn.push(frame); light.shadow.needsUpdate = false; light.shadow.map = {} as THREE.WebGLRenderTarget; }
+    if (frames.due(light, 0, frame > 0)) { drawn.push(frame); light.shadow.needsUpdate = false; }
   }
   // Drawn at the first frame and once per 8 m of travel (every 32 frames), never in between.
   assert.deepEqual(drawn, [0, 16, 48, 80, 112, 144, 176]);
@@ -42,6 +45,42 @@ test('a static light is drawn when its snapped frame moves, when its owner asks,
   assert.equal(frames.due(light), false);
   light.shadow.mapSize.set(2048, 2048);
   assert.ok(frames.due(light), 'a new map size');
+  assert.equal(frames.due(light), false);
+  assert.ok(frames.due(light, 0, false), 'no cached map of its size yet');
+  assert.ok(frames.due(light, 1), 'the static casters shown changed');
+  assert.equal(frames.due(light, 1), false);
+});
+
+test('static casters keep their own layers; their signature follows what is shown and cast', () => {
+  const scene = new THREE.Scene(), block = new THREE.Group();
+  const wall = new THREE.Mesh(new THREE.BoxGeometry()), trees = new THREE.InstancedMesh(new THREE.BoxGeometry(), undefined, 8);
+  for (const mesh of [wall, trees]) { mesh.castShadow = true; markStaticCaster(mesh); }
+  block.add(wall); scene.add(block, trees);
+  assert.ok(wall.layers.isEnabled(0), 'still drawn by the main camera');
+  assert.ok(isStaticCaster(wall) && isStaticCaster(trees) && !isStaticCaster(block));
+  const casters = [wall, trees], first = staticCasterSignature(casters, scene);
+  assert.equal(staticCasterSignature(casters, scene), first);
+  block.visible = false;
+  const hidden = staticCasterSignature(casters, scene);
+  assert.notEqual(hidden, first, 'a parent hidden');
+  block.visible = true; trees.count = 5;
+  assert.notEqual(staticCasterSignature(casters, scene), first, 'an instanced batch refilled to a new count');
+  trees.count = 8; wall.castShadow = false;
+  assert.notEqual(staticCasterSignature(casters, scene), first, 'one turned off');
+  wall.castShadow = true;
+  assert.equal(staticCasterSignature(casters, scene), first);
+  assert.notEqual(staticCasterSignature([wall], scene), staticCasterSignature([trees], scene));
+});
+
+test('the pass holds the static casters back from a static light\'s map and merges its cached depth after', async () => {
+  const pass = await readFile(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
+  assert.match(pass, /staticCache\.drawStatic\(staticDue, due => \{ this\.needsUpdate = wanted; draw\.call\(this, due, scene, staticView\); \}\);/);
+  assert.match(pass, /staticCasters\[i\]!\.castShadow = false; \}\s+this\.needsUpdate = wanted;\s+try \{ draw\.call\(this, staticLights, scene, shadowView\); \}/);
+  assert.match(pass, /finally \{ shadows\.render = draw; \}\s+\/\/ Then their cached static depth, merged where it is nearer\.\s+if \(staticLights\.length > 0\) staticCache\.merge\(staticLights\);/);
+  const shadows = await readFile(new URL('../src/game/three/real/shadows.ts', import.meta.url), 'utf8');
+  // The merge keeps the nearer depth and never touches colour.
+  assert.match(shadows, /depthTest: true, depthWrite: true, colorWrite: false, depthFunc: THREE\.LessEqualDepth/);
+  assert.match(shadows, /if \(depth >= 1\.0\) discard;\s+gl_FragDepth = depth;/);
 });
 
 test('the static casters\' layer is its own', () => {

@@ -1,34 +1,46 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
+import { fullscreenMaterial } from './fullscreen';
 
 /**
  * Static against moving sun-shadow casters in the real picture (round 26, PIPELINE's cached caster path in pass.ts).
  *
- * A shadow-casting light marked static (`markStaticShadowLight`) holds only the static scenery's casters: the pass
- * re-renders its map only when the light's shadow frame changes (the light's or its target's world position, its shadow
- * camera's box or map size: snap the target to whole texels, or coarser, so it changes in steps) or when its owner sets
- * `light.shadow.needsUpdate = true` (the scenery itself changed: re-placed trees, a streamed chunk). Its casters are the
- * objects on `REAL_STATIC_CASTER_LAYER` (with `castShadow`), and only those.
+ * ONE light (LIGHT's key light: no new shadow-casting light) casts both. Marked with `markStaticShadowLight`, its map is
+ * made of two parts:
  *
- * Every other shadow-casting light is moving: its map is re-rendered every frame from the casters on the main camera's
- * layers, as before (the cars, the people). An object on the main camera's layers that casts is therefore in every
- * moving map every frame: a static caster must cast from REAL_STATIC_CASTER_LAYER alone (a shadow proxy that shares the
- * visible mesh's geometry and matrix, `castShadow` true, `layers.set(REAL_STATIC_CASTER_LAYER)`), never from the visible
- * mesh, so neither the moving maps nor the world pass draw it. How a material combines the static map with a moving
- * one is the light's owner's (LIGHT's) shader.
+ * - the static casters (`markStaticCaster`: scenery that never moves, on its own layers plus REAL_STATIC_CASTER_LAYER,
+ *   `castShadow` true), drawn into a cached depth map only when the light's shadow frame changes (the light's or its
+ *   target's world position, its shadow camera's box or map size: the owner snaps the light and its target to whole
+ *   shadow texels, or coarser, so the frame changes in steps), when the static casters shown change (one added or
+ *   removed, shown or hidden, an instanced mesh's count), or when its owner sets `light.shadow.needsUpdate = true` (the
+ *   scenery changed in place);
+ * - every frame, the moving casters (everything else that casts on the main camera's layers: the cars, the people) are
+ *   drawn into the light's own map and the cached static depth is merged into it (one fullscreen depth pass).
+ *
+ * A material samples the one map as before: nothing changes in LIGHT's shaders. Between two snaps the frame is the same,
+ * so the cache lines up with the map texel for texel. Other casting lights (not marked) draw everything every frame, as
+ * before. Point lights (cube maps) are never cached.
  */
 export const REAL_STATIC_CASTER_LAYER = 5;
+const STATIC_BIT = 1 << REAL_STATIC_CASTER_LAYER;
 
-/** A light that casts (three's Light type leaves `shadow` to its subclasses). */
+/** A light that casts (three's Light type leaves `shadow` and `target` to its subclasses). */
 type CastingLight = THREE.Light & { shadow?: THREE.LightShadow; target?: THREE.Object3D };
 
-/** Marks a shadow-casting light as static (see above). Three's own renders then never re-render its map either. */
+/** Marks scenery that never moves as a static caster (it keeps its own layers, so it still draws where it did). */
+export function markStaticCaster(object: THREE.Object3D): void { object.layers.enable(REAL_STATIC_CASTER_LAYER); }
+
+export function isStaticCaster(object: THREE.Object3D): boolean { return (object.layers.mask & STATIC_BIT) !== 0; }
+
+/** Marks a shadow-casting light (directional or spot) whose static casters are cached. Three's own renders never redraw it. */
 export function markStaticShadowLight(light: THREE.Light): void {
   light.userData.realShadow = 'static';
   const shadow = (light as CastingLight).shadow;
   if (shadow) { shadow.autoUpdate = false; shadow.needsUpdate = true; }
 }
 
-export function isStaticShadowLight(light: THREE.Light): boolean { return light.userData.realShadow === 'static'; }
+export function isStaticShadowLight(light: THREE.Light): boolean {
+  return light.userData.realShadow === 'static' && !(light as THREE.PointLight).isPointLight && !!(light as CastingLight).shadow;
+}
 
 /** The frame of a light's shadow map, for the static map's re-render test (exported for tests). */
 export function shadowFrameKey(light: THREE.Light, out: number[] = []): number[] {
@@ -41,21 +53,128 @@ export function shadowFrameKey(light: THREE.Light, out: number[] = []): number[]
   return out;
 }
 
+/** Whether an object and every parent up to the scene are shown (three's shadow walk stops at a hidden parent). */
+function shown(object: THREE.Object3D, scene: THREE.Object3D): boolean {
+  let at: THREE.Object3D | null = object;
+  while (at && at !== scene) { if (!at.visible) return false; at = at.parent; }
+  return at === scene && scene.visible;
+}
+
 /**
- * The static lights' last drawn frames: `due(light)` says whether its map must be drawn now (its frame changed, its
- * owner set `needsUpdate`, or it has no map yet), and keeps three's own renders off it (`autoUpdate` false).
+ * What the static map holds, as one number: the static casters shown and casting (an instanced mesh by its count). It
+ * changes when one is added, removed, shown, hidden, turned to cast or not, or an instanced batch is refilled to a new
+ * count (exported for tests).
+ */
+export function staticCasterSignature(casters: readonly THREE.Object3D[], scene: THREE.Object3D): number {
+  let sum = casters.length * 7919;
+  for (let i = 0; i < casters.length; i++) {
+    const object = casters[i]!;
+    if (!object.castShadow || !shown(object, scene)) continue;
+    const count = (object as THREE.InstancedMesh).isInstancedMesh ? (object as THREE.InstancedMesh).count : 0;
+    sum += (i + 1) * (count + 1);
+  }
+  return sum;
+}
+
+/**
+ * The static lights' last drawn frames: `due(light, signature)` says whether its cached static map must be drawn now
+ * (its frame or the casters' signature changed, its owner set `needsUpdate`, or it has none yet).
  */
 export function staticShadowFrames() {
   const frames = new WeakMap<THREE.Light, number[]>(), key: number[] = [];
   return {
-    due(light: THREE.Light): boolean {
+    due(light: THREE.Light, signature = 0, drawn = true): boolean {
       const shadow = (light as CastingLight).shadow!;
       shadow.autoUpdate = false;
-      shadowFrameKey(light, key);
+      shadowFrameKey(light, key); key.push(signature);
       const last = frames.get(light);
       const moved = !last || key.some((value, i) => value !== last[i]);
       if (moved) frames.set(light, key.slice());
-      return moved || shadow.needsUpdate || shadow.map === null;
+      return moved || shadow.needsUpdate || !drawn;
+    },
+  };
+}
+
+/** Writes the cached static depth into a light's map where it is nearer (the moving casters are already there). */
+const MERGE_FRAGMENT = /* glsl */ `
+uniform highp sampler2D cached;
+void main() {
+  float depth = texelFetch(cached, ivec2(gl_FragCoord.xy), 0).r;
+  if (depth >= 1.0) discard;
+  gl_FragDepth = depth;
+}
+`;
+
+/**
+ * The cached static maps (one depth target per static light, the size of its map) and the merge into the live map.
+ * Run `drawStatic` inside the shadow map's render (it swaps the light's map for the cache), `merge` after it.
+ */
+export function createStaticShadowCache(renderer: THREE.WebGLRenderer) {
+  const targets = new Map<THREE.Light, THREE.WebGLRenderTarget>();
+  const uniforms: Record<string, THREE.IUniform> = { cached: { value: null } };
+  const merge = fullscreenMaterial('SORA real static shadow merge', MERGE_FRAGMENT, uniforms);
+  Object.assign(merge, { depthTest: true, depthWrite: true, colorWrite: false, depthFunc: THREE.LessEqualDepth });
+  const quad = new THREE.Mesh(new THREE.BufferGeometry(), merge);
+  quad.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  quad.frustumCulled = false; quad.matrixAutoUpdate = false;
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+  function target(light: THREE.Light): THREE.WebGLRenderTarget {
+    const shadow = (light as CastingLight).shadow!, extents = shadow.getFrameExtents();
+    const width = shadow.mapSize.x * extents.x, height = shadow.mapSize.y * extents.y;
+    let cache = targets.get(light);
+    if (cache && (cache.width !== width || cache.height !== height)) { cache.depthTexture?.dispose(); cache.dispose(); cache = undefined; }
+    if (!cache) {
+      // Only its depth is read: a one-byte colour attachment (a framebuffer needs one in WebGL 1 terms; three adds it).
+      cache = new THREE.WebGLRenderTarget(width, height, { format: THREE.RedFormat, type: THREE.UnsignedByteType, depthBuffer: true,
+        stencilBuffer: false, generateMipmaps: false });
+      const depth = new THREE.DepthTexture(width, height, THREE.UnsignedIntType);
+      depth.format = THREE.DepthFormat; depth.compareFunction = null;
+      depth.minFilter = THREE.NearestFilter; depth.magFilter = THREE.NearestFilter;
+      depth.name = `${light.name || 'light'}.staticShadow`;
+      cache.depthTexture = depth;
+      targets.set(light, cache);
+    }
+    return cache;
+  }
+
+  return {
+    /** Whether the light has a cached static map of its map's size. */
+    has(light: THREE.Light): boolean {
+      const shadow = (light as CastingLight).shadow!, cache = targets.get(light), extents = shadow.getFrameExtents();
+      return !!cache && cache.width === shadow.mapSize.x * extents.x && cache.height === shadow.mapSize.y * extents.y;
+    },
+    /**
+     * Inside the shadow map's render: draws the static lights' static casters (`draw` with a view on
+     * REAL_STATIC_CASTER_LAYER alone) into their caches, the lights' own maps put back after.
+     */
+    drawStatic(lights: readonly THREE.Light[], draw: (lights: THREE.Light[]) => void): void {
+      if (lights.length === 0) return;
+      const live = lights.map(light => (light as CastingLight).shadow!.map);
+      try {
+        for (const light of lights) { const shadow = (light as CastingLight).shadow!; shadow.map = target(light); shadow.needsUpdate = true; }
+        draw(lights as THREE.Light[]);
+      } finally {
+        lights.forEach((light, i) => { (light as CastingLight).shadow!.map = live[i] ?? null; });
+      }
+    },
+    /** After the shadow maps: each static light's cached static depth merged into its map. */
+    merge(lights: readonly THREE.Light[]): void {
+      const autoClear = renderer.autoClear, previous = renderer.getRenderTarget();
+      renderer.autoClear = false;
+      try {
+        for (const light of lights) {
+          const map = (light as CastingLight).shadow!.map, cache = targets.get(light);
+          if (!map || !cache || cache.width !== map.width || cache.height !== map.height) continue;
+          uniforms.cached!.value = cache.depthTexture;
+          renderer.setRenderTarget(map as THREE.WebGLRenderTarget);
+          renderer.render(quad, camera);
+        }
+      } finally { renderer.autoClear = autoClear; renderer.setRenderTarget(previous); }
+    },
+    dispose(): void {
+      for (const cache of targets.values()) { cache.depthTexture?.dispose(); cache.dispose(); }
+      targets.clear(); quad.geometry.dispose(); merge.dispose();
     },
   };
 }
