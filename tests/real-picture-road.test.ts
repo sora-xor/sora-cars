@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, REAL_ROAD_DEFAULTS, realRoadOptions, updateRealGround } from '../src/game/three/real/road';
+import { createFacetTexture, decorateRealAsphalt, decorateRealCover, REAL_COVERS, REAL_ROAD_DEFAULTS, realRoadOptions, updateRealGround } from '../src/game/three/real/road';
 import { createRealNoiseTexture, REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from '../src/game/three/real/road-glsl';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 import { StreetPoolField } from '../src/game/three/street-pools';
@@ -214,4 +214,58 @@ test('the road never sets PIPELINE\'s realSsrOn: the local cube capture keeps it
   updateRealGround(1, 1, 3);
   assert.equal(realSsrOn.value, 0);
   assert.ok(!('ssrPreview' in REAL_ROAD_DEFAULTS));
+});
+
+test('the wet asphalt sparkles and its film breaks into dashes at the pixel\'s own scale, with small sparse rings', () => {
+  // The stones: a stationary white-noise mask, one cell in four, mipmapped and anisotropy filtered (a pixel reads the
+  // share in its own footprint), no lattice of its own.
+  const facets = createFacetTexture(), data = facets.image.data as Uint8Array, size = facets.image.width;
+  assert.equal(size, 512); assert.equal(facets.format, THREE.RedFormat); assert.equal(facets.generateMipmaps, true);
+  assert.equal(facets.minFilter, THREE.LinearMipmapLinearFilter); assert.ok(facets.anisotropy >= 8);
+  let on = 0, along = 0, across = 0;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const v = data[y * size + x]! > 0 ? 1 : 0, right = data[y * size + ((x + 1) % size)]! > 0 ? 1 : 0, below = data[((y + 1) % size) * size + x]! > 0 ? 1 : 0;
+    on += v; along += v * right; across += v * below;
+  }
+  const share = on / (size * size);
+  assert.ok(Math.abs(share - .25) < .01, `share ${share}`);
+  // Neighbours independent: the joint share of two stones side by side is the share squared.
+  for (const pair of [along, across]) assert.ok(Math.abs(pair / (size * size) - share * share) < .006, `pair ${pair / (size * size)}`);
+  assert.deepEqual([...data.slice(0, 64)], [...(createFacetTexture().image.data as Uint8Array).slice(0, 64)], 'the same stones every build');
+
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const f = shader.fragmentShader;
+  assert.equal(shader.uniforms.soraRealFacets.value.name, 'Real road facets');
+  assert.equal(shader.uniforms.soraRealSparkleGain.value, REAL_ROAD_DEFAULTS.sparkle);
+  // Each direct light's specular takes the sparkle inside the wrapper (the paint's beads add to the diffuse).
+  const wrapper = f.slice(f.indexOf('void soraRealPaintDirect('), f.indexOf('void main() {'));
+  assert.ok(wrapper.includes('reflectedLight.directSpecular = specularBefore + (reflectedLight.directSpecular - specularBefore) * soraRealSparkle;'));
+  // Set before the lights, never on paint or standing water; the film's gloss loses up to .45 where the stones crowd.
+  const sparkle = f.indexOf('soraRealSparkle = mix(1., min(sStones, 4.), sBare);');
+  assert.ok(sparkle > f.indexOf('float sMarked = max(sPaint, sYellow);') && sparkle < f.indexOf('#include <lights_fragment_begin>'));
+  assert.ok(f.includes('float sBare = soraRealSparkleGain * (1. - sPool) * (1. - sMarked);'));
+  assert.ok(f.indexOf('soraRealGroundGloss *= 1. - .45 * sBare * sCover') > f.indexOf('soraRealGroundGloss = (1. - sRough)'));
+  assert.ok(f.indexOf('soraRealGroundGloss *= 1. - .45 * sBare * sCover') < f.indexOf('soraRealWaterSlope(sRings, sW.xz, sFoot, soraRealGroundGloss)'),
+    'the slope reads the final gloss, as PIPELINE does');
+
+  // The fine band follows the pixel (octaves of 4 cm and up, cross-faded) at a fixed slope, on the shared option.
+  const undulation = REAL_GROUND_GLSL.slice(REAL_GROUND_GLSL.indexOf('vec2 soraRealUndulationSlope('), REAL_GROUND_GLSL.indexOf('float soraRealBasin('));
+  assert.ok(undulation.includes('float fineLod = log2(max(footprint * 3., .04) / .04)'));
+  assert.ok(undulation.includes('.016 * soraRealFineGain'));
+  // Nothing fixed between the grain (2.5 cm) and the slow wander (0.7 m): no 10-20 cm cells to fold a reflection.
+  const fixed = [...undulation.matchAll(/soraRGNoiseTex\(xz \/ ([\d.]+) /g)].map(m => Number(m[1]));
+  assert.deepEqual(fixed.filter(l => l > .03 && l < .6), []);
+  realRoadOptions();
+  configureReal('road', { fine: .5, sparkle: 3 });
+  assert.equal(realGroundUniforms.soraRealFineGain.value, .5);
+  assert.equal(shader.uniforms.soraRealSparkleGain.value, 1, 'clamped to 0-1');
+  configureReal('road', { fine: 1, sparkle: 1 });
+
+  // Rain rings: small (4.5 and 7 cm), in at most a third of the cells, about 0.4 s, anywhere in their cell.
+  assert.ok(REAL_GROUND_GLSL.includes('soraRGRingLayer(xz, .5, 3.7, 2.7, .002 * gain, rain * (.15 + .18 * rain), .045)'));
+  assert.ok(REAL_GROUND_GLSL.includes('soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, 2.2, .0032 * gain, rain * (.12 + .15 * rain), .07)'));
+  assert.ok(REAL_GROUND_GLSL.includes('vec2 centre = .15 + .7 * vec2('));
 });
