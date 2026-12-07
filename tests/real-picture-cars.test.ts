@@ -601,3 +601,36 @@ test('the layer draws the tiles its objects touched in this frame and the two be
   tiles.begin(); tiles.markAll(); assert.equal(tiles.finish(true), false);
   tiles.forget(); assert.equal(frame(), false); assert.equal(frame(), false);
 });
+
+/** A renderer that records nothing: enough to build a pixel-art pass or a car layer in Node (the finish-pass tests' pattern). */
+function stubRenderer(): THREE.WebGLRenderer {
+  const noop = () => {};
+  return {
+    capabilities: { maxSamples: 4 }, xr: { enabled: false }, toneMappingExposure: 1, toneMapping: THREE.NeutralToneMapping,
+    getRenderTarget: () => null, setRenderTarget: noop, getDrawingBufferSize: (size: THREE.Vector2) => size.set(1672, 941),
+    getPixelRatio: () => 1, setDrawingBufferSize: noop, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+    getScissorTest: () => false, setScissorTest: noop, getViewport: noop, setViewport: noop, getScissor: noop, setScissor: noop,
+    getClearAlpha: () => 0, getClearColor: noop, setClearColor: noop, clear: noop, async compileAsync() {}, render: noop,
+  } as unknown as THREE.WebGLRenderer;
+}
+
+test('a disposed car layer leaves no inspection handle behind: the last real scene is not kept (Codex review 3 #5)', async () => {
+  const { createCarLayer } = await import('../src/game/three/real/car-layer');
+  const global = globalThis as { window?: unknown };
+  const had = 'window' in global, saved = global.window;
+  const page: { __soraCarLayer?: { layer: unknown } } = {};
+  global.window = page;
+  try {
+    const first = createCarLayer(stubRenderer());
+    assert.equal(page.__soraCarLayer?.layer, first, 'captures inspect the live layer');
+    // A new real world is built before the old one is released: the old one's dispose leaves the new handle.
+    const second = createCarLayer(stubRenderer());
+    first.dispose();
+    assert.equal(page.__soraCarLayer?.layer, second);
+    // A switch to pixel or clean releases the last real world: nothing of it stays reachable from the page.
+    second.dispose();
+    assert.equal(page.__soraCarLayer, undefined);
+  } finally {
+    if (had) global.window = saved; else delete global.window;
+  }
+});

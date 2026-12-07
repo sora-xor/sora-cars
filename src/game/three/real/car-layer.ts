@@ -1037,11 +1037,16 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     dispose() {
       canvas?.removeEventListener?.('webglcontextrestored', restored);
       shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose();
+      // Codex review 3 #5: the handle held the disposed layer and its scene plan (the last real scene) after a switch
+      // away; a newer layer's handle stays.
+      if (page && page.__soraCarLayer === inspection) delete page.__soraCarLayer;
     },
   };
   // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
-  if (typeof window !== 'undefined') (window as unknown as { __soraCarLayer?: unknown }).__soraCarLayer = { pass, options, layer, output, plans: () => plans, plan: () => plan,
+  const page = typeof window !== 'undefined' ? window as unknown as { __soraCarLayer?: unknown } : null;
+  const inspection = { pass, options, layer, output, plans: () => plans, plan: () => plan,
     cells: () => drawsTiles ? { count: tiles.count, bounds: tiles.bounds.toArray(), quads: Array.from(tiles.quads.subarray(0, tiles.count * 4)) } : null };
+  if (page) page.__soraCarLayer = inspection;
   return layer;
 }
 
