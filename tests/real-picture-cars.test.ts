@@ -429,11 +429,48 @@ test('the tail-lamp tracks stay dashes in motion and deep red under the grade (m
   // At the target's 63 km/h and at race speeds the same dashes (as many gaps as standing).
   for (const [i, kmh] of [[1, 63], [2, 150], [3, 250]] as const) assert.ok(gaps[i]! >= .9 * gaps[0]!, `gap share at ${kmh} km/h ${gaps[i]} against ${gaps[0]} standing`);
   // Deep red under the grade: the grade keeps colour ratios (contrast on Rec. 709 luminance), so the track's hue before
-  // the tone map is its tint's; the tints are the per-channel grade's (1, .03, .02) and (1, .14, .05) raised to its 1.2.
-  // If the grade changes again, re-derive streakTint* (the old tints under this grade went orange, m7c).
+  // the tone map is its tint's; the green tints are the per-channel grade's .03 and .14 raised to its 1.2. If the grade
+  // changes again, re-derive streakTint* (the old tints under this grade went orange, m7c). Blue only leans it toward
+  // the target's crimson (its red pixels average (182, 49, 41); critique 2 B3), never past the green: red, not pink.
   assert.match(REAL_GRADE_GLSL, /c \*= graded \/ max\(l, 1e-10\);/);
-  for (const [value, old] of [[CARS_DEFAULTS.streakTintG, .03], [CARS_DEFAULTS.streakTintB, .02], [CARS_DEFAULTS.streakCoreG, .14],
-    [CARS_DEFAULTS.streakCoreB, .05]] as const) assert.ok(value <= old ** 1.2 + 5e-4, `${value} against ${old} ** 1.2`);
+  for (const [value, old] of [[CARS_DEFAULTS.streakTintG, .03], [CARS_DEFAULTS.streakCoreG, .14]] as const)
+    assert.ok(value <= old ** 1.2 + 5e-4, `${value} against ${old} ** 1.2`);
+  assert.ok(CARS_DEFAULTS.streakTintB <= .03 && CARS_DEFAULTS.streakCoreB <= CARS_DEFAULTS.streakCoreG);
+});
+
+test('the tail-lamp tracks start at a small dark gap under the bumper, denser and brighter (critique 2 B3)', async () => {
+  const { TailStreaks, realStreakRise, realStreakGain } = await import('../src/game/three/tail-streaks');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  const { streakGap: gap, streakRise: rise } = CARS_DEFAULTS;
+  // The bumper's shadow on the film: nothing under the car until the rear overhang (the race camera sees the film there,
+  // below the layer's dark undertray rows), then the track's peak within a short rise.
+  assert.ok(gap > -.9 && gap < 0 && rise > 0 && rise <= .3, `gap ${gap}, rise ${rise}`);
+  assert.equal(realStreakRise(-.85), 0, 'none under the car');
+  assert.equal(realStreakRise(gap), 0);
+  assert.equal(realStreakRise(gap + rise), 1);
+  for (let past = gap; past < gap + rise; past += .05) assert.ok(realStreakRise(past + .05) >= realStreakRise(past));
+  // Below -UNDER it is off (the track from under the car, as before), and a broken option keeps it ordered.
+  assert.equal(realStreakRise(-.85, { streakGap: -2, streakRise: .01 }), 1);
+  assert.equal(realStreakRise(.1, { streakGap: NaN, streakRise: NaN }), 1);
+  // The critic's "about half the target's energy": a brighter held peak (still under the m3b orange-white limit
+  // braking) and a wider film tolerance (the target's tracks are dense columns; red share .44 against its .475).
+  assert.ok(realStreakGain(1, false, false) > .9 && realStreakGain(1, true, false) <= CARS_DEFAULTS.streakPeak);
+  assert.ok(CARS_DEFAULTS.streakAlong > .013);
+  const before = getPicture();
+  try {
+    setPicture('real');
+    const streaks = new TailStreaks(4);
+    const shader = {
+      uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.basic.uniforms),
+      vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader,
+    } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    (streaks.mesh.material as THREE.MeshBasicMaterial).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    assert.ok(shader.fragmentShader.includes('float rise = smoothstep(tailGap.x, tailGap.x + tailGap.y, past);'));
+    assert.ok(shader.fragmentShader.includes('(lobe * fade * rise * filmed + glow * (1. - filmed))'), 'the dry glow keeps its place');
+    streaks.update([], 1, new THREE.Vector3());
+    assert.deepEqual((shader.uniforms.tailGap!.value as THREE.Vector2).toArray(), [gap, rise]);
+    streaks.dispose();
+  } finally { setPicture(before); }
 });
 
 test('the layer draws its objects\' cells: a box or a figure bounds what shows of it, cut at the near plane (critique 2 F3)', async () => {

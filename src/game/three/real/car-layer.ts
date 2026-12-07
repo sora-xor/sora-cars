@@ -140,10 +140,12 @@ export const CARS_DEFAULTS = {
   mirror: .5,
   /**
    * Lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, the share of the lamp's radiance the film
-   * returns toward the camera, held softly under a peak (scene-linear: about .63 for a tail lamp, under .9 braking, so
-   * the track stays deep red; .2 without a peak blew it to orange-white, m3b), and PIPELINE's alpha rule (0 off).
+   * returns toward the camera, held softly under a peak (scene-linear: about .94 for a tail lamp, under 1.3 braking,
+   * so the track stays deep red; .2 without a peak blew it to orange-white, m3b), and PIPELINE's alpha rule (0 off).
+   * Critique 2 B3 found the tracks at about half the target's energy: .18 and .9 held a tail lamp at .63 (at 1.6 the
+   * brighter dashes leaned orange: red pixels (213, 74, 53) against the target's (182, 49, 41)).
    */
-  streaks: 1, streakReflect: .18, streakPeak: .9, streakAlpha: 0,
+  streaks: 1, streakReflect: .28, streakPeak: 1.3, streakAlpha: 0,
   /**
    * The track's shape (tail-streaks.ts REAL_STREAK): how level ROAD's film must lie along the view to catch the lamp
    * (tan; smaller: shorter dashes, longer gaps), the track's edge across the view beyond the lens (tan), the gain on
@@ -155,8 +157,10 @@ export const CARS_DEFAULTS = {
    * fade, which left only its long swells: blocks a hand tall, v11), how far down the road the
    * track fades (m, from under the lamp), and the mirror's own geometry along the view (1: dark under the bumper,
    * brightest at the mirror point, m3a; 0: the whole track in the mirror, from the car's bottom edge, as the target).
+   * Critique 2 B3: at .024 (was .013) the tracks are as dense as the target's columns (red pixels .46 of the track's
+   * box at tokyo:0:0.95 against the target's .475; .31 before).
    */
-  streakAlong: .013, streakAcross: .02, streakFilm: 1, streakFilmAcross: .15, streakRagged: .2, streakSpeck: 1,
+  streakAlong: .024, streakAcross: .02, streakFilm: 1, streakFilmAcross: .15, streakRagged: .2, streakSpeck: 1,
   streakLength: 2.5, streakMirror: 0,
   /**
    * The track's width as a share of the lens's (the target's columns run narrower than the lamps) and its core: how much
@@ -169,9 +173,20 @@ export const CARS_DEFAULTS = {
    * PIPELINE's grade keeps colour ratios since a5a1ebd1 (contrast on luminance; the per-channel power had raised every
    * ratio to the contrast, 1.2), so these are the old (1, .03, .02) and (1, .14, .05) raised to 1.2: the track lands on
    * the deep red it had (red pixels' mean (182, 44, 20) at tokyo:0:0.95 against (195, 44, 15) before; the old tints
-   * under the new grade gave (183, 56, 28), m7c).
+   * under the new grade gave (183, 56, 28), m7c). Critique 2 B3: the brighter, denser tracks take less green and more
+   * blue, toward the target's crimson instead of orange (the target's red pixels (182, 49, 41), green and blue .27 and
+   * .23 of red; with .015 / .009 / .094 / .027 the B3 tracks gave (213, 74, 53) at peak 1.6, these (208, 47, 45) at
+   * 1.3 on ROAD's final film, .23 and .22); the critic's hotter core tints went orange-pink (196, 94, 65).
    */
-  streakTintG: .015, streakTintB: .009, streakCoreG: .094, streakCoreB: .027,
+  streakTintG: .008, streakTintB: .03, streakCoreG: .07, streakCoreB: .07,
+  /**
+   * Critique 2 B3: the bumper's own shadow on the film: the track starts streakGap metres from the lamp's plane (none
+   * under the rest of the car) and rises over streakRise metres (tail-streaks.ts realStreakRise; below -.9, off: the
+   * track from under the car). The race camera sees the film under the rear overhang just below the layer's dark
+   * undertray rows (the target's black band under the bumper), so -.7 starts the track a third of that band's height
+   * below it, the target's small dark gap; 0 left a gap three times the target's (output/r26/cars/sheets/b3-gap.png).
+   */
+  streakGap: -.7, streakRise: .2,
   /**
    * The lamp's short red glow on the bare asphalt right behind it (a share of the track's peak). The mirror track itself
    * follows ROAD's film (tail-streaks.ts realStreakWet: on the filmed patches only, by the road's own curve; its own
