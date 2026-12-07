@@ -368,8 +368,9 @@ float rcSeed = vRcWindow.x, rcKind = vRcWindow.y;
   float level = 1.;
   float h = fract(rcSeed * 911.71 + .57), tv = fract(rcSeed * 13.71 + .11);
   vec3 colour;
-  // Offices: 1986 tubes of every age and make (warm white, neutral, cool daylight, a few gone green) and a few desk lamps.
-  if (rcKind > .5 && rcKind < 1.5) colour = h < .3 ? vec3(1., .8, .56) : h < .62 ? vec3(1., .92, .78) : h < .84 ? vec3(.86, .93, 1.) : h < .93 ? vec3(.86, 1., .84) : vec3(1., .66, .38);
+  // Offices: warm rooms first (the target's rows of amber floors: warm-white tubes, tungsten desk lamps), then tubes of
+  // every age and make (neutral, cool daylight, a few gone green).
+  if (rcKind > .5 && rcKind < 1.5) colour = h < .4 ? vec3(1., .78, .52) : h < .62 ? vec3(1., .88, .7) : h < .74 ? vec3(1., .68, .4) : h < .86 ? vec3(.96, .96, .9) : h < .95 ? vec3(.86, .93, 1.) : vec3(.86, 1., .84);
   else if (rcKind < .5) colour = tv < cityWindows.z * .5 ? vec3(.42, .55, 1.) * .6 : h < .3 ? vec3(.95, .96, 1.) : vec3(1., .68, .4);
   else colour = vec3(1., .84, .62);
   if (lobby < .5 && hall < .5 && rcKind < 1.5) level = cityWindowLadder(rcSeed, rcKind, colour).w;
