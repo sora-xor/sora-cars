@@ -22,7 +22,8 @@ import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { scannedSurface, scannedSurfacesReady } from './surfaces';
-import { getPixelFinish, isRealPicture } from './graphics';
+import { getPixelFinish, isRealPicture, setDrawablePictures } from './graphics';
+import { picturesFor, probeLayouts } from './picture-support';
 import { CAR_DETAIL, loadDetailedCarFleet, setDetailedCarNight } from './asset-car';
 import { soraEmblemTexture, soraStripTexture } from './sora-emblem';
 import { TailStreaks } from './tail-streaks';
@@ -850,6 +851,16 @@ export class RaceWorld {
   constructor(private readonly output: HTMLCanvasElement) {
     RectAreaLightUniformsLib.init();
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, alpha: false, antialias: false, powerPreference: 'high-performance' });
+    // Round 26 (Codex review #2): which pictures this GPU can render (their framebuffer layouts), before anything here
+    // reads the picture; the race then draws the chosen picture or its fallback (graphics.ts racePicture), and with
+    // none the 2D compatibility renderer (getRaceWorld).
+    const layouts = probeLayouts(this.renderer), drawable = picturesFor(layouts);
+    setDrawablePictures(drawable);
+    output.dataset.drawablePictures = drawable.join(' ');
+    if (drawable.length === 0) {
+      this.renderer.dispose(); this.renderer.forceContextLoss();
+      throw new Error(`No race picture can render here: framebuffer layouts ${JSON.stringify(layouts)}`);
+    }
     installSpotlightEarlyOut(this.renderer);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = RACE_TONE_MAPPING;

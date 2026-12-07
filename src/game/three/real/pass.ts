@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { createCinematicPass } from '../cinematic';
 import type { CarLayer, CarLayerModule, CarLayerOutput } from './car-contract';
 import { fallbackCarLayer } from './car-fallback';
 import { realLight, realLocalProbe } from './frame';
@@ -113,25 +112,13 @@ const BLOOM_LEVELS = 6;
 const STRETCH_LEVELS = 3;
 const SKY_DISTANCE_SHARE = 0.98;
 
-function halfFloatRenderable(renderer: THREE.WebGLRenderer): boolean {
-  return renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
-}
-
 /**
  * Real frame: world (no cars, linear HDR, depth) -> edge filter -> pixel cars -> reflections -> late layer -> bloom ->
  * the one tone map. Targets are allocated once per output size; nothing is allocated per frame.
  */
 export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
-  // Without renderable half floats there is no HDR world target: keep the cinematic frame (still the real materials).
-  if (!halfFloatRenderable(renderer)) {
-    const cinematic = createCinematicPass(renderer);
-    return {
-      prepare: (scene, camera, width, height, time) => cinematic.prepare(scene, camera, width, height, time),
-      render: (scene, camera, width, height, time) => cinematic.render(scene, camera, width, height, time),
-      setMovers: () => {}, resetHistory: () => {}, dispose: () => cinematic.dispose(),
-    };
-  }
-
+  // Drawn only where the GPU renders every layout of the real picture (picture-support.ts; graphics.ts racePicture
+  // falls back to pixel or clean elsewhere, so no frame of it is ever black).
   const carLayer: CarLayer = carModule.createCarLayer(renderer);
   const fullscreen = new Fullscreen();
 
