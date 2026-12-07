@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ManagedTextureLoader } from '../asset-texture-loader';
 import { realOptions } from './options';
-import { REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from './road-glsl';
+import { REAL_GROUND_GLSL, realGroundNoise, realGroundUniforms, shareRealGroundUniforms } from './road-glsl';
 import { decorateRealGloss } from './gloss';
 import { setRealGroundSlope } from './ground-detail';
 import { realLight } from './frame';
@@ -112,7 +112,8 @@ function roadDecals() {
 let options: RealRoadOptions | null = null;
 /** The road area's live options (registered once per page, on first use). */
 export function realRoadOptions(): RealRoadOptions {
-  if (!options) setRealGroundSlope(REAL_GROUND_GLSL, realGroundUniforms);
+  // First real use: bake the noise before PIPELINE's reflection pass takes the uniforms.
+  if (!options) { realGroundNoise(); setRealGroundSlope(REAL_GROUND_GLSL, realGroundUniforms); }
   return options ??= realOptions('road', { ...REAL_ROAD_DEFAULTS }, values => {
     realGroundUniforms.soraRealPuddleGain.value = values.puddles;
     realGroundUniforms.soraRealRippleGain.value = values.ripples;

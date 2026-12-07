@@ -9,7 +9,7 @@ before.
 
 | File | What |
 |---|---|
-| `src/game/three/real/road-glsl.ts` | Shared GLSL and uniforms (`realGroundUniforms`): the baked noise texture (`soraRealNoise`, 256², mipmapped: value noise, its gradient, a second noise), rain rings, the asphalt's undulations, the basin field and water level, and `soraRealWaterSlope` / `soraRealGroundSlope(world, footprint, gloss)`, the one slope the materials shade with and PIPELINE's reflection rays bend by (registered with `setRealGroundSlope`). GLSL 3 safe. |
+| `src/game/three/real/road-glsl.ts` | Shared GLSL and uniforms (`realGroundUniforms`): the baked noise texture (`soraRealNoise`, 256², mipmapped: value noise, its gradient, a second noise; baked on first real use, `realGroundNoise`), rain rings, the asphalt's undulations, the basin field and water level, and `soraRealWaterSlope` / `soraRealGroundSlope(world, footprint, gloss)`, the one slope the materials shade with and PIPELINE's reflection rays bend by (registered with `setRealGroundSlope`). GLSL 3 safe. |
 | `src/game/three/real/road.ts` | `decorateRealAsphalt` (the road), `decorateRealCover` + `REAL_COVERS` (gutter, kerb with tactile blocks, frontage paving), `setRealRoadCrossings`, `updateRealGround`, the `road` options. |
 | `src/game/three/rail-finish.ts` | `decorateRealRail`: galvanized W-beam and posts. |
 | `src/game/three/infrastructure.ts` | `guardrailGeometry(rolled = isRealPicture())`: the W-beam with welded (round-shaded) folds in the real picture only (world.ts's construction line is unchanged; the pixel and clean pictures keep the faceted beam, A/B at output/r26/road/shots/rail-pixel-ab-sheet.png); the kerb cover. |

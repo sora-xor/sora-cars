@@ -19,6 +19,8 @@ function program() {
     uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
 }
 const count = (source: string, text: string) => source.split(text).length - 1;
+// Before any test touches the real picture: importing the modules bakes nothing.
+const bakedAtImport = [realGroundUniforms.soraRealNoise.value];
 
 test('the real asphalt composes after the road finish and hands its gloss to PIPELINE\'s helper', () => {
   const arm = new THREE.Texture();
@@ -290,4 +292,14 @@ test('the road and the rails follow the picture course by course, both ways (a S
   const finish = world.slice(world.indexOf('  private finishRails('), world.indexOf('  private useRoadPicture('));
   for (const step of ["decorateWorldGi(material, { fill: .6, shops: .35, wrap: .55, floor: .1, key: 'rail-v6' })",
     'if (real) for (const material of [steel, beam]) decorateRealRail(material);', "this.streetPools.decorate(material, 'steel')"]) assert.ok(finish.includes(step), step);
+});
+
+test('the old pictures pay nothing for the real ground: its noise and stones bake on first real use', () => {
+  assert.deepEqual(bakedAtImport, [null]);
+  realRoadOptions();
+  assert.equal(realGroundUniforms.soraRealNoise.value?.image.width, 256);
+  const shader = { uniforms: {} as Record<string, THREE.IUniform> };
+  shareRealGroundUniforms(shader);
+  assert.equal(shader.uniforms.soraRealNoise!.value, realGroundUniforms.soraRealNoise.value, 'one texture, made once');
+  assert.equal(realGroundSlope().uniforms.soraRealNoise!.value, realGroundUniforms.soraRealNoise.value);
 });

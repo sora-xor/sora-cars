@@ -61,7 +61,8 @@ export function createRealNoiseTexture(): THREE.DataTexture {
 }
 
 export const realGroundUniforms = {
-  soraRealNoise: { value: createRealNoiseTexture() },
+  /** Baked on first real use (realGroundNoise): the pixel and clean pictures never pay for it. */
+  soraRealNoise: { value: null as THREE.DataTexture | null },
   soraRealTime: { value: 0 },
   soraRealRain: { value: 0 },
   soraRealWet: { value: 0 },
@@ -70,8 +71,14 @@ export const realGroundUniforms = {
   soraRealFineGain: { value: 1 },
 };
 
-/** Shares the ground uniforms with a program (call from its onBeforeCompile). */
+/** The baked ground noise, made on its first use (a real program's compile or the road's registration). */
+export function realGroundNoise(): THREE.DataTexture {
+  return realGroundUniforms.soraRealNoise.value ??= createRealNoiseTexture();
+}
+
+/** Shares the ground uniforms with a program (call from its onBeforeCompile); bakes the noise on first use. */
 export function shareRealGroundUniforms(shader: { uniforms: Record<string, THREE.IUniform> }): void {
+  realGroundNoise();
   Object.assign(shader.uniforms, realGroundUniforms);
 }
 
