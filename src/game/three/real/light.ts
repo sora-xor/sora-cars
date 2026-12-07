@@ -8,7 +8,7 @@ import { RAIN_LIGHTS, RealRain, type RainLight } from './rain';
 import { RealStars } from './light-stars';
 import { StaticShadowCasters } from './light-casters';
 import { installSkyView, SkyView } from './light-skyview';
-import { installRealFog, RealFog, realFogInstalled } from './light-fog';
+import { installRealFog, RealFog, realFogInstalled, realFogUniforms } from './light-fog';
 import { isRealPicture } from '../graphics';
 import { giFade, worldGi } from '../world-gi';
 import { setSignGlow, setWindowLights } from '../scenery';
@@ -114,6 +114,12 @@ export const lightOptions = realOptions('light', {
    * leave it (0 off, A/B); the blocked sky's replacement for the diffuse light and the reflections (a share of the sky's).
    */
   skyView: 1, skyViewBounce: 0.35, skyViewGlint: 0.35,
+  /**
+   * The haze's colour by direction (real/light-fog.ts): the horizon's toward the light mixed in by a Henyey-Greenstein
+   * phase of this g (0: the one colour away from the light everywhere, A/B), the toward colour at most `hazeToward` times
+   * the away colour's luminance (the low sun's own disc and aureole stay the sky's).
+   */
+  hazePhase: 0.7, hazeToward: 3,
   /** The sun's disc as drawn (scene-linear before exposure: a sensor's clip; 0 the physical disc, A/B). */
   sunDisc: SUN_CAP,
 });
@@ -297,6 +303,12 @@ export class RealLighting {
     // The air the scene draws with: the same haze, and the mist lying along the ground.
     this.useAir(scene);
     this.air.color.copy(fog.color); this.air.haze = fog.density; this.air.mist = frame.mist * Math.max(o.mist, 0) * o.fog;
+    // The haze toward the light: brighter and warmer (its luminance at most hazeToward times the away colour's).
+    const luminance = (c: Rgb) => .2126 * c[0] + .7152 * c[1] + .0722 * c[2];
+    const toward = this.sky.horizon(frame, true), awayLum = luminance(horizon), towardLum = luminance(toward);
+    const cap = towardLum > 0 ? Math.min(1, Math.max(o.hazeToward, 1) * awayLum / towardLum) : 0;
+    realFogUniforms.soraFogToward.value.set(toward[0] * cap, toward[1] * cap, toward[2] * cap, o.hazePhase > 0 ? 1 : 0);
+    realFogUniforms.soraFogLight.value.set(this.skyDirection.x, this.skyDirection.y, this.skyDirection.z, Math.min(Math.max(o.hazePhase, 0), .95));
 
     // Street lamps: one fixture, one radiance. The pool (analytic field), the bounce, the halo all scale from it.
     const lampIntensity = frame.lampIntensity * o.lamps;
@@ -430,7 +442,7 @@ export class RealLighting {
    * the painted sky and the dusk HDRI as background and environment (`hdr`; world.ts's colour until it has loaded).
    */
   release(scene: THREE.Scene, hdr: THREE.Texture | null, paintedSky: { setEnabled(enabled: boolean): void }): void {
-    this.casters.release(); this.skyView.release();
+    this.casters.release(); this.skyView.release(); realFogUniforms.soraFogToward.value.w = 0;
     this.halos.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false; this.frame = null;
     streetLampProfile.value.x = 0;
     if (this.farLamps) { this.farLamps.visible = true; this.farLamps = null; }

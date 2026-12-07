@@ -24,23 +24,40 @@ const HOLLOW = 3;
 
 let installed = false;
 
+/** One value shared by every program (three clones a built-in material's uniforms: this one clones to itself). */
+function shared<T extends { clone(): unknown }>(value: T): T { (value as { clone: () => T }).clone = () => value; return value; }
+/**
+ * The haze toward the light (round 26, critique 2's C3): morning haze is bright and warm toward the sun and blue-grey away
+ * from it (Mie's forward lobe), so the fog's colour is the horizon's away from the light (`fogColor`) mixed toward its
+ * horizon toward the light (`soraFogToward`, w 1 once set) by a Henyey-Greenstein phase of g `soraFogLight.w` against
+ * the light's direction (`soraFogLight.xyz`). Built-in programs share them (ShaderLib); a ShaderMaterial without them
+ * reads zeros (w 0): one colour, as before.
+ */
+export const realFogUniforms = {
+  soraFogToward: { value: shared(new THREE.Vector4(0, 0, 0, 0)) },
+  soraFogLight: { value: shared(new THREE.Vector4(0, 1, 0, .7)) },
+};
+
 /** Patches three's fog chunks (idempotent). Call before the first real-picture program compiles. */
 export function installRealFog(): void {
   if (installed) return;
   const chunk = THREE.ShaderChunk as unknown as Record<string, string>;
   const stock = 'float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );';
-  if (!chunk.fog_fragment!.includes(stock) || !chunk.fog_vertex!.includes('vFogDepth = - mvPosition.z;')) {
+  const mix = 'gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );';
+  if (!chunk.fog_fragment!.includes(stock) || !chunk.fog_fragment!.includes(mix) || !chunk.fog_vertex!.includes('vFogDepth = - mvPosition.z;')) {
     console.warn('real picture: unexpected three.js fog chunks; ground mist off');
     return;
   }
   installed = true;
   const varying = 'varying float vFogDepth;';
-  chunk.fog_pars_vertex = chunk.fog_pars_vertex!.replace(varying, `${varying}\n\tvarying float vSoraFogHeight;`);
-  chunk.fog_pars_fragment = chunk.fog_pars_fragment!.replace(varying, `${varying}\n\tvarying float vSoraFogHeight;`);
+  chunk.fog_pars_vertex = chunk.fog_pars_vertex!.replace(varying, `${varying}\n\tvarying float vSoraFogHeight;\n\tvarying vec3 vSoraFogRay;`);
+  chunk.fog_pars_fragment = chunk.fog_pars_fragment!.replace(varying,
+    `${varying}\n\tvarying float vSoraFogHeight;\n\tvarying vec3 vSoraFogRay;\n\tuniform vec4 soraFogToward;\n\tuniform vec4 soraFogLight;`);
   chunk.fog_vertex = chunk.fog_vertex!.replace('vFogDepth = - mvPosition.z;',
-    'vFogDepth = - mvPosition.z;\n\tvSoraFogHeight = ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).y + cameraPosition.y;');
+    'vFogDepth = - mvPosition.z;\n\tvSoraFogRay = ( vec4( mvPosition.xyz, 0.0 ) * viewMatrix ).xyz;\n\tvSoraFogHeight = vSoraFogRay.y + cameraPosition.y;');
   chunk.fog_fragment = chunk.fog_fragment!.replace(stock, /* glsl */ `float fogFactor;
-		if ( fogFar < 0.0 ) {
+		bool soraAir = fogFar < 0.0;
+		if ( soraAir ) {
 			// The real picture's air (real/light-fog.ts): exp2 haze plus a ground mist thinning with height.
 			float soraHaze = fogNear * vFogDepth;
 			float soraRise = max( ( vSoraFogHeight - cameraPosition.y ) / ${MIST_HEIGHT.toFixed(1)}, - ${HOLLOW.toFixed(1)} );
@@ -49,7 +66,20 @@ export function installRealFog(): void {
 			fogFactor = 1.0 - exp( - soraHaze * soraHaze - soraMist );
 		} else {
 			fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
-		}`);
+		}`).replace(mix, /* glsl */ `vec3 soraFogColour = fogColor;
+	#ifndef FOG_EXP2
+	if ( soraAir && soraFogToward.w > 0.5 ) {
+		// Henyey-Greenstein against the light, as a share from its value straight away (0) to straight toward it (1).
+		float soraCos = dot( normalize( vSoraFogRay ), soraFogLight.xyz ), soraG = soraFogLight.w, soraG2 = soraG * soraG;
+		float soraPhase = ( 1.0 - soraG2 ) / pow( max( 1.0 + soraG2 - 2.0 * soraG * soraCos, 1e-4 ), 1.5 );
+		float soraAway = ( 1.0 - soraG2 ) / pow( 1.0 + soraG, 3.0 ), soraToward = ( 1.0 - soraG2 ) / pow( max( 1.0 - soraG, 1e-2 ), 3.0 );
+		soraFogColour = mix( fogColor, soraFogToward.rgb, clamp( ( soraPhase - soraAway ) / max( soraToward - soraAway, 1e-4 ), 0.0, 1.0 ) );
+	}
+	#endif
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, soraFogColour, fogFactor );`);
+  // Built-in materials, and shader materials that merge three's fog uniforms after this.
+  for (const lib of Object.values(THREE.ShaderLib)) if ('fogColor' in lib.uniforms) Object.assign(lib.uniforms, realFogUniforms);
+  Object.assign(THREE.UniformsLib.fog, realFogUniforms);
 }
 
 /** Whether the patch is in (the real fog's sentinel would draw as no fog at all without it). */

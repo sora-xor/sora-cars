@@ -299,10 +299,10 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
   /**
    * The air's own radiance looking away from the key (the haze the far city dissolves into), from the lookup: the clear
    * sky half at the horizon, half a dozen degrees up (the in-scatter of a few kilometres of low air is bluer than the
-   * whole horizon's path), the CIE deck at the horizon and the city's glow.
+   * whole horizon's path), the CIE deck at the horizon and the city's glow. `toward`: looking toward the key instead.
    */
-  horizon(frame: RealLightFrame): Rgb {
-    const { width } = SKY_LUT, i = (width - 1) * 4, up = (HAZE_ROW * width + width - 1) * 4, d = this.lutData;
+  horizon(frame: RealLightFrame, toward = false): Rgb {
+    const { width } = SKY_LUT, column = toward ? 0 : width - 1, i = column * 4, up = (HAZE_ROW * width + column) * 4, d = this.lutData;
     // The glow at the horizon: the clear night's dome (1) or the lit haze under the deck (2), as the sky draws it.
     const clear = Number.isFinite(this.lutElevation) ? 1 - frame.cloud : 0, glow = 1 + frame.cloud;
     return [0, 1, 2].map(c => (d[i + c]! + d[up + c]!) * .5 * frame.skyGain * clear + frame.overcast[c]! * frame.cloud / 3 * 1.1

@@ -449,8 +449,9 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   // Golden hours and dawn keep the world.ts schedule's warmth: a little more key, a warmer white balance (a camera set
   // to a higher colour temperature renders the light warmer; a lower one, as at night, cools it).
   const fogDensity = key.fogDensity * (1 + (RAIN.fogDensity - 1) * rain) * (1 + 0.35 * dawn);
-  // The ground mist: rain's spray over the road, and dawn's mist lying in the valleys (three times the hour's own).
-  const mist = key.mist * (1 + (RAIN.mist - 1) * rain) * (1 + 2 * dawn);
+  // The ground mist: rain's spray over the road, and dawn's mist lying in the valleys and over water (three times the
+  // hour's own), not on a city street at eye height: there half again (critique 2's C3: Tokyo's sunrise was a mint wash).
+  const mist = key.mist * (1 + (RAIN.mist - 1) * rain) * (1 + (input.night === 'city' ? 0.5 : 2) * dawn);
   const lampsOn = clamp01(input.lampsOn);
   const kelvin = key.kelvin + 700 * golden + 400 * dawn;
   return {
