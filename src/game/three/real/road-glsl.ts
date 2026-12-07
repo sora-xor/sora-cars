@@ -23,12 +23,6 @@ export const realGroundUniforms = {
   soraRealWet: { value: 0 },
   soraRealRippleGain: { value: 1 },
   soraRealPuddleGain: { value: 1 },
-  /**
-   * Rule F2 (one resolve of reflected energy): 1 (the default) while PIPELINE resolves the wet film's reflection (SSR
-   * blended with its fallback by confidence), so the ground drops its own probe reflection in proportion to its gloss;
-   * 0 gives the material its own probe reflection back (a pipeline without reflections, A/B captures).
-   */
-  soraRealSsrOn: { value: 1 },
 };
 
 /** Shares the ground uniforms with a program (call from its onBeforeCompile). */
@@ -42,7 +36,6 @@ uniform float soraRealRain;
 uniform float soraRealWet;
 uniform float soraRealRippleGain;
 uniform float soraRealPuddleGain;
-uniform float soraRealSsrOn;
 
 float soraRGHash(vec2 p) {
   vec3 h = fract(vec3(p.xyx) * .1031);
@@ -83,7 +76,8 @@ vec2 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
   float r = length(d);
   float radius = life * .3 * cell, width = cell * (.035 + .05 * life);
   float x = (r - radius) / width;
-  float fade = (1. - life) * (1. - life) * fires;
+  // The splash takes a moment to open (no ring at full height on its first frame), then decays.
+  float fade = smoothstep(0., .08, life) * (1. - life) * (1. - life) * fires;
   // Height bump exp(-x^2) moving outward, and a trailing trough: d/dr of A * x * exp(-x^2) form.
   float dh = amplitude * fade * (1. - 2. * x * x) * exp(-x * x) / width;
   return r > 1e-5 ? d / r * dh : vec2(0.);
@@ -91,13 +85,14 @@ vec2 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
 
 /** Rain rings on standing water (two scales), faded where the pixel cannot resolve them. .z: unresolved share. */
 vec3 soraRealRipples(vec2 xz, float footprint) {
-  float rain = soraRealRain * soraRealRippleGain;
-  if (rain <= 0.) return vec3(0.);
+  float rain = soraRealRain, gain = soraRealRippleGain;
+  if (rain <= 0. || gain <= 0.) return vec3(0.);
   float nearKeep = soraRGKeep(footprint, .045), farKeep = soraRGKeep(footprint, .11);
   vec2 slope = vec2(0.);
-  if (nearKeep > 0.) slope += nearKeep * soraRGRingLayer(xz, .42, 3.7, 1.15, .0025, .35 + .55 * rain);
-  if (farKeep > 0.) slope += farKeep * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, .8, .0055, .25 + .5 * rain);
-  return vec3(slope, rain * (1. - .5 * (nearKeep + farKeep)));
+  // Drops per cell from none (a drizzle's first drops) to most cells in a downpour; the option scales their height.
+  if (nearKeep > 0.) slope += nearKeep * soraRGRingLayer(xz, .42, 3.7, 1.15, .0025 * gain, rain * (.55 + .35 * rain));
+  if (farKeep > 0.) slope += farKeep * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, .8, .0055 * gain, rain * (.45 + .3 * rain));
+  return vec3(slope, gain * rain * (1. - .5 * (nearKeep + farKeep)));
 }
 
 /** The asphalt's shallow, stationary undulations (2-15 mm over 0.2-1.6 m) that a water film follows. */
@@ -110,10 +105,35 @@ vec2 soraRealUndulationSlope(vec2 xz, float footprint) {
   return g;
 }
 
+/** The world-anchored basin field (0-1, low ground high) that standing water fills; metres-scale, stationary. */
+float soraRealBasin(vec2 xz) {
+  return .55 * soraRGNoise(xz / 5.5) + .3 * soraRGNoise(xz / 1.9 + 7.3) + .15 * soraRGNoise(xz / .6 - 4.1);
+}
+
+/** The water level the basin field is filled to (lower: more standing water), from wetness, rain and the option. */
+float soraRealWaterLevel() {
+  // A soaked road in rain stands in water over about a quarter of its low ground (wheel tracks, basins, the gutter);
+  // a damp one (wetness under about .6) nowhere.
+  return mix(1.2, .46, smoothstep(.45, 1., soraRealWet)) - .06 * soraRealRain + .45 * (1. - soraRealPuddleGain);
+}
+
 /** World-XZ slope a reflection ray should take on wet ground; gloss is the HDR alpha's 1 - a. */
 vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) {
-  float pooled = smoothstep(.86, .93, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
+  // Standing water (roughness about .05) is glossier than the soaked film over the aggregate (about .1-.13).
+  float pooled = smoothstep(.9, .94, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
   vec3 rings = soraRealRipples(world.xz, footprint);
   return rings.xy * (pooled + .2 * film) + soraRealUndulationSlope(world.xz, footprint) * film;
+}
+
+/**
+ * PIPELINE's two-argument form (real/ground-detail.ts): a reflection ray has no road coordinates or gloss, so the
+ * standing water is estimated from the world-anchored basin field alone (the material adds wheel tracks and gutter).
+ */
+vec2 soraRealGroundSlope(vec3 world, float footprint) {
+  float level = soraRealWaterLevel();
+  // The material's low-ground score without its wheel tracks and gutter (their average share).
+  float pooled = smoothstep(level, level + .035, .62 * soraRealBasin(world.xz) + .08);
+  float film = smoothstep(.28, .7, soraRealWet);
+  return soraRealGroundSlope(world, footprint, mix(mix(.2, .8, film), .95, pooled));
 }
 `;

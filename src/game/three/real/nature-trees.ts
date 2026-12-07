@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { seeded } from '../period-city/layout';
 import { realOptions } from './options';
+import { scannedSurface } from '../surfaces';
+import { decorateRealGloss } from './gloss';
+import { realLight } from './light-state';
+import { updateRealWater } from './nature-water';
+import { updateRealTerrain } from './nature-terrain';
 
 /**
  * Round 26 (NATURE), the real picture's street trees: the species 1986 Tokyo planted along its streets, built as
@@ -37,7 +42,7 @@ export const natureOptions = realOptions('nature', {
   /** Alpha cutoff of the leaf cards at full resolution (coverage-preserving per mip level below it). */
   leafCutoff: .5,
   /** A lamp head's light on the leaves and bark beside it (scene-linear at a metre). */
-  lampGain: 7,
+  lampGain: 3,
   /**
    * The share of three's spot lights (lamp pools, shop spots, head lamps) the trees take. LIGHT moves the lamp pools and
    * shop spots to analytic fields in the real picture; the lamps reach the crowns through the lamp heads above instead
@@ -76,7 +81,7 @@ class Streams {
 }
 
 /** A tapered tube along a polyline (bark UVs: u round the circumference, v metres along it / 1.6). */
-function tube(s: Streams, points: readonly V3[], radii: readonly number[], sides: number, shade: number): void {
+function tube(s: Streams, points: readonly V3[], radii: readonly number[], sides: number, tint: readonly [number, number, number], shade: number): void {
   const frames: { t: V3; n: V3; b: V3 }[] = [];
   let reference = Math.abs(points[1]!.clone().sub(points[0]!).normalize().y) < .9 ? v3(0, 1, 0) : v3(1, 0, 0);
   for (let i = 0; i < points.length; i++) {
@@ -98,23 +103,26 @@ function tube(s: Streams, points: readonly V3[], radii: readonly number[], sides
       p.copy(points[i]!).addScaledVector(normal, r);
       s.position.push(p.x, p.y, p.z); s.normal.push(normal.x, normal.y, normal.z);
       s.uv.push(k / sides * around, along / 1.6);
-      s.color.push(shade, shade, shade);
+      // Darker toward the foot (the ground's and the crown's shade).
+      const foot = .62 + .38 * Math.min(1, Math.max(0, points[i]!.y / 3));
+      s.color.push(tint[0] * shade * foot, tint[1] * shade * foot, tint[2] * shade * foot);
       s.crown.push(0, 0, 0, 0);
     }
   }
   for (let i = 0; i < points.length - 1; i++) for (let k = 0; k < sides; k++) {
     const a = base + i * (sides + 1) + k, b = a + sides + 1;
-    s.index.push(a, b, a + 1, a + 1, b, b + 1);
+    // Counter-clockwise seen from outside: the face normals agree with the authored ones (FrontSide shows the near wall).
+    s.index.push(a, a + 1, b, a + 1, b + 1, b);
   }
 }
 
 /** A curved limb: from `from` along `dir`, bending toward `bend` (unit) by its end; returns its points. */
-function limbPoints(from: V3, dir: V3, length: number, bend: V3, bendAmount: number, segments: number, random: () => number): V3[] {
+function limbPoints(from: V3, dir: V3, length: number, bend: V3, bendAmount: number, segments: number, random: () => number, crook = .12): V3[] {
   const points = [from.clone()], d = dir.clone().normalize(), p = from.clone();
   for (let i = 1; i <= segments; i++) {
     const t = i / segments;
     d.lerp(bend, bendAmount / segments).normalize();
-    d.x += (random() - .5) * .12; d.z += (random() - .5) * .12; d.normalize();
+    d.x += (random() - .5) * crook; d.y += (random() - .5) * crook * .5; d.z += (random() - .5) * crook; d.normalize();
     p.addScaledVector(d, length / segments);
     points.push(p.clone());
     void t;
@@ -122,17 +130,31 @@ function limbPoints(from: V3, dir: V3, length: number, bend: V3, bendAmount: num
   return points;
 }
 
-/** UV rectangles of the street-leaves atlas (2048 square, 4 x 4 cells of 512, flipY): row r, column c. */
-function atlasCell(row: number, column: number): readonly [number, number, number, number] {
+/** UV rectangles of a 2048 atlas of 4 x 4 cells of 512 (flipY): row r, column c. */
+function atlasCell(row: number, column: number): Cell {
   return [column / 4, 1 - (row + 1) / 4, (column + 1) / 4, 1 - row / 4];
 }
-const LEAF_CELLS: Record<StreetSpecies | 'shrub', readonly (readonly [number, number, number, number])[]> = {
+type Cell = readonly [number, number, number, number];
+/** The two foliage atlases: Tokyo's street species and shrubs; the mountain forests' species and verge plants. */
+export type NatureAtlas = 'street' | 'mountain';
+/** Every tree kind: the street species, the mountain forests' broadleaves and sugi. */
+export type TreeKind = StreetSpecies | 'oak' | 'beech' | 'maple' | 'sugi';
+const LEAF_CELLS: Record<TreeKind | 'shrub', readonly Cell[]> = {
   ginkgo: [0, 1, 2, 3].map(c => atlasCell(0, c)),
   keyaki: [0, 1, 2, 3].map(c => atlasCell(1, c)),
   plane: [0, 1, 2, 3].map(c => atlasCell(2, c)),
   cherry: [0, 1].map(c => atlasCell(3, c)),
   shrub: [2, 3].map(c => atlasCell(3, c)),
+  // mountain-leaves: sugi sprays; maples crimson, scarlet, orange, gold; beech (autumn) and mizunara oak (summer).
+  sugi: [0, 1, 2, 3].map(c => atlasCell(0, c)),
+  maple: [0, 1, 2, 3].map(c => atlasCell(1, c)),
+  beech: [0, 1].map(c => atlasCell(2, c)),
+  oak: [2, 3].map(c => atlasCell(2, c)),
 };
+const ATLAS_OF: Record<TreeKind, NatureAtlas> = { ginkgo: 'street', keyaki: 'street', plane: 'street', cherry: 'street',
+  oak: 'mountain', beech: 'mountain', maple: 'mountain', sugi: 'mountain' };
+/** Verge plants of the mountain atlas (row 3): kumazasa, fern, susuki leaves, mixed weeds. */
+export const VERGE_CELLS: readonly Cell[] = [0, 1, 2, 3].map(c => atlasCell(3, c));
 
 /** One leaf-cluster card, a quad of half-size `size` facing `facing` turned `turn` in its plane. */
 function card(s: Streams, c: V3, facing: V3, volume: V3, size: number, turn: number, uv: readonly number[], shade: THREE.Color,
@@ -174,31 +196,45 @@ interface SpeciesShape {
   /** Crown: centre height, horizontal and vertical radius (template metres). */
   readonly crown: readonly [number, number, number];
   readonly cards: number; readonly cardSize: readonly [number, number];
-  readonly bark: number;
+  /** Bark tint over the bark tile (linear multipliers). */
+  readonly bark: readonly [number, number, number];
   readonly leaves: readonly [number, number, number];
+  /** Tree height (the template's 12 m unless given). */
+  readonly height?: number;
 }
-const SHAPES: Record<StreetSpecies, SpeciesShape> = {
-  ginkgo: { fork: 2.6, leader: true, limbs: [12, 15], angle: [.85, 1.15], trunkRadius: .3, crown: [7.2, 3.1, 4.8], cards: 300, cardSize: [.62, .9], bark: .9, leaves: [.95, 1, .9] },
-  keyaki: { fork: 2.9, leader: false, limbs: [6, 8], angle: [.32, .6], trunkRadius: .34, crown: [8, 4.4, 3.8], cards: 340, cardSize: [.72, 1.05], bark: 1, leaves: [.95, 1, .92] },
-  plane: { fork: 3.2, leader: false, limbs: [4, 6], angle: [.55, .8], trunkRadius: .36, crown: [7.8, 4.3, 3.9], cards: 300, cardSize: [.75, 1.1], bark: 1.08, leaves: [1, 1, .92] },
-  cherry: { fork: 2.1, leader: false, limbs: [4, 6], angle: [.85, 1.1], trunkRadius: .32, crown: [6.2, 5, 2.8], cards: 300, cardSize: [.7, 1.0], bark: .7, leaves: [1, .98, .92] },
+const SHAPES: Record<Exclude<TreeKind, 'sugi'>, SpeciesShape> = {
+  ginkgo: { fork: 2.6, leader: true, limbs: [12, 15], angle: [.85, 1.15], trunkRadius: .3, crown: [7.2, 3.1, 4.8], cards: 300, cardSize: [.62, .9], bark: [.9, .88, .85], leaves: [.95, 1, .9] },
+  keyaki: { fork: 2.9, leader: false, limbs: [6, 8], angle: [.32, .6], trunkRadius: .34, crown: [8, 4.4, 3.8], cards: 340, cardSize: [.72, 1.05], bark: [1, 1, 1], leaves: [.95, 1, .92] },
+  plane: { fork: 3.2, leader: false, limbs: [4, 6], angle: [.55, .8], trunkRadius: .36, crown: [7.8, 4.3, 3.9], cards: 300, cardSize: [.75, 1.1], bark: [1.12, 1.08, .98], leaves: [1, 1, .92] },
+  cherry: { fork: 2.1, leader: false, limbs: [4, 6], angle: [.85, 1.1], trunkRadius: .32, crown: [6.2, 5, 2.8], cards: 300, cardSize: [.7, 1.0], bark: [.72, .6, .58], leaves: [1, .98, .92] },
+  // The mountain woods' broadleaves, about 13 m (forest-mass.ts's own): a taller bare trunk under a rounded crown.
+  oak: { fork: 4.2, leader: false, limbs: [4, 6], angle: [.4, .7], trunkRadius: .36, crown: [8.6, 4.3, 3.6], cards: 300, cardSize: [.8, 1.15], bark: [.75, .74, .72], leaves: [.92, .96, .9], height: 13 },
+  beech: { fork: 4.6, leader: false, limbs: [4, 6], angle: [.35, .6], trunkRadius: .34, crown: [9, 4, 3.9], cards: 300, cardSize: [.8, 1.15], bark: [1.15, 1.15, 1.12], leaves: [1, .96, .9], height: 13.5 },
+  maple: { fork: 2.2, leader: false, limbs: [3, 5], angle: [.7, 1.0], trunkRadius: .26, crown: [5.6, 4, 2.6], cards: 300, cardSize: [.62, .9], bark: [.55, .52, .5], leaves: [1, .97, .95], height: 9 },
 };
 
-/** One tree at one level of detail: bark and leaves, in the template frame (y up, base at 0, 12 m tall). */
-export function buildStreetTree(species: StreetSpecies, seed: number, level: 0 | 1 | 2): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
+/** One tree at one level of detail: bark and leaves, in the template frame (y up, base at 0, about 12 m tall). */
+export function buildStreetTree(species: TreeKind, seed: number, level: 0 | 1 | 2): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
+  if (species === 'sugi') return buildSugi(seed, level);
   const shape = SHAPES[species], detail = DETAIL[level]!, random = seeded(seed * 7919 + 17), bark = new Streams(), leaves = new Streams();
+  // Every level grows the same tree: the structure (and the random numbers it takes) is always the nearest level's, the
+  // coarser levels draw fewer orders of wood with fewer segments and a subset of its cards (larger), so nothing jumps
+  // when a tree changes level.
+  const full = DETAIL[0]!, step = Math.max(1, Math.round(full.segments / detail.segments));
+  const thin = <T>(list: T[]): T[] => list.filter((_, i) => i % step === 0 || i === list.length - 1);
+  const HEIGHT = shape.height ?? TEMPLATE_HEIGHT;
   const crownCentre = v3(0, shape.crown[0], 0), [, crownX, crownY] = shape.crown;
   const twigs: Twig[] = [];
   const lean = v3((random() - .5) * .12, 1, (random() - .5) * .12).normalize();
   // The trunk: to the fork, or to the top for a leader.
-  const trunkTop = shape.leader ? TEMPLATE_HEIGHT * .93 : shape.fork;
-  const trunkPoints = limbPoints(v3(0, -.35, 0), lean, trunkTop + .35, v3(0, 1, 0), .2, Math.max(2, detail.segments), random);
+  const trunkTop = shape.leader ? HEIGHT * .93 : shape.fork;
+  const trunkPoints = limbPoints(v3(0, -.35, 0), lean, trunkTop + .35, v3(0, 1, 0), .2, Math.max(2, full.segments), random);
   const trunkRadii = trunkPoints.map((_, i) => {
     const t = i / (trunkPoints.length - 1);
     // Root flare at the foot, then the taper (a leader thins to a whip at the top).
     return shape.trunkRadius * (1 + .35 * Math.max(0, 1 - t * 6)) * (shape.leader ? 1 - .82 * t : 1 - .25 * t);
   });
-  tube(bark, trunkPoints, trunkRadii, detail.sides[0]!, shape.bark);
+  tube(bark, thin(trunkPoints), thin(trunkRadii), detail.sides[0]!, shape.bark, 1);
   const along = (points: V3[], t: number) => {
     const f = t * (points.length - 1), i = Math.min(points.length - 2, Math.floor(f));
     return points[i]!.clone().lerp(points[i + 1]!, f - i);
@@ -211,10 +247,12 @@ export function buildStreetTree(species: StreetSpecies, seed: number, level: 0 |
     const out = v3(dir.x, 0, dir.z).normalize();
     // Limbs curve upward toward their ends (a vase), laterals of a leader droop a little and rise at the tips.
     const bend = shape.leader ? v3(out.x * .6, .8, out.z * .6).normalize() : v3(out.x * .4, 1, out.z * .4).normalize();
-    const points = limbPoints(from, dir, length, bend, shape.leader ? .25 : .35, Math.max(2, detail.segments - order), random);
+    // Limbs and branches kink at every segment (a pruned street tree's wood is never straight).
+    const points = limbPoints(from, dir, length, bend, shape.leader ? .25 : .35, Math.max(2, full.segments - order + 1), random, .38);
     const radii = points.map((_, i) => radius * (1 - .7 * i / (points.length - 1)));
-    if (detail.sides[order]) tube(bark, points, radii, detail.sides[order]!, shape.bark * (.95 + random() * .1));
-    if (order >= detail.depth) { twigs.push({ at: points.at(-1)!, dir: points.at(-1)!.clone().sub(points.at(-2)!).normalize(), level: order }); return; }
+    const tone = .95 + random() * .1;
+    if (order <= detail.depth && detail.sides[order]) tube(bark, thin(points), thin(radii), detail.sides[order]!, shape.bark, tone);
+    if (order >= full.depth) { twigs.push({ at: points.at(-1)!, dir: points.at(-1)!.clone().sub(points.at(-2)!).normalize(), level: order }); return; }
     const children = order === 0 ? 3 + Math.floor(random() * 2) : 2 + Math.floor(random() * 2);
     for (let k = 0; k < children; k++) {
       const t = .35 + .6 * (k + random() * .6) / children, at = along(points, t);
@@ -222,7 +260,7 @@ export function buildStreetTree(species: StreetSpecies, seed: number, level: 0 |
       const childDir = v3(Math.cos(yaw) * Math.cos(up), Math.sin(up), Math.sin(yaw) * Math.cos(up)).lerp(dir, .3).normalize();
       branch(at, childDir, length * (.45 + random() * .2), radius * .55, order + 1);
       // Twigs along the branch too, so the crown fills from inside, not only at the tips.
-      if (order + 1 >= detail.depth) twigs.push({ at, dir: childDir, level: order + 1 });
+      if (order + 1 >= full.depth) twigs.push({ at, dir: childDir, level: order + 1 });
     }
     twigs.push({ at: points.at(-1)!, dir: points.at(-1)!.clone().sub(points.at(-2)!).normalize(), level: order });
   };
@@ -233,7 +271,7 @@ export function buildStreetTree(species: StreetSpecies, seed: number, level: 0 |
     let from: V3, length: number;
     if (shape.leader) {
       // Whorled laterals up the leader, shorter toward the top (a cone).
-      const t = (i + random() * .5) / limbs, y = shape.fork + t * (TEMPLATE_HEIGHT * .9 - shape.fork);
+      const t = (i + random() * .5) / limbs, y = shape.fork + t * (HEIGHT * .9 - shape.fork);
       from = along(trunkPoints, (y + .35) / (trunkTop + .35));
       length = crownX * (1.15 - .9 * t) + .5;
     } else {
@@ -241,7 +279,7 @@ export function buildStreetTree(species: StreetSpecies, seed: number, level: 0 |
       length = Math.hypot(crownX * .75, (shape.crown[0] + crownY * .55 - from.y)) * (.75 + random() * .15) / Math.max(.5, Math.cos(angle * .5));
     }
     const dir = v3(Math.cos(yaw) * Math.sin(angle), Math.cos(angle), Math.sin(yaw) * Math.sin(angle)).normalize();
-    branch(from, dir, length, shape.trunkRadius * (shape.leader ? .3 : .55), 1);
+    branch(from, dir, length, shape.trunkRadius * (shape.leader ? .3 : .44), 1);
   }
   // Leaf cards on the twigs: a card at each twig and a share spread around it, kept inside the crown's ellipsoid.
   const total = Math.max(14, Math.round(shape.cards * detail.cards)), cells = LEAF_CELLS[species];
@@ -268,13 +306,58 @@ export function buildStreetTree(species: StreetSpecies, seed: number, level: 0 |
   return { bark: bark.geometry(false), leaves: leaves.geometry(true) };
 }
 
+/**
+ * A sugi (Cryptomeria) about 20 m tall, as forest-mass.ts's: a straight russet trunk and, from a third of its height,
+ * whorls of short branches each hung with drooping spray cards facing out, the crown narrowing to a spire. About 190
+ * cards at the nearest level.
+ */
+function buildSugi(seed: number, level: 0 | 1 | 2): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
+  const random = seeded(seed * 4243 + 5), detail = DETAIL[level]!, bark = new Streams(), leaves = new Streams(), height = 20;
+  const tint = [1.05, .78, .62] as const, cells = LEAF_CELLS.sugi;
+  const trunk = [v3(0, -.5, 0), v3(0, height * .35, 0), v3((random() - .5) * .2, height * .7, (random() - .5) * .2), v3(0, height * .99, 0)];
+  tube(bark, trunk, [.46, .34, .2, .04], detail.sides[0]!, tint, 1);
+  const crownBase = height * (.3 + random() * .06), crownCentre = v3(0, (crownBase + height) / 2, 0), crownRadius = (height - crownBase) / 2;
+  // Every level takes the same random numbers (the nearest level's whorls); the coarser ones draw every second or third
+  // whorl, fewer branches in each and one larger spray per branch, so nothing jumps when a tree changes level.
+  const keepWhorl = [1, 2, 3][level]!, perWhorl = [5, 4, 3][level]!;
+  const shade = new THREE.Color(), facing = v3(), volume = v3(), c = v3();
+  for (let y = crownBase, whorl = 0; y < height * .97; y += .75 * (.85 + random() * .3), whorl++) {
+    const t = (y - crownBase) / (height - crownBase), radius = 2.6 * Math.pow(1 - t, .9) + .35, spin = random() * TAU;
+    for (let k = 0; k < 5; k++) {
+      const yaw = spin + k / 5 * TAU + (random() - .5) * .5, out = v3(Math.cos(yaw), 0, Math.sin(yaw));
+      const sprays = [0, 1].map(() => ({ turn: (random() - .5) * 1.4, lift: .15 + random() * .25, size: random() * .2, spin: (random() - .5) * .5, cell: random() }));
+      if (whorl % keepWhorl || k >= perWhorl) continue;
+      const tip = v3(out.x * radius, y - radius * .18, out.z * radius);
+      if (level === 0) tube(bark, [v3(0, y, 0), tip], [.05 + .06 * (1 - t), .015], 3, tint, .9);
+      for (let n = 0; n < (level === 0 ? 2 : 1); n++) {
+        const spray = sprays[n]!, along = level === 0 ? .45 + n * .45 : .7;
+        c.set(out.x * radius * along, y - radius * .2 * along - .35 * detail.cardScale, out.z * radius * along);
+        volume.set(out.x, .35, out.z).normalize();
+        facing.copy(out).applyAxisAngle(v3(0, 1, 0), spray.turn).setY(spray.lift).normalize();
+        const ao = (.42 + .45 * along) * (.75 + .25 * t);
+        shade.setRGB(ao, ao, ao);
+        const size = (.55 + radius * .16 + spray.size) * detail.cardScale;
+        card(leaves, c, facing, volume, size, spray.spin, cells[Math.floor(spray.cell * cells.length)]!, shade, crownCentre, crownRadius);
+      }
+    }
+  }
+  // The spire.
+  for (let k = 0; k < 3; k++) {
+    const yaw = k / 3 * TAU;
+    c.set(Math.cos(yaw) * .2, height * .95, Math.sin(yaw) * .2);
+    volume.set(Math.cos(yaw), .8, Math.sin(yaw)).normalize();
+    card(leaves, c, v3(Math.cos(yaw), .2, Math.sin(yaw)).normalize(), volume, .7 * detail.cardScale, 0, cells[k % 4]!, shade.setRGB(.95, .95, .95), crownCentre, crownRadius);
+  }
+  return { bark: bark.geometry(false), leaves: leaves.geometry(true) };
+}
+
 // ---------------------------------------------------------------- materials
 
 const BASE = (typeof import.meta !== 'undefined' && (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL) || '/';
 /** The lamp heads the leaves take light from (the nearest to a point ahead of the camera). */
 export const NATURE_LAMPS = 16;
-/** Coverage-preserving cutoffs of the street-leaves atlas's mip levels 6-9 (scripts/r26-nature-alpha-levels.mjs). */
-const MIP_CUTOFF = [.476, .45, .43, .374] as const;
+/** Coverage-preserving cutoffs of each atlas's mip levels 5-9 (scripts/r26-nature-alpha-levels.mjs at a .5 cutoff). */
+const MIP_CUTOFF: Record<NatureAtlas, readonly number[]> = { street: [.5, .476, .45, .43, .374], mountain: [.482, .468, .42, .346, .331] };
 
 /** Shared uniforms of every nature material (one object, so a frame's update reaches every program). */
 export const natureUniforms = {
@@ -303,7 +386,7 @@ const WIND_GLSL = /* glsl */ `
     #endif
     float naturePhase = dot(natureOrigin.xz, vec2(.37, .61));
     float natureBend = max(transformed.y - 1.8, 0.) / ${(TEMPLATE_HEIGHT - 1.8).toFixed(1)};
-    natureBend *= natureBend;
+    natureBend = min(natureBend * natureBend, 1.6);
     float natureSway = sin(natureTime * .83 + naturePhase) * .62 + sin(natureTime * 1.61 + naturePhase * 1.7) * .28;
     transformed.xz += vec2(.8, .6) * (natureSway * .075 * natureBend * natureWind);
     #ifdef NATURE_LEAVES
@@ -313,16 +396,14 @@ const WIND_GLSL = /* glsl */ `
   }`;
 
 /** The alpha test: the base cutoff at full resolution, lower on the coarse mips so crowns keep their coverage. */
-const ALPHA_GLSL = /* glsl */ `
+const alphaGlsl = (atlas: NatureAtlas) => /* glsl */ `
   {
     vec2 natureTexel = vMapUv * 2048.;
-    vec2 natureDx = dFdx(natureTexel), natureDy = dFdy(natureTexel);
-    float natureLod = .5 * log2(max(max(dot(natureDx, natureDx), dot(natureDy, natureDy)), 1e-8));
+    // The level the sampler reads under 8x anisotropic filtering: the minor axis, or the major one over 8.
+    float natureMajor = max(length(dFdx(natureTexel)), length(dFdy(natureTexel))), natureMinor = min(length(dFdx(natureTexel)), length(dFdy(natureTexel)));
+    float natureLod = log2(max(max(natureMajor * .125, natureMinor), 1e-4));
     float natureCut = natureCutoff;
-    natureCut = mix(natureCut, ${MIP_CUTOFF[0]}, clamp(natureLod - 5., 0., 1.));
-    natureCut = mix(natureCut, ${MIP_CUTOFF[1]}, clamp(natureLod - 6., 0., 1.));
-    natureCut = mix(natureCut, ${MIP_CUTOFF[2]}, clamp(natureLod - 7., 0., 1.));
-    natureCut = mix(natureCut, ${MIP_CUTOFF[3]}, clamp(natureLod - 8., 0., 1.));
+${MIP_CUTOFF[atlas].map((cut, i) => `    natureCut = mix(natureCut, natureCutoff * ${(cut / .5).toFixed(3)}, clamp(natureLod - ${(4 + i).toFixed(1)}, 0., 1.));`).join('\n')}
     if (diffuseColor.a < natureCut) discard;
   }`;
 
@@ -347,30 +428,40 @@ vec3 natureLampLight(vec3 world, vec3 normal, vec4 crown, out vec3 toward) {
     float d2 = dot(to, to);
     if (d2 > 144.) continue;
     vec3 l = to * inversesqrt(max(d2, 1e-4));
-    float fall = 1. - d2 / 144.; fall *= fall; fall /= 1. + d2 * .3;
+    float fall = 1. - d2 / 144.; fall *= fall; fall /= 1. + d2 * .15;
     float face = dot(normal, l) * .5 + .5; face *= face;
     float occlusion = 1.;
     if (crown.w > 0.) {
-      // Leaves on the crown's far side from the lamp sit in the shade of the leaves between.
-      float depth = dot(world - crown.xyz, -l) / crown.w;
-      occlusion = mix(1., exp(-2.6 * max(0., depth + .3)), natureCrownDark);
+      // The leaves between: the path (in crown radii) from the leaf toward the lamp through the crown's sphere. Leaves
+      // on the lamp's side of the crown take its light; the inside and the far side stay dark.
+      vec3 rel = (world - crown.xyz) / crown.w;
+      float b = dot(rel, l), c = dot(rel, rel) - 1., disc = b * b - c, path = 0.;
+      if (c < 0.) path = -b + sqrt(max(disc, 0.));
+      else if (b < 0. && disc > 0.) path = 2. * sqrt(disc);
+      path = min(path, sqrt(d2) / crown.w);
+      occlusion = mix(1., exp(-3.2 * path), natureCrownDark);
     }
     float w = lamp.w * fall * face * occlusion;
     sum += vec3(w); toward += l * w;
   }
-  return sum * natureLampColour * natureLampLevel;
+  // A soft knee: the leaves beside a lamp glow, never burn white.
+  float lit = sum.x * natureLampLevel;
+  toward *= natureLampLevel / (1. + .45 * lit);
+  return natureLampColour * (lit / (1. + .45 * lit));
 }`;
 
 
-const SPOT_GLSL = /* glsl */ `
+const SPOT_GLSL = (shell: string) => /* glsl */ `
 #if NUM_SPOT_LIGHTS > 0
 void natureSpotInfo( const in SpotLight spot, const in vec3 position, out IncidentLight incident ) {
   getSpotLightInfo( spot, position, incident );
-  incident.color *= natureSpotShare;
+  incident.color *= natureSpotShare * ${shell};
 }
 #endif`;
 
-let shared: { foliage: THREE.MeshStandardMaterial; bark: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial; barkDepth: THREE.MeshDepthMaterial } | null = null;
+type NatureMaterials = { foliage: THREE.MeshStandardMaterial; bark: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial; barkDepth: THREE.MeshDepthMaterial };
+const shared = new Map<NatureAtlas, NatureMaterials>();
+let barkShared: { bark: THREE.MeshStandardMaterial; barkDepth: THREE.MeshDepthMaterial } | null = null;
 
 function loadTexture(file: string, colour: boolean, repeat: boolean): THREE.Texture {
   // Outside a browser (tests) a 1-texel stand-in.
@@ -390,44 +481,50 @@ const WORLD_GLSL = /* glsl */ `
       natureModel = modelMatrix * instanceMatrix;
     #endif
     vec3 natureWorld = (natureModel * vec4(transformed, 1.)).xyz;
-    vec3 natureNormal = normalize(mat3(natureModel) * objectNormal);`;
+    // three's normal (inverse-transpose of the instance and model scale), back from view to world.
+    vec3 natureNormal = normalize((vec4(transformedNormal, 0.) * viewMatrix).xyz);`;
 
 /** The materials shared by every street tree (and the planters' shrubs). */
-export function natureMaterials() {
-  if (shared) return shared;
-  const leafMap = loadTexture('street-leaves-color.webp', true, false), leafNormal = loadTexture('street-leaves-normal.webp', false, false);
-  const barkMap = loadTexture('bark-street-color.webp', true, true), barkNormal = loadTexture('bark-street-normal.webp', false, true);
+export function natureMaterials(atlas: NatureAtlas = 'street'): NatureMaterials {
+  const cached = shared.get(atlas);
+  if (cached) return cached;
+  const leafMap = loadTexture(`${atlas}-leaves-color.webp`, true, false), leafNormal = loadTexture(`${atlas}-leaves-normal.webp`, false, false);
   const foliage = new THREE.MeshStandardMaterial({ map: leafMap, normalMap: leafNormal, normalScale: new THREE.Vector2(.7, .7), vertexColors: true,
     alphaTest: .5, side: THREE.DoubleSide, roughness: .62, metalness: 0 });
-  foliage.name = 'r26-street-crown';
+  foliage.name = `r26-${atlas}-crown`;
   foliage.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, natureUniforms);
     shader.defines = { ...shader.defines, NATURE_LEAVES: '' };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nattribute vec4 natureCrown;\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;`)
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nattribute vec4 natureCrown;\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WIND_GLSL}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
   {
 ${WORLD_GLSL}
     vec3 natureCrownWorld = (natureModel * vec4(natureCrown.xyz, 1.)).xyz;
-    float natureCrownRadius = natureCrown.w * length(natureModel[0].xyz);
+    float natureCrownRadius = natureCrown.w * (length(natureModel[0].xyz) + length(natureModel[1].xyz) + length(natureModel[2].xyz)) / 3.;
+    // How far out in the crown the leaf sits: the spot lights (head lamps) reach the outer shell, not the inside.
+    vNatureShell = mix(1., smoothstep(.45, .95, length(natureWorld - natureCrownWorld) / max(natureCrownRadius, 1e-3)), natureCrownDark);
     vec3 natureToward;
     vNatureLamp = natureLampLight(natureWorld, natureNormal, vec4(natureCrownWorld, natureCrownRadius), natureToward);
     vNatureToward = (viewMatrix * vec4(natureToward, 0.)).xyz;
   }`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;`)
-      .replace('#include <alphatest_fragment>', ALPHA_GLSL)
-      .replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${SPOT_GLSL}`)
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;`)
+      .replace('#include <alphatest_fragment>', alphaGlsl(atlas))
+      .replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${SPOT_GLSL('vNatureShell')}`)
       .replace('#include <lights_fragment_begin>', '#define getSpotLightInfo( a, b, c ) natureSpotInfo( a, b, c )\n#include <lights_fragment_begin>\n#undef getSpotLightInfo')
       // A card's two faces share the crown's lighting normal (no flip to its back).
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
+      // The normal map read once: its alpha is the leaf's thinness (translucency below).
+      .replace('#include <normal_fragment_maps>', 'vec4 natureNormalTexel = texture2D(normalMap, vNormalMapUv);\n' + THREE.ShaderChunk.normal_fragment_maps
+        .replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;', 'vec3 mapN = natureNormalTexel.xyz * 2.0 - 1.0;'))
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);')
       .replace('#include <opaque_fragment>', /* glsl */ `
   {
     // The lamps' light on the leaves near them: what a leaf reflects, and (thin leaves) what passes through it,
     // greener and warmer (the leaf's colour twice over). Twigs (normal map alpha 0) take none through.
-    float natureThin = texture2D(normalMap, vNormalMapUv).a;
+    float natureThin = natureNormalTexel.a;
     vec3 natureAlbedo = diffuseColor.rgb;
     vec3 natureThrough = natureAlbedo * natureAlbedo * 3.2 * natureThin * natureTranslucency;
     outgoingLight +=vNatureLamp * (natureAlbedo * .9 + natureThrough);
@@ -436,15 +533,105 @@ ${WORLD_GLSL}
     if (natureWet > 0. && natureLampPower > 1e-4) {
       vec3 natureHalf = normalize(vNatureToward / natureLampPower + normalize(vViewPosition));
       float natureGlint = pow(max(dot(normal, natureHalf), 0.), 70.) * natureWet * natureWetSheen;
-      outgoingLight += natureLampColour * natureLampLevel * natureLampPower * natureGlint * 1.4;
+      outgoingLight += natureLampColour * natureLampPower * natureGlint * 1.4;
     }
   }
-#include <opaque_fragment>
-  // The real picture's gloss channel (alpha = 1 - gloss): wet leaves are a little glossy, never a mirror.
-  gl_FragColor.a = 1. - .12 * natureWet;`);
+#include <opaque_fragment>`);
   };
-  foliage.customProgramCacheKey = () => 'r26-street-crown-v1';
+  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v2`;
+  // The real picture's gloss channel (PIPELINE's helper): wet leaves are a little glossy, never a mirror.
+  decorateRealGloss(foliage, '.12 * natureWet * natureWetSheen');
 
+  if (!barkShared) barkShared = barkMaterials(loadTexture('bark-street-color.webp', true, true), loadTexture('bark-street-normal.webp', false, true));
+  // Shadows: the same wind and the same coverage-preserving cutoff as the colour pass.
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafMap, alphaTest: .5, side: THREE.DoubleSide });
+  depth.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, natureUniforms);
+    shader.defines = { ...shader.defines, NATURE_LEAVES: '' };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <begin_vertex>', `#include <beginnormal_vertex>\n#include <begin_vertex>\n${WIND_GLSL}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <alphatest_fragment>', alphaGlsl(atlas));
+  };
+  depth.customProgramCacheKey = () => `r26-${atlas}-crown-depth-v1`;
+  const materials = { foliage, depth, ...barkShared };
+  shared.set(atlas, materials);
+  return materials;
+}
+
+/**
+ * The period city's flora in the real picture (`period-city/flora.ts`: the old capitals' maples, sugi, pines, willows,
+ * susuki and grass tufts): the mountain atlas's photographs in place of the painted cells (flora.ts remaps each card to
+ * its photographed cell). A maple takes the photographed colour its instance tint names (crimson, scarlet, orange, gold;
+ * a green one the oak's leaves), at the tint's brightness, so the photograph's own colour is never tinted twice; grass
+ * and susuki keep the tint (the autumn routes' straw).
+ */
+const FLORA_CELL_GLSL = /* glsl */ `
+  {
+    #ifdef USE_BATCHING_COLOR
+      vec3 natureTint = getBatchingColor( getIndirectIndex( gl_DrawID ) ).rgb;
+    #else
+      vec3 natureTint = vec3(1.);
+    #endif
+    float natureTop = max(max(natureTint.r, natureTint.g), max(natureTint.b, 1e-3));
+    if (vMapUv.y > .5 && vMapUv.y < .75) {
+      float natureU = fract(vMapUv.x * 4.), natureRatio = natureTint.g / max(natureTint.r, 1e-3);
+      if (natureTint.g > natureTint.r) vMapUv = vec2((2. + step(.5, fract(vMapUv.x * 2.)) + natureU) * .25, vMapUv.y - .25);
+      else vMapUv.x = ((natureRatio < .1 ? 0. : natureRatio < .22 ? 1. : natureRatio < .4 ? 2. : 3.) + natureU) * .25;
+    }
+    natureFloraTint = vMapUv.y < .25 ? natureTint / natureTop : vec3(1.);
+    natureFloraTint *= clamp(natureTop / .9, .45, 1.1);
+  }`;
+let floraShared: { foliage: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial } | null = null;
+/** The flora's photographed foliage and its shadow material (real picture). */
+export function realFloraMaterials(): { foliage: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial } {
+  if (floraShared) return floraShared;
+  const { foliage: crowns } = natureMaterials('mountain');
+  const map = crowns.map!, normalMap = crowns.normalMap!;
+  const foliage = new THREE.MeshStandardMaterial({ map, normalMap, normalScale: new THREE.Vector2(.7, .7), vertexColors: true, alphaTest: .5,
+    side: THREE.DoubleSide, roughness: .66, metalness: 0 });
+  foliage.name = 'r26-flora-crown';
+  foliage.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, natureUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <color_vertex>', `vec3 natureFloraTint;\n${FLORA_CELL_GLSL}\n#include <color_vertex>
+  #ifdef USE_BATCHING_COLOR
+    vColor.rgb = color * natureFloraTint;
+  #endif`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <alphatest_fragment>', alphaGlsl('mountain'))
+      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1. - .25 * natureWet;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);');
+  };
+  foliage.customProgramCacheKey = () => 'r26-flora-crown-v1';
+  decorateRealGloss(foliage, '.12 * natureWet * natureWetSheen');
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: .5, side: THREE.DoubleSide });
+  depth.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, natureUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <uv_vertex>', `#include <uv_vertex>\nvec3 natureFloraTint;\n${FLORA_CELL_GLSL}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <alphatest_fragment>', alphaGlsl('mountain'));
+  };
+  depth.customProgramCacheKey = () => 'r26-flora-crown-depth-v1';
+  return floraShared = { foliage, depth };
+}
+
+/** The mountain atlas's cell (row, column) with a 2-texel inset (no bleeding; corners classify unambiguously). */
+export function realFloraCell(row: number, column: number): readonly [number, number, number, number] {
+  const [u0, v0, u1, v1] = atlasCell(row, column), e = 2 / 2048;
+  return [u0 + e, v0 + e, u1 - e, v1 - e];
+}
+
+/** The bark every tree shares: the generated bark tile, tinted per species by vertex colour. */
+function barkMaterials(barkMap: THREE.Texture, barkNormal: THREE.Texture) {
   const bark = new THREE.MeshStandardMaterial({ map: barkMap, normalMap: barkNormal, normalScale: new THREE.Vector2(1.2, 1.2), vertexColors: true,
     roughness: .9, metalness: 0 });
   bark.name = 'r26-street-bark';
@@ -461,30 +648,17 @@ ${WORLD_GLSL}
   }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;`)
-      .replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${SPOT_GLSL}`)
+      .replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${SPOT_GLSL('1.')}`)
       .replace('#include <lights_fragment_begin>', '#define getSpotLightInfo( a, b, c ) natureSpotInfo( a, b, c )\n#include <lights_fragment_begin>\n#undef getSpotLightInfo')
       // Wet bark: darker (water fills the furrows) and glossier on the ridges.
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1. - .45 * natureWet;')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .42, natureWet * natureWetSheen);')
-      .replace('#include <opaque_fragment>', `outgoingLight += vNatureLamp * diffuseColor.rgb * .25;
-#include <opaque_fragment>
-  gl_FragColor.a = 1. - .3 * natureWet * natureWetSheen;`);
+      .replace('#include <opaque_fragment>', `outgoingLight += vNatureLamp * diffuseColor.rgb * .12;
+#include <opaque_fragment>`);
   };
-  bark.customProgramCacheKey = () => 'r26-street-bark-v1';
+  bark.customProgramCacheKey = () => 'r26-street-bark-v2';
+  decorateRealGloss(bark, '.3 * natureWet * natureWetSheen');
 
-  // Shadows: the same wind and the same coverage-preserving cutoff as the colour pass.
-  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafMap, alphaTest: .5, side: THREE.DoubleSide });
-  depth.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, natureUniforms);
-    shader.defines = { ...shader.defines, NATURE_LEAVES: '' };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
-      .replace('#include <begin_vertex>', `#include <beginnormal_vertex>\n#include <begin_vertex>\n${WIND_GLSL}`);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
-      .replace('#include <alphatest_fragment>', ALPHA_GLSL);
-  };
-  depth.customProgramCacheKey = () => 'r26-street-crown-depth-v1';
   const barkDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   barkDepth.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, natureUniforms);
@@ -493,7 +667,7 @@ ${WORLD_GLSL}
       .replace('#include <begin_vertex>', `#include <beginnormal_vertex>\n#include <begin_vertex>\n${WIND_GLSL}`);
   };
   barkDepth.customProgramCacheKey = () => 'r26-street-bark-depth-v1';
-  return shared = { foliage, bark, depth, barkDepth };
+  return { bark, barkDepth };
 }
 
 // ---------------------------------------------------------------- trees
@@ -502,10 +676,11 @@ ${WORLD_GLSL}
 export const STREET_TREE_LOD = [0, 30, 75] as const;
 const VARIANTS = 2;
 const templates = new Map<string, { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry }>();
-function template(species: StreetSpecies, variant: number, level: 0 | 1 | 2) {
+const KIND_SEED: Record<TreeKind, number> = { ginkgo: 0, keyaki: 1, plane: 2, cherry: 3, oak: 4, beech: 5, maple: 6, sugi: 7 };
+function template(species: TreeKind, variant: number, level: 0 | 1 | 2) {
   const key = `${species}:${variant}:${level}`;
   let t = templates.get(key);
-  if (!t) templates.set(key, t = buildStreetTree(species, 101 + variant * 37 + STREET_SPECIES.indexOf(species) * 1009, level));
+  if (!t) templates.set(key, t = buildStreetTree(species, 101 + variant * 37 + KIND_SEED[species] * 1009, level));
   return t;
 }
 
@@ -513,10 +688,11 @@ function template(species: StreetSpecies, variant: number, level: 0 | 1 | 2) {
  * A street-tree group holding every species (one visible at a time: `setStreetSpecies`), each a three-level LOD of
  * shared geometry and materials, so `TreeBatch` instances them. The species of a planting is chosen where it is placed.
  */
-export function createRealStreetTree(seed: number, species: readonly StreetSpecies[] = ['ginkgo', 'keyaki']): THREE.Group {
-  const group = new THREE.Group(), { foliage, bark, depth, barkDepth } = natureMaterials(), variant = Math.abs(seed) % VARIANTS;
+export function createRealStreetTree(seed: number, species: readonly TreeKind[] = ['ginkgo', 'keyaki'], scale = natureOptions.treeScale!, planter = true): THREE.Group {
+  const group = new THREE.Group(), variant = Math.abs(seed) % VARIANTS;
   group.name = 'r26-street-tree';
   for (const kind of species) {
+    const { foliage, bark, depth, barkDepth } = natureMaterials(ATLAS_OF[kind]);
     const lod = new THREE.LOD();
     lod.name = `r26-street-${kind}`;
     for (const level of [0, 1, 2] as const) {
@@ -533,28 +709,158 @@ export function createRealStreetTree(seed: number, species: readonly StreetSpeci
     group.add(lod);
   }
   // A seeded turn within the group, like the authored trees (world placement sets the root's own yaw).
-  for (const child of group.children) { child.rotation.y = seed * 2.399963229728653; child.scale.setScalar(natureOptions.treeScale!); }
+  for (const child of group.children) { child.rotation.y = seed * 2.399963229728653; child.scale.setScalar(scale); }
+  // Kerb trees stand in a planting box (world.ts plants them at .66-.76).
+  if (planter) group.add(kerbPlanter(1 / .7));
   setStreetSpecies(group, species[0]!);
   return group;
 }
 
-/** Shows one species of a street-tree group (others hidden); a group without it keeps its first. */
-export function setStreetSpecies(group: THREE.Object3D, species: StreetSpecies): void {
-  const has = group.children.some(child => child.userData.streetSpecies === species);
-  group.children.forEach((child, i) => { child.visible = has ? child.userData.streetSpecies === species : i === 0; });
+/**
+ * The roadside woods' trees (world.ts's forest and woodland pools on the mountain roads and the palace side): sugi,
+ * mizunara oak, beech and maple in one group, one shown at a time (`realForestKind` picks it where it is planted).
+ * Scaled so world.ts's 1.35-2.06 planting scales give 11-17 m broadleaves and 17-25 m sugi.
+ */
+export function createRealForestTree(seed: number): THREE.Group {
+  return createRealStreetTree(seed, ['oak', 'sugi', 'beech', 'maple'], .62, false);
+}
+
+/** The species of a woods' planting: half sugi in summer; maples, beech and sugi in autumn. */
+export function realForestKind(station: number, side: number, autumn: boolean): TreeKind {
+  const r = (((Math.imul(station | 0, 2654435761) ^ Math.imul(side > 0 ? 7 : 3, 40503)) >>> 0) % 1000) / 1000;
+  if (autumn) return r < .3 ? 'sugi' : r < .7 ? 'maple' : 'beech';
+  return r < .5 ? 'sugi' : 'oak';
+}
+
+/**
+ * forest-mass.ts's templates in the real picture, in its slot order: broadleaf (mizunara oak) close, near, far; sugi
+ * close, near, far; maple close, near, far (autumn's broadleaf). Copies, so the forest's instanced attributes stay off
+ * the shared templates.
+ */
+export function realForestTemplates(): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry }[] {
+  return (['oak', 'sugi', 'maple'] as const).flatMap(kind => ([0, 1, 2] as const).map(level => {
+    const t = template(kind, 0, level);
+    return { bark: t.bark.clone(), leaves: t.leaves.clone() };
+  }));
+}
+
+/**
+ * Shows one species of a street-tree group (others hidden); a group without it keeps its first. `planter`: the kerb
+ * planting box's yaw within the group (so it lies square to the kerb whatever the tree's own turn), or null for none.
+ */
+export function setStreetSpecies(group: THREE.Object3D, species: TreeKind, planter: number | null = null): void {
+  const trees = group.children.filter(child => child.userData.streetSpecies);
+  const has = trees.some(child => child.userData.streetSpecies === species);
+  trees.forEach((child, i) => { child.visible = has ? child.userData.streetSpecies === species : i === 0; });
+  const box = group.children.find(child => child.userData.kerbPlanter);
+  if (box) { box.visible = planter !== null; if (planter !== null) box.rotation.y = planter; }
+}
+
+/**
+ * The kerb planting box round a Tokyo street tree's foot (植樹桝): a low precast concrete kerb 1.9 x 1.15 m, soil, and
+ * clipped azalea and box shrubs mounded in it (the shrub cells of the street atlas), in metres before the tree's
+ * planting scale (`unscale` undoes it). Its long side runs along the kerb (the group's x after `setStreetSpecies`).
+ */
+export function buildKerbPlanter(seed = 1): { kerb: THREE.BufferGeometry; soil: THREE.BufferGeometry; shrubs: THREE.BufferGeometry } {
+  const random = seeded(seed * 613 + 9), halfX = .95, halfZ = .575, wall = .1, height = .26;
+  const kerbParts: THREE.BufferGeometry[] = [];
+  for (const [w, d, x, z] of [[halfX * 2, wall, 0, halfZ - wall / 2], [halfX * 2, wall, 0, -halfZ + wall / 2],
+    [wall, halfZ * 2 - wall * 2, halfX - wall / 2, 0], [wall, halfZ * 2 - wall * 2, -halfX + wall / 2, 0]] as const) {
+    const box = new THREE.BoxGeometry(w, height, d).toNonIndexed(); box.translate(x, height / 2 - .02, z);
+    // Scan UVs at a metre per tile, from world-ish position (so the four kerbs don't stretch one tile).
+    const pos = box.getAttribute('position'), nor = box.getAttribute('normal'), uv = box.getAttribute('uv');
+    for (let i = 0; i < pos.count; i++) {
+      const ax = Math.abs(nor.getX(i)) > .5 ? pos.getZ(i) : pos.getX(i), ay = Math.abs(nor.getY(i)) > .5 ? pos.getZ(i) : pos.getY(i);
+      uv.setXY(i, ax, ay);
+    }
+    kerbParts.push(box);
+  }
+  const kerb = mergeBoxes(kerbParts);
+  const soil = new THREE.PlaneGeometry((halfX - wall) * 2, (halfZ - wall) * 2).rotateX(-Math.PI / 2).translate(0, height - .08, 0);
+  const shrubs = new Streams(), shade = new THREE.Color(), facing = v3(), volume = v3(), c = v3(), centre = v3(0, height + .1, 0);
+  for (let k = 0; k < 46; k++) {
+    const x = (random() * 2 - 1) * (halfX - wall - .12), z = (random() * 2 - 1) * (halfZ - wall - .1);
+    const mound = 1 - Math.min(1, (x / halfX) ** 2 * .6 + (z / halfZ) ** 2 * .6);
+    c.set(x, height + .12 + .4 * mound * (.6 + random() * .5), z);
+    volume.set(x / halfX * .6, 1, z / halfZ * .6).normalize();
+    facing.set(volume.x + (random() - .5) * .8, .8 + random() * .5, volume.z + (random() - .5) * .8).normalize();
+    if (random() < .35) facing.set(Math.sign(x) || 1, .2 + random() * .3, (random() - .5)).normalize();
+    const ao = .55 + .45 * Math.min(1, (c.y - height) / .55);
+    shade.setRGB(ao * (.9 + random() * .15), ao * (.92 + random() * .15), ao * (.88 + random() * .15));
+    card(shrubs, c, facing, volume, .26 + random() * .14, random() * TAU, LEAF_CELLS.shrub[Math.floor(random() * 2)]!, shade, centre, 1);
+  }
+  return { kerb, soil, shrubs: shrubs.geometry(true) };
+}
+function mergeBoxes(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const out = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'uv'] as const) {
+    const size = parts[0]!.getAttribute(name).itemSize, arrays = parts.map(p => p.getAttribute(name).array as Float32Array);
+    const all = new Float32Array(arrays.reduce((n, a) => n + a.length, 0));
+    let o = 0; for (const a of arrays) { all.set(a, o); o += a.length; }
+    out.setAttribute(name, new THREE.BufferAttribute(all, size));
+  }
+  out.computeBoundingBox(); out.computeBoundingSphere();
+  return out;
+}
+
+let planterShared: { kerb: THREE.BufferGeometry; soil: THREE.BufferGeometry; shrubs: THREE.BufferGeometry; concrete: THREE.MeshStandardMaterial; earth: THREE.MeshStandardMaterial } | null = null;
+/** A kerb planter for a street-tree group (hidden until `setStreetSpecies` asks for it); `unscale` cancels the group's planting scale. */
+function kerbPlanter(unscale: number): THREE.Group {
+  if (!planterShared) {
+    const real = typeof document !== 'undefined';
+    const concreteSet = real ? scannedSurface('concrete_pavement_03') : null, soilSet = real ? scannedSurface('forest_ground_04') : null;
+    const concrete = new THREE.MeshStandardMaterial({ color: '#b9b5ac', roughness: .92, map: concreteSet?.map ?? null, normalMap: concreteSet?.normalMap ?? null });
+    concrete.name = 'r26-kerb-planter-concrete';
+    const earth = new THREE.MeshStandardMaterial({ color: '#6f655c', roughness: 1, map: soilSet?.map ?? null, normalMap: soilSet?.normalMap ?? null });
+    earth.name = 'r26-kerb-planter-soil';
+    // Wet in the rain: darker, and the gloss channel of the real picture.
+    for (const material of [concrete, earth]) {
+      material.onBeforeCompile = shader => {
+        Object.assign(shader.uniforms, natureUniforms);
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+          .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1. - .4 * natureWet;')
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .35, natureWet);');
+      };
+      material.customProgramCacheKey = () => `${material.name}-v1`;
+      decorateRealGloss(material, '.35 * natureWet');
+    }
+    planterShared = { ...buildKerbPlanter(), concrete, earth };
+  }
+  const { kerb, soil, shrubs, concrete, earth } = planterShared, { foliage, depth } = natureMaterials('street');
+  const group = new THREE.Group();
+  group.name = 'r26-kerb-planter'; group.userData.kerbPlanter = true;
+  const kerbMesh = new THREE.Mesh(kerb, concrete), soilMesh = new THREE.Mesh(soil, earth), shrubMesh = new THREE.Mesh(shrubs, foliage);
+  shrubMesh.customDepthMaterial = depth;
+  for (const mesh of [kerbMesh, soilMesh, shrubMesh]) { mesh.receiveShadow = true; mesh.castShadow = mesh !== soilMesh; group.add(mesh); }
+  kerbMesh.name = 'r26 kerb planter'; soilMesh.name = 'r26 kerb planter soil'; shrubMesh.name = 'r26 kerb planter shrubs';
+  group.scale.setScalar(unscale);
+  group.visible = false;
+  return group;
 }
 
 // ---------------------------------------------------------------- per frame
 
 const lampOrder: { index: number; d2: number }[] = [];
+/** The street lamp's luminous intensity (cd) at which the crowns take their full tuned lamp light (the night-rain sodium). */
+export const NATURE_LAMP_CD = 520;
+let lightSeen = 0;
 const ahead = new THREE.Vector3(), reference = new THREE.Vector3();
 /**
  * This frame's wind, wetness and lamps. `lamps` are the course's lamp heads (world); the NATURE_LAMPS nearest a point
  * 25 m ahead of the camera light the crowns, each fading out toward the edge of the set's 90 m reach (so none pops).
- * `level`: the lamps' share tonight (0 by day); `wet`: 0..1 water on the leaves.
+ * `level`: the lamps' share tonight (0 by day); `wet`: 0..1 water on the leaves; `moving`: the lamps are a moving window
+ * of the course's (off the period city), which they enter and leave at its edge.
  */
-export function updateRealNature(time: number, camera: THREE.Camera, lamps: readonly THREE.Vector3[], colour: THREE.Color, level: number, wet: number): void {
+export function updateRealNature(time: number, camera: THREE.Camera, lamps: readonly THREE.Vector3[], colour: THREE.Color, level: number, wet: number,
+  moving = false): void {
   const u = natureUniforms, o = natureOptions;
+  // One fixture, one radiance: while LIGHT publishes the real picture's light this frame, its street-lamp colour and
+  // candela drive the crowns (the pools and halos take the same), and its rain wets the leaves even on a dry road.
+  const live = realLight.frame > 0 && realLight.frame !== lightSeen;
+  lightSeen = realLight.frame;
+  if (live) { colour = realLight.lamps.colour; level = realLight.lamps.intensity / NATURE_LAMP_CD; wet = Math.max(realLight.wet, realLight.rain); }
+  updateRealWater(); updateRealTerrain();
   u.natureTime.value = time; u.natureWind.value = o.wind!; u.natureWet.value = THREE.MathUtils.clamp(wet, 0, 1);
   u.natureTranslucency.value = o.translucency!; u.natureCrownDark.value = o.crownDark!; u.natureWetSheen.value = o.wetSheen!;
   u.natureCutoff.value = o.leafCutoff!; u.natureSpotShare.value = o.spotShare!;
@@ -569,12 +875,18 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   }
   lampOrder.sort((a, b) => a.d2 - b.d2);
   const slots = u.natureLamps.value;
+  // The first lamp left out of the set: the set's members fade out toward its distance, so two lamps trading the last
+  // place swap from nothing (no crown switches on in one frame).
+  // `moving`: the lamps are a moving window of the course's (lamps enter and leave it at its edge), so its farthest
+  // member stands for the first one left out.
+  const omitted = lampOrder[NATURE_LAMPS] ?? (moving && lampOrder.length > 1 ? lampOrder[lampOrder.length - 1] : undefined);
+  const cut = omitted ? Math.sqrt(omitted.d2) : Infinity;
   for (let i = 0; i < NATURE_LAMPS; i++) {
     const pick = lampOrder[i];
     if (!pick) { slots[i]!.set(0, 0, 0, 0); continue; }
     const l = lamps[pick.index]!, d = Math.sqrt(pick.d2);
     // Fade toward the reach so a lamp entering or leaving the set does so from nothing.
-    const fade = THREE.MathUtils.smoothstep(90 - d, 0, 22);
+    const fade = Math.min(THREE.MathUtils.smoothstep(90 - d, 0, 22), Number.isFinite(cut) ? THREE.MathUtils.smoothstep(cut - d, 0, 8) : 1);
     slots[i]!.set(l.x, l.y, l.z, fade * o.lampGain!);
   }
 }

@@ -5,8 +5,9 @@ import { fillSkyLut, SKY_LUT, type RealLightFrame, type Rgb } from './light-mood
  * The real picture's sky (round 26, LIGHT): one radiance function, drawn three ways from the same numbers so what is
  * seen agrees with what lights and reflects:
  *
- * 1. an equirectangular HDR image (1024 x 512, linear) that is the scene's visible background and what the local cube
- *    probe (reflections.ts) captures for the sky;
+ * 1. an equirectangular HDR image (1024 x 512, linear), copied into a cube (`background`) that is the scene's visible
+ *    background and what the local cube probe (reflections.ts) captures for the sky. The copy is ours: three converts an
+ *    equirect background into a cube once per texture and never again, so a rebuilt sky would never reach the screen;
  * 2. a PMREM filtered from that image: the scene environment (image-based light on every material, the car paint's and
  *    glass's sky, and the pipeline's fallback where screen-space reflections miss);
  * 3. (clear nights) the stars and the moon are left to a later overlay; overcast and rainy skies need none.
@@ -52,8 +53,9 @@ vec3 realSky(vec3 dir) {
   // The sun's disc (0.53 degrees) with a little limb darkening.
   float c = dot(dir, skyLight);
   sky += skySun * smoothstep(.999955, .99998, c) * (1. - skyCloud);
-  // Below the horizon: the haze thickens into the far ground.
-  return mix(sky, skyGround, smoothstep(0., -.06, e));
+  // Below the horizon: the haze thickens into the far ground (smoothstep's edges in order: GLSL ES leaves e0 > e1 undefined).
+  // Bounded under the half float's 65504 (the day sun's disc).
+  return min(mix(sky, skyGround, 1. - smoothstep(-.06, 0., e)), vec3(6e4));
 }`;
 
 export class RealSky {
@@ -75,6 +77,9 @@ export class RealSky {
     type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
   });
+  /** The visible background: the image as a cube, recopied on every rebuild. */
+  readonly background = new THREE.WebGLCubeRenderTarget(EQUIRECT.height, { type: THREE.HalfFloatType, generateMipmaps: false,
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
   private environmentTarget: THREE.WebGLRenderTarget | null = null;
   private readonly pmrem: THREE.PMREMGenerator;
   private readonly scene = new THREE.Scene();
@@ -94,6 +99,7 @@ export class RealSky {
     this.image.texture.name = 'Real sky radiance (equirect)';
     this.image.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.image.texture.mapping = THREE.EquirectangularReflectionMapping;
+    this.background.texture.name = 'Real sky background (cube)';
     this.material = new THREE.ShaderMaterial({
       name: 'Real sky equirect', uniforms: this.uniforms,
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
@@ -126,7 +132,9 @@ void main() {
     n[3] = frame.skyGain; n[4] = frame.cloud;
     n.set(frame.overcast, 5); n.set(frame.cityGlow, 8); n[11] = sunVisible; n[12] = frame.night;
     let changed = force || !(this.environmentTarget);
-    for (let i = 0; i < 13 && !changed; i++) {
+    // Under a full overcast with no clear-sky share the light's direction changes nothing visible.
+    const hidden = frame.cloud >= 0.999 && frame.skyGain * (1 - frame.cloud) <= 0 && sunVisible <= 0;
+    for (let i = hidden ? 3 : 0; i < 13 && !changed; i++) {
       const a = this.drawn[i]!, b = n[i]!;
       // Two percent of the value (or a hundredth of a radian for the direction) is the visible step.
       if (!(Math.abs(a - b) <= Math.max(Math.abs(b) * .02, i < 3 ? .01 : 1e-5))) changed = true;
@@ -134,7 +142,7 @@ void main() {
     if (!changed) return false;
     this.drawn.set(n);
     const elevation = Math.asin(THREE.MathUtils.clamp(light.y, -1, 1));
-    if (!(Math.abs(elevation - this.lutElevation) < .009)) {
+    if (!(Math.abs(elevation - this.lutElevation) < .009) && !(hidden && Number.isFinite(this.lutElevation))) {
       this.lutElevation = elevation;
       fillSkyLut(this.lutData, elevation);
       for (let i = 0; i < this.lutData.length; i++) this.lutHalf[i] = THREE.DataUtils.toHalfFloat(this.lutData[i]!);
@@ -174,6 +182,7 @@ void main() {
       renderer.autoClear = false; renderer.setScissorTest(false); renderer.toneMapping = THREE.NoToneMapping;
       renderer.setRenderTarget(this.image);
       renderer.render(this.scene, this.camera);
+      this.background.fromEquirectangularTexture(renderer, this.image.texture);
       this.environmentTarget = this.pmrem.fromEquirectangular(this.image.texture, this.environmentTarget);
       this.environmentTarget.texture.name = 'Real sky environment (PMREM)';
     } finally {
@@ -183,6 +192,6 @@ void main() {
   }
 
   dispose(): void {
-    this.lut.dispose(); this.image.dispose(); this.environmentTarget?.dispose(); this.pmrem.dispose(); this.material.dispose();
+    this.lut.dispose(); this.image.dispose(); this.background.dispose(); this.environmentTarget?.dispose(); this.pmrem.dispose(); this.material.dispose();
   }
 }

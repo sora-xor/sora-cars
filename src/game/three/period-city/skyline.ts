@@ -3,6 +3,8 @@ import { FarLand, type FarLandPlan } from './far-land';
 import { CityMeshBuilder } from './geometry';
 import { ARCADE_ROADS, arcadeFramePoint } from '../../arcade-geography';
 import { hashInts, seeded } from './layout';
+import { isRealPicture } from '../graphics';
+import { realSkyline } from '../real/city';
 
 /**
  * Real 1986 towers seen over the city: Tokyo Tower with its decks and the
@@ -327,6 +329,7 @@ export class PeriodSkyline {
     // paler walls the lit floor bands at twice white merged into one glowing grid.
     this.lights.color.setScalar(THREE.MathUtils.lerp(1, .12, THREE.MathUtils.smoothstep(daylight, .45, 1))
       * THREE.MathUtils.lerp(1, skylineWindowGain.value, THREE.MathUtils.smoothstep(daylight, .1, .3)));
+    if (isRealPicture()) realSkyline(this.silhouette.color, this.lights.color, daylight);
     this.land?.update(daylight);
     for (const tower of this.towers) {
       const dx = tower.x - camera.x, dz = tower.z - camera.z, distance = Math.hypot(dx, dz);
