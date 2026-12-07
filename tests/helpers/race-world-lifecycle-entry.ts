@@ -4,3 +4,4 @@
 export { getRaceWorld, RaceWorld } from '../../src/game/three/world';
 export { setDrawablePictures, setPicture } from '../../src/game/three/graphics';
 export { publishRealFrame, realFrame } from '../../src/game/three/real/frame';
+export { createRace } from '../../src/game/engine';

@@ -243,3 +243,20 @@ test('a GPU probe that failed while the context was lost is tried again when the
   }
   offline(); await settled();
 });
+
+test('on a camera cut the real sky\'s stars and moon take this frame\'s camera, not the last one\'s (review 3 #20)', async t => {
+  quiet(t);
+  life.setPicture('real'); life.setDrawablePictures(null); harness.layouts = () => true;
+  const world = build();
+  // Arcade 0, the moonlit mountain: a clear night, stars and moon drawn. The frames' CPU half runs (the assets are still
+  // loading, so nothing is rendered).
+  const state = life.createRace(0, 8), options = { playerSlot: 0, names: [], skins: [0, 1, 2, 3, 4, 5, 0, 1] };
+  world.renderArcade(state, { ...options, camera: 'chase' }, 0);
+  world.renderArcade(state, { ...options, camera: 'bumper' }, 1 / 60);
+  const stars = world.realRig.stars;
+  assert.ok(stars.mesh.visible, 'a starry night');
+  world.camera.updateMatrixWorld();
+  const drawn = stars.uniforms.starsCameraWorld.value.elements as number[], camera = world.camera.matrixWorld.elements as number[];
+  assert.ok(drawn.every((value, i) => Math.abs(value - camera[i]!) < 1e-9), `the bumper camera's orientation: ${drawn.slice(0, 3)} against ${camera.slice(0, 3)}`);
+  world.dispose(); offline(); await settled();
+});
