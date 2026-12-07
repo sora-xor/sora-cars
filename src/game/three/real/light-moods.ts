@@ -140,15 +140,37 @@ export const SKY_LUT = { width: 16, height: 32 } as const;
 /** Elevation (rad) of lookup row coordinate `v` in 0..1: v^2 spreads the rows toward the horizon. */
 export const skyLutElevation = (v: number) => v * v * (Math.PI / 2);
 
-/** Fills an RGBA float lookup (SKY_LUT) with skyScatter for a light at `lightElevation`. */
+/**
+ * The twilight's multiply scattered sky (per unit source irradiance) at a direction for the sun at `lightElevation`.
+ * Single scattering goes black away from a set sun and collapses some 600 times from 3 to 7 degrees under the horizon;
+ * the real zenith falls about ten times per 3 degrees and the whole sky stays the blue hour's deep blue (ozone takes the
+ * orange). This adds 0.8 of single scattering's zenith at 3 degrees down (unit luminance colour), the same above it
+ * fading out by the time the sun is 6 degrees up (the calibrated day sky is single scattering's), and ten times less
+ * per 3 degrees below it.
+ */
+export function twilightScatter(elevation: number, azimuth: number, lightElevation: number): Rgb {
+  const deg = lightElevation * 180 / Math.PI;
+  const fade = 1 - smoothstep(0, 6, deg);
+  if (!(fade > 0)) return [0, 0, 0];
+  const level = TWILIGHT_ZENITH * Math.pow(10, (Math.min(deg, -3) + 3) / 3) * fade;
+  // A little brighter low and toward the set sun; blue.
+  const shape = (0.75 + 0.25 * (1 - Math.sin(Math.max(elevation, 0)))) * (0.8 + 0.4 * (0.5 + 0.5 * Math.cos(azimuth)));
+  return [TWILIGHT_BLUE[0] * level * shape, TWILIGHT_BLUE[1] * level * shape, TWILIGHT_BLUE[2] * level * shape];
+}
+/** 0.8 of single scattering's zenith with the sun 3 degrees down (2.6e-4 per unit irradiance), and its colour. */
+const TWILIGHT_ZENITH = 2.1e-4;
+const TWILIGHT_BLUE: Rgb = [0.55, 0.96, 2.7];
+
+/** Fills an RGBA float lookup (SKY_LUT) with skyScatter (and the twilight's multiple scattering) for a light at `lightElevation`. */
 export function fillSkyLut(out: Float32Array, lightElevation: number): Float32Array {
   const { width, height } = SKY_LUT;
   for (let row = 0; row < height; row++) {
     const elevation = skyLutElevation(row / (height - 1));
     for (let column = 0; column < width; column++) {
       const azimuth = column / (width - 1) * Math.PI;
-      const c = skyScatter(elevation, azimuth, lightElevation), i = (row * width + column) * 4;
-      out[i] = c[0]; out[i + 1] = c[1]; out[i + 2] = c[2]; out[i + 3] = 1;
+      const c = skyScatter(elevation, azimuth, lightElevation), m = twilightScatter(elevation, azimuth, lightElevation);
+      const i = (row * width + column) * 4;
+      out[i] = c[0] + m[0]; out[i + 1] = c[1] + m[1]; out[i + 2] = c[2] + m[2]; out[i + 3] = 1;
     }
   }
   return out;
@@ -404,7 +426,9 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     fillSky: key.fillSky, fillGround: key.fillGround,
     // An overcast deck lights everything evenly: the fill rises as the key falls under it (by day).
     fillIntensity: key.fill * (1 + 1.2 * cloud * (1 - night)),
-    skyGain: key.skyGain, overcast: key.overcast, cityGlow: key.cityGlow,
+    // Under the moon (until the sky turns, MOON_UNTIL) the sky is the night's: the dusk's gain belongs to the set sun's
+    // twilight (Kyoto's blue hour at daylight .22 drew a moonlit sky as bright as day).
+    skyGain: moon ? nightKey.skyGain : key.skyGain, overcast: key.overcast, cityGlow: key.cityGlow,
     environment: 1,
     fogColour: [0, 0, 0], fogDensity, mist,
     lampColour: lampColour(key.lamp), lampIntensity: key.lampIntensity * lampsOn,

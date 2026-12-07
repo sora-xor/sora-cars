@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LIGHT_BOXES, RAIN_DENSITY, RAIN_DROPS, RAIN_REPRESENTATION_CAP, rainRepresentation } from '../src/game/three/real/rain';
 import { streetLampProfile } from '../src/game/three/street-pools';
-import { realLightFrame, type RealLightInput } from '../src/game/three/real/light-moods';
+import { realLightFrame, twilightScatter, type RealLightInput } from '../src/game/three/real/light-moods';
 import { lightOptions } from '../src/game/three/real/light';
 
 /** The batwing as street-pools.ts's real gather evaluates it (cosine of the angle from nadir). */
@@ -49,6 +49,34 @@ test('street lamps: a pool under each lamp over a skirt that keeps the lane pain
   for (const d of [65, 70]) assert.ok(shape(deg(d)) >= skirt * 0.99, `streak light at ${d}`);
   assert.equal(shape(deg(85)), 0);
   assert.equal(shape(1), 1);
+});
+
+test('the moon lights the night sky at the night\'s own gain until the sky turns (no day-bright sky under the moon)', () => {
+  for (const night of ['city', 'mountain', 'harbor'] as const) {
+    const at = (daylight: number) => realLightFrame({ daylight, sunElevation: 0.35, night, weather: 0, golden: 0, dawn: 0, lampsOn: 1 } as RealLightInput);
+    const midnight = at(0);
+    for (const d of [0.1, 0.22, 0.29]) {
+      const f = at(d);
+      assert.equal(f.moon, 1, `${night} ${d}`);
+      assert.equal(f.skyGain, midnight.skyGain, `${night} at daylight ${d}: ${f.skyGain}`);
+    }
+    // From the turn the twilight sun takes over, well below the horizon.
+    assert.equal(at(0.31).moon, 0);
+    assert.ok(at(0.31).skyElevation < -0.12);
+  }
+});
+
+test('the blue hour: the set sun\'s sky stays deep blue all round, falling about ten times per 3 degrees; no change by day', () => {
+  const rad = (d: number) => d * Math.PI / 180;
+  // By day the calibrated single-scattering sky alone.
+  for (const sun of [6, 10, 30]) assert.deepEqual(twilightScatter(rad(45), 0, rad(sun)), [0, 0, 0]);
+  // Away from a sun 5 degrees down, low over the horizon: lit, and blue.
+  const away = twilightScatter(rad(3), Math.PI, rad(-5));
+  assert.ok(away[2] > away[1] && away[1] > away[0] && away[0] > 0, `${away}`);
+  // The zenith falls with the sun, ten times per 3 degrees below 3 down.
+  const zenith = (sun: number) => twilightScatter(rad(90), 0, rad(sun))[1];
+  assert.ok(Math.abs(zenith(-3) / zenith(-6) - 10) < 1e-6);
+  for (let d = -2; d > -10; d--) assert.ok(zenith(d) <= zenith(d + 1) + 1e-15, `falls at ${d}`);
 });
 
 test('rain: every drawn drop stands for its box\'s volume at one density, capped; the light boxes share the drops', () => {
