@@ -95,6 +95,31 @@ test('static casters keep their own layers; their signature follows what is show
   assert.notEqual(staticCasterSignature([wall], scene), staticCasterSignature([trees], scene));
 });
 
+test('the static map is due after a same-count refill and after count changes that cancel (review 2 #7)', () => {
+  // Two batches of held tree shadows. The old signature (a sum of (i + 1) x (count + 1)) stayed equal through both, so
+  // the map kept the old trees' shadows until the light's next step (LIGHT: about 7 of 600 frames at Tokyo).
+  const scene = new THREE.Scene(), light = sun(); markStaticShadowLight(light); place(light, 0, 8);
+  const a = new THREE.InstancedMesh(new THREE.BoxGeometry(), undefined, 16), b = new THREE.InstancedMesh(new THREE.BoxGeometry(), undefined, 16);
+  a.count = 6; b.count = 9;
+  for (const batch of [a, b]) { batch.castShadow = true; markStaticCaster(batch); scene.add(batch); }
+  const casters = [a, b], frames = staticShadowFrames();
+  const due = () => { const now = frames.due(light, staticCasterSignature(casters, scene)); light.shadow.needsUpdate = false; return now; };
+  assert.ok(due(), 'the first frame draws it');
+  assert.equal(due(), false, 'nothing changed: cached');
+  // A refill to the same count: other trees, as many.
+  a.setMatrixAt(0, new THREE.Matrix4().makeTranslation(12, 0, 3)); a.instanceMatrix.needsUpdate = true;
+  assert.ok(due(), 'a same-count refill makes it due');
+  assert.equal(due(), false);
+  // Two refills whose counts cancel in the sum: +2 on the first batch (x1), -1 on the second (x2).
+  a.count += 2; b.count -= 1;
+  assert.ok(due(), 'count changes that cancel make it due');
+  assert.equal(due(), false);
+  // A static caster moved (a rebased chunk) without any count or version change.
+  b.position.x += 0.5; b.updateMatrixWorld();
+  assert.ok(due(), 'a moved caster makes it due');
+  assert.equal(due(), false);
+});
+
 test('the pass holds the static casters back from a static light\'s map and merges its cached depth after', async () => {
   const pass = await readFile(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
   assert.match(pass, /staticCache\.drawStatic\(staticDue, due => \{ this\.needsUpdate = wanted; draw\.call\(this, due, scene, staticView\); \}\);/);
