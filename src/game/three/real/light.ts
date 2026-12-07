@@ -86,6 +86,8 @@ export interface RealLightTargets {
   readonly paintedSky: { setEnabled(enabled: boolean): void };
   /** The player's head lamps (they catch the rain). */
   readonly headLights: readonly THREE.SpotLight[];
+  /** world.ts's far lamp beacons (a glowing point per lamp head): the halos draw each lamp instead. */
+  readonly farLamps: THREE.Object3D;
 }
 
 export interface RealLightApply extends RealLightInput {
@@ -125,6 +127,8 @@ export class RealLighting {
   /** This frame's mood (inspection, tests in the page). */
   frame: RealLightFrame | null = null;
   private saved: Saved | null = null;
+  /** The far lamp beacons we hid (shown again by `release`). */
+  private farLamps: THREE.Object3D | null = null;
   private readonly scratch = new THREE.Color();
   private readonly skyDirection = new THREE.Vector3();
 
@@ -222,8 +226,11 @@ export class RealLighting {
     // The world bounce fill (world-gi.ts): a faint neutral sky bounce, not the pixel art's violet.
     worldGi.fill.value.set(frame.giFill[0], frame.giFill[1], frame.giFill[2]).multiplyScalar(o.fill);
 
-    // Halos round the lamp heads in the wet air.
+    // Halos round the lamp heads in the wet air. They are the lamps seen down the street, so world.ts's far beacons
+    // (a second glowing point on each head) stay hidden while the halos draw.
     this.halos.mesh.visible = o.halos > 0 && frame.lampHalo > 0 && lampIntensity > 0;
+    this.farLamps = targets.farLamps;
+    targets.farLamps.visible = !(o.halos > 0);
     if (targets.camera instanceof THREE.PerspectiveCamera) this.halos.setResolution(input.height, targets.camera.fov);
     if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lampIntensity,
       frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon);
@@ -295,6 +302,7 @@ export class RealLighting {
    */
   release(scene: THREE.Scene, hdr: THREE.Texture | null, paintedSky: { setEnabled(enabled: boolean): void }): void {
     this.halos.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false; this.frame = null;
+    if (this.farLamps) { this.farLamps.visible = true; this.farLamps = null; }
     if (this.replacedFog !== undefined) {
       if (scene.fog === this.air) scene.fog = this.replacedFog;
       this.replacedFog = undefined;
