@@ -104,8 +104,13 @@ Against the target photograph (night rain, Tokyo):
 
 - **Near walls at `tokyo:0:0.95`.** The blocks beside the start are panel and brick with few windows; the target's are
   glass-walled offices and a boutique. Changing the lots is an owner decision.
-- **Tail-lamp tracks** are as bright and red as the target's now, but lack its pinkish hot core.
-- **Far lamp halos** pile into an orange band at `tokyo:0:0.62`; the summed halos are not capped.
+- **Wet asphalt.** A lamp's reflection is one smooth gold column with black road beside it; the target's breaks into
+  bright fragments on dark aggregate. Codex's critique 3 ranks this first at night (leave the highest stones rough
+  when soaked).
+- **Tail-lamp tracks** are as bright and red as the target's now, but lack its pinkish hot core, and their sides read
+  as a comb of full-width strokes.
+- **The street.** Guard rails line both kerbs past the shops, every shop spills the same honey colour, and the office
+  floors above the lobby at `tokyo:0:0.62` show ceiling lights but no furniture.
 - **The cars.** Rain beads can pop when their lattice changes size with distance, and the lamps' warm edge can light
   cabin cells through the glass.
 
@@ -117,6 +122,11 @@ Daylight:
 - Tree crowns' shadows keep the last step's levels and wind pose between redraws of the static shadow map.
 - The street canyon's sky share ignores eaves, canopies, crowns and side streets.
 - Kyoto `0:0.5` is a twilight (sun 1.24° under the horizon), not a sunlit golden hour (`sunElevationAt`).
+- Codex's critique 3 names the cedars as the first giveaway by day (bare poles and hanging strips against the sky),
+  then clouds that read as brush marks and windows stamped flat on the Tokyo façades at dawn.
+- Irohazaka is painted as a four-lane two-way road; Second Irohazaka has been uphill-only since 1965. The 1986
+  paint pattern is not verified. The outer stone wall that hung in mid-air there is gone from the real picture; the
+  pixel picture still draws it.
 
 Old pictures:
 
@@ -131,17 +141,17 @@ Code, from the independent review (`output/r26/codex/review2-opus.md`; #1–#7 a
 - #10 many tests pin source or GLSL lines; behaviour tests would serve better.
 - #11 two whole-scene rescans every 120 frames and small per-frame allocations.
 
-Code, from Codex's review of the merged round on December 8 (`output/r26/codex/review3/answer.md`; no high-severity
-finding, the merge with the December 7 work found sound), not fixed yet:
+Code, from Codex's review of the merged round on December 8 (`output/r26/codex/review3/answer.md`: no high-severity
+finding, the merge with the December 7 work found sound, 7 medium and 14 low findings). All 7 medium and 12 of the low
+ones are fixed with tests that failed first. Left:
 
-- Medium: a world disposed while it loads can still write readiness and poll its lost context (#1, #2); the reflection
-  probe can restart for ever when the car leaves its 24 m radius before a capture ends, as at 225 km/h and 30 fps (#3);
-  on a GPU that cannot draw `real`, the forest and tail tracks are built before the fallback is chosen (#4); the last
-  real scene stays reachable after a switch away (#5); a glass cell with no opaque neighbour draws over foreground
-  geometry (#6); the quality ladder's recovery delay doubles after successful probes at full quality (#7).
-- Low: #8–#21 there (the opt-in governor's level kept across a clean round trip, canvas size after a picture change
-  in Settings, small real-only allocations in the old pictures, reversed `smoothstep` edges in the cloud light, the
-  stars' camera matrix on a cut, and others).
+- #8 the opt-in frame governor keeps its reduced level across a clean round trip (December 7's work, not round 26's).
+- #16, the sky half: a sky rebuild's GPU work (dawn, a weather change) is drawn before the frame timer begins, so the
+  quality ladder does not see it; a clean fix runs the sky's GPU steps from one call after `beginFrame()`.
+- Found while fixing, not fixed: a disposed world never disposes its own cars (their materials stay in
+  `asset-car.ts`'s night registries); a glass cell with a street figure behind it takes the figure's depth; the old
+  pictures' shaders keep two `smoothstep` calls with reversed edges (`tail-streaks.ts`, `period-city/materials.ts`),
+  left because a change would alter their programs.
 
 Owner decisions: whether `real` becomes the default picture (it is opt-in; `pixel` stays the default), glass-walled
 offices and a boutique on the Shibuya lots, parked cars in the real picture, the umbrella crowd's density, the car

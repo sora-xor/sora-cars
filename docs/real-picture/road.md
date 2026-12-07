@@ -93,7 +93,9 @@ before.
   physical .1-.3 because the race's head lamps are dim beside its street lamps. A lane line 15-30 m ahead lights up in
   the player's lamps; the asphalt beside it gets nothing. And a sky-glow floor on the paint alone (`paintGlow` .5,
   irradiance): a line with no lamp in reach still reads as a pale band, while the wet asphalt (albedo about .04) stays
-  as dark as the scene's own light leaves it.
+  as dark as the scene's own light leaves it. On a soaked road (wetness .6 to .95) the two fall to `paintRetroSoaked`
+  (1) and `paintGlowSoaked` (.2): a film drowns most of the beads' return, so the lines fall in and out of the lamps'
+  light as in the target, where at 3 and .5 the double yellow beyond the cars turned white (Codex's critique 3, B2).
 - Sparkle: the aggregate's glinting stone tops as a white-noise mask (`soraRealFacets`: one in four 7 mm cells, a
   512-cell tile of 3.58 m turned 23 degrees to the world, mipmapped and anisotropy filtered), so each pixel reads the
   share of glinting tops in its own footprint: pin-point glints and gaps close up, evening out with distance as a pixel
@@ -132,7 +134,8 @@ beads on the rest; gloss .45 x (1 - roughness) up, .2 x on the faces toward the 
 
 `puddles` (1), `ripples` (1), `film` (1), `albedo` (.82), `filmF0` (.02), `wetBias` (0), `debugGloss` (0: 1 shows gloss
 as a false colour), `paintRetro` (3) and
-`paintGlow` (.5): the paint's glass beads and its sky-glow floor (0 and 0 for the A/B); `sparkle` (1, 0-1) and `fine`
+`paintGlow` (.5): the paint's glass beads and its sky-glow floor (0 and 0 for the A/B), `paintRetroSoaked` (1) and
+`paintGlowSoaked` (.2) theirs on a soaked road; `sparkle` (1, 0-1) and `fine`
 (1): the stones' glints and the fine break-up band (0 skips their fetches; `fine` sets the shared
 `soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it); `motion` (1, 0-1: the shutter, as a share
 of a 60 Hz frame; 0 ignores the travel, the A/B's before); `wetAlbedo` (.21), `dense` (1, 0-1), `glints` (1: the tops' and the ridges', 0
