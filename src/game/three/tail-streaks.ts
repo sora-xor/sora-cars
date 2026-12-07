@@ -4,6 +4,7 @@ import { isRealPicture } from './graphics';
 import { pavingUniforms } from './paving-joints';
 import { carLayerInputs, carsOptions, lampRadiance, realSsrStrength, ssrLampCarry } from './real/car-layer';
 import { realFrame } from './real/frame';
+import { REAL_LATE_LAYER } from './real/late';
 
 /**
  * Wet roads mirror the cars' tail lamps in long red streaks running from
@@ -67,6 +68,35 @@ export function realStreakGain(night: number, braking: boolean, smoked: boolean,
 
 /** Round 26: the rear lens's height above the road and its own height (m), for its place and size on screen. */
 const LENS_Y = .75, LENS_HEIGHT = .14;
+/** Round 26: the head lamps' place (car-local, m; +z is the nose) and the streak tints (instance colour g: 0 red, 1 white). */
+const HEAD = { x: .6, z: 2.02 } as const;
+const TAIL_TINT = new THREE.Color(1, 0, 0), HEAD_TINT = new THREE.Color(1, 1, 1), NO_TINT = new THREE.Color(1, 1, 1);
+
+/**
+ * Round 26: the tail lamps' glow in the rain (the real picture's late layer, after the pixel cars): a soft red halo
+ * around each lit lens, its radius (m), how far it sits in front of the lens toward the camera (m, so the car's own
+ * depth never hides it), and little light over the lens itself (the drawn cells stay readable).
+ */
+const GLOW = { radius: .6, toward: .35 } as const;
+const GLOW_VERTEX = /* glsl */ `
+varying vec2 vQuad;
+varying float vGain;
+void main() {
+  // A camera-facing quad at the instance's position; its brightness rides in the instance's x scale.
+  vGain = length(instanceMatrix[0].xyz);
+  vQuad = position.xy * 2.;
+  vec4 centre = modelViewMatrix * vec4(instanceMatrix[3].xyz, 1.);
+  centre.xy += position.xy * ${(GLOW.radius * 2).toFixed(3)};
+  gl_Position = projectionMatrix * centre;
+}`;
+const GLOW_FRAGMENT = /* glsl */ `
+varying vec2 vQuad;
+varying float vGain;
+void main() {
+  float r2 = dot(vQuad, vQuad);
+  float glow = max(exp(-r2 * 3.5) - .55 * exp(-r2 * 30.), 0.) * (1. - smoothstep(.8, 1., r2));
+  gl_FragColor = vec4(vec3(1., .07, .04) * vGain * glow, 1.);
+}`;
 
 /**
  * Round 26: the real picture's streak, smooth (no art cells): a gaussian across the lens's width with a hot
@@ -90,12 +120,20 @@ const REAL_STREAK = /* glsl */ `{
           float fall = pow(max(1. - y / .94, 0.), 1.5) * smoothstep(0., .06, y);
           float level = vStreakGain * fall * across * bandLevel;
           vec3 tint = mix(vec3(1., .05, .035), vec3(1., .3, .1), core + .35 * (1. - broken) * across);
+#ifdef USE_COLOR
+          tint = mix(tint, mix(vec3(1., .86, .66), vec3(1., .96, .88), core), vColor.g);
+#endif
           gl_FragColor = vec4(tint * level, opacity);
           return;
         }`;
 
 export class TailStreaks {
   readonly mesh: THREE.InstancedMesh;
+  /** Round 26: the tail lamps' glow on the real picture's late layer (a child of `mesh`). */
+  readonly glow: THREE.InstancedMesh;
+  private readonly glowAt = new THREE.Vector3();
+  private readonly glowScale = new THREE.Vector3();
+  private readonly noTurn = new THREE.Quaternion();
   private readonly material: THREE.MeshBasicMaterial;
   private readonly matrix = new THREE.Matrix4();
   private readonly lamp = new THREE.Vector3();
@@ -260,10 +298,23 @@ void main() {
       };
     }
     this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real2' : 'sora-tail-streaks-v8';
-    this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity);
+    // Room for the real picture's head-lamp reflections too (two per car facing the camera).
+    this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity * 2);
     this.mesh.name = 'Wet-road tail lamp streaks';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // Round 26: the lamps' glow, a child on the real picture's late layer (no other pass draws that layer).
+    this.glow = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+      name: 'SORA real tail lamp glow', vertexShader: GLOW_VERTEX, fragmentShader: GLOW_FRAGMENT,
+      transparent: true, depthWrite: false, depthTest: true, fog: false, toneMapped: false,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    }), capacity);
+    this.glow.name = 'SORA real tail lamp glow';
+    this.glow.layers.set(REAL_LATE_LAYER);
+    this.glow.count = 0; this.glow.frustumCulled = false; this.glow.visible = false;
+    this.glow.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.add(this.glow);
   }
 
   /**
@@ -304,13 +355,31 @@ void main() {
     return ssrLampCarry(pixels, this.lens.x, this.lens.y, ssr);
   }
 
+  /** Round 26: the head lamps' reflections of a car facing the camera (white), from instance `n`; returns the next. */
+  private headStreaks(car: CarModel, camera: THREE.Vector3, n: number): number {
+    this.rear.set(0, 0, 1).applyQuaternion(car.group.quaternion);
+    const gain = lampRadiance(carLayerInputs.night, 0) * Math.max(0, carsOptions.lampHead) * Math.max(0, carsOptions.streaks)
+      * Math.max(0, carsOptions.streakReflect);
+    for (const side of [-1, 1]) {
+      if (gain <= 0 || n >= this.mesh.instanceMatrix.count) break;
+      this.lamp.set(side * HEAD.x, .02, HEAD.z - UNDER).applyMatrix4(car.group.matrix);
+      const fade = tailFacingFade(this.rear.dot(this.toCamera.subVectors(camera, this.lamp).setY(0).normalize()));
+      if (fade <= 0) continue;
+      this.turn.setFromAxisAngle(this.up, Math.atan2(this.lamp.x - camera.x, this.lamp.z - camera.z));
+      this.mesh.setMatrixAt(n, this.matrix.compose(this.lamp, this.turn, this.reach.set(1.25 * fade, gain, .55 + .45 * fade)));
+      this.mesh.setColorAt(n++, HEAD_TINT);
+    }
+    return n;
+  }
+
   /** Follow the visible cars; `wetness` (0-1) is the road's; each streak points from its lamp toward `camera`. */
   update(cars: readonly CarModel[], wetness: number, camera: THREE.Vector3): void {
     const real = isRealPicture();
     if (real !== this.real) { this.real = real; this.applyPicture(); this.material.needsUpdate = true; }
     this.material.opacity = THREE.MathUtils.clamp((wetness - .3) / .55, 0, 1) * (this.real ? 1 : .85);
-    let n = 0;
-    if (this.material.opacity > 0) for (const car of cars) {
+    let n = 0, g = 0;
+    // Round 26: the glow is the lamps' own (wet or dry); the streaks need a wet road.
+    if (this.material.opacity > 0 || (this.real && carsOptions.lampGlow > 0)) for (const car of cars) {
       if (!car.group.visible || n + 2 > this.mesh.instanceMatrix.count) continue;
       car.group.updateMatrix();
       for (const side of [-1, 1]) {
@@ -323,11 +392,19 @@ void main() {
           // less the share the pipeline's screen-space reflection already mirrors; faded as the lens turns away.
           this.rear.set(0, 0, -1).applyQuaternion(car.group.quaternion);
           const fade = tailFacingFade(this.rear.dot(this.toCamera.subVectors(camera, this.lamp).setY(0).normalize()));
-          const gain = realStreakGain(carLayerInputs.night, braking,
-            (car.group.userData.tailLamp as { smoked?: boolean } | undefined)?.smoked === true, carsOptions, this.ssrCarry(car.group.matrix, side));
+          const smoked = (car.group.userData.tailLamp as { smoked?: boolean } | undefined)?.smoked === true;
+          const glow = lampRadiance(carLayerInputs.night, braking ? 1 : 0) * Math.max(0, carsOptions.lampGlow) * fade
+            * (smoked ? TAIL_REFLECT.smoked : 1);
+          if (glow > 0 && g < this.glow.instanceMatrix.count) {
+            this.glowAt.set(side * LAMP.x, LENS_Y, LAMP.z).applyMatrix4(car.group.matrix);
+            this.glowAt.addScaledVector(this.toCamera.subVectors(camera, this.glowAt).normalize(), GLOW.toward);
+            this.glow.setMatrixAt(g++, this.matrix.compose(this.glowAt, this.noTurn, this.glowScale.set(glow, 1, 1)));
+          }
+          const gain = realStreakGain(carLayerInputs.night, braking, smoked, carsOptions, this.ssrCarry(car.group.matrix, side));
           if (fade <= 0 || gain <= 0) continue;
           this.reach.set((braking ? tailBrake.width : 1) * fade, gain, (braking ? tailBrake.length : 1) * (.55 + .45 * fade));
-          this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, this.reach));
+          this.mesh.setMatrixAt(n, this.matrix.compose(this.lamp, this.turn, this.reach));
+          this.mesh.setColorAt(n++, TAIL_TINT);
           continue;
         }
         if (this.lookUniform.value > 0) {
@@ -344,10 +421,22 @@ void main() {
         }
         this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, braking ? this.reach.set(tailBrake.width, 1, tailBrake.length) : this.one));
       }
+      // Round 26: a car facing the camera lays its head lamps' white reflections on the wet road the same way.
+      if (this.real && this.material.opacity > 0 && carsOptions.lampHead > 0) n = this.headStreaks(car, camera, n);
     }
-    this.mesh.count = n;
+    this.mesh.count = this.material.opacity > 0 ? n : 0;
     this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) {
+      // After a switch of picture the other pictures' streaks take no tint (their diffuse is multiplied by it).
+      if (!this.real) for (let i = 0; i < n; i++) this.mesh.setColorAt(i, NO_TINT);
+      this.mesh.instanceColor.needsUpdate = true;
+    }
+    this.glow.count = g; this.glow.visible = this.real && g > 0;
+    if (g > 0) this.glow.instanceMatrix.needsUpdate = true;
   }
 
-  dispose(): void { this.mesh.geometry.dispose(); this.material.dispose(); this.mesh.dispose(); }
+  dispose(): void {
+    this.glow.geometry.dispose(); (this.glow.material as THREE.Material).dispose(); this.glow.dispose();
+    this.mesh.geometry.dispose(); this.material.dispose(); this.mesh.dispose();
+  }
 }
