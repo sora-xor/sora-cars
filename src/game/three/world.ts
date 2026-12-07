@@ -22,7 +22,7 @@ import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { scannedSurface, scannedSurfacesReady } from './surfaces';
-import { getPixelFinish, isRealPicture, setDrawablePictures } from './graphics';
+import { getPicture, getPixelFinish, isRealPicture, setDrawablePictures } from './graphics';
 import { picturesFor, probeLayouts } from './picture-support';
 import { CAR_DETAIL, loadDetailedCarFleet, setDetailedCarNight } from './asset-car';
 import { soraEmblemTexture, soraStripTexture } from './sora-emblem';
@@ -489,8 +489,13 @@ const ARCADE_MOODS: readonly RaceMood[] = [
 const TOKYO_MOOD: RaceMood = { daylight: null, night: 'city', stars: 1.5, sunTurn: SUNRISE_TURN, damp: DAMP_ROAD_WETNESS,
   lamp: new THREE.Color('#ffb065'), lampIntensity: 620, lampCone: LAMP_POOL };
 const worlds = new WeakMap<HTMLCanvasElement, RaceWorld | null>();
-/** The picture family (real or not) a canvas's world last failed to build for: its cached null stands for that one. */
+/**
+ * The picture family (real or not) a canvas's world last failed to build for: its cached null stands for that one. The
+ * family asked for, not the one drawn (review 3 #10): a probe that found no drawable picture (a lost context) leaves
+ * every picture compared as not real, which kept the null for every later choice.
+ */
 const failedFamilies = new WeakMap<HTMLCanvasElement, boolean>();
+const requestedReal = () => getPicture() === 'real';
 const streetCourses = new WeakMap<CompiledStreetTrack, Course>();
 const summerStreetCourses = new WeakMap<CompiledStreetTrack, Course>();
 const streetscapes = new WeakMap<Course, StreetscapeLayout>();
@@ -2712,13 +2717,13 @@ export function getRaceWorld(canvas: HTMLCanvasElement): RaceWorld | null {
   if (cached && cached.realPicture !== isRealPicture()) { cached.dispose(); worlds.delete(canvas); }
   // Round 26 review 2 #5: a world that failed to build for one family is built again for the other (switching back to
   // a family that built before must not keep the compatibility renderer); for the same family the failure stands.
-  else if (cached === null && failedFamilies.get(canvas) !== isRealPicture()) worlds.delete(canvas);
+  else if (cached === null && failedFamilies.get(canvas) !== requestedReal()) worlds.delete(canvas);
   else if (worlds.has(canvas)) return cached!;
   let world: RaceWorld | null = null;
   try { world = new RaceWorld(canvas); failedFamilies.delete(canvas); }
   catch (error) {
     console.warn('3D renderer unavailable; using the compatibility renderer.', error); canvas.dataset.renderer = 'canvas-compatibility';
-    failedFamilies.set(canvas, isRealPicture());
+    failedFamilies.set(canvas, requestedReal());
   }
   worlds.set(canvas, world); return world;
 }

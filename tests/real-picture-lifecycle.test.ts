@@ -221,3 +221,25 @@ test('the forest, the tail lamps and the far lamps keep their place in the build
   }
   offline(); await settled();
 });
+
+test('a GPU probe that failed while the context was lost is tried again when the picture changes family (review 3 #10)', async t => {
+  const { warnings } = quiet(t);
+  const attempts = () => warnings.mock.calls.filter(call => String(call.arguments[0]).startsWith('3D renderer unavailable')).length;
+  for (const [failed, next] of [['real', 'pixel'], ['pixel', 'real']] as const) {
+    const output = canvas(), before = attempts();
+    // A lost context: every framebuffer layout fails, so the probe finds no picture it can draw.
+    life.setPicture(failed); life.setDrawablePictures(null); harness.layouts = () => false;
+    assert.equal(raceWorld(output), null);
+    assert.equal(output.dataset.renderer, 'canvas-compatibility');
+    assert.equal(raceWorld(output), null, `${failed}: the same request keeps the compatibility renderer`);
+    assert.equal(attempts(), before + 1, `${failed}: not rebuilt every frame`);
+    // The GPU is back, and the player picks a picture of the other family.
+    harness.layouts = () => true;
+    life.setPicture(next);
+    const world = raceWorld(output);
+    assert.ok(world, `${failed} then ${next}: built again`);
+    assert.equal(world.realPicture, next === 'real');
+    world.dispose();
+  }
+  offline(); await settled();
+});
