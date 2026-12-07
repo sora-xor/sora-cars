@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { buildKerbPlanter, buildStreetTree, createRealFloweringTree, natureMaterials, realFloweringKind, setStreetSpecies } from '../src/game/three/real/nature-trees';
+import { buildKerbPlanter, buildStreetTree, createRealFloweringTree, natureMaterials, packCrown, realFloweringKind, setStreetSpecies } from '../src/game/three/real/nature-trees';
 import { TreeBatch } from '../src/game/three/tree-batch';
 
 test('flowering trees: blossom, autumn maple and summer cherry on real branches, one shown at a time', () => {
@@ -67,4 +67,23 @@ test('tree batch (real picture): LODs update as the traversal reaches them, with
   eager.update(camera, light); lazy.update(camera, light);
   assert.deepEqual(counts(lazy), counts(eager));
   assert.ok(counts(lazy).some(n => n > 0));
+});
+
+test('crowns: an ellipsoid packed in one float32 decodes as the shader reads it (radius in cm, flatness / 10)', () => {
+  const decode = (w: number) => ({ radius: Math.floor(w) * .01, aspect: (w - Math.floor(w)) * 10 });
+  for (const [h, v] of [[4.6, 2.5], [3.1, 4.8], [.25, .25], [5.6, 2.6]] as const) {
+    const w = Math.fround(packCrown(h, v)), { radius, aspect } = decode(w);
+    assert.ok(Math.abs(radius - h) < .006 && Math.abs(aspect - h / v) < .002, `${h}/${v}: ${radius} ${aspect}`);
+  }
+  // A blossoming cherry's top and underside are its outer shell, not its inside.
+  const { leaves } = buildStreetTree('sakura', 11, 0), crown = leaves.getAttribute('natureCrown'), position = leaves.getAttribute('position');
+  let top = 0, shell = 0;
+  for (let i = 0; i < position.count; i++) {
+    const { radius, aspect } = decode(crown.getW(i)), dy = position.getY(i) - crown.getY(i);
+    if (dy < 1.2) continue;
+    top++;
+    const d = Math.hypot(position.getX(i) - crown.getX(i), dy * aspect, position.getZ(i) - crown.getZ(i)) / radius;
+    if (d > .7) shell++;
+  }
+  assert.ok(top > 20 && shell > top * .8, `${shell} of ${top} top cards in the shell`);
 });

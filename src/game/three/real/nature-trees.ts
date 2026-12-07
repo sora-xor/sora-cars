@@ -169,6 +169,15 @@ const ATLAS_OF: Record<TreeKind, NatureAtlas> = { ginkgo: 'street', keyaki: 'str
 /** Verge plants of the mountain atlas (row 3): kumazasa, fern, susuki leaves, mixed weeds. */
 export const VERGE_CELLS: readonly Cell[] = [0, 1, 2, 3].map(c => atlasCell(3, c));
 
+/**
+ * The crown's ellipsoid in one float (the leaves' natureCrown.w): its horizontal radius in centimetres (integer part)
+ * and its horizontal-to-vertical ratio over ten (fraction), so a broad flat crown (a cherry's umbrella) is not taken for
+ * a sphere whose top and underside would count as its dark inside.
+ */
+export function packCrown(horizontal: number, vertical = horizontal): number {
+  return Math.round(horizontal * 100) + Math.min(.999, Math.max(.01, horizontal / vertical / 10));
+}
+
 /** One leaf-cluster card, a quad of half-size `size` facing `facing` turned `turn` in its plane. */
 function card(s: Streams, c: V3, facing: V3, volume: V3, size: number, turn: number, uv: readonly number[], shade: THREE.Color,
   crown: V3, crownRadius: number): void {
@@ -219,14 +228,14 @@ const SHAPES: Record<Exclude<TreeKind, 'sugi'>, SpeciesShape> = {
   ginkgo: { fork: 2.6, leader: true, limbs: [12, 15], angle: [.85, 1.15], trunkRadius: .3, crown: [7.2, 3.1, 4.8], cards: 300, cardSize: [.62, .9], bark: [.9, .88, .85], leaves: [.95, 1, .9] },
   keyaki: { fork: 2.9, leader: false, limbs: [6, 8], angle: [.32, .6], trunkRadius: .34, crown: [8, 4.4, 3.8], cards: 340, cardSize: [.72, 1.05], bark: [1, 1, 1], leaves: [.95, 1, .92] },
   plane: { fork: 3.2, leader: false, limbs: [4, 6], angle: [.55, .8], trunkRadius: .36, crown: [7.8, 4.3, 3.9], cards: 300, cardSize: [.75, 1.1], bark: [1.12, 1.08, .98], leaves: [1, 1, .92] },
-  cherry: { fork: 2.1, leader: false, limbs: [4, 6], angle: [.85, 1.1], trunkRadius: .32, crown: [6.2, 5, 2.8], cards: 300, cardSize: [.7, 1.0], bark: [.72, .6, .58], leaves: [1, .98, .92] },
+  cherry: { fork: 2.5, leader: false, limbs: [5, 7], angle: [.55, .85], trunkRadius: .32, crown: [6.6, 4.6, 2.8], cards: 300, cardSize: [.7, 1.0], bark: [.72, .6, .58], leaves: [1, .98, .92] },
   // The mountain woods' broadleaves, about 13 m (forest-mass.ts's own): a taller bare trunk under a rounded crown.
   oak: { fork: 4.2, leader: false, limbs: [4, 6], angle: [.4, .7], trunkRadius: .36, crown: [8.6, 4.3, 3.6], cards: 300, cardSize: [.8, 1.15], bark: [.75, .74, .72], leaves: [.92, .96, .9], height: 13 },
   beech: { fork: 4.6, leader: false, limbs: [4, 6], angle: [.35, .6], trunkRadius: .34, crown: [9, 4, 3.9], cards: 300, cardSize: [.8, 1.15], bark: [1.15, 1.15, 1.12], leaves: [1, .96, .9], height: 13.5 },
   maple: { fork: 2.2, leader: false, limbs: [3, 5], angle: [.7, 1.0], trunkRadius: .26, crown: [5.6, 4, 2.6], cards: 300, cardSize: [.62, .9], bark: [.55, .52, .5], leaves: [1, .97, .95], height: 9 },
   // An old Somei-Yoshino in full bloom (Chidorigafuchi, Nikko's Sakura Pass): a low fork into a few thick limbs
   // spreading wide, an umbrella of blossom clusters with gaps through it, the dark wet bark of a cherry.
-  sakura: { fork: 1.9, leader: false, limbs: [4, 6], angle: [.95, 1.2], trunkRadius: .38, crown: [5.2, 4.6, 2.5], cards: 420, cardSize: [.5, .78], bark: [.5, .44, .44], leaves: [1, 1, 1], height: 9 },
+  sakura: { fork: 2.2, leader: false, limbs: [5, 7], angle: [.6, .9], trunkRadius: .38, crown: [5.6, 4.4, 2.4], cards: 420, cardSize: [.5, .78], bark: [.5, .44, .44], leaves: [1, 1, 1], height: 9 },
 };
 
 /** One tree at one level of detail: bark and leaves, in the template frame (y up, base at 0, about 12 m tall). */
@@ -318,7 +327,7 @@ export function buildStreetTree(species: TreeKind, seed: number, level: 0 | 1 | 
     const tint = .88 + random() * .2;
     shade.setRGB(shape.leaves[0] * tint * ao, shape.leaves[1] * tint * ao, shape.leaves[2] * tint * ao);
     const size = (shape.cardSize[0] + random() * (shape.cardSize[1] - shape.cardSize[0])) * detail.cardScale;
-    card(leaves, c, facing, volume, size, random() * TAU, cells[Math.floor(random() * cells.length)]!, shade, crownCentre, Math.max(crownX, crownY));
+    card(leaves, c, facing, volume, size, random() * TAU, cells[Math.floor(random() * cells.length)]!, shade, crownCentre, packCrown(crownX, crownY));
   }
   return { bark: bark.geometry(false), leaves: leaves.geometry(true) };
 }
@@ -354,7 +363,7 @@ function buildSugi(seed: number, level: 0 | 1 | 2): { bark: THREE.BufferGeometry
         const ao = (.42 + .45 * along) * (.75 + .25 * t);
         shade.setRGB(ao, ao, ao);
         const size = (.55 + radius * .16 + spray.size) * detail.cardScale;
-        card(leaves, c, facing, volume, size, spray.spin, cells[Math.floor(spray.cell * cells.length)]!, shade, crownCentre, crownRadius);
+        card(leaves, c, facing, volume, size, spray.spin, cells[Math.floor(spray.cell * cells.length)]!, shade, crownCentre, packCrown(crownRadius));
       }
     }
   }
@@ -363,7 +372,7 @@ function buildSugi(seed: number, level: 0 | 1 | 2): { bark: THREE.BufferGeometry
     const yaw = k / 3 * TAU;
     c.set(Math.cos(yaw) * .2, height * .95, Math.sin(yaw) * .2);
     volume.set(Math.cos(yaw), .8, Math.sin(yaw)).normalize();
-    card(leaves, c, v3(Math.cos(yaw), .2, Math.sin(yaw)).normalize(), volume, .7 * detail.cardScale, 0, cells[k % 4]!, shade.setRGB(.95, .95, .95), crownCentre, crownRadius);
+    card(leaves, c, v3(Math.cos(yaw), .2, Math.sin(yaw)).normalize(), volume, .7 * detail.cardScale, 0, cells[k % 4]!, shade.setRGB(.95, .95, .95), crownCentre, packCrown(crownRadius));
   }
   return { bark: bark.geometry(false), leaves: leaves.geometry(true) };
 }
@@ -437,7 +446,7 @@ uniform vec3 natureLampColour;`;
  * the light (rgb) and writes the light-weighted direction to it.
  */
 const LAMP_GLSL = /* glsl */ `
-vec3 natureLampLight(vec3 world, vec3 normal, vec4 crown, out vec3 toward) {
+vec3 natureLampLight(vec3 world, vec3 normal, vec4 crown, float aspect, out vec3 toward) {
   vec3 sum = vec3(0.); toward = vec3(0.);
   if (natureLampLevel <= 0.) return sum;
   for (int i = 0; i < ${NATURE_LAMPS}; i++) {
@@ -455,11 +464,14 @@ vec3 natureLampLight(vec3 world, vec3 normal, vec4 crown, out vec3 toward) {
     float occlusion = 1.;
     if (crown.w > 0.) {
       // The leaves between: the length (in crown radii) of the segment from the leaf to the lamp inside the crown's
-      // sphere. Leaves on the lamp's side of the crown take its light; the inside and the far side stay dark.
-      vec3 rel = (world - crown.xyz) / crown.w;
-      float b = dot(rel, l), c = dot(rel, rel) - 1., disc = b * b - c, path = 0.;
+      // ellipsoid. Leaves on the lamp's side of the crown take its light; the inside and the far side stay dark.
+      vec3 stretch = vec3(1., aspect, 1.);
+      vec3 p = (world - crown.xyz) * stretch / crown.w, seg = to * stretch / crown.w;
+      float reach = length(seg);
+      vec3 dir = seg / max(reach, 1e-4);
+      float b = dot(p, dir), c = dot(p, p) - 1., disc = b * b - c, path = 0.;
       if (disc > 0.) {
-        float root = sqrt(disc), reach = sqrt(d2) / crown.w;
+        float root = sqrt(disc);
         path = max(0., min(-b + root, reach) - max(-b - root, 0.));
       }
       occlusion = mix(1., exp(-3.2 * path), natureCrownDark);
@@ -525,11 +537,14 @@ export function natureMaterials(atlas: NatureAtlas = 'street'): NatureMaterials 
   {
 ${WORLD_GLSL}
     vec3 natureCrownWorld = (natureModel * vec4(natureCrown.xyz, 1.)).xyz;
-    float natureCrownRadius = natureCrown.w * (length(natureModel[0].xyz) + length(natureModel[1].xyz) + length(natureModel[2].xyz)) / 3.;
+    // The crown's ellipsoid (packCrown): horizontal radius, scaled as the tree is, and its flatness.
+    float natureCrownRadius = floor(natureCrown.w) * .01 * (length(natureModel[0].xyz) + length(natureModel[1].xyz) + length(natureModel[2].xyz)) / 3.;
+    float natureAspect = fract(natureCrown.w) * 10.;
     // How far out in the crown the leaf sits: the spot lights (head lamps) reach the outer shell, not the inside.
-    vNatureShell = mix(1., smoothstep(.45, .95, length(natureWorld - natureCrownWorld) / max(natureCrownRadius, 1e-3)), natureCrownDark);
+    vec3 natureFromCrown = (natureWorld - natureCrownWorld) * vec3(1., natureAspect, 1.);
+    vNatureShell = mix(1., smoothstep(.45, .95, length(natureFromCrown) / max(natureCrownRadius, 1e-3)), natureCrownDark);
     vec3 natureToward;
-    vNatureLamp = natureLampLight(natureWorld, natureNormal, vec4(natureCrownWorld, natureCrownRadius), natureToward);
+    vNatureLamp = natureLampLight(natureWorld, natureNormal, vec4(natureCrownWorld, natureCrownRadius), natureAspect, natureToward);
     vNatureToward = (viewMatrix * vec4(natureToward, 0.)).xyz;
   }`);
     shader.fragmentShader = shader.fragmentShader
@@ -546,7 +561,12 @@ ${WORLD_GLSL}
       // The sky's and the city glow's light: the crown's inside sees little of it, and at night the crowns stand dark
       // against the sky (natureAmbient), lit where a lamp reaches them.
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-reflectedLight.indirectDiffuse *= mix(1., natureAmbient, clamp(natureLampLevel, 0., 1.)) * mix(.4, 1., vNatureShell);`)
+#ifdef NATURE_PETALS
+  // Pale petals: the night sky's light as on any surface (they read pale grey under the city's clouds), a lighter inside.
+  reflectedLight.indirectDiffuse *= mix(.65, 1., vNatureShell);
+#else
+  reflectedLight.indirectDiffuse *= mix(1., natureAmbient, clamp(natureLampLevel, 0., 1.)) * mix(.4, 1., vNatureShell);
+#endif`)
       .replace('#include <opaque_fragment>', /* glsl */ `
   {
     // The lamps' light on the leaves near them: what a leaf reflects, and (thin leaves) what passes through it,
@@ -574,7 +594,7 @@ reflectedLight.indirectDiffuse *= mix(1., natureAmbient, clamp(natureLampLevel, 
   }
 #include <opaque_fragment>`);
   };
-  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v3`;
+  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v4`;
   // The real picture's gloss channel (PIPELINE's helper): wet leaves are a little glossy, never a mirror.
   decorateRealGloss(foliage, '.12 * natureWet * natureWetSheen');
 
@@ -684,7 +704,7 @@ function barkMaterials(barkMap: THREE.Texture, barkNormal: THREE.Texture) {
   {
 ${WORLD_GLSL}
     vec3 natureToward;
-    vNatureLamp = natureLampLight(natureWorld, natureNormal, vec4(0.), natureToward);
+    vNatureLamp = natureLampLight(natureWorld, natureNormal, vec4(0.), 1., natureToward);
   }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;`)
@@ -696,7 +716,7 @@ ${WORLD_GLSL}
       .replace('#include <opaque_fragment>', `outgoingLight += vNatureLamp * diffuseColor.rgb * .12;
 #include <opaque_fragment>`);
   };
-  bark.customProgramCacheKey = () => 'r26-street-bark-v3';
+  bark.customProgramCacheKey = () => 'r26-street-bark-v4';
   decorateRealGloss(bark, '.3 * natureWet * natureWetSheen');
 
   const barkDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
@@ -857,7 +877,7 @@ export function buildKerbPlanter(seed = 1): { kerb: THREE.BufferGeometry; soil: 
     const ao = .5 + .5 * Math.min(1, (c.y - height) / (top - height));
     shade.setRGB(ao * (.9 + random() * .15), ao * (.92 + random() * .15), ao * (.88 + random() * .15));
     // A small 'crown' inside the block: every card counts as its outer shell (lit, the spot lights' share).
-    card(shrubs, c, facing, volume, .2 + random() * .1, random() * TAU, LEAF_CELLS.shrub[Math.floor(random() * 2)]!, shade, centre, .25);
+    card(shrubs, c, facing, volume, .2 + random() * .1, random() * TAU, LEAF_CELLS.shrub[Math.floor(random() * 2)]!, shade, centre, packCrown(.25));
   }
   return { kerb, soil, shrubs: shrubs.geometry(true) };
 }
