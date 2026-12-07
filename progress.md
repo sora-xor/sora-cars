@@ -6905,3 +6905,16 @@ The user asked for Opus 5.5 (xhigh) agents and Codex gpt-6.2-astra (ultra) to im
 Checks: the type check and the production build pass. The unit suite passes 1100 of 1102 before the last merge; the palette's input list has since been fixed, and the native-source check fails only in a worktree path. Final sheets, BEFORE (master) | AFTER | TARGET, are in `output/dec05/final/sheets-merged-db233af0-base/`.
 
 Not merged into master and not pushed: both wait for the owner.
+
+## December 7, 2026 · Keys at any frame rate, and the frame time after round 25
+
+The owner reported that steering felt strange and unresponsive and that the frame rate was poor. Opus 5.5 (xhigh) agents took one half each, with a Codex gpt-6.2-astra (ultra) diagnosis for both; Codex reached its usage limit during review, so independent Opus 5.5 readers reviewed the final diffs. The work was merged on `claude/dec07-integrate` and, on the owner's word, into master.
+
+- **Steering:** the wheel was not at fault. The game read the keys once per frame, so at low frame rates quick taps were lost, press lengths were rounded to whole frames, and practice races were drawn one tick behind the car. Every key, touch and pad change is now stamped with its time and each 1/30 s tick takes the keys as they stood at its own moment; a tap always races for one tick, and local races are drawn between their two newest ticks. Taps lost of 40 fell from 3–6 to 0 at every rate from 60 to 10 fps, and the delay from key to picture fell from 38–124 ms to 9–25 ms. No physics constant, replay format, balance fixture or live-race file changed, and there are no assists. See “Keys at any frame rate” in [driving-model.md](docs/driving-model.md).
+- **Frame time, picture unchanged:** source trees and driver bones stay out of the scene walks (about 1 ms of draw CPU per frame), and spot lights that are black skip their loop (0.5 ms of GPU on routes with the street lamps off).
+- **Frame time, measured and left for the owner:** with eight cars at 1080p a night frame costs 14–16 ms of GPU and 8–13 ms of draw CPU, so it sits on the 60 fps edge; master ran at 42–58 fps while other sessions shared the GPU. Round 25's effects cost 5–6 ms at night. Every larger saving changes the look: wet ground 5 ms, car stages 4–5 ms, linework 4 ms, bounce light 4–5 ms, anti-aliasing 2–3 ms.
+- **Quality governor:** when frames run late it steps anti-aliasing down and then fades bounce light out (night walls 16–24% darker), within a budget of six changes in five minutes. It is off by default and turns on with `?governor=on`; under load it gained 3–10 fps. Its rules were read by one independent reviewer after the last Codex round.
+
+Checks: the type check passes; the unit suite passed 1174 of 1175 on the branch (the native-source check fails only in a worktree path, and passes on master). In the browser the merged build ran arcade and street races with the same car position as the previous master for the same keys and no console errors. Keys were sent by script with frame rates forced; no person drove it on the owner's display. Not verified: gamepad timing (still read once per frame) and hitch sizes with the governor on. `scripts/test-steering-direction.mjs` is stale and fails on the previous master too.
+
+Not pushed.
