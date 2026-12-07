@@ -55,7 +55,14 @@ stays.
   count unequal to the fresh load's or a switched frame unequal to its rebuilt one. Before the frozen draws the chase
   camera's eased envelopes are reset and every LOD shows all its levels (the switches have hysteresis: a fresh page's
   trees keep the live race's levels), and every `proof` page draws the first page's frozen race state (`--raw`,
-  `--views` for digging).
+  `--views` for digging). Review 2 added three checks, each failing on what a switch leaves behind: a chain's picture
+  may carry a mood (`pixel@0=real,pixel@1`: night, a real world, then dawn), and every world is also judged against the
+  rebuilt world of a page that only ever drew its picture and mood (frame at threshold 12, and the uniform values each
+  material's program reads); and every linked program's shader text must be one the fresh load compiles (hashed;
+  differing lines and both texts go to `<scene>-sources/`). Tokyo's moat stretch (`--scene tokyo:0:0.25`, `--expect
+  pixel=-3,clean=-3`: the live drive leaves three more programs there) caught the moat water bound to the first world's
+  road ceilings (fixed); the source check fails on the global fog and sky-view edits a real world leaves in three's
+  chunks and libraries (LIGHT's review 2 #4).
 
 ## Contracts for the other areas
 
