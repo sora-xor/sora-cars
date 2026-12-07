@@ -10,6 +10,7 @@ import { decorateRealGloss } from './gloss';
 import { realLight } from './light-state';
 import { realOptions } from './options';
 import { RC_COMMON_GLSL, RC_FACADE_GLSL, RC_ROOM_GLSL } from './city-glsl';
+import { LATE_FLOOR } from '../period-city/window-suites';
 
 /**
  * The real picture's city (round 26, CITY; docs/real-picture/city.md): the period city's shared materials rebuilt as
@@ -134,7 +135,16 @@ export const realCity = realOptions('city', {
    * where single tiles show (the pipeline's reflections take the facade as a whole); from LIGHT's night .5 on, so never by
    * day; 0 none. Live. */
   tileSheen: 1,
+  /** A city that works late (its street plan's lateRooms: Tokyo; period-city window-suites.ts LATE_FLOOR): each block
+   * lights its share of upper rooms (drawn from the plan's range) times this, by whole floors and long runs, the rest of
+   * its floors dark; its lit rooms burn at an even level (none at the ladder's dim rung, x 0.9-1.3 in place of
+   * 0.35-1.35), with fewer blinds and curtains drawn shut, so the rooms show; LIGHT's dawn puts out whole floors.
+   * 0 today's lit hours (every room by its own seed under LIGHT's share). Live; other courses build no late rooms. */
+  lateRooms: 1,
 });
+/** LIGHT's share of upper rooms lit on a city night (light-moods.ts NIGHT_KEYS.city.windowsUpper): a late block's rooms are
+ * all lit there and go out in proportion as the share falls (dawn). */
+export const LATE_ROOMS_NIGHT = .9;
 
 /** Round 26: the small wall lamps the real walls are lit from (x, y, z in the world, level: > 0 warm, < 0 a machine's
  * cool white, 0 an empty slot), filled every frame by the period city (index.ts placeWallLamps). */
@@ -224,7 +234,7 @@ function syncOptions(): void {
   options5.value.set(realCity.debug, realCity.floodGain, realCity.lod, realCity.perfProbe);
   options6.value.set(realCity.homeLit, realCity.officeLit, realCity.wallSplash, realCity.tileTilt);
   options7.value.set(realCity.glassFaces, realCity.stucco, realCity.wallLamps, 0);
-  options8.value.set(realCity.fillShape, realCity.roomSpill, realCity.tileSheen, 0);
+  options8.value.set(realCity.fillShape, realCity.roomSpill, realCity.tileSheen, realCity.lateRooms);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -244,9 +254,17 @@ function shareOptions(shader: RealShader): void {
  * officeLit; shops, lobbies and halls as the city decides them (cityWindowLit).
  */
 const RC_UPPER_LIT_GLSL = /* glsl */ `
+// A late block's room (period-city window-suites.ts lateRoomSeed) carries its seed as -(1 + 2 step + u): step its rank over
+// its block's share in LATE_FLOOR.steps, u the seed it had (for its look and today's rule).
+float rcRoomSeed(float seed) { float v = -seed - 1.; return seed < 0. ? v - 2. * floor(v * .5) : seed; }
+float rcRoomLate(float seed) { return seed < 0. && rcOpt8.w > 0. ? 1. : 0.; }
 float rcRoomLit(float seed, float kind) {
   if (kind > 1.5) return cityWindowLit(seed, kind);
-  return cityWindows.y > 0. && seed < cityWindows.x * rcOpt4.x * (kind > .5 ? rcOpt6.y : rcOpt6.x) ? 1. : 0.;
+  // Round 26 (rcOpt8.w, realCity.lateRooms): lit while its rank (over its block's share) lies under lateRooms times
+  // LIGHT's share against a city night's.
+  if (rcRoomLate(seed) > .5)
+    return cityWindows.y > 0. && floor((-seed - 1.) * .5) < rcOpt8.w * cityWindows.x * rcOpt4.x * ${(LATE_FLOOR.steps / LATE_ROOMS_NIGHT).toFixed(4)} ? 1. : 0.;
+  return cityWindows.y > 0. && rcRoomSeed(seed) < cityWindows.x * rcOpt4.x * (kind > .5 ? rcOpt6.y : rcOpt6.x) ? 1. : 0.;
 }`;
 
 /** Bump from a height field's screen derivatives (Mikkelsen), with the surface's own metres per pixel. */
@@ -455,7 +473,7 @@ if (rcUpright > .5 && rcOpt6.w > 0.) {
     }
     // The glass's own decision (rcRoomLit): a dark room lights nothing round it. The light leaves the window at a
     // grazing angle, so the tile and panel joints' recesses stay in shade between lit faces.
-    totalEmissiveRadiance += diffuseColor.rgb * cityWindowSpill(vRcSpill.w, kind) * (rcRoomLit(vRcSpill.w, kind)
+    totalEmissiveRadiance += diffuseColor.rgb * cityWindowSpill(rcRoomSeed(vRcSpill.w), kind) * (rcRoomLit(vRcSpill.w, kind)
       * rcSpillK * soraGiLevel.z * (kind > 1.5 && kind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * (1. - .7 * rcFin.joint));
   }
   float rcSheenNight = clamp(rcSky.w * 2. - 1., 0., 1.);
@@ -515,7 +533,7 @@ vec2 rcDims = max(vec2(length(rcT), length(rcB)), vec2(.05));
 vec3 rcTn = rcT / rcDims.x, rcBn = rcB / rcDims.y, rcN = normalize(cross(rcTn, rcBn));
 rcN *= dot(rcN, rcP) > 0. ? 1. : -1.;
 float rcMpp = max(length(rcPx), length(rcPy));
-float rcSeed = vRcWindow.x, rcKind = vRcWindow.y;
+float rcSeed = rcRoomSeed(vRcWindow.x), rcKind = vRcWindow.y, rcLate = rcRoomLate(vRcWindow.x);
 // Old float glass: each pane a hair off true, so the street's reflection breaks from pane to pane.
 {
   float w1 = fract(rcSeed * 71.3 + .2) - .5, w2 = fract(rcSeed * 37.9 + .7) - .5;
@@ -541,7 +559,7 @@ if (rcOpt7.x > 1.5) {
   float dist = length(rcP);
   // The room's light: lit by suite (cityWindowLit, window-suites.ts), at the ladder's level, in a real lamp colour.
   // The real picture's share of upper rooms (suites stay whole: the seed decides), the same decision as their spill.
-  float lit = dark > .5 ? 0. : rcRoomLit(rcSeed, rcKind);
+  float lit = dark > .5 ? 0. : rcRoomLit(vRcWindow.x, rcKind);
   float level = 1.;
   float h = fract(rcSeed * 911.71 + .57), tv = fract(rcSeed * 13.71 + .11);
   vec3 colour;
@@ -552,7 +570,8 @@ if (rcOpt7.x > 1.5) {
   else colour = vec3(1., .84, .62);
   if (lobby < .5 && hall < .5 && rcKind < 1.5) level = cityWindowLadder(rcSeed, rcKind, colour).w;
   if (hall > .5) level = 1.4;
-  level *= .35 + fract(rcSeed * 1371.3 + .41);
+  // A late block's rooms burn evenly (realCity.lateRooms): none at the ladder's dim rung, a narrower spread.
+  level = rcLate > .5 ? max(level, .75) * (.9 + .4 * fract(rcSeed * 1371.3 + .41)) : level * (.35 + fract(rcSeed * 1371.3 + .41));
   vec3 light = colour * level * lit * cityWindows.y * rcOpt.x * (lobby < .5 && rcKind < 1.5 ? cityUpperGain : 1.);
   // A room under a few pixels (its pane's shorter side) is a flat glow with its ceiling lamp's gradient, the traced room's
   // mean; a dark room at night shows nothing of itself either way. Between 5 and 9 pixels the two cross-fade.
@@ -567,6 +586,9 @@ if (rcOpt7.x > 1.5) {
   }
   // Treatments in the glass's plane: venetian blinds (offices), curtains or frosted glass (homes).
   float treat = fract(rcSeed * 331.7 + .29), cloth = fract(rcSeed * 613.1 + .71);
+  // A late block's rooms show (realCity.lateRooms): an office's blinds lowered half or a third in .3 of its rooms and shut
+  // in .02 (not .15); a home's curtains drawn shut in .08 (not .2), the rest drawn back to the sides.
+  if (rcLate > .5 && (rcKind > .5 ? treat >= .32 && treat < .45 : treat >= .08 && treat < .2)) treat = rcKind > .5 ? .5 : .26 + (treat - .08) * 4.3;
   vec2 fwM = fwidth(pane) * rcDims;
   if (rcKind > .5 && rcKind < 1.5 && treat < .45) {
     float lowered = treat < .15 ? .45 : treat < .3 ? .7 : 0.;

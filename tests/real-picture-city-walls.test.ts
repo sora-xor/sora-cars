@@ -189,8 +189,8 @@ test('the night fill takes the wall\'s relief as a hemisphere, the lit rooms lig
 test('round 26\'s city switches register with their defaults', () => {
   const defaults = realOptionDefaults().city!;
   for (const key of ['wallSplash', 'tileTilt', 'windowBands', 'streetLights', 'litSpread', 'glassFaces', 'roofRails', 'sillStreaks', 'deepSills', 'spillReach', 'stucco', 'wallLamps',
-    'fillShape', 'roomSpill', 'tileSheen'])
+    'fillShape', 'roomSpill', 'tileSheen', 'lateRooms'])
     assert.ok(typeof defaults[key] === 'number', key);
   assert.equal(defaults.glassFaces, 2);
-  assert.equal(defaults.fillShape, 1); assert.equal(defaults.roomSpill, 1); assert.equal(defaults.tileSheen, 1);
+  assert.equal(defaults.fillShape, 1); assert.equal(defaults.roomSpill, 1); assert.equal(defaults.tileSheen, 1); assert.equal(defaults.lateRooms, 1);
 });

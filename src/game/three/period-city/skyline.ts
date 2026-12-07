@@ -4,7 +4,7 @@ import { CityMeshBuilder } from './geometry';
 import { ARCADE_ROADS, arcadeFramePoint } from '../../arcade-geography';
 import { hashInts, seeded } from './layout';
 import { isRealPicture } from '../graphics';
-import { realSkyline, realSkylineAir } from '../real/city';
+import { realCity, realSkyline, realSkylineAir } from '../real/city';
 
 /**
  * Real 1986 towers seen over the city: Tokyo Tower with its decks and the
@@ -32,14 +32,24 @@ function tower(w: number, d: number, h: number, paint: string, crown: 'flat' | '
     if (crown === 'mast') { b.colour.set('#6a6a70'); b.box('wall', -1, 1, h, h + 28, -1, 1, 'b'); }
     // Lit runs of windows, floor by floor, on all four faces.
     const warm = new THREE.Color(1, .66, .34).multiplyScalar(2.4), cool = new THREE.Color(.62, .66, 1).multiplyScalar(2);
-    for (let y = 9; y < h - 4; y += 3.8) for (let face = 0; face < 4; face++) {
-      if (random() > lit) continue;
-      const span = face < 2 ? w : d, length = span * (.12 + random() * .5), start = -span / 2 + random() * (span - length) + 1;
-      b.colour.copy(random() < .7 ? cool : warm);
-      // Floor-high bands: kilometres away a lit floor must still cover an art cell.
-      if (face === 0) b.front('lamp', start, start + length - 2, y, y + 3.2, -d / 2 - .4, -1);
-      else if (face === 1) b.front('lamp', start, start + length - 2, y, y + 3.2, d / 2 + .4, 1);
-      else b.side('lamp', face === 2 ? -w / 2 - .4 : w / 2 + .4, start, start + length - 2, y, y + 3.2, face === 2 ? -1 : 1);
+    // Round 26, the real picture's city that works late (b.lateRooms, window-suites.ts): as the near blocks, the tower
+    // draws its share from the street plan's range and lights that share of its floors whole (three quarters to all of
+    // each face), the floors just past it along a run of some faces, and leaves the rest dark: about the share of its
+    // facades, so the near blocks and the far towers agree.
+    const late = b.lateRooms ? b.lateRooms[0] + (b.lateRooms[1] - b.lateRooms[0]) * random() : -1;
+    for (let y = 9, rank = 0; y < h - 4; y += 3.8) for (let face = 0; face < 4; face++) {
+      if (late >= 0 && face === 0) rank = random();
+      const whole = late >= 0 && rank < late - .1;
+      if (late >= 0 ? !whole && (rank > late + .1 || random() < .5) : random() > lit) continue;
+      const span = face < 2 ? w : d, length = span * (whole ? .75 + random() * .25 : late >= 0 ? .25 + random() * .5 : .12 + random() * .5);
+      const start = -span / 2 + random() * (span - length) + 1;
+      b.colour.copy(random() < (late >= 0 ? .45 : .7) ? cool : warm);
+      // Floor-high bands: kilometres away a lit floor must still cover an art cell. (The late floors, the real picture's: a
+      // window's height, so floor after lit floor still reads as floors, and as many warm offices as cool ones.)
+      const y0 = late >= 0 ? y + .5 : y, y1 = late >= 0 ? y + 2.9 : y + 3.2;
+      if (face === 0) b.front('lamp', start, start + length - 2, y0, y1, -d / 2 - .4, -1);
+      else if (face === 1) b.front('lamp', start, start + length - 2, y0, y1, d / 2 + .4, 1);
+      else b.side('lamp', face === 2 ? -w / 2 - .4 : w / 2 + .4, start, start + length - 2, y0, y1, face === 2 ? -1 : 1);
     }
     b.colour.setRGB(4, .3, .2);
     const top = crown === 'mast' ? h + 28 : crown === 'step' ? h + 9 : h;
@@ -288,6 +298,9 @@ export class PeriodSkyline {
   readonly group = new THREE.Group();
   private readonly towers: { readonly mesh: THREE.Group; readonly x: number; readonly z: number; readonly y: number; readonly hideWithin: number }[] = [];
   private readonly land: FarLand | undefined;
+  /** Round 26: the towers' lights as built, and built with the street plan's late floors (`late`), one set shown. */
+  private readonly todayLamps: THREE.Mesh[] = [];
+  private readonly lateLamps: THREE.Mesh[] = [];
   private readonly silhouette = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
   private readonly lights = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
   /** At night the far towers catch the city's glow: a violet skyline, as in the cutscenes' far shores. */
@@ -295,7 +308,9 @@ export class PeriodSkyline {
   private readonly dawn = new THREE.Color('#b9a6b4');
 
   /** `origin`: the course's real (lat, lon), adding the 1986 skyline; render X is west, Z north. */
-  constructor(origin: { readonly lat: number; readonly lon: number } | null, distant: readonly PeriodDistant[] = []) {
+  /** `late`: the street plan's late shares (the real picture's city that works late; PeriodStreetPlan.lateRooms). */
+  constructor(origin: { readonly lat: number; readonly lon: number } | null, distant: readonly PeriodDistant[] = [],
+    late: readonly [number, number] | null = null) {
     this.group.name = 'SORA period skyline (1986 landmarks)';
     this.silhouette.name = 'period-skyline-silhouettes'; this.lights.name = 'period-skyline-lights';
     realSkylineAir(this.silhouette, isRealPicture()); // Compiled fogged from the course's warm-up on.
@@ -312,7 +327,18 @@ export class PeriodSkyline {
       item.build(b, seeded(hashInts(index, 1986)));
       const mesh = new THREE.Group();
       for (const [key, geometry] of b.finish()) {
-        mesh.add(new THREE.Mesh(geometry, key === 'lamp' ? this.lights : this.silhouette));
+        const part = new THREE.Mesh(geometry, key === 'lamp' ? this.lights : this.silhouette);
+        mesh.add(part);
+        if (late && key === 'lamp') this.todayLamps.push(part);
+      }
+      if (late) {
+        // Round 26, the real picture's city that works late: the same tower's lights built again with its late floors (from
+        // the same stream; its walls are the same), shown in their place while realCity.lateRooms is on.
+        const l = new CityMeshBuilder(0, 0);
+        l.frame(0, 0, 0, 0); l.lateRooms = late;
+        item.build(l, seeded(hashInts(index, 1986)));
+        const lamps = l.finish().get('lamp');
+        if (lamps) { const part = new THREE.Mesh(lamps, this.lights); part.visible = false; mesh.add(part); this.lateLamps.push(part); }
       }
       this.group.add(mesh);
       this.towers.push({ mesh, x: item.x, z: item.z, y: item.y ?? 10, hideWithin: item.hideWithin ?? 0 });
@@ -332,6 +358,11 @@ export class PeriodSkyline {
       * THREE.MathUtils.lerp(1, skylineWindowGain.value, THREE.MathUtils.smoothstep(daylight, .1, .3)));
     if (isRealPicture()) realSkyline(this.silhouette.color, this.lights.color, daylight);
     realSkylineAir(this.silhouette, isRealPicture());
+    if (this.lateLamps.length) {
+      const late = realCity.lateRooms > 0;
+      for (const part of this.lateLamps) part.visible = late;
+      for (const part of this.todayLamps) part.visible = !late;
+    }
     this.land?.update(daylight);
     for (const tower of this.towers) {
       const dx = tower.x - camera.x, dz = tower.z - camera.z, distance = Math.hypot(dx, dz);

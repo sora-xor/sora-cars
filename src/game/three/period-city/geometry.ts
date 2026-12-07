@@ -103,6 +103,9 @@ export class CityMeshBuilder {
   /** Round 26, the real picture: a wall corner below its opening carries its place in the spill negated, so the real wall
    * finds the face under a sill (its grime streaks); the spill's light reads only the length. */
   spillBelow = false;
+  /** Round 26, the real picture: the street plan's range of blocks' late shares (window-suites.ts LATE_FLOOR), or null:
+   * the upper rooms lit as before. */
+  lateRooms: readonly [number, number] | null = null;
   /** Current print rectangle in the sign atlas (u0, v0, u1, v1). */
   print: [number, number, number, number] = [0, 0, 1, 1];
   /** GFX-CITY-2: a pool piece's corners' metres from the facade, given as their v in place of the print's (shop-light.ts); null: the print's. */
