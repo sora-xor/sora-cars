@@ -17,6 +17,21 @@ const texel = (x: number, z: number) => {
   return [0, 1, 2, 3].map(c => THREE.DataUtils.fromHalfFloat(data[i + c]!));
 };
 
+test('round 26 review3 #12: a pixel or clean load allocates no sky-view texels; the first real use does', () => {
+  // This file's first test: nothing has written the map or installed the canyon in this process yet.
+  const map = skyViewUniforms.soraSkyMap.value;
+  assert.ok(map.image.data === null, 'loading the module allocates nothing');
+  const view = new SkyView();
+  view.update(null, 0, 1, .35, .35);
+  assert.ok(map.image.data === null, 'nor a rig with no city');
+  view.update(layout(), 0, 1, .35, .35);
+  const data: unknown = skyViewUniforms.soraSkyMap.value.image.data;
+  assert.ok(data instanceof Uint16Array && data.length === SKY_VIEW_TEXELS * 2 * SKY_VIEW_TEXELS * 4, 'the first write allocates it');
+  assert.equal(skyViewUniforms.soraSkyMap.value, map, 'in the one shared texture');
+  installSkyView();
+  assert.ok(map.image.data === data, 'installing keeps the same texels');
+});
+
 test('the street canyon takes each side\'s nearest frontage and its steepest block', () => {
   const s = skyViewSections(layout());
   assert.equal(s.plusDistance[120], 12); assert.equal(s.minusDistance[120], 10);
