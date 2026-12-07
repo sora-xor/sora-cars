@@ -66,6 +66,23 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   cells), lifted a little under braking. Lamp light lives in the radiance output and around the car, not in the
   cells: `lampRadiance` (tail 6 at night, brake 25, a share by day; bulbs `lampBulb` times that) drives the
   reflections, the glow and the spray.
+- **Night rain on the cells** (critique 2 D; the approved parts, mask, bands, outline, plate and emblem, untouched;
+  cell size unchanged). The lens's bulb cells (its warm centre and cream core) burn `1 + bulbLift` (.5; at 1.5 they
+  went pale yellow-white) over the lens. Rain beads catch the lamps at night in the rain (`layerBeadShares`: x rain x
+  night, none by day): single pale cells (`rainBeadLevel` .6 of near white; at 1 the glass read as a starfield) on the
+  body's upper surfaces (feature 0, world normal up past .55: roof, boot, bumper top; `rainBeads` .015 of them) and on
+  the rear glass's dark pane (feature 3 darker than .25 in display, `rainBeadsGlass` .04, about the target's count),
+  on a car-local lattice (`rainBeadSize` .03 m, an octave coarser while a box spans under two cells) whose lit boxes
+  are one point each, drawn by the one cell whose ray passes within half a cell of it, so they ride with the car and
+  never grow into blobs (`layerToLocal`: the layer runs no surface stage, so its anchors are unset). No bead lands on
+  a marked cell (the pass's marks: ink, the roof emblem, the glass's own catches and rain runs, glows) or on the club
+  strip across the glass. The rear glass is darker and nearly neutral on the cabin's darker cells
+  (`LAYER_PIXEL_OPTIONS` carGlassFloor .03, carGlassKeep .4, carGlassChroma .01, carGlassMax .2: (39, 38, 56) against
+  the target's (37, 30, 40); the pixel picture's values gave indigo (37, 40, 82); at its carGlassMax .32 the darker
+  remap took the club strip and its emblem to a murky grey), and the nearest lamps put a modest warm edge on the upper
+  surfaces (`carRimLamp` .6: the cream roof warms by about 7 levels, its bands stay flat). The black band under the
+  bumper is already the layer's dark undertray rows; a ground band added past them (contact shadow out to .3 m) read
+  as a detached stripe across the road, so it was left out.
 - **Output** (`CarLayerOutput`, car-contract.ts): `color` premultiplied linear HDR + coverage, `radiance` the cell's lit
   radiance before the pixel finish (smooth HDR body and lamps, for reflection rays), `depth` r = positive view depth
   along the camera axis in metres (glass takes the depth of the body around it), g = car slot + 1, b = kind.
@@ -145,7 +162,8 @@ See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap
 lampBrake, lampBulb, lampDay, lampReflect, lampMirror, lampGlow, lampHead, exposure, lift, liftDay, inhabitants,
 glassDepthReach, shadow, shadowGloss, mirror, streaks, streakReflect, streakPeak, streakAlpha, streakAlong,
 streakAcross, streakFilm, streakFilmAcross, streakRagged, streakLength, streakMirror, streakGlowDry, streakSpeck,
-streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, streakGap, streakRise, spray,
-sprayNight, sprayDay, sprayTail; measurement switches farCells (far cars' sub-cell parts left out), layerLights and
-layerScene; scissor, scissorPad and scissorTile (the drawn tiles).
+streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, streakGap, streakRise, bulbLift,
+rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, sprayDay, sprayTail; measurement switches
+farCells (far cars' sub-cell parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the
+drawn tiles).
 The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews).
