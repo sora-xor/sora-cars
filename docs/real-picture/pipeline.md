@@ -62,6 +62,13 @@ stays.
   `output/r26/pipeline/sheets/g2-band.png` (the m3b band is the streak: ssr 0 keeps it, streaks 0 removes it).
 - Grade inverse: `realGradeInverse` in `REAL_GRADE_GLSL`, for layers that must land on finished colours (the cars).
 - Local street probe: `useRealLocalProbe` / `realLocalProbe` (`real/frame.ts`), registered by `reflections.ts`.
+- Static against moving sun-shadow casters (`real/shadows.ts`): `markStaticShadowLight(light)` makes a casting light's
+  map hold only the objects on `REAL_STATIC_CASTER_LAYER` (5), drawn only when its shadow frame changes (the light's or
+  its target's position, the shadow camera's box, the map size: snap the target, coarsely, so it moves in steps) or its
+  owner sets `light.shadow.needsUpdate` (the scenery changed); three's own renders never redraw it. Static casters are
+  shadow proxies on that layer alone (sharing the visible meshes' geometry, `castShadow`), never the visible meshes:
+  every caster on the main camera's layers is drawn into every moving light's map every frame (the cars, the people).
+  Combining a static map with a moving one in the materials is the light's owner's shader.
 - Car layer: `CarLayerModule` (`real/car-contract.ts`). Its `carLayerInFront` / `carLayerFrontDepth` are the one
   car-or-world test of the composite, bloom, trace and late layer (Codex review 1 #8).
 
