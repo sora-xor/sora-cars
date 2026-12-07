@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { CarModel } from './car';
 import { isRealPicture } from './graphics';
 import { pavingUniforms } from './paving-joints';
-import { carLayerInputs, carsOptions, lampRadiance } from './real/car-layer';
+import { carLayerInputs, carsOptions, lampRadiance, realSsrStrength, ssrLampCarry } from './real/car-layer';
+import { realFrame } from './real/frame';
 
 /**
  * Wet roads mirror the cars' tail lamps in long red streaks running from
@@ -53,14 +54,19 @@ export function tailFacingFade(facing: number): number {
 /**
  * Round 26 (the real picture): a tail lamp's reflection's peak radiance (scene-linear), the lamp's own radiance
  * (real/car-layer.ts lampRadiance) times the wet road's reflectance toward a low camera (`streakReflect`) and the
- * `streaks` gain, less the share the pipeline's screen-space reflections already carry (`streakSsr`, 0 until they
- * land: never both at full strength); a smoked lens is dimmer. Pure.
+ * `streaks` gain, less the share the pipeline's screen-space reflections already carry (`ssrCarry`, real/car-layer.ts
+ * ssrLampCarry, trusted by `streakSsr`): never both at full strength. A smoked lens is dimmer. Pure.
  */
 export function realStreakGain(night: number, braking: boolean, smoked: boolean,
-  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakSsr'> = carsOptions): number {
-  const share = Math.max(0, options.streaks) * Math.max(0, options.streakReflect) * (1 - THREE.MathUtils.clamp(options.streakSsr, 0, 1));
+  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakSsr'> = carsOptions,
+  ssrCarry = 0): number {
+  const carried = THREE.MathUtils.clamp((Number.isFinite(ssrCarry) ? ssrCarry : 0) * Math.max(0, options.streakSsr), 0, 1);
+  const share = Math.max(0, options.streaks) * Math.max(0, options.streakReflect) * (1 - carried);
   return lampRadiance(night, braking ? 1 : 0, options) * share * (smoked ? TAIL_REFLECT.smoked : 1);
 }
+
+/** Round 26: the rear lens's height above the road and its own height (m), for its place and size on screen. */
+const LENS_Y = .75, LENS_HEIGHT = .14;
 
 /**
  * Round 26: the real picture's streak, smooth (no art cells): a gaussian across the lens's width with a hot
@@ -106,6 +112,7 @@ export class TailStreaks {
   private readonly lookUniform = { value: 0 };
   private readonly rear = new THREE.Vector3();
   private readonly toCamera = new THREE.Vector3();
+  private readonly lens = new THREE.Vector3();
   /** Round 26: the real picture's smooth streaks (fixed for the life of the race world). */
   private readonly real: boolean;
 
@@ -272,6 +279,21 @@ void main() {
   setLook(look: number): void { this.lookUniform.value = look > 0 ? 1 : 0; }
   get look(): number { return this.lookUniform.value; }
 
+  /**
+   * Round 26: how much of a rear lens's mirror image (car `matrix`, `side` -1/1) the pipeline's screen-space reflections
+   * carry themselves: an on-screen lens big enough to trace (real/car-layer.ts ssrLampCarry).
+   */
+  private ssrCarry(matrix: THREE.Matrix4, side: number): number {
+    const ssr = realSsrStrength(), view = realFrame.camera, height = carLayerInputs.outputHeight;
+    if (ssr <= 0 || !view || height <= 0) return 0;
+    this.lens.set(side * LAMP.x, LENS_Y, LAMP.z).applyMatrix4(matrix).applyMatrix4(view.matrixWorldInverse);
+    const distance = -this.lens.z;
+    if (distance <= .1) return 0;
+    this.lens.applyMatrix4(view.projectionMatrix);
+    const pixels = LENS_HEIGHT * view.projectionMatrix.elements[5]! * height / 2 / distance;
+    return ssrLampCarry(pixels, this.lens.x, this.lens.y, ssr);
+  }
+
   /** Follow the visible cars; `wetness` (0-1) is the road's; each streak points from its lamp toward `camera`. */
   update(cars: readonly CarModel[], wetness: number, camera: THREE.Vector3): void {
     this.material.opacity = THREE.MathUtils.clamp((wetness - .3) / .55, 0, 1) * (this.real ? 1 : .85);
@@ -290,7 +312,7 @@ void main() {
           this.rear.set(0, 0, -1).applyQuaternion(car.group.quaternion);
           const fade = tailFacingFade(this.rear.dot(this.toCamera.subVectors(camera, this.lamp).setY(0).normalize()));
           const gain = realStreakGain(carLayerInputs.night, braking,
-            (car.group.userData.tailLamp as { smoked?: boolean } | undefined)?.smoked === true);
+            (car.group.userData.tailLamp as { smoked?: boolean } | undefined)?.smoked === true, carsOptions, this.ssrCarry(car.group.matrix, side));
           if (fade <= 0 || gain <= 0) continue;
           this.reach.set((braking ? tailBrake.width : 1) * fade, gain, (braking ? tailBrake.length : 1) * (.55 + .45 * fade));
           this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, this.reach));

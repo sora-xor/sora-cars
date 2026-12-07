@@ -21,24 +21,34 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   the output into the grid's extent.
 - **Snapping.** With `cars.snap` the affine also shifts the image (at most half a cell) so the player's car anchor sits
   on a cell centre: the car moves across the screen in whole cells and its cells do not crawl while it drives.
-- **Back to HDR.** The export stage reads the finished cell (sRGB after the layer's Neutral tone map at the layer's
-  exposure, `cars.exposure` or the renderer's), inverts the tone map and divides by the exposure, so the pipeline's one
-  tone map reproduces the approved look while the car sits in the world's light. Rear-lens cells (car feature 1) get
-  real radiance (`lampRadiance`: tail at night, brake, a share by day; bulbs hotter) for the bloom and the reflections.
+- **Back to HDR.** The layer finishes its cells under the pipeline's own tone map (`pipeline.tone`: Neutral, ACES or
+  AgX) at the pipeline's exposure (LIGHT's mood exposure x `pipeline.exposure`; `cars.exposure` overrides), and the
+  export stage inverts exactly that curve (Neutral in closed form, ACES through the RRT/ODT fit's quadratic, AgX by
+  bisection of its contrast polynomial) and divides by the exposure: the frame's one tone map lands every car cell on
+  its finished colour (white balance and bloom aside) while the car sits in the world's light
+  (`layerToneAndExposure`).
+- **Lamps.** Rear-lens cells (car feature 1) get real radiance (`lampRadiance`: tail at night, brake, a share by day;
+  bulbs hotter), graded by the tone the finish drew (the lit lens tone full, its shade tone about a third), so a lamp
+  block keeps its drawn inner structure in the bloom.
 - **Output** (`CarLayerOutput`, car-contract.ts): `color` premultiplied linear HDR + coverage, `radiance` the cell's lit
   radiance before the pixel finish (smooth HDR body and lamps, for reflection rays), `depth` r = positive view depth
   along the camera axis in metres (glass takes the depth of the body around it), g = car slot + 1, b = kind.
 - **Composite** (`CAR_LAYER_GLSL`, `bindCarLayer`): `carLayerAt(fragCoordPx, worldViewZ)` per OUTPUT pixel, nearest
   cell, depth-tested against the world (2 % + 5 cm bias): a rail in front of a car covers part of a chunky cell.
-  `carLayerRadianceAt` and `carLayerDistanceAt` serve the reflection trace.
+  `carLayerRadianceAt` and `carLayerDistanceAt` serve the reflection trace: the layer's GLSL defines
+  `CAR_LAYER_RADIANCE`, and the pipeline's trace buffer then takes the cars' pre-quantization radiance (smooth body
+  light, the lamps' real HDR red) where they cover it, so the wet road mirrors the lamps as light, not as palette.
 
 ## Around the cars (world pass and late layer)
 
 - **Contact shadows** (`real/car-shadows.ts`): one instanced draw of soft rounded-rectangle occluders on the road under
   the cars, multiplying the colour and leaving the gloss alpha untouched (`cars.shadow`).
 - **Tail-lamp reflections** (`tail-streaks.ts`, real branch): smooth HDR streaks (gaussian across, long falloff toward
-  the camera, world-space ripple bands) whose brightness is the lamp's radiance times the wet road's reflectance,
-  less the share the pipeline's screen-space reflections already carry (`cars.streakSsr`; never both at full strength).
+  the camera, road-fixed ripple bands) whose brightness is the lamp's radiance times the wet road's reflectance, less
+  the share the pipeline's screen-space reflections already carry. Never both at full strength: `ssrLampCarry` hands a
+  lamp to the reflections while it is on screen and its lens is big enough for the half-resolution trace to land on
+  (none under ~3 output pixels, all from ~10), so the player's lamps are the reflections' alone and a far rival's
+  (or a lamp just off the frame's edge) are the analytic streak's (`cars.streakSsr` trusts the carry, 0 ignores it).
 - **Effects**: tyre marks stay in the world; tyre smoke, the new soft wet-road spray (lit by the hour and, near the
   car, by its tail lamps), crash sparks, smoke and fire are drawn on the pipeline's late layer (`REAL_LATE_LAYER`),
   after the pixel cars.

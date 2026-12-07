@@ -6,6 +6,7 @@ import { artTarget, stageMaterial, type PixelArtFrame, type PixelArtStage } from
 import type { CarLayer as CarLayerContract, CarLayerModule, CarLayerOutput as CarLayerOutputContract } from './car-contract';
 import { CarContactShadows } from './car-shadows';
 import { realLight } from './frame';
+import { realSsrOn } from './gloss';
 import { realOptions } from './options';
 
 /**
@@ -56,8 +57,9 @@ export const CARS_DEFAULTS = {
   /** Darkest occlusion of the soft contact shadow under each car (car-shadows.ts), 0 off. */
   shadow: .7,
   /** Tail-lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, the road's reflectance toward a low
-   * camera, and the share the pipeline's screen-space reflections already carry (0 until they land). */
-  streaks: 1, streakReflect: .3, streakSsr: 0,
+   * camera, and how far to trust the pipeline's screen-space reflections to carry a lamp they can see (ssrLampCarry):
+   * 1 hands them every on-screen lamp big enough to trace, 0 keeps the analytic streak everywhere. */
+  streaks: 1, streakReflect: .3, streakSsr: 1,
   /** Soft real spray from the rear tyres on wet roads (driving-effects.ts), its light at night and by day, and the tail
    * lamps' red glow on it near the car (a share of the lamp radiance). */
   spray: 1, sprayNight: .05, sprayDay: .55, sprayTail: .06,
@@ -69,7 +71,23 @@ export const carsOptions: CarsOptions = realOptions('cars', { ...CARS_DEFAULTS }
  * the pipeline's own tone map (`tone`: 0 Neutral, 1 ACES, 2 AgX) and exposure (LIGHT's exposure x `exposure`), and
  * inverts exactly that on export, so the frame's one tone map lands every car cell on its finished colour.
  */
-const pipelineValues = realOptions('pipeline', {}) as Partial<Record<'tone' | 'exposure', number>>;
+const pipelineValues = realOptions('pipeline', {}) as Partial<Record<'tone' | 'exposure' | 'ssr', number>>;
+
+/** The pipeline's screen-space reflection strength this frame (0 off or no pipeline; gloss.ts's switch x its option). */
+export function realSsrStrength(): number {
+  return realSsrOn.value > 0 ? THREE.MathUtils.clamp(pipelineValues.ssr ?? 1, 0, 1) : 0;
+}
+
+/**
+ * How much of a lamp's mirror image on the wet road the pipeline's screen-space reflections already carry (0..1):
+ * they see the lamp only while it is on screen (with the trace's 5% edge fade) and big enough for the half-resolution
+ * march to land on it (`lampPixels`, the lens's height in output pixels: none under ~3, all from ~10). Pure.
+ */
+export function ssrLampCarry(lampPixels: number, ndcX: number, ndcY: number, ssr: number): number {
+  if (!(ssr > 0) || !Number.isFinite(lampPixels) || !Number.isFinite(ndcX) || !Number.isFinite(ndcY)) return 0;
+  const edge = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(ndcX), Math.abs(ndcY)), .9, 1);
+  return Math.min(1, ssr) * THREE.MathUtils.smoothstep(lampPixels, 3, 10) * edge;
+}
 
 /** The tone map (0 Neutral, 1 ACES, 2 AgX) and exposure the layer finishes under; pure apart from the live options. */
 export function layerToneAndExposure(rendererExposure: number, options: Pick<CarsOptions, 'exposure'> = carsOptions,
@@ -158,6 +176,8 @@ export const carLayerInputs = {
   daylight: 0,
   /** The player's mover slot (the car the chase camera follows), -1 none. */
   player: 0,
+  /** The output height (px) the layer last drew for (a lamp's size on screen for ssrLampCarry). */
+  outputHeight: 0,
   /** Per mover slot: livery colour (sRGB hex) and braking 0/1. */
   colours: [] as string[],
   braking: [] as number[],
@@ -448,6 +468,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   function draw(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number, compile: boolean): Promise<void> | null {
     const grid = carLayerGrid(width, height, options.gridRows, options.supersample);
     if (!current || !sameLayerGrid(current, grid)) current = grid;
+    carLayerInputs.outputHeight = height;
     placeCamera(camera, width, height, current);
     feedInputs();
     frames++;
@@ -530,6 +551,7 @@ function sameLayerGrid(a: CarLayerGrid, b: CarLayerGrid): boolean {
  * `world * (1 - a) + rgb`. `carLayerRadianceAt` is the smooth (pre-finish) radiance for reflection rays.
  */
 export const CAR_LAYER_GLSL = /* glsl */ `
+#define CAR_LAYER_RADIANCE 1
 uniform sampler2D carLayerColor;
 uniform sampler2D carLayerRadiance;
 uniform sampler2D carLayerDepth;

@@ -85,14 +85,28 @@ test('lamp radiance: brighter under braking and at night, a red lens by day, nev
 
 test('tail-lamp reflections: the lamp\'s radiance times the road\'s reflectance, less what the reflections carry', async () => {
   const { realStreakGain } = await import('../src/game/three/tail-streaks');
-  const base = { lampTail: 6, lampBrake: 22, lampDay: .45, streaks: 1, streakReflect: .3, streakSsr: 0 };
-  assert.ok(Math.abs(realStreakGain(1, false, false, base) - 6 * .3) < 1e-9);
+  const base = { lampTail: 6, lampBrake: 22, lampDay: .45, streaks: 1, streakReflect: .3, streakSsr: 1 };
+  assert.ok(Math.abs(realStreakGain(1, false, false, base) - 6 * .3) < 1e-9, 'no reflections: the analytic streak is whole');
   assert.ok(Math.abs(realStreakGain(1, true, false, base) - 22 * .3) < 1e-9);
   assert.ok(realStreakGain(1, false, true, base) < realStreakGain(1, false, false, base), 'a smoked lens is dimmer');
   // Never both at full strength: with the screen-space reflections carrying it all, the analytic streak is off.
-  assert.equal(realStreakGain(1, true, false, { ...base, streakSsr: 1 }), 0);
-  assert.ok(Math.abs(realStreakGain(1, false, false, { ...base, streakSsr: .5 }) - 6 * .3 * .5) < 1e-9);
+  assert.equal(realStreakGain(1, true, false, base, 1), 0);
+  assert.ok(Math.abs(realStreakGain(1, false, false, base, .5) - 6 * .3 * .5) < 1e-9);
+  assert.ok(Math.abs(realStreakGain(1, false, false, { ...base, streakSsr: 0 }, 1) - 6 * .3) < 1e-9, 'streakSsr 0 ignores the carry');
+  assert.ok(Math.abs(realStreakGain(1, false, false, base, NaN) - 6 * .3) < 1e-9);
   assert.equal(realStreakGain(1, false, false, { ...base, streaks: 0 }), 0);
+});
+
+test('reflection carry: only on-screen lamps big enough for the half-resolution trace', async () => {
+  const { ssrLampCarry } = await import('../src/game/three/real/car-layer');
+  assert.equal(ssrLampCarry(30, 0, -.3, 1), 1, 'the player\'s lamps from the chase camera');
+  assert.equal(ssrLampCarry(2, 0, 0, 1), 0, 'a far rival\'s lamp is under a trace texel');
+  assert.ok(ssrLampCarry(6, 0, 0, 1) > 0 && ssrLampCarry(6, 0, 0, 1) < 1);
+  assert.equal(ssrLampCarry(30, 1.2, 0, 1), 0, 'off screen');
+  assert.ok(ssrLampCarry(30, .95, 0, 1) < 1 && ssrLampCarry(30, .95, 0, 1) > 0, 'the trace fades at the edge');
+  assert.equal(ssrLampCarry(30, 0, 0, 0), 0, 'reflections off');
+  assert.equal(ssrLampCarry(30, 0, 0, .5), .5);
+  assert.equal(ssrLampCarry(NaN, 0, 0, 1), 0);
 });
 
 test('contact shadow: darkest under the car, soft at its edge, nothing beyond', async () => {
