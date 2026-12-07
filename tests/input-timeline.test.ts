@@ -11,7 +11,8 @@ const RATES = [1000 / 60, 1000 / 30, 50, 1000 / 15, 100];
 
 /** main.ts's local race loop over the given frame times: each frame runs the ticks up to the one that holds the
  * present; key changes arrive with the frame after them, or (`lag`) with the frame whose callback runs after them,
- * up to `lag(i)` ms after frame i's time. Returns each tick's bits, its frame and end, and when its callback ran. */
+ * `lag(i)` ms after frame i's time, when the newest tick samples the keys. Returns each tick's bits, its frame and
+ * end, and when its callback ran. */
 function raceFrames(frames: readonly number[], changes: readonly { time: number; bits: number }[], lag: (frame: number) => number = () => 0) {
   const input = new InputTimeline(); input.rebase(0);
   let accumulated = 0, last = 0, next = 0;
@@ -20,7 +21,7 @@ function raceFrames(frames: readonly number[], changes: readonly { time: number;
     const seen = clock + lag(i);
     while (next < changes.length && changes[next]!.time <= seen) { input.set(changes[next]!.bits, changes[next]!.time); next++; }
     accumulated += Math.min(MAX_FRAME_SECONDS, (clock - last) / 1000); last = clock;
-    while (tickDue(accumulated)) { accumulated -= TICK_SECONDS; const end = clock - accumulated * 1000; ticks.push({ bits: input.tick(end, clock), frame: clock, end, seen }); }
+    while (tickDue(accumulated)) { accumulated -= TICK_SECONDS; const end = clock - accumulated * 1000; ticks.push({ bits: input.tick(end, seen), frame: clock, end, seen }); }
   });
   return ticks;
 }
@@ -99,18 +100,21 @@ test('a key handed over after the frame time but before its callback runs is in 
   const input = new InputTimeline(); input.rebase(0);
   assert.equal(input.tick(TICK_MS * 3, 100), 0);
   input.set(CONTROL.left, 103);
-  assert.equal(input.tick(TICK_MS * 4, 100), CONTROL.left);
+  assert.equal(input.tick(TICK_MS * 4, 108), CONTROL.left);
   // Not a change stamped after the tick's end: that belongs to the next tick.
   const late = new InputTimeline(); late.rebase(0);
   late.set(CONTROL.right, TICK_MS + 5);
   assert.equal(late.tick(TICK_MS, 30), 0);
   assert.equal(late.tick(TICK_MS * 2, 60), CONTROL.right);
-  // At 60 fps with callbacks 0-15 ms after the frames' times: every press held at a callback that runs a tick is raced in it.
+  // At 60 fps with callbacks 0-15 ms after the frames' times: a press held at a callback is raced in that frame's
+  // newest tick, unless that tick ended before the callback ran (then in the next).
   for (let i = 0; i < 200; i++) {
     const frames = Array.from({ length: 60 }, (_, k) => 7 + k * 1000 / 60), lags = frames.map((_, k) => (k * 7.31 + i) % 15);
     const at = 300 + i * 2.37, ticks = raceFrames(frames, press(at, 150), k => lags[k]!);
-    const first = ticks.find(tick => tick.seen >= at)!;
-    assert.ok(first.bits & CONTROL.left, `press at ${at.toFixed(1)}: frame ${first.frame.toFixed(1)} seen ${first.seen.toFixed(1)}`);
+    const seen = ticks.filter(tick => tick.seen >= at), newest = seen.filter(tick => tick.frame === seen[0]!.frame).at(-1)!;
+    const raced = ticks.find(tick => tick.bits & CONTROL.left)!;
+    if (newest.end > newest.seen) assert.equal(raced, newest, `press at ${at.toFixed(1)}: frame ${newest.frame.toFixed(1)} seen ${newest.seen.toFixed(1)}`);
+    else assert.ok(ticks.indexOf(raced) <= ticks.indexOf(newest) + 1, `press at ${at.toFixed(1)}`);
   }
 });
 
@@ -242,10 +246,13 @@ test('taps of other keys do not hold back a steering tap, and a steering key pre
 });
 
 test('both steering ways pressed together and let go together are raced together, never one way alone', () => {
+  const both = CONTROL.left | CONTROL.right;
   // A gamepad read once a frame: nothing, both ways, nothing; the frame that read both ways runs no tick.
-  const ticks = raceFrames([1, 17.7, 34.4, 51.1, 67.8, 84.5, 101.2], [{ time: 17.7, bits: CONTROL.left | CONTROL.right }, { time: 34.4, bits: 0 }]);
-  const steering = ticks.map(tick => tick.bits & (CONTROL.left | CONTROL.right)).filter(bits => bits);
-  assert.deepEqual(steering, [CONTROL.left | CONTROL.right]);
+  const ticks = raceFrames([1, 17.7, 34.4, 51.1, 67.8, 84.5, 101.2], [{ time: 17.7, bits: both }, { time: 34.4, bits: 0 }]);
+  assert.deepEqual(ticks.map(tick => tick.bits & both).filter(bits => bits), [both]);
+  // The chord made again and held: never one way alone either.
+  const again = raceFrames([1, 9, 17, 25, 34, 51, 68], [{ time: 9, bits: both }, { time: 17, bits: 0 }, { time: 25, bits: both }]);
+  assert.ok(again.every(tick => [0, both].includes(tick.bits & both)), again.map(tick => tick.bits).join(' '));
 });
 
 test('at exactly 30 fps the tick ending at a frame takes the keys held then', () => {
@@ -254,12 +261,17 @@ test('at exactly 30 fps the tick ending at a frame takes the keys held then', ()
   assert.equal(ticks.find(tick => tick.bits & CONTROL.left)?.frame, TICK_MS, 'a press at 25 ms is in the frame at 33.3 ms');
 });
 
-test('a late change stamped before a rebase counts as made then, even with later changes waiting', () => {
+test('a late change stamped before a rebase is never a tap, even with later changes waiting', () => {
   // GO at 100 ms; throttle pressed at 110; a countdown tap stamped 90-95 ms is handed over after that.
   const input = new InputTimeline(); input.rebase(0);
   input.rebase(100);
   input.set(CONTROL.throttle, 110); input.set(CONTROL.throttle | CONTROL.left, 90); input.set(CONTROL.throttle, 95);
   assert.equal(input.tick(100 + TICK_MS, 140), CONTROL.throttle);
+  // GO at 100; a gamepad flick left at 109-117 ms, then a keyboard tap stamped 90-95 ms handed over late: the flick races.
+  const flick = new InputTimeline(); flick.rebase(100);
+  assert.equal(flick.tick(100 + TICK_MS, 101), 0);
+  flick.set(CONTROL.left, 109); flick.set(0, 117); flick.set(CONTROL.left, 90); flick.set(0, 95);
+  assert.deepEqual([2, 3].map(k => flick.tick(100 + TICK_MS * k, 200)), [CONTROL.left, 0]);
   // A press stamped exactly at the rebase is the race's: on the manual clock, a tap right after the resuming frame.
   const resumed = new InputTimeline(); resumed.rebase(1000);
   resumed.set(CONTROL.left, 1000); resumed.set(0, 1010);

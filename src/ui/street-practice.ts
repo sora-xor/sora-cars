@@ -231,9 +231,10 @@ export class StreetPractice {
   }
   /** The player's control bits in the newest tick. */
   get controls(): number { return this.#input; }
-  /** One animation frame: `dt` seconds have passed and the loop's clock reads `clock` (ms); each tick takes the keys of
-   * its own time from `input` (input-timeline.ts), and the race runs up to the tick that holds the present (race-clock.ts). */
-  update(dt: number, input: InputTimeline, clock: number): void {
+  /** One animation frame: `dt` seconds have passed, the loop's clock reads `clock` (ms) and the frame runs at `sampled`;
+   * each tick takes the keys of its own time from `input` (input-timeline.ts), and the race runs up to the tick that
+   * holds the present (race-clock.ts). */
+  update(dt: number, input: InputTimeline, clock: number, sampled = clock): void {
     if (!this.#open) return;
     try {
       let raced = dt;
@@ -265,7 +266,7 @@ export class StreetPractice {
         this.#accumulator += raced;
         while (tickDue(this.#accumulator) && this.#phase === 'driving') {
           this.#accumulator -= TICK_SECONDS; this.#previous = this.#current!;
-          const bits = this.#input = this.#playback ? 0 : input.tick(clock - this.#accumulator * 1000, clock);
+          const bits = this.#input = this.#playback ? 0 : input.tick(clock - this.#accumulator * 1000, sampled);
           const state = this.#playback ? this.#playback.step() : this.#session!.step(this.#previous.cars.map((_, slot) => slot === 0 ? bits : this.#bot(this.#previous!, slot)));
           this.#current = state;
           if (!this.#playback) probe({ k: 't', tick: state.tick, bits, p: state.cars[0]!.progressMm, x: state.cars[0]!.lateralMm,

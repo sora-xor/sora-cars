@@ -499,12 +499,14 @@ function padControls(): number {
 }
 function update(dt: number): void {
   elapsed += dt;
+  // When this frame runs: the newest tick takes the keys held then (a frame's callback runs some milliseconds after
+  // its time, and keys handed over meanwhile belong to it, as they did when the loop read the live keys).
+  const sampled = manualClock ? clock : Math.max(clock, performance.now());
   raceMusic.frame();
-  // A gamepad has no events: its changes are read once a frame, when the frame's callback runs (some milliseconds
-  // after the frame's time). Off the road no tick reads the keys.
-  if (view === 'street' || view === 'race' && !spectator) { padBits = padControls(); input.set(keyControls() | padBits, manualClock ? clock : Math.max(clock, performance.now())); }
+  // A gamepad has no events: its changes are read once a frame, when the frame runs. Off the road no tick reads the keys.
+  if (view === 'street' || view === 'race' && !spectator) { padBits = padControls(); input.set(keyControls() | padBits, sampled); }
   else input.rebase(clock);
-  if (view === 'street') { street.update(dt, input, clock); controls = street.controls; const felt = street.takeRumble(); if (felt) rumbleFor(felt); return; }
+  if (view === 'street') { street.update(dt, input, clock, sampled); controls = street.controls; const felt = street.takeRumble(); if (felt) rumbleFor(felt); return; }
   if (view === 'garage' || ['settings', 'history', 'results', 'story', 'cutscene', 'pit', 'shop', 'custom', 'tuning', 'proofs', 'prove', 'soundtrack'].includes(view)) return;
   if (view === 'race') {
     if (spectator) { input.rebase(clock); audio.stopDrive(); return; }
@@ -535,7 +537,7 @@ function update(dt: number): void {
       accumulated -= TICK_SECONDS;
       let row: number[];
       if (replay) { if (!isGarageReplay(replay) && !isDriveReplay(replay)) applyReplayDnf(currentRace, replay); row = replay.inputs[currentRace.tick] ?? []; if (!row.length) { finishSession(); break; } }
-      else { controls = input.tick(clock - accumulated * 1000, clock); row = currentRace.cars.map(c => c.slot === playerSlot ? controls : aiControl(c.slot)); inputs.push(row); }
+      else { controls = input.tick(clock - accumulated * 1000, sampled); row = currentRace.cars.map(c => c.slot === playerSlot ? controls : aiControl(c.slot)); inputs.push(row); }
       const energyBefore = currentRace.cars[playerSlot]!.energy;
       previousTick = copyRace(currentRace);
       advanceRace(row);
@@ -982,5 +984,6 @@ window.render_game_to_text = () => {
     } : {}),
   });
 };
-window.advanceTime = ms => { manualClock = true; const steps = Math.max(1, Math.ceil(ms / (1000 / 60))); for (let i = 0; i < steps; i++) { clock += ms / steps; update(ms / 1000 / steps); } draw(); };
+// Switching to the manual clock carries on from the page's time, so changes already stamped with it stay in order.
+window.advanceTime = ms => { if (!manualClock) clock = Math.max(clock, performance.now()); manualClock = true; const steps = Math.max(1, Math.ceil(ms / (1000 / 60))); for (let i = 0; i < steps; i++) { clock += ms / steps; update(ms / 1000 / steps); } draw(); };
 window.soraCars = { startStreet: () => startStreet(), finishStreetPractice: () => street.finishPractice(), state: () => copyRace(currentRace), startPractice: () => startPractice(), setTrack: chooseTrack, finishPractice: () => { if (view !== 'race' || replay || networkRace || spectator) return; countdown = -1; while (!raceOver()) { const row = currentRace.cars.map(c => c.slot === playerSlot && !driveAI ? botControl(currentRace, c.slot) : aiControl(c.slot)); inputs.push(row); advanceRace(row); } finishSession(); } };
