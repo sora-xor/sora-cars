@@ -15,13 +15,16 @@ import { fillSkyLut, SKY_LUT, type RealLightFrame, type Rgb } from './light-mood
  *
  * Both are rebuilt only when what is seen changes by a visible step (REBUILD_STEP of the sky's own radiance, the light's
  * direction only where a clear sky shows it), and on a moving clock (Tokyo's chapter dawn) at most every REBUILD_GAP
- * seconds unless the step is large: six 512 faces, six 256 faces and a 256 PMREM, about a millisecond. Every object is kept and reused.
+ * seconds unless the step is large: six 512 faces, six 256 faces and a 256 PMREM, about a millisecond, spread over
+ * frames during a race (`update`). Every object is kept and reused.
  */
 const CUBE = 512;
 /** The environment's source cube: the PMREM keeps the 256 size the pipeline's reflections were tuned on (a quarter the filtering). */
 const ENV_CUBE = 256;
 /** A visible step of the sky's radiance (relative), a large one, and the least time between rebuilds for a small one. */
 const REBUILD_STEP = 0.04, REBUILD_LARGE = 0.15, REBUILD_GAP = 0.75;
+/** The lookup's rows a spread rebuild computes per frame (about a quarter of the 2-3 ms the whole lookup takes). */
+const SPREAD_ROWS = 8;
 /** The sun's disc as drawn by default (RealSky.sunCap): 40 is white through any exposure the moods use, a tight glare. */
 export const SUN_CAP = 40;
 /** The lookup row of the haze's upper half: (12 / 31)^2 x 90 degrees, about 13.5 degrees up. */
@@ -77,7 +80,9 @@ vec3 realSky(vec3 dir) {
 }`;
 
 export class RealSky {
-  private readonly lutData = new Float32Array(SKY_LUT.width * SKY_LUT.height * 4);
+  private lutData = new Float32Array(SKY_LUT.width * SKY_LUT.height * 4);
+  /** A spread rebuild's lookup, filled a few rows a frame, then swapped with `lutData`. */
+  private lutNext = new Float32Array(SKY_LUT.width * SKY_LUT.height * 4);
   private readonly lutHalf = new Uint16Array(SKY_LUT.width * SKY_LUT.height * 4);
   private readonly lut = new THREE.DataTexture(this.lutHalf, SKY_LUT.width, SKY_LUT.height, THREE.RGBAFormat, THREE.HalfFloatType);
   readonly uniforms = {
@@ -90,9 +95,17 @@ export class RealSky {
     skySun: { value: new THREE.Vector3() },
     skyGround: { value: new THREE.Vector3() },
   };
-  /** The visible background and the probe's sky: drawn straight into this cube on every rebuild. */
-  readonly background = new THREE.WebGLCubeRenderTarget(CUBE, { type: THREE.HalfFloatType, generateMipmaps: false,
-    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+  /**
+   * The visible background (and the probe's sky) and the one a spread rebuild draws into: they swap when it ends, with
+   * the environment filtered in the same frame, so what is seen and what lights it change together.
+   */
+  private readonly cubes = [0, 1].map(() => {
+    const cube = new THREE.WebGLCubeRenderTarget(CUBE, { type: THREE.HalfFloatType, generateMipmaps: false,
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+    cube.texture.name = 'Real sky background (cube)'; cube.texture.colorSpace = THREE.LinearSRGBColorSpace;
+    return cube;
+  });
+  private front = 0;
   private readonly environmentSource = new THREE.WebGLCubeRenderTarget(ENV_CUBE, { type: THREE.HalfFloatType,
     generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
   private environmentTarget: THREE.WebGLRenderTarget | null = null;
@@ -102,10 +115,16 @@ export class RealSky {
   private readonly environmentCamera: THREE.CubeCamera;
   private readonly material: THREE.ShaderMaterial;
   private lutElevation = NaN;
-  /** The last drawn state (what is seen): rebuild when it moves by a visible step. */
+  /** The last drawn state (what is seen, or a spread rebuild's goal): rebuild when it moves by a visible step. */
   private readonly drawn = new Float32Array(12).fill(NaN);
   private readonly next = new Float32Array(12);
   private lastBuild = -Infinity;
+  /** A rebuild in progress (null: none): its step, the lookup row it has reached, the light's elevation, the sun's disc. */
+  private build: { stage: number; row: number; elevation: number; sun: number } | null = null;
+  /** The frame a spread rebuild started from (the far ground is set again from it once its lookup is complete). */
+  private groundFrame: RealLightFrame | null = null;
+  /** The next rebuild is drawn at once (the first, and after a restored context). */
+  private immediate = true;
   /** Rebuilds so far (inspection). */
   generations = 0;
   /**
@@ -114,13 +133,19 @@ export class RealSky {
    * (arcade 2 by day). A sensor clips the disc to white long before that; capped, the glare stays tight round the sun.
    */
   sunCap = SUN_CAP;
+  /**
+   * A restored WebGL context keeps the cubes' and the environment's targets but not what was drawn into them (three
+   * re-creates them empty): forget the drawn state and any spread rebuild, so the next update draws them all at once.
+   */
+  private readonly restored = () => {
+    this.drawn.fill(NaN); this.lutElevation = NaN; this.lut.needsUpdate = true; this.build = null; this.immediate = true;
+  };
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
+    renderer.domElement.addEventListener?.('webglcontextrestored', this.restored);
     this.lut.name = 'Real sky scatter'; this.lut.colorSpace = THREE.NoColorSpace;
     this.lut.minFilter = this.lut.magFilter = THREE.LinearFilter;
     this.lut.wrapS = this.lut.wrapT = THREE.ClampToEdgeWrapping;
-    this.background.texture.name = 'Real sky background (cube)';
-    this.background.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.material = new THREE.ShaderMaterial({
       name: 'Real sky cube', uniforms: this.uniforms, side: THREE.BackSide,
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
@@ -133,20 +158,29 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     box.frustumCulled = false;
     this.scene.add(box);
     // Kept out of the scene graph: CubeCamera.update places its own faces when it has no parent.
-    this.cubeCamera = new THREE.CubeCamera(0.1, 10, this.background);
+    this.cubeCamera = new THREE.CubeCamera(0.1, 10, this.cubes[0]!);
     this.environmentCamera = new THREE.CubeCamera(0.1, 10, this.environmentSource);
     this.environmentSource.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.pmrem = new THREE.PMREMGenerator(renderer);
   }
 
+  /** The visible background (and the probe's sky). */
+  get background(): THREE.WebGLCubeRenderTarget { return this.cubes[this.front]!; }
   /** The filtered environment (null until the first update). */
   get environment(): THREE.Texture | null { return this.environmentTarget?.texture ?? null; }
+  /** True while a spread rebuild is under way (inspection). */
+  get building(): boolean { return this.build !== null; }
 
   /**
    * This frame's sky from the mood frame and the key's direction. Rebuilds the cube and the environment when what is seen
-   * changed by a visible step; returns true when it did. `now` (s) paces small steps on a moving clock.
+   * changed by a visible step; returns true when a rebuild finished this frame. `now` (s) paces small steps on a moving
+   * clock. The first rebuild (and `force`) draws everything at once; one during a race (Tokyo's chapter dawn, the
+   * weather's cloud, a late route's golden hours) is spread over frames (Codex review #14: the lookup's 2-8 ms of CPU,
+   * twelve cube faces and the filter had landed in one race frame): the lookup SPREAD_ROWS rows a frame, then the
+   * hidden background cube, then the environment's source cube, then the filter and the swap.
    */
   update(frame: RealLightFrame, light: THREE.Vector3, sunVisible: number, force = false, now = performance.now() / 1000): boolean {
+    if (this.build && !force) return this.advance();
     const n = this.next, clear = frame.skyGain * (1 - frame.cloud);
     // What is seen: the clear sky's gain and the light's direction where it shows, the deck, the glow, the sun's disc.
     const shown = clear > 0 || sunVisible > 0 ? 1 : 0;
@@ -156,7 +190,8 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       n[7 + c] = frame.cityGlow[c]! * (1 + frame.cloud);
     }
     n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap;
-    let step = force || !this.environmentTarget || this.drawn[11] !== n[11] ? Infinity : 0;
+    const atOnce = force || this.immediate || !this.environmentTarget;
+    let step = atOnce || this.drawn[11] !== n[11] ? Infinity : 0;
     for (let i = 0; i < 12 && step < Infinity; i++) {
       const a = this.drawn[i]!, b = n[i]!;
       // The direction in radians-ish (a hundredth is the visible step), the radiances relative.
@@ -167,27 +202,64 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     this.drawn.set(n); this.lastBuild = now;
     const elevation = Math.asin(THREE.MathUtils.clamp(light.y, -1, 1));
     // The scatter lookup only where a clear sky or the sun shows it.
-    if (shown && !(Math.abs(elevation - this.lutElevation) < .009)) {
-      this.lutElevation = elevation;
-      fillSkyLut(this.lutData, elevation);
-      for (let i = 0; i < this.lutData.length; i++) this.lutHalf[i] = THREE.DataUtils.toHalfFloat(this.lutData[i]!);
-      this.lut.needsUpdate = true;
-    }
+    const lookup = shown && !(Math.abs(elevation - this.lutElevation) < .009);
+    // The drawing's uniforms (only the cubes read them: the sky on screen is the drawn cube until the swap).
     const u = this.uniforms;
     u.skyLight.value.copy(light).normalize();
     u.skyGain.value = shown ? frame.skyGain : 0;
     u.skyCloud.value = frame.cloud;
     u.skyOvercast.value.fromArray(frame.overcast as unknown as number[]);
     u.skyCityGlow.value.fromArray(frame.cityGlow as unknown as number[]);
-    // The far ground below the horizon: the horizon haze, a little darker.
-    const horizon = this.horizon(frame);
-    u.skyGround.value.set(horizon[0], horizon[1], horizon[2]).multiplyScalar(.55);
     // The sun's disc: about 1.2e5 times the clear sky beside it by day, clipped (`sunCap`); kept under half-float range.
     // Drawn into the background only, after the environment is filtered without it.
     const disc = frame.skyGain * 600, sun = (this.sunCap > 0 ? Math.min(disc, this.sunCap) : disc) * sunVisible;
-    this.draw(sun);
+    if (atOnce) {
+      this.immediate = false; this.build = null;
+      if (lookup) { fillSkyLut(this.lutData, elevation); this.lutElevation = elevation; this.upload(); }
+      this.ground(frame);
+      this.drawCube(this.front, sun); this.drawEnvironmentSource(); this.filterEnvironment();
+      this.generations++;
+      return true;
+    }
+    this.build = { stage: lookup ? 0 : 1, row: 0, elevation, sun };
+    // The far ground below the horizon (from the lookup in use: a new lookup sets it again when it is complete).
+    this.ground(frame);
+    this.groundFrame = frame;
+    return this.advance();
+  }
+
+  /** One step of a spread rebuild; true when it finished (the swap). */
+  private advance(): boolean {
+    const b = this.build;
+    if (!b) return false;
+    if (b.stage === 0) {
+      const to = Math.min(b.row + SPREAD_ROWS, SKY_LUT.height);
+      fillSkyLut(this.lutNext, b.elevation, b.row, to);
+      b.row = to;
+      if (to < SKY_LUT.height) return false;
+      [this.lutData, this.lutNext] = [this.lutNext, this.lutData];
+      this.lutElevation = b.elevation; this.upload();
+      if (this.groundFrame) this.ground(this.groundFrame);
+      b.stage = 1;
+      return false;
+    }
+    if (b.stage === 1) { this.drawCube(1 - this.front, b.sun); b.stage = 2; return false; }
+    if (b.stage === 2) { this.drawEnvironmentSource(); b.stage = 3; return false; }
+    this.filterEnvironment(); this.front = 1 - this.front; this.build = null; this.groundFrame = null;
     this.generations++;
     return true;
+  }
+
+  /** The lookup's half-float copy, uploaded on its next use. */
+  private upload(): void {
+    for (let i = 0; i < this.lutData.length; i++) this.lutHalf[i] = THREE.DataUtils.toHalfFloat(this.lutData[i]!);
+    this.lut.needsUpdate = true;
+  }
+
+  /** The far ground below the horizon: the horizon haze, a little darker. */
+  private ground(frame: RealLightFrame): void {
+    const horizon = this.horizon(frame);
+    this.uniforms.skyGround.value.set(horizon[0], horizon[1], horizon[2]).multiplyScalar(.55);
   }
 
   /**
@@ -203,26 +275,46 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       + frame.cityGlow[c]! * glow) as unknown as Rgb;
   }
 
-  private draw(sun: number): void {
+  /** Runs `draw` into the sky's own targets, leaving the renderer's target, clear, scissor and tone map as they were. */
+  private drawing(draw: (renderer: THREE.WebGLRenderer) => void): void {
     const renderer = this.renderer, previous = renderer.getRenderTarget();
     const face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
     const autoClear = renderer.autoClear, scissor = renderer.getScissorTest();
     const toneMapping = renderer.toneMapping;
     try {
       renderer.autoClear = false; renderer.setScissorTest(false); renderer.toneMapping = THREE.NoToneMapping;
-      this.uniforms.skySun.value.set(0, 0, 0);
-      this.environmentCamera.update(renderer, this.scene);
-      this.environmentTarget = this.pmrem.fromCubemap(this.environmentSource.texture, this.environmentTarget);
-      this.environmentTarget.texture.name = 'Real sky environment (PMREM)';
-      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun);
-      this.cubeCamera.update(renderer, this.scene);
+      draw(renderer);
     } finally {
       renderer.setRenderTarget(previous, face, level);
       renderer.autoClear = autoClear; renderer.setScissorTest(scissor); renderer.toneMapping = toneMapping;
     }
   }
 
+  /** The visible sky (with the sun's disc) into background cube `index`. */
+  private drawCube(index: number, sun: number): void {
+    this.drawing(renderer => {
+      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun);
+      this.cubeCamera.renderTarget = this.cubes[index]!;
+      this.cubeCamera.update(renderer, this.scene);
+    });
+  }
+
+  /** The environment's source: the same sky without the sun's disc (the shadow-casting key carries its light). */
+  private drawEnvironmentSource(): void {
+    this.drawing(renderer => { this.uniforms.skySun.value.set(0, 0, 0); this.environmentCamera.update(renderer, this.scene); });
+  }
+
+  /** The image-based light: the environment's source filtered (PMREM) into the environment target, in place. */
+  private filterEnvironment(): void {
+    this.drawing(() => {
+      this.environmentTarget = this.pmrem.fromCubemap(this.environmentSource.texture, this.environmentTarget);
+      this.environmentTarget.texture.name = 'Real sky environment (PMREM)';
+    });
+  }
+
   dispose(): void {
-    this.lut.dispose(); this.background.dispose(); this.environmentSource.dispose(); this.environmentTarget?.dispose(); this.pmrem.dispose(); this.material.dispose();
+    this.renderer.domElement.removeEventListener?.('webglcontextrestored', this.restored);
+    this.lut.dispose(); for (const cube of this.cubes) cube.dispose(); this.environmentSource.dispose(); this.environmentTarget?.dispose();
+    this.pmrem.dispose(); this.material.dispose();
   }
 }

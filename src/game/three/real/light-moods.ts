@@ -161,10 +161,13 @@ export function twilightScatter(elevation: number, azimuth: number, lightElevati
 const TWILIGHT_ZENITH = 2.1e-4;
 const TWILIGHT_BLUE: Rgb = [0.55, 0.96, 2.7];
 
-/** Fills an RGBA float lookup (SKY_LUT) with skyScatter (and the twilight's multiple scattering) for a light at `lightElevation`. */
-export function fillSkyLut(out: Float32Array, lightElevation: number): Float32Array {
+/**
+ * Fills an RGBA float lookup (SKY_LUT) with skyScatter (and the twilight's multiple scattering) for a light at
+ * `lightElevation`: every row, or rows fromRow..toRow-1 (a rebuild spread over frames, light-sky.ts).
+ */
+export function fillSkyLut(out: Float32Array, lightElevation: number, fromRow = 0, toRow: number = SKY_LUT.height): Float32Array {
   const { width, height } = SKY_LUT;
-  for (let row = 0; row < height; row++) {
+  for (let row = Math.max(fromRow, 0); row < Math.min(toRow, height); row++) {
     const elevation = skyLutElevation(row / (height - 1));
     for (let column = 0; column < width; column++) {
       const azimuth = column / (width - 1) * Math.PI;
