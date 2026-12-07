@@ -56,7 +56,7 @@ export const realCity = realOptions('city', {
   printGlow: 0,
   /** A flood-lit painted board's light (its four or eight lamps on arms over the top edge; times the night's sign level):
    * the board's mean, scene-linear, against a lightbox's signGain. */
-  floodGain: .3,
+  floodGain: .22,
   /** 1: false colours for finding a surface in a frame (glass by room kind, bright when lit; signs by kind; shops; the
    * walls dark). Never on in play. */
   debug: 0,
