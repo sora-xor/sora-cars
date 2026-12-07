@@ -77,7 +77,7 @@ export function decorateRealRail(material: THREE.MeshStandardMaterial): void {
         // Spangle (cm crystals) and white-rust patches (dm) on the zinc; grime on the lower half.
         float rSpangle = soraRGNoise(rW.xz * 31. + rW.y * 17.);
         float rRust = smoothstep(.55, .85, soraRGNoise(vec2(rW.x + rW.z, rW.y * 3.) * 2.3));
-        float rLow = smoothstep(.12, -.12, soraRailLocal.y);
+        float rLow = 1. - smoothstep(-.12, .12, soraRailLocal.y);
         vec3 rGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
         float rUp = smoothstep(.2, .7, rGeo.y);
         float rWet = soraRealWet;

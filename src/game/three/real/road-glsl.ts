@@ -76,7 +76,8 @@ vec2 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
   float r = length(d);
   float radius = life * .3 * cell, width = cell * (.035 + .05 * life);
   float x = (r - radius) / width;
-  float fade = (1. - life) * (1. - life) * fires;
+  // The splash takes a moment to open (no ring at full height on its first frame), then decays.
+  float fade = smoothstep(0., .08, life) * (1. - life) * (1. - life) * fires;
   // Height bump exp(-x^2) moving outward, and a trailing trough: d/dr of A * x * exp(-x^2) form.
   float dh = amplitude * fade * (1. - 2. * x * x) * exp(-x * x) / width;
   return r > 1e-5 ? d / r * dh : vec2(0.);
@@ -84,13 +85,14 @@ vec2 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
 
 /** Rain rings on standing water (two scales), faded where the pixel cannot resolve them. .z: unresolved share. */
 vec3 soraRealRipples(vec2 xz, float footprint) {
-  float rain = soraRealRain * soraRealRippleGain;
-  if (rain <= 0.) return vec3(0.);
+  float rain = soraRealRain, gain = soraRealRippleGain;
+  if (rain <= 0. || gain <= 0.) return vec3(0.);
   float nearKeep = soraRGKeep(footprint, .045), farKeep = soraRGKeep(footprint, .11);
   vec2 slope = vec2(0.);
-  if (nearKeep > 0.) slope += nearKeep * soraRGRingLayer(xz, .42, 3.7, 1.15, .0025, .35 + .55 * rain);
-  if (farKeep > 0.) slope += farKeep * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, .8, .0055, .25 + .5 * rain);
-  return vec3(slope, rain * (1. - .5 * (nearKeep + farKeep)));
+  // Drops per cell from none (a drizzle's first drops) to most cells in a downpour; the option scales their height.
+  if (nearKeep > 0.) slope += nearKeep * soraRGRingLayer(xz, .42, 3.7, 1.15, .0025 * gain, rain * (.55 + .35 * rain));
+  if (farKeep > 0.) slope += farKeep * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, .8, .0055 * gain, rain * (.45 + .3 * rain));
+  return vec3(slope, gain * rain * (1. - .5 * (nearKeep + farKeep)));
 }
 
 /** The asphalt's shallow, stationary undulations (2-15 mm over 0.2-1.6 m) that a water film follows. */
@@ -115,7 +117,8 @@ float soraRealWaterLevel() {
 
 /** World-XZ slope a reflection ray should take on wet ground; gloss is the HDR alpha's 1 - a. */
 vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) {
-  float pooled = smoothstep(.86, .93, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
+  // Standing water (roughness about .05) is glossier than the soaked film over the aggregate (about .1-.13).
+  float pooled = smoothstep(.9, .94, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
   vec3 rings = soraRealRipples(world.xz, footprint);
   return rings.xy * (pooled + .2 * film) + soraRealUndulationSlope(world.xz, footprint) * film;
 }
@@ -126,7 +129,8 @@ vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) {
  */
 vec2 soraRealGroundSlope(vec3 world, float footprint) {
   float level = soraRealWaterLevel();
-  float pooled = smoothstep(level, level + .035, .62 * soraRealBasin(world.xz) + .12);
+  // The material's low-ground score without its wheel tracks and gutter (their average share).
+  float pooled = smoothstep(level, level + .035, .62 * soraRealBasin(world.xz) + .08);
   float film = smoothstep(.28, .7, soraRealWet);
   return soraRealGroundSlope(world, footprint, mix(mix(.2, .8, film), .95, pooled));
 }

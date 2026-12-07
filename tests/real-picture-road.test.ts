@@ -7,6 +7,7 @@ import { configureReal, realOptionDefaults } from '../src/game/three/real/option
 import { StreetPoolField } from '../src/game/three/street-pools';
 import { realGlossFragment } from '../src/game/three/real/gloss';
 import { realGroundSlope } from '../src/game/three/real/ground-detail';
+import { useRealLight } from '../src/game/three/real/frame';
 import { decorateRoadFinish } from '../src/game/three/road-finish';
 
 const renderer = {} as THREE.WebGLRenderer;
@@ -65,12 +66,26 @@ test('ground covers wet only what faces up and keep their own film roughness', (
 test('the ground uniforms follow the game and the live options, clamped', () => {
   realRoadOptions();
   assert.deepEqual(realOptionDefaults().road, REAL_ROAD_DEFAULTS);
-  updateRealGround(.85, 1, 12.5);
+  updateRealGround(.85, 0, 12.5);
   assert.equal(realGroundUniforms.soraRealWet.value, .85);
-  assert.equal(realGroundUniforms.soraRealRain.value, 1);
+  assert.equal(realGroundUniforms.soraRealRain.value, 0);
   assert.equal(realGroundUniforms.soraRealTime.value, 12.5);
+  // Where it rains the road is soaked.
+  updateRealGround(.4, 1, 12.5);
+  assert.deepEqual([realGroundUniforms.soraRealWet.value, realGroundUniforms.soraRealRain.value], [1, 1]);
   updateRealGround(Number.NaN, 4, Number.POSITIVE_INFINITY);
-  assert.deepEqual([realGroundUniforms.soraRealWet.value, realGroundUniforms.soraRealRain.value, realGroundUniforms.soraRealTime.value], [0, 1, 0]);
+  assert.deepEqual([realGroundUniforms.soraRealWet.value, realGroundUniforms.soraRealRain.value, realGroundUniforms.soraRealTime.value], [1, 1, 0]);
+  updateRealGround(Number.NaN, Number.NaN, 0);
+  assert.deepEqual([realGroundUniforms.soraRealWet.value, realGroundUniforms.soraRealRain.value], [0, 0]);
+  // LIGHT's rain in the picture (its object registered with the pipeline) wets the road on a dry race.
+  const light = { exposure: 1, white: new THREE.Vector3(1, 1, 1), bloom: 1, haze: new THREE.Color(), rain: .6 };
+  useRealLight(light);
+  updateRealGround(.3, 0, 0);
+  assert.equal(realGroundUniforms.soraRealRain.value, .6);
+  assert.ok(Math.abs(realGroundUniforms.soraRealWet.value - .75) < 1e-9);
+  light.rain = 0;
+  updateRealGround(.3, 0, 0);
+  assert.equal(realGroundUniforms.soraRealWet.value, .3);
   configureReal('road', { wetBias: -.5, puddles: 0, ripples: .5 });
   updateRealGround(.85, 0, 1);
   assert.ok(Math.abs(realGroundUniforms.soraRealWet.value - .35) < 1e-9);
