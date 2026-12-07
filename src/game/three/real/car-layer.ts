@@ -435,13 +435,14 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
   sceneSamples: 4,
 };
 
-/** GLSL for the export stage: the finished cell back to scene-linear HDR, lamps given real radiance. */
-const EXPORT_FRAGMENT = REAL_GRADE_GLSL + /* glsl */ `
+/** GLSL for the export stage: the finished cell back to scene-linear HDR, lamps given real radiance (exported for tests). */
+export const EXPORT_FRAGMENT = REAL_GRADE_GLSL + /* glsl */ `
 uniform float layerExposure;
 uniform vec2 layerGrade;         // the pipeline's grade before its tone map: contrast, saturation (1, 1 none)
 uniform int layerTone;           // the tone map the cells were finished under: 0 Neutral, 1 ACES, 2 AgX (three's curves)
 uniform vec4 layerLamp;          // x tail radiance, y brake radiance (both at this hour, lampRadiance), z bulb gain, w gain
 uniform vec4 layerBraking[2];    // per mover slot (8): braking 0/1
+uniform vec4 layerCarDepth[2];   // per mover slot (8): the view depth of the car's box centre (m; 0 unknown)
 uniform float layerLampReflect;  // the lamps' radiance for the reflections over the lens's finished radiance
 uniform float layerLampMirror;   // the lens cells as the trace mirrors them while the streak owns their light
 uniform float layerLift;         // the cars' own light over the world's (cars.lift at this hour): car cells but the lamps'
@@ -510,6 +511,12 @@ float layerBrake(int id) {
   int k = slot - (slot / 4) * 4;
   return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
 }
+float layerCarDepthOf(int id) {
+  int slot = clamp(id - 1, 0, 7);
+  vec4 v = layerCarDepth[slot / 4];
+  int k = slot - (slot / 4) * 4;
+  return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
+}
 /** Depth of the body around a glass cell (glazing writes no depth; the world behind it is hidden). */
 float glassDepth(ivec2 cell, int id) {
   float best = 0.;
@@ -538,6 +545,11 @@ void main() {
   float depth = data.w < .5 ? data.x : 0.;
   int kind = id > 0 ? artCarKind(cell) : 0;
   if (id > 0 && depth <= 0.) depth = glassDepth(cell, id);
+  // Codex review 3 #6: no opaque cell of its car within the search (the grid's edge, other cells between): the car's
+  // own depth; with none known the cell stays empty. A covered cell without a depth drew over a rail in front of the
+  // car while bloom, the reflections and the rain took the pixel for the world.
+  if (id > 0 && depth <= 0.) depth = layerCarDepthOf(id);
+  if (depth <= 0.) { outColour = vec4(0.); outRadiance = vec4(0.); outDepth = vec4(0.); return; }
   if (id > 0 && artCarFeature(cell) != 1) { radiance *= layerLift; lit *= layerLift; }
   if (id > 0 && artCarFeature(cell) == 1 && layerLampReflect <= 0.) lit = radiance * layerLampMirror;
   else if (id > 0 && artCarFeature(cell) == 1) {
@@ -669,6 +681,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerLift: { value: 1 }, layerLampMirror: { value: .25 },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+    layerCarDepth: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerGlassReach: { value: 40 },
     layerInhabitants: { value: 1 },
     layerBeads: { value: new THREE.Vector4() },
@@ -774,6 +787,25 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       });
       // Wheels turn and steer, bodies crumple: a margin round the box read with the plan.
       if (!box.isEmpty()) moverBoxes.set(mover, box.expandByScalar(.35));
+    }
+  }
+  /**
+   * Codex review 3 #6: each mover slot's view depth (the centre of its box read with the plan, else its origin) for the
+   * glass cells whose search finds no opaque cell of their car; 0 for an empty slot.
+   */
+  const carCentre = new THREE.Vector3();
+  function feedCarDepths() {
+    const depths = exportUniforms.layerCarDepth.value;
+    for (let i = 0; i < 8; i++) {
+      const mover = movers[i];
+      let depth = 0;
+      if (mover) {
+        const box = moverBoxes.get(mover);
+        if (box) box.getCenter(carCentre); else carCentre.set(0, 0, 0);
+        carCentre.applyMatrix4(mover.matrixWorld).applyMatrix4(layerCamera.matrixWorldInverse);
+        depth = Math.max(-carCentre.z, layerCamera.near);
+      }
+      depths[i >> 2]!.setComponent(i & 3, depth);
     }
   }
   /** Marks the tiles under `bounds` (NDC) padded by `pad` cells; empties `bounds`. */
@@ -898,6 +930,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       readParts(); readBoxes();
       Object.assign(planned, now);
     }
+    feedCarDepths();
     const finish = layerToneAndExposure(renderer.toneMappingExposure);
     exportUniforms.layerExposure.value = finish.frame;
     const grade = layerGrade();
