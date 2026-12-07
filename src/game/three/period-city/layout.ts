@@ -135,6 +135,9 @@ export interface PeriodStreetPlan {
   readonly cedars?: readonly (readonly [number, number])[];
   /** Late autumn: the broadleaf woods along the route turn crimson, orange and gold (autumn-foliage.ts). */
   readonly autumn?: boolean;
+  /** Round 26, the real picture: a city that works late (window-suites.ts LATE_FLOOR): each block lights this share of its
+   * upper rooms (drawn from the range, low and high) by whole floors and long runs. Absent: the rooms' own lit hours. */
+  readonly lateRooms?: readonly [number, number];
   /** The share of fallen leaves that are gold (0 by default), and extra leaves a metre in each kerb drift, up to `until`
    * (progress, m; the route's end by default): the afternoon routes' repaints strew gold among the crimson and pile the
    * kerbs thick, where under the dusk routes' lamp pools gold leaves read as a gold speckle. */
@@ -338,7 +341,10 @@ export function tokyoDistrictAt(sector: number, p: number, side: PeriodSide): Pe
 }
 /** Tokyo's footbridges and the guide signs before Kudanshita, Hanzomon, Kasumigaseki and Otemachi. */
 export const TOKYO_1986_STREET: PeriodStreetPlan = { footbridges: [118, 2530, 5650, 6730], torii: 491,
-  guides: [{ p: 60, sign: 0 }, { p: 1690, sign: 1 }, { p: 3090, sign: 2 }, { p: 5090, sign: 3 }, { p: 6560, sign: 7 }] };
+  guides: [{ p: 60, sign: 0 }, { p: 1690, sign: 1 }, { p: 3090, sign: 2 }, { p: 5090, sign: 3 }, { p: 6560, sign: 7 }],
+  // Kanda's zakkyo floors open at night and Marunouchi's and Kasumigaseki's offices worked late (the real picture): a
+  // block lights 0.6 to all of its upper rooms (the coordinator's 0.45-0.85 put out more rooms than the 98% lit before).
+  lateRooms: [.6, 1] };
 /** Guide signs and footbridges along the Arcade roads. Yokohama's footbridge is France-bashi (1984) at Yamashita-bashi;
  * its freight viaduct is the Yamashita Rinkō line (1965, closed November 1986) along the park's road-side edge. */
 export const ARCADE_1986_STREET: readonly PeriodStreetPlan[] = [

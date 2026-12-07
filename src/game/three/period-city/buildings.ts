@@ -9,7 +9,7 @@ import { poolBays, poolKerb, poolRuns, shopPool, shopPools, type PoolRoad } from
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { isRealPicture } from '../graphics';
 import { REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_VENDING_FRONTS, realCity, realTilePrint } from '../real/city';
-import { suiteRuns, suiteSeed, windowSuites } from './window-suites';
+import { LATE_FLOOR, lateFloorKey, lateRoomRank, lateRoomSeed, lateShare, suiteRuns, suiteSeed, windowSuites } from './window-suites';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
 import { LOBBY_LEVEL, LOBBY_WARMTH, SHOP_TILES, shedSignAbove, shopArt, shopBays, shopTileIndex, type ShopTileSet } from './shop-tiles';
@@ -144,6 +144,11 @@ export function wallSpill(seed: number, kind: number, x0: number, x1: number, y0
     down: side(room ? y0 - room.y0 : 0), up: side(room ? room.y1 - y1 : 0) };
 }
 
+/** The block's late share (window-suites.ts lateShare) for a facade of homes or offices in a city that works late, else -1. */
+function lateRoomsOf(x: Context, f: Facade): number {
+  return x.b.lateRooms && (f.kind === WINDOW_KIND.home || f.kind === WINDOW_KIND.office) ? lateShare(x.b.lateRooms, x.lot.seed) : -1;
+}
+
 /**
  * Storeys of punched or banded windows on the facade plane (z = 0), wall
  * strips left between the openings. `columns` are window centres and widths;
@@ -169,6 +174,8 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
   // target's far towers); most stay lit, as Tokyo's offices worked late.
   const hours = isRealPicture() && realCity.litSpread > 0
     ? 1 + realCity.litSpread * ((hashInts(x.lot.seed, 26, 41) >>> 0) / 4294967296 - .6) : 1;
+  // A city that works late (b.lateRooms, the real picture's Tokyo): its upper rooms lit by floors and runs (LATE_FLOOR).
+  const late = lateRoomsOf(x, f);
   for (let floor = 0; floor < floors.length - 1; floor++) {
     const y0 = floors[floor]!, y1 = floors[floor + 1]!, ws = sillAt(floor), wh = headAt(floor);
     // Offices work late floor by floor: their panes share most of a floor's seed. GFX-CITY-2: and rooms light suite by suite
@@ -195,7 +202,9 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
       } else {
         const own = random();
         const seed = suites ? suiteSeed(x.lot.seed, 401, storey, suites[column]!, floorSeed, own, office) : floorSeed * shared + own * (1 - shared);
-        opening(x, f, a, c, ws, wh, mullions, f.kind, hours === 1 ? seed : Math.min(.999, seed * hours), room);
+        const lit = hours === 1 ? seed : Math.min(.999, seed * hours);
+        opening(x, f, a, c, ws, wh, mullions, f.kind, late >= 0 && ws >= LATE_FLOOR.groundSill
+          ? lateRoomSeed(lit, lateRoomRank(x.lot.seed, 0, lateFloorKey(ws, wh), column, columns.length), late) : lit, room);
         // An air conditioner under some upper windows of the frontage, as the cutscenes hang them under nearly every
         // flat's window (refine round 4); chosen by a hash of the lot, floor and window, so no draw from its streams.
         if (x.detail === 2 && floor > 0 && c - a > 1 && (hashInts(x.lot.seed, floor, column, 61) >>> 0) % 100 < (f.kind === WINDOW_KIND.office ? 8 : 22))
@@ -287,7 +296,7 @@ const LOW_FLANK_GRID: ReadonlySet<PeriodTypology> = new Set(['mansion', 'zakkyo'
 function lowFlankGrid(x: Context, f: Facade, w: number, d: number, h: number, keep: number): void {
   const { b, lot } = x, storeys = Math.max(1, lot.storeys), floor = h / storeys, columns = Math.floor((d - 1.6) / 3);
   if (h < 6 || storeys < 2 || columns < 1) return;
-  const draw = seeded(hashInts(lot.seed, 1986, 983)), shared = f.kind === WINDOW_KIND.office ? .78 : .3;
+  const draw = seeded(hashInts(lot.seed, 1986, 983)), shared = f.kind === WINDOW_KIND.office ? .78 : .3, late = lateRoomsOf(x, f);
   for (const s of [-1, 1] as const) for (let k = 1; k < storeys; k++) {
     const y = k * floor + Math.min(.9, floor * .3), top = Math.min(y + 1.4, (k + 1) * floor - .45, h - .45);
     const floorSeed = draw(), office = f.kind === WINDOW_KIND.office;
@@ -296,7 +305,8 @@ function lowFlankGrid(x: Context, f: Facade, w: number, d: number, h: number, ke
       const z = .8 + (d - 1.6) * (i + .5) / columns, own = draw();
       const seed = suites ? suiteSeed(lot.seed, 403 + s, k, suites[i]!, floorSeed, own, office) : floorSeed * shared + own * (1 - shared);
       if ((keep < 1 && draw() > keep) || top - y < .9) continue;
-      b.window = [seed, f.kind]; b.colour.copy(f.glass);
+      b.window = [late >= 0 ? lateRoomSeed(seed, lateRoomRank(lot.seed, 403 + s, lateFloorKey(y, top), i, columns), late) : seed, f.kind];
+      b.colour.copy(f.glass);
       b.side('glass', s * (w / 2 + .035), z - .65, z + .65, y, top, s);
     }
   }
@@ -367,7 +377,7 @@ interface FlankBoard { readonly side: -1 | 1; readonly z0: number; readonly z1: 
  * after it from `extra` is unchanged.
  */
 function flankGrid(x: Context, f: Facade, w: number, d: number, h: number, board: FlankBoard | null, keep: number): void {
-  const { b, extra } = x, columns = Math.floor((d - 1.6) / 3.4), shared = f.kind === WINDOW_KIND.office ? .78 : .3;
+  const { b, extra } = x, columns = Math.floor((d - 1.6) / 3.4), shared = f.kind === WINDOW_KIND.office ? .78 : .3, late = lateRoomsOf(x, f);
   if (h < 10 || columns < 1) return;
   for (const s of [-1, 1] as const) {
     const own = s === board?.side, draw = own ? seeded(hashInts(x.lot.seed, 1986, 977)) : extra;
@@ -379,7 +389,8 @@ function flankGrid(x: Context, f: Facade, w: number, d: number, h: number, board
         const seed = suites ? suiteSeed(x.lot.seed, 407 + s, floor, suites[i]!, floorSeed, mine, office) : floorSeed * shared + mine * (1 - shared);
         if (keep < 1 && draw() > keep) continue;
         if (own && z + .7 > board!.z0 - .4 && z - .7 < board!.z1 + .4 && y + 1.4 > board!.y0 - .5 && y < board!.y1 + .5) continue;
-        b.window = [seed, f.kind]; b.colour.copy(f.glass);
+        b.window = [late >= 0 ? lateRoomSeed(seed, lateRoomRank(x.lot.seed, 407 + s, lateFloorKey(y, y + 1.4), i, columns), late) : seed, f.kind];
+        b.colour.copy(f.glass);
         b.side('glass', s * (w / 2 + .035), z - .7, z + .7, y, y + 1.4, s);
       }
     }
