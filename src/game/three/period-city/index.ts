@@ -21,6 +21,8 @@ import { setAutumnFoliage } from '../autumn-foliage';
 import { floraMeshes } from './flora';
 import { isRealPicture } from '../graphics';
 import { realCity } from '../real/city';
+import { countAttachments } from './attachments';
+export { periodCityAttachments } from './attachments';
 
 export { setPeriodCityLampHeads, setPeriodCityLighting } from './materials';
 export { MovingFarLights } from './far-lights';
@@ -93,6 +95,8 @@ export class PeriodCity {
   constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string, shopfrontsUrl?: string,
     spriteLadderUrl?: string, shopfrontsDayUrl?: string, spriteLadder2Urls?: readonly string[], shopPeopleUrl?: string) {
     this.group.name = 'SORA period city (Tokyo 1986)';
+    // Round 26: every chunk attached or detached counts (attachments.ts; the car layer's hide plan compares it).
+    countAttachments(this.group);
     this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl);
     this.people = new PeriodPeople(spritesUrl, spriteLadderUrl, spriteLadder2Urls);
     if (!shopfrontsUrl) shopArt.value = 0;
