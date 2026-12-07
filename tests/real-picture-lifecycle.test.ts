@@ -166,3 +166,26 @@ test('disposing a world ends its warm-up\'s wait for a program its lost context 
   } finally { recovered = true; }
   offline(); await settled();
 });
+
+test('disposing a real world lets go of its published frame: its camera and cars, and through them its scene (review 3 #5)', async t => {
+  quiet(t);
+  life.setDrawablePictures(null); harness.layouts = () => true;
+  life.setPicture('real');
+  const real = build();
+  assert.ok(real.realPicture);
+  // As draw() publishes the frame every real frame (real/frame.ts).
+  const publish = (world: World) => life.publishRealFrame({ camera: world.camera, view: 'chase', time: 1, cars: world.cars.map((model: World) => model.group),
+    playerSlot: 0, rain: 0, wetness: 0, night: 1, reset: false }, [{ lens: new THREE.Vector3() }], new THREE.Color(), 1);
+  publish(real);
+  assert.equal(life.realFrame.cars[0]!.parent, real.scene);
+  // A pixel world going does not touch the real world's frame.
+  life.setPicture('pixel');
+  build().dispose();
+  assert.equal(life.realFrame.camera, real.camera);
+  real.dispose();
+  assert.equal(life.realFrame.camera, null);
+  assert.deepEqual(life.realFrame.cars, []);
+  assert.deepEqual(life.realFrame.lamps, []);
+  assert.equal(life.realFrame.reset, true, 'the next real world starts its history afresh');
+  offline(); await settled();
+});

@@ -12,7 +12,7 @@ import { createCarModel, type CarModel } from './car';
 import { createBuilding, createApartment, createTree, createStreetLamp, createSign, setFloweringCrown, setSignGlow, setWindowLights } from './scenery';
 import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } from './cinematic';
 import { createPixelArtPass } from './pixel-art/pass';
-import { publishRealFrame } from './real/frame';
+import { publishRealFrame, releaseRealFrame } from './real/frame';
 import { createRealPass, type RealPass } from './real/pass';
 import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
 import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
@@ -1363,6 +1363,7 @@ export class RaceWorld {
     // published camera): put them back as switching away in place does (real/light.ts release), or the next world,
     // pixel or clean, draws its walls and pavements under the real picture's light.
     this.realRig?.release(this.scene, null, this.paintedSky);
+    releaseRealFrame(this.camera);
     try { this.localCarReflections.dispose(); this.realPass?.dispose(); this.realRig?.dispose(); } finally {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
