@@ -891,6 +891,8 @@ export class RaceWorld {
       output.dataset.lightingAsset = 'detailed';
     }, undefined, error => { output.dataset.lightingAsset = 'failed'; console.error('Dusk lighting failed to load.', error); });
     this.scene.fog = this.fog;
+    // The real picture draws with its own air (haze and ground mist), in place before the shader warm-up compiles.
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.useAir(this.scene);
     // The shadow map, reflection face and pixel-art pass share the world matrices placed by draw().
     this.scene.matrixWorldAutoUpdate = false;
     this.scene.add(this.fill, this.keyLight, this.keyLight.target, this.road);

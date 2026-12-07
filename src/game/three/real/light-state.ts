@@ -11,7 +11,8 @@ import { useRealLight } from './frame';
  * - ROAD / NATURE / CARS: `rain` is the rain falling IN THE PICTURE (the race's weather, or the mood's own rainy night),
  *   `wet` the road's wetness, `night` 0 day .. 1 night, `cloud` 0 clear .. 1 overcast.
  * - Everyone: `lamps` the street-lamp fixture LIGHT calibrated this frame (colour at unit luminance and intensity in cd),
- *   `fog` the haze colour (linear radiance) and its exp2 density.
+ *   `fog` the haze colour (linear radiance), its exp2 density and the ground mist under it (the scene's fog draws both;
+ *   a shader of your own with `fog: false` can use `airTransmittance` from real/light-fog.ts).
  */
 const fog = new THREE.Color(0, 0, 0);
 export const realLight = {
@@ -27,6 +28,8 @@ export const realLight = {
   /** The same colour under the pipeline's name for it. */
   haze: fog,
   fogDensity: 0,
+  /** The ground mist's density at the ground (1/m; scale height 6 m, real/light-fog.ts airTransmittance). */
+  mist: 0,
   lamps: { colour: new THREE.Color(1, 0.56, 0.2), intensity: 900, halo: 1 },
   /** Increments every frame the real picture's light is applied (consumers can tell a stale snapshot). */
   frame: 0,

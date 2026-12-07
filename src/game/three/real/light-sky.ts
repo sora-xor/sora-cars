@@ -5,8 +5,9 @@ import { fillSkyLut, SKY_LUT, type RealLightFrame, type Rgb } from './light-mood
  * The real picture's sky (round 26, LIGHT): one radiance function, drawn three ways from the same numbers so what is
  * seen agrees with what lights and reflects:
  *
- * 1. an equirectangular HDR image (1024 x 512, linear) that is the scene's visible background and what the local cube
- *    probe (reflections.ts) captures for the sky;
+ * 1. an equirectangular HDR image (1024 x 512, linear), copied into a cube (`background`) that is the scene's visible
+ *    background and what the local cube probe (reflections.ts) captures for the sky. The copy is ours: three converts an
+ *    equirect background into a cube once per texture and never again, so a rebuilt sky would never reach the screen;
  * 2. a PMREM filtered from that image: the scene environment (image-based light on every material, the car paint's and
  *    glass's sky, and the pipeline's fallback where screen-space reflections miss);
  * 3. (clear nights) the stars and the moon are left to a later overlay; overcast and rainy skies need none.
@@ -75,6 +76,9 @@ export class RealSky {
     type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
     minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
   });
+  /** The visible background: the image as a cube, recopied on every rebuild. */
+  readonly background = new THREE.WebGLCubeRenderTarget(EQUIRECT.height, { type: THREE.HalfFloatType, generateMipmaps: false,
+    minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
   private environmentTarget: THREE.WebGLRenderTarget | null = null;
   private readonly pmrem: THREE.PMREMGenerator;
   private readonly scene = new THREE.Scene();
@@ -94,6 +98,7 @@ export class RealSky {
     this.image.texture.name = 'Real sky radiance (equirect)';
     this.image.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.image.texture.mapping = THREE.EquirectangularReflectionMapping;
+    this.background.texture.name = 'Real sky background (cube)';
     this.material = new THREE.ShaderMaterial({
       name: 'Real sky equirect', uniforms: this.uniforms,
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
@@ -174,6 +179,7 @@ void main() {
       renderer.autoClear = false; renderer.setScissorTest(false); renderer.toneMapping = THREE.NoToneMapping;
       renderer.setRenderTarget(this.image);
       renderer.render(this.scene, this.camera);
+      this.background.fromEquirectangularTexture(renderer, this.image.texture);
       this.environmentTarget = this.pmrem.fromEquirectangular(this.image.texture, this.environmentTarget);
       this.environmentTarget.texture.name = 'Real sky environment (PMREM)';
     } finally {
@@ -183,6 +189,6 @@ void main() {
   }
 
   dispose(): void {
-    this.lut.dispose(); this.image.dispose(); this.environmentTarget?.dispose(); this.pmrem.dispose(); this.material.dispose();
+    this.lut.dispose(); this.image.dispose(); this.background.dispose(); this.environmentTarget?.dispose(); this.pmrem.dispose(); this.material.dispose();
   }
 }

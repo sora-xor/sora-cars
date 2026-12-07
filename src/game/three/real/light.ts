@@ -6,10 +6,13 @@ import { RealSky } from './light-sky';
 import { RealHalos } from './light-halos';
 import { RealRain, type RainLight } from './rain';
 import { RealStars } from './light-stars';
+import { installRealFog, RealFog, realFogInstalled } from './light-fog';
+import { isRealPicture } from '../graphics';
 import { giFade, worldGi } from '../world-gi';
 import { setSignGlow, setWindowLights } from '../scenery';
 import { setShopfrontGlow } from '../shopfronts';
 import { setPeriodCityLighting } from '../period-city';
+import { shopPoolLight } from '../period-city/shop-light';
 
 /**
  * The real picture's light rig (round 26, LIGHT). `RaceWorld.draw` runs the old mood machinery for every picture and,
@@ -41,6 +44,8 @@ export const lightOptions = realOptions('light', {
   rainDraw: 1, rainGain: 1, wind: 2.2,
   /** Stars and moon on clear nights (multiplier; 0 off). */
   stars: 1,
+  /** Ground mist (real/light-fog.ts) multiplier; 0 none (the haze alone), -1 three's own exp2 fog (A/B). */
+  mist: 1,
 });
 /** The rain's brightness per unit lamp light (tuned against the target: streaks in front of lamps and lit shops). */
 const RAIN_GAIN = 0.02;
@@ -86,7 +91,7 @@ export interface RealLightApply extends RealLightInput {
 }
 
 /** Defaults we override on shared objects, restored by `release`. */
-interface Saved { giFill: THREE.Vector3; paintedSky: boolean }
+interface Saved { giFill: THREE.Vector3; paintedSky: boolean; shopPool: THREE.Vector4 }
 
 /** The analytic light layout (world-gi.ts giSpotLevel) the real picture uses: every lamp pool and shop spill drawn by the
  * world-space street-pools field, none as a three.js spot light; null leaves world.ts's own choice. */
@@ -97,6 +102,10 @@ export class RealLighting {
   readonly halos = new RealHalos();
   readonly rain = new RealRain();
   readonly stars = new RealStars();
+  /** The scene's fog while the real rig draws: haze and ground mist (real/light-fog.ts). */
+  readonly air = new RealFog();
+  /** The fog the air replaced (world.ts's FogExp2), put back by `release`. */
+  private replacedFog: THREE.Scene['fog'] | undefined;
   private readonly rainLights: RainLight[] = Array.from({ length: 16 }, () => ({ position: new THREE.Vector3(), colour: new THREE.Color(), intensity: 0 }));
   private rainLightCount = 0;
   private readonly rainAmbient = new THREE.Color();
@@ -114,6 +123,21 @@ export class RealLighting {
     scene.add(this.halos.mesh, this.rain.mesh, this.stars.mesh);
     // With the visible sky (layer 1: the race camera's, not the reflection probe's).
     this.stars.mesh.layers.set(1);
+    if (isRealPicture()) installRealFog();
+  }
+
+  /**
+   * Makes the air (haze and ground mist) the scene's fog. world.ts calls this once its own fog is in place, before any
+   * program compiles, so the shader warm-up builds the real picture's programs; `apply` keeps it there every frame.
+   */
+  useAir(scene: THREE.Scene): void {
+    installRealFog();
+    if (!realFogInstalled() || lightOptions.mist < 0) {
+      if (this.replacedFog !== undefined && scene.fog === this.air) scene.fog = this.replacedFog;
+      this.replacedFog = undefined;
+      return;
+    }
+    if (scene.fog !== this.air) { this.replacedFog = scene.fog; scene.fog = this.air; }
   }
 
   apply(input: RealLightApply, targets: RealLightTargets): void {
@@ -122,7 +146,7 @@ export class RealLighting {
     this.rainLightCount = 0;
     if (!(o.rig > 0)) return;
     const { scene, keyLight, fill, fog } = targets;
-    if (!this.saved) this.saved = { giFill: worldGi.fill.value.clone(), paintedSky: false };
+    if (!this.saved) this.saved = { giFill: worldGi.fill.value.clone(), paintedSky: false, shopPool: shopPoolLight.value.clone() };
     const frame = this.frame = realLightFrame(input, { rain: o.rain >= 0 ? o.rain : undefined, cloud: o.cloud >= 0 ? o.cloud : undefined });
     const set = (colour: THREE.Color, rgb: Rgb, gain = 1) => colour.setRGB(rgb[0] * gain, rgb[1] * gain, rgb[2] * gain, THREE.LinearSRGBColorSpace);
 
@@ -141,7 +165,7 @@ export class RealLighting {
       this.sky.update(frame, this.skyDirection, sunVisible);
       this.moonDirection.copy(this.skyDirection);
       if (!this.saved.paintedSky) { targets.paintedSky.setEnabled(false); this.saved.paintedSky = true; }
-      scene.background = this.sky.image.texture;
+      scene.background = this.sky.background.texture;
       scene.backgroundIntensity = 1;
       scene.environment = this.sky.environment ?? scene.environment;
       scene.environmentIntensity = frame.environment * o.environment;
@@ -151,6 +175,9 @@ export class RealLighting {
     const horizon = this.sky.horizon(frame);
     set(fog.color, horizon);
     fog.density = frame.fogDensity * o.fog;
+    // The air the scene draws with: the same haze, and the mist lying along the ground.
+    this.useAir(scene);
+    this.air.color.copy(fog.color); this.air.haze = fog.density; this.air.mist = frame.mist * Math.max(o.mist, 0) * o.fog;
 
     // Street lamps: one fixture, one radiance. The pool (analytic field), the bounce, the halo all scale from it.
     const lampIntensity = frame.lampIntensity * o.lamps;
@@ -166,6 +193,10 @@ export class RealLighting {
       set(light.color, frame.shopColour);
       light.intensity *= frame.shopIntensity * o.shops;
     }
+    // The city's pavement pools before the lit fronts (CITY's shop-light.ts; F2: calibrated here): light at the facade,
+    // its fall toward the kerb, the curb face's share. Their ends' fade stays CITY's.
+    const pool = shopPoolLight.value;
+    pool.set(frame.shopPool * o.shops, frame.shopPoolFall, this.saved.shopPool.z, frame.shopPoolKerb);
     // Lit rooms, shop diffusers and signs: the brightest large areas of a night photograph.
     const gain = frame.windowGain * o.windows;
     setWindowLights(frame.windowsUpper, frame.windowsGround, gain, frame.windowCool);
@@ -204,7 +235,7 @@ export class RealLighting {
     realLight.white.set(white[0], white[1], white[2]).lerp(new THREE.Vector3(1, 1, 1), 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
     realLight.bloom = Math.min(1, frame.bloom);
     realLight.rain = frame.rain; realLight.wet = input.wet; realLight.night = frame.night; realLight.cloud = frame.cloud;
-    realLight.fog.copy(fog.color); realLight.fogDensity = fog.density;
+    realLight.fog.copy(fog.color); realLight.fogDensity = fog.density; realLight.mist = this.air.mist;
     set(realLight.lamps.colour, frame.lampColour); realLight.lamps.intensity = lampIntensity; realLight.lamps.halo = frame.lampHalo * o.halos;
     realLight.frame++;
   }
@@ -229,8 +260,13 @@ export class RealLighting {
    */
   release(scene: THREE.Scene, hdr: THREE.Texture | null, paintedSky: { setEnabled(enabled: boolean): void }): void {
     this.halos.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false; this.frame = null;
+    if (this.replacedFog !== undefined) {
+      if (scene.fog === this.air) scene.fog = this.replacedFog;
+      this.replacedFog = undefined;
+    }
     if (!this.saved) return;
     worldGi.fill.value.copy(this.saved.giFill);
+    shopPoolLight.value.copy(this.saved.shopPool);
     if (this.saved.paintedSky) paintedSky.setEnabled(true);
     scene.background = hdr ?? new THREE.Color('#202449');
     scene.environment = hdr;
