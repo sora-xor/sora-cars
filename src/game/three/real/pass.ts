@@ -429,9 +429,15 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
         this.needsUpdate = wanted;
         if (moving.length > 0) draw.call(this, moving, scene, shadowView);
         if (staticLights.length === 0) return;
-        // The static lights' own maps: the moving casters alone (the static ones held back), every frame.
+        // The static lights' own maps: the moving casters alone (the static ones held back), every frame. Only what is
+        // still on the static layer is held back: the list is found again every two seconds, and a caster taken off the
+        // layer (LIGHT's stillPlants off) has already left the cached map (review 3 #15: its shadow vanished meanwhile).
         for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
-        for (let i = 0; i < staticCasters.length; i++) { staticCasting[i] = staticCasters[i]!.castShadow; staticCasters[i]!.castShadow = false; }
+        for (let i = 0; i < staticCasters.length; i++) {
+          const caster = staticCasters[i]!;
+          staticCasting[i] = caster.castShadow;
+          if (isStaticCaster(caster)) caster.castShadow = false;
+        }
         this.needsUpdate = wanted;
         try { draw.call(this, staticLights, scene, shadowView); } finally {
           for (let i = 0; i < staticCasters.length; i++) staticCasters[i]!.castShadow = staticCasting[i]!;

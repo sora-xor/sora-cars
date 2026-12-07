@@ -123,7 +123,8 @@ test('the static map is due after a same-count refill and after count changes th
 test('the pass holds the static casters back from a static light\'s map and merges its cached depth after', async () => {
   const pass = await readFile(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
   assert.match(pass, /staticCache\.drawStatic\(staticDue, due => \{ this\.needsUpdate = wanted; draw\.call\(this, due, scene, staticView\); \}\);/);
-  assert.match(pass, /staticCasters\[i\]!\.castShadow = false; \}\s+this\.needsUpdate = wanted;\s+try \{ draw\.call\(this, staticLights, scene, shadowView\); \}/);
+  // Only what is still on the static layer (review 3 #15).
+  assert.match(pass, /if \(isStaticCaster\(caster\)\) caster\.castShadow = false;\s+\}\s+this\.needsUpdate = wanted;\s+try \{ draw\.call\(this, staticLights, scene, shadowView\); \}/);
   assert.match(pass, /finally \{ shadows\.render = draw; \}\s+\/\/ Then their cached static depth, merged where it is nearer\.\s+if \(staticLights\.length > 0\) staticCache\.merge\(staticLights\);/);
   const shadows = await readFile(new URL('../src/game/three/real/shadows.ts', import.meta.url), 'utf8');
   // The merge keeps the nearer depth and never touches colour.
