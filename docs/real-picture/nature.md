@@ -65,7 +65,15 @@ a lamp among the clusters lights each cluster's near side whichever way the crow
 crown in bloom (density 1.4 for 3.2), and they take the world's bounce fill (`world-gi.ts`, `blossomFill` 4, less inside
 the crown), so a cherry away from a lamp still reads as dim grey-pink blossom. Their albedo is lifted over the
 photograph's (`blossomAlbedo` 1.3, short of white) and the lamp's light on them is six times the leaves'
-(`blossomLamp` 6): the clusters by a lamp head glow pale and warm, the limbs inside stay wet and black. Maples carry
+(`blossomLamp` 6): the clusters by a lamp head glow pale and warm, the limbs inside stay wet and black. The lamps' and
+the fill's light on petals has its own share, `blossomSpill` .5 (both are nothing by day, so a day frame is unchanged):
+at 1 the cherries at tokyo:0:0.25 stood near-white and flat, brighter than the lit shop fronts and the lamp's halo
+(crown luma 137 by the lamp against 68 now; a lit upper window's p95 is 177, the crown's 139). Light that reaches a petal
+through the crown has passed other petals and takes their colour again (`blossomRose` 1; 0 the old even colour): the
+lamp's light by how much of it came through the crown, the fill everywhere (a cluster's petals light each other), at
+its brightness on the crown's shell and darker inside it, and less on the crown's top, which faces the dark sky. So the
+lamp side is pale warm pink and the far side and the inside fall to dusky rose, not the grey-mauve of the cool fill on
+pale pink (LIGHT, output/r26/light/blossom/sheet-blossom.png). Maples carry
 620 small cards (.34-.52 m), each its own depth of crimson to scarlet, on a slender grey trunk (radius .18 of the
 template's; beech .26, oak .3).
 
@@ -136,7 +144,7 @@ flora templates and materials) are kept per picture.
 
 `window.__soraReal.configure('nature', { ... })`: `lampLeaves`, `lampGain`, `translucency`, `crownDark`, `spotShare`,
 `ambient`, `wind`, `wetSheen`, `leafCutoff`, `treeScale` (build time), `water`, `waterWind`, `waterBody`, `rock`,
-`floor`, `litterTone`, `litterColour`, `blossomLamp`, `blossomFill`, `blossomAlbedo`, `spill`, `spillInside`,
+`floor`, `litterTone`, `litterColour`, `blossomLamp`, `blossomFill`, `blossomAlbedo`, `blossomSpill`, `blossomRose`, `spill`, `spillInside`,
 `floraLamps`, `leafColour`, `crownShade`.
 
 ## Cost

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { realOptions } from './options';
 import { realLight } from './light-state';
-import { realLightFrame, whiteBalance, type RealLightFrame, type RealLightInput, type Rgb } from './light-moods';
+import { realLightFrame, realRoadWetness, whiteBalance, type RealLightFrame, type RealLightInput, type Rgb } from './light-moods';
 import { RealSky, SUN_CAP } from './light-sky';
 import { RealHalos } from './light-halos';
 import { RAIN_LIGHTS, RealRain, type RainLight } from './rain';
@@ -17,9 +17,11 @@ import { streetLampProfile } from '../street-pools';
 
 /**
  * A 1986 halogen low beam at this scene's scale (a street lamp of a few hundred: some half of the real candela): about
- * 1,500 cd across the beam toward the road ahead, and a tenth of it by day (lights on in the rain and under trees).
+ * 1,500 cd across the beam toward the road ahead. By day the scale is the sun's: the same beam (about 15,000 real cd) is
+ * some 0.4 cd beside a sun of 2.6, a share of 3e-4 (lights on in the rain and under trees). A tenth (150 cd) put a pool
+ * brighter than sunlight on the rail and road beside the car (Yokohama's chapter 14 by day, nara-1986 at 0:0.5).
  */
-const HEAD_LAMP_CD = 1500, HEAD_LAMP_DAY = 0.1;
+const HEAD_LAMP_CD = 1500, HEAD_LAMP_DAY = 3e-4;
 /**
  * The real picture's light rig (round 26, LIGHT). `RaceWorld.draw` runs the old mood machinery for every picture and,
  * while the real picture draws, calls `apply` once after it: this overrides the key, fill, environment, fog, sky, lamp
@@ -78,6 +80,17 @@ export const lightOptions = realOptions('light', {
   mist: 1,
   /** The overcast deck's and the city glow's radiance (multiplier; tuning). */
   deck: 1,
+  /** The clear sky's radiance (multiplier on the mood's skyGain; tuning, A/B). */
+  skyGain: 1,
+  /** Broken cloud below half cover (1: cumulus by day, lit undersides at dusk), or the even blend toward the deck (0; A/B). */
+  clouds: 1,
+  /**
+   * The key's shadows (0..1; -1 leaves world.ts's): full, as a photograph's, since the real sky's own light is what fills
+   * them. world.ts opens them to .55-.88 in a late-day route's golden hours for the painted art, which has no sky light.
+   */
+  shadow: 1,
+  /** The road's wetness as the photograph's (1: a clear moonlit night's road is dry); 0 keeps world.ts's (A/B). */
+  dryRoad: 1,
   /** The sun's disc as drawn (scene-linear before exposure: a sensor's clip; 0 the physical disc, A/B). */
   sunDisc: SUN_CAP,
 });
@@ -217,12 +230,14 @@ export class RealLighting {
       const k = Math.max(o.deck, 0), scale = (c: Rgb): Rgb => [c[0] * k, c[1] * k, c[2] * k];
       frame = { ...frame, overcast: scale(frame.overcast), cityGlow: scale(frame.cityGlow) };
     }
+    if (o.skyGain !== 1) frame = { ...frame, skyGain: frame.skyGain * Math.max(o.skyGain, 0) };
     this.frame = frame;
     const set = (colour: THREE.Color, rgb: Rgb, gain = 1) => colour.setRGB(rgb[0] * gain, rgb[1] * gain, rgb[2] * gain, THREE.LinearSRGBColorSpace);
 
     // Key (sun or moon through the air) and the hemisphere fill.
     set(keyLight.color, frame.keyColour);
     keyLight.intensity = frame.keyIntensity;
+    if (o.shadow >= 0) keyLight.shadow.intensity = Math.min(o.shadow, 1);
     set(fill.color, frame.fillSky); set(fill.groundColor, frame.fillGround);
     fill.intensity = frame.fillIntensity * o.fill;
 
@@ -232,7 +247,7 @@ export class RealLighting {
       const k = input.keyDirection, azimuth = Math.atan2(k.z, k.x), e = frame.skyElevation;
       this.skyDirection.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
-      this.sky.sunCap = Math.max(o.sunDisc, 0);
+      this.sky.sunCap = Math.max(o.sunDisc, 0); this.sky.broken = o.clouds > 0 ? 1 : 0;
       this.sky.update(frame, this.skyDirection, sunVisible);
       this.moonDirection.copy(this.skyDirection);
       if (!this.saved.paintedSky) { targets.paintedSky.setEnabled(false); this.saved.paintedSky = true; }
@@ -337,7 +352,10 @@ export class RealLighting {
     realLight.exposure = frame.exposure * o.exposure;
     realLight.white.set(white[0], white[1], white[2]).lerp(new THREE.Vector3(1, 1, 1), 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
     realLight.bloom = Math.min(1, frame.bloom);
-    realLight.rain = frame.rain; realLight.wet = input.wet; realLight.night = frame.night; realLight.cloud = frame.cloud;
+    // The photograph's road: world.ts's damp at the hour's share (a clear moonlit night's road is dry), wet by any rain.
+    // world.ts hands it to ROAD's film and CARS' lamp tracks in the real picture.
+    realLight.rain = frame.rain; realLight.wet = o.dryRoad > 0 ? realRoadWetness(input.wet, input.weather, frame) : Math.max(input.wet, Math.min(1, 1.25 * frame.rain));
+    realLight.night = frame.night; realLight.cloud = frame.cloud;
     realLight.fog.copy(fog.color); realLight.fogDensity = fog.density; realLight.mist = this.air.mist;
     set(realLight.lamps.colour, frame.lampColour); realLight.lamps.intensity = lampIntensity; realLight.lamps.halo = frame.lampHalo * o.halos;
     realLight.frame++;

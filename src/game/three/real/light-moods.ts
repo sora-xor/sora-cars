@@ -242,6 +242,12 @@ export interface RealLightFrame {
   readonly diffuser: number; readonly signs: number;
   /** The world bounce fill's colour and its share of the old pixel-art fill. */
   readonly giFill: Rgb; readonly giFillShare: number;
+  /**
+   * The share of world.ts's damp road (its painted wetness before the weather) a photograph of this hour keeps: 0 a dry
+   * road (a clear moonlit night's), 1 world.ts's own. Rain, the race's or the mood's, wets it whatever the share
+   * (`realRoadWetness`).
+   */
+  readonly damp: number;
   /** The camera: exposure bias (linear, times the pipeline's base) and white balance (per-channel, luminance-neutral). */
   readonly exposure: number; readonly white: Rgb;
   /** The pipeline's glare share (wet air and rain scatter more of each lamp into its halo). */
@@ -258,7 +264,7 @@ interface MoodKey {
   readonly shopPool: number; readonly shopPoolFall: number; readonly shopPoolKerb: number;
   readonly windowsUpper: number; readonly windowsGround: number; readonly windowGain: number; readonly windowCool: number;
   readonly diffuser: number; readonly signs: number;
-  readonly giFill: Rgb; readonly giFillShare: number;
+  readonly giFill: Rgb; readonly giFillShare: number; readonly damp: number;
   readonly exposure: number; readonly kelvin: number; readonly bloom: number;
 }
 
@@ -282,14 +288,16 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
     // The city's own bounce on every wall and crown away from the lamps (its lit rooms, signs and lamps off the street
     // and the deck): dark, never black, the tile grid readable as the target's (its unlit walls sample sRGB 30-45, about
     // .04-.056 through the pipeline: a quarter-albedo tile under some .12 of fill with the deck's own light).
-    giFill: [0.075, 0.08, 0.095], giFillShare: 1, exposure: 1, kelvin: 4300, bloom: 1,
+    giFill: [0.075, 0.08, 0.095], giFillShare: 1, damp: 1, exposure: 1, kelvin: 4300, bloom: 1,
   },
   mountain: {
     cloud: 0.15, rain: 0, key: 0.05, fill: 0.012, fillSky: [0.55, 0.65, 0.95], fillGround: [0.3, 0.3, 0.3],
     skyGain: 2, overcast: [0.006, 0.007, 0.01], cityGlow: [0.004, 0.0035, 0.0035],
     fogDensity: 0.0016, mist: 0.005, lamp: 'mercury', lampIntensity: 480, halo: 0.6, shop: 1, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     windowsUpper: 0.55, windowsGround: 0.85, windowGain: 2.6, windowCool: 0.2, diffuser: 3, signs: 0.5,
-    giFill: [0.025, 0.03, 0.05], giFillShare: 0.3, exposure: 1.05, kelvin: 4800, bloom: 0.7,
+    // A clear, dry night under the moon: no rain has fallen, so the road is dry (world.ts's damp .6 is the pixel art's
+    // painted sheen; it gave the arcade's moonlit mountain full mirror tail-lamp tracks).
+    giFill: [0.025, 0.03, 0.05], giFillShare: 0.3, damp: 0, exposure: 1.05, kelvin: 4800, bloom: 0.7,
   },
   harbor: {
     cloud: 0.8, rain: 0, key: 0.01, fill: 0.016, fillSky: [0.55, 0.65, 0.9], fillGround: [0.36, 0.34, 0.33],
@@ -297,7 +305,7 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
     skyGain: 1, overcast: [0.03, 0.035, 0.046], cityGlow: [0.018, 0.017, 0.017],
     fogDensity: 0.0032, mist: 0.003, lamp: 'sodium', lampIntensity: 480, halo: 0.85, shop: 1.15, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     windowsUpper: 0.65, windowsGround: 0.9, windowGain: 3, windowCool: 0.3, diffuser: 3.4, signs: 0.6,
-    giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 0.9,
+    giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, damp: 1, exposure: 1, kelvin: 4300, bloom: 0.9,
   },
 };
 
@@ -307,25 +315,27 @@ const DUSK_KEY: MoodKey = {
   skyGain: 200, overcast: [0.08, 0.075, 0.085], cityGlow: [0.02, 0.014, 0.01],
   fogDensity: 0.0022, mist: 0.001, lamp: 'sodium', lampIntensity: 400, halo: 0.45, shop: 0.9, shopPool: 0.6, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.45, windowsGround: 0.7, windowGain: 1.6, windowCool: 0.25, diffuser: 2, signs: 0.35,
-  giFill: [0.05, 0.055, 0.08], giFillShare: 0.25, exposure: 1.1, kelvin: 5200, bloom: 0.5,
+  giFill: [0.05, 0.055, 0.08], giFillShare: 0.25, damp: 1, exposure: 1.1, kelvin: 5200, bloom: 0.5,
 };
 
 /**
  * Sunrise / day (daylight 1): a low warm sun, long shadows, a physically lit sky, morning mist, lamps nearly out.
  * Calibrated as a photograph at f/8 (round 26 m1b: the sky at gain 200 lit the scene five to seventeen times more than
  * the sun did and its horizon, the haze's colour, glowed at 3-4 times white): the sky now stands to the sun as a clear
- * sky does (its light on the ground a third of the sun's normal light at 8 degrees; a white wall facing the sun about
- * eight times the blue zenith beside it), the hemisphere fill is only the ground's bounce (the sky's own PMREM is the
- * sky light), and the exposure puts sunlit asphalt in the low mid-tones and a sunlit white wall just under the shoulder
+ * sky does. Gain 10 (round 26 day4; 20 before): on level ground the sun gives 2.7 times the sky's light with the sun
+ * 30 degrees up (a clear city sky's, turbidity 3-4; gain 20 gave 1.3, a hazy sky's: shadows grey and flat, the zenith
+ * pale), 1.2 times with it 10 degrees up, 3.5 times at 45; the sky's own shape (its irradiance over pi and the zenith,
+ * 2.03) is CIE clear's (2.04). The hemisphere fill is only the ground's bounce (the sky's own PMREM is the sky
+ * light), and the exposure puts sunlit asphalt in the low mid-tones and a sunlit white wall just under the shoulder
  * (through the pipeline's base exposure 1 and its contrast 1.2 about mid grey).
  */
 const DAY_KEY: MoodKey = {
   cloud: 0.15, rain: 0, key: 2.6, fill: 0.1, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
-  skyGain: 20, overcast: [0.5, 0.52, 0.56], cityGlow: [0, 0, 0],
+  skyGain: 10, overcast: [0.5, 0.52, 0.56], cityGlow: [0, 0, 0],
   // A clear day's air: half the light gone over 700 m (a hazy 1986 city morning, not a fog); dawn thickens it.
   fogDensity: 0.0013, mist: 0.0012, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4, shopPool: 0, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.35, windowsGround: 0.55, windowGain: 0.7, windowCool: 0.1, diffuser: 0.8, signs: 0,
-  giFill: [0.05, 0.055, 0.07], giFillShare: 0, exposure: 1.8, kelvin: 6000, bloom: 0.25,
+  giFill: [0.05, 0.055, 0.07], giFillShare: 0, damp: 1, exposure: 1.8, kelvin: 6000, bloom: 0.25,
 };
 
 /** Rain on any mood: overcast, wetter air, more glare, a little more fill from the bright cloud deck by day. */
@@ -446,9 +456,18 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     shopPool: key.shopPool, shopPoolFall: key.shopPoolFall, shopPoolKerb: key.shopPoolKerb,
     windowsUpper: key.windowsUpper, windowsGround: key.windowsGround, windowGain: key.windowGain, windowCool: key.windowCool,
     diffuser: key.diffuser, signs: key.signs,
-    giFill: key.giFill, giFillShare: key.giFillShare,
+    giFill: key.giFill, giFillShare: key.giFillShare, damp: key.damp,
     exposure: key.exposure, white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
   };
+}
+
+/**
+ * The road's wetness in the photograph (0 dry .. 1 soaked): world.ts's damp road `wet` (its weather already in) at the
+ * hour's share (`damp`), the race's `weather` and the rain falling in the picture wetting it whatever the share.
+ */
+export function realRoadWetness(wet: number, weather: number, frame: Pick<RealLightFrame, 'damp' | 'rain'>): number {
+  const share = clamp01(frame.damp), rain = clamp01(weather);
+  return clamp01(Math.max(clamp01(wet) * share + (1 - share) * rain, Math.min(1, 1.25 * clamp01(frame.rain))));
 }
 
 /**

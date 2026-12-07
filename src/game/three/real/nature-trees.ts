@@ -66,6 +66,18 @@ export const natureOptions = realOptions('nature', {
   /** Blossom only: the petals' albedo over the photograph's (Yoshino petals are nearly white). */
   blossomAlbedo: 1.3,
   /**
+   * Blossom only: the street's light on the petals at night, the lamps' and the fill's (as `spill` is the leaves'; both
+   * are nothing by day, so a day frame is unchanged). At 1 the cherries at tokyo:0:0.25 stood near-white, flat and
+   * brighter than the lit shop fronts and the lamp's own halo (coordinator m6c).
+   */
+  blossomSpill: .5,
+  /**
+   * Blossom only: light that reaches a petal through the crown (from a lamp on its far side, the street's fill inside it)
+   * has passed other petals, so it takes their colour again: a dusky rose where the lamp side is pale warm pink (0: the
+   * outer petals' colour everywhere, as before; A/B).
+   */
+  blossomRose: 1,
+  /**
    * Leaves and bark (not petals): the street's spill on them, as on the ground (world-gi.ts: the lamp heads' and lit shop
    * fronts' bounce at LIGHT's levels and reach, and the night fill), on the leaves facing it, glinting on wet leaves
    * (0: none; 1: the ground's share). LIGHT's balance since its Tokyo night fill (.075, .08, .095 at full share) and its
@@ -445,6 +457,8 @@ export const natureUniforms = {
   natureBlossomLamp: { value: 6 },
   natureBlossomFill: { value: 4 },
   natureBlossomAlbedo: { value: 1.3 },
+  natureBlossomSpill: { value: .5 },
+  natureBlossomRose: { value: 1 },
   natureSpill: { value: 1.5 },
   natureSpillInside: { value: .25 },
   /** The plants' lamps: x the lamps' candela times `floraLamps`, y the slots' gain (natureLamps.w over it is the fade). */
@@ -500,7 +514,7 @@ const NATURE_DROP = '\n  if (natureDrop) discard;';
 
 const UNIFORMS_GLSL = /* glsl */ `
 uniform float natureTime, natureWind, natureWet, natureLampLevel, natureTranslucency, natureCrownDark, natureWetSheen, natureCutoff, natureSpotShare, natureAmbient;
-uniform float natureBlossomLamp, natureBlossomFill, natureBlossomAlbedo, natureSpill, natureSpillInside;
+uniform float natureBlossomLamp, natureBlossomFill, natureBlossomAlbedo, natureBlossomSpill, natureBlossomRose, natureSpill, natureSpillInside;
 uniform vec4 natureLamps[${NATURE_LAMPS}];
 uniform vec3 natureLampColour;
 uniform vec2 natureFloraLamp, natureLampCone;
@@ -566,9 +580,12 @@ vec3 natureFloraLampLight(vec3 world, vec3 normal) {
  * the light (rgb) and writes the light-weighted direction to it.
  */
 const LAMP_GLSL = /* glsl */ `
+// The light-weighted share of the lamps' light that came through the crown (0: straight from the lamp; petals tint it).
+float natureLampDeep;
 vec3 natureLampLight(vec3 world, vec3 normal, vec4 crown, float aspect, out vec3 toward) {
-  vec3 sum = vec3(0.); toward = vec3(0.);
+  vec3 sum = vec3(0.); toward = vec3(0.); natureLampDeep = 0.;
   if (natureLampLevel <= 0.) return sum;
+  float natureDeepSum = 0.;
   for (int i = 0; i < ${NATURE_LAMPS}; i++) {
     vec4 lamp = natureLamps[i];
     if (lamp.w <= 0.) continue;
@@ -607,8 +624,9 @@ vec3 natureLampLight(vec3 world, vec3 normal, vec4 crown, float aspect, out vec3
       #endif
     }
     float w = lamp.w * fall * emit * face * occlusion;
-    sum += vec3(w); toward += l * w;
+    sum += vec3(w); toward += l * w; natureDeepSum += w * (1. - occlusion);
   }
+  natureLampDeep = sum.x > 0. ? natureDeepSum / sum.x : 0.;
   // A soft knee: the leaves beside a lamp glow, never burn white.
   float lit = sum.x * natureLampLevel;
   toward *= natureLampLevel / (1. + .45 * lit);
@@ -686,7 +704,7 @@ export function natureMaterials(atlas: NatureAtlas = 'street'): NatureMaterials 
     shader.uniforms.soraGiEmitters = worldGi.emitters;
     shader.fragmentShader = shader.fragmentShader.replace('void main() {', `${WORLD_GI_GLSL}\nvoid main() {`);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nattribute vec4 natureCrown;\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;`)
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nattribute vec4 natureCrown;\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;\nvarying float vNatureDeep;`)
       .replace('void main() {', `${WORLD_GI_GLSL}\n${SPILL_GLSL}\nvoid main() {`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WIND_GLSL}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
@@ -703,6 +721,7 @@ ${WORLD_GLSL}
     vNatureCrownAt = vec4(natureFromCrown / max(natureCrownRadius, 1e-3), natureAspect);
     vec3 natureToward;
     vNatureLamp = natureLampLight(natureWorld, natureNormal, vec4(natureCrownWorld, natureCrownRadius), natureAspect, natureToward);
+    vNatureDeep = natureLampDeep;
     vNatureToward = (viewMatrix * vec4(natureToward, 0.)).xyz;
     vec3 natureSpillToward;
     #ifdef NATURE_PETALS
@@ -713,7 +732,7 @@ ${WORLD_GLSL}
     vNatureSpillToward = (viewMatrix * vec4(natureSpillToward, 0.)).xyz;
   }`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;`)
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;\nvarying float vNatureDeep;`)
       .replace('#include <alphatest_fragment>', alphaGlsl(atlas, true))
       .replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${SPOT_GLSL('vNatureShell')}`)
       .replace('#include <lights_fragment_begin>', '#define getSpotLightInfo( a, b, c ) natureSpotInfo( a, b, c )\n#include <lights_fragment_begin>\n#undef getSpotLightInfo')
@@ -737,9 +756,18 @@ roughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);
 #include <lights_fragment_end>
 #ifdef NATURE_PETALS
   // Pale petals: the night sky's light as on any surface (they read pale grey under the city's clouds), a lighter inside,
-  // and the lit street's bounce (the world's fill, LIGHT's level), less inside the crown.
+  // and the lit street's bounce (the world's fill, LIGHT's level, the petals' spill): less inside the crown and on its
+  // top, which faces the dark sky rather than the street. A cluster's petals light each other, so the fill reaches a
+  // petal partly off its neighbours, in the petals' colour twice over: on the crown's shell at its brightness (a dusky
+  // rose, not the grey-mauve of the cool fill on pale pink), inside the crown, where it has crossed more petals, darker.
   reflectedLight.indirectDiffuse *= mix(.65, 1., vNatureShell);
-  totalEmissiveRadiance += diffuseColor.rgb * soraGiFill * (soraGiLevel.y * natureBlossomFill) * mix(.3, 1., vNatureShell);
+  {
+    float natureBelow = clamp(.5 - .5 * (vec4(normalize(vNormal), 0.) * viewMatrix).y, 0., 1.);
+    vec3 natureTwice = diffuseColor.rgb / max(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722)), 1e-3);
+    vec3 natureInside = mix(vec3(1.), mix(diffuseColor.rgb, natureTwice, vNatureShell), natureBlossomRose);
+    totalEmissiveRadiance += diffuseColor.rgb * natureInside * soraGiFill * (soraGiLevel.y * natureBlossomFill * natureBlossomSpill)
+      * mix(.3, 1., vNatureShell) * mix(1., .55 + .45 * natureBelow, natureBlossomRose);
+  }
 #else
   reflectedLight.indirectDiffuse *= mix(1., natureAmbient, clamp(natureLampLevel, 0., 1.)) * mix(.4, 1., vNatureShell);
 #endif`)
@@ -761,7 +789,9 @@ roughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);
       vec3 natureThrough = natureAlbedo * natureAlbedo * 3.2 * natureThin * natureTranslucency * natureSeen;
     #endif
     #ifdef NATURE_PETALS
-      outgoingLight += vNatureLamp * natureBlossomLamp * (natureAlbedo * .9 + natureThrough);
+      // The lamp's light that came through the crown (its far side, its inside) the petals' colour twice over.
+      vec3 natureRose = mix(vec3(1.), natureAlbedo * natureAlbedo, natureBlossomRose * vNatureDeep);
+      outgoingLight += vNatureLamp * natureBlossomLamp * natureBlossomSpill * (natureAlbedo * natureRose * .9 + natureThrough);
     #else
       outgoingLight += vNatureLamp * (natureAlbedo * .9 + natureThrough);
     #endif
@@ -800,7 +830,7 @@ roughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);
   }
 #include <opaque_fragment>`);
   };
-  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v9`;
+  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v11`;
   // The real picture's gloss channel (PIPELINE's helper): wet leaves are a little glossy, never a mirror.
   decorateRealGloss(foliage, '.12 * natureWet * natureWetSheen');
 
@@ -1286,6 +1316,7 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   u.natureCutoff.value = o.leafCutoff!; u.natureSpotShare.value = o.spotShare!; u.natureAmbient.value = o.ambient!;
   u.natureBlossomLamp.value = Math.max(0, o.blossomLamp!); u.natureBlossomFill.value = Math.max(0, o.blossomFill!);
   u.natureBlossomAlbedo.value = THREE.MathUtils.clamp(o.blossomAlbedo!, 0, 2);
+  u.natureBlossomSpill.value = Math.max(0, o.blossomSpill!); u.natureBlossomRose.value = THREE.MathUtils.clamp(o.blossomRose!, 0, 1);
   u.natureSpill.value = Math.max(0, o.spill!); u.natureSpillInside.value = THREE.MathUtils.clamp(o.spillInside!, 0, 1);
   // The plants take the lamps as the road does: LIGHT's candela (or the tuned level's), its pools' cone.
   u.natureLeafColour.value = THREE.MathUtils.clamp(o.leafColour!, 0, 1.5); u.natureCrownShade.value = THREE.MathUtils.clamp(o.crownShade!, 0, 1);
