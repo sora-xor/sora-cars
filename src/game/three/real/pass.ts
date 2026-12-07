@@ -5,8 +5,14 @@ import { fallbackCarLayer } from './car-fallback';
 import { realLight } from './frame';
 import { colourTarget, Fullscreen, fullscreenMaterial } from './fullscreen';
 import { realSsrOn } from './gloss';
+import { realGroundSlope } from './ground-detail';
+import { REAL_LATE_LAYER } from './late';
 import { realOptions } from './options';
-import { composeFragment, OUTPUT_FRAGMENT, RESOLVE_FRAGMENT } from './pipeline-glsl';
+import { cubeUvDefines } from './pass-math';
+import {
+  BLOOM_DOWN_FRAGMENT, BLOOM_UP_FRAGMENT, composeFragment, OUTPUT_FRAGMENT, reflectComposeFragment, reflectFragment,
+  RESOLVE_FRAGMENT, STRETCH_FRAGMENT, traceBufferFragment,
+} from './pipeline-glsl';
 
 /**
  * The real picture: a photorealistic world at display resolution with the cars kept as pixel art on purpose.
@@ -34,6 +40,16 @@ export const pipelineOptions = realOptions('pipeline', {
   scale: 1,
   /** World anti-aliasing: 0 none, 1 spatial edge filter. */
   aa: 1,
+  /** Screen-space reflections on the wet receivers: strength (0 = off, the materials keep their environment). */
+  ssr: 1,
+  /** Ray steps of the reflection march and its reach in metres. */
+  ssrSteps: 28,
+  ssrDistance: 90,
+  /** Vertical stretch of rough films: pyramid levels per unit roughness, and how much near receivers stretch more. */
+  stretch: 3.2,
+  reach: 6,
+  /** Bloom strength (multiplied by LIGHT's mood share x 2). */
+  bloom: 0.07,
   /** Tone map: 0 Neutral, 1 ACES filmic, 2 AgX. */
   tone: 1,
   /** Multiplier on LIGHT's per-mood exposure. */
@@ -43,12 +59,18 @@ export const pipelineOptions = realOptions('pipeline', {
   vignette: 0.22,
 });
 
+const BLOOM_LEVELS = 6;
+const STRETCH_LEVELS = 4;
+const SKY_DISTANCE_SHARE = 0.98;
+
 function halfFloatRenderable(renderer: THREE.WebGLRenderer): boolean {
-  return renderer.capabilities.isWebGL2 !== false
-    && (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float'));
+  return renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
 }
 
-/** Real frame: world (no cars, linear HDR, depth) -> edge filter -> pixel cars -> tone map. */
+/**
+ * Real frame: world (no cars, linear HDR, depth) -> edge filter -> pixel cars -> reflections -> late layer -> bloom ->
+ * the one tone map. Targets are allocated once per output size; nothing is allocated per frame.
+ */
 export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   // Without renderable half floats there is no HDR world target: keep the cinematic frame (still the real materials).
   if (!halfFloatRenderable(renderer)) {
@@ -75,9 +97,18 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   world.texture.colorSpace = THREE.LinearSRGBColorSpace;
   const resolved = colourTarget('SORA real resolved world');
   const composed = colourTarget('SORA real composed HDR');
+  const trace = colourTarget('SORA real reflection trace buffer');
+  const reflected = colourTarget('SORA real reflections');
+  const stretched = Array.from({ length: STRETCH_LEVELS }, (_, i) => colourTarget(`SORA real reflection stretch ${i + 1}`));
+  const lit = colourTarget('SORA real lit HDR', THREE.LinearFilter, true);
+  const bloomDown = Array.from({ length: BLOOM_LEVELS }, (_, i) => colourTarget(`SORA real bloom down ${i}`));
+  const bloomUp = Array.from({ length: BLOOM_LEVELS - 1 }, (_, i) => colourTarget(`SORA real bloom up ${i}`));
+  const targets = [world, resolved, composed, trace, reflected, ...stretched, lit, ...bloomDown, ...bloomUp];
 
   const worldRect = new THREE.Vector4(1, 1, 1, 1);
   const projection = new THREE.Vector2();
+  const outputSize = new THREE.Vector2(1, 1), traceSize = new THREE.Vector2(1, 1);
+
   const resolve = fullscreenMaterial('SORA real resolve', RESOLVE_FRAGMENT, {
     worldColor: { value: world.texture }, worldRect: { value: worldRect }, edgeFilter: { value: 1 },
   });
@@ -86,19 +117,56 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     projection: { value: projection },
   };
   const compose = fullscreenMaterial('SORA real compose', composeFragment(carModule.CAR_LAYER_GLSL), composeUniforms);
-  const exposure = new THREE.Vector3(1, 1, 1);
-  const outputSize = new THREE.Vector2(1, 1);
-  const output = fullscreenMaterial('SORA real output', OUTPUT_FRAGMENT, {
-    hdr: { value: composed.texture }, exposure: { value: exposure }, tone: { value: 1 }, grain: { value: 0 },
-    vignette: { value: 0 }, frame: { value: 0 }, resolution: { value: outputSize }, toneMappingExposure: { value: 1 },
+  const traceUniforms: Record<string, THREE.IUniform> = {
+    composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
+    projection: { value: projection }, outputSize: { value: outputSize },
+  };
+  const traceBuild = fullscreenMaterial('SORA real trace buffer', traceBufferFragment(carModule.CAR_LAYER_GLSL), traceUniforms);
+
+  const rayProjection = new THREE.Matrix4(), rayInverseProjection = new THREE.Matrix4(), rayCameraWorld = new THREE.Matrix4();
+  const envRotation = new THREE.Matrix3(), skyFallback = new THREE.Color(0.01, 0.012, 0.018);
+  const reflectUniforms: Record<string, THREE.IUniform> = {
+    traceBuffer: { value: trace.texture }, composed: { value: composed.texture }, envMap: { value: null },
+    traceSize: { value: traceSize }, rayProjection: { value: rayProjection }, rayInverseProjection: { value: rayInverseProjection },
+    rayCameraWorld: { value: rayCameraWorld }, envRotation: { value: envRotation }, envIntensity: { value: 1 },
+    hasEnv: { value: 0 }, skyFallback: { value: skyFallback }, maxDistance: { value: 90 }, steps: { value: 28 },
+    skyDistance: { value: 1e9 },
+  };
+  let slopeVersion = -1, envHeight = 256;
+  const reflect = fullscreenMaterial('SORA real reflections', reflectFragment(realGroundSlope().glsl), reflectUniforms, cubeUvDefines(envHeight));
+  const stretch = fullscreenMaterial('SORA real reflection stretch', STRETCH_FRAGMENT, {
+    source: { value: null }, sourceTexel: { value: new THREE.Vector2() }, across: { value: 1 },
   });
-  const materials = [resolve, compose, output];
+  const reflectComposeUniforms: Record<string, THREE.IUniform> = {
+    composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
+    projection: { value: projection }, reflections: { value: 1 }, stretch: { value: 3 }, reach: { value: 6 },
+    level0: { value: reflected.texture },
+    ...Object.fromEntries(stretched.map((target, i) => [`level${i + 1}`, { value: target.texture }])),
+  };
+  const reflectCompose = fullscreenMaterial('SORA real reflection composite', reflectComposeFragment(carModule.CAR_LAYER_GLSL), reflectComposeUniforms);
+  // Writes the combined world/car depth for the late layer's depth test (GL writes depth only with the test on).
+  reflectCompose.depthTest = true; reflectCompose.depthWrite = true; reflectCompose.depthFunc = THREE.AlwaysDepth;
+  const bloomDownMaterial = fullscreenMaterial('SORA real bloom down', BLOOM_DOWN_FRAGMENT, {
+    source: { value: null }, sourceTexel: { value: new THREE.Vector2() }, karis: { value: 1 },
+  });
+  const bloomUpMaterial = fullscreenMaterial('SORA real bloom up', BLOOM_UP_FRAGMENT, {
+    smaller: { value: null }, current: { value: null }, smallerTexel: { value: new THREE.Vector2() }, weight: { value: 1 },
+  });
+  const exposure = new THREE.Vector3(1, 1, 1);
+  const output = fullscreenMaterial('SORA real output', OUTPUT_FRAGMENT, {
+    hdr: { value: lit.texture }, bloom: { value: bloomUp[0]!.texture }, bloomStrength: { value: 0 },
+    exposure: { value: exposure }, tone: { value: 1 }, grain: { value: 0 }, vignette: { value: 0 }, frame: { value: 0 },
+    resolution: { value: outputSize }, toneMappingExposure: { value: 1 },
+  });
+  const materials = [resolve, compose, traceBuild, reflect, stretch, reflectCompose, bloomDownMaterial, bloomUpMaterial, output];
 
   const drawingBuffer = new THREE.Vector2();
   const savedViewport = new THREE.Vector4(), savedScissor = new THREE.Vector4();
   const savedClearColor = new THREE.Color();
   const shadowLights: THREE.Light[] = [];
-  let outputWidth = 0, outputHeight = 0, frame = 0, disposed = false, compiling: Promise<unknown>[] | null = null;
+  const euler = new THREE.Euler(), rotation = new THREE.Matrix4();
+  let outputWidth = 0, outputHeight = 0, frame = 0, disposed = false, compiling = false;
+  let lateObjects = true;
   let carOutput: CarLayerOutput | null = null;
 
   function resize(width: number, height: number) {
@@ -107,7 +175,15 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     world.setSize(width, height);
     resolved.setSize(width, height);
     composed.setSize(width, height);
+    lit.setSize(width, height);
+    const traceWidth = Math.max(1, Math.ceil(width / 2)), traceHeight = Math.max(1, Math.ceil(height / 2));
+    trace.setSize(traceWidth, traceHeight);
+    reflected.setSize(traceWidth, traceHeight);
+    stretched.forEach((target, i) => target.setSize(traceWidth, Math.max(1, Math.ceil(traceHeight / 2 ** (i + 1)))));
+    bloomDown.forEach((target, i) => target.setSize(Math.max(1, Math.ceil(width / 2 ** (i + 1))), Math.max(1, Math.ceil(height / 2 ** (i + 1)))));
+    bloomUp.forEach((target, i) => target.setSize(bloomDown[i]!.width, bloomDown[i]!.height));
     outputSize.set(width, height);
+    traceSize.set(traceWidth, traceHeight);
   }
 
   /** The cars must cast into the world: render the shadow maps with them visible, before they hide. */
@@ -119,8 +195,75 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       const light = child as THREE.Light;
       if (light.isLight && light.castShadow && light.visible && light.layers.test(camera.layers)) shadowLights.push(light);
     }
-    if (compiling === null && shadowLights.length > 0) shadows.render(shadowLights, scene, camera);
+    if (!compiling && shadowLights.length > 0) shadows.render(shadowLights, scene, camera);
     return true;
+  }
+
+  /** Keeps the reflection program in step with ROAD's ground slope and the environment's PMREM size. */
+  function updateReflectProgram(scene: THREE.Scene) {
+    const slope = realGroundSlope();
+    const env = scene.environment as THREE.Texture | null;
+    const cubeUv = env !== null && env.mapping === THREE.CubeUVReflectionMapping && (env.image as { height?: number } | null)?.height;
+    const height = cubeUv ? (env!.image as { height: number }).height : envHeight;
+    if (slope.version !== slopeVersion || height !== envHeight) {
+      slopeVersion = slope.version; envHeight = height;
+      reflect.dispose();
+      const fresh = fullscreenMaterial('SORA real reflections', reflectFragment(slope.glsl), reflectUniforms, cubeUvDefines(envHeight));
+      reflect.fragmentShader = fresh.fragmentShader; reflect.defines = fresh.defines; reflect.needsUpdate = true;
+      fresh.dispose();
+      for (const [name, uniform] of Object.entries(slope.uniforms)) reflectUniforms[name] = uniform;
+    }
+    reflectUniforms.hasEnv!.value = cubeUv ? 1 : 0;
+    reflectUniforms.envMap!.value = cubeUv ? env : null;
+    reflectUniforms.envIntensity!.value = scene.environmentIntensity;
+    euler.copy(scene.environmentRotation);
+    envRotation.setFromMatrix4(rotation.makeRotationFromEuler(euler)).transpose();
+  }
+
+  /** The vertical-only reflection pyramid. */
+  function drawStretch() {
+    let source = reflected;
+    for (const target of stretched) {
+      stretch.uniforms.source!.value = source.texture;
+      (stretch.uniforms.sourceTexel!.value as THREE.Vector2).set(1 / source.width, 1 / source.height);
+      fullscreen.draw(renderer, stretch, target);
+      source = target;
+    }
+  }
+
+  function drawBloom() {
+    let source: THREE.WebGLRenderTarget = lit;
+    bloomDown.forEach((target, i) => {
+      bloomDownMaterial.uniforms.source!.value = source.texture;
+      (bloomDownMaterial.uniforms.sourceTexel!.value as THREE.Vector2).set(1 / source.width, 1 / source.height);
+      bloomDownMaterial.uniforms.karis!.value = i === 0 ? 1 : 0;
+      fullscreen.draw(renderer, bloomDownMaterial, target);
+      source = target;
+    });
+    let smaller = bloomDown[BLOOM_LEVELS - 1]!;
+    for (let i = BLOOM_LEVELS - 2; i >= 0; i--) {
+      bloomUpMaterial.uniforms.smaller!.value = smaller.texture;
+      bloomUpMaterial.uniforms.current!.value = bloomDown[i]!.texture;
+      (bloomUpMaterial.uniforms.smallerTexel!.value as THREE.Vector2).set(1 / smaller.width, 1 / smaller.height);
+      fullscreen.draw(renderer, bloomUpMaterial, bloomUp[i]!);
+      smaller = bloomUp[i]!;
+    }
+  }
+
+  function drawLate(scene: THREE.Scene, camera: THREE.Camera) {
+    if (frame % 120 === 0 || compiling) {
+      const bit = 1 << REAL_LATE_LAYER;
+      lateObjects = false;
+      scene.traverse(object => { if (object.layers.mask & bit) lateObjects = true; });
+    }
+    if (!lateObjects) return;
+    const mask = camera.layers.mask, background = scene.background;
+    camera.layers.set(REAL_LATE_LAYER);
+    scene.background = null;
+    try {
+      renderer.setRenderTarget(lit);
+      renderer.render(scene, camera);
+    } finally { camera.layers.mask = mask; scene.background = background; }
   }
 
   function draw(scene: THREE.Scene, camera: THREE.Camera, time: number) {
@@ -131,6 +274,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     world.scissor.set(0, 0, worldWidth, worldHeight);
     world.scissorTest = sceneScale < 1;
     projection.set(camera.projectionMatrix.elements[10]!, camera.projectionMatrix.elements[14]!);
+    const ssr = pipelineOptions.ssr > 0;
+    realSsrOn.value = ssr ? 1 : 0;
 
     // 1. Shadows with the cars, then the world without them (shadow maps reused, never re-rendered).
     const shadows = renderer.shadowMap, shadowAuto = shadows.autoUpdate, shadowNeeds = shadows.needsUpdate;
@@ -153,8 +298,34 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     // 4. The cars over the world at output size.
     carModule.bindCarLayer(composeUniforms, carOutput);
     fullscreen.draw(renderer, compose, composed);
-    // 5. Exposure, the one tone map, grade, grain to the canvas.
+    // 5. Reflections of world and cars on the wet receivers (½ x ½), stretched by the film's roughness.
+    carModule.bindCarLayer(reflectComposeUniforms, carOutput);
+    if (ssr) {
+      carModule.bindCarLayer(traceUniforms, carOutput);
+      fullscreen.draw(renderer, traceBuild, trace);
+      updateReflectProgram(scene);
+      const perspective = camera as THREE.PerspectiveCamera;
+      rayProjection.copy(perspective.projectionMatrix);
+      rayInverseProjection.copy(perspective.projectionMatrixInverse);
+      rayCameraWorld.copy(perspective.matrixWorld);
+      reflectUniforms.maxDistance!.value = pipelineOptions.ssrDistance;
+      reflectUniforms.steps!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.ssrSteps, 4, 64));
+      reflectUniforms.skyDistance!.value = (perspective.far ?? 1e9) * SKY_DISTANCE_SHARE;
+      fullscreen.draw(renderer, reflect, reflected);
+      drawStretch();
+    }
+    reflectComposeUniforms.reflections!.value = ssr ? pipelineOptions.ssr : 0;
+    reflectComposeUniforms.stretch!.value = pipelineOptions.stretch;
+    reflectComposeUniforms.reach!.value = pipelineOptions.reach;
+    renderer.setRenderTarget(lit);
+    renderer.clear(false, true, false);
+    fullscreen.draw(renderer, reflectCompose, lit);
+    // 6. Late transparents (rain), depth-tested against world and cars, never in any history.
+    drawLate(scene, camera);
+    // 7. Bloom from the HDR frame, then exposure, the one tone map, grade and grain to the canvas.
     const light = realLight();
+    drawBloom();
+    output.uniforms.bloomStrength!.value = pipelineOptions.bloom * light.bloom * 2 / BLOOM_LEVELS;
     exposure.copy(light.white).multiplyScalar(light.exposure * pipelineOptions.exposure);
     output.uniforms.tone!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.tone, 0, 2));
     output.uniforms.grain!.value = pipelineOptions.grain;
@@ -169,12 +340,13 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       if (disposed) return;
       // Run the exact frame with every draw replaced by an asynchronous compile, under the targets each draw uses.
       const render = renderer.render;
-      const pending: Promise<unknown>[] = compiling = [];
+      const pending: Promise<unknown>[] = [];
       renderer.render = (object, activeCamera) => { pending.push(renderer.compileAsync(object, activeCamera, scene)); };
+      compiling = true;
       try {
         this.render(scene, camera, width, height, time);
         pending.push(carLayer.prepare(scene, camera, Math.round(width), Math.round(height), time));
-      } finally { renderer.render = render; compiling = null; }
+      } finally { renderer.render = render; compiling = false; }
       await Promise.all(pending);
     },
     render(scene, camera, width, height, time) {
@@ -184,7 +356,6 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       if (drawingBuffer.x !== outputWidth || drawingBuffer.y !== outputHeight || renderer.getPixelRatio() !== 1) {
         renderer.setDrawingBufferSize(outputWidth, outputHeight, 1);
       }
-      realSsrOn.value = 0;
       const savedTarget = renderer.getRenderTarget(), savedCubeFace = renderer.getActiveCubeFace();
       const savedMipmapLevel = renderer.getActiveMipmapLevel(), savedAutoClear = renderer.autoClear;
       const savedScissorTest = renderer.getScissorTest(), savedXrEnabled = renderer.xr.enabled;
@@ -215,7 +386,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       carLayer.dispose();
       for (const material of materials) material.dispose();
       fullscreen.dispose();
-      world.dispose(); worldDepth.dispose(); resolved.dispose(); composed.dispose();
+      for (const target of targets) target.dispose();
+      worldDepth.dispose();
     },
   };
 }
