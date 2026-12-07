@@ -30,9 +30,13 @@ The race canvas follows the display up to 4K in the real picture (`real/canvas.t
 - Light inputs: `useRealLight({ exposure, white, bloom, haze })` (`real/frame.ts`).
 - Frame snapshot (read only): `realFrame` (`real/frame.ts`), published by `RaceWorld.draw` just before the pass.
 - Late layer: `REAL_LATE_LAYER` (`real/late.ts`).
-- Lamp reflections, one owner per receiver: the HDR frame's alpha after the reflections is 1 - the receiver's car
-  share. A late-layer lamp streak blended `src x DST_ALPHA + dst` (`CustomBlending`, `DstAlphaFactor` / `OneFactor`,
-  alpha `ZeroFactor` / `OneFactor`, drawn before rain and spray) adds only where the trace did not see the car.
+- Lamp reflections, ONE owner (agreed after m3b): CARS's analytic streak owns a lamp's light on the wet film (its shape,
+  its break-up, its clamp); the trace mirrors the body and the world with the lens at its finished colour
+  (`cars.lampReflect` 0), and a traced car cell eases off above `lensKnee` toward `lensCeiling` (hue kept). The HDR
+  frame's alpha after the reflections still holds 1 - the receiver's lit-lens share (a car cell with red above
+  `lampRadiance` and 4x its green and blue), for a streak blended `src x DST_ALPHA + dst` (`cars.streakAlpha` 1); it
+  must stay unused while `lampReflect` is 0, since the finished lens colour passes that test. Evidence:
+  `output/r26/pipeline/sheets/g2-band.png` (the m3b band is the streak: ssr 0 keeps it, streaks 0 removes it).
 - Grade inverse: `realGradeInverse` in `REAL_GRADE_GLSL`, for layers that must land on finished colours (the cars).
 - Local street probe: `useRealLocalProbe` / `realLocalProbe` (`real/frame.ts`), registered by `reflections.ts`.
 - Car layer: `CarLayerModule` (`real/car-contract.ts`).
@@ -42,7 +46,10 @@ The race canvas follows the display up to 4K in the real picture (`real/canvas.t
 See `pipelineOptions` in `real/pass.ts`: `scale` (0 = dynamic: the default for players; automated browsers get 1),
 `maxWorldPixels`, `aa`, `feedback`, `ssr`, `ssrRows`, `bloomRows`, `ssrSteps`, `ssrDistance`, `stretch`, `gatherRough`, `gatherSharp`, `bloom`, `carGlare`,
 `bloomWide`, `bloomKnee`, `cars`, `tone`, `exposure`, `contrast`, `saturation`, `probe`, `carRadiance`, `grain`,
-`vignette`, and `debug` (1 gloss, 2 reflections alone, 3 ray results: green hit, blue a lit car lens, red miss; 4 ownership: red lamp share, green gloss), `lampRadiance`.
+`vignette`, and `debug` (1 gloss, 2 reflections alone, 3 ray results: green hit, blue a lit car lens, red miss; 4 ownership: red lamp share, green gloss), `lampRadiance`,
+`lensKnee` / `lensCeiling` (a traced car cell's light, hue kept), and two CPU switches: `probeEvery` (2: the local
+probe renders a face every second frame in the real picture) and `shadowCasters` (1: the shadow maps from the cached
+shadow-casting lights inside an empty render; 0 walks the whole world for a camera that sees nothing, for A/B).
 
 ## Frame budget and slow GPUs (the quality ladder)
 
@@ -74,6 +81,17 @@ intervals otherwise (Safari). Automated browsers (`navigator.webdriver`: capture
   frame far over budget may take two steps where one was predicted.
 - On an M4 Max the 1080p frame is about 8.7 ms GPU (paired measurement, merged tree 34c12c4d): the ladder stays on
   rung 1 unless the GPU is shared. It is for slower GPUs and Retina-size canvases.
+
+## CPU
+
+The CPU is the pacing risk once the GPU fits: `--cpu real,pixel` with `--drive` times every phase of the frame in the
+page (performance.now around the world's methods, its sub-objects', each kind of render and the 2D hand-off), first in
+the game's own frame (`advanceTime`: the game step, HUD) and then in the moving replay, with sampled self time;
+`--cpuBefore` / `--cpuAfter` run each drive under two conditions; `--matrices` is the rigid-subtree census. Moving
+replay at 1080p (pipe-cpu-h, before the cuts): real 11.3 ms median / 15.0 p95, pixel 10.0 / 16.1 in the same run;
+the local probe 2.9, scene matrices 1.3, world pass 1.9, shadow pass 1.7 (0.9 of it the shadow maps), the car layer
+about 1.5, late layer 0.3, all fullscreen passes 0.4, the 2D hand-off 0.04. Cuts in: probe face every second frame
+(real picture), shadow maps without the walk, the instanced batches as rigid scenery (`RaceWorld.rigidBatches`).
 
 ## Measuring
 
