@@ -174,3 +174,25 @@ test('the pixel and clean pictures build the guard rail as before: only the real
   assert.deepEqual(Array.from(plain.getAttribute('normal').array), Array.from(faceted.getAttribute('normal').array));
   assert.notDeepEqual(Array.from(rolled.getAttribute('normal').array), Array.from(faceted.getAttribute('normal').array));
 });
+
+test('road paint returns the lights toward the eye (glass beads) and keeps a sky-glow floor; the asphalt does not', () => {
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const f = shader.fragmentShader;
+  // The wrapper sits before main, after the physical chunk and the road finish's own wrapper, so every direct light
+  // (three's spots, the street pools' RE_Direct calls) passes through it; it calls the earlier RE_Direct first.
+  const wrapper = f.indexOf('void soraRealPaintDirect('), main = f.indexOf('void main() {');
+  assert.ok(f.indexOf('#include <lights_physical_pars_fragment>') < wrapper && wrapper < main);
+  assert.ok(f.indexOf('#define RE_Direct soraRoadDirect') < wrapper, 'after the road finish wrapper');
+  assert.ok(f.indexOf('#define RE_Direct soraRealPaintDirect') > wrapper && f.indexOf('#define RE_Direct soraRealPaintDirect') < main);
+  assert.ok(f.slice(wrapper, main).includes('RE_Direct(directLight, geometryPosition'), 'the material response first');
+  // Only painted pixels: the mask is the paint's, set before the lights, and cleared under a cover or grate.
+  assert.ok(f.indexOf('soraRealPaintMask = sMarked;') > f.indexOf('float sMarked = max(sPaint, sYellow);'));
+  assert.ok(f.indexOf('soraRealPaintMask = sMarked;') < f.indexOf('#include <lights_physical_fragment>'));
+  assert.equal(count(f, 'soraRealPaintMask *= 1. - sIn;'), 2);
+  assert.ok(f.indexOf('soraRealPaintGlow * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);') < f.indexOf('#include <lights_fragment_end>'));
+  assert.equal(shader.uniforms.soraRealPaintRetro.value, REAL_ROAD_DEFAULTS.paintRetro);
+  assert.equal(shader.uniforms.soraRealPaintGlow.value, REAL_ROAD_DEFAULTS.paintGlow);
+});

@@ -29,6 +29,17 @@ export const REAL_ROAD_DEFAULTS = {
   albedo: .82,
   /** Water film reflectance at normal incidence (F0). */
   filmF0: .02,
+  /**
+   * Road paint's glass beads (a 1986 marking is retro-reflective): the share of a light's perpendicular illuminance the
+   * paint returns toward a nearby eye, at the lobe's peak (4 degrees wide). Game-tuned above a wet bead's physical
+   * .1-.3 because the race's head lamps are dim beside its street lamps; the player steers by these lines.
+   */
+  paintRetro: 3,
+  /**
+   * The city's sky glow on the paint (irradiance, scene units): enough for a lane line to read as a pale band with
+   * no lamp in reach; the asphalt (albedo .04 wet) is left to the scene's own light, so it stays dark.
+   */
+  paintGlow: .5,
   /** Extra wetness (−1 … 1) on top of the game's, for A/B captures. */
   wetBias: 0,
   /** 1 draws the ground's gloss (the HDR alpha's 1 - a) as a false colour (red: gloss², green: gloss), for checking the water mask. */
@@ -46,6 +57,8 @@ const asphaltUniforms = {
   soraRealFilm: { value: REAL_ROAD_DEFAULTS.film },
   soraRealAlbedo: { value: REAL_ROAD_DEFAULTS.albedo },
   soraRealFilmF0: { value: REAL_ROAD_DEFAULTS.filmF0 },
+  soraRealPaintRetro: { value: REAL_ROAD_DEFAULTS.paintRetro },
+  soraRealPaintGlow: { value: REAL_ROAD_DEFAULTS.paintGlow },
 };
 const debugUniform = { soraRealDebugGloss: { value: 0 } };
 
@@ -73,6 +86,8 @@ export function realRoadOptions(): RealRoadOptions {
     asphaltUniforms.soraRealFilm.value = values.film;
     asphaltUniforms.soraRealAlbedo.value = values.albedo;
     asphaltUniforms.soraRealFilmF0.value = values.filmF0;
+    asphaltUniforms.soraRealPaintRetro.value = Math.max(0, values.paintRetro);
+    asphaltUniforms.soraRealPaintGlow.value = Math.max(0, values.paintGlow);
     debugUniform.soraRealDebugGloss.value = values.debugGloss;
   });
 }
@@ -177,6 +192,31 @@ uniform float soraRealFilmF0;
 uniform float soraRealDebugGloss;
 float soraRealGroundGloss = 0.;
 float soraRealWetCover = 0.;
+uniform float soraRealPaintRetro;
+uniform float soraRealPaintGlow;
+/** The paint here (0-1) and its retro-reflected colour (the paint's, blunted under a film); set before the lights. */
+float soraRealPaintMask = 0.;
+vec3 soraRealRetro = vec3(0.);
+`;
+
+/**
+ * Every direct light (three's spots, the street pools' lamps and shops) through the material's own response, then the
+ * paint's glass beads: light returned toward its source in a lobe about 4 degrees wide, so a lane line ahead lights up
+ * in the player's head lamps and toward a lamp behind the camera, and the asphalt beside it does not. The observation
+ * angle is the one between the light and the eye seen from the paint. Inserted before main, after any earlier wrapper.
+ */
+const PAINT_RETRO = /* glsl */ `
+void soraRealPaintDirect(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal,
+    const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material,
+    inout ReflectedLight reflectedLight) {
+  RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+  if (soraRealPaintMask > 0. && dot(geometryNormal, directLight.direction) > 0.) {
+    float observed = 2. * max(1. - dot(directLight.direction, geometryViewDir), 0.);
+    reflectedLight.directDiffuse += soraRealRetro * (soraRealPaintRetro * exp(-observed / (2. * .07 * .07))) * directLight.color;
+  }
+}
+#undef RE_Direct
+#define RE_Direct soraRealPaintDirect
 `;
 
 /**
@@ -389,6 +429,9 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
           * (.86 + .14 * soraRGNoise(vec2(sAlong * 3.1, sAcross * 9.)));
       }
       float sMarked = max(sPaint, sYellow);
+      // Glass beads in the paint (soraRealPaintDirect): its own colour returned toward the lights, a film blunting them.
+      soraRealPaintMask = sMarked;
+      soraRealRetro = sPaintColour * (sMarked * mix(1., .7, sCover) / .62);
       // Paint stands 2-3 mm proud: standing water parts round it and its film is thinner and rougher.
       sPool *= 1. - .85 * sMarked;
       sAlbedo = mix(sAlbedo * mix(1., .42, sCover) * mix(1., .78, sPool), sPaintColour * mix(1., .84, sCover), sMarked);
@@ -421,6 +464,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
           sMetal = mix(sMetal, .35 * sRaised, sIn);
           sPool *= 1. - sIn;
           sMarked = max(sMarked, sIn * .6);
+          soraRealPaintMask *= 1. - sIn; soraRealRetro *= 1. - sIn;
         }
       }
       float sGrateCell = floor(sAlong / 15.);
@@ -440,6 +484,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
           sMetal = mix(sMetal, .55 * sBar, sIn);
           sPool *= 1. - sIn;
           sMarked = max(sMarked, sIn);
+          soraRealPaintMask *= 1. - sIn; soraRealRetro *= 1. - sIn;
         }
       }
 
@@ -468,6 +513,10 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
     fragment = replace(fragment, '#include <lights_fragment_begin>', /* glsl */ `
       material.specularColor = vec3(mix(.04, soraRealFilmF0, soraRealWetCover));
       material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);`, 'before', 'real asphalt');
+    fragment = replace(fragment, 'void main() {', PAINT_RETRO, 'before', 'real asphalt');
+    // The sky glow on the paint alone: a lane line reads as a pale band with no lamp in reach.
+    fragment = replace(fragment, '#include <lights_fragment_end>', /* glsl */ `
+      reflectedLight.indirectDiffuse += soraRealPaintGlow * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);`, 'before', 'real asphalt');
     fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_DEBUG, 'after', 'real asphalt');
     shader.vertexShader = vertex; shader.fragmentShader = fragment;
   });
