@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { TreeBatch } from './tree-batch';
+import { releaseRealLocalProbe, useRealLocalProbe, type RealLocalProbe } from './real/frame';
 
 export interface LocalReflectionOptions {
   /** 128 resolves nearby architecture at the cars' authored paint/glass roughness. */
@@ -180,6 +181,17 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
     bindings.clear();
   }
 
+  // The real picture's reflections take this probe for rays that miss on screen (real/frame.ts).
+  const published: { texture: THREE.Texture; position: THREE.Vector3; radius: number } = {
+    texture: cube.texture, position: publishedPosition, radius: Math.sqrt(influenceRadiusSq),
+  };
+  const probeSource = (): RealLocalProbe | null => {
+    if (!filtered || generations === 0 || !Number.isFinite(publishedPosition.x)) return null;
+    published.texture = filtered.texture;
+    return published;
+  };
+  useRealLocalProbe(probeSource);
+
   return {
     async prepare(scene, cars) {
       const pending: Promise<unknown>[] = [];
@@ -243,7 +255,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
     },
     dispose() {
       if (disposed) return;
-      invalidate(); disposed = true; cube.dispose(); filtered?.dispose(); pmrem.dispose();
+      invalidate(); disposed = true; releaseRealLocalProbe(probeSource); cube.dispose(); filtered?.dispose(); pmrem.dispose();
       sourceScene = null; sourceEnvironment = null;
     },
   };

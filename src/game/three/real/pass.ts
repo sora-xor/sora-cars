@@ -2,14 +2,14 @@ import * as THREE from 'three';
 import { createCinematicPass } from '../cinematic';
 import type { CarLayer, CarLayerModule, CarLayerOutput } from './car-contract';
 import { fallbackCarLayer } from './car-fallback';
-import { realLight } from './frame';
+import { realLight, realLocalProbe } from './frame';
 import { colourTarget, Fullscreen, fullscreenMaterial } from './fullscreen';
 import { realSsrOn } from './gloss';
 import { realGroundSlope } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
-import { cubeUvDefines, jitterTerms } from './pass-math';
+import { cubeUvSize, jitterTerms } from './pass-math';
 import {
   BLOOM_DOWN_FRAGMENT, composeFragment, OUTPUT_FRAGMENT, reflectComposeFragment, reflectFragment,
   STRETCH_FRAGMENT, TEMPORAL_FRAGMENT, traceBufferFragment,
@@ -56,20 +56,24 @@ export const pipelineOptions = realOptions('pipeline', {
   /** Vertical stretch of rough films (multiplies the image-space footprint of each reflection). */
   stretch: 1,
   /** Bloom strength (multiplied by LIGHT's mood share x 2); 0 skips the chain. */
-  bloom: 0.07,
+  bloom: 0.1,
   /** Weight of the wide glare lobe (the 1/16 .. 1/64 levels) against the core (1/2 .. 1/8). */
-  bloomWide: 1,
-  /** Bloom soft knee (scene-linear luminance at which a pixel sends half its light into the glare); 0 = none. */
-  bloomKnee: 0,
+  bloomWide: 2.5,
+  /** Bloom soft knee (scene-linear luminance at which a pixel sends half its light into the glare; 0 = none): the
+   * wide lobe carries the lamps, not a veil over the dark street. */
+  bloomKnee: 0.5,
   /** 1 draws the car layer every frame; 0 reuses the last one (measurement only). */
   cars: 1,
   /** Tone map: 0 Neutral, 1 ACES filmic, 2 AgX. */
   tone: 1,
-  /** Multiplier on LIGHT's per-mood exposure. */
-  exposure: 1.3,
-  /** Scene-linear contrast about mid grey before the tone map (1 = none) and saturation about luminance. */
-  contrast: 1,
-  saturation: 1,
+  /** Multiplier on LIGHT's per-mood exposure (m1b's 1.3 read a stop hot: tan asphalt). */
+  exposure: 1,
+  /** Scene-linear contrast about mid grey before the tone map (1 = none: deeper blacks, hotter practicals above 1) and
+   * saturation about luminance. */
+  contrast: 1.2,
+  saturation: 1.1,
+  /** Rays that miss on screen take the local street probe's light (1) or the scene's sky environment (0). */
+  probe: 1,
   /** The trace mirrors the car layer's smooth radiance where it offers one (1) or its finished pixel colour (0). */
   carRadiance: 1,
   /** Debug view: 0 the picture, 1 gloss (HDR alpha), 2 the reflections alone, 3 ray results (green hit, red miss). */
@@ -160,10 +164,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     traceSize: { value: traceSize }, rayProjection: { value: rayProjection }, rayInverseProjection: { value: rayInverseProjection },
     rayCameraWorld: { value: rayCameraWorld }, envRotation: { value: envRotation }, envIntensity: { value: 1 },
     hasEnv: { value: 0 }, skyFallback: { value: skyFallback }, maxDistance: { value: 90 }, steps: { value: 28 },
-    skyDistance: { value: 1e9 },
+    skyDistance: { value: 1e9 }, cubeUvSize: { value: cubeUvSize(256, new THREE.Vector3()) },
+    probePosition: { value: new THREE.Vector3() }, probeRadius: { value: 0 },
   };
-  let slopeVersion = -1, envHeight = 256;
-  const reflect = fullscreenMaterial('SORA real reflections', reflectFragment(realGroundSlope().glsl), reflectUniforms, cubeUvDefines(envHeight));
+  let slopeVersion = -1;
+  const reflect = fullscreenMaterial('SORA real reflections', reflectFragment(realGroundSlope().glsl), reflectUniforms);
   const stretch = fullscreenMaterial('SORA real reflection stretch', STRETCH_FRAGMENT, {
     source: { value: null }, sourceTexel: { value: new THREE.Vector2() }, across: { value: 1 }, firstLevel: { value: 1 },
   });
@@ -287,25 +292,32 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     return true;
   }
 
-  /** Keeps the reflection program in step with ROAD's ground slope and the environment's PMREM size. */
+  /**
+   * Keeps the reflection program in step with ROAD's ground slope, and binds the misses' light: the local street probe
+   * when `pipeline.probe` is on and it is ready, else the scene's environment (sizes are uniforms: no recompile).
+   */
   function updateReflectProgram(scene: THREE.Scene) {
     const slope = realGroundSlope();
-    const env = scene.environment as THREE.Texture | null;
-    const cubeUv = env !== null && env.mapping === THREE.CubeUVReflectionMapping && (env.image as { height?: number } | null)?.height;
-    const height = cubeUv ? (env!.image as { height: number }).height : envHeight;
-    if (slope.version !== slopeVersion || height !== envHeight) {
-      slopeVersion = slope.version; envHeight = height;
+    if (slope.version !== slopeVersion) {
+      slopeVersion = slope.version;
       reflect.dispose();
-      const fresh = fullscreenMaterial('SORA real reflections', reflectFragment(slope.glsl), reflectUniforms, cubeUvDefines(envHeight));
-      reflect.fragmentShader = fresh.fragmentShader; reflect.defines = fresh.defines; reflect.needsUpdate = true;
+      const fresh = fullscreenMaterial('SORA real reflections', reflectFragment(slope.glsl), reflectUniforms);
+      reflect.fragmentShader = fresh.fragmentShader; reflect.needsUpdate = true;
       fresh.dispose();
       for (const [name, uniform] of Object.entries(slope.uniforms)) reflectUniforms[name] = uniform;
     }
-    reflectUniforms.hasEnv!.value = cubeUv ? 1 : 0;
-    reflectUniforms.envMap!.value = cubeUv ? env : null;
-    reflectUniforms.envIntensity!.value = scene.environmentIntensity;
-    euler.copy(scene.environmentRotation);
-    envRotation.setFromMatrix4(rotation.makeRotationFromEuler(euler)).transpose();
+    const probe = pipelineOptions.probe > 0 ? realLocalProbe() : null;
+    const env = probe ? probe.texture : scene.environment as THREE.Texture | null;
+    const height = env !== null && env.mapping === THREE.CubeUVReflectionMapping ? (env.image as { height?: number } | null)?.height ?? 0 : 0;
+    reflectUniforms.hasEnv!.value = height > 0 ? 1 : 0;
+    reflectUniforms.envMap!.value = height > 0 ? env : null;
+    if (height > 0) cubeUvSize(height, reflectUniforms.cubeUvSize!.value as THREE.Vector3);
+    reflectUniforms.probeRadius!.value = probe && height > 0 ? probe.radius : 0;
+    if (probe) (reflectUniforms.probePosition!.value as THREE.Vector3).copy(probe.position);
+    // The probe holds world directions at captured radiance; the scene's environment turns and scales with the scene.
+    reflectUniforms.envIntensity!.value = probe ? 1 : scene.environmentIntensity;
+    if (probe) envRotation.identity();
+    else { euler.copy(scene.environmentRotation); envRotation.setFromMatrix4(rotation.makeRotationFromEuler(euler)).transpose(); }
   }
 
   /** The vertical-only reflection pyramid. */
