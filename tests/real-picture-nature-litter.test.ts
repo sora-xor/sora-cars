@@ -8,7 +8,8 @@ import { MAPLE_LEAF_GLSL } from '../src/game/three/maple-leaf-glsl';
 function leafMaterial(): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
   material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('void main() {', `varying vec2 vLeaf;${MAPLE_LEAF_GLSL}void main() {`);
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', `varying vec2 vLeaf;${MAPLE_LEAF_GLSL}void main() {`)
+      .replace('#include <color_fragment>', '#include <color_fragment>\n{ float span = max(fwidth(vLeaf.x), fwidth(vLeaf.y)); if (mapleLeaf(vLeaf).x < span) discard; }');
   };
   material.customProgramCacheKey = () => 'test-leaves';
   return material;
@@ -37,7 +38,13 @@ test('real picture: fallen leaves lie dull, curled at the rim, wet and glossy in
   assert.match(shader.fragmentShader, /roughnessFactor = mix\(roughnessFactor, \.3, natureWet\)/);
   // The gloss channel (PIPELINE's helper) carries the wet film.
   assert.match(shader.fragmentShader, /soraRealGloss = clamp\(float\(\.55 \* natureWet\)/);
-  assert.match(real.customProgramCacheKey(), /test-leaves:r26-nature-litter-v1/);
+  assert.match(real.customProgramCacheKey(), /test-leaves:r26-nature-litter-v2/);
+  // The rim's span is taken before the outline's discard and only read after it: no derivative follows the discard
+  // (screen derivatives are undefined there at the cut edge; Codex review1 #21).
+  const frag = shader.fragmentShader, discard = frag.indexOf('discard;');
+  assert.ok(frag.indexOf('float natureLitterSpan = max(fwidth(vLeaf.x), fwidth(vLeaf.y));') < frag.indexOf('#include <color_fragment>'));
+  assert.ok(discard > 0 && frag.indexOf('float natureSpan = natureLitterSpan;') > discard);
+  assert.doesNotMatch(frag.slice(discard), /fwidth|dFdx|dFdy/);
   // Not the leaf material: refused loudly rather than compiled wrong.
   const other = new THREE.MeshStandardMaterial();
   decorateRealLitter(other);
