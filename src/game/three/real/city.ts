@@ -30,7 +30,7 @@ import { RC_COMMON_GLSL, RC_FACADE_GLSL, RC_ROOM_GLSL } from './city-glsl';
 /** Live switches: `window.__soraReal.configure('city', {...})`. */
 export const realCity = realOptions('city', {
   /** The lit rooms' light (times the city's window gain, 2 at night), scene-linear. */
-  roomGain: .3,
+  roomGain: .22,
   /** The shops' interiors' light (times the photo's own radiance and the window gain). */
   shopGain: .9,
   /** A lightbox sign face's light (times the night's sign level). */
@@ -271,7 +271,7 @@ normal = rcBump(-vViewPosition, normal, vec2(dFdx(rcHeight), dFdy(rcHeight)), fa
     // The glass's own cut (fewer upper rooms lit): a dark room lights nothing round it.
     float upperCut = kind < 1.5 && vRcSpill.w >= cityWindows.x * rcOpt4.x ? 0. : 1.;
     totalEmissiveRadiance += diffuseColor.rgb * cityWindowSpill(vRcSpill.w, kind) * (cityWindowLit(vRcSpill.w, kind) * upperCut * reach * reach
-      * soraGiLevel.z * (kind > 1.5 && kind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * .5);
+      * soraGiLevel.z * (kind > 1.5 && kind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * .2);
   }
 }`);
 }
@@ -337,7 +337,7 @@ if (lobby < .5 && hall < .5 && rcKind < 1.5 && rcSeed >= cityWindows.x * rcOpt4.
   float level = 1.;
   float h = fract(rcSeed * 911.71 + .57), tv = fract(rcSeed * 13.71 + .11);
   vec3 colour;
-  if (rcKind > .5 && rcKind < 1.5) colour = h < .45 ? vec3(1., .8, .56) : h < .8 ? vec3(1., .91, .78) : vec3(.9, .95, 1.);
+  if (rcKind > .5 && rcKind < 1.5) colour = h < .65 ? vec3(1., .76, .5) : h < .9 ? vec3(1., .86, .68) : vec3(.88, .94, 1.);
   else if (rcKind < .5) colour = tv < cityWindows.z * .5 ? vec3(.42, .55, 1.) * .6 : h < .3 ? vec3(.95, .96, 1.) : vec3(1., .68, .4);
   else colour = vec3(1., .84, .62);
   if (lobby < .5 && hall < .5 && rcKind < 1.5) level = cityWindowLadder(rcSeed, rcKind, colour).w;
