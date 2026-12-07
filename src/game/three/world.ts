@@ -76,7 +76,7 @@ import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, 
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
-import { createRealForestTree, createRealStreetTree, realForestKind, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, setStreetSpecies, updateRealNature } from './real/nature-trees';
 import { decorateRealWater } from './real/nature-water';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
@@ -941,7 +941,8 @@ export class RaceWorld {
     this.cityGardenBatch = new CityGardenBatch(gardenMaterials); this.scene.add(this.cityGardenBatch.group);
     for (let i = 0; i < 40; i++) { const t = createTree(i % 2, i % 2 === 0); this.trees.push(t); this.scene.add(t); }
     // 20 a side (refine round 4): the autumn routes' maples stand 8 m apart in two rows (see the population below).
-    for (let i = 0; i < 40; i++) { const t = createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
+    // Round 26: the real picture's flowering trees are photographed blossom, maple and summer cherry (real/nature-trees.ts).
+    for (let i = 0; i < 40; i++) { const t = isRealPicture() ? createRealFloweringTree(i + 300) : createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
     this.scene.add(this.forestMass.group);
     // Blossom, not leaf: pale pink without the leaf texture, glowing softly as
     // lit night cherries (夜桜) and as petals backlit by the sunrise.
@@ -964,7 +965,7 @@ export class RaceWorld {
       }
       mapleCrownLight(tone, this.mapleLight, this.mapleLeaves);
     });
-    this.sakura.forEach((tree, i) => tree.traverse(object => {
+    if (!isRealPicture()) this.sakura.forEach((tree, i) => tree.traverse(object => {
       if (object instanceof THREE.Mesh && !Array.isArray(object.material) && object.material.vertexColors)
         object.material = this.blossomTones[(i * 7) % this.blossomTones.length]!;
     }));
@@ -1051,7 +1052,7 @@ export class RaceWorld {
       const woodsTree = (seed: number) => isRealPicture() ? createRealForestTree(seed) : assets.createMatureTree(seed);
       for (let i = 0; i < 112; i++) { const tree = woodsTree(i + 40); this.forest.push(tree); this.scene.add(tree); }
       for (let i = 0; i < 96; i++) { const tree = woodsTree(i + 152); this.woodland.push(tree); this.scene.add(tree); }
-      this.treeBatch = new TreeBatch([...this.trees, ...this.forest, ...this.woodland]);
+      this.treeBatch = new TreeBatch([...this.trees, ...this.forest, ...this.woodland, ...(isRealPicture() ? this.sakura : [])], isRealPicture());
       this.trees[0]?.traverse(object => {
         const material = (object as THREE.Mesh).material;
         if (material instanceof THREE.MeshStandardMaterial && /leaves/i.test(material.name)
@@ -1299,7 +1300,10 @@ export class RaceWorld {
       }
     });
     // Palmate maple leaves on a rounded crown (scenery.ts), where the cherry's blossom sprays read as orange ovals.
-    for (const tree of this.sakura) setFloweringCrown(tree, momiji || !!course.storySummer);
+    for (const tree of this.sakura) {
+      if (isRealPicture()) setStreetSpecies(tree, realFloweringKind(momiji, !!course.storySummer));
+      else setFloweringCrown(tree, momiji || !!course.storySummer);
+    }
     this.mapleLeaves.value = momiji ? 1 : 0;
     const oldMaterials = new Set<THREE.Material>();
     this.road.traverse(o => {

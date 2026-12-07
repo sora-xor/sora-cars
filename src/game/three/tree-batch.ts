@@ -40,7 +40,11 @@ export class TreeBatch {
   private readonly captureCenter = new THREE.Vector3();
   private enabled = true;
 
-  constructor(private readonly trees: readonly THREE.Group[]) {
+  /**
+   * `lazyLods` (round 26, the real picture, whose tree roots carry several species each): a LOD picks its level only
+   * when the traversal reaches it (placed, its species shown), not every LOD of every root each frame.
+   */
+  constructor(private readonly trees: readonly THREE.Group[], private readonly lazyLods = false) {
     this.group.name = 'Instanced authored trees';
     const bySurface = new Map<string, Source[]>();
     for (const tree of trees) tree.traverse(object => {
@@ -92,9 +96,11 @@ export class TreeBatch {
     this.view.setFromProjectionMatrix(this.projection);
     light.shadow.updateMatrices(light);
     this.shadowView.copy(light.shadow.getFrustum());
-    for (const lod of this.lods) lod.update(camera);
+    if (!this.lazyLods) for (const lod of this.lods) lod.update(camera);
     for (const batch of this.batches) batch.beauty.count = batch.shadow.count = batch.uncullablePrefix = 0;
     for (const tree of this.trees) tree.traverseVisible(object => {
+      // The callback runs before the children are visited, so the level it shows is the one traversed.
+      if (this.lazyLods && object instanceof THREE.LOD) { object.update(camera); return; }
       const mesh = object as THREE.Mesh, batch = this.sourceBatch.get(mesh);
       if (!batch) return;
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
