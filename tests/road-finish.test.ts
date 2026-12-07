@@ -157,3 +157,27 @@ test('kerbs and the gutter strip share the road ceilings without its damp patche
   finish.setPoolDim(.4); assert.equal(pavingProgram.uniforms.soraRoadPoolDim!.value, .4);
   assert.ok(pavingProgram.fragmentShader.includes('reflectedLight.directDiffuse *= 1.0 - soraRoadPoolDim'));
 });
+
+test('a neighbour shared again by a later world follows that world\'s road ceilings (review 2 #2: the moat water)', () => {
+  // The period city's water is one material per picture family, shared by every world with its own road: pixel world A,
+  // then a real world, then pixel world C. C's renderer compiles the water anew; its program must take C's ceilings.
+  const water = new THREE.MeshStandardMaterial({ roughness: .5 });
+  const finishA = decorateRoadFinish(new THREE.MeshStandardMaterial()), finishC = decorateRoadFinish(new THREE.MeshStandardMaterial());
+  shareSpecularLimits(water, finishA);
+  const compile = water.onBeforeCompile, key = water.customProgramCacheKey();
+  const programA = shader(); water.onBeforeCompile(programA, renderer);
+  finishA.setKeySpecularLimit(.3); finishA.setSpotSpecularLimit(.01); finishA.setEnabled(true);
+  shareSpecularLimits(water, finishC);
+  assert.equal(water.onBeforeCompile, compile, 'sharing with another road does not wrap again');
+  assert.equal(water.customProgramCacheKey(), key, 'nor change the program key');
+  const programC = shader(); water.onBeforeCompile(programC, {} as THREE.WebGLRenderer);
+  assert.equal(programC.fragmentShader.split('uniform float soraRoadFinishEnabled;').length, 2, 'the ceiling is injected once');
+  // C's mood (a sunrise): its road's ceilings, not A's last ones.
+  finishC.setKeySpecularLimit(.06); finishC.setSpotSpecularLimit(0); finishC.setEnabled(false);
+  assert.equal(programC.uniforms.soraRoadKeySpecular!.value, .06);
+  assert.equal(programC.uniforms.soraRoadSpotSpecular!.value, 0);
+  assert.equal(programC.uniforms.soraRoadFinishEnabled!.value, 0);
+  finishC.setKeySpecularLimit(.2); assert.equal(programC.uniforms.soraRoadKeySpecular!.value, .2);
+  // A program compiled before (world A's renderer) keeps its own world's road.
+  assert.equal(programA.uniforms.soraRoadKeySpecular!.value, .3);
+});

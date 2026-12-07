@@ -48,7 +48,13 @@ const decorated = new WeakMap<THREE.MeshStandardMaterial, RoadFinish>();
 type CeilingUniforms = { enabled: { value: number }; keySpecular: { value: number }; spotSpecular: { value: number };
   environmentDim: { value: number }; poolDim: { value: number }; ambientDim: { value: number } };
 const ceilings = new WeakMap<RoadFinish, CeilingUniforms>();
-const limited = new WeakSet<THREE.Material>();
+/**
+ * Per neighbour material, the road ceilings it follows. A module-level material (the period city's water, one per
+ * picture family) is shared again by every new world, with that world's road: each renderer compiles the material anew
+ * and binds the ceilings it follows then (round 26 review 2 #2: it stayed bound to the first world's road, whose
+ * uniforms nothing updates once that world is gone, so a later world's moat kept that world's last mood).
+ */
+const limited = new WeakMap<THREE.Material, { uniforms: CeilingUniforms }>();
 
 const fragmentParameters = /* glsl */ `
   varying vec3 soraRoadFinishWorldPosition;
@@ -257,13 +263,19 @@ export function decorateRoadFinish(material: THREE.MeshStandardMaterial): RoadFi
  * cream glare band along the shoulder, since only the road had the ceiling;
  * now they share its uniforms, so the road's setKeySpecularLimit and
  * setSpotSpecularLimit drive them too. `wetPaving` (kerbs and pavements, not
- * water) also shares its environment, pool and ambient dims. Idempotent per
- * material.
+ * water) also shares its environment, pool and ambient dims. Wraps a material
+ * once; sharing it again with another road (a new world's) re-points it, for the
+ * programs compiled from then on.
  */
 export function shareSpecularLimits(material: THREE.MeshStandardMaterial, road: RoadFinish, wetPaving = false): void {
-  const uniforms = ceilings.get(road);
-  if (!uniforms || limited.has(material) || decorated.has(material)) return;
-  limited.add(material);
+  const shared = ceilings.get(road);
+  if (!shared || decorated.has(material)) return;
+  // Shared before (by another world): follow this road from now on, without wrapping the material again. A program
+  // compiled earlier (another renderer's) keeps the ceilings of its own world.
+  const followed = limited.get(material);
+  if (followed) { followed.uniforms = shared; return; }
+  const follow = { uniforms: shared };
+  limited.set(material, follow);
   const previousCompile = material.onBeforeCompile, previousKey = material.customProgramCacheKey;
   const baseKey = previousKey === THREE.Material.prototype.customProgramCacheKey
     ? () => previousCompile.toString() : () => previousKey.call(material);
@@ -272,6 +284,7 @@ export function shareSpecularLimits(material: THREE.MeshStandardMaterial, road: 
     if (!shader.fragmentShader.includes('#include <lights_physical_pars_fragment>')) {
       throw new Error('Unsupported shoulder material shader layout');
     }
+    const uniforms = follow.uniforms;
     shader.uniforms.soraRoadFinishEnabled = uniforms.enabled;
     shader.uniforms.soraRoadKeySpecular = uniforms.keySpecular;
     shader.uniforms.soraRoadSpotSpecular = uniforms.spotSpecular;
