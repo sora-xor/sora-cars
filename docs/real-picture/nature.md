@@ -1,0 +1,242 @@
+# The real picture: what grows and what is far (round 26, NATURE)
+
+The real picture (`?picture=real`) is a photorealistic world with pixel-art cars. Its trees, forests, verges, banks and
+water are drawn from photographs generated for it (Codex `image_gen`, recorded in `docs/art-prompts/r26-nature.json`).
+The pixel and clean pictures are untouched: every change is behind `isRealPicture()` or inside `src/game/three/real/`.
+
+## Street trees (`real/nature-trees.ts`)
+
+1986 Tokyo planted ginkgo (イチョウ, the kerb rows), keyaki (ケヤキ, the avenues), plane (スズカケ) and Yoshino cherry.
+`createRealStreetTree(seed)` builds a group with one `THREE.LOD` per species (levels at 0 / 30 / 75 m) and a hidden
+kerb planter; `world.ts` makes `this.trees` from it and `setStreetSpecies` shows ginkgo on the pavement rows and keyaki
+(in a planter, square to the kerb) on the kerb rows. `tree-batch.ts` instances them unchanged (one draw per species,
+level and material).
+
+- **Wood**: a trunk with a root flare and three orders of kinked, tapered limbs, clamped inside the species' crown
+  ellipsoid; bark UVs at real scale (a 50 cm furrow repeat) over the generated bark tile and its normal map, tinted per
+  species; wet bark darkens and gains gloss. Every level shares the nearest level's structure and card stream (fewer
+  wood orders and segments, a subset of larger cards), so a tree does not change shape when it changes level.
+- **Crowns**: 300-340 photographed leaf-cluster cards a tree (street atlas, 2048 px, 4 x 4 cells), a volume normal
+  that leans to the crown's outside, ambient occlusion by depth in the crown. Alpha test with coverage-preserving
+  cutoffs per mip level, taken at the level the anisotropic sampler reads; the shadow pass uses the same cutoff and
+  wind. No hashed alpha (the pipeline's anti-aliasing is spatial). The colour pass decides a texel's coverage first and
+  discards only after the normal map is read, whose tangent frame is built from screen derivatives that a discarded
+  neighbour in the pixel quad would leave undefined.
+- **Lamp light**: the 16 lamp heads nearest a point 25 m ahead of the camera light the leaves per vertex, LIGHT's
+  street-lamp colour and candela (`realLight.lamps`, one fixture, one radiance; full tuned level at 520 cd): a fall
+  near the inverse square to nothing at 12 m, the lamp optic's downward throw (leaves level with the head take a tenth,
+  those above it less), a face lobe, and the length of the leaf-to-lamp segment inside the crown's sphere (the
+  lamp-facing shell glows, the inside and the far side stay dark), a soft knee so nothing burns white. Thin leaves pass
+  the light through (albedo squared; petals half their albedo) only where the viewer looks through the leaf toward the
+  lamp, on the outer leaves. By day the sun passes through the outer leaves the same way (albedo squared, the
+  photograph's thinness, the crown's shell). The head lamps reach only the crown's outer shell. Lamps fade out toward the edge of the
+  90 m reach and toward the first lamp left out of the set, so none switches on in one frame.
+- **The street's spill**: the lamp heads' and lit shop fronts' bounce (`world-gi.ts` emitters at LIGHT's levels and
+  reach) and LIGHT's night fill reach the leaves per vertex as they reach the ground (`spill` .25 of the ground's share,
+  `spillInside` .25 of it inside the crown): the leaves facing a lamp or a lit shop front are warm green with their
+  shapes showing, the thin ones glow toward it, wet ones glint, the far side falls to dark. Bark takes the same spill.
+  (`spill` was 1.5 before LIGHT's Tokyo night fill and its four-times lamp spill on the walls; LIGHT set .25 so a crown
+  matches the target's dark green, mean luma 32-44 against its 36: `output/r26/light/sweep/crowns1`.)
+- **Night sky**: at night the crowns take `ambient` (.45) of the sky's and the city glow's light, and their inside .4 of
+  that, so a crown stands dark against the sky, lit where a lamp reaches it.
+- **Day**: leaves keep `leafColour` (.78) of the photographs' colour (clusters shot against white read too saturated in
+  daylight; Irohazaka's autumn maples read paler with it, their crimson clusters toward rose, and 1 restores the
+  photographs' saturation); each cluster card its own brightness (.74-1.1); the sun's (and moon's) direct light on a leaf falls with the
+  depth of crown between it and the sun (the leaf's ray through the crown's flattened sphere, about a sixth through
+  each radius, the deepest leaves a fifth: `crownShade`), so a crown's inside and its far side are in its own shade where
+  the shadow map's texels are too coarse to give it.
+- **Shadows**: every level casts the crown's own shadow through its alpha-tested leaf cards (a dappled, crown-shaped
+  shadow) and the trunk's; no proxy is needed (the shadow pass of every r26 tree at Irohazaka costs about 0.3 ms).
+- **Rain**: `max(realLight.wet, realLight.rain)` wets leaves (glossier, sharp lamp glints on the outer leaves) and bark
+  (darker, glossier, and a narrow sheen along the lamp side of the trunk and limbs); gloss reaches the pipeline through
+  `decorateRealGloss`.
+- **Wind**: a slow sway growing with height and a small leaf flutter, phased per tree, identical in colour and shadow.
+- **Planters**: concrete kerb boxes (Poly Haven `concrete_pavement_03`) with soil (`forest_ground_04`) and a clipped
+  azalea / box hedge block (flat top, clad sides, about 60 cm high), wet in the rain.
+
+## Flowering trees (`createRealFloweringTree`)
+
+`world.ts`'s cherry pool (Chidorigafuchi's moat curb, Nikko's Sakura Pass, the momiji routes' maple rows) draws real
+trees in the real picture, instanced by `TreeBatch`: a Somei-Yoshino in full bloom (a low fork into wide limbs, an
+umbrella of 420 blossom-cluster cards from the blossom atlas, 1024 px, 2 x 2 cells, with gaps through it, dark wet
+bark), the mountain atlas's autumn maple, or the cherry in summer leaf (`realFloweringKind`). The painted crowns, their
+pink material and night emission stay in the pixel and clean pictures only. Petals differ from leaves in three ways:
+a lamp among the clusters lights each cluster's near side whichever way the crown faces, light reaches further into a
+crown in bloom (density 1.4 for 3.2), and they take the world's bounce fill (`world-gi.ts`, `blossomFill` 4, less inside
+the crown), so a cherry away from a lamp still reads as dim grey-pink blossom. Their albedo is lifted over the
+photograph's (`blossomAlbedo` 1.3, short of white) and the lamp's light on them is six times the leaves'
+(`blossomLamp` 6): the clusters by a lamp head glow pale and warm, the limbs inside stay wet and black. The lamps' and
+the fill's light on petals has its own share, `blossomSpill` .5 (both are nothing by day, so a day frame is unchanged):
+at 1 the cherries at tokyo:0:0.25 stood near-white and flat, brighter than the lit shop fronts and the lamp's halo
+(crown luma 137 by the lamp against 68 now; a lit upper window's p95 is 177, the crown's 139). Light that reaches a petal
+through the crown has passed other petals and takes their colour again (`blossomRose` 1; 0 the old even colour): the
+lamp's light by how much of it came through the crown, the fill everywhere (a cluster's petals light each other), at
+its brightness on the crown's shell and darker inside it, and less on the crown's top, which faces the dark sky. So the
+lamp side is pale warm pink and the far side and the inside fall to dusky rose, not the grey-mauve of the cool fill on
+pale pink (LIGHT, output/r26/light/blossom/sheet-blossom.png).
+
+**Maples** (critique 2 C6: Nara's crowns read as confetti by day, large flat cards in saturated primaries) carry 1400
+small leaf-cluster cards (.19-.29 m) at the nearest level, a fifth of them at 2.2 times the size at the middle level
+and one in eighteen at 4.1 times at the far level (`coarse`), on a slender grey trunk (radius .18 of the template's;
+beech .26, oak .3). A tree is mostly one colour: three template variants, a crimson, a scarlet and an orange tree, so a
+row varies tree to tree. Within a tree a card's cell follows the sun it gets (its place in the crown, outer and higher
+cards the more exposed, with a slow noise so the colour changes by branch): the tree's own colour on the sunlit shell,
+one step toward gold inside, as shaded inner leaves colour less (never two: a crimson tree's gold inside, darkened by
+the crown's shade, read olive grey through its red). The cards share one warm tint (`leaves`
+1 / .9 / .8, so the crimson is not rose) and their own brightness (.74-1.1); the crown's inside falls to a deep shade
+(occlusion floor .16 for the other species' .3), so the outer shell reads against it.
+
+Wet bark by a lamp (LIGHT, critique 2's B8): water fills the furrows, so wet bark is darker and greyer (albedo times .4
+and half its colour at full wetness: near .04), and its film shines only toward grazing (water's Fresnel on a rough .5
+film: the limb's outline catches the lamp, not its face). The lamps take it at bark's own share, `barkSpill` .5, for
+the direct pool, its sheen and world-gi's lamp spill alike. At the old full share and full colour a lamp-lit limb read
+as orange plastic (tokyo:0:0.62, top left).
+
+## Forests (`forest-mass.ts`, `real/nature-trees.ts`)
+
+In the real picture the round-25 forest mass instances photographed trees: Hakone and Nikko sugi (20 m, whorled
+drooping sprays), mizunara oak in summer, beech and iroha-momiji in autumn (`realForestKind`), each at three levels,
+bark as an `InstancedMesh` sharing the leaves' instance matrices. The roadside woods (`world.ts` forest and woodland
+rows) use the same trees. In the real picture the old capitals' momiji hills (Nara's forest slopes) are planted with the
+forest mass too, past their own roadside maples (no verge band, `verge: false`) and at half the density
+(`density: .5`), so the hill behind the maples reads as a wooded slope; the pixel and clean pictures plant as before.
+
+A sugi's crown (critique 2 C5: see-through, card-edged conifers at tokyo:1:0.9 and on Nara's hill) has an opaque core
+inside its sprays: a closed spindle (8, 5 and 4 rings of 9, 6 and 5 sides at the three levels) from a fifth of the way
+up the crown (its lowest whorls stay open) to the spire's foot, a third of the whorls' reach across and drawn to a point
+at both ends, from an opaque window of the sugi photograph, in the crown's inner shade (.36 at its foot to .48 up the
+spindle), its vertices' radius, height, normal and shade jittered so it lights as a broken mass of needles. The sky
+shows through the crown's ragged edge and not its middle. (A first core at half the reach, from the crown's foot, showed
+below the lowest sprays as a smooth green lampshade and through the far levels' gaps as a solid spindle.) The core is
+last in the leaf geometry's index (`userData.coreFrom`), behind the sprays in front of it. The mountain atlas's tree
+cards fade out in the outer band of their cell (past 62% of the way to its border, along a line ragged by the
+photograph's own texel colour, the same texel in the colour and shadow passes; `cardEdge`), so a spray or cluster cut by
+its card's straight edge ends in a soft, broken silhouette.
+
+## Flora of the period city (`period-city/flora.ts`)
+
+The old capitals' pines, willows, susuki, bushes and grass tufts show the mountain atlas's photographs, card for
+painted card. The painted atlas is never drawn in the real picture. Its maples and cedars are the photographed trees
+instead (`floraTreeMeshes`: iroha-momiji, a mizunara oak where the painted tint is green, sugi), at the painted
+plant's height (a maple's crown tops out at 6-6.6 m), each maple a crimson, scarlet or orange tree by its seed and
+tinted a little apart (crimson redder, gold yellower). Each grass and sward card splits into two
+70% tufts standing on the ground (`realSplitCards`), so close to the camera there is ground cover with depth instead
+of flat blades; a tuft darkens toward its foot. Leaves keep `leafColour` of the photographs' colour. The street
+lamps light the plants directly as LIGHT's pools light the road beside them (`floraLamps`: per vertex, the 16 lamp
+heads the crowns take, LIGHT's candela over the square of the distance, its lamp profile from straight below, the
+pool's 30 m reach, through the leaf's Lambert reflectance; a thin card takes light on either face), and the lamps'
+and shop fronts' bounce as the ground does (`world-gi.ts`): the moat's azaleas and the verge's grass catch the lamp
+above them and fall dark between lamps.
+
+## Banks and distance (`terrain.ts`, `real/nature-terrain.ts`)
+
+The canopy beyond the verge is a photographed forest seen from above (summer, or late autumn on the autumn routes) at
+its true scale (150 m tile), instead of the painted crowns. Steep banks (smooth normal past about 35 degrees, ragged
+edge) show the generated wet andesite rock face. The scanned moss and grass (Poly Haven) stay.
+
+On the autumn routes the forest floor is no longer one sheet of fallen leaves (`REAL_FLOOR_BEFORE`/`_AFTER` round
+terrain.ts's autumn litter, `floor` 1): the litter lies in drifts (noise at 4.3, 1.7 and .55 m) with bare soil, moss
+and grass between them (the ground's own colour under the litter), dulled toward brown (.72 of its colour) and darker
+in the drifts' hearts and under the canopy, with stones showing through.
+
+## Fallen leaves (`real/nature-litter.ts`)
+
+The period city's fallen maple leaves on roads and walkways (`period-city/materials.ts`) lie as fallen leaves do:
+darker and duller than fresh ones (`litterTone` .62, `litterColour` .8), a dark curled rim while the rim spans a
+pixel, and in the rain darker, smoother and glossy (gloss .55 of the wetness).
+
+**True size** (critique 2 E1): the period city lays each leaf as one square 25-47 cm across (`street.ts` `leaf()`, sized
+for the pixel picture's art cells; a maple leaf is 4-9 cm). In the real picture each square is a small drift of
+5-10 cm leaves: two staggered grids of 4 x 4 cells across it, most of the cells near its middle holding a leaf turned,
+placed and sized by its cell, each its own turn of the square's colour (browned, more orange, lighter or darker),
+thinning toward a ragged round edge. So there are about fifteen leaves where there was one, and the drifts along the kerbs
+and under the crowns keep their cover. A leaf keeps its lobes down to about seven pixels across and fills out to a
+diamond below four. The city's own leaf cut is disarmed for the drift (`#define`) and re-armed after it; every screen
+derivative is taken before the first discard (Codex review1 #21).
+
+**Where they rest** (`realLitterAcross`, called from `street.ts`'s `leafLitter` in the real picture only; the pixel
+picture's positions and random draws are unchanged): the kerb drifts lie in the gutter past the edge line, against the
+kerb, and a leaf blown across the road rests on the crown of a lane, between the wheel paths and clear of ROAD's
+centre, lane and edge lines (at least 25 cm from any paint; the ruts' 30 cm bands are kept clear on roads 3 m or more
+from the centre to the edge). The map is monotonic in x and keeps each leaf's side of the road.
+
+On the autumn routes' banks (`terrain.ts`'s `AUTUMN_LITTER` carpet, swapped by `realLeafCarpet`, which throws if the
+carpet's source changes) the carpet's leaves are 7-8.5 cm in 8.5 cm cells at one size (the painted carpet's cells are
+42 cm, leaves about 34 cm, and two and four times that further off), drawn while a leaf spans about seven pixels or more
+and melting into the litter's colour beyond.
+
+## The palace moat (`period-city/open-ground.ts`)
+
+In the real picture the grass strip under the moat's cherries carries clipped azalea mounds (two per 4 m, under a
+metre, so they hide no more of the water than the rail does), and the palace bank black pines (as the castle moats of
+the autumn routes have), so the far wall has a skyline.
+
+## Water (`real/nature-water.ts`)
+
+The period city's one water material (moats, canals, rivers, Yokohama's quays, ponds) becomes a rippled near-mirror
+for the pipeline's screen-space reflections: gloss .88 (the city's lamps and windows stream across it down the vertical
+roughness pyramid), three bands of drifting wind ripples filtered by the pixel's footprint (what a pixel cannot draw
+becomes roughness), and ROAD's rain rings (`real/road-glsl.ts`, the same field the reflection rays bend by). Its
+Fresnel is water's (F0 .02), as the pipeline's reflections take it.
+
+## Switching picture
+
+The world is made for one picture family: the real picture chooses its trees, flora, water and passes as the world is
+made. A switch in the settings into or out of the real picture therefore makes a fresh world for the next frame and
+frees the old one's GPU context (`getRaceWorld`); a switch between the pixel and clean pictures keeps the world. The
+module-level material and template caches that the real picture changes (`periodCityMaterials`, the period city's
+flora templates and materials) are kept per picture.
+
+## Live switches
+
+`window.__soraReal.configure('nature', { ... })`: `lampLeaves`, `lampGain`, `translucency`, `crownDark`, `spotShare`,
+`ambient`, `wind`, `wetSheen`, `leafCutoff`, `treeScale` (build time), `water`, `waterWind`, `waterBody`, `rock`,
+`floor`, `litterTone`, `litterColour`, `blossomLamp`, `blossomFill`, `blossomAlbedo`, `blossomSpill`, `blossomRose`, `spill`, `spillInside`,
+`floraLamps`, `leafColour`, `crownShade`, `cardEdge`.
+
+## Cost
+
+`TreeBatch` in the real picture updates a LOD only when its traversal reaches it (a placed tree, its shown species),
+not every LOD of the 248 multi-species roots each frame.
+
+Measured on the M4 Max at 1920x1080 (`perf-scene.mjs`, symmetric hide/show toggles, 150 paired frames, GPU ms saved
+by hiding the part, 95% bootstrap interval):
+
+| Scene | Part | Saving |
+|---|---|---|
+| Irohazaka (`irohazaka-1986:0:0.5`) | trees (crowns, bark, their shadows) | 1.34 [1.03, 1.74] |
+| Irohazaka | forest mass (none planted there) | 0.02 [-0.21, 0.20] |
+| Irohazaka | tree shadows alone | 0.32 [-0.12, 0.64] |
+| Nara (`nara-1986:0:0.5`) | trees (roadside maples, the flora's maples and cedars) | -0.30 [-0.90, -0.05] (none measurable) |
+| Nara | forest mass on the hills (13 draws, 0.13M triangles) | 0.18 [-0.02, 0.47] |
+| Nara | the flora's photographed maples and cedars alone | -0.13 [-0.39, 0.09] (none measurable) |
+
+The null toggle (hide nothing) read -0.05 and -0.16 ms on the same runs: differences inside about 0.3 ms are noise.
+
+Critique 2 (true-size litter, the maples' small clusters, the sugi core and the card edge) at `nara-1986:0:0.5`, two
+runs each side (`output/r26/nature/perf/real-nara-1986_0_0.5-c2-*.txt`):
+
+| Part | Before | After |
+|---|---|---|
+| trees (`strees`) | 0.25 [0.02, 0.69], 0.44 [0.25, 0.84] | 0.28 [0.11, 0.62], 0.35 [0.09, 0.55] |
+| forest mass (`sforest`) | 0.20 [-0.26, 0.43], 0.46 [0.21, 0.69] | 0.44 [0.24, 0.66], 0.51 [0.23, 0.73] |
+| the sugi core alone (`score`, by draw range) | — | -0.03 [-0.19, 0.18] |
+| the card edge alone (`sedge`, `cardEdge` 1 against 0) | — | 0.00 [-0.15, 0.13] |
+
+By the means, the trees moved -0.03 ms and the forest +0.15 ms. The forest's templates one at a time: maple close
+0.08, near 0.05, far 0.11, sugi (all levels) 0.16, each inside the noise. A maple's nearest level has 1400 cards
+(5600 vertices; 620 before) at 70% of the card area; its coarser levels keep the old card counts at about 75% of the area.
+
+Triangles per street tree (bark + leaves): near 2-4k, mid 0.6-1k, far 150-250 (the authored broadleaf was ~71k at its
+nearest level).
+
+## Files
+
+`src/game/three/real/nature-trees.ts`, `nature-water.ts`, `nature-terrain.ts`, `nature-litter.ts`; hunks in `world.ts`,
+`forest-mass.ts`, `terrain.ts`, `tree-batch.ts`, `period-city/flora.ts`, `period-city/index.ts`,
+`period-city/materials.ts`, `period-city/open-ground.ts`. Assets: `public/assets/r26/nature/*.webp` (twelve files,
+4,043,772 bytes; `docs/art-prompts/r26-nature.json` "builds" names the command that remakes each). Scripts:
+`scripts/build-r26-nature-atlas.mjs`, `build-r26-nature-tile.mjs`, `r26-nature-alpha-levels.mjs`. Tests:
+`tests/real-picture-nature-trees.test.ts`, `tests/real-picture-nature-flora.test.ts`,
+`tests/real-picture-nature-flowering.test.ts`, `tests/real-picture-nature-litter.test.ts`,
+`tests/real-picture-nature-forest.test.ts`.

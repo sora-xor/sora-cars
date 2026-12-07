@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getPixelFinish } from '../game/three/graphics';
+import { getPicture } from '../game/three/graphics';
 import { createPartModel, type PartAnimation, type PartTextures } from '../game/three/part-models';
 import { PIXEL_PALETTE } from '../game/three/pixel-art/palette';
 import { soraEmblemTexture } from '../game/three/sora-emblem';
@@ -293,7 +293,7 @@ export class PartViewer {
     if (!gpu || !model) return;
     const { canvas, context } = view, rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const grid = partArtGrid(rect.width, rect.height, devicePixelRatio, getPixelFinish());
+    const grid = partArtGrid(rect.width, rect.height, devicePixelRatio, getPicture() !== 'clean');
     if (!view.grid || view.grid.width !== grid.width || view.grid.height !== grid.height || view.grid.pixel !== grid.pixel) {
       canvas.width = grid.width; canvas.height = grid.height; view.grid = grid;
     }

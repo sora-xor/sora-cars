@@ -240,6 +240,9 @@ export interface PixelArtPass {
   dispose(): void;
 }
 
+/** Round 26: the most rectangles a layer frame draws its cells in (more: every cell). */
+export const LAYER_MAX_QUADS = 1024;
+
 const DEFAULTS: PixelArtOptions = {
   toneMapping: 'renderer', exposure: 1, dayExposure: 1.45,
   darkChromaCompression: 0.45, darkChromaLow: 0.06, darkChromaHigh: 0.13, darkChromaEnd: 0.5, carChromaKeep: 1,
@@ -277,6 +280,29 @@ const DEFAULTS: PixelArtOptions = {
 };
 
 /**
+ * Round 26 (the real picture): a private instance draws only the car layer (real/car-layer.ts) at its own grid. It
+ * leaves the canvas alone (no drawing-buffer resize, no upscale), registers no debug handle and reads no query options.
+ */
+export interface PixelArtLayerMode {
+  grid(outputWidth: number, outputHeight: number): PixelArtGrid;
+  /**
+   * The art cells to draw this frame, or null for every cell (critique 2 F3): the scene pass is scissored to their
+   * bounds and every stage drawn into a grid-sized target covers their rectangles only. The rest of each target keeps
+   * its cells: the layer answers for them (they hold the empty cells its objects left in the frames before).
+   */
+  cells?(): PixelArtLayerCells | null;
+}
+
+/** Round 26: a layer frame's drawn cells (PixelArtLayerMode.cells). */
+export interface PixelArtLayerCells {
+  /** `count` rectangles of cells, x0 y0 x1 y1 each (from the grid's bottom-left, ends exclusive). */
+  readonly quads: Float32Array;
+  readonly count: number;
+  /** Their bounds: x, y, width, height (cells). */
+  readonly bounds: THREE.Vector4;
+}
+
+/**
  * Hand-drawn pixel-art finish (docs/pixel-art-renderer.md): the detailed 3D
  * scene is rendered at S x the art grid, resolved to one colour per art cell,
  * graded and tone-mapped once, snapped to the cutscene palette and upscaled to
@@ -285,7 +311,7 @@ const DEFAULTS: PixelArtOptions = {
  * quantize, temporal, lines, carLines, glints, glow, cleanup, foliage, sparkle,
  * finishLight (then the optional debug view and upscale).
  */
-export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass {
+export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelArtLayerMode): PixelArtPass {
   const shared = createSharedUniforms();
   const targets = createTargets(renderer);
   const palette = createPaletteTextures(PIXEL_PALETTE);
@@ -395,7 +421,44 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     caller.target = null;
   }
 
+  // Round 26 (layer mode): this frame's drawn cells (PixelArtLayerMode.cells) as clip-space rectangles, one draw.
+  let cells: PixelArtLayerCells | null = null;
+  const tileGeometry = new THREE.BufferGeometry();
+  const tilePositions = new THREE.BufferAttribute(new Float32Array(LAYER_MAX_QUADS * 6 * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const tileUvs = new THREE.BufferAttribute(new Float32Array(LAYER_MAX_QUADS * 6 * 2), 2).setUsage(THREE.DynamicDrawUsage);
+  tileGeometry.setAttribute('position', tilePositions).setAttribute('uv', tileUvs);
+  const tileMesh = new THREE.Mesh(tileGeometry);
+  tileMesh.frustumCulled = false;
+  const tileCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  /** Samples per cell of a grid-sized target (0: any other, the LUT included). */
+  const gridScale = (target: THREE.WebGLRenderTarget) => {
+    const g = grid, scale = g ? target.width / g.artWidth : 0;
+    return g && target !== targets.lut && Number.isInteger(scale) && scale >= 1 && target.height === g.artHeight * scale ? scale : 0;
+  };
+  /** This frame's rectangles into the tile mesh (two triangles each, the stages' vertex: clip-space position, uv). */
+  const fillTiles = (c: PixelArtLayerCells, g: PixelArtGrid) => {
+    const p = tilePositions.array as Float32Array, t = tileUvs.array as Float32Array;
+    for (let i = 0; i < c.count; i++) {
+      const x0 = c.quads[i * 4]! / g.artWidth * 2 - 1, y0 = c.quads[i * 4 + 1]! / g.artHeight * 2 - 1;
+      const x1 = c.quads[i * 4 + 2]! / g.artWidth * 2 - 1, y1 = c.quads[i * 4 + 3]! / g.artHeight * 2 - 1;
+      const corners = [x0, y0, x1, y0, x1, y1, x0, y0, x1, y1, x0, y1];
+      for (let k = 0; k < 6; k++) {
+        const x = corners[k * 2]!, y = corners[k * 2 + 1]!, v = i * 6 + k;
+        p[v * 3] = x; p[v * 3 + 1] = y; p[v * 3 + 2] = 0;
+        t[v * 2] = (x + 1) / 2; t[v * 2 + 1] = (y + 1) / 2;
+      }
+    }
+    tilePositions.clearUpdateRanges(); tilePositions.addUpdateRange(0, c.count * 18); tilePositions.needsUpdate = true;
+    tileUvs.clearUpdateRanges(); tileUvs.addUpdateRange(0, c.count * 12); tileUvs.needsUpdate = true;
+    tileGeometry.setDrawRange(0, c.count * 6);
+  };
   const draw = (material: THREE.RawShaderMaterial, target: THREE.WebGLRenderTarget | null) => {
+    if (cells && target && !compiling && target !== targets.scene && gridScale(target) > 0) {
+      renderer.setRenderTarget(target);
+      tileMesh.material = material;
+      renderer.render(tileMesh, tileCamera);
+      return;
+    }
     renderer.setRenderTarget(target);
     if (compiling) {
       compiling.push(renderer.compileAsync(new THREE.Mesh(compileGeometry, material), compileCamera));
@@ -543,17 +606,18 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     },
     render(scene, camera, width, height, time) {
       if (disposed || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
-      if (!grid || grid.outputWidth !== Math.max(1, Math.round(width))
+      // A layer's grid is its own option (it can change at a fixed output size): ask it every frame.
+      if (layer || !grid || grid.outputWidth !== Math.max(1, Math.round(width))
         || grid.outputHeight !== Math.max(1, Math.round(height))) {
-        const next = pixelArtGrid(width, height);
+        const next = layer ? layer.grid(width, height) : pixelArtGrid(width, height);
         if (!sameGrid(grid, next)) resize(next);
       }
       const current = grid!;
       frame.scene = scene; frame.camera = camera; frame.grid = current; frame.time = time;
 
       renderer.getDrawingBufferSize(drawingBuffer);
-      if (drawingBuffer.x !== current.outputWidth || drawingBuffer.y !== current.outputHeight
-        || renderer.getPixelRatio() !== 1) {
+      if (!layer && (drawingBuffer.x !== current.outputWidth || drawingBuffer.y !== current.outputHeight
+        || renderer.getPixelRatio() !== 1)) {
         renderer.setDrawingBufferSize(current.outputWidth, current.outputHeight, 1);
       }
 
@@ -562,6 +626,15 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       try {
         if (lutDirty) { draw(lut.material, targets.lut); lutDirty = false; }
 
+        // A layer draws only its objects' cells (none while compiling): the scene pass scissored to their bounds, the
+        // stages over their rectangles.
+        cells = layer && !compiling ? layer.cells?.() ?? null : null;
+        if (cells && (cells.count > LAYER_MAX_QUADS || gridScale(targets.scene) === 0)) cells = null;
+        if (cells) {
+          fillTiles(cells, current);
+          targets.scene.scissor.copy(cells.bounds).multiplyScalar(gridScale(targets.scene));
+        }
+        targets.scene.scissorTest = cells !== null;
         renderer.setRenderTarget(targets.scene);
         // three.js clears inside render(), after the shadow map: clearing first opened the multisampled scene pass,
         // which the shadow pass then interrupted, storing and reloading every sample.
@@ -583,10 +656,13 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
         renderStages(stages, stages.length);
         if (debug.stage.enabled) debug.stage.render(frame);
 
-        renderer.setRenderTarget(null);
-        renderer.setViewport(0, 0, current.outputWidth, current.outputHeight);
-        draw(upscale.material, null);
+        if (!layer) {
+          renderer.setRenderTarget(null);
+          renderer.setViewport(0, 0, current.outputWidth, current.outputHeight);
+          draw(upscale.material, null);
+        }
       } finally {
+        targets.scene.scissorTest = false; cells = null;
         restoreRendererState();
       }
     },
@@ -808,10 +884,12 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       for (const target of [targets.resolved, targets.normals, targets.graded, ...targets.images, targets.lut]) target.dispose();
       palette.colors.dispose(); palette.lab.dispose(); palette.ramps.dispose();
       compileGeometry.dispose();
+      tileGeometry.dispose();
       quad.dispose();
     },
   };
 
+  if (layer) return pass;
   const initialView = debugViewFromLocation();
   if (initialView) pass.setDebugView(initialView);
   if (searchParam('pixelUpscale') === 'nearest') pass.configure({ upscaleSoftness: 0 });

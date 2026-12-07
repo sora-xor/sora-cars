@@ -19,6 +19,8 @@ const SNOW = new THREE.Color('#e6eaf4');
  * Lit-window classes (materials.ts): residential, office, shop, never lit, dim ground-floor lobbies, and the
  * blazing halls of pachinko parlours and stations (lit flat, with no room behind the glass).
  */
+/** Floats per wall lamp (CityMeshBuilder.wallLamp): x, y, z (world), level, the lot's place along the course. */
+export const WALL_LAMP_STRIDE = 5;
 export const WINDOW_KIND = { home: 0, office: 1, shop: 2, dark: 3, lobby: 4, hall: 5 } as const;
 /**
  * A hall's glazing carries its own size to the glass shader in the fraction of its kind (under a half, so every test
@@ -98,6 +100,12 @@ export class CityMeshBuilder {
   pattern: number = WALL_PATTERN.plain;
   /** The lit opening the wall faces built meanwhile glow with (round 23), or null: an ordinary wall. */
   spill: WallSpill | null = null;
+  /** Round 26, the real picture: a wall corner below its opening carries its place in the spill negated, so the real wall
+   * finds the face under a sill (its grime streaks); the spill's light reads only the length. */
+  spillBelow = false;
+  /** Round 26, the real picture: the street plan's range of blocks' late shares (window-suites.ts LATE_FLOOR), or null:
+   * the upper rooms lit as before. */
+  lateRooms: readonly [number, number] | null = null;
   /** Current print rectangle in the sign atlas (u0, v0, u1, v1). */
   print: [number, number, number, number] = [0, 0, 1, 1];
   /** GFX-CITY-2: a pool piece's corners' metres from the facade, given as their v in place of the print's (shop-light.ts); null: the print's. */
@@ -115,6 +123,8 @@ export class CityMeshBuilder {
   mute = false;
   /** Far lights (far-lights.ts): BEACON_STRIDE floats per light, in the chunk's frame. */
   readonly beacons: number[] = [];
+  /** Round 26, the real picture: small lamps on the walls (wallLamp), WALL_LAMP_STRIDE floats each, in the world. */
+  readonly wallLamps: number[] = [];
   /** Overhead wires (wires.ts): WIRE_STRIDE floats per segment, in the chunk's frame. */
   readonly wires: number[] = [];
   /** Modelled plants (flora.ts): FLORA_STRIDE floats per plant, in the chunk's frame. */
@@ -140,6 +150,16 @@ export class CityMeshBuilder {
   plant(kind: number, x: number, y: number, z: number, yaw: number, scale: number, r: number, g: number, b: number, seed: number): void {
     if (this.mute) return;
     this.flora.push(kind, this.ox + x * this.c + z * this.s, this.oy + y, this.oz - x * this.s + z * this.c, yaw, scale, r, g, b, seed);
+  }
+
+  /**
+   * Round 26, the real picture: a small lamp that lights the wall round it (an entrance lamp, a drink machine's front),
+   * WALL_LAMP_STRIDE floats each in the world: x, y, z, its level (> 0 warm, < 0 a machine's cool white) and its lot's
+   * place along the course (the city picks the few ahead of the car for the wall shader: real/city.ts realWallLamps).
+   */
+  wallLamp(x: number, y: number, z: number, level: number, p: number): void {
+    if (this.mute) return;
+    this.wallLamps.push(this.originX + this.ox + x * this.c + z * this.s, this.oy + y, this.originZ + this.oz - x * this.s + z * this.c, level, p);
   }
 
   /** A light the far street keeps as a glowing point (far-lights.ts): local point, linear HDR colour, its size in metres. */
@@ -182,7 +202,7 @@ export class CityMeshBuilder {
       if (key === 'wall' && this.windowSpill) {
         // (along, up, kind + 1, seed): a wall with no opening carries zeros, as a geometry without the attribute reads.
         const spill = this.spill;
-        if (spill) { const [u, v] = spillReach(spill, p[0], p[1]); stream.spills.push(u, v, spill.kind + 1, spill.seed); }
+        if (spill) { const [u, v] = spillReach(spill, p[0], p[1]); stream.spills.push(u, this.spillBelow && p[1] < spill.y0 ? -v : v, spill.kind + 1, spill.seed); }
         else stream.spills.push(0, 0, 0, 0);
       }
       if (metres) {
@@ -275,7 +295,14 @@ export class CityMeshBuilder {
 
   /** One BufferGeometry per material used. */
   finish(): Map<CityMaterialKey, THREE.BufferGeometry> {
-    const result = new Map<CityMaterialKey, THREE.BufferGeometry>();
+    return new Map(this.finishEach());
+  }
+
+  /**
+   * The same geometries one material at a time (round 26: the real picture streams a chunk in over several frames); the
+   * streams clear once the last is taken.
+   */
+  *finishEach(): Generator<[CityMaterialKey, THREE.BufferGeometry]> {
     for (const [key, stream] of this.streams) {
       if (!stream.positions.length) continue;
       const geometry = new THREE.BufferGeometry();
@@ -337,9 +364,8 @@ export class CityMeshBuilder {
         radiusSq = Math.max(radiusSq, dx * dx + dy * dy + dz * dz);
       }
       geometry.boundingSphere = new THREE.Sphere(center, Math.sqrt(radiusSq));
-      result.set(key, geometry);
+      yield [key, geometry];
     }
     this.streams.clear();
-    return result;
   }
 }

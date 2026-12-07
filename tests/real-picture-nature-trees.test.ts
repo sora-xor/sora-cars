@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { buildStreetTree, createRealStreetTree, natureMaterials, natureOptions, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, treeVariants, updateRealNature } from '../src/game/three/real/nature-trees';
+import { setPicture } from '../src/game/three/graphics';
+import { realLeafCarpet } from '../src/game/three/real/nature-terrain';
+
+const triangles = (g: THREE.BufferGeometry) => g.index!.count / 3;
+const finite = (g: THREE.BufferGeometry) => Object.values(g.attributes).every(a => Array.from(a.array as Float32Array).every(Number.isFinite));
+
+test('street trees: every species and level builds finite, bounded geometry far lighter than the authored tree', () => {
+  for (const species of STREET_SPECIES) {
+    const levels = ([0, 1, 2] as const).map(level => buildStreetTree(species, 7, level));
+    for (const { bark, leaves } of levels) {
+      assert.ok(finite(bark) && finite(leaves), `${species}: finite attributes`);
+      const box = new THREE.Box3().union(bark.boundingBox!).union(leaves.boundingBox!);
+      assert.ok(box.min.y > -.6 && box.max.y < 14.5, `${species}: height ${box.min.y}..${box.max.y}`);
+      const spread = (b: THREE.Box3) => Math.max(-b.min.x, b.max.x, -b.min.z, b.max.z);
+      assert.ok(spread(bark.boundingBox!) < 6.5 && spread(leaves.boundingBox!) < 8.5, `${species}: crown spread`);
+      assert.ok(leaves.getAttribute('natureCrown').count === leaves.getAttribute('position').count);
+    }
+    const near = triangles(levels[0]!.bark) + triangles(levels[0]!.leaves);
+    const mid = triangles(levels[1]!.bark) + triangles(levels[1]!.leaves);
+    const far = triangles(levels[2]!.bark) + triangles(levels[2]!.leaves);
+    // The authored broadleaf drew ~71,000 triangles a tree at its nearest level.
+    assert.ok(near < 12000, `${species}: near ${near} triangles`);
+    assert.ok(mid < near * .6 && far < mid * .6, `${species}: levels ${near} > ${mid} > ${far}`);
+    assert.ok(triangles(levels[0]!.leaves) / 2 >= 200, `${species}: a near crown has hundreds of leaf-cluster cards`);
+  }
+});
+
+test('street trees: deterministic per seed', () => {
+  const a = buildStreetTree('keyaki', 3, 0), b = buildStreetTree('keyaki', 3, 0);
+  assert.deepEqual(Array.from(a.leaves.getAttribute('position').array), Array.from(b.leaves.getAttribute('position').array));
+});
+
+test('street trees: a group shows one species, each a three-level LOD sharing one bark and one foliage material', () => {
+  const tree = createRealStreetTree(5, ['ginkgo', 'keyaki']);
+  const lods = tree.children.filter(child => child instanceof THREE.LOD) as THREE.LOD[];
+  assert.equal(lods.length, 2);
+  const planter = tree.children.find(child => child.userData.kerbPlanter)!;
+  assert.ok(planter && !planter.visible, 'a kerb planter, hidden until asked for');
+  setStreetSpecies(tree, 'keyaki', 1.2);
+  assert.ok(planter.visible && planter.rotation.y === 1.2, 'the planter lies square to the kerb');
+  for (const lod of lods) assert.deepEqual(lod.levels.map(level => level.distance), [...STREET_TREE_LOD]);
+  // Every level casts the crown's own shadow, through the leaf cards' alpha-tested depth material (crown-shaped, dappled).
+  for (const lod of lods) for (const level of lod.levels) for (const mesh of level.object.children as THREE.Mesh[]) {
+    assert.ok(mesh.castShadow && mesh.customDepthMaterial, `${mesh.name} casts its own shadow`);
+    const depth = mesh.customDepthMaterial as THREE.MeshDepthMaterial;
+    if (/crown/.test(mesh.name)) assert.ok(depth.map && depth.alphaTest > 0, `${mesh.name}: the cut-out leaves shape the shadow`);
+  }
+  setStreetSpecies(tree, 'keyaki');
+  assert.deepEqual(lods.map(lod => lod.visible), [false, true]);
+  setStreetSpecies(tree, 'plane'); // not in this group: its first species
+  assert.deepEqual(lods.map(lod => lod.visible), [true, false]);
+  const materials = new Set<THREE.Material>();
+  for (const lod of lods) lod.traverse(object => { if (object instanceof THREE.Mesh) materials.add(object.material as THREE.Material); });
+  assert.equal(materials.size, 2);
+  const other = createRealStreetTree(6, ['ginkgo', 'keyaki']);
+  const geometries = (group: THREE.Group) => { const list: THREE.BufferGeometry[] = []; group.traverse(o => { if (o instanceof THREE.Mesh) list.push(o.geometry); }); return list; };
+  // Same variant (seed parity): the same template geometry, so TreeBatch instances them in one draw.
+  const third = createRealStreetTree(7, ['ginkgo', 'keyaki']);
+  assert.deepEqual(geometries(tree), geometries(third));
+  assert.notDeepEqual(geometries(tree).map(g => g.uuid), geometries(other).map(g => g.uuid));
+});
+
+test('street trees: the lamps nearest ahead light the crowns, fading in from the edge of their reach', () => {
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 2, 0); camera.lookAt(0, 2, 10); camera.updateMatrixWorld();
+  const lamps = Array.from({ length: 40 }, (_, i) => new THREE.Vector3(i % 2 ? 6 : -6, 6.6, i * 5 - 40));
+  updateRealNature(3, camera, lamps, new THREE.Color(1, .6, .3), 1, 2);
+  const slots = natureUniforms.natureLamps.value;
+  assert.equal(slots.length, NATURE_LAMPS);
+  assert.equal(natureUniforms.natureWet.value, 1, 'wetness is clamped');
+  // The nearest to the point 25 m ahead comes first and is at full gain.
+  assert.ok(Math.abs(slots[0]!.z - 25) <= 5 && slots[0]!.w > natureOptions.lampGain! - .01, `first lamp ${slots[0]!.toArray()}`);
+  for (const slot of slots) assert.ok(slot.w >= 0);
+  // A lamp at the very edge of the 90 m reach takes no light, so it enters the set from nothing.
+  updateRealNature(3, camera, [new THREE.Vector3(0, 6.6, 25 + 89.9)], new THREE.Color(1, 1, 1), 1, 0);
+  assert.ok(slots[0]!.w < .01, `edge lamp ${slots[0]!.w}`);
+  assert.equal(slots[1]!.w, 0);
+  updateRealNature(3, camera, lamps, new THREE.Color(1, 1, 1), 0, 0);
+  assert.equal(natureUniforms.natureLampLevel.value, 0, 'no lamp light by day');
+});
+
+test('trees: bark faces outward (its winding agrees with its normals), at every level and for every kind', () => {
+  for (const species of [...STREET_SPECIES, 'oak', 'beech', 'maple', 'sugi'] as const) for (const level of [0, 1, 2] as const) {
+    const { bark } = buildStreetTree(species, 11, level);
+    const position = bark.getAttribute('position'), normal = bark.getAttribute('normal'), index = bark.index!;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), face = new THREE.Vector3();
+    let agree = 0, total = 0;
+    for (let i = 0; i < index.count; i += 3) {
+      const [ia, ib, ic] = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+      a.fromBufferAttribute(position, ia); b.fromBufferAttribute(position, ib); c.fromBufferAttribute(position, ic);
+      face.subVectors(b, a).cross(c.clone().sub(a));
+      if (face.lengthSq() < 1e-12) continue;
+      n.fromBufferAttribute(normal, ia).add(new THREE.Vector3().fromBufferAttribute(normal, ib)).add(new THREE.Vector3().fromBufferAttribute(normal, ic));
+      total++; if (face.dot(n) > 0) agree++;
+    }
+    assert.ok(total > 0 && agree / total > .97, `${species} level ${level}: ${agree}/${total} faces outward`);
+  }
+});
+
+test('trees: a coarser level grows the same tree (its cards sit where the nearest level\'s first cards do)', () => {
+  const centres = (g: THREE.BufferGeometry) => {
+    const p = g.getAttribute('position'), out: THREE.Vector3[] = [];
+    for (let i = 0; i + 3 < p.count; i += 4) {
+      const c = new THREE.Vector3();
+      for (let k = 0; k < 4; k++) c.add(new THREE.Vector3().fromBufferAttribute(p, i + k));
+      out.push(c.multiplyScalar(.25));
+    }
+    return out;
+  };
+  for (const species of ['keyaki', 'ginkgo', 'maple'] as const) {
+    const near = centres(buildStreetTree(species, 9, 0).leaves), mid = centres(buildStreetTree(species, 9, 1).leaves);
+    const shared = Math.min(near.length, mid.length);
+    let sum = 0;
+    for (let i = 0; i < shared; i++) sum += near[i]!.distanceTo(mid[i]!);
+    assert.ok(sum / shared < 1.2, `${species}: cards move ${(sum / shared).toFixed(2)} m on average between levels`);
+  }
+});
+
+test('trees: the lamps fade out toward the first lamp left out of the set (none switches on in one frame)', () => {
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 2, 0); camera.lookAt(0, 2, 10); camera.updateMatrixWorld();
+  // Seventeen lamps in a ring 30-31.6 m from the reference point: the sixteenth and the omitted seventeenth nearly tie.
+  const lamps = Array.from({ length: NATURE_LAMPS + 1 }, (_, i) => {
+    const a = i / (NATURE_LAMPS + 1) * Math.PI * 2, r = 30 + i * .1;
+    return new THREE.Vector3(Math.cos(a) * r, 6.6, 25 + Math.sin(a) * r);
+  });
+  updateRealNature(3, camera, lamps, new THREE.Color(1, 1, 1), 1, 0);
+  const slots = natureUniforms.natureLamps.value;
+  assert.ok(slots[NATURE_LAMPS - 1]!.w < .05, `the last member ${slots[NATURE_LAMPS - 1]!.w}`);
+  assert.ok(slots[0]!.w < natureOptions.lampGain! * .5, 'all close to the omitted one: all faded');
+});
+
+test('trees: a settings switch into or out of the real picture builds a fresh world and city materials (review2)', async () => {
+  const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  // PIPELINE owns the switch (Codex review #3): the world records the picture family it was built for (the effective
+  // picture, after the GPU's float support), and a change across it disposes the world (its canvas, passes and context).
+  assert.match(world, /readonly realPicture: boolean;/);
+  assert.match(world, /this\.realPicture = isRealPicture\(\);/);
+  assert.match(world, /if \(cached && cached\.realPicture !== isRealPicture\(\)\) \{ cached\.dispose\(\); worlds\.delete\(canvas\); \}/);
+  // Its light rig gives back the values all worlds share before it goes (the next world's walls take the stock fill).
+  assert.match(world, /this\.disposed = true;[\s\S]{0,600}this\.realRig\?\.release\(this\.scene, null, this\.paintedSky\);/);
+  const materials = await readFile(new URL('../src/game/three/period-city/materials.ts', import.meta.url), 'utf8');
+  // The city keeps one material set per picture family (CITY, Codex review #3), asked for again at every course.
+  assert.match(materials, /const family = isRealPicture\(\) \? 'real' : 'legacy', kept = sets\.get\(family\);/);
+});
+
+/** Each leaf card's atlas column in the maple row (its corners' smallest u), its vertex shade and its half-size. */
+function mapleCards(leaves: THREE.BufferGeometry): { column: number; shade: number; size: number }[] {
+  const uv = leaves.getAttribute('uv'), colour = leaves.getAttribute('color'), position = leaves.getAttribute('position'), cards = [];
+  for (let i = 0; i < uv.count; i += 4) {
+    const u = Math.min(uv.getX(i), uv.getX(i + 1), uv.getX(i + 2), uv.getX(i + 3));
+    const size = new THREE.Vector3().fromBufferAttribute(position, i).distanceTo(new THREE.Vector3().fromBufferAttribute(position, i + 2)) / 2 / Math.SQRT2;
+    cards.push({ column: Math.round(u * 4), shade: colour.getX(i), size });
+  }
+  return cards;
+}
+
+test('trees: a maple is mostly its own colour, its variants differ, darker inside, in hand-sized clusters (critique 2 C6)', () => {
+  assert.equal(treeVariants('maple'), 3); assert.equal(treeVariants('keyaki'), 2);
+  const dominant: number[] = [];
+  for (const variant of [0, 1, 2]) {
+    const cards = mapleCards(buildStreetTree('maple', 6155 + variant * 37, 0, variant).leaves);
+    assert.ok(cards.length >= 1300, `${cards.length} clusters`);
+    assert.ok(cards.every(card => card.size < .3), 'clusters at most .58 m across');
+    const counts = [0, 1, 2, 3].map(c => cards.filter(card => card.column === c).length);
+    const top = counts.indexOf(Math.max(...counts));
+    // Mostly one colour (with its step toward gold inside), never all four equally (the confetti).
+    assert.ok(counts[top]! / cards.length > .45, `variant ${variant}: ${counts.join('/')}`);
+    // Its own colour and at most the next toward gold (a red tree's inside is never olive-dark gold).
+    assert.ok(counts.every((n, c) => n === 0 || c === top || c === top + 1), `variant ${variant}: ${counts.join('/')}`);
+    dominant.push(top);
+    // Its sunlit shell is its own colour more than its inside is.
+    const shades = cards.map(card => card.shade).sort((a, b) => a - b), quartile = Math.floor(cards.length / 4);
+    const bright = cards.filter(card => card.shade >= shades[cards.length - quartile]!), dark = cards.filter(card => card.shade <= shades[quartile]!);
+    assert.ok(shades[0]! < .3 && shades[quartile]! < .6, `a dark inside (${shades[0]!.toFixed(2)}, ${shades[quartile]!.toFixed(2)})`);
+    const share = (list: typeof cards) => list.filter(card => card.column === top).length / list.length;
+    assert.ok(share(bright) > share(dark), `variant ${variant}: shell ${share(bright).toFixed(2)} against inside ${share(dark).toFixed(2)}`);
+  }
+  assert.deepEqual(dominant, [0, 1, 2], 'crimson, scarlet and orange trees');
+});
+
+test('trees: a sugi crown has an opaque core of dense needles inside its sprays (critique 2 C5)', () => {
+  for (const level of [0, 1, 2] as const) {
+    const { leaves } = buildStreetTree('sugi', 7, level), uv = leaves.getAttribute('uv'), position = leaves.getAttribute('position');
+    const inWindow = (i: number) => Math.abs(uv.getX(i) - .5569) <= .003 && Math.abs(uv.getY(i) - .9119) <= .003;
+    const core: { y: number; r: number }[] = [];
+    for (let i = 0; i < uv.count; i++) if (inWindow(i)) core.push({ y: position.getY(i), r: Math.hypot(position.getX(i), position.getZ(i)) });
+    assert.ok(core.length >= [74, 32, 22][level]!, `level ${level}: ${core.length} core vertices`);
+    // Inside the inner sprays (the whorls reach 2.95 m at the crown's foot, the inner sprays 45% of that), well short of them.
+    const widest = Math.max(...core.map(v => v.r));
+    assert.ok(widest < 1.3, `core ${widest.toFixed(2)} m wide`);
+    // Drawn in to a point at its foot (no flat underside below the lowest sprays) and clear of the crown's lowest whorls.
+    const lowest = Math.min(...core.map(v => v.y)), foot = core.filter(v => v.y < lowest + 1.2);
+    assert.ok(foot.every(v => v.r < .6), `foot ${Math.max(...foot.map(v => v.r)).toFixed(2)} m wide`);
+    assert.ok(lowest > 8, `core from ${lowest.toFixed(1)} m (the crown from 6-7.2 m)`);
+    // Last in the index (drawn behind the sprays in front of it), from userData.coreFrom.
+    const index = leaves.getIndex()!, from = leaves.userData.coreFrom as number;
+    assert.ok(from > 0 && from < index.count);
+    for (let k = from; k < index.count; k++) assert.ok(inWindow(index.getX(k)), `index ${k} is not the core's`);
+  }
+});
+
+test('trees: the mountain atlas\'s tree cards fade to a ragged edge (no straight card edge at a silhouette); street cards do not', () => {
+  setPicture('real');
+  const compile = (material: THREE.Material) => {
+    const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader, defines: {} };
+    material.onBeforeCompile(shader as never, undefined as never);
+    return shader.fragmentShader;
+  };
+  const mountain = natureMaterials('mountain'), street = natureMaterials('street');
+  for (const fragment of [compile(mountain.foliage), compile(mountain.depth)]) {
+    // The photograph's own texel (the same in the colour and shadow passes) for the ragged line; off with `cardEdge` 0.
+    assert.match(fragment, /if \(vMapUv\.y > \.25 && natureEdge > \.17 && natureCardEdge > 0\.\) \{[\s\S]*sampledDiffuseColor\.rgb[\s\S]*natureAlpha \*= 1\. - natureCardEdge \* smoothstep\(\.4, 1\., natureEdge/);
+    assert.match(fragment, /natureDrop = natureAlpha < natureCut;/);
+  }
+  assert.doesNotMatch(compile(street.foliage), /natureEdge/);
+  setPicture('pixel');
+});
+
+test('terrain: the real picture draws the banks\' leaf carpet at true size, the other pictures as painted', async () => {
+  const terrain = await readFile(new URL('../src/game/three/terrain.ts', import.meta.url), 'utf8');
+  const litter = terrain.slice(terrain.indexOf('const AUTUMN_LITTER = /* glsl */ `') + 34, terrain.indexOf('`;', terrain.indexOf('const AUTUMN_LITTER')));
+  const real = realLeafCarpet(litter);
+  assert.match(real, /float size = \.085;/);
+  assert.match(real, /log2\(max\(footprint, 1e-4\) \/ \.0023\)\), level = 0\./);
+  assert.doesNotMatch(real, /exp2\(level\)/);
+  assert.match(terrain, /if \(autumn > 0 && real\) shader\.fragmentShader = realLeafCarpet\(shader\.fragmentShader\);/);
+  // Each swap must find its line once in the whole terrain shader.
+  assert.throws(() => realLeafCarpet(litter + litter), /carpet changed/);
+  assert.throws(() => realLeafCarpet('float size = 1.;'), /carpet changed/);
+});

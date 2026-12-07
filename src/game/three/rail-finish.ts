@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { REAL_GROUND_GLSL, shareRealGroundUniforms } from './real/road-glsl';
+import { decorateRealGloss } from './real/gloss';
 
 /**
  * The guard rail's W-beam by daylight (finish pass, round twenty-two). As dark, mostly metallic steel the beam took
@@ -44,4 +46,58 @@ export function setRailBeam(rails: THREE.Mesh, steel: THREE.Material, beam: THRE
   const material = t > 0 ? beam : steel;
   if (rails.material !== material) rails.material = material;
   if (t > 0) applyRailFinish(beam, t);
+}
+
+/**
+ * The real picture's guard rail (round 26, ROAD): galvanized zinc as real metal. Spangle and white-rust patches vary
+ * its roughness, road grime darkens the lower folds, and rain lays a film on the faces that look up and beads on the
+ * rest, so a street lamp draws one narrow highlight along the upper fold. Writes the HDR alpha's `1 - gloss` (a rail
+ * is a weak, thin reflector: at most .45). Needs the real ground uniforms (real/road-glsl.ts).
+ */
+export function decorateRealRail(material: THREE.MeshStandardMaterial): void {
+  const previous = material.onBeforeCompile, previousKey = material.customProgramCacheKey;
+  const baseKey = previousKey === THREE.Material.prototype.customProgramCacheKey ? () => previous.toString() : () => previousKey.call(material);
+  material.onBeforeCompile = function (shader, renderer) {
+    previous.call(this, shader, renderer);
+    shareRealGroundUniforms(shader);
+    if (!shader.fragmentShader.includes('#include <lights_physical_fragment>') || !shader.vertexShader.includes('#include <project_vertex>'))
+      throw new Error('Unsupported rail material shader layout');
+    shader.vertexShader = 'varying vec3 soraRailWorld;\nvarying vec3 soraRailLocal;\n' + shader.vertexShader.replace('#include <project_vertex>', /* glsl */ `
+      #include <project_vertex>
+      vec4 soraRailAt = vec4(transformed, 1.);
+      #ifdef USE_INSTANCING
+        soraRailAt = instanceMatrix * soraRailAt;
+      #endif
+      soraRailWorld = (modelMatrix * soraRailAt).xyz;
+      soraRailLocal = transformed;`);
+    shader.fragmentShader = REAL_GROUND_GLSL + 'varying vec3 soraRailWorld;\nvarying vec3 soraRailLocal;\nfloat soraRailGloss = 0.;\n'
+      + shader.fragmentShader.replace('#include <lights_physical_fragment>', /* glsl */ `
+      {
+        vec3 rW = soraRailWorld;
+        // Spangle (cm crystals) and white-rust patches (dm) on the zinc; grime on the lower half.
+        float rSpangle = soraRGNoise(rW.xz * 31. + rW.y * 17.);
+        float rRust = smoothstep(.62, .9, soraRGNoise(vec2(rW.x + rW.z, rW.y * 3.) * 2.3));
+        float rLow = 1. - smoothstep(-.12, .12, soraRailLocal.y);
+        vec3 rGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
+        float rUp = smoothstep(.2, .7, rGeo.y);
+        float rWet = soraRealWet;
+        // Weathered zinc: a dark grey (reflectance about .42), the white rust paler and matte. The beam's folds that face
+        // down (the troughs under each ridge) see neither the sky nor the lamps: darker still.
+        float rTrough = smoothstep(.1, .6, -rGeo.y);
+        diffuseColor.rgb = vec3(.41, .425, .44) * (.88 + .16 * rSpangle) * mix(1., 1.3, rRust) * (1. - .25 * rLow) * (1. - .45 * rTrough);
+        metalnessFactor = mix(.75, .3, rRust) * (1. - .25 * rLow);
+        float rDry = mix(.3 + .1 * rSpangle, .72, rRust);
+        // Wet: a film on the faces that look up, beads on the rest; both tighten the lamps' highlights, and the spangle
+        // still varies them (the highlight breaks along the beam instead of one even stripe).
+        float rWetRough = mix(mix(.2, .45, rRust), mix(.08, .3, rRust), rUp) + .08 * (rSpangle - .5);
+        roughnessFactor = mix(rDry, rWetRough, smoothstep(.3, .8, rWet));
+        // The faces that look up mirror like the road; the beam's faces toward the road a little (PIPELINE's reflections
+        // run on them too: the street's lights slide along the rail as the car passes).
+        soraRailGloss = mix(.2, .45, rUp) * (1. - roughnessFactor) * (1. - rTrough);
+      }
+      #include <lights_physical_fragment>`);
+  };
+  material.customProgramCacheKey = () => `${baseKey()}:sora-real-rail-v1`;
+  material.needsUpdate = true;
+  decorateRealGloss(material, 'soraRailGloss');
 }

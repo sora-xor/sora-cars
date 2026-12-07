@@ -7,6 +7,7 @@ import type { PeriodDistant } from './skyline';
 import { SORA_BOARDS, signPrint } from './signs';
 import { buildLandmark, isBuildingLandmark } from './landmarks';
 import { FLORA_KIND } from './flora';
+import { isRealPicture } from '../graphics';
 
 /**
  * The palace side of the route: Uchibori's moats (a grass bank, dark water,
@@ -69,6 +70,7 @@ function moat(b: CityMeshBuilder, layout: PeriodCityLayout, run: PeriodOpenRun, 
   const list = sections(layout, run, from, to, MOAT.water + 48 + MOAT.batter + MOAT.platform + 4);
   const grass = new THREE.Color('#5d6b45'), bank = new THREE.Color('#4f5e3c'), curb = new THREE.Color('#9a958a');
   const stone = new THREE.Color('#a19a8c'), plaster = new THREE.Color('#ebe5d6'), tile = new THREE.Color('#3e4248');
+  const real = isRealPicture();
   for (let i = 0; i < list.length - 1; i++) {
     const s0 = list[i]!, s1 = list[i + 1]!;
     if (profile(s0).wall < MOAT.water + 4) continue;
@@ -97,6 +99,18 @@ function moat(b: CityMeshBuilder, layout: PeriodCityLayout, run: PeriodOpenRun, 
     b.frame(post[0], post[1] + .5, post[2], Math.atan2(s0.cx, s0.cz));
     b.box('metal', -.04, .04, 0, .52, -.04, .04, 'b');
     b.frame(0, 0, 0, 0);
+    // Round 26 NATURE (real picture only): clipped azalea mounds (躑躅) along the grass under the cherries, about a metre
+    // tall at most, so they hide no more of the water than the rail does.
+    if (real) {
+      const shrubs = seeded(hashInts(Math.round(s0.p / STEP), run.side, 263)), yaw = Math.atan2(s0.cx, s0.cz);
+      for (let k = 0; k < 2; k++) {
+        const base = at(s0, SIDEWALK + .65 + shrubs() * .55, -.05);
+        b.frame(base[0], base[1], base[2], yaw);
+        b.plant(FLORA_KIND.bush, (k + shrubs() * .6) * STEP / 2, 0, 0, shrubs() * Math.PI * 2, .95 + shrubs() * .3,
+          .24 + shrubs() * .08, .34 + shrubs() * .08, .1, Math.floor(shrubs() * 1000));
+        b.frame(0, 0, 0, 0);
+      }
+    }
     b.colour.copy(grass);
     strip(b, 'ground', s0, s1, () => MOAT.curb + .3, -.05, () => MOAT.bank, -.05, () => UP);
     b.colour.copy(bank);
@@ -111,8 +125,9 @@ function moat(b: CityMeshBuilder, layout: PeriodCityLayout, run: PeriodOpenRun, 
     b.colour.copy(shade(stone, .7));
     strip(b, 'stone', s0, s1, s => profile(s).top, MOAT.top, s => profile(s).top, -.3, away);
     // Black pines (黒松) along the top of a castle moat's wall, leaning out over the water (the autumn routes' Tsuruga-jō
-    // and Nijō-jō; flora.ts), one every eight to twelve metres.
-    if (layout.street.autumn) {
+    // and Nijō-jō; flora.ts), one every eight to twelve metres. Round 26: the real picture plants them on the palace's
+    // banks too (Uchibori's black pines), so the far wall has a skyline.
+    if (layout.street.autumn || real) {
       const station = Math.round(s0.p / STEP), pines = seeded(hashInts(station, run.side, 61));
       if (station % 3 === 0 && pines() < .8) {
         const base = at(s0, profile(s0).wall + MOAT.batter + 1 + pines() * 3, MOAT.top);

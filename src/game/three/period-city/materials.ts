@@ -10,6 +10,10 @@ import { shopPoolMaterial } from './shop-light';
 import { sharePavingUniforms } from '../paving-joints';
 import { MAPLE_LEAF_GLSL } from '../maple-leaf-glsl';
 import { decorateWorldGi, shareWorldGiUniforms, WORLD_GI_GLSL } from '../world-gi';
+import { isRealPicture } from '../graphics';
+import { realCityMaterials } from '../real/city';
+import { decorateRealLitter } from '../real/nature-litter';
+import { decorateRealWater } from '../real/nature-water';
 
 /**
  * Lighting shared by every city material, set once per frame from the race
@@ -1071,11 +1075,24 @@ reflectedLight.indirectDiffuse *= 1. - clamp(cityNight, 0., 1.) * .7;`);
   return material;
 }
 
+/** The set in use (the last one asked for), whose lights setPeriodCityLighting drives. */
 let shared: Record<CityMaterialKey, THREE.Material> | undefined;
-/** One set of materials for every chunk; `interiorsUrl` gives the lit windows their rooms, `shopfrontsUrl` the painted shop fronts and
- * `shopfrontsDayUrl` the same fronts painted in daylight. */
+/**
+ * Round 26 (Codex review #3): a set per picture family, the real picture's apart from the pixel and clean pictures' one
+ * (its materials replace some of the others and decorate the rest in place), so a course entered after Settings ->
+ * Picture draws the new picture's set, never the old one's with the new geometry. Each keeps its own sign and neon.
+ */
+const sets = new Map<'real' | 'legacy', { materials: Record<CityMaterialKey, THREE.Material>; sign: THREE.MeshStandardMaterial; neon: THREE.MeshStandardMaterial }>();
+/** One set of materials for every chunk (for the picture the page draws now; the city asks again at each course);
+ * `interiorsUrl` gives the lit windows their rooms, `shopfrontsUrl` the painted shop fronts and `shopfrontsDayUrl` the
+ * same fronts painted in daylight. */
 export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, shopfrontsUrl?: string, shopfrontsDayUrl?: string, shopPeopleUrl?: string): Record<CityMaterialKey, THREE.Material> {
-  if (shared) return shared;
+  const family = isRealPicture() ? 'real' : 'legacy', kept = sets.get(family);
+  if (kept) {
+    shared = kept.materials; signMaterial = kept.sign; neonMaterial = kept.neon;
+    shared.pool.visible = cityNight.value > 0;
+    return shared;
+  }
   const wall = pigmented(new THREE.MeshStandardMaterial({ vertexColors: true, ...scannedSurface('beige_wall_001'),
     normalScale: new THREE.Vector2(.8, .8), roughness: .96, metalness: 0 }), [0.339758, 0.262138, 0.188094], 'period-city-wall');
   const stone = new THREE.MeshStandardMaterial({ vertexColors: true, ...scannedSurface('japanese_stone_wall'),
@@ -1153,10 +1170,19 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, sh
   decorateWorldGi(roof, { fill: 1.6, key: 'roof-v2' });
   decorateWorldGi(metal, { fill: 1, key: 'metal-v2' });
   decorateWorldGi(ground, { fill: 1.2, shops: 1, lamps: 1, key: 'ground-v2' });
-  shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
+  // Round 26: the real picture draws the city with photographic materials (real/city.ts) and loads none of the paintings.
+  const real = isRealPicture();
+  shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl && !real ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
     floodlit: floodlitMaterial(), neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
-    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl),
+    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(real ? undefined : shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl),
     pool: shopPoolMaterial(cityNight) };
+  if (real) Object.assign(shared, realCityMaterials(shared, { windows, cityNight, windowLook, upperGain, lobbyShare, lampHeads: cityLampHeads, lampWash,
+    groundLights: cityGroundLights, wallGi, windowLitGlsl: WINDOW_LIT_GLSL, shopLight: shopTileLight, shopRoom, shopRoomFit, shopRoomDay, signs: cityNight }, shopPeopleUrl));
+  // Round 26 NATURE: the fallen leaves lie dull, curled at the rim and wet in the rain (real/nature-litter.ts).
+  if (real) decorateRealLitter(shared.leaf);
+  // And the moat (real/nature-water.ts; the world asks for it too when it starts in the real picture: once either way).
+  if (real) decorateRealWater(shared.water);
+  sets.set(family, { materials: shared, sign: signMaterial, neon: neonMaterial });
   shared.pool.visible = cityNight.value > 0;
   return shared;
 }

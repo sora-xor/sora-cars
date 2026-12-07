@@ -1,0 +1,169 @@
+# The real picture: the cars (round 26, CARS)
+
+In the real picture the world is drawn as a photograph and the cars, and the people, cats and bikes on the
+pavements, are chunky pixel art on purpose. This is how the cars are drawn and handed to the real pipeline.
+
+## The car layer (`src/game/three/real/car-layer.ts`)
+
+- **A private pixel-art pass in layer mode.** `createPixelArtPass(renderer, { grid })` (pixel-art/pass.ts) gained an
+  optional layer mode: its own grid, no drawing-buffer resize, no upscale to the canvas, no debug handle, no query
+  options. The pixel picture never passes it, so its frame is unchanged. The car layer configures the instance with
+  only the car stages (`LAYER_PIXEL_OPTIONS`): resolve, normals, carMask, a neutral grade, carPaint, quantize, carLines
+  with the glints, then the layer's own export stage. Every approved car part is kept: the mask, flat paint bands,
+  outline and panel lines, lamp blocks with bulbs, held plates with serials, the master SORA roof emblem.
+- **A cars-only view.** The layer draws its own drawables only: the movers, the objects tagged
+  `userData.pixelInhabitant` (today the street people's instanced mesh) and the scene's shown lights, borrowed into a
+  scene of its own each frame (`cars.ownScene`; at 0, the A/B path, it hides every other object in the scene itself,
+  descending only into groups that hold a light or a kept object). The plan of lights and inhabitants is re-read when
+  the scene's child count, the period city's attachment count (`period-city/attachments.ts`: a streamed chunk attached
+  beneath the city's group, Codex review 1 #5) or the people switch changes (`planCurrent`), and when the movers
+  change (a new fleet or build, `setMovers`); not on a timer (critique 2 F3: the every-30-frames traverse showed as p95
+  spikes). Shadow maps are not re-rendered (the cars sit in the world's shadows); the scene's background is not drawn. The
+  rear glass catches the nearby street lamps (`glassLampHeads`: the world's nearest lamps from `realFrame.lamps` at
+  LIGHT's lamp intensity, review #19); the pixel rim light from lamps stays off (`carRimLamp` 0: the real lamps light
+  the bodies). A restored WebGL context draws the palette lookup and the histories again (review #6).
+- **The grid.** `carLayerGrid(w, h, rows)`: square cells of a whole number of output pixels,
+  `cell = round(min(w, h) / rows)`, anchored at the output's top-left (the last column and row may run past the
+  output). The scene render uses the camera's projection followed by a clip-space affine (`gridClipAffine`) that maps
+  the output into the grid's extent.
+- **Snapping.** With `cars.snap` the affine also shifts the image (at most half a cell) so the player's car anchor sits
+  on a cell centre: the car moves across the screen in whole cells and its cells do not crawl while it drives.
+- **Back to HDR.** The layer finishes its cells under the pipeline's own tone map (`pipeline.tone`: Neutral, ACES or
+  AgX) at the pipeline's exposure (LIGHT's mood exposure x `pipeline.exposure`; `cars.exposure` overrides), and the
+  export stage inverts exactly that curve (Neutral in closed form, ACES through the RRT/ODT fit's quadratic, AgX by
+  bisection of its contrast polynomial), then the pipeline's grade (`realGradeInverse` of `REAL_GRADE_GLSL`:
+  `pipeline.contrast`, `pipeline.saturation`, `layerGrade`) and divides by the exposure: the frame's one grade and
+  tone map land every car cell on its finished palette colour (white balance and bloom aside) while the car sits in
+  the world's light (`layerToneAndExposure`).
+- **Cost.** The cars are drawn from a scene of their own (`cars.ownScene`): the cars, the inhabitants and the shown
+  lights borrowed each frame (never re-parented) at the world pass's matrices, so three no longer walks the hidden
+  city for the cars' camera nor updates its matrices again (`cars.reuseMatrices`). One scene sample per cell with
+  4x MSAA (`cars.supersample` 1, `cars.msaa` 4: 2 x 2 samples cost 1.7 ms of the layer's 2.1 ms GPU at tokyo:0:0.95
+  for cells a 3x crop barely tells apart). Each mesh's level of detail is chosen for the art cells (`cars.lodCells`,
+  `DETAIL_VIEW` in detail-levels.ts) instead of for its samples.
+- **Only the cells its objects cover** (`cars.scissor`, critique 2 F3). Each frame every mover's box (its meshes'
+  bounds in its own frame), every street figure (a sphere of `INHABITANT_REACH` round its feet: people.ts sizes the
+  sprite in its vertex shader, so the instanced geometry's own bounds are too small) and every other kept object is
+  projected, cut at the near plane (a box half behind the camera still bounds what shows of it), padded by
+  `scissorPad` (8) cells and marked on `scissorTile` (16) cell tiles (`LayerTiles`). The layer draws this frame's
+  tiles and the two frames' before (the stages' ping-pong images are two deep, so a cell an object left still gets
+  its empty value written twice), merged into a few rectangles: the scene pass is scissored to their bounds and every
+  stage draws one mesh of the rectangles instead of a full-grid quad (pixel-art/pass.ts `cells`, layer mode only;
+  the pixel picture never passes it). After a reset, a grid change or a compile, or when every tile is marked, the
+  whole grid is drawn. Proof: the layer's three outputs read back after each of 25 driven frames (cars at different
+  speeds), tiled against a full run: bitwise identical at tokyo:0:0.95, 0:0.62 and 1:0.9 with 78 %, 61 % and 60 % of
+  the cells drawn (output/r26/cars/shots/f3e; 8-cell tiles drew 1 % fewer for twice the rectangles), and over 91
+  frames at 0:0.25 (people cut by the screen's edge) and 0:0.95 with 77 % and 60 % drawn (shots/f3edge). Measured
+  (exclusive, paired, 320 frames, tokyo:0:0.95): the tiles save 0.25 ms GPU [-0.00, 0.57] (2.7 % of the
+  frame) at no measurable CPU (0.00 ms [-0.80, 0.90]); the whole layer costs 4.0 ms [3.1, 4.9] GPU and 1.6 ms CPU, so
+  most of it is the layer's scene draws, not its stages' fill (output/r26/cars/perf/f3-final). The plan is no longer
+  re-read every 30 frames: that frame cost 2.5 ms more CPU (7.6 against 5.2 ms over a 1500-frame drive; after, no frame
+  phase stands out).
+- **The cars' own light.** Car cells but the lamp clusters leave the layer x `cars.lift` at night (`liftDay` by day),
+  their reflections' radiance too: under the frame's exposure the cream car's trunk sat at #594536 where the pixel
+  picture finishes it #d5966b; with it the sprite reads bright cream and red, hard cells, as the target's.
+- **Lamps.** Rear-lens cells (car feature 1) keep the colour the finish drew (deep red housings, one or two hot bulb
+  cells), lifted a little under braking. Lamp light lives in the radiance output and around the car, not in the
+  cells: `lampRadiance` (tail 6 at night, brake 25, a share by day; bulbs `lampBulb` times that) drives the
+  reflections, the glow and the spray.
+- **Night rain on the cells** (critique 2 D; the approved parts, mask, bands, outline, plate and emblem, untouched;
+  cell size unchanged). The lens's bulb cells (its warm centre and cream core) burn `1 + bulbLift` (.5; at 1.5 they
+  went pale yellow-white) over the lens. Rain beads catch the lamps at night in the rain (`layerBeadShares`: x rain x
+  night, none by day): single pale cells (`rainBeadLevel` .6 of near white; at 1 the glass read as a starfield) on the
+  body's upper surfaces (feature 0, world normal up past .55: roof, boot, bumper top; `rainBeads` .015 of them) and on
+  the rear glass's dark pane (feature 3 darker than .25 in display, `rainBeadsGlass` .04, about the target's count),
+  on a car-local lattice (`rainBeadSize` .03 m, an octave coarser while a box spans under two cells) whose lit boxes
+  are one point each, drawn by the one cell whose ray passes within half a cell of it, so they ride with the car and
+  never grow into blobs (`layerToLocal`: the layer runs no surface stage, so its anchors are unset). No bead lands on
+  a marked cell (the pass's marks: ink, the roof emblem, the glass's own catches and rain runs, glows) or on the club
+  strip across the glass. The rear glass is darker and nearly neutral on the cabin's darker cells
+  (`LAYER_PIXEL_OPTIONS` carGlassFloor .03, carGlassKeep .4, carGlassChroma .01, carGlassMax .2: (39, 38, 56) against
+  the target's (37, 30, 40); the pixel picture's values gave indigo (37, 40, 82); at its carGlassMax .32 the darker
+  remap took the club strip and its emblem to a murky grey), and the nearest lamps put a modest warm edge on the upper
+  surfaces (`carRimLamp` .6: the cream roof warms by about 7 levels, its bands stay flat). The black band under the
+  bumper is already the layer's dark undertray rows; a ground band added past them (contact shadow out to .3 m) read
+  as a detached stripe across the road, so it was left out.
+- **Output** (`CarLayerOutput`, car-contract.ts): `color` premultiplied linear HDR + coverage, `radiance` the cell's lit
+  radiance before the pixel finish (smooth HDR body and lamps, for reflection rays), `depth` r = positive view depth
+  along the camera axis in metres (glass takes the depth of the body around it), g = car slot + 1, b = kind.
+- **Composite** (`CAR_LAYER_GLSL`, `bindCarLayer`): `carLayerAt(fragCoordPx, worldViewZ)` per OUTPUT pixel, nearest
+  cell, depth-tested against the world by `carLayerInFront` (2 % + 5 cm bias): a rail in front of a car covers part of
+  a chunky cell. The bloom's car mask, the trace's stored distance and the late layer's depth use the same test and
+  its kept distance (`carLayerFrontDepth`), so glare, reflections and rain agree with what the composite shows
+  (review #8).
+  `carLayerRadianceAt` and `carLayerDistanceAt` serve the reflection trace: the layer's GLSL defines
+  `CAR_LAYER_RADIANCE`, and the pipeline's trace buffer then takes the cars' pre-quantization radiance (smooth body
+  light; the lamps at their finished colour, or at `lampRadiance` x `cars.lampReflect` when that is above 0) where
+  they cover it.
+
+## Around the cars (world pass and late layer)
+
+- **Contact shadows** (`real/car-shadows.ts`, joined to the movers' scene before its first world draw, the
+  warm-up's included, review #12): one instanced draw per frame on the road under the cars: four tight
+  tyre contacts at each model's own tyre positions (`userData.tyreContacts`) blended into a softer undertray over the
+  body's footprint (measured once from its visible opaque meshes, `measureShadowShape`). It multiplies the colour, and
+  the undertray's visibility takes the wet film's gloss (alpha = 1 - gloss) under the chassis (`cars.shadowGloss`):
+  the mirror under a car sees its dark floor, so the pipeline's reflections no longer add the street's light back over
+  the shadow. While the pipeline's reflections are off, a soaked film also darkens where its mirrored view ray meets
+  the car's body box (`wetMirrorAt`, `cars.mirror`); while they run they mirror the car itself. "Off" is the frame's
+  effective state the pass hands over (`hideForWorld(reflections)`: the lowest ladder rung runs no trace, review #9).
+- **Lamp reflections** (`tail-streaks.ts`, real branch): each lamp a finite source at its model's own mount
+  (`measureLampMounts`: the 'LampCovers' vertices inside the 'TailightFrame' box, the head lamps at the nose; the
+  AE86's mounts where a model has none), on the car's own road plane (a banked road tilts it), aimed after the final
+  camera placement. Under each lamp a narrow, hard-edged track about the lens wide (the half vector to the camera and
+  to the lens's nearest point, across the view: `streakAcross`), from a small dark gap under the bumper (critique 2
+  B3: none under the car until `streakGap` (-.7) metres from the lamp's plane, rising over `streakRise` (.2),
+  `realStreakRise`; the race camera sees the film under the rear overhang just below the layer's dark undertray rows,
+  the target's black band, so the track starts a third of that band's height below it, as the target's; at 0 the gap
+  was three times the target's) a long way down the screen (`streakLength`), deep red: the peak is held softly under
+  `streakPeak` (`realStreakGain`: about .94 for a tail lamp, under 1.3 braking; .63 and .9 were about half the
+  target's energy, B3) so the tone map never turns it orange-white. ROAD's film breaks it into short sharp dashes: the
+  water film's undulations (`soraRealUndulationSlope`; not the rain rings, which stamped big rings into the track)
+  read along the track's centre line, so each row lights or not across the narrow track (`streakRagged` off the line
+  for ragged ends), along the view against `streakAlong`, a little across (`streakFilmAcross`). ROAD's bands fade by
+  the pixel's narrow side (`streakSpeck` 1), so the aggregate's grain breaks the track into one-row specks and short
+  dashes; the track spans `streakWidth` of the lens, its centre line denser, brighter and a little warmer than its
+  edges (`streakCore`). Two tracks per car with a dark gap. The track reads the film as it stands
+  (`soraRealUndulationSlope(xz, footprint, vec2(0.))`), not ROAD's moving read: its dashes are the film's finest bands
+  read along the track, which runs along the camera's travel, and ROAD's motion filters fade exactly those (m7c: the
+  multi-tap average; m8a: the analytic filter, the along component gone by half a wavelength of travel, so even a .02
+  share of the travel made solid bars at 150 km/h). A world-anchored dash in motion is a lamp's reflection in a film
+  that moves under it, as on a real road; the m7c test runs the streak's own film read through ROAD's GLSL in WebGL2
+  at 0, 63, 150 and 250 km/h. Its green tints (`streakTintG` .008, `streakCoreG` .07) stay under the per-channel
+  grade's .03 and .14 raised to PIPELINE's 1.2 (the ratio-keeping grade, m7c), and its blue (`streakTintB` .03,
+  `streakCoreB` .07) leans the brighter B3 tracks toward the target's crimson instead of orange (red pixels (208, 47,
+  45) at tokyo:0:0.95, green and blue .23 and .22 of red, against the target's (182, 49, 41), .27 and .23; at peak 1.6
+  with the old tints (213, 74, 53); the critic's hotter core went orange-pink).
+  `streakAlong` .024 makes them as dense as the target's columns (red pixels .46 of the track's box against .475).
+  The mirror track is the reflection in ROAD's film, so it follows ROAD's own
+  filmed-share curve (`ROAD_FILM`, `realStreakWet`; pinned to road.ts's asphalt shader): it lies only on the filmed
+  patches (none to wetness .45, a sixth of the road at .6, three quarters at .7, all from .85), shorter while the road
+  is damp; on the bare asphalt the lamp keeps a short faint red glow right behind it (`streakGlowDry`, about 15 cm,
+  fading as the film spreads; at night only, and by day a faint one under braking: `realStreakGlowShare`). `streakMirror` 1 brings back the mirror's own geometry
+  along the view (dark under the bumper, brightest at the mirror point). Cars facing the camera lay white head-lamp
+  reflections the same way (`lampHead`). One owner of the lamp's light per receiver: the streak, added on the late
+  layer (depth-tested, before bloom); the reflection trace mirrors the lens at its finished colour x `lampMirror`
+  (`lampReflect` 0). PIPELINE's first rule (`streakAlpha` 1: the streak x DST_ALPHA, the frame's alpha 1 - the
+  receiver's car share, the trace mirroring the lamp at `lampReflect`) erased the streak across the car's whole mirror
+  image, since the share counts any hit on the car: the band from the bumper down stayed dark and the tracks
+  reappeared as pools at the foot of the frame (m3a).
+- **Lamp glow**: a tight soft red halo hugging each lit tail lens on the late layer (`cars.lampGlow`), wider than tall,
+  dim over the lens cells themselves so they stay readable and off the body.
+- **Effects**: tyre marks stay in the world; tyre smoke, the new soft wet-road spray (lit by the hour and, near the
+  car, by its tail lamps), crash sparks, smoke and fire are drawn on the pipeline's late layer (`REAL_LATE_LAYER`),
+  after the pixel cars.
+- **People** are drawn in the layer (crisp cells, lit by the scene, at the layer's supersample per cell); their
+  existing contact shadows stay in the world pass.
+- **Garage**: the turntable and part viewers show the pixel car in the real picture too.
+
+## Options (`window.__soraReal.configure('cars', {...})`)
+
+See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap, reuseMatrices, ownScene, lampTail,
+lampBrake, lampBulb, lampDay, lampReflect, lampMirror, lampGlow, lampHead, exposure, lift, liftDay, inhabitants,
+glassDepthReach, shadow, shadowGloss, mirror, streaks, streakReflect, streakPeak, streakAlpha, streakAlong,
+streakAcross, streakFilm, streakFilmAcross, streakRagged, streakLength, streakMirror, streakGlowDry, streakSpeck,
+streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, streakGap, streakRise, bulbLift,
+rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, sprayDay, sprayTail; measurement switches
+farCells (far cars' sub-cell parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the
+drawn tiles).
+The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews).

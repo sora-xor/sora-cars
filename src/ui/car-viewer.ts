@@ -6,7 +6,7 @@ import { addDissolve, carNight, loadDetailedCar, setDetailedCarNight } from '../
 import type { CarModel } from '../game/three/car';
 import { createDetailedDriver } from '../game/three/driver';
 import { createDuskEnvironment } from '../game/three/dusk-environment';
-import { getPixelFinish } from '../game/three/graphics';
+import { getPicture } from '../game/three/graphics';
 import { plateTexture, raceNumberTexture } from '../game/three/period-cars/fleet';
 import { createPeriodCar, type CarDecals } from '../game/three/period-cars/model';
 import { soraEmblemTexture, soraStripTexture } from '../game/three/sora-emblem';
@@ -164,7 +164,8 @@ export class CarViewer {
     if (!gpu || !canvas || !context) return;
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const pixel = getPixelFinish();
+    // The real picture's cars are pixel art too (round 26): only the clean picture shows the smooth model.
+    const pixel = getPicture() !== 'clean';
     const width = pixel ? Math.max(16, Math.round(rect.width / CSS_PER_ART_PIXEL)) : Math.round(rect.width * Math.min(2, devicePixelRatio || 1));
     const height = pixel ? Math.max(16, Math.round(rect.height / CSS_PER_ART_PIXEL)) : Math.round(rect.height * Math.min(2, devicePixelRatio || 1));
     if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }

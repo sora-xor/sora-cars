@@ -15,6 +15,8 @@ import type { CarBuild } from './car-builds';
 import { arcadeEnvironmentAt, type TrackEnvironment, type EnvironmentContact } from './environment';
 import { drawHarborShore, drawIllustratedTree, drawIllustratedShop } from './illustrated-scenery';
 import { getRaceWorld } from './three/world';
+import { raceCanvasMaxPixels } from './three/real/canvas';
+import { isRealPicture } from './three/graphics';
 import { WRONG_WAY, drawCornerCue, drawDamageGauge, drawGaps, drawGoal, drawMoved, drawRaceBanner, drawRecoveryBanner, drawSlipstream, drawWreckBanner } from './drive/hud';
 import type { RaceFeed } from './drive/standings';
 import { PIXEL_OVERLAY_COLOURS, drawAtmosphere, fillArtCells, pixelOverlayGrid, rainColumn } from './three/pixel-art/overlay';
@@ -77,7 +79,7 @@ export class RaceRenderer {
     this.height = 540; this.width = Math.max(180, Math.round(540 * rect.width / Math.max(1, rect.height)));
     // Keep projection and HUD coordinates stable while rasterizing at display
     // resolution. Bound fill cost on Retina/ultrawide screens to about 2 MP.
-    const ratio = Math.min(Math.max(1, rect.height / this.height * Math.min(window.devicePixelRatio || 1, 2)), Math.sqrt(2073600 / (this.width * this.height)));
+    const ratio = Math.min(Math.max(1, rect.height / this.height * Math.min(window.devicePixelRatio || 1, 2)), Math.sqrt(raceCanvasMaxPixels() / (this.width * this.height)));
     this.canvas.width = Math.round(this.width * ratio); this.canvas.height = Math.round(this.height * ratio);
     this.canvas.style.imageRendering = 'auto';
     this.#prepareCanvas();
@@ -502,6 +504,8 @@ export class RaceRenderer {
   }
   #weather(state: RaceState, time: number, weather: Readonly<TrackEnvironment>): void {
     const ctx = this.ctx, w = this.width, h = this.height, rain = weather.rain > 0;
+    // The real picture's rain falls in the world (three/real/rain.ts), lit by the lamps behind it.
+    if (rain && isRealPicture()) return;
     // Atmospheric particles are presentation only; track traction and wind forces
     // are supplied by the native generated simulator, never this render clock.
     // Over a pixel-art frame the same particles become whole art cells in

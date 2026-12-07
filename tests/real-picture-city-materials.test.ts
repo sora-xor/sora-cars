@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { runnerImport } from 'vite';
+
+// Round 26 (Codex review #3): the period city's materials are kept a set per picture family, the real picture's apart
+// from the pixel and clean pictures' one, so a course entered after Settings -> Picture draws the new picture's set.
+
+/** A canvas whose 2D context takes every call (the sign and neon atlases draw into it; nothing reads the pixels back). */
+function stubCanvas() {
+  const context = new Proxy({} as Record<string | symbol, unknown>, {
+    get: (target, key) => key in target ? target[key] : key === 'measureText' ? () => ({ width: 8, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+      : key === 'getImageData' || key === 'createImageData' ? (...a: number[]) => {
+        const w = a.length >= 4 ? a[2]! : a[0]!, h = a.length >= 4 ? a[3]! : a[1]!;
+        return { width: w, height: h, data: new Uint8ClampedArray(Math.max(1, w * h * 4)) };
+      }
+      : key === 'createLinearGradient' || key === 'createRadialGradient' || key === 'createPattern' ? () => ({ addColorStop() {} }) : () => undefined,
+    set: (target, key, value) => { target[key] = value; return true; },
+  });
+  return { width: 1, height: 1, style: {}, getContext: () => context, addEventListener() {}, toDataURL: () => '' };
+}
+
+test('the city keeps one material set per picture family and lights the set in use', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const never = () => new Promise(() => undefined);
+  const globals = globalThis as { document?: unknown; Image?: unknown };
+  const saved = { document: globals.document, Image: globals.Image };
+  globals.document = { createElement: () => stubCanvas(), createElementNS: () => stubCanvas(), fonts: { load: never, ready: never() } };
+  globals.Image = class { src = ''; width = 0; height = 0; onload: unknown = null; onerror: unknown = null; addEventListener() {} removeEventListener() {} decode() { return never(); } };
+  try {
+    const { module: m } = await runnerImport<typeof import('./helpers/city-materials')>(fileURLToPath(new URL('./helpers/city-materials.ts', import.meta.url)));
+    m.setPicture('pixel');
+    const pixel = m.periodCityMaterials('emblem.png');
+    const keys = (set: Record<string, THREE.Material>) => Object.fromEntries(Object.entries(set).map(([k, v]) => [k, v.customProgramCacheKey()]));
+    const pixelKeys = keys(pixel);
+    m.setPicture('real');
+    const real = m.periodCityMaterials('emblem.png');
+    assert.notEqual(real, pixel);
+    for (const key of Object.keys(pixel) as (keyof typeof pixel)[]) assert.notEqual(real[key], pixel[key], `${key}: its own material in each set`);
+    assert.equal(real.wall.name, 'real-city-wall'); assert.equal(pixel.wall.name, 'period-city-wall');
+    // The real set's in-place decorations (stone, roof, neon, awning) never reach the pixel set's materials.
+    assert.deepEqual(keys(pixel), pixelKeys, 'the pixel set is as it was');
+    assert.notEqual(real.stone.customProgramCacheKey(), pixel.stone.customProgramCacheKey());
+    // Back and forth: the same sets; the clean picture shares the pixel picture's.
+    m.setPicture('clean'); assert.equal(m.periodCityMaterials('emblem.png'), pixel);
+    m.setPicture('real'); assert.equal(m.periodCityMaterials('emblem.png'), real);
+    // The night's lights drive the set the city asked for last.
+    const neon = (set: typeof pixel) => (set.neon as THREE.MeshStandardMaterial).emissiveIntensity;
+    const pixelNeon = neon(pixel);
+    m.setPeriodCityLighting(.9, .95, 4, .3, 1.9, 1);
+    assert.equal(neon(real), 1.9 * 1.6 + .25); assert.equal(neon(pixel), pixelNeon, 'the set not in use is left alone');
+    assert.equal(real.pool.visible, true);
+    m.setPicture('pixel'); m.periodCityMaterials('emblem.png');
+    m.setPeriodCityLighting(0, 0, 0, 0, 0, 0);
+    assert.equal(neon(pixel), 0); assert.equal(pixel.pool.visible, false); assert.equal(neon(real), 1.9 * 1.6 + .25);
+  } finally {
+    globals.document = saved.document; globals.Image = saved.Image;
+  }
+});
+
+test('the city asks for its picture\'s materials at every course and rebuild', () => {
+  const source = readFileSync(new URL('../src/game/three/period-city/index.ts', import.meta.url), 'utf8');
+  const method = (name: string) => source.slice(source.indexOf(`  ${name}(`), source.indexOf('\n  }\n', source.indexOf(`  ${name}(`)));
+  assert.ok(method('setCourse').includes('this.pictureMaterials();'), 'setCourse');
+  assert.ok(method('rebuild').includes('this.pictureMaterials();'), 'rebuild');
+  assert.ok(source.includes('get water(): THREE.MeshStandardMaterial { this.pictureMaterials();'), 'the moat the world asks for before the course');
+});

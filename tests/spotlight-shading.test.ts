@@ -167,3 +167,92 @@ test('distinct original default hooks retain distinct keys and custom keys remai
   dynamic.userData.shaderVariant = 'wet';
   assert.equal(dynamic.customProgramCacheKey(), 'wet-road:wet:sora-spotlight-early-out-v3');
 });
+
+test('a material shared by two worlds\' renderers is wrapped once: one key suffix, the guard for each installed renderer', () => {
+  // Round 26: a Settings change across real and not real builds a fresh world (its own renderer) while module-level
+  // materials are shared; a wrapper per renderer chained another layer and suffix onto them at every switch.
+  const first = fixture(), second = fixture(), outsider = fixture(), material = new THREE.MeshStandardMaterial();
+  material.customProgramCacheKey = () => 'shared-city-material';
+  installSpotlightEarlyOut(first.renderer); first.submit(material);
+  const compile = material.onBeforeCompile, version = material.version;
+  installSpotlightEarlyOut(second.renderer); second.submit(material);
+  assert.equal(material.onBeforeCompile, compile);
+  assert.equal(material.version, version);
+  assert.equal(material.customProgramCacheKey(), 'shared-city-material:sora-spotlight-early-out-v3');
+  for (const renderer of [first.renderer, second.renderer]) {
+    const shader = first.shader();
+    material.onBeforeCompile(shader, renderer);
+    assert.equal(shader.fragmentShader.split(guard).length, 2);
+  }
+  const elsewhere = outsider.shader();
+  material.onBeforeCompile(elsewhere, outsider.renderer);
+  assert.ok(!elsewhere.fragmentShader.includes(guard));
+});
+
+test('a clone that chains a wrapped source\'s hook (ArchitectureAmbient) is edited once: no second soraDirectionalShadow', () => {
+  // Round 26: in a rebuilt world the shared source was already wrapped, its clone's hook called that wrapper and was
+  // wrapped again, and the single-shadow edit ran twice ("'soraDirectionalShadow' : redefinition", program invalid).
+  const first = fixture(), second = fixture(), source = new THREE.MeshStandardMaterial();
+  installSpotlightEarlyOut(first.renderer); first.submit(source);
+  const clone = source.clone(), chained = source.onBeforeCompile;
+  clone.onBeforeCompile = function (shader, renderer) {
+    chained.call(clone, shader, renderer);
+    shader.vertexShader = 'attribute float architectureVisibility;\n' + shader.vertexShader;
+  };
+  installSpotlightEarlyOut(second.renderer); second.submit(clone);
+  const shader = second.shader(), matrix = new THREE.Matrix4();
+  shader.vertexShader = THREE.ShaderLib.standard.vertexShader;
+  shader.uniforms.directionalShadowMatrix = { value: [matrix] };
+  clone.onBeforeCompile(shader, second.renderer);
+  assert.equal(shader.vertexShader.split('uniform mat4 soraDirectionalShadow;').length, 2);
+  assert.equal(shader.vertexShader.split('soraDirectionalShadow * shadowWorldPosition;').length, 2);
+  assert.equal(shader.fragmentShader.split(guard).length, 2);
+  assert.ok(shader.vertexShader.startsWith('attribute float architectureVisibility;\n'));
+  assert.equal(shader.uniforms.soraDirectionalShadow!.value, matrix);
+});
+
+test('a clone keyed after a wrapped source shares the key and the shader of one keyed before (no extra program)', () => {
+  // Round 26: ArchitectureAmbient keys its clone `${source key}:sora-architecture-ambient-v1`. A fresh world's clones
+  // are made before their sources are first drawn (unwrapped), a rebuilt world's after (wrapped): the stacked key
+  // `...:early-out:ambient:early-out` compiled the same shader again as another program.
+  const first = fixture(), second = fixture();
+  const ambient = (source: THREE.MeshStandardMaterial) => {
+    const clone = source.clone(), chained = source.onBeforeCompile, key = source.customProgramCacheKey();
+    clone.onBeforeCompile = function (shader, renderer) {
+      chained.call(clone, shader, renderer);
+      shader.vertexShader = 'attribute float architectureVisibility;\n' + shader.vertexShader;
+      shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>', '#include <aomap_fragment>\n// ambient');
+    };
+    clone.customProgramCacheKey = () => `${key}:sora-architecture-ambient-v1`;
+    return clone;
+  };
+  const plaster = () => {
+    const material = new THREE.MeshStandardMaterial();
+    material.customProgramCacheKey = () => 'sora-maintained-plaster-v1';
+    return material;
+  };
+  installSpotlightEarlyOut(first.renderer); installSpotlightEarlyOut(second.renderer);
+  const before = ambient(plaster());
+  first.submit(before);
+  const source = plaster();
+  first.submit(source);
+  const after = ambient(source);
+  second.submit(after);
+  assert.equal(before.customProgramCacheKey(), 'sora-maintained-plaster-v1:sora-architecture-ambient-v1:sora-spotlight-early-out-v3');
+  assert.equal(after.customProgramCacheKey(), before.customProgramCacheKey());
+  const unwrapped = ambient(new THREE.MeshStandardMaterial()), wrapped = new THREE.MeshStandardMaterial();
+  first.submit(unwrapped); first.submit(wrapped);
+  const later = ambient(wrapped);
+  second.submit(later);
+  assert.equal(later.customProgramCacheKey(), unwrapped.customProgramCacheKey());
+  const shaders = [before, after].map(material => {
+    const shader = first.shader(), matrix = new THREE.Matrix4();
+    shader.vertexShader = THREE.ShaderLib.standard.vertexShader;
+    shader.fragmentShader = THREE.ShaderLib.standard.fragmentShader;
+    shader.uniforms.directionalShadowMatrix = { value: [matrix] };
+    material.onBeforeCompile(shader, first.renderer);
+    return shader;
+  });
+  assert.equal(shaders[1]!.vertexShader, shaders[0]!.vertexShader);
+  assert.equal(shaders[1]!.fragmentShader, shaders[0]!.fragmentShader);
+});
