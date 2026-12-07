@@ -149,6 +149,12 @@ export interface PixelArtPass {
   /** Same contract as CinematicPass.render: physical output pixels; caller owns the camera. */
   render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): void;
   configure(options: Partial<PixelArtOptions>): void;
+  /**
+   * Keep scene targets for these sample counts allocated and initialised (and
+   * resized with the grid), so `configure({ sceneSamples })` between them swaps
+   * targets without allocating (the frame governor's MSAA step).
+   */
+  keepSceneSamples(samples: readonly number[]): void;
   options(): PixelArtOptions;
   /** Live shared asphalt-relief strength, without allocating a settings snapshot each frame. */
   readonly roadReliefStrength: number;
@@ -267,8 +273,22 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   shared.paletteRamps.value = palette.ramps;
   shared.paletteLut.value = targets.lut.texture;
   shared.paletteSize.value = PIXEL_PALETTE.size;
-  // Paired MSAA benchmarks alternate targets every frame. Keep spare targets only for those runs.
-  const spareSceneTargets = searchParam('pixelBench') === 'msaa' ? new Map<number, THREE.WebGLRenderTarget>() : null;
+  // Paired MSAA benchmarks alternate targets every frame: they keep every spare. Otherwise only the
+  // sample counts the frame governor asked for stay allocated (keepSceneSamples).
+  const keepAllSpares = searchParam('pixelBench') === 'msaa';
+  const spareSceneTargets = new Map<number, THREE.WebGLRenderTarget>();
+  const keptSamples = new Set<number>();
+  const clampSamples = (samples: number) => Math.max(0, Math.min(Math.round(samples), renderer.capabilities.maxSamples));
+  /** Allocate a spare's storage now (colour, depth, multisample buffers): its first use must not. */
+  const initialiseSpare = (target: THREE.WebGLRenderTarget) => {
+    if (!grid) return;
+    target.setSize(grid.sceneWidth, grid.sceneHeight);
+    const saved = renderer.getRenderTarget();
+    // Binding sets up the framebuffers; the clear makes the driver back them with memory.
+    renderer.setRenderTarget(target);
+    renderer.clear(true, true, false);
+    renderer.setRenderTarget(saved);
+  };
   const bindScene = () => { shared.sceneColor.value = targets.scene.texture; shared.sceneDepth.value = targets.scene.depthTexture; };
   bindScene();
   shared.resolvedColor.value = targets.resolved.textures[0]!;
@@ -387,16 +407,16 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     quantize.uniforms.bandFeatureCells.value = settings.bandFeatureCells;
     quantize.uniforms.bandSkyScale.value = settings.bandSkyScale;
     upscale.softness.value = settings.upscaleSoftness;
-    const samples = Math.max(0, Math.min(Math.round(settings.sceneSamples), renderer.capabilities.maxSamples));
+    const samples = clampSamples(settings.sceneSamples);
     if (samples !== targets.scene.samples) {
       const previous = targets.scene;
-      targets.scene = spareSceneTargets?.get(samples) ?? createSceneTarget(samples);
+      const spare = spareSceneTargets.get(samples);
+      spareSceneTargets.delete(samples);
+      targets.scene = spare ?? createSceneTarget(samples);
       if (grid) targets.scene.setSize(grid.sceneWidth, grid.sceneHeight);
       bindScene();
-      if (spareSceneTargets) {
-        spareSceneTargets.delete(samples);
-        spareSceneTargets.set(previous.samples, previous);
-      } else previous.dispose();
+      if (keepAllSpares || keptSamples.has(previous.samples)) spareSceneTargets.set(previous.samples, previous);
+      else previous.dispose();
     }
     linework.configure(settings);
     gi.configure(settings);
@@ -415,13 +435,16 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   applySettings();
 
   function disposeSpareSceneTargets() {
-    if (!spareSceneTargets) return;
     for (const target of spareSceneTargets.values()) target.dispose();
     spareSceneTargets.clear();
   }
   function resize(next: PixelArtGrid) {
     grid = next;
-    disposeSpareSceneTargets();
+    // Benchmark spares are dropped; the governor's are resized and made ready again.
+    for (const [samples, target] of spareSceneTargets) {
+      if (keptSamples.has(samples)) initialiseSpare(target);
+      else { target.dispose(); spareSceneTargets.delete(samples); }
+    }
     targets.scene.setSize(next.sceneWidth, next.sceneHeight);
     for (const target of [targets.resolved, targets.normals, targets.graded, ...targets.images]) {
       target.setSize(next.artWidth, next.artHeight);
@@ -564,6 +587,21 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
           || fineWidth !== oldFineWidth || (fineWidth > 0 && oldGrain !== settings.wetFineGrain) || (settings.wetRoadGlow > 0) !== oldRoadGlow) {
         surfaces.resetColourHistory();
         accumulate.reset();
+      }
+    },
+    keepSceneSamples(samples) {
+      if (disposed) return;
+      keptSamples.clear();
+      keptSamples.add(targets.scene.samples);
+      for (const count of samples) keptSamples.add(clampSamples(count));
+      for (const count of keptSamples) {
+        if (count === targets.scene.samples) continue;
+        const spare = spareSceneTargets.get(count) ?? createSceneTarget(count);
+        spareSceneTargets.set(count, spare);
+        initialiseSpare(spare);
+      }
+      if (!keepAllSpares) for (const [count, target] of spareSceneTargets) {
+        if (!keptSamples.has(count)) { target.dispose(); spareSceneTargets.delete(count); }
       }
     },
     options: () => ({ ...settings }),
