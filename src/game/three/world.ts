@@ -71,8 +71,7 @@ import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, 
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
-import { createRaceGovernor } from './race-governor';
-import type { FrameGovernor } from './frame-governor';
+import { createRaceGovernor, type RaceGovernor } from './race-governor';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
 // coordinates are right-positive. Convert once at the boundary: west = +X,
@@ -636,7 +635,7 @@ export class RaceWorld {
   private groupedVisuals = false;
   private pixelArtActive = false;
   /** Dec 7: steps the pixel-art picture down while drawn frames run late (race-governor.ts). */
-  private frameGovernor: FrameGovernor | null = null;
+  private frameGovernor: RaceGovernor | null = null;
   /** Camera view of the last pixel-art frame; a change is a cut that resets its temporal history. */
   private pixelArtView: string | null = null;
   private readonly groupedLighting = this.renderingMode === 'grouped' ? createClusteredLighting() : null;
@@ -2402,8 +2401,10 @@ export class RaceWorld {
         });
       return;
     }
-    // The frame governor times this drawn frame and may step the picture down before it renders.
-    if (this.pixelArtActive) (this.frameGovernor ??= createRaceGovernor(this.pixelArt)).frame(performance.now());
+    // The frame governor times this drawn frame and may step the picture down before it renders. The first frame after
+    // a scene preparation (shaderAsset not yet detailed) starts it afresh at full quality.
+    const firstFrame = this.output.dataset.shaderAsset !== 'detailed';
+    if (this.pixelArtActive) (this.frameGovernor ??= createRaceGovernor(this.pixelArt)).begin(performance.now(), firstFrame);
     // Build a nearby radiance probe from the actual road, shops and sky. One
     // cube face is captured per frame, then roughness-filtered for all nearby
     // car paint and glass before the display-resolution pixel regions form.
@@ -2425,6 +2426,8 @@ export class RaceWorld {
       && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
         this.skyCells.value >= 2);
     try {
+      // The governor's other levels get their first draw (behind the loading cover after a preparation; after a resize).
+      if (this.pixelArtActive) this.frameGovernor?.warm(() => this.pixelArt.render(this.scene, this.camera, this.output.width, this.output.height, time));
       (this.pixelArtActive ? this.pixelArt : this.pass)
         .render(this.scene, this.camera, this.output.width, this.output.height, time);
     } finally { if (skyCells) this.paintedSky.endArtCells(); }

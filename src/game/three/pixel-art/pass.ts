@@ -150,11 +150,18 @@ export interface PixelArtPass {
   render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): void;
   configure(options: Partial<PixelArtOptions>): void;
   /**
-   * Keep scene targets for these sample counts allocated and initialised (and
-   * resized with the grid), so `configure({ sceneSamples })` between them swaps
-   * targets without allocating (the frame governor's MSAA step).
+   * Keep the scene targets for these sample counts (and the current one) once
+   * made, resized with the grid: `configure({ sceneSamples })` between them
+   * swaps targets and allocates only the first time (the frame governor's MSAA
+   * step). Spares for other counts are released.
    */
   keepSceneSamples(samples: readonly number[]): void;
+  /**
+   * Run `draw` (renders made only to give alternative render paths their first
+   * use: the frame governor's levels), then put back the image chain and the
+   * camera history, and restart the temporal history.
+   */
+  rehearse(draw: () => void): void;
   options(): PixelArtOptions;
   /** Live shared asphalt-relief strength, without allocating a settings snapshot each frame. */
   readonly roadReliefStrength: number;
@@ -279,16 +286,6 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   const spareSceneTargets = new Map<number, THREE.WebGLRenderTarget>();
   const keptSamples = new Set<number>();
   const clampSamples = (samples: number) => Math.max(0, Math.min(Math.round(samples), renderer.capabilities.maxSamples));
-  /** Allocate a spare's storage now (colour, depth, multisample buffers): its first use must not. */
-  const initialiseSpare = (target: THREE.WebGLRenderTarget) => {
-    if (!grid) return;
-    target.setSize(grid.sceneWidth, grid.sceneHeight);
-    const saved = renderer.getRenderTarget();
-    // Binding sets up the framebuffers; the clear makes the driver back them with memory.
-    renderer.setRenderTarget(target);
-    renderer.clear(true, true, false);
-    renderer.setRenderTarget(saved);
-  };
   const bindScene = () => { shared.sceneColor.value = targets.scene.texture; shared.sceneDepth.value = targets.scene.depthTexture; };
   bindScene();
   shared.resolvedColor.value = targets.resolved.textures[0]!;
@@ -330,7 +327,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   let grid: PixelArtGrid | null = null;
   let imageIndex = 0;
   let disposed = false;
-  const lastViewProjection = new THREE.Matrix4();
+  const lastViewProjection = new THREE.Matrix4(), rehearsalViewProjection = new THREE.Matrix4();
   let hasLast = false;
 
   const drawingBuffer = new THREE.Vector2();
@@ -440,9 +437,9 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   }
   function resize(next: PixelArtGrid) {
     grid = next;
-    // Benchmark spares are dropped; the governor's are resized and made ready again.
+    // Benchmark spares are dropped; the governor's are resized (its next rehearsal draws into them).
     for (const [samples, target] of spareSceneTargets) {
-      if (keptSamples.has(samples)) initialiseSpare(target);
+      if (keptSamples.has(samples)) target.setSize(next.sceneWidth, next.sceneHeight);
       else { target.dispose(); spareSceneTargets.delete(samples); }
     }
     targets.scene.setSize(next.sceneWidth, next.sceneHeight);
@@ -568,7 +565,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     },
     configure(options) {
       if (disposed) return;
-      const oldBounce = settings.giBounce, oldAmbient = settings.giAmbient;
+      const oldBounce = settings.giBounce, oldAmbient = settings.giAmbient, oldSamples = targets.scene.samples;
       const oldFineWidth = resolveWetFineWidth(settings), oldGrain = settings.wetFineGrain, oldRoadGlow = settings.wetRoadGlow > 0;
       for (const key of Object.keys(options) as (keyof PixelArtOptions)[]) {
         const value = options[key];
@@ -583,7 +580,8 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       }
       applySettings();
       const fineWidth = resolveWetFineWidth(settings);
-      if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient)
+      // A new sample count changes the material coverage the held foliage, palette and glint decisions were made from.
+      if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient) || targets.scene.samples !== oldSamples
           || fineWidth !== oldFineWidth || (fineWidth > 0 && oldGrain !== settings.wetFineGrain) || (settings.wetRoadGlow > 0) !== oldRoadGlow) {
         surfaces.resetColourHistory();
         accumulate.reset();
@@ -594,14 +592,18 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       keptSamples.clear();
       keptSamples.add(targets.scene.samples);
       for (const count of samples) keptSamples.add(clampSamples(count));
-      for (const count of keptSamples) {
-        if (count === targets.scene.samples) continue;
-        const spare = spareSceneTargets.get(count) ?? createSceneTarget(count);
-        spareSceneTargets.set(count, spare);
-        initialiseSpare(spare);
-      }
       if (!keepAllSpares) for (const [count, target] of spareSceneTargets) {
         if (!keptSamples.has(count)) { target.dispose(); spareSceneTargets.delete(count); }
+      }
+    },
+    rehearse(draw) {
+      if (disposed) return;
+      const image = imageIndex, hadLast = hasLast;
+      rehearsalViewProjection.copy(lastViewProjection);
+      try { draw(); } finally {
+        imageIndex = image; hasLast = hadLast;
+        lastViewProjection.copy(rehearsalViewProjection);
+        pass.resetHistory();
       }
     },
     options: () => ({ ...settings }),
