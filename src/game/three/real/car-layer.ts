@@ -55,6 +55,8 @@ export const CARS_DEFAULTS = {
   lampReflect: 1.5,
   /** The tail lamps' red glow in the rain around each lit lens (tail-streaks.ts, late layer), as a share of its radiance. */
   lampGlow: .14,
+  /** A head lamp's radiance over a tail lamp's (its white reflections on the wet road when a car faces the camera). */
+  lampHead: 4,
   /** Exposure the cells are finished under; 0 follows renderer.toneMappingExposure. */
   exposure: 0,
   /** 1 draws the pavement people, cats and bikes in the layer (crisp cells), 0 leaves them to the world pass. */
