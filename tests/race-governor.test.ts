@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type * as THREE from 'three';
 import { setFrameGovernorEnabled } from '../src/game/three/frame-governor.ts';
-import { createRaceGovernor, GOVERNOR_LADDER } from '../src/game/three/race-governor.ts';
+import { createRaceGovernor, GOVERNOR_GI_HOLD_MS, GOVERNOR_LADDER } from '../src/game/three/race-governor.ts';
 import type { PixelArtPass } from '../src/game/three/pixel-art/pass.ts';
 
 // The governor reads ?governor and the saved choice from the page: a minimal page with it on.
@@ -136,11 +136,13 @@ test('the GI step fades its light out and back in; its passes stop only at the d
   assert.ok(fadeOut.at(-1)!.fade! < 0.01, 'no light left when the stage stops');
   assert.equal(log.slice(0, off).filter(entry => entry.configure?.giBounce !== undefined).length, 0,
     'no configure (and no history reset) during the fade');
-  // Ten seconds without a slow window: the level above is tried, the stage comes back with no light and fades it in.
+  // Ten seconds without a slow window, and the GI step's own hold (20 s since it faded out): the level above is tried,
+  // the stage comes back with no light and fades it in.
   const mark = log.length;
-  drive(11000);
+  drive(GOVERNOR_GI_HOLD_MS + 4000);
   const on = log.findIndex((entry, i) => i >= mark && entry.configure?.giBounce === 1);
   assert.ok(on > 0, 'the level above is tried');
+  assert.ok(log[on]!.at - fadeOut[0]!.at >= GOVERNOR_GI_HOLD_MS, 'not within the GI hold');
   assert.equal(log[on - 1]!.fade, 0, 'back on with no light');
   const fadeIn = log.slice(on + 1).filter(entry => entry.fade !== undefined);
   const full = fadeIn.findIndex(entry => entry.fade === 1);

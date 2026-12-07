@@ -28,6 +28,8 @@ export const GOVERNOR_LADDER = ['msaa', 'gi'] as const;
 export const GOVERNOR_REDUCED_SAMPLES = 0;
 /** How long the GI step fades its light out or back in, in time between drawn frames (a pause holds it). */
 export const GOVERNOR_GI_FADE_MS = 800;
+/** Least active time between two GI fades: the light going and coming back reads as an event, never a flicker. */
+export const GOVERNOR_GI_HOLD_MS = 20000;
 
 interface OptionStep extends GovernorStep {
   /** The full-quality values while the step is taken. */
@@ -73,7 +75,7 @@ function giFadeStep(pass: PixelArtPass, change: string): OptionStep {
     else saved = null;
   };
   return {
-    id: 'gi', change,
+    id: 'gi', change, holdMs: GOVERNOR_GI_HOLD_MS,
     apply(on, instant = false) {
       if (on) {
         saved ??= { giBounce: pass.options().giBounce };
@@ -129,7 +131,7 @@ export interface RaceGovernor extends FrameGovernor {
   warm(scene: THREE.Scene, camera: THREE.Camera): void;
 }
 
-/** The governor for one world's pixel-art pass, on unless switched off (frame-governor.ts). */
+/** The governor for one world's pixel-art pass, off unless switched on (frame-governor.ts). */
 export function createRaceGovernor(pass: PixelArtPass): RaceGovernor {
   const candidates = governorSteps(pass);
   const steps = GOVERNOR_LADDER.map(id => candidates[id]);
