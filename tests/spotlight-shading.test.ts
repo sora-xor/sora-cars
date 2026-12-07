@@ -9,6 +9,8 @@ const directCall = 'RE_Direct( directLight, geometryPosition, geometryNormal, ge
 const guard = `if ( directLight.visible ) { ${directCall} }`;
 const rectAreaCall = 'RE_Direct_RectArea( rectAreaLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
 const rectAreaGuard = `if ( rectAreaLight.color != vec3( 0.0 ) ) { ${rectAreaCall} }`;
+const spotFetch = 'spotLight = spotLights[ i ];';
+const spotBodyGuard = `${spotFetch} if ( spotLight.color != vec3( 0.0 ) ) {`;
 
 function fixture() {
   const calls: unknown[][] = [];
@@ -27,7 +29,7 @@ function fixture() {
   return { renderer, submit, shader };
 }
 
-test('light guards preserve the entire Three light chunk except the spot BRDF and rect area calls', () => {
+test('light guards preserve the entire Three light chunk except the black spot body, the spot BRDF and rect area calls', () => {
   const f = fixture(), material = new THREE.MeshPhysicalMaterial({ clearcoat: 1, sheen: 1 });
   const original = THREE.ShaderChunk.lights_fragment_begin;
   installSpotlightEarlyOut(f.renderer);
@@ -36,7 +38,16 @@ test('light guards preserve the entire Three light chunk except the spot BRDF an
   material.onBeforeCompile(shader, f.renderer);
   assert.equal(shader.fragmentShader.split(guard).length, 2);
   assert.equal(shader.fragmentShader.split(rectAreaGuard).length, 2);
-  assert.equal(shader.fragmentShader.replace(guard, directCall).replace(rectAreaGuard, rectAreaCall), original);
+  assert.equal(shader.fragmentShader.split(spotBodyGuard).length, 2);
+  // A black spot light skips its whole body (direction, attenuation, cookie, shadow, BRDF); the guard closes just
+  // before the loop does, so Three's loop unrolling still finds the loop's own closing brace.
+  const restored = shader.fragmentShader.replace(guard, directCall).replace(rectAreaGuard, rectAreaCall).replace(spotBodyGuard, spotFetch);
+  const close = restored.indexOf('} }', restored.indexOf(spotFetch));
+  assert.ok(close > restored.indexOf(directCall) && close < restored.indexOf('#pragma unroll_loop_end', restored.indexOf(spotFetch)));
+  assert.equal(restored.slice(0, close) + restored.slice(close + 2), original);
+  const spots = shader.fragmentShader.indexOf('#if ( NUM_SPOT_LIGHTS > 0 )');
+  assert.ok(shader.fragmentShader.indexOf(spotBodyGuard) > spots
+    && shader.fragmentShader.indexOf(spotBodyGuard) < shader.fragmentShader.indexOf('getSpotLightInfo(', spots));
   // Each guard sits inside its own light loop.
   for (const [marker, guarded] of [['#if ( NUM_SPOT_LIGHTS > 0 )', guard], ['#if ( NUM_RECT_AREA_LIGHTS > 0 )', rectAreaGuard]] as const) {
     const start = shader.fragmentShader.indexOf(marker);
@@ -81,7 +92,7 @@ test('late materials preserve their existing hooks and keys, decorate once, and 
   f.submit(material);
   assert.equal(material.version, version);
   assert.equal(material.onBeforeCompile, compile);
-  assert.equal(material.customProgramCacheKey(), 'existing-material-variant:sora-spotlight-early-out-v2');
+  assert.equal(material.customProgramCacheKey(), 'existing-material-variant:sora-spotlight-early-out-v3');
   const shader = f.shader();
   material.onBeforeCompile(shader, f.renderer);
   assert.equal(compiled, 1);
@@ -144,15 +155,15 @@ test('distinct original default hooks retain distinct keys and custom keys remai
   assert.notEqual(keys[0], keys[1]);
   installSpotlightEarlyOut(f.renderer);
   f.submit(first); f.submit(second);
-  assert.equal(first.customProgramCacheKey(), `${keys[0]}:sora-spotlight-early-out-v2`);
-  assert.equal(second.customProgramCacheKey(), `${keys[1]}:sora-spotlight-early-out-v2`);
+  assert.equal(first.customProgramCacheKey(), `${keys[0]}:sora-spotlight-early-out-v3`);
+  assert.equal(second.customProgramCacheKey(), `${keys[1]}:sora-spotlight-early-out-v3`);
   assert.notEqual(first.customProgramCacheKey(), second.customProgramCacheKey());
 
   const dynamic = new THREE.MeshStandardMaterial();
   dynamic.userData.shaderVariant = 'dry';
   dynamic.customProgramCacheKey = function () { return `wet-road:${this.userData.shaderVariant}`; };
   f.submit(dynamic);
-  assert.equal(dynamic.customProgramCacheKey(), 'wet-road:dry:sora-spotlight-early-out-v2');
+  assert.equal(dynamic.customProgramCacheKey(), 'wet-road:dry:sora-spotlight-early-out-v3');
   dynamic.userData.shaderVariant = 'wet';
-  assert.equal(dynamic.customProgramCacheKey(), 'wet-road:wet:sora-spotlight-early-out-v2');
+  assert.equal(dynamic.customProgramCacheKey(), 'wet-road:wet:sora-spotlight-early-out-v3');
 });
