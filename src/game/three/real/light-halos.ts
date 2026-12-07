@@ -49,8 +49,9 @@ export class RealHalos {
           float distance = length(view.xyz);
           // Drawn a little in front of the lamp, so its own housing never cuts the halo.
           view.xyz *= max(distance - .6, .1) / max(distance, 1e-3);
-          // The lens never under 1.5 pixels across (energy kept: radiance falls with the area it grows by).
-          float pixelMetres = distance / haloPixels;
+          // The lens never under 1.5 pixels across (energy kept: radiance falls with the area it grows by). A pixel's
+          // size in metres goes with the depth along the view axis (the projection's), not the radial distance.
+          float pixelMetres = max(-view.z, .1) / haloPixels;
           vCore = max(${LENS_RADIUS.toFixed(3)}, .75 * pixelMetres);
           float reach = max(${HALO_REACH.toFixed(2)}, vCore * 3.);
           vOffset = position.xy * reach;

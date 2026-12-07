@@ -23,29 +23,36 @@ export const RAIN_LIGHTS = 16;
 const BANDS = [9, 26, 70] as const;
 const BAND_SHARE = [0.36, 0.38, 0.26] as const;
 
-export interface RainLight { position: THREE.Vector3; colour: THREE.Color; intensity: number }
+/**
+ * A light the rain catches: position, colour, intensity (cd) and its beam: `direction` (unit, where it shines) and
+ * `cone` the cosine of its half-angle (-1 lights every direction). Drops outside the beam take nothing from it.
+ */
+export interface RainLight { position: THREE.Vector3; colour: THREE.Color; intensity: number; direction: THREE.Vector3; cone: number }
 
 export class RealRain {
   readonly mesh: THREE.Mesh;
   private readonly geometry = new THREE.InstancedBufferGeometry();
   private readonly lights = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector4());
   private readonly colours = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector3());
+  private readonly beams = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector4(0, -1, 0, -1));
   readonly uniforms = {
     rainCentre: { value: new THREE.Vector3() },
     rainTime: { value: 0 },
     rainFall: { value: new THREE.Vector3(0, -8.5, 0) },
     rainCameraVelocity: { value: new THREE.Vector3() },
-    rainShutter: { value: 1 / 60 },
+    rainShutter: { value: 1 / 90 },
     rainBox: { value: new THREE.Vector3(...BANDS) },
     rainAmount: { value: 0 },
     rainViewport: { value: new THREE.Vector2(1920, 1080) },
     rainLights: { value: this.lights },
     rainLightColours: { value: this.colours },
+    rainLightBeams: { value: this.beams },
     rainLightCount: { value: 0 },
     rainAmbient: { value: new THREE.Color() },
     rainFog: { value: 0 },
     rainGain: { value: 1 },
-    rainWidth: { value: 0.003 },
+    rainWidth: { value: 0.0015 },
+    rainWind: { value: new THREE.Vector3() },
   };
   private readonly lastCamera = new THREE.Vector3(NaN, NaN, NaN);
   private readonly velocity = new THREE.Vector3();
@@ -68,7 +75,8 @@ export class RealRain {
     }
     // A quad per drop: x across the streak (-1, 1), y along it (0 head, 1 tail).
     this.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
-    this.geometry.setIndex([0, 2, 1, 1, 2, 3]);
+    // Counter-clockwise on screen (the across axis is the streak's direction turned left), so front faces.
+    this.geometry.setIndex([0, 1, 2, 1, 3, 2]);
     this.geometry.setAttribute('rainSeed', new THREE.InstancedBufferAttribute(seeds, 4));
     this.geometry.instanceCount = k;
     const material = new THREE.ShaderMaterial({
@@ -81,6 +89,8 @@ export class RealRain {
         uniform vec2 rainViewport;
         uniform vec4 rainLights[${RAIN_LIGHTS}];
         uniform vec3 rainLightColours[${RAIN_LIGHTS}];
+        uniform vec4 rainLightBeams[${RAIN_LIGHTS}];
+        uniform vec3 rainWind;
         uniform int rainLightCount;
         uniform vec3 rainAmbient;
         varying vec3 vLight;
@@ -91,9 +101,11 @@ export class RealRain {
           float jitter = fract(rainSeed.w);
           // Rain rate: drops beyond the amount are not drawn (collapsed off screen).
           if (jitter > rainAmount) { gl_Position = vec4(2., 2., 2., 1.); vLight = vec3(0.); vSide = 0.; return; }
-          // Each drop falls at its own speed (terminal velocity 6-9 m/s for 1-3 mm drops).
-          vec3 fall = rainFall * (.8 + .35 * fract(jitter * 7.31));
-          vec3 seeded = rainSeed.xyz * box + fall * rainTime;
+          // Each drop falls at its own speed (terminal velocity 6-9 m/s for 1-3 mm drops); the wind's drift is integrated
+          // over time (rainWind), so the drawn streak follows the drop's actual velocity.
+          float speed = .8 + .35 * fract(jitter * 7.31);
+          vec3 fall = vec3(rainFall.x, rainFall.y * speed, rainFall.z);
+          vec3 seeded = rainSeed.xyz * box + vec3(0., rainFall.y * speed * rainTime, 0.) + rainWind;
           vec3 world = rainCentre + mod(seeded - rainCentre, box) - .5 * box;
           // The streak: where the drop is and where it was, relative to the camera, during the exposure.
           vec3 relative = fall - rainCameraVelocity;
@@ -110,7 +122,6 @@ export class RealRain {
           // The drop's true width in pixels; drawn at least a pixel wide with its light thinned to keep the energy.
           float pixelsPerMetre = halfView.y * projectionMatrix[1][1] / distance;
           float width = rainWidth * pixelsPerMetre;
-          float coverage = clamp(width, .03, 1.);
           vec4 clip = position.y < .5 ? head : tail;
           // Half a pixel past each end, so a short streak is still a dot.
           vec2 pad = dir * (position.y < .5 ? .5 : -.5);
@@ -123,16 +134,21 @@ export class RealRain {
           for (int i = 0; i < ${RAIN_LIGHTS}; i++) {
             if (i >= rainLightCount) break;
             vec3 to = rainLights[i].xyz - world;
-            float d2 = max(dot(to, to), .25);
-            float c = dot(to * inversesqrt(d2), view);
-            float phase = .0406 / pow(1.49 - 1.4 * c, 1.5);
-            light += rainLightColours[i] * (rainLights[i].w / d2 * (phase + .02));
+            float d = length(to);
+            vec3 l = to / max(d, 1e-3);
+            // Inside the light's beam only (a head lamp lights nothing behind its housing).
+            vec4 beam = rainLightBeams[i];
+            float inBeam = smoothstep(beam.w - .05, beam.w + .05, dot(-l, beam.xyz));
+            float phase = .0406 / pow(1.49 - 1.4 * dot(l, view), 1.5);
+            light += rainLightColours[i] * (rainLights[i].w / max(d * d, .25) * phase * inBeam);
           }
-          // The exposure spreads the drop's light along its streak: a fast streak is fainter per pixel.
-          float dwell = clamp(max(width, .35) * 3. / streak, .04, 1.);
+          // The exposure spreads the drop's light along its streak: the drop's area over the streak's drawn area (the
+          // cross profile keeps .6 of a full-width quad), so a fast or far streak is fainter per pixel and no floor
+          // makes energy.
+          float coverage = min(1., 3.14159 * width * width / (4. * max(1., width) * (streak + 1.) * .6));
           float air = exp(-pow(rainFog * distance, 2.));
-          float near = smoothstep(.35, 1.2, distance);
-          vLight = (light + rainAmbient) * rainGain * coverage * dwell * air * near;
+          float near = smoothstep(1., 2.5, distance);
+          vLight = (light + rainAmbient) * rainGain * coverage * air * near;
         }`,
       fragmentShader: /* glsl */ `
         varying vec3 vLight;
@@ -177,6 +193,8 @@ export class RealRain {
     u.rainCentre.value.copy(camera.position).addScaledVector(this.forward, BANDS[0] * 0.3);
     u.rainTime.value = still ? 0 : time;
     u.rainFall.value.set(wind.x, -8.2, wind.z);
+    // The wind's drift so far (integrated, so a gust bends the streaks without teleporting the drops).
+    if (!still && dt > 0 && dt < 0.25) u.rainWind.value.addScaledVector(wind, dt);
     u.rainAmount.value = Math.min(Math.max(amount, 0), 1);
     u.rainViewport.value.set(width, height);
     let count = 0;
@@ -184,6 +202,7 @@ export class RealRain {
       if (count >= RAIN_LIGHTS || !(light.intensity > 0)) continue;
       this.lights[count]!.set(light.position.x, light.position.y, light.position.z, light.intensity);
       this.colours[count]!.set(light.colour.r, light.colour.g, light.colour.b);
+      this.beams[count]!.set(light.direction.x, light.direction.y, light.direction.z, light.cone);
       count++;
     }
     u.rainLightCount.value = count;

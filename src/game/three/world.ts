@@ -15,7 +15,7 @@ import { createPixelArtPass } from './pixel-art/pass';
 import { publishRealFrame } from './real/frame';
 import { createRealPass } from './real/pass';
 import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
-import { lightOptions, RealLighting, realSpotLevel } from './real/light';
+import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
 import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -897,6 +897,8 @@ export class RaceWorld {
       output.dataset.lightingAsset = 'detailed';
     }, undefined, error => { output.dataset.lightingAsset = 'failed'; console.error('Dusk lighting failed to load.', error); });
     this.scene.fog = this.fog;
+    // The real picture draws with its own air (haze and ground mist), in place before the shader warm-up compiles.
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.useAir(this.scene);
     // The shadow map, reflection face and pixel-art pass share the world matrices placed by draw().
     this.scene.matrixWorldAutoUpdate = false;
     this.scene.add(this.fill, this.keyLight, this.keyLight.target, this.road);
@@ -1904,7 +1906,9 @@ export class RaceWorld {
     this.periodCity.animate(player.p, this.reduced.matches ? 0 : time, this.lastRoadWetness);
     const playerPosition = point(at, player.lateral);
     const closestLamps = this.closestLamps;
-    for (const lamp of closestLamps) lamp.distanceSq = lamp.position.distanceToSquared(playerPosition);
+    // The real picture spends its pools on the road the camera sees: nearest a point ahead of the car (real/light.ts).
+    const poolCentre = isRealPicture() && lightOptions.rig > 0 ? point(at, player.lateral, 0, REAL_POOL_AHEAD) : playerPosition;
+    for (const lamp of closestLamps) lamp.distanceSq = lamp.position.distanceToSquared(poolCentre);
     // Use the original pool order when lamps are equidistant, including after reversing through the course.
     closestLamps.sort((a, b) => a.distanceSq - b.distanceSq || a.id - b.id);
     this.lightPools.forEach((light, i) => {
@@ -2184,7 +2188,7 @@ export class RaceWorld {
       weather: this.weather, golden, dawn, lampsOn, keyDirection: this.keyDirection, wet: roadWetness, time, height: this.output.height }, {
       scene: this.scene, camera: this.camera, keyLight: this.keyLight, fill: this.fill, fog: this.fog, lampPools: this.lightPools,
       lampPoolsLit: i => !!closestLamps[i], lampDistance: i => Math.sqrt(closestLamps[i]?.distanceSq ?? Infinity), shopLights: this.shopLights, lampHeads: this.realLampHeads(closestLamps), paintedSky: this.paintedSky,
-      headLights: this.headlights });
+      headLights: this.headlights, farLamps: this.lampFarLights.points });
     else this.realLighting.release(this.scene, this.lightingTarget?.texture ?? null, this.paintedSky);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
@@ -2306,6 +2310,7 @@ export class RaceWorld {
     this.updateWorldGi(mood, lampIntensity, windowGain);
     if (isRealPicture()) updateRealNature(time, this.camera, this.giLampHeads, mood.lamp, THREE.MathUtils.smoothstep(this.periodCity.night, .3, .65)
       * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), roadWetness);
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterGi();
     if (spotLevel > 0) this.streetPools.update(this.shopLights, spotLevel === 2 ? this.lightPools : []);
     const groupedVisuals = this.regionRoute && pixelFinish;
     if (groupedVisuals !== this.groupedVisuals) {

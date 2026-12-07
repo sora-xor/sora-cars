@@ -193,10 +193,20 @@ export interface RealLightFrame {
   readonly environment: number;
   /** Fog: in-scattered colour (the horizon's radiance) and exp2 density (1/m). */
   readonly fogColour: Rgb; readonly fogDensity: number;
+  /** Ground mist: density at the ground (1/m), thinning with height (real/light-fog.ts). */
+  readonly mist: number;
   /** Street-lamp pools: colour (unit luminance), intensity (cd at the pool spot) and the lens/halo gain. */
   readonly lampColour: Rgb; readonly lampIntensity: number; readonly lampHalo: number;
+  /** The lamps' level against the course's night (0 by day .. 1 at night): their bounce light (world-gi.ts) follows it. */
+  readonly lampLevel: number;
   /** Shop-front spill (cd per fixture) and colour. */
   readonly shopColour: Rgb; readonly shopIntensity: number;
+  /**
+   * The city's pavement pools before the lit fronts (period-city/shop-light.ts `shopPoolLight`, CITY's; rule F2: LIGHT
+   * calibrates them): the light at the facade (scene-linear), the metres it falls by e toward the kerb, the curb face's
+   * share of the walk's edge light.
+   */
+  readonly shopPool: number; readonly shopPoolFall: number; readonly shopPoolKerb: number;
   /** Lit windows (scenery and period city): upper and ground share lit, emissive gain, cool share; shop diffusers; signs. */
   readonly windowsUpper: number; readonly windowsGround: number; readonly windowGain: number; readonly windowCool: number;
   readonly diffuser: number; readonly signs: number;
@@ -213,8 +223,9 @@ interface MoodKey {
   readonly cloud: number; readonly rain: number;
   readonly key: number; readonly fill: number; readonly fillSky: Rgb; readonly fillGround: Rgb;
   readonly skyGain: number; readonly overcast: Rgb; readonly cityGlow: Rgb;
-  readonly fogDensity: number;
+  readonly fogDensity: number; readonly mist: number;
   readonly lamp: LampType; readonly lampIntensity: number; readonly halo: number; readonly shop: number;
+  readonly shopPool: number; readonly shopPoolFall: number; readonly shopPoolKerb: number;
   readonly windowsUpper: number; readonly windowsGround: number; readonly windowGain: number; readonly windowCool: number;
   readonly diffuser: number; readonly signs: number;
   readonly giFill: Rgb; readonly giFillShare: number;
@@ -229,22 +240,26 @@ interface MoodKey {
 const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
   city: {
     cloud: 1, rain: 1, key: 0.0, fill: 0.018, fillSky: [0.55, 0.62, 0.8], fillGround: [0.36, 0.34, 0.33],
-    skyGain: 0, overcast: [0.0075, 0.0105, 0.0165], cityGlow: [0.016, 0.0175, 0.022],
-    fogDensity: 0.0042, lamp: 'sodium', lampIntensity: 520, halo: 1, shop: 1.1,
+    // The deck: a discernible blue-grey ceiling over black rooflines (Codex critique row 2: the target's upper sky
+    // samples ~(29, 38, 49) in its JPEG); it also feeds the environment, the facades' sky light.
+    skyGain: 0, overcast: [0.043, 0.049, 0.062], cityGlow: [0.018, 0.021, 0.025],
+    // The air brought forward: about 80%, 57%, 19% through 50, 100, 200 m of street in the rain (haze x1.5, mist x1.6).
+    fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 520, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     windowsUpper: 0.78, windowsGround: 0.95, windowGain: 4, windowCool: 0.3, diffuser: 3.6, signs: 0.6,
     giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 1,
   },
   mountain: {
     cloud: 0.15, rain: 0, key: 0.05, fill: 0.012, fillSky: [0.55, 0.65, 0.95], fillGround: [0.3, 0.3, 0.3],
     skyGain: 2, overcast: [0.006, 0.007, 0.01], cityGlow: [0.004, 0.0035, 0.0035],
-    fogDensity: 0.0016, lamp: 'mercury', lampIntensity: 480, halo: 0.6, shop: 1,
+    fogDensity: 0.0016, mist: 0.005, lamp: 'mercury', lampIntensity: 480, halo: 0.6, shop: 1, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     windowsUpper: 0.55, windowsGround: 0.85, windowGain: 2.6, windowCool: 0.2, diffuser: 3, signs: 0.5,
     giFill: [0.025, 0.03, 0.05], giFillShare: 0.3, exposure: 1.05, kelvin: 4800, bloom: 0.7,
   },
   harbor: {
     cloud: 0.8, rain: 0, key: 0.01, fill: 0.016, fillSky: [0.55, 0.65, 0.9], fillGround: [0.36, 0.34, 0.33],
-    skyGain: 1, overcast: [0.0075, 0.0095, 0.014], cityGlow: [0.017, 0.015, 0.015],
-    fogDensity: 0.0032, lamp: 'sodium', lampIntensity: 480, halo: 0.85, shop: 1.15,
+    // Yokohama's deck: like Tokyo's, a little thinner and warmer-lit from the port's sodium below.
+    skyGain: 1, overcast: [0.03, 0.035, 0.046], cityGlow: [0.018, 0.017, 0.017],
+    fogDensity: 0.0032, mist: 0.003, lamp: 'sodium', lampIntensity: 480, halo: 0.85, shop: 1.15, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     windowsUpper: 0.65, windowsGround: 0.9, windowGain: 3, windowCool: 0.3, diffuser: 3.4, signs: 0.6,
     giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 0.9,
   },
@@ -254,7 +269,7 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
 const DUSK_KEY: MoodKey = {
   cloud: 0.3, rain: 0, key: 0.5, fill: 0.08, fillSky: [0.55, 0.62, 0.95], fillGround: [0.4, 0.32, 0.28],
   skyGain: 200, overcast: [0.08, 0.075, 0.085], cityGlow: [0.02, 0.014, 0.01],
-  fogDensity: 0.0022, lamp: 'sodium', lampIntensity: 400, halo: 0.45, shop: 0.9,
+  fogDensity: 0.0022, mist: 0.001, lamp: 'sodium', lampIntensity: 400, halo: 0.45, shop: 0.9, shopPool: 0.6, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.45, windowsGround: 0.7, windowGain: 1.6, windowCool: 0.25, diffuser: 2, signs: 0.35,
   giFill: [0.05, 0.055, 0.08], giFillShare: 0.25, exposure: 0.95, kelvin: 5200, bloom: 0.5,
 };
@@ -263,13 +278,13 @@ const DUSK_KEY: MoodKey = {
 const DAY_KEY: MoodKey = {
   cloud: 0.15, rain: 0, key: 2.6, fill: 0.25, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
   skyGain: 200, overcast: [0.5, 0.52, 0.56], cityGlow: [0, 0, 0],
-  fogDensity: 0.0024, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4,
+  fogDensity: 0.0024, mist: 0.0015, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4, shopPool: 0, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.35, windowsGround: 0.55, windowGain: 0.7, windowCool: 0.1, diffuser: 0.8, signs: 0,
   giFill: [0.05, 0.055, 0.07], giFillShare: 0, exposure: 0.85, kelvin: 5600, bloom: 0.25,
 };
 
 /** Rain on any mood: overcast, wetter air, more glare, a little more fill from the bright cloud deck by day. */
-const RAIN = { cloud: 1, fogDensity: 1.5, halo: 1.4, bloom: 1.3, key: 0.15 } as const;
+const RAIN = { cloud: 1, fogDensity: 1.5, mist: 1.6, halo: 1.4, bloom: 1.3, key: 0.15 } as const;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** Below this daylight the moon lights the night sky; from it the (set) sun lights the twilight. */
@@ -356,6 +371,8 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     * direct * (1 - rain * (1 - RAIN.key));
   // Golden hours and dawn keep the world.ts schedule's warmth: a little more key, a warmer white balance.
   const fogDensity = key.fogDensity * (1 + (RAIN.fogDensity - 1) * rain) * (1 + 0.35 * dawn);
+  // The ground mist: rain's spray over the road, and dawn's mist lying in the valleys (three times the hour's own).
+  const mist = key.mist * (1 + (RAIN.mist - 1) * rain) * (1 + 2 * dawn);
   const lampsOn = clamp01(input.lampsOn);
   const kelvin = key.kelvin - 600 * golden - 400 * dawn;
   return {
@@ -366,10 +383,13 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     fillIntensity: key.fill * (1 + 1.2 * cloud * (1 - night)),
     skyGain: key.skyGain, overcast: key.overcast, cityGlow: key.cityGlow,
     environment: 1,
-    fogColour: [0, 0, 0], fogDensity,
+    fogColour: [0, 0, 0], fogDensity, mist,
     lampColour: lampColour(key.lamp), lampIntensity: key.lampIntensity * lampsOn,
-    lampHalo: key.halo * lampsOn * (1 + (RAIN.halo - 1) * rain),
+    lampLevel: nightKey.lampIntensity > 0 ? key.lampIntensity / nightKey.lampIntensity : 0,
+    // The halo's gain (its light also scales with the lamp's intensity, which carries lampsOn: applied once).
+    lampHalo: key.halo * (1 + (RAIN.halo - 1) * rain),
     shopColour: lampColour('incandescent'), shopIntensity: key.shop,
+    shopPool: key.shopPool, shopPoolFall: key.shopPoolFall, shopPoolKerb: key.shopPoolKerb,
     windowsUpper: key.windowsUpper, windowsGround: key.windowsGround, windowGain: key.windowGain, windowCool: key.windowCool,
     diffuser: key.diffuser, signs: key.signs,
     giFill: key.giFill, giFillShare: key.giFillShare,
