@@ -72,3 +72,17 @@ export function useRealLight(values: RealLight): void { light = values; }
 
 /** The live light inputs (LIGHT's object, or neutral defaults until it registers). */
 export function realLight(): RealLight { return light; }
+
+/**
+ * The local street probe (reflections.ts: a small HDR cube PMREM captured around the followed car, world-space
+ * directions): the pipeline's reflections use it for rays that miss on screen, instead of the sky environment.
+ */
+export interface RealLocalProbe { readonly texture: THREE.Texture; readonly position: THREE.Vector3; readonly radius: number }
+type ProbeSource = () => RealLocalProbe | null;
+let probeSource: ProbeSource | null = null;
+
+/** The probe's owner registers a getter (null until its first cube is filtered); `release` with the same getter. */
+export function useRealLocalProbe(source: ProbeSource): void { probeSource = source; }
+export function releaseRealLocalProbe(source: ProbeSource): void { if (probeSource === source) probeSource = null; }
+/** The current local probe, or null. */
+export function realLocalProbe(): RealLocalProbe | null { return probeSource?.() ?? null; }

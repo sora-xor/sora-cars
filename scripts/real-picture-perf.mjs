@@ -20,7 +20,7 @@
 // { name: { a: 'js', b: 'js', note } }: each string runs in the page with (world, T) before every frame of its state;
 // `T.real(area, values)` = window.__soraReal.configure, `T.main(fn)` runs fn just before the world's main render
 // and undoes what it returns after it, `T.hide(pred)` hides matching objects for one frame.
-// Wrap every run in /Users/takemiyamakoto/dev/sora-cars/tmp/dec05/capture-lock.sh.
+// Wrap every run: /Users/takemiyamakoto/dev/sora-cars/tmp/dec05/capture-lock.sh perl -e 'alarm 480; exec @ARGV' node ...
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -30,7 +30,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cfg = { url: 'http://127.0.0.1:5201', out: resolve(here, '../output/r26/perf'), scene: 'tokyo:0:0.95', size: '1920x1080', toggles: 'null',
   frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0' };
 const P = values => `T.real('pipeline', ${JSON.stringify(values)});`;
-const BASE = P({ scale: 1, aa: 1, ssr: 1, bloom: 0.07, grain: 0.012, vignette: 0.22, ssrSteps: 28 });
+// Every frame first returns EVERY area's options to the values they had when the toggle started (the registered
+// defaults, or what --pre set), then runs its state's code; so BASE needs no values of its own, and a variant's change
+// can never leak into its baseline (Codex's m1b review: the old BASE omitted cars: 1, so after the first b frame the
+// baseline kept the frozen car layer).
+const BASE = '';
 /** Built-in toggles of the real picture (a = its default frame unless noted). */
 const TOGGLES = {
   null: { a: BASE, b: BASE, note: 'a = b: the measurement floor' },
@@ -41,7 +45,7 @@ const TOGGLES = {
   steps16: { a: BASE, b: P({ ssrSteps: 16 }), note: 'reflection march 28 -> 16 steps' },
   bloom: { a: BASE, b: P({ bloom: 0 }), note: 'bloom chain' },
   aa: { a: BASE, b: P({ aa: 0 }), note: 'world edge filter' },
-  cars: { a: BASE, b: `${BASE} T.real('pipeline', { cars: 0 });`, note: 'car layer render + composite lookups' },
+  cars: { a: BASE, b: P({ cars: 0 }), note: 'car layer render + composite lookups (check the draws a/b column differs)' },
   scale90: { a: BASE, b: P({ scale: 0.9 }), note: 'world at 90% linear' },
   scale75: { a: BASE, b: P({ scale: 0.75 }), note: 'world at 75% linear' },
   scale50: { a: BASE, b: P({ scale: 0.5 }), note: 'world at 50% linear' },
@@ -74,13 +78,15 @@ try {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); else if (m.text().startsWith('perf ')) say('# ' + m.text()); });
   await page.addInitScript(() => { performance.setResourceTimingBufferSize(100000); window.__nativeRaf = window.requestAnimationFrame.bind(window); });
   await page.routeWebSocket(target => target.host === new URL(url).host, socket => socket.send(JSON.stringify({ type: 'connected' })));
-  await page.goto(`${url}/?${cfg.query}${scene.route ? `#/street/${scene.route}` : ''}`, { waitUntil: 'domcontentloaded', timeout: 600000 });
-  await page.waitForFunction(() => window.soraCars && window.render_game_to_text && window.advanceTime && document.fonts.status === 'loaded', null, { timeout: 900000 });
+  await page.goto(`${url}/?${cfg.query}${scene.route ? `#/street/${scene.route}` : ''}`, { waitUntil: 'domcontentloaded', timeout: 240000 });
+  await page.waitForFunction(() => window.soraCars && window.render_game_to_text && window.advanceTime && document.fonts.status === 'loaded', null, { timeout: 300000 });
   await page.evaluate(arcade => { window.advanceTime(0); if (arcade !== undefined) { window.soraCars.setTrack(arcade); window.soraCars.startPractice(); } }, scene.arcade);
+  // Fail fast (the capture lock is shared): a scene that failed to prepare throws; at most 7 minutes to ready.
   await page.waitForFunction(street => {
     const s = JSON.parse(window.render_game_to_text());
+    if (s.graphics.status === 'failed' || s.street?.phase === 'error') throw new Error('scene failed to prepare: ' + (s.graphics.message ?? s.street?.message ?? ''));
     return s.graphics.status === 'ready' && !s.graphics.preparing && (street ? s.mode === 'street' && s.street?.phase === 'ready' : s.mode === 'race');
-  }, !!scene.route, { timeout: 1200000, polling: 250 });
+  }, !!scene.route, { timeout: 420000, polling: 250 });
   if (scene.route) await page.locator('[data-action="street-start"]').click();
   await page.keyboard.down('ArrowUp');
   await page.evaluate(street => {
@@ -171,6 +177,8 @@ try {
     const run = async (toggle, frames, warm) => {
       const fn = code => code ? new Function('world', 'T', code) : () => {};
       const a = fn(toggle.a), b = fn(toggle.b);
+      const baseline = window.__soraReal?.options?.() ?? {};
+      const restore = () => { for (const [area, values] of Object.entries(baseline)) window.__soraReal.configure(area, values); };
       if (toggle.setup) await new (Object.getPrototypeOf(async function () {}).constructor)('world', 'T', toggle.setup)(world, T);
       const records = [];
       for (let i = -warm; i < frames; i++) {
@@ -179,6 +187,7 @@ try {
         // toggle then read 1.15 ms [0.25, 2.61]).
         const variant = ((i + 4000) & 3) === 1 || ((i + 4000) & 3) === 2;
         T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null;
+        restore();
         (variant ? b : a)(world, T);
         poll();
         renderer.info.reset();
@@ -196,7 +205,7 @@ try {
         // A variant that needs new programs: wait out the world's (and three's) compilation without recording.
         if (!frame.ready) { let n = 0; while (!ready() && n++ < 2000) { draw(T.frame); await new Promise(r => setTimeout(r, 50)); } }
       }
-      T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null; a(world, T);
+      T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null; restore(); a(world, T);
       for (let n = 0; n < 240 && pending.length; n++) { await raf(); poll(); }
       return records;
     };
