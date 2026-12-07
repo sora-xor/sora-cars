@@ -123,7 +123,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const resolve = fullscreenMaterial('SORA real resolve', RESOLVE_FRAGMENT, {
     worldColor: { value: world.texture }, worldRect: { value: worldRect }, edgeFilter: { value: 1 },
   });
-  const worldSize = new THREE.Vector2(1, 1), jitter = new THREE.Vector2();
+  const worldSize = new THREE.Vector2(1, 1), jitter = new THREE.Vector2(), pair: [number, number] = [0, 0];
   const currentToWorld = new THREE.Matrix4(), previousViewProjection = new THREE.Matrix4(), viewProjection = new THREE.Matrix4();
   const temporal = fullscreenMaterial('SORA real temporal resolve', TEMPORAL_FRAGMENT, {
     worldColor: { value: world.texture }, worldDepth: { value: worldDepth }, history: { value: null }, worldRect: { value: worldRect },
@@ -346,7 +346,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     const ssr = compiling || (pipelineOptions.ssr > 0 && rung.ssrSteps > 0);
     const temporalOn = pipelineOptions.aa >= 2 && !compiling;
     if (!temporalOn) historyValid = false;
-    if (temporalOn) jitter.fromArray(haltonJitter(frame)); else jitter.set(0, 0);
+    if (temporalOn) jitter.fromArray(haltonJitter(frame, 8, pair)); else jitter.set(0, 0);
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     currentToWorld.copy(viewProjection).invert();
     realSsrOn.value = ssr ? 1 : 0;
@@ -359,7 +359,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       savedProjection.copy(camera.projectionMatrix); savedProjectionInverse.copy(camera.projectionMatrixInverse);
       if (temporalOn) {
         // Sub-pixel jitter of the world only: texel k then holds the scene at k + .5 - jitter (world pixels).
-        const [jx, jy] = jitterTerms(jitter.x, jitter.y, worldWidth, worldHeight);
+        const [jx, jy] = jitterTerms(jitter.x, jitter.y, worldWidth, worldHeight, pair);
         camera.projectionMatrix.elements[8]! -= jx;
         camera.projectionMatrix.elements[9]! -= jy;
         camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
