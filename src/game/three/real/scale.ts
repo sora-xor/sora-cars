@@ -6,8 +6,8 @@
  *
  * - Down: when the smoothed cost stays above the budget for `downFrames` frames, one step down at once. After any
  *   change the controller waits `downFrames` frames (the old scale's queued cost) before judging again.
- * - Up (GPU timer): when the cost predicted at the next step up (cost x (next/current)^2 for the world share) stays
- *   under `upHeadroom` x budget for `upFrames` frames.
+ * - Up (GPU timer): when the cost predicted at the next step up (cost x costs[next] / costs[current]; by default
+ *   from the scales and the world's share) stays under `upHeadroom` x budget for `upFrames` frames running.
  * - Up (frame intervals only, which a vsync-locked display cannot show headroom in): after `upFrames` frames on
  *   budget, probe one step up; a probe that drops frames goes back and doubles the wait before the next probe.
  */
@@ -21,6 +21,11 @@ export interface ScaleOptions {
   downFrames: number;
   upFrames: number;
   upHeadroom: number;
+  /**
+   * Relative GPU cost of each step (same length as `steps`), for the GPU-timer step-up prediction when a step changes
+   * more than the world's scale (the quality ladder's last rungs). Default: from the scales and `worldShare`.
+   */
+  costs?: readonly number[];
 }
 
 export const DEFAULT_SCALE_OPTIONS: ScaleOptions = {
@@ -30,6 +35,8 @@ export const DEFAULT_SCALE_OPTIONS: ScaleOptions = {
 export interface ScaleController {
   /** The current linear scale. */
   readonly scale: number;
+  /** The current step's index in `steps` (the quality ladder's rung). */
+  readonly index: number;
   /** Feeds one frame: its interval in ms and, when a timer exists, its GPU ms (null otherwise). Returns the scale. */
   update(frameMs: number, gpuMs: number | null): number;
   /** Starts again at the top step (a cut, a new course, a resize). */
@@ -38,11 +45,13 @@ export interface ScaleController {
 
 export function createScaleController(options: Partial<ScaleOptions> = {}): ScaleController {
   const o: ScaleOptions = { ...DEFAULT_SCALE_OPTIONS, ...options };
-  let index = 0, over = 0, under = 0, smoothed = -1, probing = false, probeWait = o.upFrames, cooldown = 0;
+  let index = 0, over = 0, under = 0, headroom = 0, smoothed = -1, probing = false, probeWait = o.upFrames, cooldown = 0;
   // After a change the next frames still carry the old scale's cost (queued GPU work, smoothing): wait them out.
-  const changed = (next: number) => { index = next; over = 0; under = 0; smoothed = -1; cooldown = o.downFrames; };
+  const changed = (next: number) => { index = next; over = 0; under = 0; headroom = 0; smoothed = -1; cooldown = o.downFrames; };
+  const costOf = (i: number) => o.costs?.[i] ?? 1 - o.worldShare + o.worldShare * o.steps[i]! ** 2;
   const controller = {
     get scale() { return o.steps[index]!; },
+    get index() { return index; },
     update(frameMs: number, gpuMs: number | null) {
       const cost = gpuMs !== null && Number.isFinite(gpuMs) ? gpuMs : frameMs;
       if (!Number.isFinite(cost) || cost <= 0) return o.steps[index]!;
@@ -56,10 +65,11 @@ export function createScaleController(options: Partial<ScaleOptions> = {}): Scal
         return o.steps[index]!;
       }
       if (index > 0) {
-        const current = o.steps[index]!, next = o.steps[index - 1]!;
         if (gpuMs !== null) {
-          const predicted = smoothed * (1 - o.worldShare + o.worldShare * (next / current) ** 2);
-          if (predicted < o.budgetMs * o.upHeadroom && under >= o.upFrames) changed(index - 1);
+          // Consecutive frames whose predicted cost one rung up fits (a lagging average after a load rise cannot climb).
+          const predicted = smoothed * costOf(index - 1) / costOf(index);
+          headroom = predicted < o.budgetMs * o.upHeadroom ? headroom + 1 : 0;
+          if (headroom >= o.upFrames) changed(index - 1);
         } else if (under >= probeWait) {
           changed(index - 1); probing = true;
         } else if (probing && under >= o.downFrames * 4) probing = false;
@@ -69,6 +79,27 @@ export function createScaleController(options: Partial<ScaleOptions> = {}): Scal
     reset() { changed(0); cooldown = 0; probing = false; probeWait = o.upFrames; },
   };
   return controller;
+}
+
+/**
+ * The real picture's quality ladder for slow GPUs (used while `pipeline.scale` is 0): the world's linear scale (of the
+ * ~1080p-capped world) first, then fewer reflection steps, and last the reflections off (the materials then keep their
+ * environment specular). Rung 0 is the full frame.
+ */
+export interface QualityRung { readonly scale: number; readonly ssrSteps: number }
+
+export const QUALITY_LADDER: readonly QualityRung[] = [
+  { scale: 1, ssrSteps: 28 }, { scale: 0.9, ssrSteps: 28 }, { scale: 0.8, ssrSteps: 24 }, { scale: 0.7, ssrSteps: 20 },
+  { scale: 0.6, ssrSteps: 16 }, { scale: 0.5, ssrSteps: 12 }, { scale: 0.5, ssrSteps: 0 },
+];
+
+/**
+ * A rung's GPU cost relative to the full frame (1): `world` share scales with the world's pixels, `reflections` share
+ * with the march steps (a third of it, trace buffer and blur, fixed while reflections are on), the rest is fixed.
+ */
+export function rungCost(rung: QualityRung, shares: { world: number; reflections: number } = { world: 0.6, reflections: 0.15 }): number {
+  const reflections = rung.ssrSteps > 0 ? shares.reflections * (1 / 3 + (2 / 3) * rung.ssrSteps / QUALITY_LADDER[0]!.ssrSteps) : 0;
+  return 1 - shares.world - shares.reflections + shares.world * rung.scale ** 2 + reflections;
 }
 
 /**
