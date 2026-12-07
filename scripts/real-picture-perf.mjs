@@ -18,6 +18,8 @@
 //     the share over 16.7 ms, per third of the drive; e.g. --scene tokyo:0:0.25 --drive 0.95:100 --toggles '')
 //     [--driveFrames 1500] [--cpu real,pixel] (with --drive: one drive per picture with every world method, its
 //     sub-objects' methods and each kind of renderer.render timed in the page, inclusive; median and p95 per frame)
+//     [--cpuBefore js --cpuAfter js] (with --cpu: each picture's drive twice, after each code (run in the page with
+//     (world, T)); the order alternates between pictures: before after, after before, ...)
 //     [--matrices 1] (with --drive: per scene child, its full matrix update's time, descendants, and the frames in which
 //     a descendant's local matrix changed, it gained descendants, or the child itself moved: the rigid-subtree census)
 //
@@ -35,7 +37,7 @@ import { launchChromium } from './lib/browser-launch.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cfg = { url: 'http://127.0.0.1:5201', out: resolve(here, '../output/r26/perf'), scene: 'tokyo:0:0.95', size: '1920x1080', toggles: 'null',
-  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0', drive: '', driveFrames: '1500', cpu: '', matrices: '' };
+  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0', drive: '', driveFrames: '1500', cpu: '', matrices: '', cpuBefore: '', cpuAfter: '' };
 const P = values => `T.real('pipeline', ${JSON.stringify(values)});`;
 // Every frame first returns EVERY area's options to the values they had when the toggle started (the registered
 // defaults, or what --pre set), then runs its state's code; so BASE needs no values of its own, and a variant's change
@@ -413,15 +415,20 @@ try {
       + `  ${of('a', 'calls')}/${of('b', 'calls')}  ${(of('a', 'tris') / 1e6).toFixed(2)}M/${(of('b', 'tris') / 1e6).toFixed(2)}M`);
     await writeFile(`${out}/${tag}-${name}-frames.json`, JSON.stringify(frames));
   }
-  const drives = !cfg.drive ? [] : pictures.length ? pictures : [''];
+  const ab = cfg.cpuBefore || cfg.cpuAfter;
+  const drives = !cfg.drive ? [] : !pictures.length ? [''] : !ab ? pictures
+    : pictures.flatMap((picture, k) => k % 2 ? [`${picture}:after`, `${picture}:before`] : [`${picture}:before`, `${picture}:after`]);
   if (cfg.drive && pictures.length) await page.evaluate(() => { if (!window.__perfProfiler) window.__perfProfilerMake(window.__perfT.world); });
-  for (const picture of drives) {
+  for (const label of drives) {
+    const [picture, condition] = label.split(':');
     const [toLap, kmh] = cfg.drive.split(':').map(Number);
     if (pre) await page.evaluate(code => new Function('world', 'T', code)(window.__perfT.world, window.__perfT), pre);
     let cdp = null;
     if (picture) {
       // Switch picture and draw it (unrecorded, up to its readiness), then time the drive's phases and sample its stacks.
       await page.evaluate(name => window.__perfT.picture(name), picture);
+      const code = condition === 'before' ? cfg.cpuBefore : condition === 'after' ? cfg.cpuAfter : '';
+      if (code) await page.evaluate(code => new Function('world', 'T', code)(window.__perfT.world, window.__perfT), code);
       await page.evaluate(() => window.__perfRun({ a: '', b: '' }, 40, 20));
       await page.evaluate(() => window.__perfProfiler.set(true));
       cdp = await page.context().newCDPSession(page);
@@ -441,21 +448,21 @@ try {
       say(`${label.padEnd(26)} frames ${String(list.length).padStart(5)}  GPU median ${pct(gpu, .5).toFixed(2)} p95 ${pct(gpu, .95).toFixed(2)} max ${pct(gpu, 1).toFixed(2)} ms`
         + ` (${(100 * over).toFixed(1)}% over 16.7)  interval median ${pct(interval, .5).toFixed(1)} p95 ${pct(interval, .95).toFixed(1)} ms  CPU median ${pct(cpu, .5).toFixed(2)} p95 ${pct(cpu, .95).toFixed(2)} ms`);
     };
-    say(`# moving replay ${scene.lap} -> ${toLap}: ${drive.metres.toFixed(0)} m at ${drive.kmh.toFixed(0)} km/h (${frames.length} frames at 60 Hz steps; at most 1500)`);
+    say(`# moving replay ${scene.lap} -> ${toLap}${label ? ` (${label})` : ''}: ${drive.metres.toFixed(0)} m at ${drive.kmh.toFixed(0)} km/h (${frames.length} frames at 60 Hz steps; at most ${cfg.driveFrames})`);
     line('whole drive', frames);
     for (let k = 0; k < 3; k++) {
       const part = frames.slice(Math.floor(k * frames.length / 3), Math.floor((k + 1) * frames.length / 3));
       if (part.length) line(`lap ${part[0].lap.toFixed(2)}-${part.at(-1).lap.toFixed(2)}`, part);
     }
-    await writeFile(`${out}/${tag}-drive${picture ? '-' + picture : ''}-frames.json`, JSON.stringify(frames));
+    await writeFile(`${out}/${tag}-drive${label ? '-' + label.replace(':', '-') : ''}-frames.json`, JSON.stringify(frames));
     if (picture) {
       const { rows, n } = await page.evaluate(() => { const P = window.__perfProfiler, r = { rows: P.result(), n: P.frames() }; P.set(false); return r; });
-      profileRows(`drive:${picture}`, rows, n);
+      profileRows(`drive:${label}`, rows, n);
       // Self time by function from the sampled stacks (idle and GC included in the total).
       const dt = sampled.timeDeltas ?? [], self = new Map(), byId = new Map(sampled.nodes.map(node => [node.id, node]));
       sampled.samples.forEach((id, i) => { const f = byId.get(id).callFrame; const key = `${f.functionName || '(anonymous)'} ${f.url.replace(/^.*\/(src|node_modules)\//, '$1/').replace(/\?.*$/, '')}:${f.lineNumber + 1}`; self.set(key, (self.get(key) ?? 0) + (dt[i] ?? 0) / 1000); });
-      say(`# sampled self time per frame, drive:${picture} (top 30; ${frames.length} frames; includes idle and GC):`);
-      for (const [key, ms] of [...self].sort((x, y) => y[1] - x[1]).slice(0, 30)) say(`self ${picture.padEnd(5)} ${(ms / frames.length).toFixed(3).padStart(7)} ms/frame  ${key.slice(0, 140)}`);
+      say(`# sampled self time per frame, drive:${label} (top 30; ${frames.length} frames; includes idle and GC):`);
+      for (const [key, ms] of [...self].sort((x, y) => y[1] - x[1]).slice(0, 30)) say(`self ${label.padEnd(12)} ${(ms / frames.length).toFixed(3).padStart(7)} ms/frame  ${key.slice(0, 140)}`);
     }
   }
   if (cfg.matrices && cfg.drive) {
