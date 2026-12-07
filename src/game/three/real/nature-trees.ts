@@ -849,9 +849,11 @@ const ahead = new THREE.Vector3(), reference = new THREE.Vector3();
 /**
  * This frame's wind, wetness and lamps. `lamps` are the course's lamp heads (world); the NATURE_LAMPS nearest a point
  * 25 m ahead of the camera light the crowns, each fading out toward the edge of the set's 90 m reach (so none pops).
- * `level`: the lamps' share tonight (0 by day); `wet`: 0..1 water on the leaves.
+ * `level`: the lamps' share tonight (0 by day); `wet`: 0..1 water on the leaves; `moving`: the lamps are a moving window
+ * of the course's (off the period city), which they enter and leave at its edge.
  */
-export function updateRealNature(time: number, camera: THREE.Camera, lamps: readonly THREE.Vector3[], colour: THREE.Color, level: number, wet: number): void {
+export function updateRealNature(time: number, camera: THREE.Camera, lamps: readonly THREE.Vector3[], colour: THREE.Color, level: number, wet: number,
+  moving = false): void {
   const u = natureUniforms, o = natureOptions;
   // One fixture, one radiance: while LIGHT publishes the real picture's light this frame, its street-lamp colour and
   // candela drive the crowns (the pools and halos take the same), and its rain wets the leaves even on a dry road.
@@ -875,7 +877,10 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   const slots = u.natureLamps.value;
   // The first lamp left out of the set: the set's members fade out toward its distance, so two lamps trading the last
   // place swap from nothing (no crown switches on in one frame).
-  const omitted = lampOrder[NATURE_LAMPS], cut = omitted ? Math.sqrt(omitted.d2) : Infinity;
+  // `moving`: the lamps are a moving window of the course's (lamps enter and leave it at its edge), so its farthest
+  // member stands for the first one left out.
+  const omitted = lampOrder[NATURE_LAMPS] ?? (moving && lampOrder.length > 1 ? lampOrder[lampOrder.length - 1] : undefined);
+  const cut = omitted ? Math.sqrt(omitted.d2) : Infinity;
   for (let i = 0; i < NATURE_LAMPS; i++) {
     const pick = lampOrder[i];
     if (!pick) { slots[i]!.set(0, 0, 0, 0); continue; }
