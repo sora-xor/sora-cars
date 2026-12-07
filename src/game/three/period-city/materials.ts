@@ -12,6 +12,7 @@ import { MAPLE_LEAF_GLSL } from '../maple-leaf-glsl';
 import { decorateWorldGi, shareWorldGiUniforms, WORLD_GI_GLSL } from '../world-gi';
 import { isRealPicture } from '../graphics';
 import { realCityMaterials } from '../real/city';
+import { decorateRealLitter } from '../real/nature-litter';
 
 /**
  * Lighting shared by every city material, set once per frame from the race
@@ -1163,6 +1164,8 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, sh
     pool: shopPoolMaterial(cityNight) };
   if (real) Object.assign(shared, realCityMaterials(shared, { windows, cityNight, windowLook, upperGain, lobbyShare, lampHeads: cityLampHeads, lampWash,
     groundLights: cityGroundLights, wallGi, windowLitGlsl: WINDOW_LIT_GLSL, shopLight: shopTileLight, shopRoom, shopRoomFit, shopRoomDay, signs: cityNight }, shopPeopleUrl));
+  // Round 26 NATURE: the fallen leaves lie dull, curled at the rim and wet in the rain (real/nature-litter.ts).
+  if (real) decorateRealLitter(shared.leaf);
   shared.pool.visible = cityNight.value > 0;
   return shared;
 }
