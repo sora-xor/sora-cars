@@ -246,6 +246,7 @@ uniform float steps;
 uniform float skyDistance;
 uniform vec3 probePosition;
 uniform float probeRadius;
+uniform float lampRadiance;
 out vec4 fragColor;
 
 vec3 viewPositionAt(vec2 uv, float distance) {
@@ -327,7 +328,7 @@ void main() {
   float pixels = length(delta) * tMax;
   vec3 hit = vec3(0.0);
   float confidence = 0.0, hitDistance = maxDistance;
-  bool carHit = false;
+  bool lampHit = false;
   if (pixels > 1.0 && rayLength > 0.01) {
     float jitter = interleavedNoise(gl_FragCoord.xy);
     // Rough films blur their reflection over many rows: half the steps at gloss 0.
@@ -363,8 +364,11 @@ void main() {
         if (abs(hitRay - hitScene) > thickness) { previousT = t; previousZ = rayZ; continue; }
         vec2 hitUv = hitAt / traceSize;
         // What it hit is a car where the trace's surface is nearer than the world's.
+        // A car's lit lens (the trace holds its HDR red): its light is the trace's here, not the analytic streak's.
         vec2 hitTexelUv = (floor(min(hitAt, traceSize - 1.0)) + 0.5) / traceSize;
-        carHit = hitScene < viewDistance(textureLod(worldDepth, depthUv(hitTexelUv, worldRect, depthJitter), 0.0).r, projection) * 0.995 - 0.02;
+        bool carHit = hitScene < viewDistance(textureLod(worldDepth, depthUv(hitTexelUv, worldRect, depthJitter), 0.0).r, projection) * 0.995 - 0.02;
+        vec3 lens = texelFetch(traceBuffer, ivec2(min(hitAt, traceSize - 1.0)), 0).rgb;
+        lampHit = carHit && lens.r > lampRadiance && lens.r > 4.0 * max(lens.g, lens.b);
         hit = textureLod(traceBuffer, hitUv, 0.0).rgb;
         // b is linear in screen space; the ray's own parameter follows 1/w (perspective): u = b k1 / mix(k0, k1, b).
         hitDistance = rayLength * b * k1 / mix(k0, k1, b);
@@ -379,9 +383,9 @@ void main() {
   }
   confidence *= 1.0 - smoothstep(0.1, 0.5, ray.z);
   // Alpha: the receiver-to-hit distance (metres; non-zero marks a receiver), which sets the stretch of its reflection;
-  // negative where the reflection is (confidently) of a car, for the late layer's ownership rule.
+  // negative where the reflection is (confidently) of a car's lit lens, for the late layer's ownership rule.
   float receiver = max(hitDistance, 0.01);
-  fragColor = vec4(fresnel * mix(fallback, hit, confidence), carHit && confidence > 0.5 ? -receiver : receiver);
+  fragColor = vec4(fresnel * mix(fallback, hit, confidence), lampHit && confidence > 0.5 ? -receiver : receiver);
 }
 `;
 }
@@ -470,7 +474,7 @@ void main() {
   }
   vec4 own = ownSum.a > 1e-3 ? vec4(ownSum.rgb / ownSum.a, distanceSum / ownSum.a) : vec4(0.0);
   float carShare = 0.0;
-  // Debug 3: receivers by ray result: green = hit (brighter = nearer), blue = a car, red = miss or open sky.
+  // Debug 3: receivers by ray result: green = hit (brighter = nearer), blue = a car's lit lens, red = miss or open sky.
   if (debugView == 3 && own.a > 0.0) colour = carSum > 0.5 * ownSum.a ? vec3(0.1, 0.2, 0.9) : own.a >= maxDistance * 0.999 ? vec3(0.4, 0.0, 0.0) : vec3(0.0, 0.4 * (1.0 - own.a / maxDistance), 0.0);
   if (gloss > 0.02 && reflections > 0.0 && own.a > 0.0) {
     carShare = carSum / ownSum.a;
@@ -486,9 +490,11 @@ void main() {
     vec3 ra = a.rgb / max(a.a, 1e-3), rb = b.rgb / max(b.a, 1e-3);
     if (debugView == 0 || debugView == 2) colour += reflections * gloss * mix(ra, rb, fract(level));
   }
-  // Alpha: 1 - the share of this receiver's reflection that mirrors a car. Late-layer lamp reflections (tail streaks)
-  // blend as src x DST_ALPHA + dst, so each receiver gets a car lamp's light from one owner: the trace where it saw the
-  // car, the analytic streak elsewhere.
+  // Debug 4: ownership: red = the trace's lamp share (streaks blended by DST_ALPHA give way), green = gloss.
+  if (debugView == 4) colour = vec3(carShare, gloss, 0.0) * 0.5;
+  // Alpha: 1 - the share of this receiver's reflection that mirrors a car's lit lens. Late-layer lamp reflections
+  // (tail streaks) blend as src x DST_ALPHA + dst, so each receiver gets a lamp's light from one owner: the trace where
+  // it saw the lens, the analytic streak elsewhere (the dark body's mirror image never hides a streak).
   fragColor = vec4(colour, 1.0 - carShare);
 }
 `;
