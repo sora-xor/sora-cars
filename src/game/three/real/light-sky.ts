@@ -198,6 +198,10 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
   get background(): THREE.WebGLCubeRenderTarget { return this.cubes[this.front]!; }
   /** The filtered environment (null until the first update). */
   get environment(): THREE.Texture | null { return this.environmentTarget?.texture ?? null; }
+  /** Whether a scene's background or environment is one of the sky's own (either cube, or the filtered environment). */
+  owns(value: unknown): boolean {
+    return value !== null && (this.cubes.some(cube => cube.texture === value) || value === this.environmentTarget?.texture);
+  }
   /** True while a spread rebuild is under way (inspection). */
   get building(): boolean { return this.build !== null; }
 

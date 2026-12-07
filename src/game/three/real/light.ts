@@ -240,6 +240,8 @@ export class RealLighting {
   /** This frame's mood (inspection, tests in the page). */
   frame: RealLightFrame | null = null;
   private saved: Saved | null = null;
+  /** world.ts's background and environment while the real sky stands in for them (`apply`, the `sky` option). */
+  private readonly worldSky: { background: THREE.Scene['background']; environment: THREE.Scene['environment'] } = { background: null, environment: null };
   /** The far lamp beacons we hid (shown again by `release`). */
   private farLamps: THREE.Object3D | null = null;
   private readonly scratch = new THREE.Color();
@@ -317,11 +319,20 @@ export class RealLighting {
       this.sky.update(frame, this.skyDirection, sunVisible);
       this.moonDirection.copy(this.skyDirection);
       if (!this.saved.paintedSky) { targets.paintedSky.setEnabled(false); this.saved.paintedSky = true; }
+      // world.ts's own background and environment (its dusk HDRI may load after the real sky took over), put back if
+      // the option goes off.
+      if (!this.sky.owns(scene.background)) this.worldSky.background = scene.background;
+      if (!this.sky.owns(scene.environment)) this.worldSky.environment = scene.environment;
       scene.background = this.sky.background.texture;
       scene.backgroundIntensity = 1;
       scene.environment = this.sky.environment ?? scene.environment;
       scene.environmentIntensity = frame.environment * o.environment;
       scene.backgroundRotation.set(0, 0, 0); scene.environmentRotation.set(0, 0, 0);
+    } else if (this.saved.paintedSky) {
+      // The option turned off after the real sky drew (review 3 #21): the painted sky and world.ts's background and
+      // environment again (it sets their intensities and turns every frame), not the real sky's last frame.
+      targets.paintedSky.setEnabled(true); this.saved.paintedSky = false;
+      scene.background = this.worldSky.background; scene.environment = this.worldSky.environment;
     }
     // Aerial perspective: distant things dissolve into the horizon's own radiance.
     const horizon = this.sky.horizon(frame);
@@ -475,6 +486,7 @@ export class RealLighting {
     this.casters.release(); this.skyView.release(); realFogUniforms.soraFogToward.value.w = 0;
     this.halos.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false; this.frame = null;
     streetLampProfile.value.x = 0;
+    this.worldSky.background = this.worldSky.environment = null;
     if (this.farLamps) { this.farLamps.visible = true; this.farLamps = null; }
     if (this.replacedFog !== undefined) {
       if (scene.fog === this.air) scene.fog = this.replacedFog;
