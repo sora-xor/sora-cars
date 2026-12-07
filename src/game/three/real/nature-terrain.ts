@@ -76,23 +76,29 @@ float natureRockNoise(vec2 p) {
 float natureRockShare() {
   vec3 n = normalize(vNatureRockNormal);
   float ragged = natureRockNoise(vNatureRockWorld.xz / 3.7 + vNatureRockWorld.y / 5.1) * .6 + natureRockNoise(vNatureRockWorld.xz / 1.3) * .4;
-  return natureRock * smoothstep(.86, .7, n.y + (ragged - .5) * .22);
+  return natureRock * (1. - smoothstep(.7, .86, n.y + (ragged - .5) * .22));
 }
-// The rock face on the two upright planes.
+// The rock photograph on the two upright planes, upright (v up the world's y) and unmirrored on either face of each:
+// the x plane's u runs along -sign(n.x) z, the z plane's along sign(n.z) x, so tangent x bitangent is the face normal.
+vec2 natureRockWeights(out vec2 sign) {
+  vec3 n = normalize(vNatureRockNormal), a = abs(n);
+  sign = vec2(n.x < 0. ? -1. : 1., n.z < 0. ? -1. : 1.);
+  vec2 w = vec2(a.x * a.x * a.x * a.x, a.z * a.z * a.z * a.z);
+  return w / max(w.x + w.y, 1e-4);
+}
 vec3 natureRockColour() {
-  vec3 n = abs(normalize(vNatureRockNormal));
-  vec2 w = vec2(pow(n.x, 4.), pow(n.z, 4.));
-  w /= w.x + w.y + 1e-5;
+  vec2 sign, w = natureRockWeights(sign);
   vec3 p = vNatureRockWorld / ${ROCK_TILE}.;
-  return texture2D(natureRockMap, vec2(p.z, -p.y)).rgb * w.x + texture2D(natureRockMap, vec2(p.x, -p.y)).rgb * w.y;
+  return texture2D(natureRockMap, vec2(-sign.x * p.z, p.y)).rgb * w.x + texture2D(natureRockMap, vec2(sign.y * p.x, p.y)).rgb * w.y;
 }
-// Its relief (tangent space of the projections, blended into the ground's own tangent-space normal).
-vec3 natureRockRelief() {
-  vec3 n = abs(normalize(vNatureRockNormal));
-  vec2 w = vec2(pow(n.x, 4.), pow(n.z, 4.));
-  w /= w.x + w.y + 1e-5;
+// Its relief as a world normal: each projection's tangent-plane slope on its own axes, over the bank's normal.
+vec3 natureRockWorldNormal() {
+  vec2 sign, w = natureRockWeights(sign);
   vec3 p = vNatureRockWorld / ${ROCK_TILE}.;
-  return normalize((texture2D(natureRockNormal, vec2(p.z, -p.y)).xyz * 2. - 1.) * w.x + (texture2D(natureRockNormal, vec2(p.x, -p.y)).xyz * 2. - 1.) * w.y);
+  vec3 tx = texture2D(natureRockNormal, vec2(-sign.x * p.z, p.y)).xyz * 2. - 1.;
+  vec3 tz = texture2D(natureRockNormal, vec2(sign.y * p.x, p.y)).xyz * 2. - 1.;
+  vec3 slope = (vec3(0., 0., -sign.x) * tx.x + vec3(0., tx.y, 0.)) * w.x + (vec3(sign.y, 0., 0.) * tz.x + vec3(0., tz.y, 0.)) * w.y;
+  return normalize(normalize(vNatureRockNormal) + slope);
 }
 `;
 
@@ -105,6 +111,10 @@ export const REAL_ROCK_FRAGMENT = /* glsl */ `
     diffuseColor.rgb = mix(diffuseColor.rgb, natureRockColour(), natureRockAmount);
   }`;
 
-/** After the ground's tangent-space normal (mapN): the rock's relief where the bank is rock. */
+/** After the canopy's colour: rock the canopy covers is no longer rock (the relief follows the colour). */
+export const REAL_ROCK_UNDER_CANOPY = /* glsl */ `
+  if (soraCanopy > 0.) natureRockAmount *= 1. - soraCanopy * vSoraCanopy.w;`;
+
+/** After the ground's normal (view space, after normal_fragment_maps): the rock's relief where the bank is rock. */
 export const REAL_ROCK_NORMAL = /* glsl */ `
-  if (natureRock > 0.) mapN = normalize(mix(mapN, natureRockRelief(), natureRockAmount));`;
+  if (natureRock > 0.) normal = normalize(mix(normal, (viewMatrix * vec4(natureRockWorldNormal(), 0.)).xyz, natureRockAmount));`;

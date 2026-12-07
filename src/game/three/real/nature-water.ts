@@ -97,9 +97,13 @@ export function decorateRealWater(material: THREE.Material | undefined): boolean
     normal = normalize((viewMatrix * vec4(normalize(vec3(-natureSlope.x, 1., -natureSlope.y)), 0.)).xyz);
     // Ripples too small to draw roughen the water's mirror instead of sparkling.
     roughnessFactor = mix(roughnessFactor, .22, natureWaterLost);
-  }`);
+  }`)
+      // Water's own Fresnel (F0 .02, IOR 1.33), as the pipeline's reflections take it, not a dielectric's .04.
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+  material.specularColor = vec3(.02);
+  material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);`);
   };
-  material.customProgramCacheKey = () => `${baseKey()}:r26-nature-water-v1`;
+  material.customProgramCacheKey = () => `${baseKey()}:r26-nature-water-v2`;
   decorateRealGloss(material, 'natureWaterGloss * (1. - .35 * natureWaterLost)');
   material.needsUpdate = true;
   return true;
