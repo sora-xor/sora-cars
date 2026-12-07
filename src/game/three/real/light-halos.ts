@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MIST_HEIGHT } from './light-fog';
 
 /**
  * Street lamps in wet air (round 26, LIGHT): each visible lamp head is a small white-hot core (the lens, never under a
@@ -28,6 +29,7 @@ export class RealHalos {
     haloCore: { value: 40 },
     haloGain: { value: 1 },
     haloFog: { value: 0 },
+    haloMist: { value: 0 },
     haloAir: { value: new THREE.Color() },
     haloPixels: { value: 800 },
   };
@@ -45,9 +47,9 @@ export class RealHalos {
       transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
       vertexShader: /* glsl */ `
         attribute vec4 haloAt;
-        uniform float haloPixels;
+        uniform float haloPixels, haloFog, haloMist;
         varying vec2 vOffset;
-        varying float vWeight, vCore, vDistance, vWide, vReach;
+        varying float vWeight, vCore, vDistance, vWide, vReach, vThrough;
         void main() {
           vec4 view = viewMatrix * vec4(haloAt.xyz, 1.);
           float distance = length(view.xyz);
@@ -63,13 +65,17 @@ export class RealHalos {
           vOffset = position.xy * reach;
           view.xy += vOffset;
           vWeight = haloAt.w; vDistance = distance;
+          // The same air as the fog between the lamp and the camera: the haze and the ground mist (real/light-fog.ts).
+          float rise = max((haloAt.y - cameraPosition.y) / ${MIST_HEIGHT.toFixed(1)}, -3.);
+          float path = abs(rise) > 1e-3 ? (1. - exp(-rise)) / rise : 1. - .5 * rise;
+          vThrough = exp(-pow(haloFog * distance, 2.) - haloMist * distance * path);
           gl_Position = projectionMatrix * view;
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 haloColour, haloAir;
-        uniform float haloCore, haloGain, haloFog;
+        uniform float haloCore, haloGain;
         varying vec2 vOffset;
-        varying float vWeight, vCore, vDistance, vWide, vReach;
+        varying float vWeight, vCore, vDistance, vWide, vReach, vThrough;
         void main() {
           float r = length(vOffset);
           // The lens: a disc of constant radiance whose energy is kept as it widens to a pixel and a half.
@@ -78,11 +84,9 @@ export class RealHalos {
           // the lamp's distance: the scatter round a far lamp gathers over a longer path), gone by the reach.
           float shell = exp(-r / .32) * .8 + exp(-r / vWide) * .24;
           shell *= 1. - smoothstep(vReach * .6, vReach, r);
-          // The same haze as the fog between the lamp and the camera.
-          float through = exp(-pow(haloFog * vDistance, 2.));
           // Lens: white-hot (the sodium's colour saturates toward white), the halo the lamp's own colour.
           vec3 hot = mix(haloColour, vec3(1.), .35);
-          vec3 light = (hot * lens + haloColour * shell * haloGain) * vWeight * through;
+          vec3 light = (hot * lens + haloColour * shell * haloGain) * vWeight * vThrough;
           gl_FragColor = vec4(light, 1.);
         }`,
     });
@@ -98,7 +102,7 @@ export class RealHalos {
    * (cd), the halo share of the mood (wet air more) and the fog density.
    */
   update(heads: readonly THREE.Vector3[], colour: THREE.Color, intensity: number, halo: number, fogDensity: number,
-    _air: readonly number[], pixelsPerRadian?: number): void {
+    _air: readonly number[], pixelsPerRadian?: number, mistAtCamera = 0): void {
     const count = Math.min(heads.length, MAX_HALOS);
     for (let i = 0; i < count; i++) {
       const head = heads[i]!;
@@ -113,6 +117,7 @@ export class RealHalos {
     u.haloCore.value = 40 * intensity / LAMP_REFERENCE;
     u.haloGain.value = 0.35 * halo * intensity / LAMP_REFERENCE;
     u.haloFog.value = fogDensity;
+    u.haloMist.value = mistAtCamera;
     if (pixelsPerRadian) u.haloPixels.value = pixelsPerRadian;
   }
 
