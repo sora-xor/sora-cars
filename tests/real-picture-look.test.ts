@@ -228,5 +228,5 @@ test('E2: the real picture builds only the boundary wall the ground holds up; th
   assert.equal(boundaryWallSupported(a, b, 1, () => 10 - .08 - .16), false);
   assert.equal(boundaryWallSupported(a, b, 1, () => 30), true, 'a bank rising above the road holds it');
   assert.equal(boundaryWallSupported(a, b, -1, (x, z) => x < -17.8 && z > 10 ? 0 : 10), false, 'the outer face at the far end');
-  assert.equal(boundaryWallSupported(a, b, -1, (x, z) => x > 0 ? 0 : 10), true, 'the other side’s ground does not count');
+  assert.equal(boundaryWallSupported(a, b, -1, x => x > 0 ? 0 : 10), true, 'the other side’s ground does not count');
 });
