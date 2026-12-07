@@ -30,16 +30,16 @@ import { RC_COMMON_GLSL, RC_FACADE_GLSL, RC_ROOM_GLSL } from './city-glsl';
 /** Live switches: `window.__soraReal.configure('city', {...})`. */
 export const realCity = realOptions('city', {
   /** The lit rooms' light (times the city's window gain, 2 at night), scene-linear. */
-  roomGain: .6,
+  roomGain: .3,
   /** The shops' interiors' light (times the photo's own radiance and the window gain). */
   shopGain: .9,
   /** A lightbox sign face's light (times the night's sign level). */
-  signGain: 1.1,
+  signGain: 2.2,
   /** The upper rooms' lit share against the city's (suites stay whole; .6 leaves broad dark areas). */
-  litShare: .6,
+  litShare: 1,
   /** The share of the environment's diffuse light the facades keep at full night (the stand-in dusk sky lit them grey;
    * LIGHT's real night environment may want 1). */
-  nightIndirect: .3,
+  nightIndirect: 1,
   /** The boutique's recess (m): the 'mannequins' hall, its mannequins standing at three depths in it. */
   boutiqueDepth: 3.2,
   /** Bare neon tubes against the board's painted glow (emission hierarchy: printed ink 0 < lit panel < bare tube): the
@@ -56,7 +56,7 @@ export const realCity = realOptions('city', {
   /** The facades' wetness under rain (times the road's). */
   wallWet: 1,
   /** The street lamps' old facade wash (cityLampHeads), against LIGHT's analytic lamps. */
-  lampWash: .3,
+  lampWash: 1,
   /** The world's night fill on the facades (world-gi soraGiFill). */
   wallFill: 1,
   /** The analytic lamps' and shops' light on the facades (world-gi emitters), diffuse and specular. */
@@ -342,7 +342,7 @@ if (lobby < .5 && hall < .5 && rcKind < 1.5 && rcSeed >= cityWindows.x * rcOpt4.
   else colour = vec3(1., .84, .62);
   if (lobby < .5 && hall < .5 && rcKind < 1.5) level = cityWindowLadder(rcSeed, rcKind, colour).w;
   if (hall > .5) level = 1.4;
-level *= .7 + .5 * fract(rcSeed * 1371.3 + .41);
+level *= .5 + .8 * fract(rcSeed * 1371.3 + .41);
   vec3 light = colour * level * lit * cityWindows.y * rcOpt.x * (lobby < .5 && rcKind < 1.5 ? cityUpperGain : 1.);
   vec3 alb;
   vec3 room = rcRoom(o, dir, rcDims, rcSeed, kindRoom, light, rcMpp, dist, alb);
@@ -354,18 +354,21 @@ level *= .7 + .5 * fract(rcSeed * 1371.3 + .41);
     if (pane.y > lowered) {
       float gap = rcJoint(pane.y * rcDims.y, .025, .007, fwM.y * 1.3);
       vec3 slat = vec3(.62, .62, .6);
-      vec3 blind = slat * (light * .5 + .02);
+      vec3 blind = slat * (light * .3 * mix(.75, 1.1, pane.y) + .02);
       room = mix(blind, room, gap * .8); alb = mix(slat * .5, alb, gap);
     }
-  } else if (rcKind < .5 && treat < .32) {
+  } else if (rcKind < .5 && treat < .26) {
     if (treat < .2) {
       vec3 fabric = cloth < .5 ? vec3(.95, .82, .62) : cloth < .8 ? vec3(.86, .6, .5) : vec3(.72, .78, .6);
       float folds = .82 + .18 * sin(pane.x * rcDims.x * 26. + rcSeed * 40.) * (1. - smoothstep(.02, .06, fwM.x));
       float open = 1. - smoothstep(.0, .05, abs(pane.x - .35 - cloth * .3) - .06);
-      room = mix(fabric * light * .55 * folds, room, open * .7);
+      // Backlit cloth: the lamp's glow through it brighter toward the top, the room's shapes faintly behind.
+      room = mix(fabric * light * .3 * folds * mix(.7, 1.1, pane.y) + room * .08, room, open * .7);
       alb = mix(fabric * .5, alb, open * .7);
     } else {
-      room = light * .5 * mix(.85, 1.1, pane.y); alb = vec3(.5);
+      // Frosted glass: the room's light diffused, a soft bright patch where the lamp hangs.
+      vec2 lampAt = vec2(.5 + (cloth - .5) * .4, .8);
+      room = light * (.18 + .3 * exp(-6. * dot(pane - lampAt, pane - lampAt))) + room * .05; alb = vec3(.5);
     }
   }
   if (lit < .5) room += alb * vec3(.006, .007, .01);
