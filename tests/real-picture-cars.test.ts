@@ -280,8 +280,9 @@ test('the rear glass catches the nearby lamps at the real rig\'s intensity (Code
   assert.ok(Math.abs(out[3]!.intensity / 5 - 900 / 620) < 1e-9);
   assert.equal(glassLampHeads(lamps.slice(0, 2), 620, out), 2);
   assert.ok(Math.abs(out[1]!.intensity - 5) < 1e-9);
-  // The lamps light the glass only: no pixel rim light on the bodies.
-  assert.equal(LAYER_PIXEL_OPTIONS.carRimLamp, 0);
+  // Critique 2 D: a modest warm edge from the nearest lamps on the upper surfaces (the pixel picture's candidate is 2.4;
+  // at .6 the cream roof warms by about 7 levels and its bands stay flat: output/r26/cars/sheets/d-car.png).
+  assert.ok(LAYER_PIXEL_OPTIONS.carRimLamp! > 0 && LAYER_PIXEL_OPTIONS.carRimLamp! <= 1);
 });
 
 test('the tail-lamp glow joins the scene only in a real world: the old pictures warm up no program for it (Codex review 1 #11)', async () => {
@@ -471,6 +472,30 @@ test('the tail-lamp tracks start at a small dark gap under the bumper, denser an
     assert.deepEqual((shader.uniforms.tailGap!.value as THREE.Vector2).toArray(), [gap, rise]);
     streaks.dispose();
   } finally { setPicture(before); }
+});
+
+test('the car cells at night in the rain: bulb cells, rain beads on the roof, boot and glass, darker glass (critique 2 D)', async () => {
+  const { layerBeadShares, LAYER_PIXEL_OPTIONS } = await import('../src/game/three/real/car-layer');
+  const { CAR_DEFAULTS } = await import('../src/game/three/pixel-art/cars');
+  const [body, glass] = layerBeadShares(1, 1);
+  assert.ok(body > 0 && body <= .05 && glass > body && glass <= .15, `beads ${body}, ${glass}: single specks, the glass catching more`);
+  assert.deepEqual(layerBeadShares(0, 1), [0, 0], 'no rain, no beads');
+  assert.deepEqual(layerBeadShares(1, .4), [0, 0], 'by day none (the lamps they catch are off)');
+  assert.deepEqual(layerBeadShares(NaN, NaN), [0, 0]);
+  assert.ok(CARS_DEFAULTS.bulbLift > 0 && CARS_DEFAULTS.bulbLift <= 1, 'brighter bulb cells, still orange, not white');
+  assert.ok(CARS_DEFAULTS.rainBeadLevel > 0 && CARS_DEFAULTS.rainBeadLevel < 1, 'pale speckles, not white stars');
+  // The rear glass darker than the pixel picture's (the target's reads near black with a few sharp catches), on the
+  // cabin's darker cells only: the club strip on the glass, emblem and all, keeps its own colours.
+  assert.ok(LAYER_PIXEL_OPTIONS.carGlassFloor! < CAR_DEFAULTS.carGlassFloor && LAYER_PIXEL_OPTIONS.carGlassKeep! < CAR_DEFAULTS.carGlassKeep);
+  assert.ok(LAYER_PIXEL_OPTIONS.carGlassMax! < CAR_DEFAULTS.carGlassMax);
+  // The approved parts stay: the export only lifts the lens's bulb cells and adds beads on body (feature 0) and glass (3),
+  // never on a marked cell (ink, the roof emblem, the glass's own catches and rain) nor on the glass's lighter cells.
+  const source = (await import('node:fs')).readFileSync(new URL('../src/game/three/real/car-layer.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('if (id > 0 && artCarFeature(cell) == 1 && layerBeads.w > 0.) {'));
+  assert.ok(source.includes('bool drawn = marked.r > .5 || marked.g > .3 || marked.b > .5;'));
+  assert.ok(source.includes('float share = drawn ? 0. : feature == 3 ? (dot(display, vec3(.2126, .7152, .0722)) < .25 ? layerBeads.y : 0.)'));
+  assert.ok(source.includes(': feature == 0 && n.y > .55 ? layerBeads.x : 0.;'));
+  assert.ok(source.includes('dot(d, d) < .25 * size * size'), 'one cell per bead');
 });
 
 test('the layer draws its objects\' cells: a box or a figure bounds what shows of it, cut at the near plane (critique 2 F3)', async () => {
