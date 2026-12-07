@@ -108,6 +108,11 @@ as a false colour), `paintRetro` (3) and
   draw: the road never sets it (it did once, as a preview before the pass existed, and the local cube capture then lost
   its environment specular).
 - `setRealGroundSlope(REAL_GROUND_GLSL, realGroundUniforms)` once, in the RaceWorld constructor.
+- The road and the guard rails follow the picture course by course (world.ts `useRoadPicture`): the asphalt material
+  (the legacy one with the pixel finish, the real one with the finish off under the wet asphalt), the road ribbon's
+  `roadWidth`, the legacy lane ribbons and the rails' steel, beam and folds are picked together in `setCourse`, which
+  a Settings switch now runs even for the same course; each picture's materials are made once, on first use, and kept
+  (neither road material is disposed with a course). Checked both ways in the page by `tmp/road-switch.mjs` (scratch).
 - `updateRealGround(wetness, rain, time)` per frame from `world.ts`; it also reads the rain LIGHT registers with the
   pipeline (`realLight().rain`, last frame's), so no swap is needed at merge.
 - PIPELINE's reflection rays should call the 3-arg `soraRealGroundSlope(world, footprint, gloss)` with the gloss they
