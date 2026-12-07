@@ -1,0 +1,522 @@
+import * as THREE from 'three';
+import { ManagedTextureLoader } from '../asset-texture-loader';
+import { scannedSurface } from '../surfaces';
+import { shareWorldGiUniforms, worldGi, WORLD_GI_GLSL } from '../world-gi';
+import { SHOP_ROOM_DECLARATIONS, SHOP_ROOM_TRACE, SHOP_ROOM_KINDS } from '../period-city/shop-rooms';
+import { SHOP_TILE_GRID, SHOP_TILES, shopTileIndex } from '../period-city/shop-tiles';
+import type { CityMaterialKey } from '../period-city/geometry';
+import { realOptions } from './options';
+import { RC_COMMON_GLSL, RC_FACADE_GLSL, RC_ROOM_GLSL } from './city-glsl';
+
+/**
+ * The real picture's city (round 26, CITY; docs/real-picture/city.md): the period city's shared materials rebuilt as
+ * photographic ones, for the real picture only. The geometry, its streams and attributes are the pixel picture's; only
+ * the materials the chunks are drawn with change, chosen once when the city's materials are made (`isRealPicture()`
+ * holds for the page's life), so the `pixel` and `clean` pictures are untouched.
+ *
+ * - wall: real finishes (glazed small tile, brick, cladding panels with tie holes, mosaic, corrugated iron, lapped
+ *   boards, stucco) at their real sizes with box-filtered joints and a bump from them, a scanned plaster under all of
+ *   it, grime at the foot, rain streaks, wetness (darker porous surfaces, glossier glaze), the street lamps' and shops'
+ *   analytic light with a specular lobe, the lit windows' spill.
+ * - glass: a room behind every pane (interior mapping), lit by suite as the city decides it, behind dielectric glass.
+ * - shop: the photographic shop interiors (public/assets/r26/city), traced as rooms behind plate glass in a frame.
+ * - sign: lightbox faces with uneven tube light; painted and enamel boards emit nothing of their own.
+ * - metal: painted steel.
+ * Every material writes `1 - gloss` into the HDR target's alpha (the pipeline's reflection contract).
+ */
+
+/** Live switches: `window.__soraReal.configure('city', {...})`. */
+export const realCity = realOptions('city', {
+  /** The lit rooms' light (times the city's window gain), scene-linear. */
+  roomGain: 1.6,
+  /** The shops' interiors' light (times the photo's own radiance). */
+  shopGain: 2.2,
+  /** A lightbox sign face's light (times the night's sign level). */
+  signGain: 2.4,
+  /** How far a printed or enamel board keeps a glow of its own (0: none, lit by the street only). */
+  printGlow: 0,
+  /** Glass gloss written for the pipeline's reflections (0-1). */
+  glassGloss: .85,
+  /** Wet glazed tile's gloss (0-1). */
+  tileGloss: .45,
+  /** The facades' wetness under rain (times the road's). */
+  wallWet: 1,
+  /** The street lamps' old facade wash (cityLampHeads), against LIGHT's analytic lamps. */
+  lampWash: .3,
+  /** The world's night fill on the facades (world-gi soraGiFill). */
+  wallFill: 1,
+  /** The analytic lamps' and shops' light on the facades (world-gi emitters), diffuse and specular. */
+  wallEmitters: 1,
+  /** A room's daytime brightness as seen from the street (its albedo's share of the facade's light). */
+  roomDay: .3,
+  /** 1 writes the gloss into the alpha; 0 leaves the alpha at 1 (A/B). */
+  glossOut: 1,
+});
+
+/** Wetness of the facades and rain falling (world.ts, every frame of the real picture). */
+const weather = { value: new THREE.Vector2(0, 0) };
+export function setRealCityWeather(wetness: number, rain: number): void {
+  weather.value.set(THREE.MathUtils.clamp(wetness, 0, 1), THREE.MathUtils.clamp(rain, 0, 1));
+}
+
+/** The uniforms the period city shares with its materials (materials.ts hands them over). */
+export interface CityUniformSet {
+  readonly windows: { value: THREE.Vector4 };
+  readonly cityNight: { value: number };
+  readonly windowLook: { value: THREE.Vector3 };
+  readonly upperGain: { value: number };
+  readonly lobbyShare: { value: number };
+  readonly lampHeads: { value: THREE.Vector4[] };
+  readonly lampWash: { value: number };
+  readonly groundLights: { value: number };
+  readonly wallGi: { value: THREE.Vector4 };
+  readonly windowLitGlsl: string;
+  readonly shopLight: { value: THREE.Vector4 };
+  readonly shopRoom: { value: THREE.Vector4 };
+  readonly shopRoomFit: { value: THREE.Vector3 };
+  readonly shopRoomDay: { value: number };
+  readonly signs: { value: number };
+}
+
+/** Asset paths of the real picture's city (new files only; the pixel picture's are never changed). */
+export const REAL_CITY_ASSETS = {
+  shops: 'assets/r26/city/shops-v1.webp',
+  rooms: 'assets/r26/city/rooms-v1.webp',
+} as const;
+
+/** The part of three's program a material's onBeforeCompile edits. */
+export interface RealShader { uniforms: Record<string, THREE.IUniform>; vertexShader: string; fragmentShader: string }
+
+const options = { value: new THREE.Vector4() };
+const options2 = { value: new THREE.Vector4() };
+const options3 = { value: new THREE.Vector4() };
+function syncOptions(): void {
+  options.value.set(realCity.roomGain, realCity.shopGain, realCity.signGain, realCity.printGlow);
+  options2.value.set(realCity.glassGloss, realCity.tileGloss, realCity.wallWet, realCity.lampWash);
+  options3.value.set(realCity.wallFill, realCity.wallEmitters, realCity.roomDay, realCity.glossOut);
+}
+syncOptions();
+realOptions('city', {}, syncOptions);
+
+const GLOSS_OUT = /* glsl */ `#include <opaque_fragment>
+  if (rcOpt3.w > .5) gl_FragColor.a = 1. - clamp(rcGlossOut, 0., 1.);`;
+
+const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec2 rcWeather;\n';
+function shareOptions(shader: RealShader): void {
+  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcWeather = weather;
+}
+
+/** Bump from a height field's screen derivatives (Mikkelsen), with the surface's own metres per pixel. */
+const BUMP_GLSL = /* glsl */ `
+vec3 rcBump(vec3 surfPos, vec3 surfNorm, vec2 dHdxy, float faceDir) {
+  vec3 sx = dFdx(surfPos), sy = dFdy(surfPos);
+  vec3 r1 = cross(sy, surfNorm), r2 = cross(surfNorm, sx);
+  float det = dot(sx, r1) * faceDir;
+  vec3 grad = sign(det) * (dHdxy.x * r1 + dHdxy.y * r2);
+  return normalize(abs(det) * surfNorm - grad);
+}`;
+
+/**
+ * The analytic emitters' light (world-gi.ts: the lit shops and the street lamps LIGHT places) on a facade point, diffuse
+ * and a specular lobe for wet glaze. Adds to the three.js reflected light.
+ */
+const EMITTER_GLSL = /* glsl */ `
+void rcEmitters(vec3 world, vec3 n, vec3 v, float rough, float f0, vec3 albedo, inout vec3 diffuse, inout vec3 specular) {
+  if (soraGiLevel.x <= 0. && soraGiLevel.w <= 0.) return;
+  float a = max(rough * rough, .02), a2 = a * a;
+  for (int i = 0; i < ${8 + 4}; i++) {
+    float level = i < 8 ? soraGiLevel.x : soraGiLevel.w;
+    if (level <= 0.) continue;
+    vec4 at = texelFetch(soraGiEmitters, ivec2(i, 0), 0);
+    vec3 to = at.xyz - world;
+    float d2 = dot(to, to), r2 = at.w * at.w;
+    if (d2 >= r2) continue;
+    vec3 l = to * inversesqrt(max(d2, 1e-4));
+    float fall = 1. - d2 / r2; fall = fall * fall / (1. + d2 * .22);
+    float nl = max(dot(n, l), 0.);
+    if (nl <= 0.) continue;
+    vec4 aim = texelFetch(soraGiEmitters, ivec2(i, 2), 0);
+    float side = mix(1., smoothstep(-.3, .45, -dot(l, aim.xyz)), aim.w);
+    vec3 c = texelFetch(soraGiEmitters, ivec2(i, 1), 0).rgb * (fall * side * level);
+    vec3 h = normalize(l + v);
+    float nh = max(dot(n, h), 0.), dd = nh * nh * (a2 - 1.) + 1.;
+    float ggx = a2 / (3.14159 * dd * dd);
+    float fr = rcFresnel(f0, max(dot(v, h), 0.));
+    diffuse += c * albedo * nl;
+    specular += c * (ggx * fr * .25 * nl);
+  }
+}`;
+
+/** The facades. */
+/** realWall's program edits (pure: tests run them on three's own shader source). */
+export function realWallShader(shader: RealShader, u: CityUniformSet, cedar: THREE.Texture | null): void {
+  shareOptions(shader); shareWorldGiUniforms(shader); shader.uniforms.soraGiEmitters = worldGi.emitters;
+  shader.uniforms.cityNight = u.cityNight; shader.uniforms.cityWindows = u.windows; shader.uniforms.cityLobbyShare = u.lobbyShare;
+  shader.uniforms.cityWindowLook = u.windowLook; shader.uniforms.cityUpperGain = u.upperGain; shader.uniforms.cityWallGi = u.wallGi;
+  shader.uniforms.cityLampHeads = u.lampHeads; shader.uniforms.cityLampWash = u.lampWash; shader.uniforms.cityGroundLights = u.groundLights;
+  shader.uniforms.rcCedar = { value: cedar };
+  shader.vertexShader = shader.vertexShader
+    .replace('void main() {', 'attribute float cityPattern; attribute vec4 citySpill; varying float vRcPattern; varying vec4 vRcSpill; varying vec3 vRcWorld; varying vec3 vRcWorldNormal; varying vec2 vRcUv;\nvoid main() {')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRcPattern = cityPattern; vRcSpill = citySpill; vRcUv = uv;\nvRcWorld = (modelMatrix * vec4(transformed, 1.)).xyz; vRcWorldNormal = normalize(mat3(modelMatrix) * objectNormal);');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', UNIFORMS_GLSL
+      + 'uniform float cityNight; uniform vec4 cityWindows; uniform float cityLobbyShare; uniform vec3 cityWindowLook; uniform float cityUpperGain; uniform vec4 cityWallGi;\n'
+      + 'uniform vec4 cityLampHeads[6]; uniform float cityLampWash; uniform float cityGroundLights; uniform sampler2D rcCedar;\n'
+      + 'varying float vRcPattern; varying vec4 vRcSpill; varying vec3 vRcWorld; varying vec3 vRcWorldNormal; varying vec2 vRcUv;\n'
+      + WORLD_GI_GLSL + u.windowLitGlsl + RC_COMMON_GLSL + RC_FACADE_GLSL + BUMP_GLSL + EMITTER_GLSL
+      + '\nvoid main() {\n  float rcGlossOut = 0.; float rcHeight = 0.; float rcRough = .9; float rcF0 = .04; vec3 rcPigment = vec3(0.);')
+    .replace('#include <map_fragment>', /* glsl */ `
+vec2 rcM = vRcUv * 3.;
+vec2 rcFw = max(fwidth(rcM), vec2(1e-5));
+float rcUpright = 1. - abs(normalize(vRcWorldNormal).y);
+float rcPat = floor(vRcPattern + .5);
+bool rcSheet = vRcPattern - rcPat > .12;
+bool rcTimber = rcPat > 5.5;
+#ifdef USE_MAP
+{
+  // The scan roughens the pigment a little (its own mean divided out); lapped timber takes the cedar's grain instead.
+  vec3 scan = texture2D(map, vMapUv).rgb / vec3(0.32243, 0.24739, 0.16370);
+  if (rcTimber && rcUpright > .5) {
+    float grain = dot(texture2D(rcCedar, vec2(rcM.x * .45, rcM.y * .12)).rgb, vec3(.3, .55, .15)) / .19;
+    scan = vec3(grain);
+  }
+  diffuseColor.rgb *= clamp(mix(vec3(1.), scan, rcTimber ? .55 : .3), 0., 1.7);
+}
+#endif`)
+    .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
+float rcWet = rcWeather.x * rcOpt2.z;
+RcFinish rcFin = RcFinish(1., 0., .85, .04, 0., 0.);
+if (rcUpright > .5) rcFin = rcFinish(rcM, rcFw, rcPat, rcSheet, vRcWorld, rcWet);
+diffuseColor.rgb *= rcFin.tone;
+if (rcFin.glazed < 0.) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.24, .1, .04), -rcFin.glazed * .7);
+rcHeight = rcFin.height;
+float rcStreak = 0.;
+if (rcUpright > .5) {
+  // Grime along the foot (splash, a ragged top), and rain run-off streaks down from the ledges and sills.
+  float foot = 1. - smoothstep(.2 + .35 * rcNoise(vec2(rcM.x * 2.7, 1.)), .95, rcM.y);
+  float n1 = rcNoise(vec2(rcM.x * 5.1, rcM.y * .22 + vRcWorld.x * .013)), n2 = rcNoise(vec2(rcM.x * 13.7, rcM.y * .5));
+  rcStreak = smoothstep(.58, .86, n1 * .7 + n2 * .3) * smoothstep(.8, 3., rcM.y);
+  diffuseColor.rgb *= 1. - .3 * foot - .16 * rcStreak * (1. - rcFin.glazed * .5);
+}
+// Wet: porous surfaces darken; everything gains a film, more in the streaks and on flat ledges.
+float rcPorous = 1. - max(rcFin.glazed, 0.);
+diffuseColor.rgb *= 1. - rcWet * .32 * rcPorous;
+float rcGloss = rcFin.gloss + rcWet * (rcFin.glazed > 0. ? rcOpt2.y * rcFin.glazed : .1 + .2 * rcStreak + (1. - rcUpright) * .25);
+rcRough = mix(rcFin.rough, .08, clamp(rcGloss * 1.4, 0., .9));
+rcGlossOut = rcGloss;
+rcF0 = rcFin.glazed > 0. ? .05 : .035;
+rcPigment = diffuseColor.rgb;`)
+    .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = rcRough;')
+    .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+normal = rcBump(-vViewPosition, normal, vec2(dFdx(rcHeight), dFdy(rcHeight)), faceDirection);`)
+    .replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
+{
+  vec3 rcWorldN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
+  vec3 rcV = normalize(cameraPosition - vRcWorld);
+  if (rcOpt3.y > 0.) {
+    vec3 dif = vec3(0.), spe = vec3(0.);
+    rcEmitters(vRcWorld, rcWorldN, rcV, rcRough, rcF0, diffuseColor.rgb, dif, spe);
+    reflectedLight.directDiffuse += dif * rcOpt3.y * (1. / 3.14159);
+    reflectedLight.directSpecular += spe * rcOpt3.y;
+  }
+  // The old lamp wash (cityLampHeads), now a share against the analytic lamps.
+  if (cityGroundLights > 0. && rcOpt2.w > 0.) {
+    float wash = 0.;
+    for (int i = 0; i < 6; i++) {
+      vec4 head = cityLampHeads[i];
+      if (head.w <= 0.) continue;
+      vec3 to = head.xyz - vRcWorld; float d = length(to);
+      wash += max(dot(rcWorldN, to / max(d, 1e-3)), 0.) * pow(max(1. - d / 9., 0.), 2.) * clamp(1. - (vRcWorld.y - head.y + .5) / 3.5, 0., 1.);
+    }
+    reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .7, .42) * min(wash, 1.) * cityLampWash * cityGroundLights * rcOpt2.w;
+  }
+  // The world's night fill, and each lit window's spill on the reveals and the wall round it (round 23's attribute).
+  totalEmissiveRadiance += diffuseColor.rgb * soraGiFill * soraGiLevel.y * rcOpt3.x;
+  if (vRcSpill.z > .5 && soraGiLevel.z > 0.) {
+    float kind = vRcSpill.z - 1., reach = max(1. - length(vRcSpill.xy), 0.);
+    totalEmissiveRadiance += diffuseColor.rgb * cityWindowSpill(vRcSpill.w, kind) * (cityWindowLit(vRcSpill.w, kind) * reach * reach
+      * soraGiLevel.z * (kind > 1.5 && kind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * .5);
+  }
+}`)
+    .replace('#include <opaque_fragment>', GLOSS_OUT);
+}
+
+function realWall(u: CityUniformSet): THREE.MeshStandardMaterial {
+  const plaster = scannedSurface('grey_plaster_03');
+  const cedar = scannedSurface('japanese_cedar_planks');
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, map: plaster.map, normalMap: plaster.normalMap,
+    normalScale: new THREE.Vector2(.55, .55), roughness: .9, metalness: 0 });
+  material.name = 'real-city-wall';
+  material.userData.warmTextures = [cedar.map];
+  material.onBeforeCompile = shader => realWallShader(shader, u, cedar.map);
+  material.customProgramCacheKey = () => 'real-city-wall-v1';
+  return material;
+}
+
+/** The window glass: a room behind every pane. */
+/** realGlass's program edits (pure: tests run them on three's own shader source). */
+export function realGlassShader(shader: RealShader, u: CityUniformSet, rooms: { texture: THREE.Texture | null; ready: { value: number } }): void {
+  shareOptions(shader);
+  shader.uniforms.cityWindows = u.windows; shader.uniforms.cityNight = u.cityNight; shader.uniforms.cityLobbyShare = u.lobbyShare;
+  shader.uniforms.cityWindowLook = u.windowLook; shader.uniforms.cityUpperGain = u.upperGain;
+  shader.uniforms.rcRooms = { value: rooms.texture }; shader.uniforms.rcRoomsReady = rooms.ready;
+  shader.vertexShader = shader.vertexShader
+    .replace('void main() {', 'attribute vec2 cityWindow; varying vec2 vRcWindow; varying vec2 vRcPane;\nvoid main() {')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRcWindow = cityWindow; vRcPane = uv;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', UNIFORMS_GLSL
+      + 'uniform vec4 cityWindows; uniform float cityNight; uniform float cityLobbyShare; uniform vec3 cityWindowLook; uniform float cityUpperGain;\n'
+      + 'uniform sampler2D rcRooms; uniform float rcRoomsReady;\nvarying vec2 vRcWindow; varying vec2 vRcPane;\n'
+      + u.windowLitGlsl + RC_COMMON_GLSL + RC_ROOM_GLSL
+      + '\nvoid main() {\n  float rcGlossOut = 0.;')
+    .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+// The pane's frame from screen derivatives: metres per pane along (T) and up (B), the inward normal.
+vec3 rcP = -vViewPosition, rcPx = dFdx(rcP), rcPy = dFdy(rcP);
+vec2 rcUx = dFdx(vRcPane), rcUy = dFdy(vRcPane);
+float rcDet = rcUx.x * rcUy.y - rcUx.y * rcUy.x;
+float rcSafe = abs(rcDet) > 1e-12 ? rcDet : 1.;
+vec3 rcT = (rcPx * rcUy.y - rcPy * rcUx.y) / rcSafe, rcB = (rcPy * rcUx.x - rcPx * rcUy.x) / rcSafe;
+vec2 rcDims = clamp(vec2(length(rcT), length(rcB)), vec2(.05), vec2(40.));
+vec3 rcTn = rcT / rcDims.x, rcBn = rcB / rcDims.y, rcN = normalize(cross(rcTn, rcBn));
+rcN *= dot(rcN, rcP) > 0. ? 1. : -1.;
+float rcMpp = max(length(rcPx), length(rcPy));
+float rcSeed = vRcWindow.x, rcKind = vRcWindow.y;
+// Old float glass: each pane a hair off true, so the street's reflection breaks from pane to pane.
+{
+  float w1 = fract(rcSeed * 71.3 + .2) - .5, w2 = fract(rcSeed * 37.9 + .7) - .5;
+  normal = normalize(normal + (rcTn * w1 + rcBn * w2) * .018);
+}`)
+    .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
+{
+  float hall = step(4.5, rcKind), lobby = step(3.5, rcKind) * (1. - hall), dark = step(2.5, rcKind) * step(rcKind, 3.5);
+  float kindRoom = hall > .5 ? 4. : rcKind;
+  vec2 pane = vRcPane;
+  vec3 d = normalize(rcP);
+  vec3 dir = vec3(dot(d, rcTn), dot(d, rcBn), max(dot(d, rcN), .03));
+  vec3 o = vec3(clamp(pane, 0., 1.) * rcDims, 0.);
+  float dist = length(rcP);
+  // The room's light: lit by suite (cityWindowLit, window-suites.ts), at the ladder's level, in a real lamp colour.
+  float lit = dark > .5 ? 0. : cityWindowLit(rcSeed, rcKind);
+  float level = 1.;
+  float h = fract(rcSeed * 911.71 + .57), tv = fract(rcSeed * 13.71 + .11);
+  vec3 colour;
+  if (rcKind > .5 && rcKind < 1.5) colour = h < .35 ? vec3(1., .86, .66) : vec3(.93, .95, 1.);
+  else if (rcKind < .5) colour = tv < cityWindows.z * .5 ? vec3(.42, .55, 1.) * .6 : h < .3 ? vec3(.95, .96, 1.) : vec3(1., .68, .4);
+  else colour = vec3(1., .84, .62);
+  if (lobby < .5 && hall < .5 && rcKind < 1.5) level = cityWindowLadder(rcSeed, rcKind, colour).w;
+  if (hall > .5) level = 1.4;
+  vec3 light = colour * level * lit * cityWindows.y * rcOpt.x * (lobby < .5 && rcKind < 1.5 ? cityUpperGain : 1.);
+  vec3 alb;
+  vec3 room = rcRoom(o, dir, rcDims, rcSeed, kindRoom, light, rcMpp, dist, alb);
+  // Treatments in the glass's plane: venetian blinds (offices), curtains or frosted glass (homes).
+  float treat = fract(rcSeed * 331.7 + .29), cloth = fract(rcSeed * 613.1 + .71);
+  vec2 fwM = fwidth(pane) * rcDims;
+  if (rcKind > .5 && rcKind < 1.5 && treat < .3) {
+    float lowered = treat < .15 ? .45 : 0.;
+    if (pane.y > lowered) {
+      float gap = rcJoint(pane.y * rcDims.y, .025, .007, fwM.y * 1.3);
+      vec3 slat = vec3(.62, .62, .6);
+      vec3 blind = slat * (light * .5 + .02);
+      room = mix(blind, room, gap * .8); alb = mix(slat * .5, alb, gap);
+    }
+  } else if (rcKind < .5 && treat < .32) {
+    if (treat < .2) {
+      vec3 fabric = cloth < .5 ? vec3(.95, .82, .62) : cloth < .8 ? vec3(.86, .6, .5) : vec3(.72, .78, .6);
+      float folds = .82 + .18 * sin(pane.x * rcDims.x * 26. + rcSeed * 40.) * (1. - smoothstep(.02, .06, fwM.x));
+      float open = 1. - smoothstep(.0, .05, abs(pane.x - .35 - cloth * .3) - .06);
+      room = mix(fabric * light * .55 * folds, room, open * .7);
+      alb = mix(fabric * .5, alb, open * .7);
+    } else {
+      room = light * .5 * mix(.85, 1.1, pane.y); alb = vec3(.5);
+    }
+  }
+  if (lit < .5) room += alb * vec3(.006, .007, .01);
+  // The pane's sash: an aluminium band round the glass (5 cm), its depth in its shade.
+  vec2 fromEdge = min(pane, 1. - pane) * rcDims;
+  float sashW = .045;
+  float sash = 1. - min(clamp((min(fromEdge.x, fromEdge.y) - sashW) / max(max(fwM.x, fwM.y), 1e-4) + .5, 0., 1.), 1.);
+  float nv = abs(dot(normalize(normal), normalize(vViewPosition)));
+  float fres = rcFresnel(.04, nv);
+  vec3 tint = mix(vec3(1.), clamp(vColor.rgb * 2.2, 0., 1.), .25);
+  totalEmissiveRadiance += room * tint * (1. - fres) * (1. - sash);
+  // By day the room is the pane's albedo, lit by the facade's own light, darker than the street.
+  diffuseColor.rgb = mix(alb * rcOpt3.z * (1. - clamp(cityNight, 0., 1.)) * (1. - fres), vec3(.5, .51, .52), sash);
+  metalnessFactor = mix(0., .9, sash);
+  roughnessFactor = mix(roughnessFactor, .45, sash);
+  rcGlossOut = mix(rcOpt2.x, .15, sash);
+}`)
+    .replace('#include <opaque_fragment>', GLOSS_OUT);
+}
+
+function realGlass(u: CityUniformSet, rooms: { texture: THREE.Texture; ready: { value: number } }): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .05, metalness: 0, envMapIntensity: 1 });
+  material.name = 'real-city-glass';
+  material.userData.warmTextures = [rooms.texture];
+  material.onBeforeCompile = shader => realGlassShader(shader, u, rooms);
+  material.customProgramCacheKey = () => 'real-city-glass-v1';
+  return material;
+}
+
+/** A rectangle of the shop tile `id` (tile coordinates 0-1 from its lower left) as a print of the atlas (u0, v0, u1, v1). */
+export function realTilePrint(id: string, x0: number, y0: number, x1: number, y1: number): [number, number, number, number] {
+  const { columns, rows, width, height, pad } = SHOP_TILE_GRID, cellW = width + pad * 2, cellH = height + pad * 2, W = columns * cellW, H = rows * cellH;
+  const i = shopTileIndex(id), x = i % columns * cellW + pad, y = Math.floor(i / columns) * cellH + pad;
+  return [(x + x0 * width) / W, 1 - (y + (1 - y0) * height) / H, (x + x1 * width) / W, 1 - (y + (1 - y1) * height) / H];
+}
+/** The three drink machines photographed on the `vending-row` side wall (tile coordinates): a machine's front in the real picture. */
+export const REAL_VENDING_FRONTS: readonly (readonly [number, number, number, number])[] = [[.17, .01, .39, .79], [.42, .01, .64, .79], [.66, .01, .85, .79]];
+
+/** Tiles whose painting is a room in the real atlas (lattice fronts too: the lattice is drawn over the room). */
+const CLOSED = new Set(['shutter', 'shed-doors', 'garage-shutter']);
+export const REAL_SHOP_KINDS: readonly number[] = SHOP_TILES.map(tile => tile.set === 'side' || CLOSED.has(tile.id) ? 0
+  : tile.set === 'lobby' || tile.set === 'dock' ? 2 : tile.lattice ? 3 : 1);
+if (SHOP_ROOM_KINDS.length !== REAL_SHOP_KINDS.length) throw new Error('Real shop kinds must match the atlas');
+const kinds = `const float RS_KIND[${REAL_SHOP_KINDS.length}] = float[${REAL_SHOP_KINDS.length}](${REAL_SHOP_KINDS.map(k => `${k}.`).join(', ')});`;
+
+/** The shop fronts: photographic interiors traced as rooms behind plate glass. */
+/** realShop's program edits (pure: tests run them on three's own shader source). */
+export function realShopShader(shader: RealShader, u: CityUniformSet, peopleTexture: THREE.Texture | null, peopleReady: { value: number }): void {
+  shareOptions(shader);
+  shader.uniforms.cityShopRoom = u.shopRoom; shader.uniforms.cityShopRoomFit = u.shopRoomFit; shader.uniforms.cityShopRoomDay = u.shopRoomDay;
+  shader.uniforms.cityShopPeople = { value: peopleTexture }; shader.uniforms.cityShopPeopleReady = peopleReady;
+  shader.uniforms.cityWindows = u.windows; shader.uniforms.cityNight = u.cityNight; shader.uniforms.cityShopLight = u.shopLight;
+  // The trace reads the room kinds from the real atlas's table: lattice fronts are rooms here (3, drawn behind a lattice).
+  const trace = SHOP_ROOM_TRACE.replace('float srKind = SHOP_ROOM_KIND[srTile];', 'float srKind = RS_KIND[srTile]; float rsLattice = step(2.5, srKind); srKind = min(srKind, 2.);');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', `${UNIFORMS_GLSL}uniform vec4 cityWindows; uniform float cityNight; uniform vec4 cityShopLight;\n${SHOP_ROOM_DECLARATIONS}\n${kinds}\n${RC_COMMON_GLSL}\nvoid main() {\n  float rcGlossOut = 0.;`)
+    .replace('#include <map_fragment>', '')
+    .replace('#include <color_fragment>', /* glsl */ `${trace}
+vec3 rsRoom;
+vec2 rsLocal = clamp(srLocal, 0., 1.);
+if (srInside) rsRoom = srRoomColour(map, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srKind, srSide, cityShopRoom.w, srAa);
+else rsRoom = texture2D(map, srAtlas(srCellId, clamp(srLocal, SR_WIN.xy, SR_WIN.zw))).rgb;
+// The customers stay pixel art (the world is real, its people are not).
+if (srPerson.a > 0.) rsRoom = srPerson.rgb * min(1., .5 / max(dot(srPerson.rgb, vec3(.2126, .7152, .0722)), 1e-3));
+float rsWall = step(1.5, vColor.r);
+float rsLit = cityWindows.y > 0. && vColor.r - 2. * rsWall < cityWindows.w ? 1. : 0.;
+// The frame: posts, lintel and kick plate where the old paintings drew them, and a mullion in the middle of a wide bay;
+// aluminium on the shopping streets, dark timber on a townhouse front, with a timber lattice over a lattice front.
+vec2 rsFw = max(fwidth(srLocal) * srDims, vec2(1e-4));
+vec2 rsM = srLocal * srDims;
+float rsTimber = srTile >= 12 && srTile < 24 || srTile >= 36 && srTile < 48 ? 1. : 0.;
+float rsPost = max(1. - smoothstep(0., rsFw.x, rsM.x - .06), 1. - smoothstep(0., rsFw.x, srDims.x - rsM.x - .06));
+float rsLintel = 1. - smoothstep(0., rsFw.y, srDims.y - rsM.y - .14);
+float rsKick = 1. - smoothstep(0., rsFw.y, rsM.y - .2);
+float rsMid = (1. - smoothstep(0., rsFw.x, abs(rsM.x - srDims.x * .5) - .025)) * step(3.2, srDims.x);
+float rsTransom = (1. - smoothstep(0., rsFw.y, abs(rsM.y - 2.05) - .02)) * step(2.4, srDims.y) * (1. - rsTimber);
+float rsLattice2 = rsLattice * step(.2, srLocal.y) * (1. - smoothstep(0., rsFw.x, abs(fract(rsM.x / .07) - .5) * .07 - .014));
+float rsFrame = srKind < .5 && srDepthM <= 0. ? 0. : clamp(max(max(max(rsPost, rsLintel), max(rsKick, rsMid)), max(rsTransom, rsLattice2)), 0., 1.);
+if (rsWall > .5) rsFrame = 0.;
+vec3 rsFrameColour = rsTimber > .5 || rsLattice > .5 ? vec3(.11, .07, .045) : vec3(.5, .5, .5);
+diffuseColor.rgb = rsFrameColour * rsFrame;
+float rsDay = 1. - clamp(cityNight, 0., 1.);
+// The room's own light (the photograph's radiance), dim when the shop is shut; by day a share of its albedo.
+vec3 rsRadiance = rsRoom * rsRoom * mix(.03, 1., rsLit) * rcOpt.y * max(cityWindows.y, rsDay * .35);
+float rsNv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+float rsFres = rcFresnel(.04, rsNv);
+rcGlossOut = mix(rcOpt2.x, rsTimber > .5 ? .05 : .2, rsFrame);
+diffuseColor.rgb += rsRoom * rcOpt3.z * rsDay * (1. - rsFrame) * (1. - rsFres);`)
+    .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = mix(.04, rsTimber > .5 ? .7 : .38, rsFrame); metalnessFactor = mix(0., rsTimber > .5 ? 0. : .9, rsFrame);')
+    .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
+totalEmissiveRadiance += rsRadiance * (1. - rsFrame) * (1. - rsFres);`)
+    .replace('#include <opaque_fragment>', GLOSS_OUT);
+}
+
+function realShop(u: CityUniformSet, url: string, peopleUrl: string | undefined): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .05, metalness: 0 });
+  material.name = 'real-city-shop-fronts'; material.visible = false;
+  let settle!: () => void;
+  material.userData.ready = new Promise<void>(resolve => { settle = resolve; });
+  const texture = new ManagedTextureLoader().load(url, () => { material.visible = true; settle(); }, undefined, () => {
+    // Without the photographs the city keeps no shop fronts at all rather than the pixel paintings.
+    settle();
+  });
+  texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8; texture.name = 'SORA real shop interiors';
+  material.map = texture;
+  // The customers inside (round 25's pixel-art cut-outs: the city's inhabitants stay pixel art).
+  const peopleReady = { value: 0 };
+  let peopleTexture: THREE.Texture | null = null;
+  if (peopleUrl) {
+    peopleTexture = new THREE.TextureLoader().load(peopleUrl, () => { peopleReady.value = 1; }, undefined, () => undefined);
+    peopleTexture.colorSpace = THREE.SRGBColorSpace; peopleTexture.name = 'SORA shop customers';
+  }
+  material.userData.warmTextures = peopleTexture ? [peopleTexture] : [];
+  material.onBeforeCompile = shader => realShopShader(shader, u, peopleTexture, peopleReady);
+  material.customProgramCacheKey = () => 'real-city-shop-v1';
+  return material;
+}
+
+/** Signs: lightboxes glow with uneven tube light under a glossy acrylic face; enamel and painted boards are paint. */
+/** realSign's program edits (pure: tests run them on three's own shader source). */
+export function realSignShader(shader: RealShader, u: CityUniformSet): void {
+  shareOptions(shader);
+  shader.uniforms.rcSigns = u.signs;
+  shader.vertexShader = shader.vertexShader
+    .replace('void main() {', 'varying vec3 vRcWorld; varying vec3 vRcWorldNormal;\nvoid main() {')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRcWorld = (modelMatrix * vec4(transformed, 1.)).xyz; vRcWorldNormal = normalize(mat3(modelMatrix) * objectNormal);');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', `${UNIFORMS_GLSL}uniform float rcSigns; varying vec3 vRcWorld; varying vec3 vRcWorldNormal;\n${RC_COMMON_GLSL}\nvoid main() {\n  float rcGlossOut = .3;`)
+    .replace('#include <color_fragment>', '')
+    .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
+{
+  bool printed = vColor.b > .99 && vColor.r + vColor.g < .01;
+  vec3 n = normalize(vRcWorldNormal);
+  vec3 along = normalize(abs(n.y) > .9 ? vec3(1., 0., 0.) : cross(vec3(0., 1., 0.), n));
+  float a = dot(vRcWorld, along), y = vRcWorld.y;
+  // Fluorescent tubes behind the acrylic, about 30 cm apart: brighter over each tube, a slow flicker of age in a few.
+  float tubes = .8 + .2 * pow(cos(a * 3.14159 / .3), 2.) + .06 * (rcNoise(vec2(a * 1.3, y * .7)) - .5);
+  float level = printed ? rcOpt.w : rcOpt.z * tubes;
+  totalEmissiveRadiance *= level * rcSigns;
+  if (printed) { roughnessFactor = .55; rcGlossOut = .1; }
+}`)
+    .replace('#include <opaque_fragment>', GLOSS_OUT);
+}
+
+function realSign(u: CityUniformSet, base: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ map: base.map, emissiveMap: base.map, emissive: '#ffffff', emissiveIntensity: 1, roughness: .18, metalness: 0, vertexColors: true });
+  material.name = 'real-city-signs';
+  material.onBeforeCompile = shader => realSignShader(shader, u);
+  material.customProgramCacheKey = () => 'real-city-signs-v1';
+  return material;
+}
+
+/** Painted steel and aluminium (frames, pipes, machines, rails), wet in the rain. */
+/** realMetal's program edits (pure: tests run them on three's own shader source). */
+export function realMetalShader(shader: RealShader): void {
+  shareOptions(shader);
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', `${UNIFORMS_GLSL}\nvoid main() {\n  float rcGlossOut = .12 + .3 * rcWeather.x * rcOpt2.z;`)
+    .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = mix(.45, .18, rcWeather.x * rcOpt2.z);')
+    .replace('#include <opaque_fragment>', GLOSS_OUT);
+}
+
+function realMetal(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .42, metalness: .25 });
+  material.name = 'real-city-metal';
+  material.onBeforeCompile = shader => realMetalShader(shader);
+  material.customProgramCacheKey = () => 'real-city-metal-v1';
+  return material;
+}
+
+function roomsTexture(url: string): { texture: THREE.Texture; ready: { value: number } } {
+  const ready = { value: 0 };
+  const texture = new ManagedTextureLoader().load(url, () => { ready.value = 1; }, undefined, () => undefined);
+  texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 4; texture.name = 'SORA real window rooms';
+  return { texture, ready };
+}
+
+/**
+ * The real picture's replacements for the city's shared materials (materials.ts calls this once, in the real picture
+ * only). `base` is the pixel picture's set, whose sign atlas and shop people it reuses.
+ */
+export function realCityMaterials(base: Readonly<Record<CityMaterialKey, THREE.Material>>, u: CityUniformSet, shopPeopleUrl?: string,
+  root = import.meta.env.BASE_URL): Partial<Record<CityMaterialKey, THREE.Material>> {
+  const rooms = roomsTexture(`${root}${REAL_CITY_ASSETS.rooms}`);
+  return {
+    wall: realWall(u),
+    glass: realGlass(u, rooms),
+    shop: realShop(u, `${root}${REAL_CITY_ASSETS.shops}`, shopPeopleUrl),
+    sign: realSign(u, base.sign as THREE.MeshStandardMaterial),
+    metal: realMetal(),
+  };
+}

@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
+import { cubeUvDefines } from '../src/game/three/real/pass-math';
+import { createScaleController, haltonJitter } from '../src/game/three/real/scale';
 
 const physical = THREE.ShaderLib.physical.fragmentShader;
 const basic = THREE.ShaderLib.basic.fragmentShader;
@@ -50,4 +52,54 @@ test('car grid: the clip remap keeps the output top-left and pixel scale when th
   // The output's right edge lands 2 px short of the grid's right edge, its bottom 1 px above the grid's bottom.
   assert.ok(Math.abs((toGrid(1, sx, ox) + 1) / 2 * 1674 - 1672) < 1e-9);
   assert.ok(Math.abs((1 - toGrid(-1, sy, oy)) / 2 * 942 - 941) < 1e-9);
+});
+
+
+test('scale controller (GPU timer): steps down under sustained load at once, up only with predicted headroom', () => {
+  const c = createScaleController({ downFrames: 4, upFrames: 10 });
+  const feed = (frames: number, gpu: number | null, interval = 16.7) => { for (let i = 0; i < frames; i++) c.update(interval, gpu); };
+  assert.equal(c.scale, 1);
+  feed(3, 19);
+  assert.equal(c.scale, 1, 'a short spike does not step down');
+  feed(1, 19);
+  assert.equal(c.scale, 0.9, 'four frames over budget: one step down');
+  feed(60, 13.5);
+  assert.equal(c.scale, 0.9, '13.5 ms at .9 predicts ~16 ms at 1.0: over the headroom, stay');
+  feed(30, 9);
+  assert.equal(c.scale, 1, 'plenty of headroom: back up');
+  feed(400, 40);
+  assert.equal(c.scale, 0.5, 'never below the last step');
+  c.reset();
+  assert.equal(c.scale, 1);
+});
+
+test('scale controller (frame intervals only): down on dropped frames, probes up, backs off after a failed probe', () => {
+  const c = createScaleController({ downFrames: 4, upFrames: 10 });
+  const feed = (frames: number, interval: number) => { for (let i = 0; i < frames; i++) c.update(interval, null); };
+  feed(4, 33.3);
+  assert.equal(c.scale, 0.9);
+  feed(4 + 9, 16.7);
+  assert.equal(c.scale, 0.9, 'cool-down, then waits out the probe interval');
+  feed(1, 16.7);
+  assert.equal(c.scale, 1, 'probes up after the wait');
+  feed(4 + 4, 33.3);
+  assert.equal(c.scale, 0.9, 'the probe dropped frames: back down');
+  feed(4 + 19, 16.7);
+  assert.equal(c.scale, 0.9, 'the next probe waits twice as long');
+  feed(1, 16.7);
+  assert.equal(c.scale, 1);
+  assert.equal(c.update(Number.NaN, null), 1, 'bad samples change nothing');
+});
+
+test('jitter: Halton(2,3) centred sub-pixel offsets, cycle of 8, mean near zero', () => {
+  const samples = Array.from({ length: 8 }, (_, i) => haltonJitter(i));
+  for (const [x, y] of samples) assert.ok(Math.abs(x) <= 0.5 && Math.abs(y) <= 0.5);
+  assert.deepEqual(haltonJitter(8), haltonJitter(0));
+  assert.deepEqual(samples[0], [0, 1 / 3 - 0.5]);
+  const mean = samples.reduce((m, [x, y]) => [m[0] + x / 8, m[1] + y / 8], [0, 0]);
+  assert.ok(Math.abs(mean[0]) < 0.07 && Math.abs(mean[1]) < 0.07);
+});
+
+test('cube-UV defines match three r186 for a 256-high PMREM', () => {
+  assert.deepEqual(cubeUvDefines(256), { CUBEUV_TEXEL_WIDTH: String(1 / 336), CUBEUV_TEXEL_HEIGHT: String(1 / 256), CUBEUV_MAX_MIP: '6.0' });
 });

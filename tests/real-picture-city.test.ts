@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { SHOP_TILES, SHOP_TILE_GRID } from '../src/game/three/period-city/shop-tiles';
+import { SHOP_ROOM_KINDS } from '../src/game/three/period-city/shop-rooms';
+import {
+  REAL_CITY_ASSETS, REAL_SHOP_KINDS, realCity, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
+  type CityUniformSet, type RealShader,
+} from '../src/game/three/real/city';
+import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
+
+const physical = (): RealShader => ({ uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader });
+const uniforms = (): CityUniformSet => ({
+  windows: { value: new THREE.Vector4(.5, 1, .1, .5) }, cityNight: { value: 1 }, windowLook: { value: new THREE.Vector3(1, 1, 1) },
+  upperGain: { value: 1 }, lobbyShare: { value: 2 }, lampHeads: { value: [] }, lampWash: { value: .5 }, groundLights: { value: 1 },
+  wallGi: { value: new THREE.Vector4() }, windowLitGlsl: 'float cityWindowLit(float s, float k) { return 1.; }', shopLight: { value: new THREE.Vector4() },
+  shopRoom: { value: new THREE.Vector4(1.3, 2.4, 1, 1) }, shopRoomFit: { value: new THREE.Vector3(.4, .3, .45) }, shopRoomDay: { value: .8 }, signs: { value: 1 },
+});
+
+test('every real material edit lands in three\'s physical program (no silent miss)', () => {
+  const cases: [string, (shader: RealShader) => void, string[]][] = [
+    ['wall', s => realWallShader(s, uniforms(), null), ['rcFinish(rcM', 'rcBump(-vViewPosition', 'rcEmitters(vRcWorld', 'roughnessFactor = rcRough', 'vRcPattern = cityPattern']],
+    ['glass', s => realGlassShader(s, uniforms(), { texture: null, ready: { value: 0 } }), ['rcRoom(o, dir', 'vRcWindow = cityWindow', 'normal = normalize(normal + (rcTn']],
+    ['shop', s => realShopShader(s, uniforms(), null, { value: 0 }), ['RS_KIND[srTile]', 'rsRadiance', 'roughnessFactor = mix(.04']],
+    ['sign', s => realSignShader(s, uniforms()), ['tubes = .8', 'vRcWorld = (modelMatrix']],
+    ['metal', s => realMetalShader(s), ['roughnessFactor = mix(.45']],
+  ];
+  for (const [name, edit, markers] of cases) {
+    const shader = physical();
+    edit(shader);
+    for (const marker of markers) assert.ok((shader.vertexShader + shader.fragmentShader).includes(marker), `${name}: ${marker}`);
+    // Every material writes its gloss for the pipeline's reflections.
+    assert.ok(shader.fragmentShader.includes('gl_FragColor.a = 1. - clamp(rcGlossOut, 0., 1.)'), `${name}: gloss out`);
+  }
+});
+
+test('the shop trace reads the real atlas\'s room kinds', () => {
+  const shader = physical();
+  realShopShader(shader, uniforms(), null, { value: 0 });
+  assert.ok(!shader.fragmentShader.includes('float srKind = SHOP_ROOM_KIND[srTile];'));
+  assert.ok(shader.fragmentShader.includes(`const float RS_KIND[${SHOP_TILES.length}]`));
+});
+
+test('real shop kinds: closed fronts and side walls flat, halls deep, lattice fronts rooms behind their lattice', () => {
+  assert.equal(REAL_SHOP_KINDS.length, SHOP_TILES.length);
+  assert.equal(SHOP_ROOM_KINDS.length, SHOP_TILES.length);
+  SHOP_TILES.forEach((tile, i) => {
+    const kind = REAL_SHOP_KINDS[i];
+    if (tile.set === 'side' || ['shutter', 'shed-doors', 'garage-shutter'].includes(tile.id)) assert.equal(kind, 0, tile.id);
+    else if (tile.set === 'lobby' || tile.set === 'dock') assert.equal(kind, 2, tile.id);
+    else if (tile.lattice) assert.equal(kind, 3, tile.id);
+    else assert.equal(kind, 1, tile.id);
+  });
+  // The atlas keeps the pixel picture's grid, so every print rectangle the city builds lands on the same trade.
+  assert.equal(SHOP_TILE_GRID.columns * SHOP_TILE_GRID.rows, SHOP_TILES.length);
+});
+
+test('city options register with defaults and reject unknown keys', () => {
+  const defaults = realOptionDefaults().city!;
+  assert.ok(defaults.roomGain > 0 && defaults.shopGain > 0 && defaults.glassGloss > 0 && defaults.glassGloss <= 1);
+  configureReal('city', { roomGain: 2 });
+  assert.equal(realCity.roomGain, 2);
+  configureReal('city', { roomGain: defaults.roomGain });
+  assert.throws(() => configureReal('city', { nope: 1 }));
+});
+
+test('assets are new files under public/assets/r26/city', () => {
+  for (const path of Object.values(REAL_CITY_ASSETS)) assert.match(path, /^assets\/r26\/city\/[a-z0-9-]+\.webp$/);
+});

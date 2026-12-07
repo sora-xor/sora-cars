@@ -10,6 +10,8 @@ import { shopPoolMaterial } from './shop-light';
 import { sharePavingUniforms } from '../paving-joints';
 import { MAPLE_LEAF_GLSL } from '../maple-leaf-glsl';
 import { decorateWorldGi, shareWorldGiUniforms, WORLD_GI_GLSL } from '../world-gi';
+import { isRealPicture } from '../graphics';
+import { realCityMaterials } from '../real/city';
 
 /**
  * Lighting shared by every city material, set once per frame from the race
@@ -1153,10 +1155,14 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, sh
   decorateWorldGi(roof, { fill: 1.6, key: 'roof-v2' });
   decorateWorldGi(metal, { fill: 1, key: 'metal-v2' });
   decorateWorldGi(ground, { fill: 1.2, shops: 1, lamps: 1, key: 'ground-v2' });
-  shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
+  // Round 26: the real picture draws the city with photographic materials (real/city.ts) and loads none of the paintings.
+  const real = isRealPicture();
+  shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl && !real ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
     floodlit: floodlitMaterial(), neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
-    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl),
+    tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(real ? undefined : shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl),
     pool: shopPoolMaterial(cityNight) };
+  if (real) Object.assign(shared, realCityMaterials(shared, { windows, cityNight, windowLook, upperGain, lobbyShare, lampHeads: cityLampHeads, lampWash,
+    groundLights: cityGroundLights, wallGi, windowLitGlsl: WINDOW_LIT_GLSL, shopLight: shopTileLight, shopRoom, shopRoomFit, shopRoomDay, signs: cityNight }, shopPeopleUrl));
   shared.pool.visible = cityNight.value > 0;
   return shared;
 }

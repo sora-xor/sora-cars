@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { decorateKerb } from './paving-joints';
 import { decorateWorldGi } from './world-gi';
 import { scannedSurface } from './surfaces';
+import { isRealPicture } from './graphics';
+import { decorateRealCover, REAL_COVERS } from './real/road';
 
 type RoadPose = { x: number; y: number; z: number; heading: number; width: number; p: number };
 
@@ -91,6 +93,8 @@ export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
   decorateKerb(concrete);
   // Round 23: the kerb and walkway before a lit shop take its warm pool, and the night's fill (world-gi.ts).
   decorateWorldGi(concrete, { fill: 1.2, shops: 1, floor: .06, key: 'kerb-v5' });
+  // The real picture: granite kerb tops and walkway flags take the rain (real/road.ts); risers and poles stay matte.
+  if (isRealPicture()) decorateRealCover(concrete, REAL_COVERS.kerb);
   const stone = new THREE.MeshStandardMaterial({ ...scannedSurface('japanese_stone_wall'), color: '#b1ada2', roughness: 0.97, normalScale: new THREE.Vector2(0.7, 0.7) });
   decorateWorldGi(stone, { fill: 2.2, shops: 1, lamps: 1, floor: .04, key: 'bank-v2' });
   const metal = new THREE.MeshStandardMaterial({ color: '#4d4d45', roughness: 0.68, metalness: 0.42 });
@@ -179,12 +183,25 @@ export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
   return group;
 }
 
-/** Pressed W-beam steel profile, one metre along local Z for instancing. */
-export function guardrailGeometry(): THREE.BufferGeometry {
+/** Pressed W-beam steel profile, one metre along local Z for instancing. `rolled` (the real picture) welds the profile's
+ * vertices so its folds shade round, as rolled steel does, and a lamp draws a narrow highlight along the upper fold. */
+export function guardrailGeometry(rolled = false): THREE.BufferGeometry {
   const profile = [[-0.01, -0.14], [0.045, -0.11], [-0.025, -0.035], [-0.035, 0], [-0.025, 0.035], [0.045, 0.11], [-0.01, 0.14]];
   const shape = new THREE.Shape();
   profile.forEach(([x, y], i) => i ? shape.lineTo(x!, y!) : shape.moveTo(x!, y!));
   [...profile].reverse().forEach(([x, y]) => shape.lineTo(x! + 0.007, y!)); shape.closePath();
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: 1, steps: 1, bevelEnabled: false }); geometry.translate(0, 0, -0.5);
-  return geometry;
+  if (!rolled) return geometry;
+  // Only the profile's sides: the instanced beams meet end to end, so their caps never show.
+  const sides = geometry.groups.find(group => group.materialIndex === 1);
+  const flat = geometry.index ? geometry.toNonIndexed() : geometry;
+  const position = flat.getAttribute('position');
+  const start = sides ? sides.start : 0, count = sides ? sides.count : position.count;
+  const welded = new THREE.BufferGeometry();
+  welded.setAttribute('position', new THREE.Float32BufferAttribute((position.array as Float32Array).slice(start * 3, (start + count) * 3), 3));
+  welded.setAttribute('uv', new THREE.Float32BufferAttribute((flat.getAttribute('uv').array as Float32Array).slice(start * 2, (start + count) * 2), 2));
+  const rolledGeometry = mergeVertices(welded, 1e-4);
+  rolledGeometry.computeVertexNormals();
+  geometry.dispose(); if (flat !== geometry) flat.dispose(); welded.dispose();
+  return rolledGeometry;
 }
