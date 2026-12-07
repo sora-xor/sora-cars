@@ -228,6 +228,44 @@ test('changes handed over late in one batch keep their order', () => {
   assert.deepEqual([2, 3, 4].map(k => batch.tick(TICK_MS * k, TICK_MS * k)), [t | l, l, 0]);
 });
 
+test('taps of other keys do not hold back a steering tap, and a steering key pressed after a tap waits for it', () => {
+  const steer = (bits: number) => bits & (CONTROL.left | CONTROL.right);
+  // GO at 0, one frame at 100 ms: throttle tapped twice, left tapped, then right held 13-22 ms.
+  const input = new InputTimeline(); input.rebase(0);
+  const t = CONTROL.throttle, l = CONTROL.left, r = CONTROL.right;
+  input.set(t, 1); input.set(0, 3); input.set(t, 5); input.set(0, 7); input.set(l, 9); input.set(0, 11); input.set(r, 13); input.set(0, 22);
+  assert.deepEqual([1, 2, 3].map(k => steer(input.tick(TICK_MS * k, 100))).filter(bits => bits), [l, r]);
+  // Left tapped 1-3 ms, right pressed at 5, left pressed again at 7 and both held: left alone first, then straight.
+  const chord = new InputTimeline(); chord.rebase(0);
+  chord.set(l, 1); chord.set(0, 3); chord.set(r, 5); chord.set(l | r, 7);
+  assert.deepEqual([1, 2, 3].map(k => steer(chord.tick(TICK_MS * k, 100))), [l, l | r, l | r]);
+});
+
+test('both steering ways pressed together and let go together are raced together, never one way alone', () => {
+  // A gamepad read once a frame: nothing, both ways, nothing; the frame that read both ways runs no tick.
+  const ticks = raceFrames([1, 17.7, 34.4, 51.1, 67.8, 84.5, 101.2], [{ time: 17.7, bits: CONTROL.left | CONTROL.right }, { time: 34.4, bits: 0 }]);
+  const steering = ticks.map(tick => tick.bits & (CONTROL.left | CONTROL.right)).filter(bits => bits);
+  assert.deepEqual(steering, [CONTROL.left | CONTROL.right]);
+});
+
+test('at exactly 30 fps the tick ending at a frame takes the keys held then', () => {
+  const frames = Array.from({ length: 12 }, (_, k) => (k + 1) * TICK_MS);
+  const ticks = raceFrames(frames, press(25, 100));
+  assert.equal(ticks.find(tick => tick.bits & CONTROL.left)?.frame, TICK_MS, 'a press at 25 ms is in the frame at 33.3 ms');
+});
+
+test('a late change stamped before a rebase counts as made then, even with later changes waiting', () => {
+  // GO at 100 ms; throttle pressed at 110; a countdown tap stamped 90-95 ms is handed over after that.
+  const input = new InputTimeline(); input.rebase(0);
+  input.rebase(100);
+  input.set(CONTROL.throttle, 110); input.set(CONTROL.throttle | CONTROL.left, 90); input.set(CONTROL.throttle, 95);
+  assert.equal(input.tick(100 + TICK_MS, 140), CONTROL.throttle);
+  // A press stamped exactly at the rebase is the race's: on the manual clock, a tap right after the resuming frame.
+  const resumed = new InputTimeline(); resumed.rebase(1000);
+  resumed.set(CONTROL.left, 1000); resumed.set(0, 1010);
+  assert.equal(resumed.tick(1030 + TICK_MS, 1040), CONTROL.left);
+});
+
 test('after a rebase at the frame that resumes a race, taps made from then on are raced', () => {
   // The race stood 30 ms ahead of the clock when it was paused; the resuming frame at 1000 ms rebases at the clock
   // (not at the race's own time, 1030 ms), so a tap at 1005-1015 ms reaches the first tick after it.

@@ -500,8 +500,9 @@ function padControls(): number {
 function update(dt: number): void {
   elapsed += dt;
   raceMusic.frame();
-  // A gamepad has no events: its changes are read once a frame. Off the road no tick reads the keys.
-  if (view === 'street' || view === 'race' && !spectator) { padBits = padControls(); input.set(keyControls() | padBits, clock); }
+  // A gamepad has no events: its changes are read once a frame, when the frame's callback runs (some milliseconds
+  // after the frame's time). Off the road no tick reads the keys.
+  if (view === 'street' || view === 'race' && !spectator) { padBits = padControls(); input.set(keyControls() | padBits, manualClock ? clock : Math.max(clock, performance.now())); }
   else input.rebase(clock);
   if (view === 'street') { street.update(dt, input, clock); controls = street.controls; const felt = street.takeRumble(); if (felt) rumbleFor(felt); return; }
   if (view === 'garage' || ['settings', 'history', 'results', 'story', 'cutscene', 'pit', 'shop', 'custom', 'tuning', 'proofs', 'prove', 'soundtrack'].includes(view)) return;
