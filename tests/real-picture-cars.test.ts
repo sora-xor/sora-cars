@@ -130,9 +130,10 @@ test('real spray: dim at night, brighter by day', async () => {
 
 test('the layer finishes under the pipeline\'s tone map and exposure, or the renderer\'s without a pipeline', async () => {
   const { layerToneAndExposure } = await import('../src/game/three/real/car-layer');
-  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, {}, 2), { tone: 0, exposure: 1.4 }, 'stub: Neutral at the renderer exposure');
-  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, { tone: 1, exposure: 1.3 }, 2), { tone: 1, exposure: 2.6 });
-  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, { tone: 7 }, .5), { tone: 2, exposure: .5 }, 'tone clamps to AgX');
-  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 3 }, { tone: 1, exposure: 1.3 }, 2), { tone: 1, exposure: 3 }, 'an explicit exposure wins');
-  assert.equal(layerToneAndExposure(NaN, { exposure: 0 }, {}, 1).exposure, 1);
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, {}, 2), { tone: 0, finish: 1.4, frame: 1.4 }, 'stub: Neutral at the renderer exposure');
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, { tone: 1, exposure: 1.3 }, 2), { tone: 1, finish: 2.6, frame: 2.6 });
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, { tone: 7 }, .5), { tone: 2, finish: .5, frame: .5 }, 'tone clamps to AgX');
+  // An explicit exposure lights the cars differently, but the export still divides out the frame's own exposure.
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 3 }, { tone: 1, exposure: 1.3 }, 2), { tone: 1, finish: 3, frame: 2.6 });
+  assert.deepEqual(layerToneAndExposure(NaN, { exposure: 0 }, {}, 1), { tone: 0, finish: 1, frame: 1 });
 });

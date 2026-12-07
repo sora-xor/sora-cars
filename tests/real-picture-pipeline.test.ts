@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
 import { cubeUvDefines, jitterTerms, reprojectUv } from '../src/game/three/real/pass-math';
+import { realGroundSlope, setRealGroundSlope } from '../src/game/three/real/ground-detail';
+import { reflectFragment } from '../src/game/three/real/pipeline-glsl';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost } from '../src/game/three/real/scale';
 
 const physical = THREE.ShaderLib.physical.fragmentShader;
@@ -89,6 +91,13 @@ test('scale controller (frame intervals only): down on dropped frames, probes up
   feed(1, 16.7);
   assert.equal(c.scale, 1);
   assert.equal(c.update(Number.NaN, null), 1, 'bad samples change nothing');
+});
+
+test('reflection shader: three\'s cube-UV chunk and the ground slope stay separate lines; the slope takes the gloss', () => {
+  const source = reflectFragment(realGroundSlope().glsl);
+  for (const line of source.split('\n')) assert.ok(!/#\s*(endif|else)[^\s/]/.test(line), `directive glued to code: ${line}`);
+  assert.match(source, /soraRealGroundSlope\(worldPosition, footprint, gloss\)/);
+  assert.throws(() => setRealGroundSlope('vec2 soraRealGroundSlope(vec3 w, float f) { return vec2(0.); }'), /float gloss/);
 });
 
 test('quality ladder: full frame first, cost falls on every rung, reflections off last; the controller walks it both ways', () => {

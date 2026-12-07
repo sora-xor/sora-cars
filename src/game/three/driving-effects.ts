@@ -93,10 +93,10 @@ export function createDrivingEffects(scene: THREE.Scene) {
   // Round 25 (carFxPaint): painted puffs, spray from wet roads (0: the soft puffs as before).
   const painted = { value: 0 };
   let sprayOn = false;
-  // Round 26 (the real picture, fixed for the life of the race world): smoke and spray are real, soft and translucent,
-  // drawn on the pipeline's late layer (after the pixel cars, depth-tested against them: spray in front of a car veils
-  // it). Spray is a low mist fan from the rear tyres, lit by the hour and, near the car, by its own tail lamps.
-  const real = isRealPicture();
+  // Round 26 (the real picture; setPainted follows a switch of picture): smoke and spray are real, soft and
+  // translucent, drawn on the pipeline's late layer (after the pixel cars, depth-tested against them: spray in front of
+  // a car veils it). Spray is a low mist fan from the rear tyres, lit by the hour and, near the car, by its own tail lamps.
+  let real = isRealPicture();
   const realSpray = { value: 0 };
   const sprayLight = { value: new THREE.Vector4(.05, .05, .06, 1.5) };
   const position = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
@@ -124,10 +124,9 @@ export function createDrivingEffects(scene: THREE.Scene) {
   puffGeometry.setAttribute('motion', new THREE.InstancedBufferAttribute(motion, 4).setUsage(THREE.DynamicDrawUsage));
   puffGeometry.setAttribute('particleBirth', new THREE.InstancedBufferAttribute(particleBirths, 1).setUsage(THREE.DynamicDrawUsage));
   puffGeometry.instanceCount = count;
-  const puffMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
-    uniforms: { time: clock, tint: { value: new THREE.Color('#9b9ba7') }, painted: painted,
-      sprayTint: { value: new THREE.Color('#b9c6d6') }, realSpray, sprayLight },
-    vertexShader: /* glsl */ `
+  // The puffs' program text for a picture (the pixel and clean pictures' programs exactly as before round 26).
+  function puffVertex(real: boolean): string {
+    return /* glsl */ `
       attribute vec3 origin;
       attribute vec4 motion;
       attribute float particleBirth;
@@ -157,8 +156,10 @@ export function createDrivingEffects(scene: THREE.Scene) {
         // Round 25: spray still in flight when carFxPaint goes off is not drawn as smoke.
         if(seed < 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       }
-    `,
-    fragmentShader: /* glsl */ `
+    `;
+  }
+  function puffFragment(real: boolean): string {
+    return /* glsl */ `
       uniform vec3 tint;
       uniform vec3 sprayTint;
       uniform float painted;${real ? REAL_SPRAY_UNIFORMS : ''}
@@ -189,10 +190,24 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
-    `,
+    `;
+  }
+  const puffMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+    uniforms: { time: clock, tint: { value: new THREE.Color('#9b9ba7') }, painted: painted,
+      sprayTint: { value: new THREE.Color('#b9c6d6') }, realSpray, sprayLight },
+    vertexShader: puffVertex(real),
+    fragmentShader: puffFragment(real),
   });
   const puffs = new THREE.Mesh(puffGeometry, puffMaterial); puffs.name = 'Tyre smoke in world space'; puffs.frustumCulled = false; puffs.renderOrder = 2; scene.add(puffs);
   if (real) puffs.layers.set(REAL_LATE_LAYER);
+  /** A race world outlives a switch of picture: rebuild the puffs' program and layer when it changes. */
+  const followPicture = () => {
+    if (isRealPicture() === real) return;
+    real = !real;
+    puffMaterial.vertexShader = puffVertex(real); puffMaterial.fragmentShader = puffFragment(real); puffMaterial.needsUpdate = true;
+    puffs.layers.set(real ? REAL_LATE_LAYER : 0);
+    if (!real) realSpray.value = 0;
+  };
   let nextMark = 0, markCount = 0, nextPuff = 0, nextSpray = 0, lastTime = -Infinity;
   const previous: (THREE.Vector3[] | undefined)[] = [];
   const lastEmission: number[] = [], lastSpray: number[] = [];
@@ -208,7 +223,7 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
   return {
     reset,
     /** Round 25 (carFxPaint): painted smoke (true), or the soft puffs as before; `spray` (carFxSpray) adds wet-road spray. */
-    setPainted(on: boolean, spray = false) { painted.value = on ? 1 : 0; sprayOn = on && spray; },
+    setPainted(on: boolean, spray = false) { followPicture(); painted.value = on ? 1 : 0; sprayOn = on && spray; },
     /**
      * Round 26 (the real picture): soft real spray on wet roads (`on`), its light (linear rgb on the mist) and the tail
      * lamps' red glow on it near the car. Call after setPainted, which it overrides for the spray.

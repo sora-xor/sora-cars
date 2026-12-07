@@ -33,12 +33,12 @@ test('every real material edit lands in three\'s physical program (no silent mis
   const cases: [string, (shader: RealShader) => void, string[]][] = [
     ['wall', s => realWallShader(s, uniforms(), null), ['rcFinish(rcM', 'rcBump(-vViewPosition', 'rcEmitters(vRcWorld', 'roughnessFactor = rcRough', 'vRcPattern = cityPattern']],
     ['glass', s => realGlassShader(s, uniforms(), { texture: null, ready: { value: 0 } }), ['rcRoom(o, dir', 'vRcWindow = cityWindow', 'normal = normalize(normal + (rcTn']],
-    ['shop', s => realShopShader(s, uniforms(), null, { value: 0 }), ['RS_KIND[srTile]', 'rsRadiance', 'roughnessFactor = mix(.04', 'rsRoom = rsBoutique(map',
+    ['shop', s => realShopShader(s, uniforms(), null, { value: 0 }), ['RS_KIND[srTile]', 'rsRadiance', 'mix(.04, rsTimber > .5 ? .7 : .38, rsFrame)', 'float rsShut = srTile ==', 'rsRoom = rsBoutique(map',
       `rsShowpiece = srTile == ${SHOP_TILES.findIndex(t => t.id === 'mannequins')} ? 1. : 0.`, 'rsShowpiece > .5 ? rcOpt4.z : cityShopRoom.y', 'max(rsMid, rsMullions)']],
     ['sign', s => realSignShader(s, uniforms()), ['tubes = .8', 'vRcWorld = (modelMatrix']],
     ['metal', s => realMetalShader(s), ['roughnessFactor = mix(.45']],
     ['awning', s => realAwningShader(s), ['rcGlossOut = .05']],
-    ['neon', s => { neonSource(s); realNeonShader(s); }, ['rcOpt4.w, smoothstep(.5, .95', 'vec3 tube = texture2D(emissiveMap, vEmissiveMapUv).rgb']],
+    ['neon', s => { neonSource(s); realNeonShader(s); }, ['rcOpt4.w, smoothstep(.5, .95', 'max(emissiveColor.r, max(emissiveColor.g, emissiveColor.b))']],
   ];
   for (const [name, edit, markers] of cases) {
     const shader = physical();

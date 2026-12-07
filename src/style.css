@@ -196,10 +196,10 @@
 .proof-algebra p{margin-top:15px}
 .proof-equation{white-space:normal}
 .picture-settings{grid-column:1/-1;max-width:560px}
-.picture-settings .picture-toggle{display:flex;align-items:center;justify-content:space-between;gap:20px;width:100%;min-height:44px;white-space:normal;text-align:left;line-height:1.6}
-.picture-settings .picture-toggle strong{flex:none;color:#b9a6c2;font:inherit;letter-spacing:1px}
-.picture-settings .picture-toggle[aria-pressed="true"] strong{color:#eed1a0}
-.picture-settings .picture-toggle:focus-visible{outline:2px solid #eed1a0;outline-offset:4px}
+.picture-settings .picture-choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.picture-settings .picture-option{min-height:44px;white-space:normal;line-height:1.6;color:#b9a6c2}
+.picture-settings .picture-option[aria-pressed="true"]{color:#eed1a0;border-color:#eed1a0}
+.picture-settings .picture-option:focus-visible{outline:2px solid #eed1a0;outline-offset:4px}
 .picture-settings .picture-credits{display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:16px}
 .picture-settings .picture-credits a{text-decoration:underline;text-underline-offset:3px;color:#b9a6c2}
 /* Pixel-art race frames carry their own art grid, so the paper grain would only soften it. Clean frames keep the grain. */

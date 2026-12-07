@@ -12,8 +12,10 @@ export function cubeUvDefines(imageHeight: number): Record<string, string> {
  * The projection-matrix change that shifts the image by (jx, jy) world pixels (positive = right/up), so that world
  * texel k holds the scene at k + .5 - jitter: subtract these from elements 8 and 9 (column-major, three.js).
  */
-export function jitterTerms(jitterX: number, jitterY: number, width: number, height: number): [number, number] {
-  return [2 * jitterX / width, 2 * jitterY / height];
+export function jitterTerms(jitterX: number, jitterY: number, width: number, height: number,
+  out: [number, number] = [0, 0]): [number, number] {
+  out[0] = 2 * jitterX / width; out[1] = 2 * jitterY / height;
+  return out;
 }
 
 type Mat4 = ArrayLike<number>;
