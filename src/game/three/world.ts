@@ -636,6 +636,8 @@ export class RaceWorld {
   private pixelArtActive = false;
   /** Dec 7: steps the pixel-art picture down while drawn frames run late (race-governor.ts). */
   private frameGovernor: RaceGovernor | null = null;
+  /** This frame is not of a race being driven (the menus' attract race, a pause): the governor does not time it. */
+  private governorIdle = false;
   /** Camera view of the last pixel-art frame; a change is a cut that resets its temporal history. */
   private pixelArtView: string | null = null;
   private readonly groupedLighting = this.renderingMode === 'grouped' ? createClusteredLighting() : null;
@@ -1217,6 +1219,7 @@ export class RaceWorld {
     const env = options.environment ?? arcadeEnvironmentAt(state.trackId, Math.round(state.tick));
     const hazards = env.objects.map(o => ({ id: `arc-${o.id}`, kind: o.kind, p: o.progress / 1000, lateral: -o.x / 1000,
       halfWidth: o.halfWidth / 1000, halfLength: o.halfLength / 1000, broken: options.broken?.includes(o.id) ?? false }));
+    this.governorIdle = !!(options.attract || options.paused);
     this.draw(course, cars, options.playerSlot, options.camera ?? 'chase', hazards, env.rain > 0, time, null,
       options.events ? { events: options.events, props: hazards.filter(hazard => hazard.kind !== 'tree') } : null);
     return this.canvas;
@@ -1235,6 +1238,7 @@ export class RaceWorld {
     const hazards = (options.objects ?? []).map((o, i): Hazard => ({ id: `street-${o.id}`, kind: o.kind === 'oil' ? 'oil' : o.kind === 'tree_planter' ? 'tree' : 'sign',
       p: o.progressMm / 1000, lateral: -o.lateralMm / 1000, halfWidth: o.halfWidthMm / 1000, halfLength: o.halfLengthMm / 1000,
       broken: Math.floor((state.worldBrokenMask ?? 0) / 2 ** i) % 2 === 1 }));
+    this.governorIdle = !!options.paused;
     this.draw(streetCourse(track, options.storySummer), cars, options.playerSlot, options.camera ?? 'chase', hazards, (options.rain ?? 0) > 0,
       options.paused ? state.tick / 30 : time, streetLight(track, state.tick), options.events ? { events: options.events, props: hazards } : null);
     return this.canvas;
@@ -2404,7 +2408,7 @@ export class RaceWorld {
     // The frame governor times this drawn frame and may step the picture down before it renders. A new course starts
     // it afresh at full quality; after a scene preparation (shaderAsset not yet detailed) it warms its levels again.
     if (this.pixelArtActive) (this.frameGovernor ??= createRaceGovernor(this.pixelArt))
-      .begin(performance.now(), this.course, this.output.dataset.shaderAsset !== 'detailed');
+      .begin(performance.now(), this.course, this.output.dataset.shaderAsset !== 'detailed', this.governorIdle);
     // Build a nearby radiance probe from the actual road, shops and sky. One
     // cube face is captured per frame, then roughness-filtered for all nearby
     // car paint and glass before the display-resolution pixel regions form.

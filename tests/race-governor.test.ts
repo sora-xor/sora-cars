@@ -60,6 +60,20 @@ test('the switches are warmed once per picture size and preparation, at the curr
   assert.equal(warmed.length, 4, 'and warms its switches');
 });
 
+test('frames of a race not being driven (the attract race, a pause) are not timed, but a new course still restarts', () => {
+  const { pass, warmed } = fakePass();
+  const race = createRaceGovernor(pass);
+  const kanda = {}, hakone = {};
+  for (let now = 0; now < 8000; now += 25) race.begin(now, kanda, now === 0, true);
+  assert.equal(race.level, 0, 'slow attract frames step nothing down');
+  race.warm(scene, camera);
+  assert.equal(warmed.length, 1, 'the first frame after the preparation still warms');
+  let now = frames(race, kanda, 8000, 6);
+  assert.equal(race.level, 1);
+  race.begin(now += 25, hakone, false, true);
+  assert.equal(race.level, 0, 'the menus show a new course: full quality');
+});
+
 test('switching on again keeps a forced level; off restores full quality and releases the reduced target', () => {
   const { pass, options, kept } = fakePass();
   const race = createRaceGovernor(pass);

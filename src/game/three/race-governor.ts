@@ -66,10 +66,11 @@ export function governorSteps(pass: PixelArtPass): Record<(typeof GOVERNOR_LADDE
 
 export interface RaceGovernor extends FrameGovernor {
   /**
-   * Each drawn race frame, before it renders. `course`: the course drawn (a new one starts the governor afresh at
-   * full quality); `prepared`: the first frame after a scene preparation (new materials: the levels are warmed again).
+   * Each drawn frame, before it renders. `course`: the course drawn (a new one starts the governor afresh at full
+   * quality); `prepared`: the first frame after a scene preparation (new materials: the levels are warmed again);
+   * `idle`: not a frame of a race being driven (the menus' attract race, a paused race), which is not timed.
    */
-  begin(now: number, course: object | null, prepared: boolean): void;
+  begin(now: number, course: object | null, prepared: boolean, idle?: boolean): void;
   /** Just after the frame rendered: if the levels are cold (a preparation, a new picture size, just switched on), warm them. */
   warm(scene: THREE.Scene, camera: THREE.Camera): void;
 }
@@ -100,10 +101,11 @@ export function createRaceGovernor(pass: PixelArtPass): RaceGovernor {
     force: level => governor.force(level),
     restart: () => governor.restart(),
     state: () => governor.state(),
-    begin(now, next, prepared) {
+    begin(now, next, prepared, idle = false) {
       if (next !== course) { course = next; governor.restart(); warmGrid = null; }
       else if (prepared) warmGrid = null;
-      governor.frame(now);
+      // An untimed frame leaves a gap in the timed ones: the clock cuts it out.
+      if (!idle) governor.frame(now);
     },
     warm(scene, camera) {
       if (!governor.enabled || (warmGrid !== null && warmGrid === pass.grid())) return;
