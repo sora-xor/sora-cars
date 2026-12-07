@@ -23,9 +23,11 @@ before.
   road ribbon in the real picture only.
 - `asphalt_02` at its authored 3 m (3.2 m across), sampled twice at two scales/offsets blended by a 7 m world field, so
   its cracks do not repeat in a grid. Albedo: scan x `albedo` (.82) — linear mean about .085 dry.
-- Water: a film from the road wetness. A damp road (wetness .4-.7) is filmed in patches (a 3 m world field against a
-  threshold that falls with the wetness, its edge filtered to the pixel): each place is either bare darkened aggregate or
-  film, never one averaged sheen. Standing water where `basin + wheel tracks + gutter - crown` rises over the water level
+- Water: a film from the road wetness. A damp road is filmed in patches (a 3 m world field against a threshold that
+  falls with the wetness, its edge filtered to the pixel): each place is either bare darkened aggregate or film, never
+  one averaged sheen. The filmed share: none up to .45, 2% at .55, 17% at .6 (the arcade's clear mountain night and
+  the damp street moods keep a few wet patches, not a mirror), 73% at .7, 93% at .75, all from .85 (Tokyo's damp
+  default; before: 35% at .55, 58% at .6, all from .75). Standing water where `basin + wheel tracks + gutter - crown` rises over the water level
   (shared `soraRealBasin`, `soraRealWaterLevel`): none on a damp road, about a quarter of a soaked road in rain, mostly in
   the wheel tracks, low basins and the gutter, with long calm filmed stretches between. Paint, manholes, grates part it.
 - Where it rains the road is soaked: `updateRealGround` takes max(race weather, LIGHT's rain in the picture) and wets

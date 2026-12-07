@@ -315,3 +315,24 @@ test('the old pictures pay nothing for the real ground: its noise and stones bak
   assert.equal(shader.uniforms.soraRealNoise!.value, realGroundUniforms.soraRealNoise.value, 'one texture, made once');
   assert.equal(realGroundSlope().uniforms.soraRealNoise!.value, realGroundUniforms.soraRealNoise.value);
 });
+
+test('a damp road keeps a few wet patches, not a mirror; a soaked one films everywhere', () => {
+  // The filmed share from the shader's own curve (asphalt and covers alike) over the baked noise's patch channel.
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const curve = /sLift = ([\d.]+) \* smoothstep\(([\d.]+), ([\d.]+), sWet\) - ([\d.]+);/.exec(shader.fragmentShader);
+  assert.ok(curve, 'the asphalt curve');
+  const [gain, from, to, drop] = curve!.slice(1).map(Number) as [number, number, number, number];
+  const cover = new THREE.MeshStandardMaterial({ map: new THREE.Texture() }); decorateKerb(cover); decorateRealCover(cover, REAL_COVERS.kerb);
+  const coverShader = program(); cover.onBeforeCompile(coverShader, renderer);
+  assert.ok(coverShader.fragmentShader.includes(`cLift = ${curve![1]} * smoothstep(${curve![2]}, ${curve![3]}, soraRealWet) - ${curve![4]};`), 'the covers dry alike');
+  const noise = createRealNoiseTexture().image.data as Uint8Array, n = noise.length / 4;
+  const smooth = (x: number) => { const u = Math.min(1, Math.max(0, (x - from) / (to - from))); return u * u * (3 - 2 * u); };
+  const share = (wet: number) => { const lift = gain * smooth(wet) - drop; let c = 0; for (let i = 0; i < n; i++) if (noise[i * 4 + 3]! / 255 + lift > 0) c++; return c / n; };
+  assert.equal(share(.45), 0);
+  assert.ok(share(.6) > .05 && share(.6) < .25, `damp .6: ${share(.6)}`);
+  assert.ok(share(.75) > .8, `.75: ${share(.75)}`);
+  assert.equal(share(.85), 1, 'Tokyo\'s damp default films everywhere');
+});
