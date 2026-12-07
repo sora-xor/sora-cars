@@ -32,7 +32,7 @@ const BAND_AHEAD = 0.42;
 export const LIGHT_BOXES = 8;
 /**
  * The rain's density in drawn-drop terms (visible drops per cubic metre; heavy rain carries a few hundred of all sizes),
- * and the most drops one far drawn streak may stand for (beyond it the far rain is the haze's).
+ * and the most drops one drawn streak may stand for (the middle and far bands reach it; beyond it the rain is the haze's).
  */
 export const RAIN_DENSITY = 5, RAIN_REPRESENTATION_CAP = 60;
 
