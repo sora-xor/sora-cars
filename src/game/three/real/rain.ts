@@ -31,10 +31,13 @@ const BAND_SHARE = [0.24, 0.28, 0.13, 0.35] as const;
 const BAND_AHEAD = 0.42;
 export const LIGHT_BOXES = 12;
 /**
- * The rain's density in drawn-drop terms (visible drops per cubic metre; heavy rain carries a few hundred of all sizes),
- * and the most drops one drawn streak may stand for (the middle and far bands reach it; beyond it the rain is the haze's).
+ * The rain's density in drawn-drop terms (1.5 mm drops per cubic metre), and the most drops one drawn streak may stand
+ * for (the middle and far bands reach it; beyond it the rain is the haze's). A 25 mm/h downpour (Marshall-Palmer) takes
+ * about 2e-3 of a beam per metre, some 500 of these drops' cross-sections; 50 is a steady rain's tenth of that, the rest
+ * left to the haze, so the near streaks and the drizzle in the lights read as the photograph's bright strokes (5 drew
+ * them a tenth as bright, all but invisible away from the lamps).
  */
-export const RAIN_DENSITY = 5, RAIN_REPRESENTATION_CAP = 60;
+export const RAIN_DENSITY = 50, RAIN_REPRESENTATION_CAP = 60;
 /**
  * The exposure the streaks are drawn with (s). A press photographer's 1/250 s freezes heavy rain into many short bright
  * strokes (the target); 1/90 s drew few long thin lines. The drop's light is the same either way (coverage): shorter
@@ -133,7 +136,9 @@ export class RealRain {
           float jitter = fract(rainSeed.w);
           // The box's centre: ahead of the camera by its depth, or round its light (in the light's beam, half a box on).
           vec3 centre = rainCentre + rainForward * box * ${BAND_AHEAD.toFixed(2)};
-          int slot = int(fract(jitter * 13.71) * ${LIGHT_BOXES.toFixed(1)});
+          // The light a box drop belongs to: by instance, independent of the rain-rate gate below (at a light rain every
+          // light still gets its share).
+          int slot = gl_InstanceID % ${LIGHT_BOXES};
           if (band == 3) {
             if (slot >= rainBoxCount) { gl_Position = vec4(2., 2., 2., 1.); vLight = vec3(0.); vSide = 0.; return; }
             vec4 aim = rainLightBeams[slot];
@@ -156,8 +161,9 @@ export class RealRain {
           vec2 halfView = rainViewport * .5;
           vec2 sh = head.xy / head.w * halfView, st = tail.xy / tail.w * halfView;
           vec2 along = sh - st;
-          float streak = max(length(along), 1.);
-          vec2 dir = streak > 1. ? along / streak : vec2(0., 1.);
+          // The streak's own direction however short (a sub-pixel streak padded the wrong way collapsed to nothing).
+          float streak = length(along);
+          vec2 dir = streak > 1e-4 ? along / streak : vec2(0., -1.);
           vec2 across = vec2(-dir.y, dir.x);
           // The drop's true width in pixels; drawn at least a pixel wide with its light thinned to keep the energy.
           float pixelsPerMetre = halfView.y * projectionMatrix[1][1] / distance;
