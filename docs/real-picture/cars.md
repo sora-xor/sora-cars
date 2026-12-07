@@ -88,7 +88,7 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   filmed-share curve (`ROAD_FILM`, `realStreakWet`; pinned to road.ts's asphalt shader): it lies only on the filmed
   patches (none to wetness .45, a sixth of the road at .6, three quarters at .7, all from .85), shorter while the road
   is damp; on the bare asphalt the lamp keeps a short faint red glow right behind it (`streakGlowDry`, about 15 cm,
-  fading as the film spreads). `streakMirror` 1 brings back the mirror's own geometry
+  fading as the film spreads; at night only, and by day a faint one under braking: `realStreakGlowShare`). `streakMirror` 1 brings back the mirror's own geometry
   along the view (dark under the bumper, brightest at the mirror point). Cars facing the camera lay white head-lamp
   reflections the same way (`lampHead`). One owner of the lamp's light per receiver: the streak, added on the late
   layer (depth-tested, before bloom); the reflection trace mirrors the lens at its finished colour x `lampMirror`

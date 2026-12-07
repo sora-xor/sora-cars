@@ -115,8 +115,22 @@ export function realStreakWet(wetness: number, options: Pick<typeof carsOptions,
     lift: roadFilmLift(wetness) };
 }
 
-/** Round 26: the streak tints (instance colour g: 0 red, 1 white). */
+/** Round 26: the streak tints (instance colour g: 0 red, 1 white; b: the dry glow's share, realStreakGlowShare). */
 const TAIL_TINT = new THREE.Color(1, 0, 0), HEAD_TINT = new THREE.Color(1, 1, 1), NO_TINT = new THREE.Color(1, 1, 1);
+
+/** Round 26: a brake lamp's dry glow by day, as a share of its night glow (critique 2 E: faint). */
+export const BRAKE_DAY_GLOW = .2;
+
+/**
+ * Round 26 (critique 2 E: a red glow sat on dry sunlit asphalt under the cars at tokyo:1:0.9): the share of the dry
+ * glow a lamp lays on the asphalt behind it, by the hour (`night` 0 day .. 1 night) and the brake. A lamp's light on
+ * dry asphalt shows at night only; by day a brake lamp keeps a faint glow (BRAKE_DAY_GLOW), a tail or head lamp none.
+ * Pure.
+ */
+export function realStreakGlowShare(night: number, braking: boolean): number {
+  const n = Number.isFinite(night) ? THREE.MathUtils.clamp(night, 0, 1) : 0;
+  return braking ? THREE.MathUtils.lerp(BRAKE_DAY_GLOW, 1, n) : n;
+}
 
 /** Round 26: one side's lamp on a car (car-local m, +z the nose): its centre's |x| and height, its face's z, its half width. */
 export interface LampMount { readonly x: number; readonly y: number; readonly z: number; readonly halfWidth: number }
@@ -248,6 +262,10 @@ const REAL_STREAK = /* glsl */ `{
           // The dry road's short faint glow right behind the lamp: about 15 cm long, a few centimetres past the lens (at 25 cm
           // and 11 cm with .15 of the peak it laid a red pool a metre long and wider than the car at the arcade, v15d).
           float glow = tailWet.z * exp(-behind / .15) * exp(-off * off * 300.);
+#ifdef USE_COLOR
+          // By the hour and the brake (realStreakGlowShare, instance colour b): none by day unless braking.
+          glow *= vColor.b;
+#endif
           // ROAD's patches (its asphalt's own curve, ROAD_FILM; tailWet.w its lift): the mirror track lies on the filmed
           // places only, the glow on the bare ones.
           float patchFoot = max(length(dFdx(vStreakPos)), length(dFdy(vStreakPos)));
@@ -294,6 +312,8 @@ export class TailStreaks {
   private readonly mounts = new WeakMap<THREE.Object3D, { tail: LampMount; head: LampMount }>();
   /** Round 26: each real streak's lens (world xyz, projected half width), per instance. */
   private readonly lenses: THREE.InstancedBufferAttribute;
+  /** Round 26: one real streak's instance colour (its tint and its dry glow's share). */
+  private readonly tint = new THREE.Color();
   private readonly film = { value: 1 };
   private readonly lobe = { value: new THREE.Vector4(1, 1, 1, 0) };
   private readonly shape = { value: new THREE.Vector4(0, 0, 1, 0) };
@@ -470,7 +490,7 @@ varying vec4 vStreakLens;
 void main() {`);
       };
     }
-    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real12' : 'sora-tail-streaks-v8';
+    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real13' : 'sora-tail-streaks-v8';
     // Room for the real picture's head-lamp reflections too (two per car facing the camera).
     this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity * 2);
     this.mesh.name = 'Wet-road tail lamp streaks';
@@ -562,7 +582,8 @@ void main() {`);
       if (gain <= 0 || n >= this.mesh.instanceMatrix.count) break;
       this.lens.set(side * mount.x, mount.y, mount.z).applyMatrix4(car.group.matrix);
       const fade = tailFacingFade(this.rear.dot(this.toCamera.subVectors(camera, this.lens).projectOnPlane(this.carUp).normalize()));
-      if (fade > 0 && this.layReal(n, car, mount, side, fade, gain * fade, HEAD_TINT, camera)) n++;
+      this.tint.copy(HEAD_TINT).b = realStreakGlowShare(carLayerInputs.night, false);
+      if (fade > 0 && this.layReal(n, car, mount, side, fade, gain * fade, this.tint, camera)) n++;
     }
     return n;
   }
@@ -603,7 +624,8 @@ void main() {`);
             this.glow.setMatrixAt(g++, this.matrix.compose(this.glowAt, this.noTurn, this.glowScale.set(glow, 1, 1)));
           }
           const gain = realStreakGain(carLayerInputs.night, braking, smoked, carsOptions);
-          if (fade > 0 && this.layReal(n, car, mount, side, fade, gain * fade, TAIL_TINT, camera)) n++;
+          this.tint.copy(TAIL_TINT).b = realStreakGlowShare(carLayerInputs.night, braking);
+          if (fade > 0 && this.layReal(n, car, mount, side, fade, gain * fade, this.tint, camera)) n++;
           continue;
         }
         if (this.lookUniform.value > 0) {
