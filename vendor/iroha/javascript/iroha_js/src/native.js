@@ -16,7 +16,10 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
+  readdirSync,
+  rmdirSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 
@@ -32,6 +35,13 @@ const PLATFORM_KEY_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)+$/u;
 const PE_DOS_HEADER_BYTES = 64;
 const NATIVE_BUILD_SOURCE_STATE_READER = "read-native-build-source-state.mjs";
 const NATIVE_SOURCE_VERIFICATION_TIMEOUT_MS = 60_000;
+const SNAPSHOT_DIRECTORY_PREFIX = "iroha-js-host-";
+// `mkdtemp` appends six alphanumeric characters to the prefix.
+const SNAPSHOT_DIRECTORY_PATTERN = /^iroha-js-host-[A-Za-z0-9]{6}$/u;
+const SNAPSHOT_FILE_PATTERN = /^[0-9a-f]{64}\.node$/u;
+// A load holds its private copy on disk for seconds. An hour leaves a wide
+// margin for a loaded host before another loader treats a copy as abandoned.
+const ABANDONED_SNAPSHOT_AGE_MS = 60 * 60 * 1000;
 
 let cachedBinding;
 let cachedBindingPath;
@@ -221,6 +231,7 @@ export function getNativeBinding() {
   }
   assertLoadableSourceProvenance(verification, paths);
 
+  removeAbandonedSnapshots();
   let snapshot;
   try {
     snapshot = materializeVerifiedSnapshot(verification);
@@ -234,8 +245,74 @@ export function getNativeBinding() {
     );
   }
   cachedBindingPath = paths.bindingPath;
-  cachedSnapshotDir = snapshot.directory;
+  cachedSnapshotDir = releaseLoadedSnapshot(snapshot.directory);
   return cachedBinding;
+}
+
+/**
+ * Remove the private copy as soon as the addon is loaded.
+ *
+ * No process-exit path runs for a killed process, and none ran here before, so
+ * every loader used to leave its copy behind. Outside Windows the loaded image
+ * stays mapped after its file is unlinked, so the copy need not outlive the
+ * load. Windows keeps a loaded addon locked; that copy stays tracked for the
+ * existing reset path and is removed by a later load once it is abandoned.
+ *
+ * @returns the directory when it is still on disk, otherwise `undefined`.
+ */
+function releaseLoadedSnapshot(directory) {
+  if (process.platform === "win32") {
+    return directory;
+  }
+  cleanupSnapshotDirectory(directory);
+  return existsSync(directory) ? directory : undefined;
+}
+
+/**
+ * Remove private copies that their loaders could not remove: a process killed
+ * between writing its copy and loading it, or a Windows host that has exited.
+ *
+ * This only deletes. Nothing is ever loaded from another loader's directory.
+ * A directory is removed only when it has this loader's exact shape, belongs
+ * to the current user, and is far older than any load keeps its copy on disk.
+ * It is best-effort and never decides whether the binding loads.
+ */
+function removeAbandonedSnapshots() {
+  try {
+    const root = tmpdir();
+    const now = Date.now();
+    const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+    const abandoned = (metadata) =>
+      now - metadata.mtimeMs >= ABANDONED_SNAPSHOT_AGE_MS;
+    for (const name of readdirSync(root)) {
+      if (!SNAPSHOT_DIRECTORY_PATTERN.test(name)) continue;
+      try {
+        const directory = join(root, name);
+        const metadata = lstatSync(directory);
+        if (
+          !metadata.isDirectory() ||
+          (uid !== undefined && metadata.uid !== uid) ||
+          !abandoned(metadata)
+        ) {
+          continue;
+        }
+        const entries = readdirSync(directory);
+        if (entries.length > 1) continue;
+        if (entries.length === 1) {
+          if (!SNAPSHOT_FILE_PATTERN.test(entries[0])) continue;
+          const path = join(directory, entries[0]);
+          const fileMetadata = lstatSync(path);
+          if (!fileMetadata.isFile() || !abandoned(fileMetadata)) continue;
+          unlinkSync(path);
+        }
+        rmdirSync(directory);
+      } catch {
+        // Another loader removed it first, or a live Windows host still holds it.
+      }
+    }
+  } catch {
+    // An unreadable temporary directory leaves nothing to sweep.
+  }
 }
 
 /** Verify a native binding against the checksum manifest. */
@@ -515,7 +592,7 @@ function materializeVerifiedSnapshot(verification) {
   if (!Buffer.isBuffer(verification.verifiedBytes)) {
     throw new TypeError("verified native bytes are unavailable");
   }
-  const directory = mkdtempSync(join(tmpdir(), "iroha-js-host-"));
+  const directory = mkdtempSync(join(tmpdir(), SNAPSHOT_DIRECTORY_PREFIX));
   let descriptor;
   try {
     if (process.platform !== "win32") {
@@ -569,7 +646,7 @@ function cleanupSnapshotDirectory(directory) {
     rmSync(directory, { recursive: true, force: true });
   } catch {
     // A loaded Windows addon can remain locked until process exit. The random,
-    // owner-only directory is safe to leave for operating-system cleanup.
+    // owner-only directory is safe to leave for a later load to remove.
   }
 }
 
