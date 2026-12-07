@@ -1317,7 +1317,11 @@ export class RaceWorld {
     if (this.disposed) return;
     this.disposed = true;
     (this as unknown as { output: HTMLCanvasElement }).output = document.createElement('canvas');
-    try { this.localCarReflections.dispose(); this.realPass?.dispose(); } finally {
+    // A real world's light rig changed values every world shares (the bounce fill, the shop pools, the lamp profile, the
+    // published camera): put them back as switching away in place does (real/light.ts release), or the next world,
+    // pixel or clean, draws its walls and pavements under the real picture's light.
+    this.realRig?.release(this.scene, null, this.paintedSky);
+    try { this.localCarReflections.dispose(); this.realPass?.dispose(); this.realRig?.dispose(); } finally {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
     }

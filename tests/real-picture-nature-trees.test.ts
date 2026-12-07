@@ -140,6 +140,8 @@ test('trees: a settings switch into or out of the real picture builds a fresh wo
   assert.match(world, /readonly realPicture: boolean;/);
   assert.match(world, /this\.realPicture = isRealPicture\(\);/);
   assert.match(world, /if \(cached && cached\.realPicture !== isRealPicture\(\)\) \{ cached\.dispose\(\); worlds\.delete\(canvas\); \}/);
+  // Its light rig gives back the values all worlds share before it goes (the next world's walls take the stock fill).
+  assert.match(world, /this\.disposed = true;[\s\S]{0,600}this\.realRig\?\.release\(this\.scene, null, this\.paintedSky\);/);
   const materials = await readFile(new URL('../src/game/three/period-city/materials.ts', import.meta.url), 'utf8');
   // The city keeps one material set per picture family (CITY, Codex review #3), asked for again at every course.
   assert.match(materials, /const family = isRealPicture\(\) \? 'real' : 'legacy', kept = sets\.get\(family\);/);
