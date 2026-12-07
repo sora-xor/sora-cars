@@ -35,7 +35,8 @@ export interface CarLayerModule {
    * GLSL 3 (`texture()`, `texelFetch()`): uniforms plus `vec4 carLayerAt(vec2 fragCoordPx, float worldViewZ)`, where
    * fragCoordPx is gl_FragCoord.xy of an OUTPUT-size draw (bottom-left origin, centres at .5) and worldViewZ the
    * world's distance along the view axis in metres there. Returns premultiplied linear rgb + coverage, zero where the
-   * world hides the car.
+   * world hides the car. Also `float carLayerDistanceAt(vec2 fragCoordPx)`: the car's view distance in metres there,
+   * 0 where no car covers it (the reflections trace against it, so a ray from the road meets the car's own lamps).
    */
   CAR_LAYER_GLSL: string;
   /** Adds/updates the layer's uniforms in a material's uniforms table for one output. */
