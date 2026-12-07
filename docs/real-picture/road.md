@@ -34,18 +34,22 @@ before.
 - Roughness (perceptual): dry .6-.92 by the scan minus tyre polish in the wheel tracks (damp bare aggregate .8-.9); film
   .25-.45 damp, .08-.14 soaked; standing water .045-.07 (with unresolved rings). Soaked film and standing water do not
   overlap, so the gloss alone tells them apart (the shared slope below). Far off, the share of the aggregate the water
-  does not fill turns its tilts into roughness (no sparkle). Gloss = 1 - roughness (x (1 - .6 metal)). F0 .04 dry, .02
+  does not fill turns its tilts into roughness (the glints are the sparkle's, below). Gloss = 1 - roughness (x (1 - .6 metal)). F0 .04 dry, .02
   under water.
 - Albedo: damp bare aggregate x .72, under a film x .42, under standing water x .33; oil drip lines in the lane centres;
   lighter polished tracks by day. Repairs: in some 31 m stretches a patch of newer (darker, or old and paler) asphalt
   over part of a lane with tar-sealed cut edges; in some 47 m stretches a crack sealed with tar wandering along a lane
   (tar: near-black, roughness .38 dry).
 - Normal: the scan's aggregate, flattened under water; then the water's slope from the final gloss through
-  `soraRealWaterSlope` (rain rings on standing water and, at .35, on the film; under a film two bands with nothing
-  between: the aggregate's grain, 1-2 mm over 1.6 and 2.5 cm on lattices turned 37 degrees apart, slopes about .05,
-  which break a reflection into specks and short dashes close up, and the long undulations, 2-14 mm over 0.38-1.7 m,
-  slopes under 1%, which bend whole streaks but never fold them. A 9-22 cm band (round 26 m3c) folded the cars'
-  reflections into a cellular net of loops; rings are small (7 and 11 cm), sparse and brief), exactly what PIPELINE's
+  `soraRealWaterSlope` (rain rings on standing water and, at .35, on the film; under a film: the aggregate's grain, 1-2
+  mm over 1.6 and 2.5 cm on lattices turned 37 degrees apart; the fine break-up band at the pixel's own scale (two
+  octaves of the noise either side of three footprints, power-of-two wavelengths from 4 cm cross-faded like mip levels,
+  each world-anchored, at a 1.6% slope: every lamp column and tail-lamp track breaks into a stack of short dashes with
+  dark gaps a few pixels tall, finer toward the horizon, about a tyre's width at 10 m); and a slow wander, 4 and 10 mm
+  over 0.7 and 1.7 m, slopes about half a percent, which bends whole streaks but never folds them. No band is fixed at
+  the 10-20 cm cell scale: a fixed 9-22 cm band (round 26 m3c) folded the cars' reflections close up into a cellular
+  net of loops. Rain rings are small (to 4.5 and 7 cm, each drop its own size, anywhere in its cell), sparse (at most a
+  third of the cells a period) and brief (about 0.4 s)), exactly what PIPELINE's
   reflection pass computes from the gloss it reads back; plus the material's own 6 mm wheel-track ruts and the gutter's
   running water in rain (road-space slopes turned into world slopes with the screen Jacobians). Every band fades by the
   pixel's footprint before it can alias; the noise is the baked texture, read at the footprint's mip.
@@ -65,6 +69,13 @@ before.
   the player's lamps; the asphalt beside it gets nothing. And a sky-glow floor on the paint alone (`paintGlow` .5,
   irradiance): a line with no lamp in reach still reads as a pale band, while the wet asphalt (albedo about .04) stays
   as dark as the scene's own light leaves it.
+- Sparkle: the aggregate's glinting stone tops as a white-noise mask (`soraRealFacets`: one in four 7 mm cells, a
+  512-cell tile of 3.58 m turned 23 degrees to the world, mipmapped and anisotropy filtered), so each pixel reads the
+  share of glinting tops in its own footprint: pin-point glints and gaps close up, evening out with distance as a pixel
+  takes in more stones, with no scale of its own and no crawl (world-anchored, texture filtered). Each direct light's
+  specular on the asphalt (lamps, shops, head lamps: the `soraRealPaintDirect` wrapper) takes that share over its mean
+  (up to 4); where a pixel holds more tops than its mean they also rough the film's mirror (gloss down by up to .45),
+  so reflections break into dashes. Not on paint, covers or standing water.
 - Manhole covers (in 42% of 23 m stretches, in a lane) and drain grates (70% of 15 m stretches, each side, at the kerb)
   from the generated decals, looked up with explicit gradients.
 
@@ -86,7 +97,9 @@ beads on the rest; gloss .45 x (1 - roughness) up, .2 x on the faces toward the 
 
 `puddles` (1), `ripples` (1), `film` (1), `albedo` (.82), `filmF0` (.02), `wetBias` (0), `debugGloss` (0: 1 shows gloss
 as a false colour), `paintRetro` (3) and
-`paintGlow` (.5): the paint's glass beads and its sky-glow floor (0 and 0 for the A/B).
+`paintGlow` (.5): the paint's glass beads and its sky-glow floor (0 and 0 for the A/B); `sparkle` (1, 0-1) and `fine`
+(1): the stones' glints and the fine break-up band (0 skips their fetches; `fine` sets the shared
+`soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it).
 
 ## Contracts
 
@@ -98,7 +111,7 @@ as a false colour), `paintRetro` (3) and
 - `updateRealGround(wetness, rain, time)` per frame from `world.ts`; it also reads the rain LIGHT registers with the
   pipeline (`realLight().rain`, last frame's), so no swap is needed at merge.
 - PIPELINE's reflection rays should call the 3-arg `soraRealGroundSlope(world, footprint, gloss)` with the gloss they
-  read (standing water gloss > .93: rings; film .55-.92: the aggregate's grain, the long undulations and rings at .35; under .45,
+  read (standing water gloss > .93: rings; film .45-.92: the aggregate's grain, the fine band, the slow wander and rings at .35; under .45,
   e.g. rails: none): that is the material's
   own slope. The 2-arg form (a basin-only estimate, not the material's mask) stays until the pass switches.
 - NATURE's water uses `soraRealRipples` (rings: density ramps in from zero rain, the `ripples` option scales height).
