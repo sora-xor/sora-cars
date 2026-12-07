@@ -70,3 +70,26 @@ test('B3: the real picture\'s street people keep a third of the night lift; the 
     assert.equal(lift(real), .6);
   } finally { setPicture('pixel'); }
 });
+
+test('B7: a far lamp\'s wide glow holds its energy as it widens, so a far row\'s skirts do not pile into a band', async () => {
+  const { RealHalos, HALO_SKIRT_FALL } = await import('../src/game/three/real/light-halos');
+  const halos = new RealHalos(), material = halos.mesh.material as THREE.ShaderMaterial;
+  assert.equal(HALO_SKIRT_FALL, 2);
+  assert.equal(material.uniforms.haloSkirtFall!.value, HALO_SKIRT_FALL);
+  // Per lamp (its quad's vertices share its distance): the wide glow's coefficient falls as (0.9 / width)^2.
+  assert.ok(material.vertexShader.includes('vWide = max(0.90, distance * 0.022);\n          vSkirt = pow(0.90 / vWide, haloSkirtFall);'));
+  // Only the wide glow takes it: the lens and the tight shell keep their radiance.
+  assert.ok(material.fragmentShader.includes('float shell = exp(-r / .32) * .8 + exp(-r / vWide) * .24 * vSkirt;'));
+  assert.ok(!/float lens = [^;]*vSkirt/.test(material.fragmentShader));
+  // The same law on the CPU: the glow round a lamp (its radial integral, 2 pi w^2 * coefficient) for lamps at 20 m, at
+  // the 41 m where the glow starts to widen, and down a row at 100 and 200 m.
+  const wide = (d: number) => Math.max(.9, d * .022), skirt = (d: number) => (.9 / wide(d)) ** HALO_SKIRT_FALL;
+  const energy = (d: number, fall: number) => 2 * Math.PI * wide(d) ** 2 * .24 * (.9 / wide(d)) ** fall;
+  assert.equal(skirt(20), 1); assert.equal(skirt(40), 1);
+  assert.ok(skirt(100) < .17 && skirt(200) < .05);
+  for (const d of [60, 100, 200]) {
+    assert.ok(Math.abs(energy(d, HALO_SKIRT_FALL) - energy(20, HALO_SKIRT_FALL)) < 1e-9, `${d} m: as much glow as a near lamp's`);
+    assert.ok(energy(d, 0) > 4 * energy(20, 0) || d < 100, `${d} m: held radiance, as merged, grew the glow with the area`);
+  }
+  halos.dispose();
+});
