@@ -31,12 +31,14 @@ float rcFresnel(float f0, float cosTheta) { float k = 1. - clamp(cosTheta, 0., 1
 /**
  * The facade finish. Inputs: `m` metres on the face (x along, y up from the lot's grade), `fw` the footprint of a
  * pixel in metres (per axis), `pattern` (WALL_PATTERN rounded), `sheet` (painted iron sheet), `world` (world position).
- * Out: `albedo` multiplier, `height` (m, for the bump), `rough` roughness, `gloss` (0-1, wet reflectivity), `glazed`.
+ * Out: `albedo` multiplier, `height` (m, for the bump), `rough` roughness, `gloss` (0-1, wet reflectivity), `glazed`,
+ * `tilt` (each tile's or panel's own small lean off the wall's plane, along and up, in radians: no wall of glazed tile is
+ * flat, so the lamps and the sky glow break on it tile by tile and its grid shows at night).
  */
 export const RC_FACADE_GLSL = /* glsl */ `
-struct RcFinish { float tone; float height; float rough; float gloss; float glazed; float joint; };
+struct RcFinish { float tone; float height; float rough; float gloss; float glazed; float joint; vec2 tilt; };
 RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float wet) {
-  RcFinish f = RcFinish(1., 0., .9, 0., 0., 0.);
+  RcFinish f = RcFinish(1., 0., .9, 0., 0., 0., vec2(0.));
   // x: unit along; y: course height; z: stagger; w: joint width (m). Real sizes: 二丁掛け tile 227 x 60, brick 210 x 60,
   // cladding panels, 45 mm mosaic, lapped boards 210, sheet ribs 76 mm.
   vec4 unit = pattern < .5 ? vec4(0.) : pattern < 1.5 ? vec4(.235, .068, .5, .009) : pattern < 2.5 ? vec4(.22, .07, .5, .011)
@@ -68,6 +70,9 @@ RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float 
     f.glazed = brick ? 0. : 1. - joint;
     f.rough = brick ? mix(.78, .9, joint) : mix(.3 + .14 * id * resolved, .85, joint);
     f.gloss = brick ? .03 : mix(.12 + .08 * id * resolved, .02, joint);
+    // Each glazed tile set a little off true (up to about 2.5 degrees; a brick hardly), gone where tiles are sub-pixel.
+    vec2 lean = vec2(rcHash(vec2(floor(along) * 1.7 + 3.1, row * .9 + 11.)), rcHash(vec2(row * 2.3 + 5.7, floor(along) * .6 + 1.3))) - .5;
+    f.tilt = lean * (brick ? .012 : .085) * resolved * (1. - joint);
   } else if (pattern < 3.5) {
     if (sheet) {
       // Corrugated iron: ribs 76 mm apart, their slope in the bump, laps every 1.82 m, rust blooms.
@@ -88,6 +93,7 @@ RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float 
   } else if (pattern < 4.5) {
     // Cladding panels (precast concrete): dark sealant joints, form-tie holes on a 600 x 450 grid, each panel its tone.
     f.tone = mix(1., .9 + .16 * id, resolved) - joint * .5;
+    f.tilt = (vec2(rcHash(vec2(floor(along) + 7.3, row + 2.1)), rcHash(vec2(row + 4.4, floor(along) + 9.2))) - .5) * .02 * resolved;
     vec2 tie = abs(fract(m / vec2(.6, .45)) - .5) * vec2(.6, .45);
     float hole = (1. - smoothstep(.012, .012 + max(fw.x, fw.y), length(tie))) * (1. - smoothstep(.02, .05, max(fw.x, fw.y)));
     f.tone *= 1. - hole * .35;

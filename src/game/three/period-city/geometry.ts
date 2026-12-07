@@ -19,6 +19,8 @@ const SNOW = new THREE.Color('#e6eaf4');
  * Lit-window classes (materials.ts): residential, office, shop, never lit, dim ground-floor lobbies, and the
  * blazing halls of pachinko parlours and stations (lit flat, with no room behind the glass).
  */
+/** Floats per wall lamp (CityMeshBuilder.wallLamp): x, y, z (world), level, the lot's place along the course. */
+export const WALL_LAMP_STRIDE = 5;
 export const WINDOW_KIND = { home: 0, office: 1, shop: 2, dark: 3, lobby: 4, hall: 5 } as const;
 /**
  * A hall's glazing carries its own size to the glass shader in the fraction of its kind (under a half, so every test
@@ -115,6 +117,8 @@ export class CityMeshBuilder {
   mute = false;
   /** Far lights (far-lights.ts): BEACON_STRIDE floats per light, in the chunk's frame. */
   readonly beacons: number[] = [];
+  /** Round 26, the real picture: small lamps on the walls (wallLamp), WALL_LAMP_STRIDE floats each, in the world. */
+  readonly wallLamps: number[] = [];
   /** Overhead wires (wires.ts): WIRE_STRIDE floats per segment, in the chunk's frame. */
   readonly wires: number[] = [];
   /** Modelled plants (flora.ts): FLORA_STRIDE floats per plant, in the chunk's frame. */
@@ -140,6 +144,16 @@ export class CityMeshBuilder {
   plant(kind: number, x: number, y: number, z: number, yaw: number, scale: number, r: number, g: number, b: number, seed: number): void {
     if (this.mute) return;
     this.flora.push(kind, this.ox + x * this.c + z * this.s, this.oy + y, this.oz - x * this.s + z * this.c, yaw, scale, r, g, b, seed);
+  }
+
+  /**
+   * Round 26, the real picture: a small lamp that lights the wall round it (an entrance lamp, a drink machine's front),
+   * WALL_LAMP_STRIDE floats each in the world: x, y, z, its level (> 0 warm, < 0 a machine's cool white) and its lot's
+   * place along the course (the city picks the few ahead of the car for the wall shader: real/city.ts realWallLamps).
+   */
+  wallLamp(x: number, y: number, z: number, level: number, p: number): void {
+    if (this.mute) return;
+    this.wallLamps.push(this.originX + this.ox + x * this.c + z * this.s, this.oy + y, this.originZ + this.oz - x * this.s + z * this.c, level, p);
   }
 
   /** A light the far street keeps as a glowing point (far-lights.ts): local point, linear HDR colour, its size in metres. */

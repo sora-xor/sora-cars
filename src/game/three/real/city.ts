@@ -88,7 +88,33 @@ export const realCity = realOptions('city', {
   streamMB: 1.5,
   /** 1: the far towers' walls take the real picture's air (its fog, by their placed distance) in every mood; 0 unfogged. */
   skylineAir: 1,
+  /** The soaked foot of the walls in the rain (the pavement's splash, about the bottom metre and a half): its sheen. */
+  wallSplash: 1,
+  /** Each glazed tile's and panel's lean off the wall's plane (the lamps and the sky glow break tile by tile): 0 flat. */
+  tileTilt: 1,
+  /** 1: punched office and zakkyo floors glazed as long window bands between narrow piers (buildings.ts; build time: the
+   * city rebuilds to show a change); 0 the pixel picture's punched windows. */
+  windowBands: 1,
+  /** 1: small warm sources at street level on the frontages that light none of their own (a car park's drink machines, a
+   * mansion's entrance lamps, a bracket lamp over a zakkyo's lobby door, a townhouse lantern's light on the pavement;
+   * buildings.ts; build time); 0 none. */
+  streetLights: 1,
+  /** How far apart buildings keep their hours (buildings.ts windowRows; build time): each building's rooms' seeds times
+   * 1 + litSpread x (its hash - 0.6), so at LIGHT's night share of 0.9 one block is lit throughout and another has about
+   * a third of its rooms dark (most stay lit: v10 at 1.1 and 0.3 left the 0:0.62 office half dark); 0 every building alike. */
+  litSpread: .8,
+  /** The lit windows' light reaches this many times wallSpillReach over the wall round them (build time); 1 as the
+   * pixel picture. */
+  spillReach: 1.6,
+  /** The small lamps at the street (an entrance lamp, a lantern, a pair of drink machines, a projecting lightbox's tubes)
+   * light the wall round them, the eight ahead of the car (period-city index.ts placeWallLamps, `realWallLamps`); 0 none.
+   * Live. */
+  wallLamps: 1,
 });
+
+/** Round 26: the small wall lamps the real walls are lit from (x, y, z in the world, level: > 0 warm, < 0 a machine's
+ * cool white, 0 an empty slot), filled every frame by the period city (index.ts placeWallLamps). */
+export const realWallLamps = { value: Array.from({ length: 8 }, () => new THREE.Vector4()) };
 
 /** Wetness of the facades and rain falling in the picture: LIGHT's frame (real/light-state.ts), read at every upload. */
 const weatherValue = new THREE.Vector2();
@@ -158,13 +184,15 @@ const options3 = { value: new THREE.Vector4() };
 const options4 = { value: new THREE.Vector4() };
 const options5 = { value: new THREE.Vector4() };
 const options6 = { value: new THREE.Vector4() };
+const options7 = { value: new THREE.Vector4() };
 function syncOptions(): void {
   options.value.set(realCity.roomGain, realCity.shopGain, realCity.signGain, realCity.printGlow);
   options2.value.set(realCity.glassGloss, realCity.tileGloss, realCity.wallWet, realCity.lampWash);
   options3.value.set(realCity.wallFill, realCity.wallEmitters, realCity.roomDay, realCity.glossOut);
   options4.value.set(realCity.litShare, realCity.nightIndirect, realCity.boutiqueDepth, realCity.neonGain);
   options5.value.set(realCity.debug, realCity.floodGain, realCity.lod, realCity.perfProbe);
-  options6.value.set(realCity.homeLit, realCity.officeLit, 0, 0);
+  options6.value.set(realCity.homeLit, realCity.officeLit, realCity.wallSplash, realCity.tileTilt);
+  options7.value.set(0, 0, realCity.wallLamps, 0);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -172,9 +200,9 @@ realOptions('city', {}, syncOptions);
 /** Each real city material's gloss for the pipeline (PIPELINE's decorateRealGloss; `rcGlossOut` set in its main). */
 export const REAL_CITY_GLOSS = 'rcOpt3.w > .5 ? rcGlossOut : 0.';
 
-const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec4 rcOpt5; uniform vec4 rcOpt6; uniform vec2 rcWeather;\n';
+const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec4 rcOpt5; uniform vec4 rcOpt6; uniform vec4 rcOpt7; uniform vec2 rcWeather;\n';
 function shareOptions(shader: RealShader): void {
-  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcOpt5 = options5; shader.uniforms.rcOpt6 = options6; shader.uniforms.rcWeather = weather;
+  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcOpt5 = options5; shader.uniforms.rcOpt6 = options6; shader.uniforms.rcOpt7 = options7; shader.uniforms.rcWeather = weather;
 }
 
 /**
@@ -236,14 +264,14 @@ export function realWallShader(shader: RealShader, u: CityUniformSet, cedar: THR
   shader.uniforms.cityNight = u.cityNight; shader.uniforms.cityWindows = u.windows; shader.uniforms.cityLobbyShare = u.lobbyShare;
   shader.uniforms.cityWindowLook = u.windowLook; shader.uniforms.cityUpperGain = u.upperGain; shader.uniforms.cityWallGi = u.wallGi;
   shader.uniforms.cityLampHeads = u.lampHeads; shader.uniforms.cityLampWash = u.lampWash; shader.uniforms.cityGroundLights = u.groundLights;
-  shader.uniforms.rcCedar = { value: cedar };
+  shader.uniforms.rcCedar = { value: cedar }; shader.uniforms.rcWallLamps = realWallLamps;
   shader.vertexShader = shader.vertexShader
     .replace('void main() {', 'attribute float cityPattern; attribute vec4 citySpill; varying float vRcPattern; varying vec4 vRcSpill; varying vec3 vRcWorld; varying vec3 vRcWorldNormal; varying vec2 vRcUv;\nvoid main() {')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRcPattern = cityPattern; vRcSpill = citySpill; vRcUv = uv;\nvRcWorld = (modelMatrix * vec4(transformed, 1.)).xyz; vRcWorldNormal = normalize(mat3(modelMatrix) * objectNormal);');
   shader.fragmentShader = shader.fragmentShader
     .replace('void main() {', UNIFORMS_GLSL
       + 'uniform float cityNight; uniform vec4 cityWindows; uniform float cityLobbyShare; uniform vec3 cityWindowLook; uniform float cityUpperGain; uniform vec4 cityWallGi;\n'
-      + 'uniform vec4 cityLampHeads[6]; uniform float cityLampWash; uniform float cityGroundLights; uniform sampler2D rcCedar;\n'
+      + 'uniform vec4 cityLampHeads[6]; uniform float cityLampWash; uniform float cityGroundLights; uniform sampler2D rcCedar; uniform vec4 rcWallLamps[8];\n'
       + 'varying float vRcPattern; varying vec4 vRcSpill; varying vec3 vRcWorld; varying vec3 vRcWorldNormal; varying vec2 vRcUv;\n'
       + WORLD_GI_GLSL + u.windowLitGlsl + RC_COMMON_GLSL + RC_FACADE_GLSL + BUMP_GLSL + EMITTER_GLSL + RC_UPPER_LIT_GLSL
       + '\nvoid main() {\n  float rcGlossOut = 0.; float rcHeight = 0.; float rcRough = .9; float rcF0 = .04; vec3 rcPigment = vec3(0.);')
@@ -267,7 +295,7 @@ bool rcTimber = rcPat > 5.5;
 #endif`)
     .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
 float rcWet = rcWeather.x * rcOpt2.z;
-RcFinish rcFin = RcFinish(1., 0., .85, .04, 0., 0.);
+RcFinish rcFin = RcFinish(1., 0., .85, .04, 0., 0., vec2(0.));
 if (rcUpright > .5) rcFin = rcFinish(rcM, rcFw, rcPat, rcSheet, vRcWorld, rcWet);
 diffuseColor.rgb *= rcFin.tone;
 if (rcFin.glazed < 0.) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.24, .1, .04), -rcFin.glazed * .7);
@@ -280,17 +308,26 @@ if (rcUpright > .5) {
   rcStreak = smoothstep(.58, .86, n1 * .7 + n2 * .3) * smoothstep(.8, 3., rcM.y);
   diffuseColor.rgb *= 1. - .3 * foot - .16 * rcStreak * (1. - rcFin.glazed * .5);
 }
-// Wet: porous surfaces darken; everything gains a film, more in the streaks and on flat ledges.
+// Wet: porous surfaces darken; everything gains a film, more in the streaks and on flat ledges, and most at the foot of
+// the wall, where the splash off the pavement keeps the bottom metre or so soaked (a sheen that mirrors the street).
 float rcPorous = 1. - max(rcFin.glazed, 0.);
-diffuseColor.rgb *= 1. - rcWet * .32 * rcPorous;
-float rcGloss = rcFin.gloss + rcWet * (rcFin.glazed > 0. ? rcOpt2.y * rcFin.glazed : .1 + .2 * rcStreak + (1. - rcUpright) * .25);
+float rcSplash = rcWet * rcUpright * (1. - smoothstep(.35 + .5 * rcNoise(vec2(rcM.x * 1.9, 4.)), 1.6, rcM.y)) * rcOpt6.z;
+diffuseColor.rgb *= 1. - rcWet * .32 * rcPorous - rcSplash * .14 * rcPorous;
+float rcGloss = rcFin.gloss + rcWet * (rcFin.glazed > 0. ? rcOpt2.y * rcFin.glazed : .1 + .2 * rcStreak + (1. - rcUpright) * .25)
+  + rcSplash * .45;
 rcRough = mix(rcFin.rough, .08, clamp(rcGloss * 1.4, 0., .9));
 rcGlossOut = rcGloss;
 rcF0 = rcFin.glazed > 0. ? .05 : .035;
 rcPigment = diffuseColor.rgb;`)
     .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = rcRough;')
     .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
-normal = rcBump(-vViewPosition, normal, vec2(dFdx(rcHeight), dFdy(rcHeight)), faceDirection);`)
+normal = rcBump(-vViewPosition, normal, vec2(dFdx(rcHeight), dFdy(rcHeight)), faceDirection);
+if (rcUpright > .5 && rcOpt6.w > 0.) {
+  // Each tile's own lean (rcFinish), about the facade's up and along directions in view space.
+  vec3 rcUpV = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
+  vec3 rcAlongV = normalize(cross(rcUpV, normal));
+  normal = normalize(normal + (rcAlongV * rcFin.tilt.x + rcUpV * rcFin.tilt.y) * rcOpt6.w);
+}`)
     .replace('#include <lights_fragment_end>', /* glsl */ `#include <lights_fragment_end>
 {
   reflectedLight.indirectDiffuse *= mix(1., rcOpt4.y, clamp(cityNight, 0., 1.));
@@ -312,6 +349,20 @@ normal = rcBump(-vViewPosition, normal, vec2(dFdx(rcHeight), dFdy(rcHeight)), fa
       wash += max(dot(rcWorldN, to / max(d, 1e-3)), 0.) * pow(max(1. - d / 9., 0.), 2.) * clamp(1. - (vRcWorld.y - head.y + .5) / 3.5, 0., 1.);
     }
     reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1., .7, .42) * min(wash, 1.) * cityLampWash * cityGroundLights * rcOpt2.w;
+  }
+  // Round 26: the small lamps at the street on the wall round them (an entrance lamp, a lantern, the machines' fronts,
+  // a projecting lightbox's tubes), through the tiles' own normals, so their relief and joints answer the lamp; gone
+  // within 5 m.
+  if (cityGroundLights > 0. && rcOpt7.z > 0.) {
+    vec3 small = vec3(0.);
+    for (int i = 0; i < 8; i++) {
+      vec4 lamp = rcWallLamps[i];
+      if (lamp.w == 0.) continue;
+      vec3 to = lamp.xyz - vRcWorld; float d = length(to);
+      float k = max(dot(rcWorldN, to / max(d, 1e-3)), 0.) * pow(max(1. - d / 5., 0.), 2.) / (.25 + d * d);
+      small += (lamp.w > 0. ? vec3(1., .66, .36) : vec3(.72, .84, 1.)) * abs(lamp.w) * k;
+    }
+    reflectedLight.directDiffuse += diffuseColor.rgb * small * cityGroundLights * rcOpt7.z;
   }
   // The world's night fill, and each lit window's spill on the reveals and the wall round it (round 23's attribute).
   totalEmissiveRadiance += diffuseColor.rgb * soraGiFill * soraGiLevel.y * rcOpt3.x;

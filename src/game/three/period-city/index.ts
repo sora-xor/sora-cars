@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SignPools } from './signs';
-import { CityMeshBuilder, type CityMaterialKey } from './geometry';
+import { CityMeshBuilder, WALL_LAMP_STRIDE, type CityMaterialKey } from './geometry';
 import { buildLot, wallSpillReach, type CityFixture } from './buildings';
 import { farLights } from './far-lights';
 import { cityWires } from './wires';
@@ -20,7 +20,7 @@ import { buildStreet, streetCrossings } from './street';
 import { setAutumnFoliage } from '../autumn-foliage';
 import { floraMeshes } from './flora';
 import { isRealPicture } from '../graphics';
-import { realCity } from '../real/city';
+import { realCity, realWallLamps } from '../real/city';
 import { countAttachments } from './attachments';
 export { periodCityAttachments } from './attachments';
 
@@ -35,6 +35,8 @@ export type { CityFixture } from './buildings';
 
 interface Chunk {
   readonly group: THREE.Group; readonly fixtures: readonly CityFixture[]; readonly triangles: number; used: number;
+  /** Round 26, the real picture: the chunk's small wall lamps (geometry.ts wallLamp, WALL_LAMP_STRIDE floats each). */
+  readonly wallLamps?: readonly number[];
   /** Round 26, the real picture: the chunk's objects still hidden, shown a few per frame (their geometry uploads as it shows). */
   hidden?: THREE.Object3D[];
 }
@@ -69,6 +71,7 @@ export class PeriodCity {
   private layout: PeriodCityLayout | null = null;
   private readonly chunks = new Map<number, Chunk>();
   private readonly fixtureDistances: number[] = [];
+  private readonly wallLampScores: number[] = [];
   private readonly people: PeriodPeople;
   private skyline: PeriodSkyline | null = null;
   private skylineFrom: { readonly origin: { readonly lat: number; readonly lon: number } | null; readonly distant?: readonly PeriodDistant[] } | null = null;
@@ -366,6 +369,36 @@ export class PeriodCity {
   placeSkyline(camera: THREE.Vector3, daylight: number): void {
     this.skyline?.update(camera, daylight);
     this.sky?.update(camera, this.progress, this.time, cityNight.value);
+    this.placeWallLamps(camera);
+  }
+
+  /**
+   * Round 26, the real picture: the few small wall lamps the wall shader lights its walls from (real/city.ts
+   * realWallLamps, eight): of the visible chunks', those nearest a point 12 m along the course ahead of the car, within
+   * 60 m of the camera; the rest of the slots dark.
+   */
+  private placeWallLamps(camera: THREE.Vector3): void {
+    const slots = realWallLamps.value, best = this.wallLampScores;
+    let used = 0;
+    if (isRealPicture() && realCity.wallLamps > 0) {
+      const ahead = this.progress + 12, length = this.layout?.course.length ?? 0, circuit = !!this.layout?.course.circuit;
+      for (const chunk of this.chunks.values()) {
+        const lamps = chunk.wallLamps; if (!lamps || !chunk.group.visible) continue;
+        for (let o = 0; o < lamps.length; o += WALL_LAMP_STRIDE) {
+          const dx = lamps[o]! - camera.x, dy = lamps[o + 1]! - camera.y, dz = lamps[o + 2]! - camera.z;
+          if (dx * dx + dy * dy + dz * dz > 60 * 60) continue;
+          let along = lamps[o + 4]! - ahead;
+          if (circuit && length > 0) along = ((along + length / 2) % length + length) % length - length / 2;
+          const score = Math.abs(along);
+          // Insert into the best prefix (equal scores keep chunk and lamp order).
+          let i = Math.min(used, slots.length);
+          if (i === slots.length) { if (score >= best[i - 1]!) continue; i--; } else used++;
+          while (i > 0 && best[i - 1]! > score) { best[i] = best[i - 1]!; slots[i]!.copy(slots[i - 1]!); i--; }
+          best[i] = score; slots[i]!.set(lamps[o]!, lamps[o + 1]!, lamps[o + 2]!, lamps[o + 3]!);
+        }
+      }
+    }
+    for (let i = used; i < slots.length; i++) slots[i]!.w = 0;
   }
 
   /** Shop lights of the visible chunks, nearest first. */
@@ -492,7 +525,7 @@ export class PeriodCity {
     // The modelled maples, cedars and grass of the autumn routes (flora.ts).
     for (const mesh of floraMeshes(builder.flora)) group.add(mesh);
     group.updateMatrixWorld(true);
-    return { group, fixtures, triangles: builder.triangles, used: this.frame };
+    return { group, fixtures, triangles: builder.triangles, used: this.frame, wallLamps: builder.wallLamps };
   }
 
   /**
