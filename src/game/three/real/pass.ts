@@ -87,6 +87,8 @@ export const pipelineOptions = realOptions('pipeline', {
   saturation: 1.1,
   /** Rays that miss on screen take the local street probe's light (1) or the scene's sky environment (0). */
   probe: 1,
+  /** Red radiance above which (and 4x its green and blue) a traced car cell counts as a lit lens for lamp ownership. */
+  lampRadiance: 0.6,
   /** The trace mirrors the car layer's smooth radiance where it offers one (1) or its finished pixel colour (0). */
   carRadiance: 1,
   /** Debug view: 0 the picture, 1 gloss (HDR alpha), 2 the reflections alone, 3 ray results (green hit, red miss). */
@@ -178,7 +180,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     rayCameraWorld: { value: rayCameraWorld }, envRotation: { value: envRotation }, envIntensity: { value: 1 },
     hasEnv: { value: 0 }, skyFallback: { value: skyFallback }, maxDistance: { value: 90 }, steps: { value: 28 },
     skyDistance: { value: 1e9 }, cubeUvSize: { value: cubeUvSize(256, new THREE.Vector3()) },
-    probePosition: { value: new THREE.Vector3() }, probeRadius: { value: 0 },
+    probePosition: { value: new THREE.Vector3() }, probeRadius: { value: 0 }, lampRadiance: { value: 0.6 },
   };
   let slopeVersion = -1;
   const reflect = fullscreenMaterial('SORA real reflections', reflectFragment(realGroundSlope().glsl), reflectUniforms);
@@ -471,6 +473,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       rayInverseProjection.copy(perspective.projectionMatrixInverse);
       rayCameraWorld.copy(perspective.matrixWorld);
       reflectUniforms.maxDistance!.value = pipelineOptions.ssrDistance;
+      reflectUniforms.lampRadiance!.value = Math.max(0, pipelineOptions.lampRadiance);
       reflectUniforms.steps!.value = Math.round(THREE.MathUtils.clamp(Math.min(pipelineOptions.ssrSteps, rung.ssrSteps), 4, 64));
       reflectUniforms.skyDistance!.value = (perspective.far ?? 1e9) * SKY_DISTANCE_SHARE;
       fullscreen.draw(renderer, reflect, reflected);
@@ -480,7 +483,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     reflectComposeUniforms.reflections!.value = ssr ? pipelineOptions.ssr : 0;
     reflectComposeUniforms.stretch!.value = pipelineOptions.stretch;
     reflectComposeUniforms.maxDistance!.value = pipelineOptions.ssrDistance;
-    reflectComposeUniforms.debugView!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.debug, 0, 3));
+    reflectComposeUniforms.debugView!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.debug, 0, 4));
     reflectComposeUniforms.focalPx!.value = camera.projectionMatrix.elements[5]! * traceSize.y / 2;
     (reflectComposeUniforms.gatherRoughness!.value as THREE.Vector2).set(Math.max(0, pipelineOptions.gatherRough), Math.max(0, pipelineOptions.gatherSharp));
     renderer.setRenderTarget(lit);
