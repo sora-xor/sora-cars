@@ -294,6 +294,40 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
 
       // Markings: raised, worn thermoplastic in road space, box-filtered over the pixel (no shimmer, no z-fight).
       float sFx = max(fwidth(sAcross), 1e-4), sFy = max(fwidth(sAlong), 1e-4);
+
+      // Repairs: in some 31 m stretches a patch of newer, darker asphalt over part of a lane, its cut edges sealed
+      // with tar; in some 47 m stretches a crack sealed with tar wandering along a lane. Tar is near-black and smooth.
+      float sTar = 0., sPatch = 0.;
+      float sPatchCell = floor(sAlong / 31.), sPatchH = soraRGHash(vec2(sPatchCell, 21.7));
+      if (sPatchH < .45) {
+        float sPLane = (soraRGHash(vec2(sPatchCell, 4.9)) < .5 ? -1. : 1.) * (soraRGHash(vec2(sPatchCell, 6.1)) < .5 ? sLane1 : sLane2);
+        float sPW = .7 + .9 * soraRGHash(vec2(sPatchCell, 2.3)), sPL = 1.6 + 6. * soraRGHash(vec2(sPatchCell, 8.3));
+        float sP0 = sPatchCell * 31. + 2. + (27. - sPL) * soraRGHash(vec2(sPatchCell, 9.7));
+        float sPx = soraRealRoad.x - sPLane;
+        sPatch = soraRealBand(sPx, -sPW, sPW, sFx) * soraRealBand(sAlong, sP0, sP0 + sPL, sFy);
+        float sRimX = (soraRealBand(sPx, -sPW - .04, -sPW + .02, sFx) + soraRealBand(sPx, sPW - .02, sPW + .04, sFx))
+          * soraRealBand(sAlong, sP0 - .04, sP0 + sPL + .04, sFy);
+        float sRimY = (soraRealBand(sAlong, sP0 - .04, sP0 + .02, sFy) + soraRealBand(sAlong, sP0 + sPL - .02, sP0 + sPL + .04, sFy))
+          * soraRealBand(sPx, -sPW - .04, sPW + .04, sFx);
+        sTar = max(sRimX, sRimY) * .8;
+      }
+      float sSnakeCell = floor(sAlong / 47.), sSnakeH = soraRGHash(vec2(sSnakeCell, 33.1));
+      if (sSnakeH < .5) {
+        float sBase = (soraRGHash(vec2(sSnakeCell, 2.9)) < .5 ? -1. : 1.) * mix(sLane1 - 1., sLane2 + .9, soraRGHash(vec2(sSnakeCell, 5.3)));
+        float sFrom = sSnakeCell * 47. + 2. + 15. * fract(sSnakeH * 13.), sLen = 8. + 22. * fract(sSnakeH * 29.);
+        // The line's lean widens its filter (a bound on the wander's slope along the road).
+        float sSnakeF = sFx + .5 * sFy;
+        if (abs(soraRealRoad.x - sBase) < .55 + sSnakeF && sAlong > sFrom - sFy && sAlong < sFrom + sLen + sFy) {
+          float sWander = (soraRGNoise(vec2(sAlong / 2.7, sSnakeCell)) - .5) * .8 + (soraRGNoise(vec2(sAlong / .5, sSnakeCell + 4.)) - .5) * .1;
+          float sHalfW = .012 + .012 * soraRGNoise(vec2(sAlong / 1.3, 7.));
+          float sX = soraRealRoad.x - sBase - sWander;
+          sTar = max(sTar, soraRealBand(sX, -sHalfW, sHalfW, sSnakeF) * soraRealBand(sAlong, sFrom, sFrom + sLen, sFy));
+        }
+      }
+      sAlbedo *= mix(1., .72, sPatch);
+      sDry = mix(sDry, .7 + .15 * sScanRough, sPatch);
+      sAlbedo = mix(sAlbedo, vec3(.03, .03, .032), sTar);
+      sDry = mix(sDry, .38, sTar);
       float sEdgeLine = soraRealBand(sAcross, .945 * sHalf - .075, .945 * sHalf + .075, sFx);
       float sDivider = soraRealBand(sAcross, .48 * sHalf - .075, .48 * sHalf + .075, sFx) * soraRealDash(sAlong / 10., sFy / 10.);
       float sCentre = soraRealBand(sAcross, .07, .19, sFx);
