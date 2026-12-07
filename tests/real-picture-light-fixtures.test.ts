@@ -30,7 +30,7 @@ test('street lamps: a road luminaire\'s batwing, off unless the real rig sets it
 
 test('rain: every drawn drop stands for its box\'s volume at one density, capped; the light boxes share the drops', () => {
   const [near, middle, far, box] = rainRepresentation();
-  const shares = [0.22, 0.3, 0.18, 0.3], sizes = [9, 26, 70, 5];
+  const shares = [0.24, 0.28, 0.13, 0.35], sizes = [9, 26, 70, 5];
   const expect = sizes.map((s, i) => Math.min(RAIN_DENSITY * s ** 3 / (Math.round(RAIN_DROPS * shares[i]!) / (i === 3 ? LIGHT_BOXES : 1)), RAIN_REPRESENTATION_CAP));
   [near, middle, far, box].forEach((n, i) => assert.ok(Math.abs(n! - expect[i]!) < 1e-9, `band ${i}: ${n} vs ${expect[i]}`));
   // A near drop and a light box's drop stand for a few drops each; a far one for at most the cap; none for less than nothing.
