@@ -21,7 +21,10 @@ import {
  * Same contract as the cinematic and pixel-art passes; `RaceWorld` calls it while `isRealPicture()` holds.
  */
 export interface RealPass {
-  /** Prepare the active scene and the pass's own programs without drawing a frame. */
+  /**
+   * Prepare the active scene and the pass's own programs without drawing a frame. The world prepares once per course
+   * (and new car bodies): the quality ladder starts again at full quality, as it does for a new output size.
+   */
   prepare(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): Promise<void>;
   /**
    * The start of the race's WebGL frame (before the sky, the local probe and the rest of its GPU work): the quality
@@ -32,7 +35,7 @@ export interface RealPass {
   render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): void;
   /** The cars (one group each): drawn as the pixel-art layer, never by the photorealistic world pass. */
   setMovers(objects: readonly THREE.Object3D[]): void;
-  /** A course change, seek or camera cut: drop every temporal history. */
+  /** A course change, seek or camera cut: drop every temporal history (the quality ladder keeps its rung). */
   resetHistory(): void;
   dispose(): void;
 }
@@ -275,6 +278,15 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     lastFrameAt = now;
     return THREE.MathUtils.clamp(rung.scale * cap, 0.25, 1);
   }
+  /**
+   * A new scene preparation (a course, new car bodies) or output size: the ladder starts again at full quality, and no
+   * frame time from before counts, the open and queued GPU queries included (review 3 #17: a lighter route inherited
+   * the last rung, half resolution without reflections, and needed 12 s to climb back). Neither fires per frame: the
+   * world prepares once per course and fleet, and `resize` returns early at the same size. A cut keeps the rung.
+   */
+  function restartScale() {
+    controller.reset(); rung = QUALITY_LADDER[0]!; lastFrameAt = -1; frameTimer.discard();
+  }
 
   let outputWidth = 0, outputHeight = 0, frame = 0, disposed = false, compiling = false;
   let lateObjects = true;
@@ -286,12 +298,15 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     return Math.min(1, Math.sqrt(Math.max(1, pipelineOptions.maxWorldPixels) / Math.max(1, width * height)));
   }
   let maxScale = 1;
-  function resize(width: number, height: number) {
+  /** Sizes the targets for an output; true when the output size changed (the quality ladder then starts again). */
+  function resize(width: number, height: number): boolean {
     // The effects' divisors of the output (2..8, from the output height and the row budgets).
     const traceBy = THREE.MathUtils.clamp(Math.ceil(height / Math.max(1, pipelineOptions.ssrRows)), 2, 8);
     const bloomBy = THREE.MathUtils.clamp(Math.round(height / Math.max(1, pipelineOptions.bloomRows)), 2, 8);
     const largest = THREE.MathUtils.clamp(worldCap(width, height), 0.25, 1);
-    if (width === outputWidth && height === outputHeight && traceBy === traceDivisor && bloomBy === bloomDivisor && largest === maxScale) return;
+    const resized = width !== outputWidth || height !== outputHeight;
+    if (!resized && traceBy === traceDivisor && bloomBy === bloomDivisor && largest === maxScale) return false;
+    if (resized) restartScale();
     traceDivisor = traceBy; bloomDivisor = bloomBy; maxScale = largest;
     outputWidth = width; outputHeight = height;
     world.setSize(Math.max(1, Math.round(width * maxScale)), Math.max(1, Math.round(height * maxScale)));
@@ -307,6 +322,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     bloomDown.forEach((target, i) => target.setSize(Math.max(1, Math.ceil(width / bloomDivisor / 2 ** i)), Math.max(1, Math.ceil(height / bloomDivisor / 2 ** i))));
     outputSize.set(width, height);
     traceSize.set(traceWidth, traceHeight);
+    return resized;
   }
   temporal.uniforms.outputSize!.value = outputSize;
 
@@ -674,6 +690,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       // draw of the scene compiles only what that draw can show (its camera's layers, never the cars: the car layer
       // prepares its own), with the scene's lights for that camera: three's compile of a whole scene would also build
       // unlit variants of the whole street for the late layer, and world variants of the cars and the rain (Codex #12).
+      // A preparation is a new course (or new car bodies): its frames start at full quality.
+      restartScale();
       const render = renderer.render;
       const pending: Promise<unknown>[] = [];
       renderer.render = (object, activeCamera) => {
@@ -696,12 +714,13 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       renderer.getClearColor(savedClearColor);
       renderer.getViewport(savedViewport);
       renderer.getScissor(savedScissor);
-      resize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
+      const resized = resize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
       renderer.getDrawingBufferSize(drawingBuffer);
       if (drawingBuffer.x !== outputWidth || drawingBuffer.y !== outputHeight || renderer.getPixelRatio() !== 1) {
         renderer.setDrawingBufferSize(outputWidth, outputHeight, 1);
       }
-      if (!frameTimer.open && !compiling && pipelineOptions.scale <= 0) frameTimer.begin();
+      // The frame that resizes the targets is not timed.
+      if (!resized && !frameTimer.open && !compiling && pipelineOptions.scale <= 0) frameTimer.begin();
       try {
         renderer.xr.enabled = false;
         renderer.autoClear = false;

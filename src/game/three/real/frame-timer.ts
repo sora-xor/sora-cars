@@ -15,6 +15,8 @@ export interface FrameTimer {
   end(): void;
   /** Closes the open query unread (a frame that never rendered). */
   drop(): void;
+  /** Drops the open query and every queued one unread (their frames belong to a scene or size that is gone). */
+  discard(): void;
   /** The newest finished GPU time in ms, once (null when none finished since the last call); a disjoint drops them all. */
   poll(): number | null;
   dispose(): void;
@@ -43,6 +45,11 @@ export function createFrameTimer(renderer: THREE.WebGLRenderer): FrameTimer {
     if (current && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); if (keep) queries.push(current); else gl.deleteQuery(current); }
     current = null;
   };
+  const discard = () => {
+    close(false);
+    for (const query of queries) gl.deleteQuery(query);
+    queries.length = 0;
+  };
   return {
     get available() { return timer !== null; },
     get open() { return current !== null; },
@@ -56,6 +63,7 @@ export function createFrameTimer(renderer: THREE.WebGLRenderer): FrameTimer {
     },
     end() { close(true); },
     drop() { close(false); },
+    discard,
     poll() {
       if (!timer) return null;
       if (gl.getParameter(timer.GPU_DISJOINT_EXT)) {
@@ -74,9 +82,7 @@ export function createFrameTimer(renderer: THREE.WebGLRenderer): FrameTimer {
     dispose() {
       canvas?.removeEventListener?.('webglcontextlost', lost);
       canvas?.removeEventListener?.('webglcontextrestored', restored);
-      close(false);
-      for (const query of queries) gl.deleteQuery(query);
-      queries.length = 0;
+      discard();
     },
   };
 }

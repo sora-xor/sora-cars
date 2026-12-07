@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
+import { runnerImport } from 'vite';
 import { createLocalCarReflections } from '../src/game/three/reflections';
 import { setDrawablePictures, setPicture, type Picture } from '../src/game/three/graphics';
 import { realOptions } from '../src/game/three/real/options';
@@ -121,4 +123,142 @@ test('review 3 #7: a failed probe still doubles the wait; one that holds at full
   feed(4, 33.3); assert.equal(c.index, 1);
   feed(4 + 19, 16.7); assert.equal(c.index, 1);
   feed(1, 16.7); assert.equal(c.index, 0, 'the same wait as before the successful probe');
+});
+
+// ---- The real pass on a renderer that keeps three r186's target, viewport and scissor rules (#17, #18) ----
+
+const loadPass = async () => (await runnerImport<typeof import('./helpers/real-pass-entry')>(
+  fileURLToPath(new URL('./helpers/real-pass-entry.ts', import.meta.url)))).module;
+
+/**
+ * Binding a target applies the target's own viewport, scissor and scissor test; binding the canvas applies the canvas's
+ * (scaled by the pixel ratio); setViewport / setScissor / setScissorTest set the canvas's values and apply them to
+ * whatever is bound. `gl` is the effective state. With `timer`, a GPU timer whose queries finish a frame after they end
+ * and report `gpuMs` as it was when they began.
+ */
+function passRenderer(timer = false) {
+  const SCISSOR_BOX = 0x0c10, SCISSOR_TEST = 0x0c11, TIME_ELAPSED_EXT = 0x88bf, GPU_DISJOINT_EXT = 0x8fbb;
+  let pixelRatio = 1, width = 1280, height = 720, bound: THREE.WebGLRenderTarget | null = null;
+  const viewport = new THREE.Vector4(0, 0, width, height), scissor = new THREE.Vector4(0, 0, width, height);
+  let scissorTest = false;
+  const state = { gl: { viewport: viewport.clone(), scissor: scissor.clone(), scissorTest: false }, frame: 0, gpuMs: 10,
+    disjoint: false, drawn: [] as THREE.WebGLRenderTarget[] };
+  type Query = { began: number; ms: number; ended?: number };
+  let active: Query | null = null;
+  const gl = {
+    SCISSOR_BOX, SCISSOR_TEST, QUERY_RESULT_AVAILABLE: 0x8867, QUERY_RESULT: 0x8866, CURRENT_QUERY: 0x8865,
+    isEnabled: (cap: number) => cap === SCISSOR_TEST && state.gl.scissorTest,
+    getParameter: (name: number) => name === SCISSOR_BOX ? Int32Array.from(state.gl.scissor.toArray())
+      : name === GPU_DISJOINT_EXT ? state.disjoint : null,
+    createQuery: (): Query => ({ began: -1, ms: 0 }),
+    beginQuery(_: number, query: Query) { query.began = state.frame; query.ms = state.gpuMs; active = query; },
+    endQuery() { if (active) active.ended = state.frame; active = null; },
+    getQuery: () => active,
+    getQueryParameter: (query: Query, name: number) => name === gl.QUERY_RESULT_AVAILABLE
+      ? query.ended !== undefined && state.frame > query.ended : query.ms * 1e6,
+    deleteQuery() {},
+  };
+  const applyCanvas = () => {
+    state.gl.viewport.copy(viewport).multiplyScalar(pixelRatio).floor();
+    state.gl.scissor.copy(scissor).multiplyScalar(pixelRatio).floor();
+    state.gl.scissorTest = scissorTest;
+  };
+  const vector = (out: THREE.Vector4, x: number | THREE.Vector4, y?: number, w?: number, h?: number) =>
+    typeof x === 'object' ? out.copy(x) : out.set(x, y!, w!, h!);
+  const renderer = {
+    autoClear: true, autoClearColor: true, autoClearDepth: true, autoClearStencil: true, toneMappingExposure: 1,
+    toneMapping: THREE.NoToneMapping, outputColorSpace: THREE.SRGBColorSpace,
+    shadowMap: { enabled: false, autoUpdate: true, needsUpdate: false, render() {} }, xr: { enabled: false },
+    extensions: { has: (name: string) => timer && name === 'EXT_disjoint_timer_query_webgl2', get: () => ({ TIME_ELAPSED_EXT, GPU_DISJOINT_EXT }) },
+    capabilities: { isWebGL2: true }, domElement: undefined,
+    getContext: () => gl,
+    getRenderTarget: () => bound, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+    setRenderTarget(target: THREE.WebGLRenderTarget | null) {
+      bound = target;
+      if (!target) { applyCanvas(); return; }
+      state.gl.viewport.copy(target.viewport); state.gl.scissor.copy(target.scissor); state.gl.scissorTest = target.scissorTest;
+    },
+    getViewport: (out: THREE.Vector4) => out.copy(viewport), getScissor: (out: THREE.Vector4) => out.copy(scissor),
+    getCurrentViewport: (out: THREE.Vector4) => out.copy(state.gl.viewport),
+    setViewport(x: number | THREE.Vector4, y?: number, w?: number, h?: number) {
+      vector(viewport, x, y, w, h); state.gl.viewport.copy(viewport).multiplyScalar(pixelRatio).round();
+    },
+    setScissor(x: number | THREE.Vector4, y?: number, w?: number, h?: number) {
+      vector(scissor, x, y, w, h); state.gl.scissor.copy(scissor).multiplyScalar(pixelRatio).round();
+    },
+    getScissorTest: () => scissorTest,
+    setScissorTest(on: boolean) { scissorTest = on; state.gl.scissorTest = on; },
+    getPixelRatio: () => pixelRatio,
+    getDrawingBufferSize: (out: THREE.Vector2) => out.set(Math.floor(width * pixelRatio), Math.floor(height * pixelRatio)),
+    setDrawingBufferSize(w: number, h: number, ratio: number) { width = w; height = h; pixelRatio = ratio; renderer.setViewport(0, 0, w, h); },
+    getClearColor: (out: THREE.Color) => out.set(0), getClearAlpha: () => 1, setClearColor() {},
+    clear() {}, compileAsync: async () => {},
+    render() { if (bound) state.drawn.push(bound); },
+  };
+  return { renderer: renderer as unknown as THREE.WebGLRenderer, state };
+}
+
+/** The world's linear scale and whether the reflections ran, read from the targets the last frame drew. */
+function rungOf(drawn: readonly THREE.WebGLRenderTarget[], outputWidth: number) {
+  const world = drawn.find(target => target.texture.name === 'SORA real world HDR')!;
+  return { scale: world.viewport.z / outputWidth, reflections: drawn.some(target => target.texture.name === 'SORA real reflection trace buffer') };
+}
+
+test('review 3 #17: a new course (its preparation) and a new output size start the quality ladder at full quality', async t => {
+  const { createRealPass, pipelineOptions } = await loadPass();
+  assert.equal(pipelineOptions.scale, 0, 'players get the ladder');
+  let clock = 1000;
+  t.mock.method(performance, 'now', () => clock);
+  const { renderer, state } = passRenderer();
+  const pass = createRealPass(renderer), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  let size: [number, number] = [1280, 720];
+  const frame = (ms: number) => {
+    clock += ms; state.drawn.length = 0;
+    pass.beginFrame(); pass.render(scene, camera, size[0], size[1], clock / 1000);
+    return rungOf(state.drawn, size[0]);
+  };
+  const toBottom = () => {
+    for (let i = 0; i < 600; i++) frame(40);
+    assert.deepEqual(frame(40), { scale: 0.5, reflections: false }, 'a slow machine ends on the last rung');
+  };
+  try {
+    assert.deepEqual(frame(16), { scale: 1, reflections: true });
+    toBottom();
+    // A cut keeps the rung (it fires on every camera change and progress jump, and the frame costs the same).
+    pass.resetHistory();
+    assert.deepEqual(frame(40), { scale: 0.5, reflections: false }, 'a cut keeps the rung');
+    // A new course: the world prepares its scene (seconds of loading pass on the clock), then draws.
+    clock += 5000;
+    await pass.prepare(scene, camera, size[0], size[1], clock / 1000);
+    assert.deepEqual(frame(16), { scale: 1, reflections: true }, 'the new course starts at full quality');
+    // The load's long gap is no frame interval: frames on budget stay at full quality.
+    for (let i = 0; i < 60; i++) assert.deepEqual(frame(16), { scale: 1, reflections: true });
+    // Same size frame after frame: no reset, so a slow machine still walks down.
+    toBottom();
+    // A new output size: full quality again.
+    size = [1366, 768];
+    assert.deepEqual(frame(40), { scale: 1, reflections: true }, 'a new output size starts at full quality');
+    for (let i = 0; i < 11; i++) assert.equal(frame(16).scale, 1);
+  } finally { pass.dispose(); }
+});
+
+test('review 3 #17: a new course discards the GPU times the old one left queued', async t => {
+  const { createRealPass } = await loadPass();
+  t.mock.method(performance, 'now', () => 0);
+  const { renderer, state } = passRenderer(true);
+  const pass = createRealPass(renderer), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const frame = () => {
+    state.drawn.length = 0; pass.beginFrame(); pass.render(scene, camera, 1280, 720, 0); state.frame++;
+    return rungOf(state.drawn, 1280);
+  };
+  try {
+    // The old course is far over budget on this GPU: its last frames' queries are still queued when the course changes.
+    state.gpuMs = 60;
+    for (let i = 0; i < 400; i++) frame();
+    assert.deepEqual(frame(), { scale: 0.5, reflections: false });
+    await pass.prepare(scene, camera, 1280, 720, 0);
+    // The new course fits: none of the old course's 60 ms frames may count against it.
+    state.gpuMs = 15;
+    for (let i = 0; i < 30; i++) assert.deepEqual(frame(), { scale: 1, reflections: true }, `frame ${i} after the new course`);
+  } finally { pass.dispose(); }
 });

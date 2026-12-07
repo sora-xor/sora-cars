@@ -39,7 +39,7 @@ export interface ScaleController {
   readonly index: number;
   /** Feeds one frame: its interval in ms and, when a timer exists, its GPU ms (null otherwise). Returns the scale. */
   update(frameMs: number, gpuMs: number | null): number;
-  /** Starts again at the top step (a cut, a new course, a resize). */
+  /** Starts again at the top step (the real pass: a scene preparation, a new output size; a cut keeps the step). */
   reset(): void;
 }
 
