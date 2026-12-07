@@ -113,8 +113,10 @@ shadow-casting lights inside an empty render; 0 walks the whole world for a came
 
 Players get `scale: 0`: the controller in `real/scale.ts` walks `QUALITY_LADDER` against a 16.7 ms budget (60 Hz),
 reading the whole WebGL frame's `EXT_disjoint_timer_query_webgl2` GPU time when the browser has it (Chrome, Firefox:
-from `RaceWorld.draw`'s `real.beginFrame()`, before the sky, the local probe and the car layer, to the pass's last
-draw; Codex review 1 #4), frame intervals otherwise (Safari). The ladder's job is holding a 60 Hz frame: 8 ms is the
+from `RaceWorld.draw`'s `real.beginFrame()`, after the frame's CPU placement work and before its first draw (the local
+probe, then the sky, world, cars and post), to the pass's last draw; Codex review 1 #4, review 2 #12; a lost
+context drops the timer until the restored one, frame intervals meanwhile, review 2 #6), frame intervals otherwise
+(Safari). The ladder's job is holding a 60 Hz frame: 8 ms is the
 full-quality design target on the M4 Max, not a downshift threshold, so the thresholds below stay. Automated browsers (`navigator.webdriver`: captures, the perf harness) keep `scale: 1`.
 
 | Rung | World scale (linear, within the 1080p cap) | Reflection steps | Modelled cost |
@@ -139,8 +141,36 @@ full-quality design target on the M4 Max, not a downshift threshold, so the thre
 - The model (`rungCost`: 60% of the frame scales with world pixels, 15% with reflection steps) is a little optimistic:
   on the merged tree at 1080p world 75% saved 1.83 ms of 8.7 ms (about 48% of the frame scales with world pixels), so a
   frame far over budget may take two steps where one was predicted.
-- On an M4 Max the 1080p frame is about 8.7 ms GPU (paired measurement, merged tree 34c12c4d): the ladder stays on
-  rung 1 unless the GPU is shared. It is for slower GPUs and Retina-size canvases.
+- On an M4 Max the 1080p frame is about 8.2-10.5 ms GPU at night in the rain (tokyo:0:0.95, the null floor's medians on
+  the final tree 010a6c67, a loaded machine): the ladder stays on rung 1 unless the GPU is shared. It is for slower GPUs
+  and Retina-size canvases.
+
+### Stage costs (round 26 final)
+
+Paired savings with each stage off, ms GPU, 1080p, tokyo:0:0.95, rain 1 (each run 80 pairs; [95% bootstrap]; load
+average 10-32, so read the intervals, not the medians' second digit). The e35f5b06 columns are the same harness on that
+tree (before B2's grade and veil, the clumped grain, the late scene and the car tiles).
+
+| Stage off | final 010a6c67 | e35f5b06 |
+|---|---|---|
+| post (aa, reflections, bloom, grain, vignette) | 0.99 [0.52, 1.50]; 1.42 [0.59, 1.94] | 1.07 [0.72, 1.35]; 0.95 [0.67, 1.14] |
+| reflections | 0.86 [0.50, 1.40]; 1.06 [-0.08, 1.80] | 0.64 [0.28, 0.97]; 0.83 [0.58, 1.09] |
+| bloom (with B2's veil, which reads it) | 0.46 [0.20, 0.90]; 0.19 [-0.78, 1.32] | 0.12 [-0.13, 0.48]; 0.20 [0.05, 0.35] |
+| world edge filter (aa) | -0.09 [-0.32, 0.36]; -0.38 [-0.81, 0.48] | 0.05 [-0.37, 0.20]; 0.12 [-0.23, 0.32] |
+| car layer (CARS) | 3.95, 4.09, 4.12, 4.57 (one run 5.46) | 3.19, 3.68, 3.93, 3.93 |
+| world at 75% linear | 2.22 [1.42, 2.75]; 3.00 [1.92, 3.34] | 1.95 [1.60, 2.21]; 1.63 [1.41, 2.02] |
+
+Inside the output pass nothing is measurable on its own (final tree, one run): grain and vignette 0.23 [-0.17, 0.59],
+the clumped grain 0.21 [-0.37, 0.39], veil and chroma toe 0.31 [-0.09, 0.62], the ratio-keeping grade 0.03 [-0.34,
+0.58], the late scene's own pass -0.03 [-0.36, 0.51]. Post did not measurably grow since e35f5b06 (the reflections and
+bloom by about 0.2-0.3 ms each at most, inside the intervals). The car layer is the largest stage: drawing the cars
+and people into its cells is about 1.0 of it (0.94 / 1.01 / 1.03; e35f5b06 1.48 / 1.35), their lights 0.64 [0.35,
+0.94]; the other 3 ms are the layer's stages and the pipeline's reads of it, whatever it draws. A static sun map drawn
+again costs 3.38 [2.57, 4.56] ms at tokyo:1:0.9 and 1.56 [0.74, 2.72] at irohazaka-1986:0:0.5 (the frames where it is
+due). At 1440p the real frame's null medians are 9.1-9.3 ms (post 1.67, reflections 1.37, car layer 4.71; world 75%
+saves nothing there, the 1080p world cap already holds it), the pixel picture's 15.0-16.4 ms. Moving night replay at
+100 km/h (tokyo:0:0.25 to 0.35, 1515 frames): GPU median 9.93, p95 17.57, 5.9% over 16.7 ms, CPU median 4.40 (load
+15). Evidence: `output/r26/pipeline/final5/perf/`.
 
 ## CPU
 
