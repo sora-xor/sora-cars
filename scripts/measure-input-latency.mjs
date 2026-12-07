@@ -11,7 +11,8 @@
 // (and the whole tick); how long the steering was held in the simulation against how long the key was held; and taps
 // that never reached a tick. Several builds are compared in interleaved sessions (A B, B A, ...) at each frame rate.
 // handledDelay is how long the browser took to hand the key event to the page (busy main thread, CDP delivery): it
-// is the same for any build, so the game's own part of a delay is that delay less handledDelay.
+// is the same for any build, so the game's own part of a delay is that delay less handledDelay. releaseDelay is the
+// same for the key's release: a release handed over late lengthens the press in any build.
 //
 //   INPUT_LATENCY_BUILDS=before=http://127.0.0.1:5311,after=http://127.0.0.1:5312 \
 //   INPUT_LATENCY_FPS=60,30,20,15,10 INPUT_LATENCY_MODE=arcade INPUT_LATENCY_PRESSES=40 node scripts/measure-input-latency.mjs
@@ -170,7 +171,7 @@ export function analyse(log) {
     const window = ticks.filter(tick => tick.frame.now > down.handled && (!next || tick.frame.now <= next.handled));
     const first = window.find(tick => tick.bits & bit);
     const held = up.t - down.t;
-    if (!first) { rows.push({ code: down.code, held, lost: true, handledDelay: down.handled - down.t }); continue; }
+    if (!first) { rows.push({ code: down.code, held, lost: true, handledDelay: down.handled - down.t, releaseDelay: up.handled - up.t }); continue; }
     let run = 0; for (let k = first.tick; byTick.get(k) && byTick.get(k).bits & bit; k++) run++;
     const after = draws.filter(draw => draw.frame.now >= first.frame.now);
     let pictureAny = null, pictureTick = null;
@@ -180,7 +181,7 @@ export function analyse(log) {
       if (pictureTick === null && rep >= first.tick - 1e-6) { pictureTick = draw.frame.now - down.t; break; }
     }
     rows.push({ code: down.code, held, lost: false, tick: first.tick, ticks: run, simulatedMs: run * 1000 / 30, errorMs: run * 1000 / 30 - held,
-      tickDelay: first.frame.now - down.t, pictureAny, pictureTick, handledDelay: down.handled - down.t });
+      tickDelay: first.frame.now - down.t, pictureAny, pictureTick, handledDelay: down.handled - down.t, releaseDelay: up.handled - up.t });
   }
   // Frame pacing while the presses ran (from the first steering press).
   const from = steering.length ? steering[0].t - 500 : -Infinity;
