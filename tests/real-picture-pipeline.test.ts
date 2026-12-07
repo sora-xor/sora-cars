@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
+import { runnerImport } from 'vite';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
 import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, reprojectUv, shadowUnlit } from '../src/game/three/real/pass-math';
@@ -224,3 +226,29 @@ test('grain: the tile is clumped (2-3 px), unit variance per channel, the channe
   for (let y = 0; y < size; y++) { seam += r[y * size + size - 1]! * r[y * size]!; inner += r[y * size + 10]! * r[y * size + 11]!; }
   assert.ok(Math.abs(seam / size - inner / size) < 0.2, `seam ${seam / size} inner ${inner / size}`);
 });
+
+test('a race world that failed to build is built again when the picture family changes (review 2 #5)', async t => {
+  // world.ts loads through Vite (its asset URLs); in node every build fails (no document), as a failed rebuild does in a
+  // browser. Switching from a failed picture family back to one that may build must try again, not keep the null.
+  const { module: { getRaceWorld, setPicture } } = await runnerImport<typeof import('./helpers/race-world-entry')>(
+    fileURLToPath(new URL('./helpers/race-world-entry.ts', import.meta.url)));
+  const warn = t.mock.method(console, 'warn', () => {});
+  const attempts = () => warn.mock.calls.filter(call => String(call.arguments[0]).startsWith('3D renderer unavailable')).length;
+  const canvas = { dataset: {} } as unknown as HTMLCanvasElement;
+  setPicture('real');
+  assert.equal(getRaceWorld(canvas), null);
+  assert.equal(attempts(), 1);
+  assert.equal(canvas.dataset.renderer, 'canvas-compatibility');
+  getRaceWorld(canvas);
+  assert.equal(attempts(), 1, 'the same family: the failure stands (no new build every frame)');
+  setPicture('pixel');
+  getRaceWorld(canvas);
+  assert.equal(attempts(), 2, 'another family: built again');
+  setPicture('clean');
+  getRaceWorld(canvas);
+  assert.equal(attempts(), 2, 'clean is pixel\'s family');
+  setPicture('real');
+  getRaceWorld(canvas);
+  assert.equal(attempts(), 3, 'back to the real picture: built again');
+});
+

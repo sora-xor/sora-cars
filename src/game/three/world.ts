@@ -488,6 +488,8 @@ const ARCADE_MOODS: readonly RaceMood[] = [
 const TOKYO_MOOD: RaceMood = { daylight: null, night: 'city', stars: 1.5, sunTurn: SUNRISE_TURN, damp: DAMP_ROAD_WETNESS,
   lamp: new THREE.Color('#ffb065'), lampIntensity: 620, lampCone: LAMP_POOL };
 const worlds = new WeakMap<HTMLCanvasElement, RaceWorld | null>();
+/** The picture family (real or not) a canvas's world last failed to build for: its cached null stands for that one. */
+const failedFamilies = new WeakMap<HTMLCanvasElement, boolean>();
 const streetCourses = new WeakMap<CompiledStreetTrack, Course>();
 const summerStreetCourses = new WeakMap<CompiledStreetTrack, Course>();
 const streetscapes = new WeakMap<Course, StreetscapeLayout>();
@@ -2651,9 +2653,15 @@ export function getRaceWorld(canvas: HTMLCanvasElement): RaceWorld | null {
   // Round 26 (Codex review #3): materials, road, city, light rig and warm-up are built for one picture family; a
   // Settings change across real and not real gets a fresh world on the same canvas (as a fresh load would).
   if (cached && cached.realPicture !== isRealPicture()) { cached.dispose(); worlds.delete(canvas); }
+  // Round 26 review 2 #5: a world that failed to build for one family is built again for the other (switching back to
+  // a family that built before must not keep the compatibility renderer); for the same family the failure stands.
+  else if (cached === null && failedFamilies.get(canvas) !== isRealPicture()) worlds.delete(canvas);
   else if (worlds.has(canvas)) return cached!;
   let world: RaceWorld | null = null;
-  try { world = new RaceWorld(canvas); }
-  catch (error) { console.warn('3D renderer unavailable; using the compatibility renderer.', error); canvas.dataset.renderer = 'canvas-compatibility'; }
+  try { world = new RaceWorld(canvas); failedFamilies.delete(canvas); }
+  catch (error) {
+    console.warn('3D renderer unavailable; using the compatibility renderer.', error); canvas.dataset.renderer = 'canvas-compatibility';
+    failedFamilies.set(canvas, isRealPicture());
+  }
   worlds.set(canvas, world); return world;
 }
