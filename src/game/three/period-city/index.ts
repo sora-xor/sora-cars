@@ -16,7 +16,7 @@ import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
 import { PeriodSkyline, snowLineCut, type PeriodDistant } from './skyline';
-import { buildStreet } from './street';
+import { buildStreet, streetCrossings } from './street';
 import { setAutumnFoliage } from '../autumn-foliage';
 import { floraMeshes } from './flora';
 
@@ -225,6 +225,8 @@ export class PeriodCity {
   set maxTextureSize(texels: number) { this.people.maxTextureSize = texels; }
   /** Scene pixels to an art cell while the pixel-art pass draws (0 otherwise), for the sprites' cell-by-cell sampling. */
   setArtCell(pixels: number): void { this.people.setArtCell(pixels); }
+  /** The zebra crossings' progress (m), for the real picture's road paint (real/road.ts). */
+  zebraCrossings(): readonly number[] { return this.layout ? streetCrossings(this.layout) : []; }
   /** The moat water, so the race can give it the road's specular ceilings. */
   get water(): THREE.MeshStandardMaterial { return this.materials.water as THREE.MeshStandardMaterial; }
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { soraStripTexture } from '../sora-emblem';
+import { isRealPicture } from '../graphics';
 import { hashInts, poseAt, seeded, type PeriodCityLayout, type PeriodDistrict, type PeriodLot } from './layout';
 import { neonAtlasTexture, neonPrint, NEON_COUNTS, SORA_NOBORI } from './signs';
 
@@ -48,11 +49,13 @@ function airship(print: THREE.Texture, materials: THREE.Material[]): { group: TH
   const radius = (x: number) => 7.4 * Math.sqrt(Math.max(0, 1 - ((x - 3) / (x > 3 ? 28 : 34)) ** 2));
   const profile = Array.from({ length: 33 }, (_, i) => { const x = -31 + 62 * i / 32; return new THREE.Vector2(radius(x), x); });
   const hull = new THREE.LatheGeometry(profile, 28); hull.rotateZ(-Math.PI / 2);
-  const envelope = new THREE.MeshStandardMaterial({ color: '#eeece6', roughness: .55, metalness: .05, fog: false });
-  const red = new THREE.MeshStandardMaterial({ color: '#c8312b', roughness: .6, side: THREE.DoubleSide, fog: false });
-  const grey = new THREE.MeshStandardMaterial({ color: '#4a4c54', roughness: .5, metalness: .4, fog: false });
-  const prints = new THREE.MeshStandardMaterial({ map: print, emissiveMap: print, emissive: '#ffffff', emissiveIntensity: 0, roughness: .6, fog: false });
-  const windows = new THREE.MeshBasicMaterial({ color: '#ffd9a0', fog: false });
+  // The real picture's air (round 26, LIGHT) hazes the airship as it does the far towers; the painted pictures keep it clear.
+  const fog = isRealPicture();
+  const envelope = new THREE.MeshStandardMaterial({ color: '#eeece6', roughness: .55, metalness: .05, fog });
+  const red = new THREE.MeshStandardMaterial({ color: '#c8312b', roughness: .6, side: THREE.DoubleSide, fog });
+  const grey = new THREE.MeshStandardMaterial({ color: '#4a4c54', roughness: .5, metalness: .4, fog });
+  const prints = new THREE.MeshStandardMaterial({ map: print, emissiveMap: print, emissive: '#ffffff', emissiveIntensity: 0, roughness: .6, fog });
+  const windows = new THREE.MeshBasicMaterial({ color: '#ffd9a0', fog });
   materials.push(envelope, red, grey, prints, windows);
   group.add(new THREE.Mesh(hull, envelope));
   // The print on each flank: a patch of the envelope 34 m long, reading left to right from either side.

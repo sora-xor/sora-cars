@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { CARS_DEFAULTS, carLayerGrid, cellAt, gridClipAffine, lampRadiance, snapShift } from '../src/game/three/real/car-layer';
+
+// The real picture's car layer (round 26, CARS): square cells of whole output pixels, a grid anchored at the output's
+// top-left, the player's car held on a fixed sub-cell phase, and lamp radiance that is real light.
+
+test('the layer grid has square whole-pixel cells near the requested rows', () => {
+  for (const [w, h, rows, cell] of [[1672, 941, 345, 3], [1920, 1080, 345, 3], [2560, 1440, 345, 4], [3840, 2160, 345, 6],
+    [1672, 941, 470, 2], [3344, 1882, 400, 5], [390, 844, 345, 1], [1, 1, 345, 1]] as const) {
+    const grid = carLayerGrid(w, h, rows);
+    assert.equal(grid.cell, cell, `${w}x${h} at ${rows} rows`);
+    assert.equal(grid.cellWidth, grid.cell); assert.equal(grid.cellHeight, grid.cell);
+    assert.ok(Number.isInteger(grid.cell) && grid.cell >= 1);
+    // The grid covers the output and runs past it by less than one cell.
+    assert.ok(grid.outputWidth >= w && grid.outputWidth - w < grid.cell);
+    assert.ok(grid.outputHeight >= h && grid.outputHeight - h < grid.cell);
+    assert.equal(grid.outputWidth, grid.artWidth * grid.cell);
+    assert.equal(grid.sceneWidth, grid.artWidth * grid.supersample);
+    assert.equal(grid.sceneHeight, grid.artHeight * grid.supersample);
+  }
+  assert.equal(carLayerGrid(1672, 941).cell, 3, 'the default is the target\'s ~1/345 of the frame height');
+  assert.equal(carLayerGrid(NaN, Infinity).cell, 1, 'non-finite sizes fall back to one pixel');
+  assert.equal(carLayerGrid(1920, 1080, 345, 9).supersample, 4, 'the supersample is capped');
+  assert.equal(CARS_DEFAULTS.gridRows, 345);
+});
+
+test('a snapped point lands on its cell centre, never more than half a cell away', () => {
+  for (const cell of [1, 2, 3, 4, 6]) {
+    for (let x = -10; x < 40; x += 0.37) {
+      const shift = snapShift(x, cell);
+      assert.ok(Math.abs(shift) <= cell / 2 + 1e-9);
+      const snapped = x + shift;
+      assert.ok(Math.abs((snapped / cell) % 1 - 0.5) < 1e-9 || Math.abs((snapped / cell) % 1 + 0.5) < 1e-9, `${x} at cell ${cell}`);
+    }
+  }
+  // Within one cell the snapped position does not move (no crawl), and it steps one whole cell at the border.
+  assert.equal(10 + snapShift(10, 3), 10.5); assert.equal(11.9 + snapShift(11.9, 3), 10.5);
+  assert.equal(12 + snapShift(12, 3), 13.5);
+  assert.equal(snapShift(NaN, 3), 0); assert.equal(snapShift(5, 0), 0);
+});
+
+test('the clip affine maps the output into the top-left of the grid extent', () => {
+  const grid = carLayerGrid(1672, 941);
+  const a = gridClipAffine(1672, 941, grid);
+  const toGrid = (ndc: number, s: number, t: number) => ndc * s + t;
+  const gw = grid.artWidth * grid.cell, gh = grid.artHeight * grid.cell;
+  // Output left edge -> grid left edge; output right edge -> grid pixel 1672.
+  assert.ok(Math.abs(toGrid(-1, a.sx, a.tx) - -1) < 1e-12);
+  assert.ok(Math.abs((toGrid(1, a.sx, a.tx) + 1) / 2 * gw - 1672) < 1e-9);
+  // Output top -> grid top; output bottom -> grid pixel (gh - 941) from the bottom.
+  assert.ok(Math.abs(toGrid(1, a.sy, a.ty) - 1) < 1e-12);
+  assert.ok(Math.abs((toGrid(-1, a.sy, a.ty) + 1) / 2 * gh - (gh - 941)) < 1e-9);
+  // A shift moves the image by that many output pixels.
+  const shifted = gridClipAffine(1672, 941, grid, 1.25, -0.5);
+  assert.ok(Math.abs(((toGrid(0, shifted.sx, shifted.tx) - toGrid(0, a.sx, a.tx)) / 2) * gw - 1.25) < 1e-9);
+  assert.ok(Math.abs(((toGrid(0, shifted.sy, shifted.ty) - toGrid(0, a.sy, a.ty)) / 2) * gh + 0.5) < 1e-9);
+  // Composite lookup: the output's top-left pixel is the grid's top-left cell; the bottom row may be a partial cell.
+  assert.deepEqual(cellAt(0.5, 940.5, 941, grid), [0, grid.artHeight - 1]);
+  assert.deepEqual(cellAt(1671.5, 0.5, 941, grid), [grid.artWidth - 1, 0]);
+  // The cell the projection puts a point in is the cell the composite reads at that point.
+  const m = new THREE.Matrix4().set(a.sx, 0, 0, a.tx, 0, a.sy, 0, a.ty, 0, 0, 1, 0, 0, 0, 0, 1);
+  for (const [x, y] of [[100.5, 200.5], [1000.5, 900.5], [3.5, 1.5]]) {
+    const ndc = new THREE.Vector4(x / 1672 * 2 - 1, y / 941 * 2 - 1, 0, 1).applyMatrix4(m);
+    const gx = (ndc.x + 1) / 2 * gw, gy = (ndc.y + 1) / 2 * gh;
+    assert.deepEqual([Math.floor(gx / grid.cell), Math.floor(gy / grid.cell)], cellAt(x, y, 941, grid));
+  }
+});
+
+test('lamp radiance: brighter under braking and at night, a red lens by day, never negative', () => {
+  const night = lampRadiance(1, 0), brake = lampRadiance(1, 1), day = lampRadiance(0, 0), dayBrake = lampRadiance(0, 1);
+  assert.equal(night, CARS_DEFAULTS.lampTail);
+  assert.equal(brake, CARS_DEFAULTS.lampBrake);
+  assert.ok(brake > 3 * night, 'a brake lamp reads at a glance against a tail lamp');
+  assert.ok(day < night && day > 0);
+  assert.ok(dayBrake > day && dayBrake < brake);
+  for (let n = 0; n <= 1; n += .25) for (let b = 0; b <= 1; b += .25) {
+    assert.ok(lampRadiance(n, b) >= lampRadiance(n, 0));
+    assert.ok(lampRadiance(n, b) >= 0);
+  }
+  assert.equal(lampRadiance(NaN, NaN), lampRadiance(0, 0));
+  assert.equal(lampRadiance(1, 1, { lampTail: 6, lampBrake: 2, lampDay: .5 }), 6, 'a brake level below the tail level keeps the tail');
+});
