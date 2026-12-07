@@ -157,7 +157,7 @@ export class RealLighting {
   /** The fog the air replaced (world.ts's FogExp2), put back by `release`. */
   private replacedFog: THREE.Scene['fog'] | undefined;
   private readonly rainLights: RainLight[] = Array.from({ length: RAIN_LIGHTS }, () => ({ position: new THREE.Vector3(), colour: new THREE.Color(), intensity: 0,
-    direction: new THREE.Vector3(0, -1, 0), cone: -1 }));
+    direction: new THREE.Vector3(0, -1, 0), cone: -1, skirt: 0, outer: 1 }));
   private rainLightCount = 0;
   private readonly rainAmbient = new THREE.Color();
   private readonly wind = new THREE.Vector3();
@@ -297,15 +297,18 @@ export class RealLighting {
     const lamp = (i: number) => {
       // A batwing luminaire (lampFloor > 0) shines down and out, a little above the horizontal at most.
       rl[n]!.position.copy(targets.lampHeads[i]!); set(rl[n]!.colour, frame.lampColour); rl[n]!.intensity = lampIntensity;
-      // The cone the pool is lit by (a little past its edge, as a spot's), so the drizzle shows as the light's cone.
-      rl[n]!.direction.set(0, -1, 0); rl[n]!.cone = cone > 0 ? Math.cos(Math.min(cone * 1.15, Math.PI)) : LAMP_CONE; n++;
+      // The cone the pool is lit by (a little past its edge, as a spot's), so the drizzle shows brightest in the light's
+      // cone, and the skirt round it at its share (to the middle of its cut-off).
+      rl[n]!.direction.set(0, -1, 0); rl[n]!.cone = cone > 0 ? Math.cos(Math.min(cone * 1.15, Math.PI)) : LAMP_CONE;
+      rl[n]!.skirt = cone > 0 ? -Math.min(streetLampProfile.value.x, 0) : 0;
+      rl[n]!.outer = (streetLampProfile.value.z + streetLampProfile.value.w) / 2; n++;
     };
     const spot = (light: THREE.SpotLight) => {
       if (n >= rl.length || !(light.intensity > 0) || !light.visible) return;
       rl[n]!.position.copy(light.position); rl[n]!.colour.copy(light.color); rl[n]!.intensity = light.intensity;
       // A spot light's own beam (a head lamp lights nothing behind its housing), a little past its cone's edge.
       rl[n]!.direction.subVectors(light.target.position, light.position).normalize();
-      rl[n]!.cone = Math.cos(Math.min(light.angle * 1.15, Math.PI));
+      rl[n]!.cone = Math.cos(Math.min(light.angle * 1.15, Math.PI)); rl[n]!.skirt = 0;
       n++;
     };
     const lamps = lampIntensity > 0 ? Math.min(targets.lampHeads.length, RAIN_LAMPS) : 0, first = Math.min(lamps, RAIN_BOX_LAMPS);

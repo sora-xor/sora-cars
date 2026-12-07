@@ -55,9 +55,13 @@ export function rainRepresentation(density = RAIN_DENSITY, drops = RAIN_DROPS): 
 
 /**
  * A light the rain catches: position, colour, intensity (cd) and its beam: `direction` (unit, where it shines) and
- * `cone` the cosine of its half-angle (-1 lights every direction). Drops outside the beam take nothing from it.
+ * `cone` the cosine of its half-angle (-1 lights every direction), and optionally a skirt round it: `skirt` its share of
+ * the intensity out to `outer` (cosine; a street lamp's skirt, street-pools.ts). Drops outside both take nothing.
  */
-export interface RainLight { position: THREE.Vector3; colour: THREE.Color; intensity: number; direction: THREE.Vector3; cone: number }
+export interface RainLight {
+  position: THREE.Vector3; colour: THREE.Color; intensity: number; direction: THREE.Vector3; cone: number;
+  skirt?: number; outer?: number;
+}
 
 export class RealRain {
   readonly mesh: THREE.Mesh;
@@ -65,6 +69,7 @@ export class RealRain {
   private readonly lights = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector4());
   private readonly colours = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector3());
   private readonly beams = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector4(0, -1, 0, -1));
+  private readonly skirts = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector2(0, 1));
   readonly uniforms = {
     rainCentre: { value: new THREE.Vector3() },
     rainForward: { value: new THREE.Vector3(0, 0, -1) },
@@ -80,6 +85,7 @@ export class RealRain {
     rainLights: { value: this.lights },
     rainLightColours: { value: this.colours },
     rainLightBeams: { value: this.beams },
+    rainLightSkirts: { value: this.skirts },
     rainLightCount: { value: 0 },
     rainAmbient: { value: new THREE.Color() },
     rainFog: { value: 0 },
@@ -125,6 +131,7 @@ export class RealRain {
         uniform vec4 rainLights[${RAIN_LIGHTS}];
         uniform vec3 rainLightColours[${RAIN_LIGHTS}];
         uniform vec4 rainLightBeams[${RAIN_LIGHTS}];
+        uniform vec2 rainLightSkirts[${RAIN_LIGHTS}];
         uniform vec3 rainWind;
         uniform int rainLightCount;
         uniform vec3 rainAmbient;
@@ -184,7 +191,9 @@ export class RealRain {
             vec3 l = to / max(d, 1e-3);
             // Inside the light's beam only (a head lamp lights nothing behind its housing).
             vec4 beam = rainLightBeams[i];
-            float inBeam = smoothstep(beam.w - .05, beam.w + .05, dot(-l, beam.xyz));
+            float along = dot(-l, beam.xyz);
+            vec2 skirt = rainLightSkirts[i];
+            float inBeam = max(smoothstep(beam.w - .05, beam.w + .05, along), skirt.x * smoothstep(skirt.y - .05, skirt.y + .05, along));
             float phase = .0406 / pow(1.49 - 1.4 * dot(l, view), 1.5);
             light += rainLightColours[i] * (rainLights[i].w / max(d * d, .25) * phase * inBeam);
           }
@@ -251,6 +260,7 @@ export class RealRain {
       this.lights[count]!.set(light.position.x, light.position.y, light.position.z, light.intensity);
       this.colours[count]!.set(light.colour.r, light.colour.g, light.colour.b);
       this.beams[count]!.set(light.direction.x, light.direction.y, light.direction.z, light.cone);
+      this.skirts[count]!.set(light.skirt ?? 0, light.outer ?? 1);
       count++;
     }
     u.rainLightCount.value = count;
