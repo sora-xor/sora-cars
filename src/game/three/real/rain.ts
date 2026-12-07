@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { REAL_LATE_LAYER } from './late';
 
 /**
- * Rain you can see (round 26, LIGHT): falling drops in the space between things, as a photograph at about 1/60 s
+ * Rain you can see (round 26, LIGHT): falling drops in the space between things, as a photograph at 1/250 s
  * records them: each drop a fine streak along its motion RELATIVE TO THE CAMERA during the exposure (so the streaks lean
  * with the wind and with the car's speed), as thin as the drop is (under a pixel far away, its energy kept by coverage),
  * and only as bright as the light it scatters. A drop is lit by the lamps and shop fronts near it, most strongly when the
@@ -20,21 +20,27 @@ import { REAL_LATE_LAYER } from './late';
  * Cost: one draw, up to RAIN_DROPS instances (8 vertices of work each incl. the light loop over RAIN_LIGHTS), fragment
  * work only on the streaks' few pixels.
  */
-export const RAIN_DROPS = 3000;
+export const RAIN_DROPS = 8000;
 export const RAIN_LIGHTS = 16;
 /**
  * The boxes (m): near streaks, the street's middle distance, the far rain in front of the towers, and the boxes round
  * each of the first LIGHT_BOXES lights. Each depth band's box is centred AHEAD by that share of its own size.
  */
 const BANDS = [9, 26, 70, 5] as const;
-const BAND_SHARE = [0.22, 0.3, 0.18, 0.3] as const;
+const BAND_SHARE = [0.24, 0.28, 0.13, 0.35] as const;
 const BAND_AHEAD = 0.42;
-export const LIGHT_BOXES = 8;
+export const LIGHT_BOXES = 12;
 /**
  * The rain's density in drawn-drop terms (visible drops per cubic metre; heavy rain carries a few hundred of all sizes),
  * and the most drops one drawn streak may stand for (the middle and far bands reach it; beyond it the rain is the haze's).
  */
 export const RAIN_DENSITY = 5, RAIN_REPRESENTATION_CAP = 60;
+/**
+ * The exposure the streaks are drawn with (s). A press photographer's 1/250 s freezes heavy rain into many short bright
+ * strokes (the target); 1/90 s drew few long thin lines. The drop's light is the same either way (coverage): shorter
+ * streaks are brighter per pixel.
+ */
+export const RAIN_SHUTTER = 1 / 250;
 
 /** How many drops of the rain's density one drawn drop of each box stands for (its volume over its drawn drops). */
 export function rainRepresentation(density = RAIN_DENSITY, drops = RAIN_DROPS): [number, number, number, number] {
@@ -64,7 +70,7 @@ export class RealRain {
     rainTime: { value: 0 },
     rainFall: { value: new THREE.Vector3(0, -8.5, 0) },
     rainCameraVelocity: { value: new THREE.Vector3() },
-    rainShutter: { value: 1 / 90 },
+    rainShutter: { value: RAIN_SHUTTER },
     rainBox: { value: new THREE.Vector4(...BANDS) },
     rainAmount: { value: 0 },
     rainViewport: { value: new THREE.Vector2(1920, 1080) },

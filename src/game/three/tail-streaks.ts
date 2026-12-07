@@ -2,8 +2,7 @@ import * as THREE from 'three';
 import type { CarModel } from './car';
 import { isRealPicture } from './graphics';
 import { pavingUniforms } from './paving-joints';
-import { carLayerInputs, carsOptions, lampRadiance, realSsrStrength, ssrLampCarry } from './real/car-layer';
-import { realFrame } from './real/frame';
+import { carLayerInputs, carsOptions, lampRadiance } from './real/car-layer';
 import { REAL_LATE_LAYER } from './real/late';
 import { REAL_GROUND_GLSL, shareRealGroundUniforms } from './real/road-glsl';
 
@@ -55,20 +54,16 @@ export function tailFacingFade(facing: number): number {
 
 /**
  * Round 26 (the real picture): a tail lamp's reflection's peak radiance (scene-linear), the lamp's own radiance
- * (real/car-layer.ts lampRadiance) times the wet road's reflectance toward a low camera (`streakReflect`) and the
- * `streaks` gain, less the share the pipeline's screen-space reflections already carry (`ssrCarry`, real/car-layer.ts
- * ssrLampCarry, trusted by `streakSsr`): never both at full strength. A smoked lens is dimmer. Pure.
+ * (real/car-layer.ts lampRadiance) times the wet film's reflectance at its mirror point (`streakReflect`) and the
+ * `streaks` gain; a smoked lens is dimmer. The streak owns the lamps' light on the film (the trace mirrors the lens's
+ * finished colour only, cars.lampReflect 0); cars.streakAlpha 1 is PIPELINE's rule instead (x DST_ALPHA). Pure.
  */
 export function realStreakGain(night: number, braking: boolean, smoked: boolean,
-  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakSsr'> = carsOptions,
-  ssrCarry = 0): number {
-  const carried = THREE.MathUtils.clamp((Number.isFinite(ssrCarry) ? ssrCarry : 0) * Math.max(0, options.streakSsr), 0, 1);
-  const share = Math.max(0, options.streaks) * Math.max(0, options.streakReflect) * (1 - carried);
-  return lampRadiance(night, braking ? 1 : 0, options) * share * (smoked ? TAIL_REFLECT.smoked : 1);
+  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect'> = carsOptions): number {
+  return lampRadiance(night, braking ? 1 : 0, options) * Math.max(0, options.streaks) * Math.max(0, options.streakReflect)
+    * (smoked ? TAIL_REFLECT.smoked : 1);
 }
 
-/** Round 26: the rear lens's own height (m), for its size on screen. */
-const LENS_HEIGHT = .14;
 /** Round 26: the streak tints (instance colour g: 0 red, 1 white). */
 const TAIL_TINT = new THREE.Color(1, 0, 0), HEAD_TINT = new THREE.Color(1, 1, 1), NO_TINT = new THREE.Color(1, 1, 1);
 
@@ -129,13 +124,12 @@ export function measureLampMounts(object: THREE.Object3D): { tail: LampMount; he
 }
 
 /**
- * Round 26: the tail lamps' glow in the rain (the real picture's late layer, after the pixel cars): a soft red halo
- * around each lit lens, its radius (m), how far it sits in front of the lens toward the camera (m, so the car's own
- * depth never hides it), and little light over the lens itself (the drawn cells stay readable).
+ * Round 26: the tail lamps' glow in the rain (the real picture's late layer, after the pixel cars): a tight soft red
+ * halo hugging each lit lens, wider than tall as a lamp is (half sizes in m), how far it sits in front of the lens toward
+ * the camera (m, so the car's own depth never hides it), and dark over the lens itself (the drawn cells stay readable).
+ * The m2a frame's .6 m halo covered the whole lower rear of the car in red haze.
  */
-const GLOW = { radius: .6, toward: .35 } as const;
-/** Round 26: how far (m) a real streak's plane reaches past its lens's half width on either side (room for the lobe). */
-const REAL_SPREAD = .55;
+const GLOW = { width: .34, height: .17, toward: .35 } as const;
 const GLOW_VERTEX = /* glsl */ `
 varying vec2 vQuad;
 varying float vGain;
@@ -144,7 +138,7 @@ void main() {
   vGain = length(instanceMatrix[0].xyz);
   vQuad = position.xy * 2.;
   vec4 centre = modelViewMatrix * vec4(instanceMatrix[3].xyz, 1.);
-  centre.xy += position.xy * ${(GLOW.radius * 2).toFixed(3)};
+  centre.xy += position.xy * vec2(${(GLOW.width * 2).toFixed(3)}, ${(GLOW.height * 2).toFixed(3)});
   gl_Position = projectionMatrix * centre;
 }`;
 const GLOW_FRAGMENT = /* glsl */ `
@@ -152,9 +146,11 @@ varying vec2 vQuad;
 varying float vGain;
 void main() {
   float r2 = dot(vQuad, vQuad);
-  float glow = max(exp(-r2 * 3.5) - .55 * exp(-r2 * 30.), 0.) * (1. - smoothstep(.8, 1., r2));
-  gl_FragColor = vec4(vec3(1., .07, .04) * vGain * glow, 1.);
+  float glow = max(exp(-r2 * 4.) - .7 * exp(-r2 * 14.), 0.) * (1. - smoothstep(.75, 1., r2));
+  gl_FragColor = vec4(vec3(1., .05, .03) * vGain * glow, 1.);
 }`;
+/** Round 26: how far (m) a real streak's plane reaches past its lens's half width on either side (room for the lobe). */
+const REAL_SPREAD = .55;
 
 /**
  * Round 26 (after Codex's m1b review): the real picture's lamp reflection, smooth (no art cells), as the wet film
@@ -183,7 +179,8 @@ const REAL_STREAK = /* glsl */ `{
 #ifdef USE_COLOR
           tint = mix(tint, mix(vec3(1., .86, .66), vec3(1., .96, .88), hot), vColor.g);
 #endif
-          gl_FragColor = vec4(tint * vStreakGain * (lobe + spill) * ends, opacity);
+          // Added on the late layer (cars.streakAlpha 1: x DST_ALPHA, the frame's alpha 1 - the receiver's car share).
+          gl_FragColor = vec4(tint * vStreakGain * (lobe + spill) * ends * opacity, 1.);
           return;
         }`;
 
@@ -211,10 +208,9 @@ export class TailStreaks {
   private readonly rear = new THREE.Vector3();
   private readonly toCamera = new THREE.Vector3();
   private readonly lens = new THREE.Vector3();
-  /** Round 26: the lens in view and clip space for ssrCarry (never `lens`, which the streak's instance takes). */
-  private readonly carried = new THREE.Vector3();
   /** Round 26: the real picture's smooth streaks (follows the picture: a race world outlives a switch of picture). */
   private real: boolean;
+  private alpha = false;
   /** Round 26: each car's measured lamp mounts (measureLampMounts), once per car group. */
   private readonly mounts = new WeakMap<THREE.Object3D, { tail: LampMount; head: LampMount }>();
   /** Round 26: each real streak's lens (world xyz, projected half width), per instance. */
@@ -238,7 +234,7 @@ export class TailStreaks {
       blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.material.name = 'Wet-road tail lamp streaks';
     // Round 26 (the real picture; update() follows a switch of picture): a light mirrored in wet asphalt as a photograph shows it,
-    // smooth HDR radiance added to the world pass without touching its alpha (the real picture's gloss channel).
+    // smooth HDR radiance on the late layer x the frame's alpha (1 - the receiver's car share: PIPELINE's lamp rule).
     this.real = isRealPicture();
     this.applyPicture();
     this.material.onBeforeCompile = shader => {
@@ -395,6 +391,7 @@ void main() {`);
     this.mesh.name = 'Wet-road tail lamp streaks';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.layers.set(this.real ? REAL_LATE_LAYER : 0);
     // Round 26: the lamps' glow, a child on the real picture's late layer (no other pass draws that layer).
     this.glow = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
       name: 'SORA real tail lamp glow', vertexShader: GLOW_VERTEX, fragmentShader: GLOW_FRAGMENT,
@@ -410,13 +407,20 @@ void main() {`);
   }
 
   /**
-   * Round 26: the real picture adds the smooth HDR streak without touching the world's gloss alpha; the other pictures
-   * keep their additive streak and their programs exactly (a separate program cache key).
+   * Round 26: the real picture adds the smooth HDR streak without touching the frame's alpha; the other pictures keep
+   * their additive streak and their programs exactly (a separate program cache key). The streak owns the lamps' light
+   * on the film: PIPELINE's rule (x DST_ALPHA, 1 - the receiver's car share, cars.streakAlpha 1) erased it across the
+   * car's whole mirror image, the band from the bumper down where the lamps mirror (m3a: the tracks detached from the
+   * cars, red pools at the foot of the frame), since the share counts any hit on the car, its bumper and undertray too.
    */
   private applyPicture(): void {
+    this.alpha = this.real && carsOptions.streakAlpha > 0;
     if (this.real) Object.assign(this.material, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-      blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+      blendSrc: this.alpha ? THREE.DstAlphaFactor : THREE.OneFactor, blendDst: THREE.OneFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
     else this.material.blending = THREE.AdditiveBlending;
+    // PIPELINE's lamp rule: on the late layer, after the reflections, before rain and spray (renderOrder 1 < 2, 20).
+    this.mesh?.layers.set(this.real ? REAL_LATE_LAYER : 0);
   }
 
   /** Scene pixels per art cell while the pixel-art renderer draws, 0 otherwise. */
@@ -431,21 +435,6 @@ void main() {`);
   /** Round 25 (carTailReflect): 1 the lens-wide reflection, faded by facing and lit by brake and lens; 0 as before. */
   setLook(look: number): void { this.lookUniform.value = look > 0 ? 1 : 0; }
   get look(): number { return this.lookUniform.value; }
-
-  /**
-   * Round 26: how much of a rear lens's mirror image (car `matrix`, `side` -1/1) the pipeline's screen-space reflections
-   * carry themselves: an on-screen lens big enough to trace (real/car-layer.ts ssrLampCarry).
-   */
-  private ssrCarry(matrix: THREE.Matrix4, side: number, mount: LampMount): number {
-    const ssr = realSsrStrength(), view = realFrame.camera, height = carLayerInputs.outputHeight;
-    if (ssr <= 0 || !view || height <= 0) return 0;
-    this.carried.set(side * mount.x, mount.y, mount.z).applyMatrix4(matrix).applyMatrix4(view.matrixWorldInverse);
-    const distance = -this.carried.z;
-    if (distance <= .1) return 0;
-    this.carried.applyMatrix4(view.projectionMatrix);
-    const pixels = LENS_HEIGHT * view.projectionMatrix.elements[5]! * height / 2 / distance;
-    return ssrLampCarry(pixels, this.carried.x, this.carried.y, ssr);
-  }
 
   /** Round 26: a car's lamp mounts, measured on first sight (measureLampMounts). */
   private mountsOf(group: THREE.Object3D): { tail: LampMount; head: LampMount } {
@@ -494,7 +483,9 @@ void main() {`);
   /** Follow the visible cars; `wetness` (0-1) is the road's; each streak points from its lamp toward `camera`. */
   update(cars: readonly CarModel[], wetness: number, camera: THREE.Vector3): void {
     const real = isRealPicture();
-    if (real !== this.real) { this.real = real; this.applyPicture(); this.material.needsUpdate = true; }
+    if (real !== this.real || (real && this.alpha !== carsOptions.streakAlpha > 0)) {
+      this.real = real; this.applyPicture(); this.material.needsUpdate = true;
+    }
     this.material.opacity = THREE.MathUtils.clamp((wetness - .3) / .55, 0, 1) * (this.real ? 1 : .85);
     let n = 0, g = 0;
     // Round 26: the glow is the lamps' own (wet or dry); the streaks need a wet road.
@@ -508,8 +499,7 @@ void main() {`);
         const braking = (car.group.userData.tailLamp as { braking?: boolean } | undefined)?.braking === true;
         if (this.real) {
           // Round 26: the lamp at its measured mount; brightness is its real radiance times the wet road's reflectance
-          // (the plane's height scale), less any share the pipeline's screen-space reflection carries (streakSsr), faded
-          // as the lens turns away from the camera.
+          // (the plane's height scale), faded as the lens turns away from the camera.
           const mount = this.mountsOf(car.group).tail;
           this.carUp.set(0, 1, 0).applyQuaternion(car.group.quaternion);
           this.rear.set(0, 0, -1).applyQuaternion(car.group.quaternion);
@@ -522,7 +512,7 @@ void main() {`);
             this.glowAt.copy(this.lens).addScaledVector(this.toCamera.subVectors(camera, this.lens).normalize(), GLOW.toward);
             this.glow.setMatrixAt(g++, this.matrix.compose(this.glowAt, this.noTurn, this.glowScale.set(glow, 1, 1)));
           }
-          const gain = realStreakGain(carLayerInputs.night, braking, smoked, carsOptions, this.ssrCarry(car.group.matrix, side, mount));
+          const gain = realStreakGain(carLayerInputs.night, braking, smoked, carsOptions);
           if (fade > 0 && this.layReal(n, car, mount, side, fade, gain * fade, TAIL_TINT, camera)) n++;
           continue;
         }

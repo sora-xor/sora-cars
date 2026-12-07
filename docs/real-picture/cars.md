@@ -24,12 +24,16 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 - **Back to HDR.** The layer finishes its cells under the pipeline's own tone map (`pipeline.tone`: Neutral, ACES or
   AgX) at the pipeline's exposure (LIGHT's mood exposure x `pipeline.exposure`; `cars.exposure` overrides), and the
   export stage inverts exactly that curve (Neutral in closed form, ACES through the RRT/ODT fit's quadratic, AgX by
-  bisection of its contrast polynomial) and divides by the exposure: the frame's one tone map lands every car cell on
-  its finished colour (white balance and bloom aside) while the car sits in the world's light
-  (`layerToneAndExposure`).
+  bisection of its contrast polynomial), then the pipeline's grade (`realGradeInverse` of `REAL_GRADE_GLSL`:
+  `pipeline.contrast`, `pipeline.saturation`, `layerGrade`) and divides by the exposure: the frame's one grade and
+  tone map land every car cell on its finished palette colour (white balance and bloom aside) while the car sits in
+  the world's light (`layerToneAndExposure`).
+- **Cost.** The cars-only render chooses each mesh's level of detail for the art cells (`cars.lodCells` of deviation,
+  `DETAIL_VIEW` in detail-levels.ts) instead of for its samples; `cars.supersample` and `cars.msaa` set its samples.
 - **Lamps.** Rear-lens cells (car feature 1) keep the colour the finish drew (deep red housings, one or two hot bulb
   cells), lifted a little under braking. Lamp light lives in the radiance output and around the car, not in the
-  cells: `lampRadiance` (tail at night, brake, a share by day) drives the reflections, the glow and the spray.
+  cells: `lampRadiance` (tail 6 at night, brake 25, a share by day; bulbs `lampBulb` times that) drives the
+  reflections, the glow and the spray.
 - **Output** (`CarLayerOutput`, car-contract.ts): `color` premultiplied linear HDR + coverage, `radiance` the cell's lit
   radiance before the pixel finish (smooth HDR body and lamps, for reflection rays), `depth` r = positive view depth
   along the camera axis in metres (glass takes the depth of the body around it), g = car slot + 1, b = kind.
@@ -37,8 +41,7 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   cell, depth-tested against the world (2 % + 5 cm bias): a rail in front of a car covers part of a chunky cell.
   `carLayerRadianceAt` and `carLayerDistanceAt` serve the reflection trace: the layer's GLSL defines
   `CAR_LAYER_RADIANCE`, and the pipeline's trace buffer then takes the cars' pre-quantization radiance (smooth body
-  light) where they cover it. One owner per receiver: with `cars.lampReflect` 0 (default) the trace sees a lens at its
-  finished colour and the analytic streak owns the lamp's return from the wet road, so a lamp is never mirrored twice.
+  light, and the lamps at `lampRadiance` x `cars.lampReflect`) where they cover it.
 
 ## Around the cars (world pass and late layer)
 
@@ -59,9 +62,12 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   dark right under the bumper where the mirror would need a steep tilt, brightest round the lamp's mirror point and
   broken where the film tilts away; plus a short soft spill on the road behind the lamp (`streakSpill`). Brightness is
   the lamp's radiance times the road's reflectance (`streakReflect`); cars facing the camera lay white head-lamp
-  reflections the same way (`lampHead`).
-- **Lamp glow**: a soft red halo round each lit tail lens on the late layer (`cars.lampGlow`), dark over the lens cells
-  themselves so they stay readable.
+  reflections the same way (`lampHead`). One owner per receiver (PIPELINE's lamp rule): the streaks are drawn on the
+  late layer blended `src x DST_ALPHA + dst`, and the frame's alpha there is 1 - the receiver's car share, so where
+  the reflection trace landed on the car (and mirrors its lamp) the streak fades, and where it missed the streak
+  carries the lamp.
+- **Lamp glow**: a tight soft red halo hugging each lit tail lens on the late layer (`cars.lampGlow`), wider than tall,
+  dim over the lens cells themselves so they stay readable and off the body.
 - **Effects**: tyre marks stay in the world; tyre smoke, the new soft wet-road spray (lit by the hour and, near the
   car, by its tail lamps), crash sparks, smoke and fire are drawn on the pipeline's late layer (`REAL_LATE_LAYER`),
   after the pixel cars.
@@ -71,7 +77,7 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 
 ## Options (`window.__soraReal.configure('cars', {...})`)
 
-See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, snap, lampTail, lampBrake, lampBulb, lampDay,
-lampReflect, lampGlow, lampHead, exposure, inhabitants, glassDepthReach, shadow, shadowGloss, mirror, streaks,
-streakReflect, streakSsr, streakAlong, streakAcross, streakFilm, streakSpill, spray, sprayNight, sprayDay, sprayTail.
+See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap, lampTail, lampBrake, lampBulb,
+lampDay, lampReflect, lampGlow, lampHead, exposure, inhabitants, glassDepthReach, shadow, shadowGloss, mirror, streaks,
+streakReflect, streakAlong, streakAcross, streakFilm, streakSpill, spray, sprayNight, sprayDay, sprayTail.
 The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews).
