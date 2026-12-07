@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { airTransmittance, installRealFog, MIST_HEIGHT, RealFog, realFogInstalled } from '../src/game/three/real/light-fog';
+import { airTransmittance, installRealFog, MIST_HEIGHT, RealFog, realFogInstalled, realFogUniforms } from '../src/game/three/real/light-fog';
 import { realLightFrame, type RealLightInput } from '../src/game/three/real/light-moods';
 
 const night: RealLightInput = { daylight: 0, sunElevation: 0.6, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 };
@@ -47,6 +47,33 @@ test('the air: the fog chunks gain one branch, chosen by a sentinel no stock fog
   fog.cameraHeight = NaN;
   assert.equal(fog.cameraHeight, 2.5, 'an unknown height falls back to the chase camera');
   assert.ok(airTransmittance(0, 0.003, 100, 0, 0.5) < airTransmittance(0, 0.003, 100, 0, 2.5));
+});
+
+test('the air toward the light: one colour mix in the real branch only, its uniforms shared by every built-in program', () => {
+  installRealFog();
+  const chunk = THREE.ShaderChunk as unknown as Record<string, string>;
+  // The stock mix is replaced by one that reads the direction-mixed colour; the exp2 fog keeps fogColor.
+  assert.equal(chunk.fog_fragment!.split('gl_FragColor.rgb = mix( gl_FragColor.rgb, soraFogColour, fogFactor );').length, 2);
+  assert.ok(!chunk.fog_fragment!.includes('mix( gl_FragColor.rgb, fogColor, fogFactor )'));
+  assert.match(chunk.fog_fragment!, /#ifndef FOG_EXP2\s+if \( soraAir && soraFogToward\.w > 0\.5 \)/);
+  assert.ok(chunk.fog_pars_fragment!.includes('uniform vec4 soraFogToward;') && chunk.fog_vertex!.includes('vSoraFogRay'));
+  for (const name of ['standard', 'physical', 'lambert', 'phong', 'basic'] as const) {
+    const lib = THREE.ShaderLib[name]!;
+    assert.equal(lib.uniforms.soraFogToward, realFogUniforms.soraFogToward, name);
+    // A program's clone of the built-in uniforms reads the one shared value (light.ts sets it once a frame).
+    assert.equal(THREE.UniformsUtils.clone(lib.uniforms).soraFogToward!.value, realFogUniforms.soraFogToward.value, name);
+  }
+  const merged = THREE.UniformsUtils.merge([THREE.UniformsLib.fog]) as Record<string, THREE.IUniform>;
+  assert.equal(merged.soraFogLight!.value, realFogUniforms.soraFogLight.value, 'a shader material merging the fog uniforms');
+  // Off until light.ts sets it (w 0): a page that never draws the real picture keeps one colour.
+  assert.equal(realFogUniforms.soraFogToward.value.w, 0);
+});
+
+test('the air at dawn: a city street keeps half its mist again, the valleys three times (critique 2\'s C3)', () => {
+  const base = { daylight: 1, sunElevation: 0.19, weather: 0, golden: 0, lampsOn: 0 } as const;
+  const city = (dawn: number) => realLightFrame({ ...base, night: 'city', dawn }).mist;
+  const valley = (dawn: number) => realLightFrame({ ...base, night: 'mountain', dawn }).mist;
+  assert.ok(Math.abs(city(1) / city(0) - 1.5) < 1e-9 && Math.abs(valley(1) / valley(0) - 3) < 1e-9);
 });
 
 test('the air per mood: Tokyo rain lays a little spray mist, dawn the most, every value finite', () => {
