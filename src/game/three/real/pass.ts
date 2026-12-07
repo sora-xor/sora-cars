@@ -414,6 +414,24 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     output.uniforms.bloomWide!.value = strength * wide / sum;
   }
 
+  let movers: readonly THREE.Object3D[] = [];
+  /**
+   * The objects a render of `scene` through `camera` can draw, as something three's compile walks (its `traverse`; no
+   * lights of its own, so they come from the scene): every mesh, points, line or sprite on the camera's layers, hidden
+   * ones too (they may show later), outside the cars.
+   */
+  function drawnBy(scene: THREE.Scene, camera: THREE.Camera): THREE.Object3D {
+    const drawn: THREE.Object3D[] = [], skip = new Set(movers);
+    const visit = (object: THREE.Object3D) => {
+      if (skip.has(object)) return;
+      const kind = object as THREE.Mesh & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean };
+      if ((kind.isMesh || kind.isPoints || kind.isLine || kind.isSprite) && object.layers.test(camera.layers)) drawn.push(object);
+      for (const child of object.children) visit(child);
+    };
+    visit(scene);
+    return { traverse: (callback: (object: THREE.Object3D) => void) => drawn.forEach(callback), traverseVisible: () => {} } as unknown as THREE.Object3D;
+  }
+
   function drawLate(scene: THREE.Scene, camera: THREE.Camera) {
     if (frame % 120 === 0 || compiling) {
       const bit = 1 << REAL_LATE_LAYER;
@@ -561,10 +579,15 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     },
     async prepare(scene, camera, width, height, time) {
       if (disposed) return;
-      // Run the exact frame with every draw replaced by an asynchronous compile, under the targets each draw uses.
+      // Run the exact frame with every draw replaced by an asynchronous compile, under the targets each draw uses. A
+      // draw of the scene compiles only what that draw can show (its camera's layers, never the cars: the car layer
+      // prepares its own), with the scene's lights for that camera: three's compile of a whole scene would also build
+      // unlit variants of the whole street for the late layer, and world variants of the cars and the rain (Codex #12).
       const render = renderer.render;
       const pending: Promise<unknown>[] = [];
-      renderer.render = (object, activeCamera) => { pending.push(renderer.compileAsync(object, activeCamera, scene)); };
+      renderer.render = (object, activeCamera) => {
+        pending.push(renderer.compileAsync(object === scene ? drawnBy(scene, activeCamera) : object, activeCamera, scene));
+      };
       compiling = true;
       try {
         this.render(scene, camera, width, height, time);
@@ -607,7 +630,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
         renderer.xr.enabled = savedXrEnabled;
       }
     },
-    setMovers(objects) { carLayer.setMovers(objects); },
+    setMovers(objects) { movers = objects; carLayer.setMovers(objects); },
     resetHistory() { carLayer.resetHistory(); lastFrameAt = -1; historyValid = false; },
     dispose() {
       if (disposed) return;
