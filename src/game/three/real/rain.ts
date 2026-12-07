@@ -179,7 +179,8 @@ export class RealRain {
           // The exposure spreads the drop's light along its streak: the drop's area over the streak's drawn area (the
           // cross profile keeps .6 of a full-width quad), so a fast or far streak is fainter per pixel and no floor
           // makes energy.
-          float coverage = min(1., 3.14159 * width * width / (4. * max(1., width) * (streak + 1.) * .6));
+          // (The drawn length is the true streak plus the half pixel padded at each end.)
+          float coverage = min(1., 3.14159 * width * width / (4. * max(1., width) * (length(along) + 1.) * .6));
           float air = exp(-pow(rainFog * distance, 2.));
           float near = smoothstep(1., 2.5, distance);
           vLight = (light + rainAmbient) * rainGain * represents * coverage * air * near;
