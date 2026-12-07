@@ -22,6 +22,8 @@ const CUBE = 512;
 const ENV_CUBE = 256;
 /** A visible step of the sky's radiance (relative), a large one, and the least time between rebuilds for a small one. */
 const REBUILD_STEP = 0.04, REBUILD_LARGE = 0.15, REBUILD_GAP = 0.75;
+/** The lookup row of the haze's upper half: (12 / 31)^2 x 90 degrees, about 13.5 degrees up. */
+const HAZE_ROW = 12;
 
 const SKY_GLSL = /* glsl */ `
 uniform sampler2D skyLut;
@@ -171,12 +173,15 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     return true;
   }
 
-  /** The horizon's radiance looking away from the key (the haze the far city dissolves into), from the lookup. */
+  /**
+   * The air's own radiance looking away from the key (the haze the far city dissolves into), from the lookup: the clear
+   * sky half at the horizon, half a dozen degrees up (the in-scatter of a few kilometres of low air is bluer than the
+   * whole horizon's path), the CIE deck at the horizon and the city's glow.
+   */
   horizon(frame: RealLightFrame): Rgb {
-    const { width } = SKY_LUT, i = (width - 1) * 4, d = this.lutData;
+    const { width } = SKY_LUT, i = (width - 1) * 4, up = (HAZE_ROW * width + width - 1) * 4, d = this.lutData;
     const clear = Number.isFinite(this.lutElevation) ? 1 - frame.cloud : 0, glow = 1 + frame.cloud * .22;
-    // The lookup's first row (the horizon) at the far column (away from the light), and the CIE deck at the horizon.
-    return [0, 1, 2].map(c => d[i + c]! * frame.skyGain * clear + frame.overcast[c]! * frame.cloud / 3 * 1.1
+    return [0, 1, 2].map(c => (d[i + c]! + d[up + c]!) * .5 * frame.skyGain * clear + frame.overcast[c]! * frame.cloud / 3 * 1.1
       + frame.cityGlow[c]! * glow) as unknown as Rgb;
   }
 
