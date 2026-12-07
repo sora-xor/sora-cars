@@ -168,7 +168,8 @@ test('round twenty-five forest: the material adds only the nearest lamp’s ligh
 
 test('round twenty-five forest: the world plants it on its wooded stretches and places it with the scenery', async () => {
   const world = await source('game/three/world.ts');
-  assert.ok(world.includes('private readonly forestMass = new ForestMass();'));
+  // Round 26 review 3 #4: made once the GPU probe has chosen the picture (tests/real-picture-lifecycle.test.ts).
+  assert.ok(world.includes('this.forestMass = new ForestMass();'));
   assert.ok(world.includes('this.scene.add(this.forestMass.group);'));
   assert.ok(world.includes("wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,"));
   // Every other leg of the road kept as far off as the tree's own (FOREST_MIN_BEYOND), the city's lots by the trunk's radius.
