@@ -217,7 +217,7 @@ export interface RealLightFrame {
   readonly diffuser: number; readonly signs: number;
   /** The world bounce fill's colour and its share of the old pixel-art fill. */
   readonly giFill: Rgb; readonly giFillShare: number;
-  /** The camera: exposure bias (linear, times the pipeline's base 1.3) and white balance (per-channel, luminance-neutral). */
+  /** The camera: exposure bias (linear, times the pipeline's base) and white balance (per-channel, luminance-neutral). */
   readonly exposure: number; readonly white: Rgb;
   /** The pipeline's glare share (wet air and rain scatter more of each lamp into its halo). */
   readonly bloom: number;
@@ -278,7 +278,7 @@ const DUSK_KEY: MoodKey = {
   skyGain: 200, overcast: [0.08, 0.075, 0.085], cityGlow: [0.02, 0.014, 0.01],
   fogDensity: 0.0022, mist: 0.001, lamp: 'sodium', lampIntensity: 400, halo: 0.45, shop: 0.9, shopPool: 0.6, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.45, windowsGround: 0.7, windowGain: 1.6, windowCool: 0.25, diffuser: 2, signs: 0.35,
-  giFill: [0.05, 0.055, 0.08], giFillShare: 0.25, exposure: 0.95, kelvin: 5200, bloom: 0.5,
+  giFill: [0.05, 0.055, 0.08], giFillShare: 0.25, exposure: 1.1, kelvin: 5200, bloom: 0.5,
 };
 
 /**
@@ -287,7 +287,8 @@ const DUSK_KEY: MoodKey = {
  * the sun did and its horizon, the haze's colour, glowed at 3-4 times white): the sky now stands to the sun as a clear
  * sky does (its light on the ground a third of the sun's normal light at 8 degrees; a white wall facing the sun about
  * eight times the blue zenith beside it), the hemisphere fill is only the ground's bounce (the sky's own PMREM is the
- * sky light), and the exposure puts sunlit asphalt in the low mid-tones and a sunlit white wall just under the shoulder.
+ * sky light), and the exposure puts sunlit asphalt in the low mid-tones and a sunlit white wall just under the shoulder
+ * (through the pipeline's base exposure 1 and its contrast 1.2 about mid grey).
  */
 const DAY_KEY: MoodKey = {
   cloud: 0.15, rain: 0, key: 2.6, fill: 0.1, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
@@ -295,7 +296,7 @@ const DAY_KEY: MoodKey = {
   // A clear day's air: half the light gone over 700 m (a hazy 1986 city morning, not a fog); dawn thickens it.
   fogDensity: 0.0013, mist: 0.0012, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4, shopPool: 0, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.35, windowsGround: 0.55, windowGain: 0.7, windowCool: 0.1, diffuser: 0.8, signs: 0,
-  giFill: [0.05, 0.055, 0.07], giFillShare: 0, exposure: 1.45, kelvin: 6000, bloom: 0.25,
+  giFill: [0.05, 0.055, 0.07], giFillShare: 0, exposure: 1.8, kelvin: 6000, bloom: 0.25,
 };
 
 /** Rain on any mood: overcast, wetter air, more glare, a little more fill from the bright cloud deck by day. */
