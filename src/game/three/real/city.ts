@@ -56,6 +56,11 @@ export const realCity = realOptions('city', {
   /** 1: false colours for finding a surface in a frame (glass by room kind, bright when lit; signs by kind; shops; the
    * walls dark). Never on in play. */
   debug: 0,
+  /** 1: rooms under a few pixels and dark rooms at night take the flat path, facades their finish's mean once a tile is
+   * under a pixel; 0: everything at full detail (A/B of the cost). */
+  lod: 1,
+  /** Cost probes for the paired frame-time harness (0 in play): 1 no shop room trace, 2 isotropic shop photographs. */
+  perfProbe: 0,
   /** Glass gloss written for the pipeline's reflections (0-1). */
   glassGloss: .85,
   /** Wet glazed tile's gloss (0-1). */
@@ -135,7 +140,7 @@ function syncOptions(): void {
   options2.value.set(realCity.glassGloss, realCity.tileGloss, realCity.wallWet, realCity.lampWash);
   options3.value.set(realCity.wallFill, realCity.wallEmitters, realCity.roomDay, realCity.glossOut);
   options4.value.set(realCity.litShare, realCity.nightIndirect, realCity.boutiqueDepth, realCity.neonGain);
-  options5.value.set(realCity.debug, realCity.floodGain, 0, 0);
+  options5.value.set(realCity.debug, realCity.floodGain, realCity.lod, realCity.perfProbe);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -361,8 +366,17 @@ float rcSeed = vRcWindow.x, rcKind = vRcWindow.y;
   if (hall > .5) level = 1.4;
 level *= .5 + .8 * fract(rcSeed * 1371.3 + .41);
   vec3 light = colour * level * lit * cityWindows.y * rcOpt.x * (lobby < .5 && rcKind < 1.5 ? cityUpperGain : 1.);
-  vec3 alb;
-  vec3 room = rcRoom(o, dir, rcDims, rcSeed, kindRoom, light, rcMpp, dist, alb);
+  // A room under a few pixels (its pane's shorter side) is a flat glow with its ceiling lamp's gradient, the traced room's
+  // mean; a dark room at night shows nothing of itself either way. Between 5 and 9 pixels the two cross-fade.
+  float near = rcOpt5.z > .5 ? smoothstep(5., 9., min(rcDims.x, rcDims.y) / max(rcMpp, 1e-5)) : 1.;
+  if (rcOpt5.z > .5 && lit < .5 && cityNight > .5) near = 0.;
+  vec3 alb = vec3(.42, .4, .36) * mix(.8, 1.15, pane.y);
+  vec3 room = light * alb;
+  if (near > 0.) {
+    vec3 albRoom;
+    vec3 traced = rcRoom(o, dir, rcDims, rcSeed, kindRoom, light, rcMpp, dist, albRoom);
+    room = mix(room, traced, near); alb = mix(alb, albRoom, near);
+  }
   // Treatments in the glass's plane: venetian blinds (offices), curtains or frosted glass (homes).
   float treat = fract(rcSeed * 331.7 + .29), cloth = fract(rcSeed * 613.1 + .71);
   vec2 fwM = fwidth(pane) * rcDims;
@@ -374,6 +388,14 @@ level *= .5 + .8 * fract(rcSeed * 1371.3 + .41);
       vec3 blind = slat * (light * .3 * mix(.75, 1.1, pane.y) + .02);
       room = mix(blind, room, gap * .8); alb = mix(slat * .5, alb, gap);
     }
+  } else if (rcKind < .5 && treat >= .26 && treat < .78) {
+    // Most homes: curtains drawn back to the sides, backlit where they hang, the room between them.
+    vec3 fabric = cloth < .4 ? vec3(.9, .78, .58) : cloth < .7 ? vec3(.8, .55, .45) : cloth < .85 ? vec3(.62, .7, .55) : vec3(.92, .9, .86);
+    float wL = .12 + .16 * fract(cloth * 7.3), wR = .12 + .16 * fract(cloth * 3.1 + .4);
+    float folds = .8 + .2 * sin(pane.x * rcDims.x * 30. + rcSeed * 40.) * (1. - smoothstep(.02, .06, fwM.x));
+    float hang = max(1. - smoothstep(wL - fwidth(pane.x), wL, pane.x), smoothstep(1. - wR, 1. - wR + fwidth(pane.x), pane.x));
+    room = mix(room, fabric * light * .28 * folds * mix(.7, 1.1, pane.y) + room * .06, hang);
+    alb = mix(alb, fabric * .5, hang);
   } else if (rcKind < .5 && treat < .26) {
     if (treat < .2) {
       vec3 fabric = cloth < .5 ? vec3(.95, .82, .62) : cloth < .8 ? vec3(.86, .6, .5) : vec3(.72, .78, .6);
@@ -439,7 +461,10 @@ if (SHOP_ROOM_KINDS.length !== REAL_SHOP_KINDS.length) throw new Error('Real sho
  */
 const RS_ROOM_GLSL = /* glsl */ `
 vec3 rsRoomColour(sampler2D tex, float face, vec3 at, vec2 back, vec2 backDx, vec2 backDy, vec2 cell, vec2 dims, float depth, float side, float aa) {
-  if (face < .5) return textureGrad(tex, back, backDx, backDy).rgb;
+  if (face < .5) {
+    if (rcOpt5.w > 1.5) { vec2 size = vec2(textureSize(tex, 0)); return textureLod(tex, back, log2(max(max(length(backDx * size), length(backDy * size)), 1.))).rgb; }
+    return textureGrad(tex, back, backDx, backDy).rgb;
+  }
   float s = clamp(-at.z / max(depth, .01), 0., 1.);
   vec2 local = at.xy / dims;
   if (face < 1.5) local.x = (side > 0. ? SR_WIN.z : SR_WIN.x) - side * (1. - s) * .16;
@@ -530,8 +555,9 @@ export function realShopShader(shader: RealShader, u: CityUniformSet, peopleText
     .replace('float srKind = SHOP_ROOM_KIND[srTile];', `float srKind = RS_KIND[srTile]; float rsLattice = step(2.5, srKind); srKind = min(srKind, 2.); float rsShowpiece = srTile == ${BOUTIQUE_TILE} ? 1. : 0.;`)
     // The boutique is deeper than a hall, and keeps more of its depth at a slant.
     .replace('srKind > 1.5 ? cityShopRoom.y :', 'srKind > 1.5 ? (rsShowpiece > .5 ? rcOpt4.z : cityShopRoom.y) :')
-    .replace('(srKind > 1.5 ? cityShopRoomFit.y : cityShopRoomFit.x)', '(rsShowpiece > .5 ? .6 : srKind > 1.5 ? cityShopRoomFit.y : cityShopRoomFit.x)');
-  if (!trace.includes('rsShowpiece > .5 ? rcOpt4.z') || !trace.includes('rsShowpiece > .5 ? .6')) throw new Error('realShopShader: the room trace changed');
+    .replace('(srKind > 1.5 ? cityShopRoomFit.y : cityShopRoomFit.x)', '(rsShowpiece > .5 ? .6 : srKind > 1.5 ? cityShopRoomFit.y : cityShopRoomFit.x)')
+    .replace('bool srInside = srDepthM > 0. &&', 'bool srInside = srDepthM > 0. && abs(rcOpt5.w - 1.) > .5 &&');
+  if (!trace.includes('rsShowpiece > .5 ? rcOpt4.z') || !trace.includes('rsShowpiece > .5 ? .6') || !trace.includes('abs(rcOpt5.w - 1.)')) throw new Error('realShopShader: the room trace changed');
   shader.fragmentShader = shader.fragmentShader
     .replace('void main() {', `${UNIFORMS_GLSL}uniform vec4 cityWindows; uniform float cityNight; uniform vec4 cityShopLight;\n${SHOP_ROOM_DECLARATIONS}\nuniform sampler2D rsMannequins; uniform float rsMannequinsReady; uniform float rsAtlasMissing;\n${kinds}\n${RC_COMMON_GLSL}\n${RS_ROOM_GLSL}\n${RS_BOUTIQUE_GLSL}\nvoid main() {\n  float rcGlossOut = 0.;`)
     .replace('#include <map_fragment>', '')
@@ -541,6 +567,8 @@ vec2 rsLocal = clamp(srLocal, 0., 1.);
 if (srInside) rsRoom = rsRoomColour(map, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srSide, srAa);
 // Outside a traced room (with the trace's own gradients: srInside differs between neighbours): a flat tile (a side wall,
 // a shutter) shows its whole photograph; a room's front its window's edge, under the frame.
+else if (rcOpt5.w > 1.5) { vec2 size = vec2(textureSize(map, 0)); rsRoom = textureLod(map, srKind < .5 ? vMapUv : srAtlas(srCellId, clamp(srLocal, SR_WIN.xy, SR_WIN.zw)),
+  log2(max(max(length(srLx / srScale * size), length(srLy / srScale * size)), 1.))).rgb; }
 else rsRoom = textureGrad(map, srKind < .5 ? vMapUv : srAtlas(srCellId, clamp(srLocal, SR_WIN.xy, SR_WIN.zw)), srLx / srScale, srLy / srScale).rgb;
 // Without the photographs (the atlas failed to load): plain lit rooms and grey flat fronts, still in their frames.
 if (rsAtlasMissing > .5) rsRoom = srKind < .5 ? vec3(.3, .29, .27) : srFace < .5 ? vec3(.46, .38, .27) : vec3(.36, .3, .23);
