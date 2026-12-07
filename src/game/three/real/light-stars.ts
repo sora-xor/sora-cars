@@ -14,8 +14,6 @@ export class RealStars {
   readonly uniforms = {
     starsInverseProjection: { value: new THREE.Matrix4() },
     starsCameraWorld: { value: new THREE.Matrix4() },
-    starsViewport: { value: new THREE.Vector4(0, 0, 1, 1) },
-    starsPixel: { value: 0.001 },
     starsStrength: { value: 0 },
     starsMoon: { value: new THREE.Vector3(0, 1, 0) },
     starsMoonRadiance: { value: 0 },
@@ -29,18 +27,21 @@ export class RealStars {
     const material = new THREE.ShaderMaterial({
       name: 'Real stars and moon', uniforms: this.uniforms,
       depthWrite: false, depthTest: true, transparent: true, ...ADD_LIGHT_KEEP_ALPHA, fog: false, toneMapped: false,
-      vertexShader: 'void main() { gl_Position = vec4(position.xy, 1., 1.); }',
+      // The ray from the triangle's own clip position (the viewport bound, whatever the world's scale on the ladder or
+      // the output's size: gl_FragCoord over the output's size drew one quadrant of the sky at a scaled world).
+      vertexShader: 'varying vec2 vStarsNdc; void main() { vStarsNdc = position.xy; gl_Position = vec4(position.xy, 1., 1.); }',
       fragmentShader: /* glsl */ `
         uniform mat4 starsInverseProjection, starsCameraWorld;
-        uniform vec4 starsViewport;
-        uniform float starsPixel, starsStrength, starsMoonRadiance, starsAir;
+        uniform float starsStrength, starsMoonRadiance, starsAir;
         uniform vec3 starsMoon;
+        varying vec2 vStarsNdc;
         float starHash(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
         vec3 starHash3(vec3 p) { return vec3(starHash(p), starHash(p + 17.1), starHash(p + 41.7)); }
         void main() {
-          vec2 ndc = (gl_FragCoord.xy - starsViewport.xy) / starsViewport.zw * 2. - 1.;
-          vec4 view = starsInverseProjection * vec4(ndc, 1., 1.);
+          vec4 view = starsInverseProjection * vec4(vStarsNdc, 1., 1.);
           vec3 dir = normalize((starsCameraWorld * vec4(view.xyz / view.w, 0.)).xyz);
+          // A pixel's angle in the viewport actually drawn (before any discard: derivatives need every neighbour).
+          float starsPixel = max(length(dFdy(dir)), 1e-6);
           if (dir.y < 0.) discard;
           // The air near the horizon hides them (extinction through the long path), the haze more.
           float air = exp(-starsAir / max(dir.y + .03, .03));
@@ -67,7 +68,7 @@ export class RealStars {
           // The moon: a 0.52 degree disc and a small aureole in the air.
           float c = dot(dir, starsMoon);
           float moonAngle = acos(clamp(c, -1., 1.));
-          light += vec3(1., .97, .92) * starsMoonRadiance * (smoothstep(.0048, .0043, moonAngle) + .004 * exp(-moonAngle / .02));
+          light += vec3(1., .97, .92) * starsMoonRadiance * (1. - smoothstep(.0043, .0048, moonAngle) + .004 * exp(-moonAngle / .02));
           gl_FragColor = vec4(light * air, 1.);
         }`,
     });
@@ -82,16 +83,15 @@ export class RealStars {
 
   /**
    * Places them for the frame (after the camera): `strength` the stars' radiance (0 hides), `moon` the moon's
-   * direction and disc radiance, `air` the extinction at the zenith (the haze's), the output size.
+   * direction and disc radiance, `air` the extinction at the zenith (the haze's). The ray and a pixel's angle come from the
+   * viewport drawn, so no output size is needed.
    */
-  update(camera: THREE.PerspectiveCamera, width: number, height: number, strength: number, moon: THREE.Vector3, moonRadiance: number, air: number): void {
+  update(camera: THREE.PerspectiveCamera, strength: number, moon: THREE.Vector3, moonRadiance: number, air: number): void {
     this.mesh.visible = strength > 0 || moonRadiance > 0;
     if (!this.mesh.visible) return;
     const u = this.uniforms;
     u.starsInverseProjection.value.copy(camera.projectionMatrixInverse);
     u.starsCameraWorld.value.copy(camera.matrixWorld);
-    u.starsViewport.value.set(0, 0, width, height);
-    u.starsPixel.value = THREE.MathUtils.degToRad(camera.fov) / Math.max(height, 1);
     u.starsStrength.value = strength;
     u.starsMoon.value.copy(moon).normalize();
     u.starsMoonRadiance.value = moonRadiance;

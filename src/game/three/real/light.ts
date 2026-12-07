@@ -91,6 +91,13 @@ const RAIN_GAIN = 2;
 const RAIN_AMBIENT = 0.6;
 /** Lights a drop can take: the nearest lamp lenses, then the shop fronts and the head lamps. */
 const RAIN_LAMPS = 9;
+/**
+ * The street lamps' light on the facades, pavements and stone beside them (world-gi's lamp emitters, which CITY's walls,
+ * the embankment stone and the ground take; the road has its own analytic pool, the crowns NATURE's own lamp level)
+ * against world.ts's level for the pixel art: four times, so each lamp warms the wall near it as the target's do
+ * (walls1: at 1 the office front by a lamp stayed dark, at 10 the whole front turned orange).
+ */
+const LAMP_SPILL = 4;
 /** The nearest lamps that get rain boxes of their own (the rest of rain.ts's LIGHT_BOXES go to the beams and shops). */
 const RAIN_BOX_LAMPS = 6;
 /** The brightest stars' radiance on a clear night exposed for the lamps, and the moon's disc (blown to white). */
@@ -347,7 +354,7 @@ export class RealLighting {
     const level = worldGi.level.value;
     level.x *= Math.max(o.shops, 0);
     level.y *= frame.giFillShare * Math.max(o.fill, 0);
-    level.w *= frame.lampLevel * Math.max(o.lamps, 0);
+    level.w *= frame.lampLevel * Math.max(o.lamps, 0) * LAMP_SPILL;
   }
 
   /**
@@ -360,7 +367,7 @@ export class RealLighting {
     // The mist lies on the ground under the camera: the chase view's 2.5 m, the bumper's, the aerial view's 42.
     this.air.cameraHeight = camera.position.y - roadHeight;
     const clear = frame && o.sky > 0 ? (1 - frame.cloud) * frame.night : 0;
-    this.stars.update(camera, width, height, clear * clear * STARS * o.stars, this.moonDirection, frame?.moon ? clear * MOON * o.stars : 0,
+    this.stars.update(camera, clear * clear * STARS * o.stars, this.moonDirection, frame?.moon ? clear * MOON * o.stars : 0,
       (frame?.fogDensity ?? 0) * 60);
     const amount = frame && o.rig > 0 && o.rainDraw > 0 ? frame.rain : 0;
     this.rain.update(camera, width, height, this.rainTime, dt, amount, this.wind, this.rainLights.slice(0, this.rainLightCount),
