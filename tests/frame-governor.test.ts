@@ -100,12 +100,38 @@ test('one spoilt probation window does not rule out 60 fps for good', () => {
   assert.equal(state.capMs, 0);
 });
 
-test('frames paced by something else, over and under budget in turn, do not keep the picture cycling', () => {
-  const steps = [0, 1].map((i): GovernorStep => ({ id: `s${i}`, change: `s${i}`, apply() {} }));
-  const governor = createFrameGovernor(steps);
-  // Six seconds at 50 fps, two at 60, whatever the level.
-  for (let now = 0; now < 300000;) governor.frame(now += now % 8000 < 6000 ? 20 : BUDGET);
-  assert.ok(governor.state().changes <= 8, `${governor.state().changes} changes in five minutes`);
+test('frames paced by something else, over and under budget in turn, neither cycle nor strand a reduced picture', () => {
+  // Six seconds at 50 fps, two at 60, whatever the level, in four phases against the windows (Codex review 4: with a
+  // 500 ms shift two quick windows credited GI, which then stayed off for the rest of the race).
+  for (const shift of [0, 500, 1500, 3000]) {
+    const steps = [0, 1].map((i): GovernorStep => ({ id: `s${i}`, change: `s${i}`, apply() {} }));
+    const governor = createFrameGovernor(steps);
+    let reduced = 0;
+    for (let now = 0; now < 300000;) {
+      const interval = (now + shift) % 8000 < 6000 ? 20 : BUDGET;
+      if (governor.level > 0) reduced += interval;
+      governor.frame(now += interval);
+    }
+    assert.ok(governor.state().changes <= 16, `shift ${shift}: ${governor.state().changes} changes in five minutes`);
+    assert.ok(reduced <= 60000, `shift ${shift}: ${(reduced / 1000).toFixed(1)} reduced seconds in five minutes`);
+    assert.equal(governor.level, 0, `shift ${shift}: full quality at the end`);
+  }
+});
+
+test('at the lowest level, frames as slow as before the descent try the full picture against them', () => {
+  // Level 2 was credited, then something else paces every level at 20 ms: back to full quality, and it stays.
+  let state = { ...initialGovernorState(), level: 2, changedAt: 0, descent: { before: 20, from: 0 } };
+  const { state: after, levels, reasons } = simulate(state, () => 20, 34, 2, 0);
+  assert.ok(reasons.includes('steps may no longer help'));
+  assert.ok(reasons.includes('trial kept: steps no longer help'));
+  assert.equal(after.level, 0);
+  assert.equal(after.capMs, 20, 'the cadence is learned');
+  assert.ok(levels.slice(2).every(level => level === 0), 'and the full picture stays until the retry wait is over');
+  // The scene got heavier (the descent began at 33 ms; now 45, 38 and 33): the lowest level still buys the most, so
+  // the trial rolls back, at a doubling wait.
+  state = { ...initialGovernorState(), level: 2, changedAt: 0, descent: { before: 33, from: 0 } };
+  const bound = simulate(state, byLevel([45, 38, 33]), 300, 2, 0);
+  assert.ok(bound.levels.filter(level => level === 2).length >= 270, 'the lowest level holds most of the time');
 });
 
 test('very slow frames cannot outlast a trial: two slow windows roll it back however long they are', () => {

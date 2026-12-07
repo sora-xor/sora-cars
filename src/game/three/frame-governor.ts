@@ -28,10 +28,15 @@
  *   windows in a row before `trialMs` is up (and before two windows are seen)
  *   roll the trial back, and the wait before the next trial doubles (up to
  *   `backoffMaxMs`); a long pause (a menu, a course load) resets both waits.
+ * - At the lowest level, two slow windows as slow as those that started the
+ *   descent mean the reduced picture may buy nothing now (something else
+ *   paces the frames): the level above is tried against them, and rolled back
+ *   only if its frames are slower still (same doubling wait).
  * - An interval longer than `gapMs` (a pause, a hidden tab, loading) restarts
  *   the window, and runs of slow or good windows start again.
  * - While a step eases between its looks (the GI step fades) no window is
- *   judged: a step down is judged on its own frames, not on the fade.
+ *   judged, nor the interval that ends the fade: a step down is judged on its
+ *   own frames, not on the fade.
  *
  * Off: ?governor=off for one visit, or setFrameGovernorEnabled(false), which
  * saves the choice under FRAME_GOVERNOR_KEY (a Settings row can call it).
@@ -98,8 +103,13 @@ export interface GovernorState {
   /** Consecutive windows within the game's own budget (they drop a learned cadence). */
   readonly fast: number;
   readonly changedAt: number;
-  /** A step up on trial: the level to return to, when it began, its consecutive slow windows and the windows seen. */
-  readonly trial: { readonly from: number; readonly at: number; readonly slow: number; readonly windows: number } | null;
+  /**
+   * A step up on trial: the level to return to, when it began, its consecutive failing windows and the windows seen.
+   * `against`: a comparative trial (the lowest level was slow anyway), which fails only on windows slower than this mean.
+   */
+  readonly trial: {
+    readonly from: number; readonly at: number; readonly slow: number; readonly windows: number; readonly against?: number;
+  } | null;
   /**
    * Steps down on probation: the mean interval that caused the first, the level before it, and the windows seen
    * since the last with the slowest of their means.
@@ -112,12 +122,14 @@ export interface GovernorState {
   /** After steps that did not help: when the cadence is dropped and steps may be tried again, and the next wait. */
   readonly retryAt: number;
   readonly retryBackoff: number;
+  /** The credited descent below `from`: the mean interval that started it (dropped once a level at `from` is kept). */
+  readonly descent: { readonly before: number; readonly from: number } | null;
   readonly reason: string;
 }
 
 export function initialGovernorState(tuning: GovernorTuning = GOVERNOR_TUNING): GovernorState {
   return { level: 0, slow: 0, slowSum: 0, calmSince: null, fast: 0, changedAt: -Infinity, trial: null, probe: null, backoff: tuning.backoffMs,
-    nextTrialAt: -Infinity, capMs: 0, retryAt: -Infinity, retryBackoff: tuning.retryMs, reason: 'start' };
+    nextTrialAt: -Infinity, capMs: 0, retryAt: -Infinity, retryBackoff: tuning.retryMs, descent: null, reason: 'start' };
 }
 
 /** One judged window: the next state. `levels` is the number of levels below full quality. */
@@ -136,7 +148,9 @@ export function governWindow(state: GovernorState, window: GovernorWindow, level
     ({ ...current, level, slow: 0, slowSum: 0, calmSince: null, changedAt: at, trial: null, probe: null, reason, ...extra });
 
   if (current.trial) {
-    const trialSlow = slow ? current.trial.slow + 1 : 0, windows = current.trial.windows + 1;
+    const { against } = current.trial;
+    const failing = against === undefined ? slow : window.mean > against * (1 + tuning.minGain);
+    const trialSlow = failing ? current.trial.slow + 1 : 0, windows = current.trial.windows + 1;
     if (trialSlow >= tuning.downWindows) {
       const backoff = Math.min(current.backoff * 2, tuning.backoffMaxMs);
       return change(current.trial.from, 'trial rolled back', { backoff, nextTrialAt: at + backoff });
@@ -144,8 +158,12 @@ export function governWindow(state: GovernorState, window: GovernorWindow, level
     // A trial lasts its time and at least the windows a rollback needs (very slow frames make long windows).
     if (at - current.trial.at < tuning.trialMs || windows < tuning.downWindows)
       return { ...current, trial: { ...current.trial, slow: trialSlow, windows }, calmSince: null };
-    // The trial is kept, and this window is judged as any other.
-    current = { ...current, trial: null, reason: 'trial kept' };
+    // The trial is kept, and this window is judged as any other (a slow one counts toward the next step down).
+    const descent = current.descent && current.level > current.descent.from ? current.descent : null;
+    current = against === undefined ? { ...current, trial: null, descent, reason: 'trial kept' }
+      // The level below bought nothing against these frames: their cadence is learned, as when steps did not help.
+      : { ...current, trial: null, descent, reason: 'trial kept: steps no longer help', capMs: against,
+        retryAt: at + current.retryBackoff, retryBackoff: Math.min(current.retryBackoff * 2, tuning.backoffMaxMs) };
   }
 
   if (current.probe) {
@@ -159,15 +177,25 @@ export function governWindow(state: GovernorState, window: GovernorWindow, level
       // against the same mean. With none left, go back to the last level that helped and take that cadence as the budget.
       if (current.level < levels) return change(current.level + 1, 'trying the next step', { probe: { before, from, windows: 0, worst: 0 } });
       return change(from, 'steps did not help', { capMs: before, retryAt: at + current.retryBackoff,
-        retryBackoff: Math.min(current.retryBackoff * 2, tuning.backoffMaxMs) });
+        retryBackoff: Math.min(current.retryBackoff * 2, tuning.backoffMaxMs), descent: null });
     }
-    current = { ...current, probe: null, reason: 'step helped', retryBackoff: tuning.retryMs };
+    // The retry wait keeps doubling (a long pause resets it): frames paced from outside can credit a step by chance.
+    current = { ...current, probe: null, reason: 'step helped', descent: current.descent ?? { before, from } };
   }
 
   if (slow) {
     const run = current.slow + 1, sum = current.slowSum + window.mean;
-    if (run >= tuning.downWindows && at - current.changedAt >= tuning.holdMs && at >= current.retryAt && current.level < levels)
-      return change(current.level + 1, 'slow', { probe: { before: sum / run, from: current.level, windows: 0, worst: 0 } });
+    if (run >= tuning.downWindows && at - current.changedAt >= tuning.holdMs) {
+      if (at >= current.retryAt && current.level < levels)
+        return change(current.level + 1, 'slow', { probe: { before: sum / run, from: current.level, windows: 0, worst: 0 } });
+      // At the lowest level, frames as slow as those that started the descent: either the scene got heavier or something
+      // else paces them now (another load, the browser), and then the reduced picture buys nothing. The level the descent
+      // started from is tried against these frames: kept unless its frames are slower still (the trial waits, doubling,
+      // as any other).
+      if (current.level === levels && current.descent && sum / run > current.descent.before * (1 - tuning.minGain)
+          && at >= current.nextTrialAt)
+        return change(current.descent.from, 'steps may no longer help', { trial: { from: current.level, at, slow: 0, windows: 0, against: sum / run } });
+    }
     return { ...current, slow: run, slowSum: sum, calmSince: null };
   }
   // Not slow: a run of these tries the level above. Frames held by something else at a cadence just over budget (not
@@ -190,6 +218,8 @@ export interface GovernorStep {
   readonly change: string;
   apply(reduced: boolean, instant?: boolean): void;
   settling?(): boolean;
+  /** Ends any easing at once, at the look the step is heading for (a forced level, switching off, a new course). */
+  finish?(): void;
 }
 
 export interface GovernorSnapshot {
@@ -237,13 +267,16 @@ export function createFrameGovernor(steps: readonly GovernorStep[], options: { e
     applied = target;
   };
   const apply = (level: number, instant = false) => {
-    if (clampLevel(level) === applied) return;
-    move(level, instant); changes++;
+    if (clampLevel(level) !== applied) { move(level, instant); changes++; }
+    // A step the level did not cross may still be easing (a fade back in at level 0): an instant change ends it too.
+    if (instant) for (const step of steps) step.finish?.();
   };
   const settling = () => {
     for (const step of steps) if (step.settling?.()) return true;
     return false;
   };
+  /** Whether a step was easing at the last frame: the interval that ends a fade was still drawn with it. */
+  let easing = false;
   const reset = () => { state = initialGovernorState(tuning); last = NaN; };
 
   const governor: FrameGovernor = {
@@ -259,8 +292,11 @@ export function createFrameGovernor(steps: readonly GovernorStep[], options: { e
         }
         last = now; restartWindow(now); return;
       }
-      // A step still easing between looks: its frames are not judged (active time still runs).
-      if (settling()) { last = now; restartWindow(now); return; }
+      // A step still easing between looks: its frames are not judged (active time still runs), nor the interval that
+      // ends the fade.
+      const wasEasing = easing;
+      easing = settling();
+      if (easing || wasEasing) { last = now; restartWindow(now); return; }
       windowSum += now - last; windowFrames++; last = now;
       if (now - windowStart < tuning.windowMs || windowFrames < tuning.minFrames) return;
       lastWindow = { at: now - paused, frames: windowFrames, mean: windowSum / windowFrames };
