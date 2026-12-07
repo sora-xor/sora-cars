@@ -8,6 +8,7 @@ import { streetRouteStyle } from './routes';
 import { drawHarborShore, drawIllustratedShop, drawIllustratedTree } from '../illustrated-scenery';
 import { getRaceWorld } from '../three/world';
 import { raceCanvasMaxPixels } from '../three/real/canvas';
+import { isRealPicture } from '../three/graphics';
 import { PIXEL_OVERLAY_COLOURS, dashedCellLine, drawAtmosphere, pixelOverlayGrid, rainColumn } from '../three/pixel-art/overlay';
 import type { CarBuild } from '../car-builds';
 
@@ -306,7 +307,8 @@ export class StreetRaceRenderer {
       // The native weather window falls as rain, or as snow on the snow routes.
       if ((options.rain ?? 0) > 0 && style.id === track.id && style.precipitation === 'snow') {
         drawAtmosphere(ctx, this.#canvas, w, h, 'snow', reduced || still ? 0 : sceneTime, 1, 1);
-      } else if ((options.rain ?? 0) > 0) this.#rain(sceneTime, reduced);
+      // The real picture's rain falls in the world (three/real/rain.ts), lit by the lamps behind it.
+      } else if ((options.rain ?? 0) > 0) { if (!isRealPicture()) this.#rain(sceneTime, reduced); }
       // Chidorigafuchi's cherry trees shed petals along the moat; other routes
       // carry their own snow or leaves.
       else if (style.id === track.id && style.atmosphere) drawAtmosphere(ctx, this.#canvas, w, h, style.atmosphere,

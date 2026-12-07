@@ -14,6 +14,8 @@ import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } fr
 import { createPixelArtPass } from './pixel-art/pass';
 import { publishRealFrame } from './real/frame';
 import { createRealPass } from './real/pass';
+import { lightOptions, RealLighting, realSpotLevel } from './real/light';
+import { carLayerInputs } from './real/car-layer';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
 import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -54,7 +56,8 @@ import { ArchitectureAmbient } from './architecture-ambient';
 import { CityGardenBatch, createCityGardens, type CityGardenLayout } from './city-gardens';
 import { decorateRoadFinish, shareSpecularLimits, type RoadFinish } from './road-finish';
 import { StreetPoolField } from './street-pools';
-import { RAIL_STEEL, railDayShare, setRailBeam } from './rail-finish';
+import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, setRealRoadCrossings, updateRealGround } from './real/road';
+import { decorateRealRail, RAIL_STEEL, railDayShare, setRailBeam } from './rail-finish';
 import { attachShopfront, setShopfrontGlow, shopfrontReady } from './shopfronts';
 import { createLocalCarReflections } from './reflections';
 import { createPaintedSky, type RacingSkyMood } from '../../poc/painted-sky';
@@ -73,6 +76,7 @@ import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, 
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
+import { createRealStreetTree, setStreetSpecies, updateRealNature } from './real/nature-trees';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
 // coordinates are right-positive. Convert once at the boundary: west = +X,
@@ -619,6 +623,8 @@ export class RaceWorld {
   readonly pixelArt;
   /** The real picture's pass: a photorealistic world with pixel-art cars (src/game/three/real/). */
   readonly real;
+  /** The real picture's light rig (real/light.ts): applied after the mood machinery while the real picture draws. */
+  private readonly realLighting: RealLighting;
   /** Round 23: the coupes' screen-space detail levels (asset-car.ts CAR_DETAIL): `.value = 0` draws every triangle. */
   readonly carDetail = CAR_DETAIL;
   /**
@@ -840,6 +846,7 @@ export class RaceWorld {
     this.pass = createCinematicPass(this.renderer);
     this.pixelArt = createPixelArtPass(this.renderer);
     this.real = createRealPass(this.renderer);
+    this.realLighting = new RealLighting(this.renderer, this.scene);
     this.localCarReflections = createLocalCarReflections(this.renderer);
     this.groupedVisuals = this.regionRoute && getPixelFinish();
     this.pass.setPaintedPixelGroups(this.groupedVisuals);
@@ -866,6 +873,8 @@ export class RaceWorld {
     this.vehicleAmbient.decorate(this.roadMaterial);
     this.roadFinish = decorateRoadFinish(this.roadMaterial);
     this.streetPools.decorate(this.roadMaterial);
+    // The real picture's wet asphalt (real/road.ts) replaces the pixel-art finish's patches and dims.
+    if (isRealPicture()) { this.roadFinish.setEnabled(false); decorateRealAsphalt(this.roadMaterial); }
     this.oilFilm = new THREE.MeshPhysicalMaterial({ ...scannedSurface('asphalt_02'), color: '#48404c',
       normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.36, metalness: 0,
       clearcoat: 0.7, clearcoatRoughness: 0.22, transparent: true, opacity: 0.83, depthWrite: false });
@@ -974,11 +983,13 @@ export class RaceWorld {
     }
     const railMaterial = new THREE.MeshStandardMaterial({ color: '#727b80', roughness: 0.55, metalness: 0.65 });
     this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.85, 0.13), railMaterial, 200);
-    this.rails = new THREE.InstancedMesh(guardrailGeometry(), railMaterial, 200);
+    this.rails = new THREE.InstancedMesh(guardrailGeometry(isRealPicture()), railMaterial, 200);
     // The beam's day finish (rail-finish.ts): its own material while the sun is up, the posts' steel otherwise.
     this.railBeam = new THREE.MeshStandardMaterial({ ...RAIL_STEEL });
     // Round 23: the rail and its posts before a lit shop take its warm spill (world-gi.ts); the lamps light them already.
     for (const material of [railMaterial, this.railBeam]) decorateWorldGi(material, { fill: .6, shops: .35, wrap: .55, floor: .1, key: 'rail-v6' });
+    // The real picture's galvanized zinc with its rain film (rail-finish.ts).
+    if (isRealPicture()) for (const material of [railMaterial, this.railBeam]) decorateRealRail(material);
     for (const material of [railMaterial, this.railBeam]) this.streetPools.decorate(material, 'steel');
     this.posts.castShadow = this.rails.castShadow = true;
     this.posts.receiveShadow = this.rails.receiveShadow = true;
@@ -1026,7 +1037,8 @@ export class RaceWorld {
     void Promise.all([loadDetailedScenery(), loadShopProps(), scannedSurfacesReady(),
       this.architectureAmbient.apply([...this.buildings, ...this.apartments]), this.periodCity.artReady()]).then(async ([assets, props]) => {
       this.trees.forEach((tree, i) => {
-        const pine = assets.createMatureTree(i);
+        // Round 26: the real picture plants 1986 Tokyo's street species (real/nature-trees.ts).
+        const pine = isRealPicture() ? createRealStreetTree(i) : assets.createMatureTree(i);
         pine.position.copy(tree.position); pine.rotation.copy(tree.rotation);
         pine.visible = tree.visible; pine.userData = { ...pine.userData, ...tree.userData };
         this.scene.remove(tree); this.scene.add(pine); this.trees[i] = pine;
@@ -1301,7 +1313,7 @@ export class RaceWorld {
     this.hazards.clear();
     // Each ribbon uses shared native endpoints. Solid continuous triangles avoid the cracks of screen-space strips.
     const ribbon = (left: (p: Pose) => number, right: (p: Pose) => number, up: number, material: THREE.Material, dashed = false) => {
-      const positions: number[] = [], uvs: number[] = [];
+      const positions: number[] = [], uvs: number[] = [], widths: number[] = [], realRoad = isRealPicture() && material === this.roadMaterial;
       // The asphalt scan covers 3 × 3 metres. Stretching it across 6 × 10
       // metres turns its aggregate and small cracks into oversized road damage.
       // The 3 m asphalt scan is drawn at twice its authored scale: aggregate
@@ -1313,9 +1325,13 @@ export class RaceWorld {
         if (dashed && Math.floor(a.p / 5) % 2 !== 0) continue;
         const corners = [point(a, left(a), up), point(a, right(a), up), point(b, right(b), up), point(b, left(b), up)];
         const tex = [[left(a) / across, a.p / along], [right(a) / across, a.p / along], [right(b) / across, b.p / along], [left(b) / across, b.p / along]];
-        for (const index of [0, 2, 1, 0, 3, 2]) { const v = corners[index]!; positions.push(v.x, v.y, v.z); uvs.push(...tex[index]!); }
+        for (const index of [0, 2, 1, 0, 3, 2]) {
+          const v = corners[index]!; positions.push(v.x, v.y, v.z); uvs.push(...tex[index]!);
+          if (realRoad) widths.push(index < 2 ? a.width : b.width);
+        }
       }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      if (realRoad) g.setAttribute('roadWidth', new THREE.Float32BufferAttribute(widths, 1));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.computeVertexNormals();
       const mesh = new THREE.Mesh(g, material); mesh.receiveShadow = true; this.road.add(mesh);
     };
@@ -1326,6 +1342,10 @@ export class RaceWorld {
     const paint = new THREE.MeshStandardMaterial({ color: '#d7cebe', roughness: 0.89 });
     const yellow = new THREE.MeshStandardMaterial({ color: '#c2a368', roughness: 0.86 });
     for (const material of [ground, shoulder, paint, yellow]) this.vehicleAmbient.decorate(material);
+    if (isRealPicture()) {
+      decorateRealCover(shoulder, REAL_COVERS.gutter);
+      if (course.style === 3) decorateRealCover(ground, REAL_COVERS.paving);
+    }
     // Round 23: the ground beyond the kerb and the gutter strip take the bounce light (world-gi.ts).
     decorateWorldGi(ground, { fill: 1.2, shops: 1, floor: .05, key: 'ground-v2' });
     decorateWorldGi(shoulder, { fill: .8, shops: 1, floor: .05, key: 'shoulder-v5' });
@@ -1426,7 +1446,8 @@ export class RaceWorld {
     }
     ribbon(p => -p.width - 1.65, p => p.width + 1.65, -0.015, shoulder);
     ribbon(p => -p.width, p => p.width, 0, this.roadMaterial);
-    for (const side of [-1, 1]) {
+    // The real picture paints its lines into the asphalt itself (real/road.ts).
+    if (!isRealPicture()) for (const side of [-1, 1]) {
       ribbon(p => side * p.width * 0.945 - 0.055, p => side * p.width * 0.945 + 0.055, 0.012, paint);
       ribbon(p => side * p.width * 0.48 - 0.045, p => side * p.width * 0.48 + 0.045, 0.013, paint, true);
       ribbon(() => side * 0.08 - 0.028, () => side * 0.08 + 0.028, 0.014, yellow);
@@ -1445,6 +1466,7 @@ export class RaceWorld {
       if (object.material.userData.worldGi) this.streetPools.decorate(object.material);
     });
     this.road.add(infrastructure);
+    if (isRealPicture()) setRealRoadCrossings(this.periodCity.active ? this.periodCity.zebraCrossings() : []);
     this.giLampHeads = this.periodCity.active ? courseGiLampHeads(course, p => poseAt(course, p)) : [];
     // Round 25 (forest-mass.ts): the wooded stretches' massed forest, on the ground the trees already stand on.
     const slope = this.slope, wooded = districts;
@@ -1538,6 +1560,7 @@ export class RaceWorld {
       // user's rain-night target), clear of the shopping-street lamps every 16 m.
       const kerb = district === 'kanda';
       place(tree, p, side, kerb ? 1.15 : 2.55, false);
+      if (isRealPicture()) setStreetSpecies(tree, kerb ? 'keyaki' : 'ginkgo');
       tree.scale.setScalar((kerb ? .66 : .62) + modulo(station * 5, 3) * .05);
       tree.rotation.y += station * 2.39996;
       tree.visible = tree.visible && course.style !== 2 && !['moat', 'harbour', 'freight-yard', 'quay'].includes(district ?? 'kanda')
@@ -1843,13 +1866,21 @@ export class RaceWorld {
     clearGiEmitters(slot, GI_EMITTERS);
   }
 
+  /** The real picture's lamp lenses this frame (nearest first; reused). */
+  private readonly realLenses: THREE.Vector3[] = [];
+  private realLampHeads(lamps: readonly StreetLamp[]): THREE.Vector3[] {
+    this.realLenses.length = lamps.length;
+    for (let i = 0; i < lamps.length; i++) this.realLenses[i] = lamps[i]!.lens;
+    return this.realLenses;
+  }
+
   private draw(course: Course, cars: VisualCar[], slot: number, view: 'chase' | 'bumper' | 'aerial', hazards: Hazard[], wet: boolean, time: number,
     light: { readonly mood: RaceMood; readonly daylight: number } | null = null, crashes: { events: readonly DriveEvent[]; props: readonly Hazard[] } | null = null): void {
     this.setCourse(course);
     const pixelFinish = getPixelFinish();
     const useStreetGi = pixelFinish && !this.regionRoute && this.renderingMode !== 'cinematic'
       && this.periodCity.active && Number.isFinite(this.giWorld) && this.giWorld > 0;
-    const spotLevel = giSpotLevel(this.giSpots, useStreetGi);
+    const spotLevel = (isRealPicture() ? realSpotLevel() : null) ?? giSpotLevel(this.giSpots, useStreetGi);
     if (spotLevel !== this.warmSpotLayout) {
       this.applyGiSpotLayout(spotLevel);
       this.selectGiSpotLayout(spotLevel);
@@ -2009,6 +2040,7 @@ export class RaceWorld {
     // the low sun, wet only after dusk; half dry, the leaf carpets on its verges glittered like a wet road).
     const roadWetness = THREE.MathUtils.lerp(THREE.MathUtils.lerp(mood.damp, SUNRISE_ROAD_WETNESS, Math.max(sunrise, golden)), 1, this.weather);
     this.roadFinish.setWetness(roadWetness); this.lastRoadWetness = roadWetness;
+    if (isRealPicture()) updateRealGround(roadWetness, this.weather, time);
     // A soaked night road stays navy under the lamps' own reflections (the rain-night target); dusk keeps its glowing sky.
     // Refine round 4: a damp dusk road is dark too (the street routes' dusk repaints: a navy road between the lights'
     // streaks, where the dusk key and sky lit ours grey-violet); sunrise and afternoon roads keep their light.
@@ -2148,6 +2180,12 @@ export class RaceWorld {
     this.paintedSky.racingHorizon(this.hazeToward, this.hazeAway);
     this.pixelArt.setAtmosphere(this.paintedSun, this.hazeToward, this.hazeAway, THREE.MathUtils.smoothstep(daylight, .3, .9));
     this.pixelArt.setDaylight(daylight);
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.apply({ daylight, sunElevation: trueElevation, night: mood.night ?? 'city',
+      weather: this.weather, golden, dawn, lampsOn, keyDirection: this.keyDirection, wet: roadWetness, time, height: this.output.height }, {
+      scene: this.scene, camera: this.camera, keyLight: this.keyLight, fill: this.fill, fog: this.fog, lampPools: this.lightPools,
+      lampPoolsLit: i => !!closestLamps[i], lampDistance: i => Math.sqrt(closestLamps[i]?.distanceSq ?? Infinity), shopLights: this.shopLights, lampHeads: this.realLampHeads(closestLamps), paintedSky: this.paintedSky,
+      headLights: this.headlights });
+    else this.realLighting.release(this.scene, this.lightingTarget?.texture ?? null, this.paintedSky);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.invalidateShaderWarmup();
@@ -2177,6 +2215,7 @@ export class RaceWorld {
       model.animate(car.speed, car.steer, car.braking, car.boosting, time);
       // Distant cars are drawn in their livery's palette ramp.
       this.pixelArt.setMoverColour(i, car.color);
+      if (this.realActive) { carLayerInputs.colours[i] = car.color; carLayerInputs.braking[i] = car.braking ? 1 : 0; }
     });
     // Wet roads mirror the tail lamps in long red streaks (the user's rain-night target).
     this.tailStreaks.setLook(this.tailLook());
@@ -2259,10 +2298,13 @@ export class RaceWorld {
     }
     this.camera.updateProjectionMatrix();
     this.periodCity.placeSkyline(this.camera.position, daylight);
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterCamera(this.camera, this.output.width, this.output.height, dt, reset, this.reduced.matches);
     // Everything is placed for this frame: the one matrix update every render below uses.
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
     this.updateWorldGi(mood, lampIntensity, windowGain);
+    if (isRealPicture()) updateRealNature(time, this.camera, this.giLampHeads, mood.lamp, THREE.MathUtils.smoothstep(this.periodCity.night, .3, .65)
+      * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), roadWetness);
     if (spotLevel > 0) this.streetPools.update(this.shopLights, spotLevel === 2 ? this.lightPools : []);
     const groupedVisuals = this.regionRoute && pixelFinish;
     if (groupedVisuals !== this.groupedVisuals) {
@@ -2276,6 +2318,7 @@ export class RaceWorld {
     this.realActive = isRealPicture();
     const realCut = reset || view !== this.realView;
     if (this.realActive && realCut) this.real.resetHistory();
+    if (this.realActive) Object.assign(carLayerInputs, { night: 1 - dusk, wetness: roadWetness, rain: this.weather, daylight, player: slot });
     this.realView = view;
     this.roadFinish.setSpotSpecularLimit(this.pixelArtActive ? PIXEL_ROAD_SPOT_SPECULAR : 0);
     this.roadFinish.setRelief(this.pixelArtActive ? this.pixelArt.roadReliefStrength : 1);
