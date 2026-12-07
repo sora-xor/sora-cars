@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import { publishedStreetBundle } from './helpers/published-street';
@@ -7,7 +8,8 @@ import { createUrbanGround } from '../src/game/three/urban-ground';
 import { streetScene } from '../src/game/three/period-city/street-scenes';
 import { createPeriodCityLayout, periodCityChunksNear, periodCityGroundCut, periodCityOpenRuns, type PeriodDistrict,
   type PeriodSide } from '../src/game/three/period-city/layout';
-import { PeriodCity } from '../src/game/three/period-city';
+import { PeriodCity, periodCityAttachments } from '../src/game/three/period-city';
+import { countAttachments } from '../src/game/three/period-city/attachments';
 import { SIGN_REGIONS } from '../src/game/three/period-city/signs';
 import { setPicture } from '../src/game/three/graphics';
 import { configureReal } from '../src/game/three/real/options';
@@ -136,6 +138,36 @@ test('a chunk the car has come near builds and shows whole at once in the real p
     c.update(p);
     assert.ok(far.some(key => chunkGroup(c, key)?.children.every(child => child.visible)));
   } finally {
+    setPicture('pixel');
+  }
+});
+
+test('every chunk attached or detached moves the city\'s attachment count; showing its objects does not (Codex review #5)', () => {
+  const defaults = { streamMs: realCity.streamMs, streamMB: realCity.streamMB };
+  const source = readFileSync(new URL('../src/game/three/period-city/index.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('countAttachments(this.group);'), 'the city counts its own group');
+  try {
+    setPicture('real');
+    const real = city();
+    countAttachments(real.group);
+    let seen = periodCityAttachments.value;
+    real.update(start, true);
+    assert.equal(periodCityAttachments.value - seen, real.group.children.length, 'a course start: one per chunk');
+    configureReal('city', { streamMs: 1e-6, streamMB: 1e-9 });
+    const p = start + stride, key = fresh(start, p)[0]!;
+    seen = periodCityAttachments.value;
+    while (!chunkGroup(real, key)) { real.update(p); if (!chunkGroup(real, key)) assert.equal(periodCityAttachments.value, seen, 'slices attach nothing'); }
+    assert.equal(periodCityAttachments.value, seen + 1, 'a streamed chunk counts in the frame it is attached');
+    seen = periodCityAttachments.value;
+    const group = chunkGroup(real, key)!;
+    while (shown(group) < group.children.length) real.update(p);
+    assert.equal(periodCityAttachments.value, seen, 'showing its objects counts nothing');
+    // A seek far away evicts chunks: each detach counts.
+    const far = p + 40 * stride;
+    real.update(far, true);
+    assert.ok(periodCityAttachments.value > seen, 'built and evicted chunks count');
+  } finally {
+    configureReal('city', defaults);
     setPicture('pixel');
   }
 });
