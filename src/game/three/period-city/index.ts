@@ -18,7 +18,7 @@ import { PeriodSky } from './sky';
 import { PeriodSkyline, snowLineCut, type PeriodDistant } from './skyline';
 import { buildStreet, streetCrossings } from './street';
 import { setAutumnFoliage } from '../autumn-foliage';
-import { floraMeshes } from './flora';
+import { floraMeshes, floraTreeMeshes } from './flora';
 import { isRealPicture } from '../graphics';
 import { realCity } from '../real/city';
 import { countAttachments } from './attachments';
@@ -491,6 +491,8 @@ export class PeriodCity {
     if (wires) group.add(wires);
     // The modelled maples, cedars and grass of the autumn routes (flora.ts).
     for (const mesh of floraMeshes(builder.flora)) group.add(mesh);
+    // Round 26: the real picture's maples and cedars as its photographed trees (none in the other pictures).
+    for (const mesh of floraTreeMeshes(builder.flora)) group.add(mesh);
     group.updateMatrixWorld(true);
     return { group, fixtures, triangles: builder.triangles, used: this.frame };
   }
@@ -506,6 +508,8 @@ export class PeriodCity {
   private dispose(chunk: Chunk): void {
     chunk.group.traverse(object => {
       if (object instanceof THREE.BatchedMesh) object.dispose();
+      // Round 26: the real picture's flora trees share their templates' geometry (real/nature-trees.ts).
+      else if (object.userData.sharedGeometry && object instanceof THREE.InstancedMesh) object.dispose();
       else if (object instanceof THREE.Mesh || object instanceof THREE.Points) object.geometry.dispose();
     });
     this.group.remove(chunk.group);

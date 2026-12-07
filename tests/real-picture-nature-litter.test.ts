@@ -58,7 +58,10 @@ test('real picture: blossom petals are nearly white, glow beside a lamp and take
   const blossom = compile(natureMaterials('blossom').foliage), street = compile(natureMaterials('street').foliage);
   // The petals' define switches the lamp lobe's facing and density (vertex) and their sky light (fragment).
   assert.ok(blossom.uniforms.soraGiFill && blossom.uniforms.natureBlossomLamp, 'the petals read the world\'s fill and their own gains');
-  assert.ok(!street.uniforms.soraGiFill);
+  // Leaves take the street's spill (lamp heads, shop fronts) and the night fill per vertex; petals keep their own.
+  assert.ok(street.uniforms.soraGiFill && street.uniforms.soraGiEmitters);
+  assert.match(street.vertexShader, /vNatureSpill = natureSpillLight\(natureWorld, natureNormal, \.35, natureSpillToward\) \* natureSpill/);
+  assert.match(street.fragmentShader, /\(vNatureSpill \+ natureFill\) \* natureAlbedo \* mix\(natureSpillInside, 1\., vNatureShell\)/);
   assert.match(blossom.fragmentShader, /vNatureLamp \* natureBlossomLamp/);
   assert.match(blossom.fragmentShader, /natureBlossomAlbedo/);
   for (const s of [blossom, street]) assert.match(s.vertexShader, /exp\(-1\.4 \* path\)/);
@@ -66,6 +69,17 @@ test('real picture: blossom petals are nearly white, glow beside a lamp and take
   // (the street crowns carry the petals' code only inside #ifdef NATURE_PETALS, and bind no fill)
   // By day the outer leaves glow against the sun.
   assert.match(street.fragmentShader, /directionalLights\[0\]\.direction/);
+  // ...and the crown shades its own inside and far side from it (the leaf's depth of crown toward the sun), leaves only.
+  assert.match(street.vertexShader, /vNatureCrownAt = vec4\(natureFromCrown/);
+  assert.match(street.fragmentShader, /#if NUM_DIR_LIGHTS > 0 && !defined\(NATURE_PETALS\)[\s\S]*reflectedLight\.directDiffuse \*= natureShade/);
+  // Leaves are less saturated than the photographed clusters; petals keep their own lift toward white.
+  assert.match(street.fragmentShader, /#else\s*\/\/ Leaves in the light[^\n]*\n\s*diffuseColor\.rgb = mix\(vec3\(dot\(diffuseColor\.rgb/);
+  // A cut-out leaf's fragments are discarded only after the normal map's derivative tangent frame (Codex review2).
+  for (const s of [blossom, street]) {
+    const decide = s.fragmentShader.indexOf('natureDrop = diffuseColor.a < natureCut;'), normal = s.fragmentShader.indexOf('natureNormalTexel.xyz * 2.0 - 1.0');
+    const drop = s.fragmentShader.indexOf('if (natureDrop) discard;');
+    assert.ok(decide > 0 && normal > decide && drop > normal, 'decide, then the normal map, then discard');
+  }
   const bark = compile(natureMaterials('street').bark);
   assert.match(bark.vertexShader, /vNatureToward = /);
   assert.match(bark.fragmentShader, /natureSheen/);

@@ -6,8 +6,9 @@ import { decorateRealGloss } from './gloss';
 import { realLight } from './light-state';
 import { updateRealWater } from './nature-water';
 import { updateRealTerrain } from './nature-terrain';
-import { shareWorldGiUniforms, WORLD_GI_GLSL } from '../world-gi';
+import { decorateWorldGi, GI_EMITTERS, GI_SHOPS, shareWorldGiUniforms, WORLD_GI_GLSL, worldGi } from '../world-gi';
 import { updateRealLitter } from './nature-litter';
+import { streetLampProfile } from '../street-pools';
 
 /**
  * Round 26 (NATURE), the real picture's street trees: the species 1986 Tokyo planted along its streets, built as
@@ -64,7 +65,31 @@ export const natureOptions = realOptions('nature', {
   blossomFill: 4,
   /** Blossom only: the petals' albedo over the photograph's (Yoshino petals are nearly white). */
   blossomAlbedo: 1.3,
+  /**
+   * Leaves and bark (not petals): the street's spill on them, as on the ground (world-gi.ts: the lamp heads' and lit shop
+   * fronts' bounce at LIGHT's levels and reach, and the night fill), on the leaves facing it, glinting on wet leaves
+   * (0: none; 1: the ground's share).
+   */
+  spill: 1.5,
+  /** The share of the spill the inside of a crown keeps (the outer leaves take all of it). */
+  spillInside: .25,
+  /**
+   * The period city's plants (azaleas, grass, ferns, susuki): the street lamps' direct light on them as on the road
+   * beside them (1: the road's pools, LIGHT's candela, lamp profile and 30 m reach; 0: none).
+   */
+  floraLamps: 1,
+  /** Leaves (not petals): the share of the photographs' colour kept, the rest going to its grey (1: as photographed). */
+  leafColour: .78,
+  /**
+   * By day the crown shades its own inside and far side from the sun: the sun's light on a leaf falls with the depth of
+   * crown between it and the sun (0: evenly lit cards, 1: full self-shading).
+   */
+  crownShade: 1,
 });
+/** LIGHT's live switches (the lamp pools' cone, penumbra): read, never written. */
+const lightValues = realOptions<Record<string, number>>('light', {});
+/** world.ts's lamp pool (LAMP_POOL): its reach (m), and its cone and penumbra while LIGHT leaves them. */
+const POOL_REACH = 30, POOL_ANGLE = 1.05, POOL_PENUMBRA = .7;
 
 /** Template height (m): world.ts scales the kerb trees by .62-.76, so these stand 7.5-9 m on the street. */
 const TEMPLATE_HEIGHT = 12;
@@ -241,9 +266,9 @@ const SHAPES: Record<Exclude<TreeKind, 'sugi'>, SpeciesShape> = {
   plane: { fork: 3.2, leader: false, limbs: [4, 6], angle: [.55, .8], trunkRadius: .36, crown: [7.8, 4.3, 3.9], cards: 300, cardSize: [.75, 1.1], bark: [1.12, 1.08, .98], leaves: [1, 1, .92] },
   cherry: { fork: 2.5, leader: false, limbs: [5, 7], angle: [.55, .85], trunkRadius: .32, crown: [6.6, 4.6, 2.8], cards: 300, cardSize: [.7, 1.0], bark: [.72, .6, .58], leaves: [1, .98, .92] },
   // The mountain woods' broadleaves, about 13 m (forest-mass.ts's own): a taller bare trunk under a rounded crown.
-  oak: { fork: 4.2, leader: false, limbs: [4, 6], angle: [.4, .7], trunkRadius: .36, crown: [8.6, 4.3, 3.6], cards: 300, cardSize: [.8, 1.15], bark: [.75, .74, .72], leaves: [.92, .96, .9], height: 13 },
-  beech: { fork: 4.6, leader: false, limbs: [4, 6], angle: [.35, .6], trunkRadius: .34, crown: [9, 4, 3.9], cards: 300, cardSize: [.8, 1.15], bark: [1.15, 1.15, 1.12], leaves: [1, .96, .9], height: 13.5 },
-  maple: { fork: 2.2, leader: false, limbs: [3, 5], angle: [.7, 1.0], trunkRadius: .26, crown: [5.6, 4, 2.6], cards: 620, cardSize: [.34, .52], bark: [.55, .52, .5], leaves: [1, .97, .95], height: 9 },
+  oak: { fork: 4.2, leader: false, limbs: [4, 6], angle: [.4, .7], trunkRadius: .3, crown: [8.6, 4.3, 3.6], cards: 300, cardSize: [.8, 1.15], bark: [.75, .74, .72], leaves: [.92, .96, .9], height: 13 },
+  beech: { fork: 4.6, leader: false, limbs: [4, 6], angle: [.35, .6], trunkRadius: .26, crown: [9, 4, 3.9], cards: 300, cardSize: [.8, 1.15], bark: [.92, .92, .88], leaves: [1, .96, .9], height: 13.5 },
+  maple: { fork: 2.2, leader: false, limbs: [3, 5], angle: [.7, 1.0], trunkRadius: .18, crown: [5.6, 4, 2.6], cards: 620, cardSize: [.34, .52], bark: [.46, .42, .38], leaves: [1, .97, .95], height: 9 },
   // An old Somei-Yoshino in full bloom (Chidorigafuchi, Nikko's Sakura Pass): a low fork into a few thick limbs
   // spreading wide, an umbrella of blossom clusters with gaps through it, the dark wet bark of a cherry.
   sakura: { fork: 2.2, leader: false, limbs: [5, 7], angle: [.6, .9], trunkRadius: .38, crown: [5.6, 4.4, 2.4], cards: 420, cardSize: [.5, .78], bark: [.5, .44, .44], leaves: [1, 1, 1], height: 9 },
@@ -335,7 +360,7 @@ export function buildStreetTree(species: TreeKind, seed: number, level: 0 | 1 | 
     const radial = Math.min(1.1, Math.hypot((c.x - crownCentre.x) / crownX, (c.y - crownCentre.y) / crownY, (c.z - crownCentre.z) / crownX));
     const height01 = THREE.MathUtils.clamp((c.y - (shape.crown[0] - crownY)) / (2 * crownY), 0, 1);
     const ao = THREE.MathUtils.clamp(.3 + .7 * Math.pow(radial, 1.6), .3, 1) * (.8 + .2 * height01);
-    const tint = .88 + random() * .2;
+    const tint = .74 + random() * .36;
     shade.setRGB(shape.leaves[0] * tint * ao, shape.leaves[1] * tint * ao, shape.leaves[2] * tint * ao);
     // A maple's leaves turn unevenly: each cluster its own depth of colour, crimson to scarlet (the photograph's hue,
     // shifted by the card's blue and green), so no two read as one flat colour.
@@ -417,6 +442,15 @@ export const natureUniforms = {
   natureBlossomLamp: { value: 6 },
   natureBlossomFill: { value: 4 },
   natureBlossomAlbedo: { value: 1.3 },
+  natureSpill: { value: 1.5 },
+  natureSpillInside: { value: .25 },
+  /** The plants' lamps: x the lamps' candela times `floraLamps`, y the slots' gain (natureLamps.w over it is the fade). */
+  natureFloraLamp: { value: new THREE.Vector2() },
+  /** The lamp pools' cone: cos of its edge and of its full-light angle. */
+  natureLampCone: { value: new THREE.Vector2(Math.cos(POOL_ANGLE), Math.cos(POOL_ANGLE * (1 - POOL_PENUMBRA))) },
+  natureLampProfile: streetLampProfile,
+  natureLeafColour: { value: .78 },
+  natureCrownShade: { value: 1 },
 };
 
 /** Wind (template frame, before instancing): a slow sway growing with height, and a small leaf flutter. Shared by the
@@ -440,8 +474,14 @@ const WIND_GLSL = /* glsl */ `
     #endif
   }`;
 
-/** The alpha test: the base cutoff at full resolution, lower on the coarse mips so crowns keep their coverage. */
-const alphaGlsl = (atlas: NatureAtlas) => /* glsl */ `
+/**
+ * The alpha test: the base cutoff at full resolution, lower on the coarse mips so crowns keep their coverage. `defer`:
+ * the colour passes only decide here and discard after the normal map (`NATURE_DROP`), whose tangent frame takes screen
+ * derivatives, which a discarded neighbour would leave undefined at the cut-out's edge (Codex review2). Shadow passes
+ * discard at once.
+ */
+const alphaGlsl = (atlas: NatureAtlas, defer = false) => /* glsl */ `
+  bool natureDrop = false;
   {
     vec2 natureTexel = vMapUv * ${ATLAS_SIZE[atlas].toFixed(1)};
     // The level the sampler reads under 8x anisotropic filtering: the minor axis, or the major one over 8.
@@ -449,14 +489,73 @@ const alphaGlsl = (atlas: NatureAtlas) => /* glsl */ `
     float natureLod = log2(max(max(natureMajor * .125, natureMinor), 1e-4));
     float natureCut = natureCutoff;
 ${MIP_CUTOFF[atlas].map((cut, i) => `    natureCut = mix(natureCut, natureCutoff * ${(cut / .5).toFixed(3)}, clamp(natureLod - ${(4 + i).toFixed(1)}, 0., 1.));`).join('\n')}
-    if (diffuseColor.a < natureCut) discard;
-  }`;
+    natureDrop = diffuseColor.a < natureCut;
+  }
+  ${defer ? '' : 'if (natureDrop) discard;'}`;
+/** Where a deferred alpha test discards: after the normal map's derivatives. */
+const NATURE_DROP = '\n  if (natureDrop) discard;';
 
 const UNIFORMS_GLSL = /* glsl */ `
 uniform float natureTime, natureWind, natureWet, natureLampLevel, natureTranslucency, natureCrownDark, natureWetSheen, natureCutoff, natureSpotShare, natureAmbient;
-uniform float natureBlossomLamp, natureBlossomFill, natureBlossomAlbedo;
+uniform float natureBlossomLamp, natureBlossomFill, natureBlossomAlbedo, natureSpill, natureSpillInside;
 uniform vec4 natureLamps[${NATURE_LAMPS}];
-uniform vec3 natureLampColour;`;
+uniform vec3 natureLampColour;
+uniform vec2 natureFloraLamp, natureLampCone;
+uniform float natureLeafColour, natureCrownShade;
+uniform vec4 natureLampProfile;`;
+
+/**
+ * The sun's (or moon's) light inside a crown (leaves, not petals): the depth of crown, in crown radii, from the leaf
+ * toward the light (the leaf's ray through the crown's flattened sphere), each radius letting through about a sixth, the
+ * deepest leaves a fifth of it. The shadow map's texels are coarser than a crown, so without this a crown's inside and
+ * its far side are lit as its sunlit face is.
+ */
+const CROWN_SHADE_GLSL = /* glsl */ `
+#if NUM_DIR_LIGHTS > 0 && !defined(NATURE_PETALS)
+  if (natureCrownShade > 0.) {
+    vec3 natureSun = (vec4(directionalLights[0].direction, 0.) * viewMatrix).xyz * vec3(1., vNatureCrownAt.w, 1.);
+    natureSun /= max(length(natureSun), 1e-4);
+    float natureB = dot(vNatureCrownAt.xyz, natureSun), natureC = dot(vNatureCrownAt.xyz, vNatureCrownAt.xyz) - 1.;
+    float natureDisc = natureB * natureB - natureC, natureDepth = 0.;
+    if (natureDisc > 0.) {
+      float natureRoot = sqrt(natureDisc);
+      natureDepth = max(0., -natureB + natureRoot - max(-natureB - natureRoot, 0.));
+    }
+    float natureShade = mix(1., max(exp(-1.8 * natureDepth), .2), natureCrownShade * natureCrownDark);
+    reflectedLight.directDiffuse *= natureShade; reflectedLight.directSpecular *= natureShade;
+  }
+#endif`;
+
+/**
+ * The street lamps' direct light on the period city's plants (irradiance at a vertex, world space): as LIGHT's lamp
+ * pools light the road beside them (street-pools.ts, physical receivers), the lamp's candela over the square of the
+ * distance, its profile from straight below (a batwing, or the pool's cone over a skirt), out to the pool's reach. A
+ * thin card takes light on either face (leaves and blades pass it through).
+ */
+const FLORA_LAMP_GLSL = /* glsl */ `
+vec3 natureFloraLampLight(vec3 world, vec3 normal) {
+  if (natureFloraLamp.x <= 0.) return vec3(0.);
+  float sum = 0.;
+  for (int i = 0; i < ${NATURE_LAMPS}; i++) {
+    vec4 lamp = natureLamps[i];
+    if (lamp.w <= 0.) continue;
+    vec3 to = lamp.xyz - world;
+    float d2 = dot(to, to), relative = d2 / ${(POOL_REACH * POOL_REACH).toFixed(1)};
+    if (relative >= 1.) continue;
+    vec3 l = to * inversesqrt(max(d2, 1e-4));
+    float cosine = l.y, cut = smoothstep(natureLampProfile.w, natureLampProfile.z, cosine), shape;
+    if (natureLampProfile.x > 0.) {
+      float rise = 1. - smoothstep(natureLampProfile.y, 1., cosine);
+      shape = mix(natureLampProfile.x, 1., rise * rise) * cut;
+    } else {
+      shape = smoothstep(natureLampCone.x, natureLampCone.y, cosine);
+      if (natureLampProfile.x < 0.) shape = max(shape, -natureLampProfile.x * cut);
+    }
+    float edge = 1. - relative * relative;
+    sum += lamp.w / natureFloraLamp.y * shape * edge * edge / max(.01, d2) * (.35 + .65 * abs(dot(normal, l)));
+  }
+  return natureLampColour * (natureFloraLamp.x * sum);
+}`;
 
 /**
  * The lamps' light at a vertex (world space), as a restrained lobe: falling with distance, taken mostly by leaves that
@@ -514,6 +613,26 @@ vec3 natureLampLight(vec3 world, vec3 normal, vec4 crown, float aspect, out vec3
 }`;
 
 
+/**
+ * The world's lamp heads and lit shop fronts (world-gi.ts's emitters, at LIGHT's levels and reach) on a leaf: their
+ * bounce as `soraGiShops` + `soraGiLamps` give it, and where it comes from (luminance-weighted, for glints and light
+ * through the leaf). Needs WORLD_GI_GLSL before it.
+ */
+const SPILL_GLSL = /* glsl */ `
+vec3 natureSpillLight(vec3 world, vec3 normal, float wrap, out vec3 toward) {
+  vec3 sum = vec3(0.); toward = vec3(0.);
+  for (int i = 0; i < ${GI_EMITTERS}; i++) {
+    float level = i < ${GI_SHOPS} ? soraGiLevel.x : soraGiLevel.w;
+    if (level <= 0.) continue;
+    vec3 light = soraGiEmitter(i, world, normal, wrap) * level;
+    float power = dot(light, vec3(.3333));
+    if (power <= 0.) continue;
+    toward += normalize(texelFetch(soraGiEmitters, ivec2(i, 0), 0).xyz - world) * power;
+    sum += light;
+  }
+  return sum;
+}`;
+
 const SPOT_GLSL = (shell: string) => /* glsl */ `
 #if NUM_SPOT_LIGHTS > 0
 void natureSpotInfo( const in SpotLight spot, const in vec3 position, out IncidentLight incident ) {
@@ -558,14 +677,14 @@ export function natureMaterials(atlas: NatureAtlas = 'street'): NatureMaterials 
   foliage.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, natureUniforms);
     shader.defines = { ...shader.defines, NATURE_LEAVES: '', ...(atlas === 'blossom' ? { NATURE_PETALS: '' } : {}) };
-    // Pale petals over a lit street take its bounce light as the walls do (world-gi.ts's fill), so a cherry away from a
-    // lamp still reads as dim pale blossom, not as a dark crown.
-    if (atlas === 'blossom') {
-      shareWorldGiUniforms(shader);
-      shader.fragmentShader = shader.fragmentShader.replace('void main() {', `${WORLD_GI_GLSL}\nvoid main() {`);
-    }
+    // The street's bounce light (world-gi.ts): pale petals take its fill as the walls do, so a cherry away from a lamp
+    // still reads as dim pale blossom; leaves take the lamp heads' and shop fronts' spill and the night fill.
+    shareWorldGiUniforms(shader);
+    shader.uniforms.soraGiEmitters = worldGi.emitters;
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', `${WORLD_GI_GLSL}\nvoid main() {`);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nattribute vec4 natureCrown;\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;`)
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nattribute vec4 natureCrown;\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;`)
+      .replace('void main() {', `${WORLD_GI_GLSL}\n${SPILL_GLSL}\nvoid main() {`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WIND_GLSL}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
   {
@@ -577,29 +696,42 @@ ${WORLD_GLSL}
     // How far out in the crown the leaf sits: the spot lights (head lamps) reach the outer shell, not the inside.
     vec3 natureFromCrown = (natureWorld - natureCrownWorld) * vec3(1., natureAspect, 1.);
     vNatureShell = mix(1., smoothstep(.45, .95, length(natureFromCrown) / max(natureCrownRadius, 1e-3)), natureCrownDark);
+    // The leaf in the crown's unit sphere (flattened as the crown is), for the sun's path through the crown.
+    vNatureCrownAt = vec4(natureFromCrown / max(natureCrownRadius, 1e-3), natureAspect);
     vec3 natureToward;
     vNatureLamp = natureLampLight(natureWorld, natureNormal, vec4(natureCrownWorld, natureCrownRadius), natureAspect, natureToward);
     vNatureToward = (viewMatrix * vec4(natureToward, 0.)).xyz;
+    vec3 natureSpillToward;
+    #ifdef NATURE_PETALS
+      vNatureSpill = vec3(0.); natureSpillToward = vec3(0.);
+    #else
+      vNatureSpill = natureSpillLight(natureWorld, natureNormal, .35, natureSpillToward) * natureSpill;
+    #endif
+    vNatureSpillToward = (viewMatrix * vec4(natureSpillToward, 0.)).xyz;
   }`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;`)
-      .replace('#include <alphatest_fragment>', alphaGlsl(atlas))
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;`)
+      .replace('#include <alphatest_fragment>', alphaGlsl(atlas, true))
       .replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${SPOT_GLSL('vNatureShell')}`)
       .replace('#include <lights_fragment_begin>', '#define getSpotLightInfo( a, b, c ) natureSpotInfo( a, b, c )\n#include <lights_fragment_begin>\n#undef getSpotLightInfo')
       // A card's two faces share the crown's lighting normal (no flip to its back).
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
       // The normal map read once: its alpha is the leaf's thinness (translucency below).
       .replace('#include <normal_fragment_maps>', 'vec4 natureNormalTexel = texture2D(normalMap, vNormalMapUv);\n' + THREE.ShaderChunk.normal_fragment_maps
-        .replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;', 'vec3 mapN = natureNormalTexel.xyz * 2.0 - 1.0;'))
+        .replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;', 'vec3 mapN = natureNormalTexel.xyz * 2.0 - 1.0;') + NATURE_DROP)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 roughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);
 #ifdef NATURE_PETALS
   // Yoshino petals are nearly white: the photograph's colour lifted, short of white.
   diffuseColor.rgb = min(diffuseColor.rgb * natureBlossomAlbedo, vec3(.92));
+#else
+  // Leaves in the light of a real day are less saturated than the clusters photographed against white.
+  diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722))), diffuseColor.rgb, natureLeafColour);
 #endif`)
       // The sky's and the city glow's light: the crown's inside sees little of it, and at night the crowns stand dark
       // against the sky (natureAmbient), lit where a lamp reaches them.
-      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+      .replace('#include <lights_fragment_end>', `${CROWN_SHADE_GLSL}
+#include <lights_fragment_end>
 #ifdef NATURE_PETALS
   // Pale petals: the night sky's light as on any surface (they read pale grey under the city's clouds), a lighter inside,
   // and the lit street's bounce (the world's fill, LIGHT's level), less inside the crown.
@@ -644,10 +776,28 @@ roughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);
       float natureGlint = pow(max(dot(normal, natureHalf), 0.), 60.) * natureWet * natureWetSheen * vNatureShell;
       outgoingLight += natureLampColour * natureLampPower * natureGlint * 2.2;
     }
+    #ifndef NATURE_PETALS
+      // The street's spill (lamp heads, lit shop fronts: their bounce at LIGHT's levels and reach) and the night fill, as
+      // the ground beside the tree takes them: the leaves facing them lit in their own colour, through the thin ones toward
+      // the source, glinting when wet; the inside keeps a share.
+      vec3 natureFill = soraGiFill * (soraGiLevel.y * 1.2 * natureSpill);
+      outgoingLight += (vNatureSpill + natureFill) * natureAlbedo * mix(natureSpillInside, 1., vNatureShell);
+      float natureSpillPower = length(vNatureSpillToward);
+      if (natureSpillPower > 1e-4) {
+        vec3 natureSpillDir = vNatureSpillToward / natureSpillPower;
+        float natureSpillBack = max(dot(-natureView, natureSpillDir), 0.);
+        outgoingLight += vNatureSpill * natureAlbedo * natureAlbedo * 3.2 * natureThin * natureTranslucency
+          * (.08 + .92 * natureSpillBack * natureSpillBack) * vNatureShell;
+        if (natureWet > 0.) {
+          float natureSpillGlint = pow(max(dot(normal, normalize(natureSpillDir + natureView)), 0.), 60.) * natureWet * natureWetSheen * vNatureShell;
+          outgoingLight += vNatureSpill * natureSpillGlint * 2.2;
+        }
+      }
+    #endif
   }
 #include <opaque_fragment>`);
   };
-  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v6`;
+  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v9`;
   // The real picture's gloss channel (PIPELINE's helper): wet leaves are a little glossy, never a mirror.
   decorateRealGloss(foliage, '.12 * natureWet * natureWetSheen');
 
@@ -697,6 +847,55 @@ const FLORA_CELL_GLSL = /* glsl */ `
     natureFloraTint = vMapUv.y < .25 ? natureTint / natureTop : vec3(1.);
     natureFloraTint *= clamp(natureTop / .9, .45, 1.1);
   }`;
+/**
+ * The real picture's period-city maples (flora.ts): their painted pads are cards up to two metres across, which close
+ * to the camera show the photograph's leaves as large flat stars. Each card becomes `count` cards of `scale` its size,
+ * scattered over its area (more, smaller clusters with sky between them), each turned up to `turn` radians about the
+ * card's up edge (so a tuft of grass cards stands in depth, not as one flat photograph) and a little lighter or darker.
+ * `grounded` keeps each new card's foot on the painted card's (grass). Every vertex attribute is carried over; the quads
+ * must be four vertices each in order (flora.ts's `card`).
+ */
+export function realSplitCards(geometry: THREE.BufferGeometry, count: number, scale: number, seed: number, turn = 0, grounded = false): THREE.BufferGeometry {
+  const random = seeded(seed), position = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const quads = Math.floor(position.count / 4), names = Object.keys(geometry.attributes);
+  const out: Record<string, number[]> = Object.fromEntries(names.map(n => [n, []]));
+  const indices: number[] = [];
+  const p = [0, 1, 2, 3].map(() => new THREE.Vector3()), c = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Vector3();
+  const turned = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3();
+  for (let quad = 0; quad < quads; quad++) {
+    for (let k = 0; k < 4; k++) p[k]!.fromBufferAttribute(position, quad * 4 + k);
+    // card(): p0 = c - a - b, p1 = c + a - b, p2 = c + a + b, p3 = c - a + b.
+    a.subVectors(p[1]!, p[0]!).multiplyScalar(.5); b.subVectors(p[3]!, p[0]!).multiplyScalar(.5);
+    for (let n = 0; n < count; n++) {
+      // `grounded` (grass): every blade card keeps the painted card's foot on the ground.
+      const s = .5 * (1 - scale) * (random() * 2 - 1), t = grounded ? -.5 * (1 - scale) : .5 * (1 - scale) * (random() * 2 - 1), shade = .82 + random() * .3;
+      c.copy(p[0]!).add(a).add(b).addScaledVector(a, s * 2).addScaledVector(b, t * 2);
+      // The card's across edge, turned about its up edge.
+      const angle = turn * (random() * 2 - 1);
+      up.copy(b).normalize(); side.crossVectors(up, a);
+      turned.copy(a).multiplyScalar(Math.cos(angle)).addScaledVector(side, Math.sin(angle));
+      const base = out.position!.length / 3;
+      for (let k = 0; k < 4; k++) {
+        const sa = k === 1 || k === 2 ? 1 : -1, sb = k >= 2 ? 1 : -1;
+        q.copy(c).addScaledVector(turned, sa * scale).addScaledVector(b, sb * scale);
+        for (const name of names) {
+          if (name === 'position') { out.position!.push(q.x, q.y, q.z); continue; }
+          const attribute = geometry.getAttribute(name) as THREE.BufferAttribute, i = quad * 4 + k;
+          for (let e = 0; e < attribute.itemSize; e++) out[name]!.push(attribute.array[i * attribute.itemSize + e]! * (name === 'color' ? shade : 1));
+        }
+      }
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+  }
+  const split = new THREE.BufferGeometry();
+  for (const name of names) {
+    const attribute = geometry.getAttribute(name) as THREE.BufferAttribute;
+    split.setAttribute(name, new THREE.Float32BufferAttribute(out[name]!, attribute.itemSize));
+  }
+  split.setIndex(indices); split.computeBoundingBox(); split.computeBoundingSphere();
+  return split;
+}
+
 let floraShared: { foliage: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial } | null = null;
 /** The flora's photographed foliage and its shadow material (real picture). */
 export function realFloraMaterials(): { foliage: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial } {
@@ -709,23 +908,43 @@ export function realFloraMaterials(): { foliage: THREE.MeshStandardMaterial; dep
   foliage.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, natureUniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${FLORA_LAMP_GLSL}\nvarying vec3 vNatureFloraLamp;`)
       .replace('#include <color_vertex>', `vec3 natureFloraTint;\n${FLORA_CELL_GLSL}\n#include <color_vertex>
   #ifdef USE_BATCHING_COLOR
     vColor.rgb = color * natureFloraTint;
-  #endif`);
+  #endif`)
+      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+  {
+    vec4 natureAt = vec4(transformed, 1.);
+    mat3 natureTurn = mat3(modelMatrix);
+    #ifdef USE_BATCHING
+      natureAt = batchingMatrix * natureAt; natureTurn = natureTurn * mat3(batchingMatrix);
+    #endif
+    #ifdef USE_INSTANCING
+      natureAt = instanceMatrix * natureAt; natureTurn = natureTurn * mat3(instanceMatrix);
+    #endif
+    vNatureFloraLamp = natureFloraLampLight((modelMatrix * natureAt).xyz, normalize(natureTurn * objectNormal));
+  }`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
-      .replace('#include <alphatest_fragment>', alphaGlsl('mountain'))
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureFloraLamp;`)
+      // The lamps' direct light (irradiance, per vertex) through the leaf's Lambert reflectance, as the road's pools.
+      .replace('#include <opaque_fragment>', 'outgoingLight += vNatureFloraLamp * BRDF_Lambert(diffuseColor.rgb);\n#include <opaque_fragment>')
+      .replace('#include <alphatest_fragment>', alphaGlsl('mountain', true))
       .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${NATURE_DROP}`)
       // Ground cover (the verge row: bamboo grass, weeds, susuki) has depth: each tuft dark at its foot, in the shade of
       // its own blades and its neighbours', lit toward the tips.
       .replace('#include <color_fragment>', `#include <color_fragment>
+diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722))), diffuseColor.rgb, natureLeafColour);
 diffuseColor.rgb *= 1. - .25 * natureWet;
 if (vMapUv.y < .25) diffuseColor.rgb *= mix(.3, 1., smoothstep(.02, .62, fract(vMapUv.y * 4.)));`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);');
   };
-  foliage.customProgramCacheKey = () => 'r26-flora-crown-v3';
+  foliage.customProgramCacheKey = () => 'r26-flora-crown-v8';
+  // The street lamps and shop fronts light the plants as they light the ground the plants stand on (the period city's
+  // ground share, materials.ts), turned-away leaves keeping more of it: the moat's azaleas and the verge's grass catch
+  // the lamp beside them and fall dark between lamps, never brighter than the ground's pool.
+  decorateWorldGi(foliage, { fill: 1.2, shops: 1, lamps: 1, wrap: .6, key: 'r26-flora-v1' });
   decorateRealGloss(foliage, '.12 * natureWet * natureWetSheen');
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: .5, side: THREE.DoubleSide });
   depth.onBeforeCompile = shader => {
@@ -785,6 +1004,8 @@ ${WORLD_GLSL}
 #include <opaque_fragment>`);
   };
   bark.customProgramCacheKey = () => 'r26-street-bark-v5';
+  // The street's spill on the trunks and limbs, as on the ground beside them (world-gi.ts at LIGHT's levels).
+  decorateWorldGi(bark, { fill: 1.2, shops: 1, lamps: 1, wrap: .4, key: 'r26-bark-spill-v1' });
   decorateRealGloss(bark, '.3 * natureWet * natureWetSheen');
 
   const barkDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
@@ -829,6 +1050,8 @@ export function createRealStreetTree(seed: number, species: readonly TreeKind[] 
       const trunk = new THREE.Mesh(barkGeometry, bark), crown = new THREE.Mesh(leafGeometry, foliage);
       trunk.name = `r26 ${kind} bark ${level}`; crown.name = `r26 ${kind} crown ${level}`;
       trunk.customDepthMaterial = barkDepth; crown.customDepthMaterial = depth;
+      // Every level casts its crown's own shadow (the leaf cards through the alpha-tested depth material: a crown-shaped,
+      // dappled shadow); the far level's share was not measurable at Irohazaka (paired A/B, -0.5 [-1.6, 0.5] ms).
       for (const mesh of [trunk, crown]) { mesh.castShadow = true; mesh.receiveShadow = true; }
       holder.add(trunk, crown);
       lod.addLevel(holder, STREET_TREE_LOD[level], .1);
@@ -842,6 +1065,42 @@ export function createRealStreetTree(seed: number, species: readonly TreeKind[] 
   if (planter) group.add(kerbPlanter(1 / .7));
   setStreetSpecies(group, species[0]!);
   return group;
+}
+
+/** A tree of the period city's flora in the real picture (flora.ts): its species, template variant, placement and tint. */
+export interface RealFloraTree { species: TreeKind; variant: number; matrix: THREE.Matrix4; colour: THREE.Color }
+/** Template height over the painted plant's (flora.ts): a planting keeps its painted height (maple 6.5 m, sugi 24 m). */
+export const REAL_FLORA_TREE_SCALE: Partial<Record<TreeKind, number>> = { maple: .84, oak: .52, beech: .52, sugi: 1.18 };
+
+/**
+ * The period city's roadside and garden trees (flora.ts's maples and cedars) in the real picture: the street trees'
+ * photographed trees at their nearest level, instanced per species and variant within the chunk (bark and crown; the crown
+ * tinted per tree), casting their own cut-out shadows. The geometry is the shared templates': the chunk's disposal must
+ * release only the instance buffers (`userData.sharedGeometry`).
+ */
+export function realFloraTrees(trees: readonly RealFloraTree[]): THREE.InstancedMesh[] {
+  const groups = new Map<string, RealFloraTree[]>();
+  for (const tree of trees) {
+    const key = `${tree.species}:${tree.variant % VARIANTS}`;
+    const list = groups.get(key) ?? []; list.push(tree); groups.set(key, list);
+  }
+  const meshes: THREE.InstancedMesh[] = [];
+  for (const [key, list] of groups) {
+    const [species, variant] = key.split(':') as [TreeKind, string];
+    const { bark: barkGeometry, leaves } = template(species, Number(variant), 0);
+    const { foliage, bark, depth, barkDepth } = natureMaterials(ATLAS_OF[species]);
+    for (const [geometry, material, depthMaterial, part] of [[barkGeometry, bark, barkDepth, 'bark'], [leaves, foliage, depth, 'crown']] as const) {
+      const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+      mesh.name = `Period flora r26 ${species} ${part}`;
+      list.forEach((tree, n) => { mesh.setMatrixAt(n, tree.matrix); if (part === 'crown') mesh.setColorAt(n, tree.colour); });
+      mesh.customDepthMaterial = depthMaterial;
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData.sharedGeometry = true;
+      mesh.computeBoundingSphere(); mesh.computeBoundingBox();
+      meshes.push(mesh);
+    }
+  }
+  return meshes;
 }
 
 /**
@@ -1024,6 +1283,13 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   u.natureCutoff.value = o.leafCutoff!; u.natureSpotShare.value = o.spotShare!; u.natureAmbient.value = o.ambient!;
   u.natureBlossomLamp.value = Math.max(0, o.blossomLamp!); u.natureBlossomFill.value = Math.max(0, o.blossomFill!);
   u.natureBlossomAlbedo.value = THREE.MathUtils.clamp(o.blossomAlbedo!, 0, 2);
+  u.natureSpill.value = Math.max(0, o.spill!); u.natureSpillInside.value = THREE.MathUtils.clamp(o.spillInside!, 0, 1);
+  // The plants take the lamps as the road does: LIGHT's candela (or the tuned level's), its pools' cone.
+  u.natureLeafColour.value = THREE.MathUtils.clamp(o.leafColour!, 0, 1.5); u.natureCrownShade.value = THREE.MathUtils.clamp(o.crownShade!, 0, 1);
+  u.natureFloraLamp.value.set(Math.max(0, level) * NATURE_LAMP_CD * Math.max(0, o.floraLamps!), Math.max(o.lampGain!, 1e-3));
+  const cone = (lightValues.lampCone ?? 0) > 0 && !((lightValues.lampFloor ?? 0) > 0) ? THREE.MathUtils.degToRad(Math.min(lightValues.lampCone!, 89)) : 0;
+  const angle = cone || POOL_ANGLE, penumbra = cone ? THREE.MathUtils.clamp(lightValues.lampPenumbra ?? POOL_PENUMBRA, 0, 1) : POOL_PENUMBRA;
+  u.natureLampCone.value.set(Math.cos(angle), Math.cos(angle * (1 - penumbra)));
   u.natureLampLevel.value = Math.max(0, level) * o.lampLeaves!;
   u.natureLampColour.value.copy(colour);
   camera.getWorldDirection(ahead); ahead.y = 0; if (ahead.lengthSq() > 1e-8) ahead.normalize();
