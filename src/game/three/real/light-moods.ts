@@ -267,15 +267,19 @@ interface MoodKey {
 const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
   city: {
     cloud: 1, rain: 1, key: 0.0, fill: 0.018, fillSky: [0.55, 0.62, 0.8], fillGround: [0.36, 0.34, 0.33],
-    // The deck: a discernible blue-grey ceiling over black rooflines (Codex critique row 2: the target's upper sky
-    // samples ~(29, 38, 49) in its JPEG); it also feeds the environment, the facades' sky light.
-    skyGain: 0, overcast: [0.043, 0.049, 0.062], cityGlow: [0.018, 0.021, 0.025],
+    // The deck: a dark blue-grey ceiling in banks over black rooflines, lifting into the city's lit haze at the horizon
+    // (the target's sky samples (21, 28, 37) between banks, (38, 46, 59) on them and (41, 48, 59) over the far blocks:
+    // through the pipeline about .029/.048/.052 red); it also feeds the environment, the facades' sky light.
+    skyGain: 0, overcast: [0.046, 0.054, 0.076], cityGlow: [0.018, 0.021, 0.025],
     // The air brought forward: about 80%, 57%, 19% through 50, 100, 200 m of street in the rain (haze x1.5, mist x1.6).
     fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 420, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     // The street is lit by its rooms, fronts and signs, the lamps its accents (m1b): more upper rooms lit (CITY's real
     // glass keeps about .6 of them), signs and diffusers a little brighter.
     windowsUpper: 0.9, windowsGround: 0.95, windowGain: 4, windowCool: 0.3, diffuser: 4.2, signs: 0.8,
-    giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 1,
+    // The city's own bounce on every wall and crown away from the lamps (its lit rooms, signs and lamps off the street
+    // and the deck): dark, never black, the tile grid readable as the target's (its unlit walls sample sRGB 30-45, about
+    // .04-.056 through the pipeline: a quarter-albedo tile under some .12 of fill with the deck's own light).
+    giFill: [0.075, 0.08, 0.095], giFillShare: 1, exposure: 1, kelvin: 4300, bloom: 1,
   },
   mountain: {
     cloud: 0.15, rain: 0, key: 0.05, fill: 0.012, fillSky: [0.55, 0.65, 0.95], fillGround: [0.3, 0.3, 0.3],
@@ -452,8 +456,8 @@ export function horizonRadiance(frame: RealLightFrame, horizonScatter: Rgb): Rgb
   const clear = 1 - frame.cloud;
   const out: MutableRgb = [0, 0, 0];
   for (let i = 0; i < 3; i++) {
-    // CIE overcast at the horizon is a third of its zenith; the city glow stands brightest there.
-    out[i] = horizonScatter[i]! * frame.skyGain * clear + frame.overcast[i]! * frame.cloud / 3 * 1.6 + frame.cityGlow[i]!;
+    // CIE overcast at the horizon is a third of its zenith; the city glow stands brightest there (twice under a deck).
+    out[i] = horizonScatter[i]! * frame.skyGain * clear + frame.overcast[i]! * frame.cloud / 3 * 1.6 + frame.cityGlow[i]! * (1 + frame.cloud);
   }
   return out;
 }
