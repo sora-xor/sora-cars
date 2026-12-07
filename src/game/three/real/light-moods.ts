@@ -229,7 +229,7 @@ interface MoodKey {
 const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
   city: {
     cloud: 1, rain: 1, key: 0.0, fill: 0.018, fillSky: [0.55, 0.62, 0.8], fillGround: [0.36, 0.34, 0.33],
-    skyGain: 0, overcast: [0.008, 0.0105, 0.0155], cityGlow: [0.019, 0.018, 0.019],
+    skyGain: 0, overcast: [0.0075, 0.0105, 0.0165], cityGlow: [0.016, 0.0175, 0.022],
     fogDensity: 0.0042, lamp: 'sodium', lampIntensity: 520, halo: 1, shop: 1.1,
     windowsUpper: 0.78, windowsGround: 0.95, windowGain: 4, windowCool: 0.3, diffuser: 3.6, signs: 0.6,
     giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 1,
@@ -263,7 +263,7 @@ const DUSK_KEY: MoodKey = {
 const DAY_KEY: MoodKey = {
   cloud: 0.15, rain: 0, key: 2.6, fill: 0.25, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
   skyGain: 200, overcast: [0.5, 0.52, 0.56], cityGlow: [0, 0, 0],
-  fogDensity: 0.0024, lamp: 'sodium', lampIntensity: 110, halo: 0.1, shop: 0.4,
+  fogDensity: 0.0024, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4,
   windowsUpper: 0.35, windowsGround: 0.55, windowGain: 0.7, windowCool: 0.1, diffuser: 0.8, signs: 0,
   giFill: [0.05, 0.055, 0.07], giFillShare: 0, exposure: 0.85, kelvin: 5600, bloom: 0.25,
 };

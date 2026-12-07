@@ -6,7 +6,7 @@ import { RealSky } from './light-sky';
 import { RealHalos } from './light-halos';
 import { RealRain, type RainLight } from './rain';
 import { RealStars } from './light-stars';
-import { worldGi } from '../world-gi';
+import { giFade, worldGi } from '../world-gi';
 import { setSignGlow, setWindowLights } from '../scenery';
 import { setShopfrontGlow } from '../shopfronts';
 import { setPeriodCityLighting } from '../period-city';
@@ -62,6 +62,8 @@ export interface RealLightTargets {
   readonly lampPools: readonly THREE.SpotLight[];
   /** Which pool lights stand on a lamp this frame. */
   readonly lampPoolsLit: (index: number) => boolean;
+  /** The distance (m) from the player of the i-th nearest lamp (Infinity past the last): pools fade at the set's edge. */
+  readonly lampDistance: (index: number) => number;
   /** The shop-front spill lights (analytic in the real picture too). */
   readonly shopLights: readonly THREE.SpotLight[];
   /** The visible street-lamp heads this frame (lens centres), nearest first. */
@@ -152,9 +154,12 @@ export class RealLighting {
 
     // Street lamps: one fixture, one radiance. The pool (analytic field), the bounce, the halo all scale from it.
     const lampIntensity = frame.lampIntensity * o.lamps;
+    // The pools follow the nearest lamps; each fades out as it nears the edge of that set (the next lamp's distance),
+    // so a pool never pops on or off down the road when the order changes (giFade, as the bounce light's emitters).
+    const edge = targets.lampDistance(targets.lampPools.length);
     targets.lampPools.forEach((light, i) => {
       set(light.color, frame.lampColour);
-      light.intensity = targets.lampPoolsLit(i) ? lampIntensity : 0;
+      light.intensity = targets.lampPoolsLit(i) ? lampIntensity * (Number.isFinite(edge) ? giFade(targets.lampDistance(i), edge) : 1) : 0;
     });
     // Shop fronts: warm incandescent spill on their pavement (their placement and cone stay world.ts's).
     for (const light of targets.shopLights) {

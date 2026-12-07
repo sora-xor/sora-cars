@@ -2183,7 +2183,7 @@ export class RaceWorld {
     if (isRealPicture() && lightOptions.rig > 0) this.realLighting.apply({ daylight, sunElevation: trueElevation, night: mood.night ?? 'city',
       weather: this.weather, golden, dawn, lampsOn, keyDirection: this.keyDirection, wet: roadWetness, time, height: this.output.height }, {
       scene: this.scene, camera: this.camera, keyLight: this.keyLight, fill: this.fill, fog: this.fog, lampPools: this.lightPools,
-      lampPoolsLit: i => !!closestLamps[i], shopLights: this.shopLights, lampHeads: this.realLampHeads(closestLamps), paintedSky: this.paintedSky,
+      lampPoolsLit: i => !!closestLamps[i], lampDistance: i => Math.sqrt(closestLamps[i]?.distanceSq ?? Infinity), shopLights: this.shopLights, lampHeads: this.realLampHeads(closestLamps), paintedSky: this.paintedSky,
       headLights: this.headlights });
     else this.realLighting.release(this.scene, this.lightingTarget?.texture ?? null, this.paintedSky);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
