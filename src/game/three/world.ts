@@ -2201,9 +2201,10 @@ export class RaceWorld {
       headLights: this.headlights, farLamps: this.lampFarLights.points });
     else this.realLighting.release(this.scene, this.lightingTarget?.texture ?? null, this.paintedSky);
     // Round 26 (pipeline): ONE presentation weather this frame for every real area (road, tail streaks, spray, foliage,
-    // cars, the frame snapshot): the race's rain, or the rain LIGHT pictures (Tokyo's rainy night), just published above.
+    // cars, the frame snapshot): the rain LIGHT pictures, just published above (the race's rain, Tokyo's rainy night, or
+    // LIGHT's forced value), else the race's.
     // Outside the real picture these are the race's own values.
-    const realRain = isRealPicture() && lightOptions.rig > 0 ? Math.max(this.weather, realLightState.rain) : this.weather;
+    const realRain = isRealPicture() && lightOptions.rig > 0 ? realLightState.rain : this.weather;
     const realWetness = isRealPicture() ? Math.max(roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;
     if (isRealPicture()) updateRealGround(realWetness, realRain, time);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {

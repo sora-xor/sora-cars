@@ -11,7 +11,7 @@ import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
 import { cubeUvSize, jitterTerms } from './pass-math';
 import {
-  BLOOM_DOWN_FRAGMENT, composeFragment, OUTPUT_FRAGMENT, reflectComposeFragment, reflectFragment,
+  BLOOM_DOWN_FRAGMENT, composeFragment, outputFragment, reflectComposeFragment, reflectFragment,
   STRETCH_FRAGMENT, TEMPORAL_FRAGMENT, traceBufferFragment,
 } from './pipeline-glsl';
 
@@ -62,10 +62,16 @@ export const pipelineOptions = realOptions('pipeline', {
   ssrDistance: 90,
   /** Vertical stretch of rough films (multiplies the image-space footprint of each reflection). */
   stretch: 1,
+  /** The gather's roughness at gloss 0 and at gloss 1 (sets each reflection's image-space blur with the hit distance):
+   * standing water (gloss near 1) stays nearly a mirror, so ROAD's ripples break it into sharp fragments. m1b: .4, .08. */
+  gatherRough: 0.35,
+  gatherSharp: 0.04,
   /** Bloom strength (multiplied by LIGHT's mood share x 2); 0 skips the chain. */
   bloom: 0.1,
   /** Weight of the wide glare lobe (the 1/16 .. 1/64 levels) against the core (1/2 .. 1/8). */
   bloomWide: 2.5,
+  /** Glare over the pixel cars beyond the narrow lobe's first level (0: their cells stay crisp; 1: as on the world). */
+  carGlare: 0,
   /** Bloom soft knee (scene-linear luminance at which a pixel sends half its light into the glare; 0 = none): the
    * wide lobe carries the lamps, not a veil over the dark street. */
   bloomKnee: 0.5,
@@ -159,7 +165,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const traceUniforms: Record<string, THREE.IUniform> = {
     composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
     projection: { value: projection }, outputSize: { value: outputSize }, traceSize: { value: traceSize }, depthJitter: { value: depthJitter },
-    carRadianceOn: { value: 1 }, carSpan: { value: 2 },
+    carRadianceOn: { value: 1 },
   };
   const traceBuild = fullscreenMaterial('SORA real trace buffer', traceBufferFragment(carModule.CAR_LAYER_GLSL), traceUniforms);
 
@@ -182,7 +188,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const reflectComposeUniforms: Record<string, THREE.IUniform> = {
     composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
     projection: { value: projection }, depthJitter: { value: depthJitter }, reflections: { value: 1 }, stretch: { value: 1 }, traceSize: { value: traceSize },
-    focalPx: { value: 1 }, maxDistance: { value: 90 }, debugView: { value: 0 },
+    focalPx: { value: 1 }, gatherRoughness: { value: new THREE.Vector2(0.35, 0.04) }, maxDistance: { value: 90 }, debugView: { value: 0 },
     level0: { value: reflected.texture },
     ...Object.fromEntries(stretched.map((target, i) => [`level${i + 1}`, { value: target.texture }])),
   };
@@ -193,18 +199,20 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     source: { value: null }, sourceTexel: { value: new THREE.Vector2() }, karis: { value: 1 }, knee: { value: 0 },
   });
   const exposure = new THREE.Vector3(1, 1, 1);
-  const output = fullscreenMaterial('SORA real output', OUTPUT_FRAGMENT, {
-    hdr: { value: lit.texture }, bloomCore: { value: 0 }, bloomWide: { value: 0 },
+  const outputUniforms: Record<string, THREE.IUniform> = {
+    hdr: { value: lit.texture }, bloomCore: { value: 0 }, bloomWide: { value: 0 }, carGlare: { value: 0 },
+    worldDepth: { value: worldDepth }, worldRect: { value: worldRect }, projection: { value: projection }, depthJitter: { value: depthJitter },
     ...Object.fromEntries(bloomDown.map((target, i) => [`bloom${i}`, { value: target.texture }])),
     exposure: { value: exposure }, contrast: { value: 1 }, saturation: { value: 1 }, tone: { value: 1 }, grain: { value: 0 }, vignette: { value: 0 }, frame: { value: 0 },
     resolution: { value: outputSize }, toneMappingExposure: { value: 1 },
-  });
+  };
+  const output = fullscreenMaterial('SORA real output', outputFragment(carModule.CAR_LAYER_GLSL), outputUniforms);
   const materials = [temporal, compose, traceBuild, reflect, stretch, reflectCompose, bloomDownMaterial, output];
   // The car layer's uniforms exist before the programs compile (three lists a material's uniforms when it gets its
   // program), bound to an empty layer until the first real car frame.
   const noCars = { color: null, depth: null, radiance: null, cell: 1, cellsWide: 1, cellsHigh: 1, width: 1, height: 1,
     outputHeight: 1, projection: new THREE.Vector2(1, 1) } as unknown as CarLayerOutput;
-  for (const uniforms of [composeUniforms, traceUniforms, reflectComposeUniforms]) carModule.bindCarLayer(uniforms, noCars);
+  for (const uniforms of [composeUniforms, traceUniforms, reflectComposeUniforms, outputUniforms]) carModule.bindCarLayer(uniforms, noCars);
 
   const drawingBuffer = new THREE.Vector2();
   const savedViewport = new THREE.Vector4(), savedScissor = new THREE.Vector4();
@@ -263,13 +271,10 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   let carOutput: CarLayerOutput | null = null;
 
   let traceDivisor = 2, bloomDivisor = 2;
-  /** The effects' divisors of the output (pure in the output height and the row budgets). */
-  function divisors(height: number): [number, number] {
-    const ssrRows = Math.max(90, pipelineOptions.ssrRows), bloomRows = Math.max(90, pipelineOptions.bloomRows);
-    return [Math.max(2, Math.ceil(height / ssrRows)), Math.max(2, Math.round(height / bloomRows))];
-  }
   function resize(width: number, height: number) {
-    const [traceBy, bloomBy] = divisors(height);
+    // The effects' divisors of the output (2..8, from the output height and the row budgets).
+    const traceBy = THREE.MathUtils.clamp(Math.ceil(height / Math.max(1, pipelineOptions.ssrRows)), 2, 8);
+    const bloomBy = THREE.MathUtils.clamp(Math.round(height / Math.max(1, pipelineOptions.bloomRows)), 2, 8);
     if (width === outputWidth && height === outputHeight && traceBy === traceDivisor && bloomBy === bloomDivisor) return;
     traceDivisor = traceBy; bloomDivisor = bloomBy;
     outputWidth = width; outputHeight = height;
@@ -285,7 +290,6 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     bloomDown.forEach((target, i) => target.setSize(Math.max(1, Math.ceil(width / bloomDivisor / 2 ** i)), Math.max(1, Math.ceil(height / bloomDivisor / 2 ** i))));
     outputSize.set(width, height);
     traceSize.set(traceWidth, traceHeight);
-    traceUniforms.carSpan!.value = traceDivisor;
   }
   temporal.uniforms.outputSize!.value = outputSize;
 
@@ -478,6 +482,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     reflectComposeUniforms.maxDistance!.value = pipelineOptions.ssrDistance;
     reflectComposeUniforms.debugView!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.debug, 0, 3));
     reflectComposeUniforms.focalPx!.value = camera.projectionMatrix.elements[5]! * traceSize.y / 2;
+    (reflectComposeUniforms.gatherRoughness!.value as THREE.Vector2).set(Math.max(0, pipelineOptions.gatherRough), Math.max(0, pipelineOptions.gatherSharp));
     renderer.setRenderTarget(lit);
     renderer.clear(false, true, false);
     fullscreen.draw(renderer, reflectCompose, lit);
@@ -486,6 +491,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     // 7. Bloom from the HDR frame, then exposure, the one tone map, grade and grain to the canvas.
     const light = realLight();
     const glare = Math.max(0, pipelineOptions.bloom) * light.bloom * 2;
+    if (carOutput) carModule.bindCarLayer(outputUniforms, carOutput);
+    outputUniforms.carGlare!.value = THREE.MathUtils.clamp(pipelineOptions.carGlare, 0, 1);
     if (compiling || glare > 0) drawBloom(glare);
     else { output.uniforms.bloomCore!.value = 0; output.uniforms.bloomWide!.value = 0; }
     exposure.copy(light.white).multiplyScalar(light.exposure * pipelineOptions.exposure);
@@ -515,11 +522,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     },
     render(scene, camera, width, height, time) {
       if (disposed || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
-      resize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
-      renderer.getDrawingBufferSize(drawingBuffer);
-      if (drawingBuffer.x !== outputWidth || drawingBuffer.y !== outputHeight || renderer.getPixelRatio() !== 1) {
-        renderer.setDrawingBufferSize(outputWidth, outputHeight, 1);
-      }
+      // The caller's state, before anything here changes it (a drawing-buffer resize resets the viewport).
       const savedTarget = renderer.getRenderTarget(), savedCubeFace = renderer.getActiveCubeFace();
       const savedMipmapLevel = renderer.getActiveMipmapLevel(), savedAutoClear = renderer.autoClear;
       const savedScissorTest = renderer.getScissorTest(), savedXrEnabled = renderer.xr.enabled;
@@ -527,6 +530,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       renderer.getClearColor(savedClearColor);
       renderer.getViewport(savedViewport);
       renderer.getScissor(savedScissor);
+      resize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
+      renderer.getDrawingBufferSize(drawingBuffer);
+      if (drawingBuffer.x !== outputWidth || drawingBuffer.y !== outputHeight || renderer.getPixelRatio() !== 1) {
+        renderer.setDrawingBufferSize(outputWidth, outputHeight, 1);
+      }
       const query = compiling || pipelineOptions.scale > 0 ? null : beginTimer();
       try {
         renderer.xr.enabled = false;
@@ -535,10 +543,12 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
         draw(scene, camera, time);
       } finally {
         if (query && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); queries.push(query); }
-        renderer.setRenderTarget(savedTarget, savedCubeFace, savedMipmapLevel);
+        // The canvas's viewport and scissor first (three applies them to whatever is bound), the caller's target last.
+        renderer.setRenderTarget(null);
         renderer.setViewport(savedViewport);
         renderer.setScissor(savedScissor);
         renderer.setScissorTest(savedScissorTest);
+        renderer.setRenderTarget(savedTarget, savedCubeFace, savedMipmapLevel);
         renderer.setClearColor(savedClearColor, savedClearAlpha);
         renderer.autoClear = savedAutoClear;
         renderer.xr.enabled = savedXrEnabled;

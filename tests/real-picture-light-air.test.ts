@@ -38,6 +38,15 @@ test('the air: the fog chunks gain one branch, chosen by a sentinel no stock fog
   assert.ok(fog.far < 0, 'the sentinel holds with no mist');
   fog.mist = 0.002;
   assert.equal(fog.mist, 0.002); assert.equal(fog.near, 0.005);
+  // The shader reads the mist at the camera's own height: the chase view's, the bumper's (denser), the aerial view's.
+  fog.cameraHeight = 2.5;
+  assert.ok(Math.abs(-fog.far - 0.002 * Math.exp(-2.5 / MIST_HEIGHT)) < 1e-12);
+  fog.cameraHeight = 0.5; const bumper = -fog.far;
+  fog.cameraHeight = 42; const aerial = -fog.far;
+  assert.ok(bumper > 0.002 * Math.exp(-2.5 / MIST_HEIGHT) && aerial < 0.002 * Math.exp(-6) && aerial > 0);
+  fog.cameraHeight = NaN;
+  assert.equal(fog.cameraHeight, 2.5, 'an unknown height falls back to the chase camera');
+  assert.ok(airTransmittance(0, 0.003, 100, 0, 0.5) < airTransmittance(0, 0.003, 100, 0, 2.5));
 });
 
 test('the air per mood: Tokyo rain lays a little spray mist, dawn the most, every value finite', () => {

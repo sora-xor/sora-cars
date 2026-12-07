@@ -252,7 +252,7 @@ export class RealLighting {
     targets.farLamps.visible = !(o.halos > 0);
     if (targets.camera instanceof THREE.PerspectiveCamera) this.halos.setResolution(input.height, targets.camera.fov);
     if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lampIntensity,
-      frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon);
+      frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon, undefined, this.air.mist > 0 && scene.fog === this.air ? -this.air.far : 0);
 
     // The lights the rain catches: the nearest lamp lenses, the head lamps' beams, then the farther lamps and the shop
     // fronts. The first LIGHT_BOXES also get drops of their own (rain.ts): the nearest lamps and the beams.
