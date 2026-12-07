@@ -654,19 +654,24 @@ uniform vec4 carLayerGrid; // x cell (output px), y grid lift (grid extent - out
 ivec2 carLayerCell(vec2 fragCoord) {
   return clamp(ivec2(floor((fragCoord + vec2(0., carLayerGrid.y)) / carLayerGrid.x)), ivec2(0), ivec2(carLayerGrid.zw) - 1);
 }
+// The one visibility test the composite, bloom, trace and late layer share (Codex review 1 #8): the layer's car or
+// inhabitant at view distance carZ (0: none there) shows over the world at worldViewDepth. A small bias: the car's own
+// cell depth is the owning surface's; a kerb or rail 2% nearer covers it.
+bool carLayerInFront(float carZ, float worldViewDepth) { return carZ > 0. && carZ <= worldViewDepth * 1.02 + .05; }
+// The view distance the frame keeps there: the car's where it shows, else the world's.
+float carLayerFrontDepth(float carZ, float worldViewDepth) { return carLayerInFront(carZ, worldViewDepth) ? carZ : worldViewDepth; }
 vec4 carLayerAt(vec2 fragCoord, float worldViewDepth) {
   ivec2 cell = carLayerCell(fragCoord);
   vec4 colour = texelFetch(carLayerColor, cell, 0);
   if (colour.a <= 0.) return vec4(0.);
   float depth = texelFetch(carLayerDepth, cell, 0).r;
-  // A small bias: the car's own cell depth is the owning surface's; a kerb or rail 2% nearer covers it.
-  return depth > 0. && depth > worldViewDepth * 1.02 + .05 ? vec4(0.) : colour;
+  return depth > 0. && !carLayerInFront(depth, worldViewDepth) ? vec4(0.) : colour;
 }
 vec4 carLayerRadianceAt(vec2 fragCoord, float worldViewDepth) {
   ivec2 cell = carLayerCell(fragCoord);
   vec4 radiance = texelFetch(carLayerRadiance, cell, 0);
   float depth = texelFetch(carLayerDepth, cell, 0).r;
-  return radiance.a > 0. && !(depth > worldViewDepth * 1.02 + .05) ? radiance : vec4(0.);
+  return radiance.a > 0. && !(depth > 0. && !carLayerInFront(depth, worldViewDepth)) ? radiance : vec4(0.);
 }
 /** The car's (or inhabitant's) positive view distance along the camera axis (m) there, 0 where the layer is empty. */
 float carLayerDistanceAt(vec2 fragCoord) { return texelFetch(carLayerDepth, carLayerCell(fragCoord), 0).r; }
