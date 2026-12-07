@@ -122,6 +122,18 @@ export const realCity = realOptions('city', {
    * light the wall round them, the eight ahead of the car (period-city index.ts placeWallLamps, `realWallLamps`); 0 none.
    * Live. */
   wallLamps: 1,
+  /** The night fill (world-gi soraGiFill) as a hemisphere's light through the wall's own normals: brighter on faces turned
+   * up (the lit cloud deck) and to the street, darker in the joints, under the sills and on faces turned down or along
+   * the street; a wall facing the street keeps the flat fill's mean (far walls no brighter). 0 the flat fill. Live. */
+  fillShape: 1,
+  /** A lit room's soft light on the wall round its window (the piers beside it, the sill and the spandrel under it, about
+   * three times round 23's there), through the tile's normals, in place of round 23's spill (which ended at every room's
+   * edge, a dark line in each pier between two lit windows); 0 round 23's spill. Live. */
+  roomSpill: 1,
+  /** Wet glazed tile at night mirrors, tile by tile, the cloud deck's glow (LIGHT's haze) and the lit street (the fill),
+   * where single tiles show (the pipeline's reflections take the facade as a whole); from LIGHT's night .5 on, so never by
+   * day; 0 none. Live. */
+  tileSheen: 1,
 });
 
 /** Round 26: the small wall lamps the real walls are lit from (x, y, z in the world, level: > 0 warm, < 0 a machine's
@@ -197,6 +209,13 @@ const options4 = { value: new THREE.Vector4() };
 const options5 = { value: new THREE.Vector4() };
 const options6 = { value: new THREE.Vector4() };
 const options7 = { value: new THREE.Vector4() };
+const options8 = { value: new THREE.Vector4() };
+/** What wet glaze mirrors above the rooflines at night: LIGHT's haze (the lit cloud deck and the air) and, in w, how far
+ * into the night it is (LIGHT's night, 0 day .. 1 night); read at upload. */
+const skyValue = new THREE.Vector4();
+const sky = { get value(): THREE.Vector4 {
+  return skyValue.set(realLight.haze.r, realLight.haze.g, realLight.haze.b, THREE.MathUtils.clamp(realLight.night, 0, 1));
+} };
 function syncOptions(): void {
   options.value.set(realCity.roomGain, realCity.shopGain, realCity.signGain, realCity.printGlow);
   options2.value.set(realCity.glassGloss, realCity.tileGloss, realCity.wallWet, realCity.lampWash);
@@ -205,6 +224,7 @@ function syncOptions(): void {
   options5.value.set(realCity.debug, realCity.floodGain, realCity.lod, realCity.perfProbe);
   options6.value.set(realCity.homeLit, realCity.officeLit, realCity.wallSplash, realCity.tileTilt);
   options7.value.set(realCity.glassFaces, realCity.stucco, realCity.wallLamps, 0);
+  options8.value.set(realCity.fillShape, realCity.roomSpill, realCity.tileSheen, 0);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -212,9 +232,10 @@ realOptions('city', {}, syncOptions);
 /** Each real city material's gloss for the pipeline (PIPELINE's decorateRealGloss; `rcGlossOut` set in its main). */
 export const REAL_CITY_GLOSS = 'rcOpt3.w > .5 ? rcGlossOut : 0.';
 
-const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec4 rcOpt5; uniform vec4 rcOpt6; uniform vec4 rcOpt7; uniform vec2 rcWeather;\n';
+const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec4 rcOpt5; uniform vec4 rcOpt6; uniform vec4 rcOpt7; uniform vec4 rcOpt8; uniform vec2 rcWeather; uniform vec4 rcSky;\n';
 function shareOptions(shader: RealShader): void {
-  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcOpt5 = options5; shader.uniforms.rcOpt6 = options6; shader.uniforms.rcOpt7 = options7; shader.uniforms.rcWeather = weather;
+  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcOpt5 = options5; shader.uniforms.rcOpt6 = options6; shader.uniforms.rcOpt7 = options7; shader.uniforms.rcOpt8 = options8; shader.uniforms.rcWeather = weather;
+  shader.uniforms.rcSky = sky;
 }
 
 /**
@@ -307,7 +328,7 @@ bool rcTimber = rcPat > 5.5;
 #endif`)
     .replace('#include <color_fragment>', /* glsl */ `#include <color_fragment>
 float rcWet = rcWeather.x * rcOpt2.z;
-RcFinish rcFin = RcFinish(1., 0., .85, .04, 0., 0., vec2(0.));
+RcFinish rcFin = RcFinish(1., 0., .85, .04, 0., 0., vec2(0.), 0., 1.);
 if (rcUpright > .5) rcFin = rcFinish(rcM, rcFw, rcPat, rcSheet, vRcWorld, rcWet);
 diffuseColor.rgb *= rcFin.tone;
 if (rcFin.glazed < 0.) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.24, .1, .04), -rcFin.glazed * .7);
@@ -343,7 +364,10 @@ rcGlossOut = rcGloss;
 rcF0 = rcFin.glazed > 0. ? .05 : .035;
 rcPigment = diffuseColor.rgb;`)
     .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = rcRough;')
-    .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+    .replace('#include <normal_fragment_maps>', /* glsl */ `vec3 rcGeoV = normal;
+#include <normal_fragment_maps>
+// The scanned plaster's own normal (its broad waves): the night fill and the rooms' spill take little of it (rcFillN).
+vec3 rcScanV = normal - rcGeoV;
 normal = rcBump(-vViewPosition, normal, vec2(dFdx(rcHeight), dFdy(rcHeight)), faceDirection);
 if (rcUpright > .5 && rcOpt6.w > 0.) {
   // Each tile's own lean (rcFinish), about the facade's up and along directions in view space.
@@ -388,13 +412,65 @@ if (rcUpright > .5 && rcOpt6.w > 0.) {
     reflectedLight.directDiffuse += diffuseColor.rgb * small * cityGroundLights * rcOpt7.z;
   }
   // The world's night fill, and each lit window's spill on the reveals and the wall round it (round 23's attribute).
-  totalEmissiveRadiance += diffuseColor.rgb * soraGiFill * soraGiLevel.y * rcOpt3.x;
+  vec3 rcN0 = normalize(vRcWorldNormal);
+  // The tiles' own relief (the joints' bump and each tile's lean) without most of the scanned plaster's broad waves, which
+  // under a light from everywhere read as stripes of light across the wall.
+  vec3 rcFillN = normalize((vec4(normalize(normal - rcScanV * .85), 0.) * viewMatrix).xyz);
+  float rcFillK = 1.;
+  if (rcOpt8.x > 0. && soraGiLevel.y > 0.) {
+    // Round 26 (rcOpt8.x, realCity.fillShape): the fill is the light of a hemisphere, not a flat lift: the lit cloud deck
+    // over the rooflines (cosine-weighted) and the lit street below and in front of the wall (wrapped), so faces turned up
+    // (ledges, the joints' lower lips, tiles leaning back) take more and faces turned down or along the street (soffits,
+    // reveals, flanks) less; the joints and the wall just under a sill see less of either. A wall facing the street takes
+    // the flat fill's mean: the hemisphere is normalised to it, the joints' shade to their share of the face (jointMean).
+    // The street lies across the camera's line of travel (the camera is on the road): horizontal, toward that line.
+    vec2 rcAlong = vec2(viewMatrix[0][2], viewMatrix[2][2]);
+    rcAlong = dot(rcAlong, rcAlong) > .0025 ? normalize(rcAlong) : vec2(0., 1.);
+    vec2 rcAcross = cameraPosition.xz - vRcWorld.xz; rcAcross -= dot(rcAcross, rcAlong) * rcAlong;
+    float rcSpan = length(rcAcross);
+    vec3 rcStreet = rcSpan > .3 ? vec3(rcAcross.x, 0., rcAcross.y) / rcSpan : normalize(vec3(rcN0.x, 0., rcN0.z) + vec3(1e-4, 0., 0.));
+    vec3 rcToStreet = normalize(rcStreet - vec3(0., .6, 0.));
+    float rcHemi = (1.5 * (.5 + .5 * rcFillN.y) + .5 * (.5 + .5 * dot(rcFillN, rcToStreet))) * (1. / 1.2144);
+    float rcOcc = (1. - .45 * rcFin.joint) / (1. - .45 * rcFin.jointMean);
+    if (vRcSpill.z > .5 && vRcSpill.y < 0. && abs(vRcSpill.x) < .02) rcOcc *= mix(.55, 1., smoothstep(0., .3, -vRcSpill.y));
+    rcFillK = mix(1., rcHemi * rcOcc, rcOpt8.x);
+  }
+  totalEmissiveRadiance += diffuseColor.rgb * soraGiFill * soraGiLevel.y * rcOpt3.x * rcFillK;
   if (vRcSpill.z > .5 && soraGiLevel.z > 0.) {
-    float kind = vRcSpill.z - 1., reach = max(1. - length(vRcSpill.xy), 0.);
+    float kind = vRcSpill.z - 1., rcD = length(vRcSpill.xy), reach = max(1. - rcD, 0.);
+    float rcSpillK = reach * reach * .2;
+    if (rcOpt8.y > 0.) {
+      // Round 26 (rcOpt8.y, realCity.roomSpill): a lit room lights the wall round its window softly (a broad shoulder,
+      // (1 - d^2)^2 of the reach), the sill and the spandrel under it most (its corners carry their place negated,
+      // period-city spillBelow), through the tile's own normals: under the opening the light falls from above, so the
+      // joints' lower lips and tiles leaning back catch it. It replaces round 23's (reach^2, gone at its room's edge, so
+      // every pier between two lit windows showed a dark line): along the wall it falls only to .64 at the room's edge
+      // (the pier's middle: the next window of a suite lights the other half alike), and dies away up and down the
+      // spandrels, where its room ends between the floors.
+      float rcSoftD = length(vec2(vRcSpill.x * .45, vRcSpill.y));
+      float rcSoft = max(1. - rcSoftD * rcSoftD, 0.); rcSoft *= rcSoft;
+      vec3 rcFrom = normalize(rcN0 + vec3(0., vRcSpill.y < -.02 ? 1. : 0., 0.));
+      float rcFacing = max(dot(rcFillN, rcFrom), 0.) / max(dot(rcN0, rcFrom), .2);
+      rcSpillK = rcOpt8.y * .6 * rcSoft * (vRcSpill.y < -.02 ? 1.25 : .75) * rcFacing;
+    }
     // The glass's own decision (rcRoomLit): a dark room lights nothing round it. The light leaves the window at a
     // grazing angle, so the tile and panel joints' recesses stay in shade between lit faces.
     totalEmissiveRadiance += diffuseColor.rgb * cityWindowSpill(vRcSpill.w, kind) * (rcRoomLit(vRcSpill.w, kind)
-      * reach * reach * soraGiLevel.z * (kind > 1.5 && kind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * .2 * (1. - .7 * rcFin.joint));
+      * rcSpillK * soraGiLevel.z * (kind > 1.5 && kind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * (1. - .7 * rcFin.joint));
+  }
+  float rcSheenNight = clamp(rcSky.w * 2. - 1., 0., 1.);
+  if (rcOpt8.z > 0. && rcFin.glazed > 0. && rcSheenNight > 0.) {
+    // Round 26 (rcOpt8.z, realCity.tileSheen): wet glaze at night mirrors the lit cloud deck over the rooflines (LIGHT's
+    // haze) and the lit street under them (the fill), each tile by its own lean, in a lobe as broad as its roughness
+    // (Karis' fit of the environment BRDF); where single tiles show (the pipeline's reflections take the facade whole);
+    // from LIGHT's night .5 on (none by day or at sunrise).
+    vec3 rcR = reflect(-rcV, rcWorldN);
+    vec3 rcSeen = mix(soraGiFill * (soraGiLevel.y * .5), rcSky.rgb, smoothstep(-.1, .3, rcR.y));
+    vec4 rcC = rcRough * vec4(-1., -.0275, -.572, .022) + vec4(1., .0425, 1.04, -.04);
+    float rcA = min(rcC.x * rcC.x, exp2(-9.28 * max(dot(rcWorldN, rcV), 0.))) * rcC.x + rcC.y;
+    vec2 rcAB = vec2(-1.04, 1.04) * rcA + rcC.zw;
+    reflectedLight.directSpecular += rcSeen * ((rcF0 * rcAB.x + rcAB.y) * rcFin.glazed * rcFin.resolved * (.5 + .5 * rcWet)
+      * rcSheenNight * rcOpt8.z * 2.);
   }
   if (rcOpt5.x > .5) { reflectedLight.directDiffuse *= .15; reflectedLight.indirectDiffuse *= .15; reflectedLight.directSpecular *= .15; totalEmissiveRadiance *= .15; }
 }`);
