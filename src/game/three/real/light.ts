@@ -6,12 +6,15 @@ import { RealSky, SUN_CAP } from './light-sky';
 import { RealHalos } from './light-halos';
 import { RAIN_LIGHTS, RealRain, type RainLight } from './rain';
 import { RealStars } from './light-stars';
+import { StaticShadowCasters } from './light-casters';
+import { installSkyView, SkyView } from './light-skyview';
 import { installRealFog, RealFog, realFogInstalled } from './light-fog';
 import { isRealPicture } from '../graphics';
 import { giFade, worldGi } from '../world-gi';
 import { setSignGlow, setWindowLights } from '../scenery';
 import { setShopfrontGlow } from '../shopfronts';
 import { setPeriodCityLighting } from '../period-city';
+import type { PeriodCityLayout } from '../period-city/layout';
 import { shopPoolLight } from '../period-city/shop-light';
 import { streetLampProfile } from '../street-pools';
 
@@ -22,6 +25,8 @@ import { streetLampProfile } from '../street-pools';
  * brighter than sunlight on the rail and road beside the car (Yokohama's chapter 14 by day, nara-1986 at 0:0.5).
  */
 const HEAD_LAMP_CD = 1500, HEAD_LAMP_DAY = 3e-4;
+/** The key's direction is held until the sun turns this far (radians, about 0.1 degree): a turn redraws the cache. */
+const KEY_TURN = .002;
 /**
  * The real picture's light rig (round 26, LIGHT). `RaceWorld.draw` runs the old mood machinery for every picture and,
  * while the real picture draws, calls `apply` once after it: this overrides the key, fill, environment, fog, sky, lamp
@@ -91,6 +96,24 @@ export const lightOptions = realOptions('light', {
   shadow: 1,
   /** The road's wetness as the photograph's (1: a clear moonlit night's road is dry); 0 keeps world.ts's (A/B). */
   dryRoad: 1,
+  /**
+   * The key's static scenery cached (PIPELINE's cached caster path, real/light-casters.ts): the light and its target
+   * move in steps of this many metres along the light's axes and its box is a step wider, so the scenery's depth is
+   * drawn again once a step (a few times a second at speed); the cars and the swaying plants every frame. 0: every
+   * caster every frame, world.ts's texel snap (A/B).
+   */
+  shadowStep: 8,
+  /**
+   * The plants NATURE sways (crowns, bark, flora) cached with the scenery too: their shadows stand still, taking the wind's
+   * pose of the last redraw. Sun shadows cost 0.7-0.9 ms a frame either way (the cars about half), over the 0.3 ms that
+   * would have kept the crowns' shadows swaying (docs/real-picture/light.md); 0 draws them every frame (A/B).
+   */
+  stillPlants: 1,
+  /**
+   * The street canyon (real/light-skyview.ts): the sky's light at each point as its share of the sky the city's frontages
+   * leave it (0 off, A/B); the blocked sky's replacement for the diffuse light and the reflections (a share of the sky's).
+   */
+  skyView: 1, skyViewBounce: 0.35, skyViewGlint: 0.35,
   /** The sun's disc as drawn (scene-linear before exposure: a sensor's clip; 0 the physical disc, A/B). */
   sunDisc: SUN_CAP,
 });
@@ -146,6 +169,10 @@ export interface RealLightTargets {
   readonly headLights: readonly THREE.SpotLight[];
   /** world.ts's far lamp beacons (a glowing point per lamp head): the halos draw each lamp instead. */
   readonly farLamps: THREE.Object3D;
+  /** The race's cars: they cast every frame, never from the key's cached scenery. */
+  readonly cars: readonly { readonly group: THREE.Object3D }[];
+  /** CITY's layout of the period city and the car's progress along its course (the street canyon), if one is built. */
+  readonly city?: { readonly layout: PeriodCityLayout | null; readonly progress: number };
 }
 
 export interface RealLightApply extends RealLightInput {
@@ -193,13 +220,17 @@ export class RealLighting {
   private farLamps: THREE.Object3D | null = null;
   private readonly scratch = new THREE.Color();
   private readonly skyDirection = new THREE.Vector3();
+  /** The key light's static casters and its stepped frame (PIPELINE's cache draws them). */
+  private readonly casters = new StaticShadowCasters();
+  /** The street canyon's map around the car. */
+  private readonly skyView = new SkyView();
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
     this.sky = new RealSky(renderer);
     scene.add(this.halos.mesh, this.rain.mesh, this.stars.mesh);
     // With the visible sky (layer 1: the race camera's, not the reflection probe's).
     this.stars.mesh.layers.set(1);
-    if (isRealPicture()) installRealFog();
+    if (isRealPicture()) { installRealFog(); installSkyView(); }
   }
 
   /**
@@ -207,7 +238,7 @@ export class RealLighting {
    * program compiles, so the shader warm-up builds the real picture's programs; `apply` keeps it there every frame.
    */
   useAir(scene: THREE.Scene): void {
-    installRealFog();
+    installRealFog(); installSkyView();
     if (!realFogInstalled() || lightOptions.mist < 0) {
       if (this.replacedFog !== undefined && scene.fog === this.air) scene.fog = this.replacedFog;
       this.replacedFog = undefined;
@@ -238,6 +269,8 @@ export class RealLighting {
     set(keyLight.color, frame.keyColour);
     keyLight.intensity = frame.keyIntensity;
     if (o.shadow >= 0) keyLight.shadow.intensity = Math.min(o.shadow, 1);
+    this.casters.update(targets.scene, keyLight, targets.cars, Math.max(o.shadowStep, 0), KEY_TURN, o.stillPlants > 0, targets.camera.layers.mask);
+    this.skyView.update(targets.city?.layout ?? null, targets.city?.progress ?? NaN, Math.max(o.skyView, 0), o.skyViewBounce, o.skyViewGlint);
     set(fill.color, frame.fillSky); set(fill.groundColor, frame.fillGround);
     fill.intensity = frame.fillIntensity * o.fill;
 
@@ -397,6 +430,7 @@ export class RealLighting {
    * the painted sky and the dusk HDRI as background and environment (`hdr`; world.ts's colour until it has loaded).
    */
   release(scene: THREE.Scene, hdr: THREE.Texture | null, paintedSky: { setEnabled(enabled: boolean): void }): void {
+    this.casters.release(); this.skyView.release();
     this.halos.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false; this.frame = null;
     streetLampProfile.value.x = 0;
     if (this.farLamps) { this.farLamps.visible = true; this.farLamps = null; }
@@ -417,5 +451,5 @@ export class RealLighting {
     this.saved = null;
   }
 
-  dispose(): void { this.sky.dispose(); this.halos.dispose(); this.rain.dispose(); this.stars.dispose(); }
+  dispose(): void { this.casters.release(); this.skyView.release(); this.sky.dispose(); this.halos.dispose(); this.rain.dispose(); this.stars.dispose(); }
 }
