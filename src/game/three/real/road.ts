@@ -41,6 +41,15 @@ export const REAL_ROAD_DEFAULTS = {
    */
   paintGlow: .5,
   /**
+   * `paintRetro` and `paintGlow` on a soaked road (blended in as the road's wetness goes from .6 to .95, as the film's
+   * roughness is): a film over the beads drowns most of their return, and on a rainy night the lines fall in and out of
+   * the lamps' light, as in the target photograph, where at 3 and .5 the double yellow beyond the cars turned white and
+   * the edge lines stayed lit between the lamps (critique 3's B2, tokyo:0:0.25, 0.62, 0.95). 1 and .2 keep the next
+   * two dashes readable beyond the head lamps' return and in a stretch between lamps.
+   */
+  paintRetroSoaked: 1,
+  paintGlowSoaked: .2,
+  /**
    * The aggregate's sparkle (0 off, 1 authored): each pixel takes the share of glinting stones its own footprint holds
    * (soraRealFacets, mip and anisotropy filtered), so a lamp's highlight on the asphalt breaks into specks and a film's
    * reflections into dashes with darker gaps close up, evening out with distance as a pixel takes in more stones.
@@ -110,6 +119,8 @@ const asphaltUniforms = {
   soraRealFilmF0: { value: REAL_ROAD_DEFAULTS.filmF0 },
   soraRealPaintRetro: { value: REAL_ROAD_DEFAULTS.paintRetro },
   soraRealPaintGlow: { value: REAL_ROAD_DEFAULTS.paintGlow },
+  soraRealPaintRetroSoaked: { value: REAL_ROAD_DEFAULTS.paintRetroSoaked },
+  soraRealPaintGlowSoaked: { value: REAL_ROAD_DEFAULTS.paintGlowSoaked },
   soraRealSparkleGain: { value: REAL_ROAD_DEFAULTS.sparkle },
   soraRealWetAlbedo: { value: REAL_ROAD_DEFAULTS.wetAlbedo },
   soraRealGlintGain: { value: REAL_ROAD_DEFAULTS.glints },
@@ -153,6 +164,8 @@ export function realRoadOptions(): RealRoadOptions {
     asphaltUniforms.soraRealFilmF0.value = values.filmF0;
     asphaltUniforms.soraRealPaintRetro.value = Math.max(0, values.paintRetro);
     asphaltUniforms.soraRealPaintGlow.value = Math.max(0, values.paintGlow);
+    asphaltUniforms.soraRealPaintRetroSoaked.value = Math.max(0, values.paintRetroSoaked);
+    asphaltUniforms.soraRealPaintGlowSoaked.value = Math.max(0, values.paintGlowSoaked);
     asphaltUniforms.soraRealSparkleGain.value = Math.max(0, Math.min(1, values.sparkle));
     debugUniform.soraRealDebugGloss.value = values.debugGloss;
   });
@@ -259,9 +272,14 @@ float soraRealGroundGloss = 0.;
 float soraRealWetCover = 0.;
 uniform float soraRealPaintRetro;
 uniform float soraRealPaintGlow;
+uniform float soraRealPaintRetroSoaked;
+uniform float soraRealPaintGlowSoaked;
 /** The paint here (0-1) and its retro-reflected colour (the paint's, blunted under a film); set before the lights. */
 float soraRealPaintMask = 0.;
 vec3 soraRealRetro = vec3(0.);
+/** The beads' return and the sky-glow floor at this road's wetness (paintRetro … paintRetroSoaked); set before the lights. */
+float soraRealRetroGain = 0.;
+float soraRealGlowGain = 0.;
 uniform sampler2D soraRealFacets;
 uniform float soraRealSparkleGain;
 uniform float soraRealWetAlbedo;
@@ -309,7 +327,7 @@ void soraRealPaintDirect(const in IncidentLight directLight, const in vec3 geome
   }
   if (soraRealPaintMask > 0. && dot(geometryNormal, directLight.direction) > 0.) {
     float observed = 2. * max(1. - dot(directLight.direction, geometryViewDir), 0.);
-    reflectedLight.directDiffuse += soraRealRetro * (soraRealPaintRetro * exp(-observed / (2. * .07 * .07))) * directLight.color;
+    reflectedLight.directDiffuse += soraRealRetro * (soraRealRetroGain * exp(-observed / (2. * .07 * .07))) * directLight.color;
   }
 }
 #undef RE_Direct
@@ -534,6 +552,9 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // Glass beads in the paint (soraRealPaintDirect): its own colour returned toward the lights, a film blunting them.
       soraRealPaintMask = sMarked;
       soraRealRetro = sPaintColour * (sMarked * mix(1., .7, sCover) / .62);
+      // A soaked road drowns the beads and lowers the glow's floor: the lines fall in and out of the lamps' light.
+      soraRealRetroGain = mix(soraRealPaintRetro, soraRealPaintRetroSoaked, sSoaked);
+      soraRealGlowGain = mix(soraRealPaintGlow, soraRealPaintGlowSoaked, sSoaked);
       // Paint stands 2-3 mm proud: standing water parts round it and its film is thinner and rougher.
       sPool *= 1. - .85 * sMarked;
       sAlbedo = mix(sAlbedo * mix(1., soraRealWetAlbedo, sCover) * mix(1., .78, sPool), sPaintColour * mix(1., .84, sCover), sMarked);
@@ -644,7 +665,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
     fragment = replace(fragment, 'void main() {', PAINT_RETRO, 'before', 'real asphalt');
     // The sky glow on the paint alone: a lane line reads as a pale band with no lamp in reach.
     fragment = replace(fragment, '#include <lights_fragment_end>', /* glsl */ `
-      reflectedLight.indirectDiffuse += soraRealPaintGlow * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);`, 'before', 'real asphalt');
+      reflectedLight.indirectDiffuse += soraRealGlowGain * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);`, 'before', 'real asphalt');
     fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_DEBUG, 'after', 'real asphalt');
     shader.vertexShader = vertex; shader.fragmentShader = fragment;
   });
