@@ -9,7 +9,7 @@ import { realGroundSlope } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter } from './scale';
-import { cubeUvDefines } from './pass-math';
+import { cubeUvDefines, jitterTerms } from './pass-math';
 import {
   BLOOM_DOWN_FRAGMENT, BLOOM_UP_FRAGMENT, composeFragment, OUTPUT_FRAGMENT, reflectComposeFragment, reflectFragment,
   RESOLVE_FRAGMENT, STRETCH_FRAGMENT, TEMPORAL_FRAGMENT, traceBufferFragment,
@@ -347,8 +347,9 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       savedProjection.copy(camera.projectionMatrix); savedProjectionInverse.copy(camera.projectionMatrixInverse);
       if (temporalOn) {
         // Sub-pixel jitter of the world only: texel k then holds the scene at k + .5 - jitter (world pixels).
-        camera.projectionMatrix.elements[8]! -= 2 * jitter.x / worldWidth;
-        camera.projectionMatrix.elements[9]! -= 2 * jitter.y / worldHeight;
+        const [jx, jy] = jitterTerms(jitter.x, jitter.y, worldWidth, worldHeight);
+        camera.projectionMatrix.elements[8]! -= jx;
+        camera.projectionMatrix.elements[9]! -= jy;
         camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       }
       try {
