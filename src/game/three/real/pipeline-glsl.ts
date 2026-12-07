@@ -79,7 +79,25 @@ void main() {
 }
 
 /** Exposure, white balance, the one tone map, sRGB output, grain and vignette, to the canvas. */
-export const OUTPUT_FRAGMENT = COMMON + THREE.ShaderChunk.tonemapping_pars_fragment + /* glsl */ `
+/**
+ * The pipeline's grade, applied after exposure and before its one tone map (pipeline options `contrast`, `saturation`):
+ * contrast about mid grey in scene-linear, then saturation about Rec. 709 luminance. `realGradeInverse` undoes it, for
+ * layers that must land on finished colours (the pixel-art cars invert tone map, grade and exposure on export).
+ */
+export const REAL_GRADE_GLSL = /* glsl */ `
+vec3 realGrade(vec3 c, float contrast, float saturation) {
+  c = 0.18 * pow(max(c, 0.0) / 0.18, vec3(contrast));
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  return max(mix(vec3(l), c, saturation), 0.0);
+}
+vec3 realGradeInverse(vec3 c, float contrast, float saturation) {
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = max(vec3(l) + (c - vec3(l)) / max(saturation, 1e-3), 0.0);
+  return 0.18 * pow(c / 0.18, vec3(1.0 / max(contrast, 1e-3)));
+}
+`;
+
+export const OUTPUT_FRAGMENT = COMMON + REAL_GRADE_GLSL + THREE.ShaderChunk.tonemapping_pars_fragment + /* glsl */ `
 uniform sampler2D hdr;
 uniform sampler2D bloom0;
 uniform sampler2D bloom1;
@@ -121,8 +139,7 @@ void main() {
   colour *= 1.0 - vignette * smoothstep(0.35, 1.25, length(centred));
   // The grade before the curve: contrast about mid grey in scene-linear (deeper blacks, brighter practicals) and
   // saturation about luminance.
-  colour = 0.18 * pow(max(colour, 0.0) / 0.18, vec3(contrast));
-  colour = max(mix(vec3(lumaOf(colour)), colour, saturation), 0.0);
+  colour = realGrade(colour, contrast, saturation);
   colour = tone == 0 ? NeutralToneMapping(colour) : tone == 1 ? ACESFilmicToneMapping(colour) : AgXToneMapping(colour);
   colour = srgbOetf(clamp(colour, 0.0, 1.0));
   // Fine luminance grain, strongest in the mid tones, new each frame.
@@ -146,25 +163,32 @@ uniform vec2 depthJitter;
 uniform vec2 projection;
 uniform vec2 outputSize;
 uniform vec2 traceSize;
+uniform float carRadianceOn;
+uniform int carSpan;
 out vec4 fragColor;
 void main() {
   // Trace texel centres are the march's convention (uv = fragment / trace size; odd output sizes included).
   vec2 uv = gl_FragCoord.xy / traceSize;
-  vec2 outputPx = uv * outputSize;
   vec3 radiance = textureLod(composed, uv, 0.0).rgb;
   float worldZ = viewDistance(textureLod(worldDepth, depthUv(uv, worldRect, depthJitter), 0.0).r, projection);
-  // The nearest car cell among this texel's 2 x 2 output pixels, so one-cell lamps and rails stay hittable.
+  // The nearest car cell among the output pixels this texel covers (carSpan x carSpan, the trace's divisor), so
+  // one-cell lamps and rails stay hittable.
   float carZ = 0.0;
-  vec2 carPx = outputPx - 0.5;
-  for (int k = 0; k < 4; k++) {
-    vec2 px = outputPx + vec2(float(k & 1), float(k >> 1)) - 0.5;
-    float z = carLayerDistanceAt(px);
-    if (z > 0.0 && (carZ == 0.0 || z < carZ)) { carZ = z; carPx = px; }
+  vec2 corner = (gl_FragCoord.xy - 0.5) * outputSize / traceSize;
+  vec2 carPx = corner + 0.5;
+  for (int y = 0; y < 4; y++) {
+    if (y >= carSpan) break;
+    for (int x = 0; x < 4; x++) {
+      if (x >= carSpan) break;
+      vec2 px = floor(corner) + vec2(float(x), float(y)) + 0.5;
+      float z = carLayerDistanceAt(px);
+      if (z > 0.0 && (carZ == 0.0 || z < carZ)) { carZ = z; carPx = px; }
+    }
   }
 #ifdef CAR_LAYER_RADIANCE
   // CARS: the road mirrors the cars' pre-quantization radiance (smooth body light, the lamps' real HDR red).
   vec4 carRadiance = carLayerRadianceAt(carPx, worldZ);
-  if (carRadiance.a > 0.0) radiance = carRadiance.rgb;
+  if (carRadiance.a > 0.0 && carRadianceOn > 0.5) radiance = carRadiance.rgb;
 #endif
   fragColor = vec4(radiance, carZ > 0.0 ? min(carZ, worldZ) : worldZ);
 }
@@ -177,6 +201,12 @@ export function reflectFragment(groundSlopeGlsl: string): string {
 #define ENVMAP_TYPE_CUBE_UV
 #define texture2D texture
 #define texture2DGradEXT textureGrad
+// The cube-UV layout of whichever environment is bound (the local street probe or the scene's), as uniforms: a new
+// environment size never recompiles the program.
+uniform vec3 cubeUvSize;
+#define CUBEUV_TEXEL_WIDTH cubeUvSize.x
+#define CUBEUV_TEXEL_HEIGHT cubeUvSize.y
+#define CUBEUV_MAX_MIP cubeUvSize.z
 ` + THREE.ShaderChunk.cube_uv_reflection_fragment + '\n' + groundSlopeGlsl + '\n' + /* glsl */ `
 uniform sampler2D traceBuffer;
 uniform sampler2D composed;
@@ -196,6 +226,8 @@ uniform vec3 skyFallback;
 uniform float maxDistance;
 uniform float steps;
 uniform float skyDistance;
+uniform vec3 probePosition;
+uniform float probeRadius;
 out vec4 fragColor;
 
 vec3 viewPositionAt(vec2 uv, float distance) {
@@ -204,8 +236,17 @@ vec3 viewPositionAt(vec2 uv, float distance) {
   return direction * (distance / -direction.z);
 }
 float interleavedNoise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
-vec3 environment(vec3 worldDirection, float roughness) {
-  return hasEnv > 0.5 ? textureCubeUV(envMap, envRotation * worldDirection, roughness).rgb * envIntensity : skyFallback;
+// A missed ray's light: the local street probe (captured around the followed car; looked up where the ray leaves a
+// sphere about it, so receivers away from its centre see the street in the right place) or the scene's environment.
+vec3 environment(vec3 worldPosition, vec3 worldDirection, float roughness) {
+  if (hasEnv < 0.5) return skyFallback;
+  vec3 direction = worldDirection;
+  if (probeRadius > 0.0) {
+    vec3 offset = worldPosition - probePosition;
+    float b = dot(offset, worldDirection), c = dot(offset, offset) - probeRadius * probeRadius;
+    if (c < 0.0) direction = normalize(offset + worldDirection * (sqrt(b * b - c) - b));
+  }
+  return textureCubeUV(envMap, envRotation * direction, roughness).rgb * envIntensity;
 }
 
 void main() {
@@ -234,20 +275,22 @@ void main() {
   if (dot(normal, view) > 0.0) normal = -normal;
   mat3 toWorld = mat3(rayCameraWorld);
   vec3 worldNormal = toWorld * normal;
+  vec3 worldPosition = (rayCameraWorld * vec4(position, 1.0)).xyz;
   if (worldNormal.y > 0.7) {
-    // Upward receivers: the ground's own slope (asphalt grain, ripples, rain rings where it pools) bends the mirror, as
-    // in its shading; filtered to the ground's metres per trace pixel (long on grazing asphalt).
-    vec3 worldPosition = (rayCameraWorld * vec4(position, 1.0)).xyz;
+    // Upward receivers: the ground's own slope (asphalt grain, ripples, rain rings where it pools) bends the receiver's
+    // own normal (a banked or sloping road, a ramp keep their tilt; within ~3.6 degrees of level counts as level, so
+    // depth noise never wobbles the long reflections); filtered to the ground's metres per trace pixel.
     float footprint = max(length((toWorld * dx).xz), length((toWorld * dy).xz));
     vec2 slope = soraRealGroundSlope(worldPosition, footprint, gloss);
-    worldNormal = normalize(vec3(-slope.x, 1.0, -slope.y));
+    vec3 tilt = worldNormal.y > 0.998 ? vec3(0.0, 1.0, 0.0) : worldNormal;
+    worldNormal = normalize(tilt / tilt.y + vec3(-slope.x, 0.0, -slope.y));
     normal = worldNormal * toWorld;
   }
   vec3 ray = reflect(view, normal);
   float cosine = clamp(dot(normal, -view), 0.0, 1.0);
   float fresnel = 0.02 + 0.98 * pow(1.0 - cosine, 5.0);
   float roughness = 1.0 - gloss;
-  vec3 fallback = environment(toWorld * ray, roughness);
+  vec3 fallback = environment(worldPosition, toWorld * ray, roughness);
 
   // March the ray in screen space (perspective-correct depth), clipped to the near plane and to the screen.
   float near = rayProjection[3][2] / (rayProjection[2][2] - 1.0);
@@ -266,6 +309,7 @@ void main() {
   float pixels = length(delta) * tMax;
   vec3 hit = vec3(0.0);
   float confidence = 0.0, hitDistance = maxDistance;
+  bool carHit = false;
   if (pixels > 1.0 && rayLength > 0.01) {
     float jitter = interleavedNoise(gl_FragCoord.xy);
     // Rough films blur their reflection over many rows: half the steps at gloss 0.
@@ -297,8 +341,11 @@ void main() {
         // Recheck the refined point: a ray that slipped behind a thin object is a miss, not a smear of it.
         vec2 hitAt = s0 + delta * b;
         float hitRay = -mix(q0, q1, b) / mix(k0, k1, b);
-        if (abs(hitRay - texelFetch(traceBuffer, ivec2(min(hitAt, traceSize - 1.0)), 0).a) > thickness) { previousT = t; previousZ = rayZ; continue; }
+        float hitScene = texelFetch(traceBuffer, ivec2(min(hitAt, traceSize - 1.0)), 0).a;
+        if (abs(hitRay - hitScene) > thickness) { previousT = t; previousZ = rayZ; continue; }
         vec2 hitUv = hitAt / traceSize;
+        // What it hit is a car where the trace's surface is nearer than the world's.
+        carHit = hitScene < viewDistance(textureLod(worldDepth, depthUv(hitUv, worldRect, depthJitter), 0.0).r, projection) * 0.995 - 0.02;
         hit = textureLod(traceBuffer, hitUv, 0.0).rgb;
         // b is linear in screen space; the ray's own parameter follows 1/w (perspective): u = b k1 / mix(k0, k1, b).
         hitDistance = rayLength * b * k1 / mix(k0, k1, b);
@@ -312,8 +359,10 @@ void main() {
     if (confidence == 0.0 && endsInSky) { hit = lastSky; confidence = 1.0; }
   }
   confidence *= 1.0 - smoothstep(0.1, 0.5, ray.z);
-  // Alpha: the receiver-to-hit distance (metres, > 0 marks a receiver), which sets the stretch of its reflection.
-  fragColor = vec4(fresnel * mix(fallback, hit, confidence), max(hitDistance, 0.01));
+  // Alpha: the receiver-to-hit distance (metres; non-zero marks a receiver), which sets the stretch of its reflection;
+  // negative where the reflection is (confidently) of a car, for the late layer's ownership rule.
+  float receiver = max(hitDistance, 0.01);
+  fragColor = vec4(fresnel * mix(fallback, hit, confidence), carHit && confidence > 0.5 ? -receiver : receiver);
 }
 `;
 }
@@ -325,8 +374,8 @@ uniform vec2 sourceTexel;
 uniform float across;
 uniform float firstLevel;
 out vec4 fragColor;
-// The unblurred reflections carry the hit distance in alpha: as a source they count as a receiver mask (0/1).
-vec4 tap(vec2 uv) { vec4 s = textureLod(source, uv, 0.0); return firstLevel > 0.5 ? vec4(s.rgb, min(s.a * 1e4, 1.0)) : s; }
+// The unblurred reflections carry the (signed) hit distance in alpha: as a source they count as a receiver mask (0/1).
+vec4 tap(vec2 uv) { vec4 s = textureLod(source, uv, 0.0); return firstLevel > 0.5 ? vec4(s.rgb, min(abs(s.a) * 1e4, 1.0)) : s; }
 void main() {
   // Eight source rows under this row (a tent 1 3 5 7 7 5 3 1), three columns (1 2 1) across.
   vec4 sum = vec4(0.0);
@@ -375,10 +424,27 @@ void main() {
   gl_FragDepth = depth;
   float gloss = 1.0 - base.a;
   vec3 colour = debugView == 0 ? base.rgb : debugView == 1 ? vec3(gloss) * 0.4 : vec3(0.0);
-  vec4 own = texelFetch(level0, ivec2(min(vUv * traceSize, traceSize - 1.0)), 0);
-  // Debug 3: receivers by ray result: green = hit (brighter = nearer), red = miss or open sky.
-  if (debugView == 3 && own.a > 0.0) colour = own.a >= maxDistance * 0.999 ? vec3(0.4, 0.0, 0.0) : vec3(0.0, 0.4 * (1.0 - own.a / maxDistance), 0.0);
+  // The receiver's own (unblurred) reflection: bilinear over the receivers among its 2 x 2 nearest trace texels (no
+  // half-resolution blocks or march-jitter checkers on sharp films).
+  vec2 at = vUv * traceSize - 0.5;
+  ivec2 corner = ivec2(floor(at));
+  vec2 f = at - floor(at);
+  vec4 ownSum = vec4(0.0);
+  float distanceSum = 0.0, carSum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    ivec2 offset = ivec2(k & 1, k >> 1);
+    vec4 s = texelFetch(level0, clamp(corner + offset, ivec2(0), ivec2(traceSize) - 1), 0);
+    float w = (offset.x == 1 ? f.x : 1.0 - f.x) * (offset.y == 1 ? f.y : 1.0 - f.y) * (s.a != 0.0 ? 1.0 : 0.0);
+    ownSum += w * vec4(s.rgb, 1.0);
+    distanceSum += w * abs(s.a);
+    carSum += s.a < 0.0 ? w : 0.0;
+  }
+  vec4 own = ownSum.a > 1e-3 ? vec4(ownSum.rgb / ownSum.a, distanceSum / ownSum.a) : vec4(0.0);
+  float carShare = 0.0;
+  // Debug 3: receivers by ray result: green = hit (brighter = nearer), blue = a car, red = miss or open sky.
+  if (debugView == 3 && own.a > 0.0) colour = carSum > 0.5 * ownSum.a ? vec3(0.1, 0.2, 0.9) : own.a >= maxDistance * 0.999 ? vec3(0.4, 0.0, 0.0) : vec3(0.0, 0.4 * (1.0 - own.a / maxDistance), 0.0);
   if (gloss > 0.02 && reflections > 0.0 && own.a > 0.0) {
+    carShare = carSum / ownSum.a;
     // Image-space gathering: the reflection's footprint grows with the film's roughness and with the distance from
     // the receiver to what it mirrors (own.a), relative to the eye's distance; the pyramid only stretches it down
     // the screen (grazing wet road), widening it a little across.
@@ -391,7 +457,10 @@ void main() {
     vec3 ra = a.rgb / max(a.a, 1e-3), rb = b.rgb / max(b.a, 1e-3);
     if (debugView == 0 || debugView == 2) colour += reflections * gloss * mix(ra, rb, fract(level));
   }
-  fragColor = vec4(colour, 1.0);
+  // Alpha: 1 - the share of this receiver's reflection that mirrors a car. Late-layer lamp reflections (tail streaks)
+  // blend as src x DST_ALPHA + dst, so each receiver gets a car lamp's light from one owner: the trace where it saw the
+  // car, the analytic streak elsewhere.
+  fragColor = vec4(colour, 1.0 - carShare);
 }
 `;
 }

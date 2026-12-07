@@ -120,6 +120,17 @@ test('contact shadow: darkest under the car, soft at its edge, nothing beyond', 
   for (let x = 0; x < 2; x += .1) assert.ok(contactShadowAt(x, 0) >= contactShadowAt(x + .1, 0) - 1e-12, 'monotone toward the edge');
 });
 
+test('wet mirror: the road darkens where its mirrored view ray meets the car, between the car and the camera', async () => {
+  const { wetMirrorAt, WET_MIRROR } = await import('../src/game/three/real/car-shadows');
+  const camera = { x: 0, y: 2.2, z: -8 }; // a chase camera 6 m behind the rear bumper (car-local -z is rearward)
+  const behind = wetMirrorAt(0, -WET_MIRROR.halfLength - .8, camera);
+  assert.ok(behind > .5, `the road just behind the bumper mirrors the body (${behind})`);
+  assert.equal(wetMirrorAt(2.5, -WET_MIRROR.halfLength - .8, camera), 0, 'beside the car it mirrors the street');
+  assert.equal(wetMirrorAt(0, -7, camera), 0, 'near the camera the mirrored ray passes over the roof');
+  assert.ok(wetMirrorAt(0, -WET_MIRROR.halfLength - .8, camera, .5) <= .5 * behind + 1e-9);
+  assert.equal(wetMirrorAt(0, -3, { x: 0, y: -1, z: -8 }), 0, 'a camera below the road sees no mirror');
+});
+
 test('real spray: dim at night, brighter by day', async () => {
   const { realSprayLight, CARS_DEFAULTS: defaults } = await import('../src/game/three/real/car-layer');
   const night = realSprayLight(1, new THREE.Color(), defaults), day = realSprayLight(0, new THREE.Color(), defaults);

@@ -48,6 +48,8 @@ test('the real asphalt composes after the road finish and hands its gloss to PIP
   for (const name of Object.keys(realGroundUniforms)) assert.equal(shader.uniforms[name], realGroundUniforms[name as keyof typeof realGroundUniforms]);
   assert.ok(shader.uniforms.soraRealManhole && shader.uniforms.soraRealGrate, 'decals bound');
   assert.equal(material.transparent, false);
+  // The water's slope comes from the final gloss through the function PIPELINE's reflections call (one mask, not two).
+  assert.ok(f.indexOf('soraRealGroundGloss = (1. - sRough)') < f.indexOf('sSlope += soraRealWaterSlope(sRings, sW.xz, sFoot, soraRealGroundGloss);'));
 });
 
 test('ground covers wet only what faces up and keep their own film roughness', () => {
@@ -59,6 +61,7 @@ test('ground covers wet only what faces up and keep their own film roughness', (
   // The real kerb draws its own wet flags in place of decorateKerb's tone.
   assert.ok(shader.fragmentShader.includes('diffuseColor.rgb *= mix(1., soraTone, soraPavingStrength * 0.);'));
   assert.ok(shader.fragmentShader.includes('cFilm = max(cFilm, sPuddle);'));
+  assert.ok(shader.fragmentShader.includes('vec2 cSlope = cSlabSlope + soraRealGroundSlope(cW, cFoot, soraRealGroundGloss);'));
   assert.ok(shader.fragmentShader.includes('float cUp = smoothstep(.55, .85, cGeo.y);'));
   assert.ok(shader.fragmentShader.includes(`roughnessFactor = mix(${REAL_COVERS.kerb.dry.toFixed(3)}, ${REAL_COVERS.kerb.wet.toFixed(3)}, cFilm);`));
   assert.ok(shader.fragmentShader.includes('soraRealGroundGloss = (1. - roughnessFactor) * cUp;'));
@@ -110,6 +113,7 @@ test('the ground uniforms follow the game and the live options, clamped', () => 
 
 test('the shared reflection GLSL exposes the slope PIPELINE bends its rays by', () => {
   for (const fn of ['vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss)', 'vec3 soraRealRipples(vec2 xz, float footprint)',
+    'vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss)',
     'vec2 soraRealUndulationSlope(vec2 xz, float footprint)']) assert.ok(REAL_GROUND_GLSL.includes(fn), fn);
   // No uniform shares a name with a function (GLSL would reject the program).
   const uniforms = [...REAL_GROUND_GLSL.matchAll(/uniform float (\w+);/g)].map(m => m[1]!);
