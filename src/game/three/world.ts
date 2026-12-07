@@ -77,6 +77,7 @@ import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
 import { createRealForestTree, createRealStreetTree, realForestKind, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { decorateRealWater } from './real/nature-water';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
 // coordinates are right-positive. Convert once at the boundary: west = +X,
@@ -864,6 +865,8 @@ export class RaceWorld {
     this.periodCity.maxTextureSize = this.renderer.capabilities.maxTextureSize;
     this.periodCity.chunkBuilt = chunk => this.warmChunk(chunk);
     this.scene.add(this.periodCity.group);
+    // Round 26 NATURE: the real picture's moats, canals and harbour water (real/nature-water.ts).
+    if (isRealPicture()) decorateRealWater(this.periodCity['materials'].water);
     this.scene.add(this.tailStreaks.mesh, this.lampFarLights.points);
     // Lamp windows only for the race camera, placed as it renders (where it stands this frame; placed earlier in the frame
     // they trailed the lamps by the camera's travel and opened dark rings beside them at speed): the reflection probes

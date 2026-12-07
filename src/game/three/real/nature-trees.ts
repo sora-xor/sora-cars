@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { seeded } from '../period-city/layout';
 import { realOptions } from './options';
 import { scannedSurface } from '../surfaces';
+import { decorateRealGloss } from './gloss';
+import { realLight } from './light-state';
+import { updateRealWater } from './nature-water';
+import { updateRealTerrain } from './nature-terrain';
 
 /**
  * Round 26 (NATURE), the real picture's street trees: the species 1986 Tokyo planted along its streets, built as
@@ -509,11 +513,11 @@ ${WORLD_GLSL}
       outgoingLight += natureLampColour * natureLampPower * natureGlint * 1.4;
     }
   }
-#include <opaque_fragment>
-  // The real picture's gloss channel (alpha = 1 - gloss): wet leaves are a little glossy, never a mirror.
-  gl_FragColor.a = 1. - .12 * natureWet;`);
+#include <opaque_fragment>`);
   };
   foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v1`;
+  // The real picture's gloss channel (PIPELINE's helper): wet leaves are a little glossy, never a mirror.
+  decorateRealGloss(foliage, '.12 * natureWet');
 
   if (!barkShared) barkShared = barkMaterials(loadTexture('bark-street-color.webp', true, true), loadTexture('bark-street-normal.webp', false, true));
   // Shadows: the same wind and the same coverage-preserving cutoff as the colour pass.
@@ -558,10 +562,10 @@ ${WORLD_GLSL}
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1. - .45 * natureWet;')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .42, natureWet * natureWetSheen);')
       .replace('#include <opaque_fragment>', `outgoingLight += vNatureLamp * diffuseColor.rgb * .12;
-#include <opaque_fragment>
-  gl_FragColor.a = 1. - .3 * natureWet * natureWetSheen;`);
+#include <opaque_fragment>`);
   };
   bark.customProgramCacheKey = () => 'r26-street-bark-v1';
+  decorateRealGloss(bark, '.3 * natureWet * natureWetSheen');
 
   const barkDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   barkDepth.onBeforeCompile = shader => {
@@ -724,10 +728,10 @@ function kerbPlanter(unscale: number): THREE.Group {
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
           .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1. - .4 * natureWet;')
-          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .35, natureWet);')
-          .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n  gl_FragColor.a = 1. - .35 * natureWet;');
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .35, natureWet);');
       };
       material.customProgramCacheKey = () => `${material.name}-v1`;
+      decorateRealGloss(material, '.35 * natureWet');
     }
     planterShared = { ...buildKerbPlanter(), concrete, earth };
   }
@@ -746,6 +750,9 @@ function kerbPlanter(unscale: number): THREE.Group {
 // ---------------------------------------------------------------- per frame
 
 const lampOrder: { index: number; d2: number }[] = [];
+/** The street lamp's luminous intensity (cd) at which the crowns take their full tuned lamp light (the night-rain sodium). */
+export const NATURE_LAMP_CD = 520;
+let lightSeen = 0;
 const ahead = new THREE.Vector3(), reference = new THREE.Vector3();
 /**
  * This frame's wind, wetness and lamps. `lamps` are the course's lamp heads (world); the NATURE_LAMPS nearest a point
@@ -754,6 +761,12 @@ const ahead = new THREE.Vector3(), reference = new THREE.Vector3();
  */
 export function updateRealNature(time: number, camera: THREE.Camera, lamps: readonly THREE.Vector3[], colour: THREE.Color, level: number, wet: number): void {
   const u = natureUniforms, o = natureOptions;
+  // One fixture, one radiance: while LIGHT publishes the real picture's light this frame, its street-lamp colour and
+  // candela drive the crowns (the pools and halos take the same), and its rain wets the leaves even on a dry road.
+  const live = realLight.frame > 0 && realLight.frame !== lightSeen;
+  lightSeen = realLight.frame;
+  if (live) { colour = realLight.lamps.colour; level = realLight.lamps.intensity / NATURE_LAMP_CD; wet = Math.max(realLight.wet, realLight.rain); }
+  updateRealWater(); updateRealTerrain();
   u.natureTime.value = time; u.natureWind.value = o.wind!; u.natureWet.value = THREE.MathUtils.clamp(wet, 0, 1);
   u.natureTranslucency.value = o.translucency!; u.natureCrownDark.value = o.crownDark!; u.natureWetSheen.value = o.wetSheen!;
   u.natureCutoff.value = o.leafCutoff!; u.natureSpotShare.value = o.spotShare!;
