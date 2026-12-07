@@ -35,9 +35,23 @@ export const realFrame: RealFrame = {
   reset: true,
 };
 
-/** Called by `RaceWorld.draw` only. */
-export function publishRealFrame(values: Omit<RealFrame, 'serial'>): void {
+const lampPool: RealEmitter[] = [];
+const lamps: RealEmitter[] = [];
+
+/**
+ * Called by `RaceWorld.draw` only. `lampSources` are copied into a persistent pool (no per-frame allocation once warm);
+ * every emitter takes the given colour and intensity.
+ */
+export function publishRealFrame(values: Omit<RealFrame, 'serial' | 'lamps'>, lampSources: Iterable<{ readonly lens: THREE.Vector3 }>,
+  lampColor: THREE.Color, lampIntensity: number): void {
   Object.assign(realFrame, values);
+  lamps.length = 0;
+  for (const source of lampSources) {
+    const lamp = lampPool[lamps.length] ??= { position: new THREE.Vector3(), color: new THREE.Color(), intensity: 0 };
+    lamp.position.copy(source.lens); lamp.color.copy(lampColor); lamp.intensity = lampIntensity;
+    lamps.push(lamp);
+  }
+  realFrame.lamps = lamps;
   realFrame.serial++;
 }
 
@@ -58,3 +72,17 @@ export function useRealLight(values: RealLight): void { light = values; }
 
 /** The live light inputs (LIGHT's object, or neutral defaults until it registers). */
 export function realLight(): RealLight { return light; }
+
+/**
+ * The local street probe (reflections.ts: a small HDR cube PMREM captured around the followed car, world-space
+ * directions): the pipeline's reflections use it for rays that miss on screen, instead of the sky environment.
+ */
+export interface RealLocalProbe { readonly texture: THREE.Texture; readonly position: THREE.Vector3; readonly radius: number }
+type ProbeSource = () => RealLocalProbe | null;
+let probeSource: ProbeSource | null = null;
+
+/** The probe's owner registers a getter (null until its first cube is filtered); `release` with the same getter. */
+export function useRealLocalProbe(source: ProbeSource): void { probeSource = source; }
+export function releaseRealLocalProbe(source: ProbeSource): void { if (probeSource === source) probeSource = null; }
+/** The current local probe, or null. */
+export function realLocalProbe(): RealLocalProbe | null { return probeSource?.() ?? null; }

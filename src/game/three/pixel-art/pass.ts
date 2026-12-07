@@ -250,6 +250,14 @@ const DEFAULTS: PixelArtOptions = {
 };
 
 /**
+ * Round 26 (the real picture): a private instance draws only the car layer (real/car-layer.ts) at its own grid. It
+ * leaves the canvas alone (no drawing-buffer resize, no upscale), registers no debug handle and reads no query options.
+ */
+export interface PixelArtLayerMode {
+  grid(outputWidth: number, outputHeight: number): PixelArtGrid;
+}
+
+/**
  * Hand-drawn pixel-art finish (docs/pixel-art-renderer.md): the detailed 3D
  * scene is rendered at S x the art grid, resolved to one colour per art cell,
  * graded and tone-mapped once, snapped to the cutscene palette and upscaled to
@@ -258,7 +266,7 @@ const DEFAULTS: PixelArtOptions = {
  * quantize, temporal, lines, carLines, glints, glow, cleanup, foliage, sparkle,
  * finishLight (then the optional debug view and upscale).
  */
-export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass {
+export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelArtLayerMode): PixelArtPass {
   const shared = createSharedUniforms();
   const targets = createTargets(renderer);
   const palette = createPaletteTextures(PIXEL_PALETTE);
@@ -463,17 +471,18 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     },
     render(scene, camera, width, height, time) {
       if (disposed || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
-      if (!grid || grid.outputWidth !== Math.max(1, Math.round(width))
+      // A layer's grid is its own option (it can change at a fixed output size): ask it every frame.
+      if (layer || !grid || grid.outputWidth !== Math.max(1, Math.round(width))
         || grid.outputHeight !== Math.max(1, Math.round(height))) {
-        const next = pixelArtGrid(width, height);
+        const next = layer ? layer.grid(width, height) : pixelArtGrid(width, height);
         if (!sameGrid(grid, next)) resize(next);
       }
       const current = grid!;
       frame.scene = scene; frame.camera = camera; frame.grid = current; frame.time = time;
 
       renderer.getDrawingBufferSize(drawingBuffer);
-      if (drawingBuffer.x !== current.outputWidth || drawingBuffer.y !== current.outputHeight
-        || renderer.getPixelRatio() !== 1) {
+      if (!layer && (drawingBuffer.x !== current.outputWidth || drawingBuffer.y !== current.outputHeight
+        || renderer.getPixelRatio() !== 1)) {
         renderer.setDrawingBufferSize(current.outputWidth, current.outputHeight, 1);
       }
 
@@ -525,9 +534,11 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
         renderStages(stages, stages.length);
         if (debug.stage.enabled) debug.stage.render(frame);
 
-        renderer.setRenderTarget(null);
-        renderer.setViewport(0, 0, current.outputWidth, current.outputHeight);
-        draw(upscale.material, null);
+        if (!layer) {
+          renderer.setRenderTarget(null);
+          renderer.setViewport(0, 0, current.outputWidth, current.outputHeight);
+          draw(upscale.material, null);
+        }
       } finally {
         renderer.setRenderTarget(savedTarget, savedCubeFace, savedMipmapLevel);
         renderer.setViewport(savedViewport);
@@ -714,6 +725,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
     },
   };
 
+  if (layer) return pass;
   const initialView = debugViewFromLocation();
   if (initialView) pass.setDebugView(initialView);
   if (searchParam('pixelUpscale') === 'nearest') pass.configure({ upscaleSoftness: 0 });

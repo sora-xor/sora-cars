@@ -1,4 +1,3 @@
-const PIXEL_FINISH_KEY = 'sora-cars:pixel-finish:v1';
 const PICTURE_KEY = 'sora-cars:picture:v1';
 
 /**
@@ -25,8 +24,6 @@ export function getPicture(): Picture {
     if (isPicture(query)) return picture = query;
     const saved = window.localStorage.getItem(PICTURE_KEY);
     if (isPicture(saved)) return picture = saved;
-    const finish = window.localStorage.getItem(PIXEL_FINISH_KEY);
-    if (finish === 'true' || finish === 'false') return picture = finish === 'true' ? 'pixel' : 'clean';
   } catch { /* The picture controls also work without browser storage. */ }
   return picture = 'pixel';
 }
@@ -35,13 +32,31 @@ export function setPicture(next: Picture): void {
   picture = next;
   try {
     window.localStorage.setItem(PICTURE_KEY, next);
-    if (next !== 'real') window.localStorage.setItem(PIXEL_FINISH_KEY, String(next === 'pixel'));
   } catch { /* Keep the choice for this visit when storage is unavailable. */ }
 }
 
-export function getPixelFinish(): boolean { return getPicture() === 'pixel'; }
+let drawable: ReadonlySet<Picture> | null = null;
+
+/**
+ * The race renderer's GPU probe (picture-support.ts): the pictures whose every framebuffer layout this browser can
+ * render into. Set before the race world reads its picture; null until then (every picture assumed drawable).
+ */
+export function setDrawablePictures(pictures: Iterable<Picture> | null): void { drawable = pictures === null ? null : new Set(pictures); }
+
+/**
+ * The picture the race draws: the chosen one when the GPU can draw it, else pixel, else clean; null when it can draw
+ * none (the 2D compatibility renderer). The settings show the chosen one (`getPicture`); everything that builds or
+ * draws the race (lighting rig, rain, materials, passes) follows this one.
+ */
+export function racePicture(): Picture | null {
+  const chosen = getPicture();
+  if (drawable === null || drawable.has(chosen)) return chosen;
+  return drawable.has('pixel') ? 'pixel' : drawable.has('clean') ? 'clean' : null;
+}
+
+export function getPixelFinish(): boolean { return racePicture() === 'pixel'; }
 
 export function setPixelFinish(enabled: boolean): void { setPicture(enabled ? 'pixel' : 'clean'); }
 
 /** True while the race draws the photorealistic world with pixel-art cars. */
-export function isRealPicture(): boolean { return getPicture() === 'real'; }
+export function isRealPicture(): boolean { return racePicture() === 'real'; }

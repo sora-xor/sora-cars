@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { isRealPicture } from './graphics';
+import { REAL_LATE_LAYER } from './real/late';
 import { PAINTED_PUFF_GLSL } from './driving-effects';
 
 /** Presentation of crashes from the local driving model: sparks where metal
@@ -147,6 +149,16 @@ export function createCrashEffects(scene: THREE.Scene) {
   });
   const fire = new THREE.Mesh(fireGeometry, fireMaterial); fire.name = 'Wreck fire'; fire.frustumCulled = false; fire.renderOrder = 3;
   scene.add(sparks, smoke, fire);
+  // Round 26 (the real picture): sparks, smoke and fire are real light and air, drawn on the pipeline's late layer
+  // (after the pixel cars, depth-tested against them) as HDR radiance; debris stays in the world.
+  // A race world outlives a switch of picture: update() moves them between the layers when it changes.
+  let real = isRealPicture();
+  if (real) for (const mesh of [sparks, smoke, fire]) mesh.layers.set(REAL_LATE_LAYER);
+  const followPicture = () => {
+    if (isRealPicture() === real) return;
+    real = !real;
+    for (const mesh of [sparks, smoke, fire]) mesh.layers.set(real ? REAL_LATE_LAYER : 0);
+  };
 
   let nextSpark = 0, nextSmoke = 0, nextFire = 0, lastTime = -Infinity, seed = 1;
   /** Spawn counts since load, for tests and diagnosis. */
@@ -195,6 +207,7 @@ export function createCrashEffects(scene: THREE.Scene) {
       while (debris.length > MAX_DEBRIS) removeDebris(debris.shift()!);
     },
     update(cars: readonly CrashCarView[], time: number, reduced: boolean, near: THREE.Vector3) {
+      followPicture();
       if (!Number.isFinite(time)) return;
       if (time < lastTime || time - lastTime > 2) { lastSmoke.length = lastFire.length = 0; }
       const dt = Math.min(0.05, Math.max(0, time - lastTime));

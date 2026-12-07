@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { MAPLE_LEAF_GLSL } from './maple-leaf-glsl';
 import { ManagedTextureLoader } from './asset-texture-loader';
+import { isRealPicture } from './graphics';
+import { REAL_CANOPY_TILE, REAL_FLOOR_AFTER, REAL_FLOOR_BEFORE, REAL_ROCK_FRAGMENT, REAL_ROCK_HEADER, REAL_ROCK_NORMAL, REAL_ROCK_UNDER_CANOPY, REAL_ROCK_VERTEX, REAL_ROCK_VERTEX_HEADER, realCanopyTile,
+  shareRealTerrainUniforms } from './real/nature-terrain';
 
 export interface TerrainPose { x: number; y: number; z: number; heading: number; width: number; p: number }
 
@@ -304,7 +307,10 @@ function groundMaterial(autumn = 0, canopy: GroundCanopy = 'none'): THREE.MeshSt
     grass.map, grass.normalMap, grass.roughnessMap];
   // The canopy's season is only a uniform (its tile): one program serves both.
   const canopied = canopy !== 'none';
-  material.customProgramCacheKey = () => (autumn > 0 ? 'sora-forest-ground-blend-v3-autumn' : 'sora-forest-ground-blend-v2') + (canopied ? '-canopy' : '');
+  // Round 26: the real picture's photographed canopy and bare rock on steep banks (real/nature-terrain.ts).
+  const real = isRealPicture();
+  material.customProgramCacheKey = () => (autumn > 0 ? 'sora-forest-ground-blend-v3-autumn' : 'sora-forest-ground-blend-v2') + (canopied ? '-canopy' : '')
+    + (real ? '-r26-real-v2' : '');
   material.onBeforeCompile = shader => {
     shader.uniforms.soraAutumnFinish = terrainAutumnFinish; shader.uniforms.soraGroundGlare = terrainGroundGlare;
     shader.uniforms.soraAutumnGolden = terrainAutumnGolden;
@@ -318,10 +324,16 @@ function groundMaterial(autumn = 0, canopy: GroundCanopy = 'none'): THREE.MeshSt
     // Round twenty-five: the canopy's world position, normal and share (banks only; the hillsides carry no canopy code).
     if (canopied) {
       shader.uniforms.soraCanopy = terrainCanopy;
-      shader.uniforms.soraCanopyMap = { value: canopyTile(canopy === 'autumn') };
+      shader.uniforms.soraCanopyMap = { value: real ? realCanopyTile(canopy === 'autumn') : canopyTile(canopy === 'autumn') };
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float terrainCanopy;\nvarying vec4 vSoraCanopy;\nvarying vec3 vSoraCanopyNormal;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvSoraCanopy = vec4((modelMatrix * vec4(transformed, 1.)).xyz, terrainCanopy);\nvSoraCanopyNormal = normalize(mat3(modelMatrix) * objectNormal);');
+    }
+    if (real) {
+      shareRealTerrainUniforms(shader);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\n${REAL_ROCK_VERTEX_HEADER}`)
+        .replace('#include <project_vertex>', `#include <project_vertex>\n${REAL_ROCK_VERTEX}`);
     }
     if (autumn > 0) shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSoraWorld;\nattribute float terrainLawn;\nvarying float vTerrainLawn;')
@@ -340,7 +352,7 @@ const mat2 soraGrassRotationB = mat2(-0.8137335, 0.5812382, -0.5812382, -0.81373
 vec4 soraGrassSample(sampler2D source, vec2 uvA, vec2 uvB) {
   return mix(texture2D(source, uvA), texture2D(source, uvB), vTerrainBlend.y);
 }
-${autumn > 0 ? AUTUMN_HEADER : ''}${canopied ? CANOPY_HEADER : ''}vec3 soraGrassNormalSample(vec2 uvA, vec2 uvB) {
+${autumn > 0 ? AUTUMN_HEADER : ''}${canopied ? (real ? CANOPY_HEADER.replaceAll(`/ ${CANOPY_TILE}.)`, `/ ${REAL_CANOPY_TILE}.)`) : CANOPY_HEADER) : ''}${real ? REAL_ROCK_HEADER : ''}vec3 soraGrassNormalSample(vec2 uvA, vec2 uvB) {
   vec3 a = texture2D(soraGrassNormal, uvA).xyz * 2.0 - 1.0;
   vec3 b = texture2D(soraGrassNormal, uvB).xyz * 2.0 - 1.0;
   // Row-vector multiplication applies the inverse rotation, keeping each
@@ -355,12 +367,13 @@ vec2 soraGrassUvB = soraGrassRotationB * vMapUv * 7.5 + vec2(-29.73, 11.23);
 vec4 soraTerrainSurface = mix(texture2D(roughnessMap, vRoughnessMapUv),
   soraGrassSample(soraGrassSurface, soraGrassUvA, soraGrassUvB), vTerrainBlend.x);
 ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
-  'mix(texture2D(map, vMapUv), soraGrassSample(soraGrassColor, soraGrassUvA, soraGrassUvB), vTerrainBlend.x)')}${autumn > 0 ? AUTUMN_LITTER : ''}${canopied ? canopyFragment() : ''}`)
+  'mix(texture2D(map, vMapUv), soraGrassSample(soraGrassColor, soraGrassUvA, soraGrassUvB), vTerrainBlend.x)')}${autumn > 0 && real ? REAL_FLOOR_BEFORE : ''}${autumn > 0 ? AUTUMN_LITTER : ''}${autumn > 0 && real ? REAL_FLOOR_AFTER : ''}${real ? REAL_ROCK_FRAGMENT : ''}${canopied ? canopyFragment() : ''}${real && canopied ? REAL_ROCK_UNDER_CANOPY : ''}`)
       .replace('#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment
         .replace('texture2D( roughnessMap, vRoughnessMapUv )', 'soraTerrainSurface'))
       .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps
         .replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
-          'vec3 mapN = normalize(mix(texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0, soraGrassNormalSample(soraGrassUvA, soraGrassUvB), vTerrainBlend.x));'))
+          'vec3 mapN = normalize(mix(texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0, soraGrassNormalSample(soraGrassUvA, soraGrassUvB), vTerrainBlend.x));')
+        + (real ? REAL_ROCK_NORMAL : ''))
       .replace('#include <aomap_fragment>', THREE.ShaderChunk.aomap_fragment
         .replace('texture2D( aoMap, vAoMapUv ).r', 'soraTerrainSurface.r'))
       // Grass, moss and soil mirror nothing (terrainGroundGlare).

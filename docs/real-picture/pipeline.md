@@ -1,0 +1,153 @@
+# The real picture: pipeline (round 26)
+
+The real picture (`?picture=real`) draws a photorealistic world with the cars kept as pixel art on purpose. This
+section covers the frame the pipeline builds around every other area's work: `src/game/three/real/pass.ts` and its
+modules (`pipeline-glsl.ts` shaders, `fullscreen.ts` targets and triangle, `pass-math.ts` and `scale.ts` tested pure
+parts, `car-fallback.ts`, and the contracts other areas use).
+
+## Frame order
+
+| # | Stage | Target | Notes |
+|---|---|---|---|
+| 0 | Shadow maps | three's | Drawn inside a top-level render through a camera that sees nothing (a 1 x 1 frustum 10,000 km ahead, the main camera's layers), with the cars VISIBLE, so they cast into the world; the world and car passes then reuse them (three keeps light state only inside `render()`, so `shadowMap.render` cannot be called on its own). |
+| 1 | World | RGBA16F + DEPTH24 texture at the largest world `maxWorldPixels` allows (a 4K canvas keeps a ~1080p target), drawn in a scaled viewport from its corner | The scene without the cars (`carLayer.hideForWorld()`), single sample, linear HDR, alpha = 1 - gloss (`gloss.ts`). `realSsrOn` is 1 only during this pass. |
+| 2 | Car layer | CARS' `real/car-layer.ts` (picked up by `import.meta.glob`), else `car-fallback.ts` | Unjittered camera, art grid of whole output pixels, premultiplied HDR + coverage, smooth radiance for the trace; GLSL `carLayerAt` / `carLayerDistanceAt` (/ `carLayerRadianceAt`). Preparation calls only the layer's own `prepare`. |
+| 3+4 | World anti-aliasing and car composite | output size, one pass | `aa` 1 (default): FXAA-class edge filter on display-referred luma, combined with the upscale from the world viewport, inside the car composite. `aa` 2: temporal upscaling first (Halton jitter, depth reprojection, YCoCg variance clip, Catmull-Rom history; the two output-size histories are allocated on the first temporal frame and stay 1 x 1 otherwise). Then the nearest art cells, depth-tested per output pixel against the world (a rail in front cuts a cell); depth is read where the (jittered) world shows each pixel. |
+| 5 | Reflections | output / a whole divisor, at most `ssrRows` (720) rows (½ at 1080p and 1440p, ¼ at 4K) | Trace buffer (radiance of world + the cars' smooth radiance, nearest car of each texel's output footprint, combined view distance); one ray per wet receiver (perspective-correct march, half the steps on rough films, bisection, a recheck at the refined point; car texels launch none); the ground's slope from ROAD's `soraRealGroundSlope(world, footprint, gloss)` bends the receiver's own depth normal (level within 3.6 degrees); Fresnel (F0 .02) applied once, mixed by the hit's confidence (edge, distance and toward-camera fades; open sky only where the ray leaves over sky) with the miss light: the local street probe (`reflections.ts`, sphere-parallax lookup about the followed car) or else `scene.environment`. The trace stores the car-or-world decision as the distance's sign (negative: a car shows there by CARS's `carLayerInFront`, tested per output pixel against that pixel's world depth); the march reads it (no ray from a car texel; a hit on one is a car hit) and never re-decides it. Car hits are flagged (negative alpha). Then a three-level vertical-only pyramid (H/4, H/16, H/64 of the trace; skipped when `stretch` is 0); the composite takes the receiver's own reflection as a receiver-weighted bilinear of its 2 x 2 trace texels and picks the level from the image-space footprint (film roughness, receiver-to-hit distance, eye distance), so lamps make long columns down a wet road. The composite writes HDR alpha = 1 - the share of the receiver's reflection that mirrors a lit car lens (see the lamp rule below). |
+| 6 | Late layer | output size, depth rebuilt from world + cars | Objects on `REAL_LATE_LAYER` (4): rain, spray, sparks. After AA and reflections, so they never ghost or mirror twice. |
+| 7 | Bloom | six levels from the output / a whole divisor nearest `bloomRows` (540) rows | A down chain only: 13 taps (Karis average and the soft knee `bloomKnee` on the first level, whose taps spread when it skips octaves). No up chain: the output samples the levels bicubically (B-spline, four bilinear taps), a core lobe (levels 0-2) and a wide lobe (3-5, `bloomWide` x the core). Over the pixel cars (in front of the world) only level 0 (`carGlare` 0): a lamp's haze lies on the street around a car, never over its cells. |
+| 8 | Output | canvas | Exposure x white balance (LIGHT's `useRealLight`) x `exposure`, the grade (`REAL_GRADE_GLSL`: `contrast` about mid grey in scene-linear, `saturation` about luminance), one tone map (ACES default; Neutral, AgX), sRGB, grain, vignette. |
+
+The race canvas follows the display up to 4K in the real picture (`real/canvas.ts`); the world stays at about 1080p
+(`maxWorldPixels`) and the output-size stages run at display size. A device-pixel-ratio change alone (a window moved
+between displays) resizes the backing store (`main.ts`, a re-armed `matchMedia` resolution query); the DPR cap of 2
+stays.
+
+## Which picture draws, switching, start-up (Codex review 1 #2, #3, #11, #12)
+
+- Support: `RaceWorld` probes every framebuffer attachment layout the three pictures draw with before it reads the
+  picture (`picture-support.ts`: a 4 x 4 target each, `checkFramebufferStatus`). Clean needs RGBA16F colour + depth
+  (and its multisampled form); pixel also RGBA32F and the three-attachment cell resolve; real also the RGBA16F depth
+  texture and the three-target HDR layout. `graphics.ts racePicture()` draws the chosen picture where it renders, else
+  pixel, else clean; with none the race uses the 2D compatibility renderer. `getPixelFinish` and `isRealPicture`
+  follow that effective picture (so do the real light rig and rain); `getPicture` keeps the player's choice. Half
+  floats only: clean. No float targets: the 2D renderer. The race canvas's `data-drawable-pictures` lists the result.
+- Switching: road and city materials, the light rig and the warm-up are built for one picture family, so a Settings
+  change between real and not real disposes the canvas's world and builds a fresh one (`getRaceWorld`), as a fresh load
+  would; pixel and clean share a world.
+- Start-up: a pixel or clean world never creates the real pass or the real light rig (`RaceWorld.real` and the rig are
+  created on first real use).
+- Warm-up: `prepare` runs the exact frame with each draw replaced by an asynchronous compile of what that draw can show
+  (the meshes, points, lines and sprites on its camera's layers, without the cars, which the car layer prepares), with
+  the scene's lights for that camera.
+- Proofs: `scripts/real-picture-switch.mjs` (`mask`: hides the float extensions from `getExtension`; `switch`: a
+  switched frame against the destination picture drawn in the same page, `--to rebuild,real,pixel`; `startup`: the old
+  pictures' ready time and program/draw counts against another build). Judge a switched world against a rebuilt world
+  of the same picture (`rebuild`), never against the page's first world: that one's pixel pass carries the live race's
+  ground scroll and history (8.67% of the pixel frame at threshold 12 against any newly built pixel world, with no real
+  world between). The chase camera's eased envelopes are reset before the frozen draws (`--raw`, `--views` for
+  digging).
+
+## Contracts for the other areas
+
+- Gloss: `decorateRealGloss(material, glsl)` (`real/gloss.ts`): writes `1 - gloss` into the HDR alpha (opaque
+  materials) and removes `gloss x realSsrOn` of the material's environment specular, which the reflections replace.
+- Ground slope for the reflection rays: `setRealGroundSlope(glsl, uniforms)` (`real/ground-detail.ts`); the GLSL must
+  define `vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss)`.
+- Light inputs: `useRealLight({ exposure, white, bloom, haze })` (`real/frame.ts`).
+- Frame snapshot (read only): `realFrame` (`real/frame.ts`), published by `RaceWorld.draw` just before the pass.
+- Late layer: `REAL_LATE_LAYER` (`real/late.ts`).
+- Lamp reflections, ONE owner (agreed after m3b): CARS's analytic streak owns a lamp's light on the wet film (its shape,
+  its break-up, its clamp); the trace mirrors the body and the world with the lens at its finished colour
+  (`cars.lampReflect` 0), and a traced car cell eases off above `lensKnee` toward `lensCeiling` (hue kept). The HDR
+  frame's alpha after the reflections still holds 1 - the receiver's lit-lens share (a car cell with red above
+  `lampRadiance` and 4x its green and blue), for a streak blended `src x DST_ALPHA + dst` (`cars.streakAlpha` 1); it
+  must stay unused while `lampReflect` is 0, since the finished lens colour passes that test. Evidence:
+  `output/r26/pipeline/sheets/g2-band.png` (the m3b band is the streak: ssr 0 keeps it, streaks 0 removes it).
+- Grade inverse: `realGradeInverse` in `REAL_GRADE_GLSL`, for layers that must land on finished colours (the cars).
+- Local street probe: `useRealLocalProbe` / `realLocalProbe` (`real/frame.ts`), registered by `reflections.ts`.
+- Static against moving sun-shadow casters (`real/shadows.ts`), one light (LIGHT's key light, no new shadow-casting
+  light): `markStaticShadowLight(light)` caches its static casters, `markStaticCaster(object)` marks scenery that never
+  moves (it keeps its own layers and adds `REAL_STATIC_CASTER_LAYER`, 5; `castShadow` as before). The static casters
+  are drawn into a cached depth map only when the light's shadow frame changes (the light's or its target's position,
+  the shadow camera's box, the map size), when the static casters shown change (added, removed, shown, hidden, cast
+  turned off, an instanced batch's count) or when the owner sets `light.shadow.needsUpdate` (scenery changed in place).
+  Every frame the light's own map takes the moving casters (the static ones held back) and the cached depth is merged
+  in (one fullscreen depth pass, nearer wins); the materials sample the one map as before. The cache pays only if the
+  frame moves in steps: today's per-texel snap (`snapShadowTarget`) moves it every frame the car moves, so the owner
+  must snap the light and its target coarsely (whole texels in a coarse grid, the along-light distance too) with a
+  shadow box wide enough for the car's travel within a step. Other casting lights draw everything every frame; point
+  lights are never cached.
+- Car layer: `CarLayerModule` (`real/car-contract.ts`). Its `carLayerInFront` / `carLayerFrontDepth` are the one
+  car-or-world test of the composite, bloom, trace and late layer (Codex review 1 #8).
+
+## Options (`window.__soraReal.configure('pipeline', {...})`)
+
+See `pipelineOptions` in `real/pass.ts`: `scale` (0 = dynamic: the default for players; automated browsers get 1),
+`maxWorldPixels`, `aa`, `feedback`, `ssr`, `ssrRows`, `bloomRows`, `ssrSteps`, `ssrDistance`, `stretch`, `gatherRough`, `gatherSharp`, `bloom`, `carGlare`,
+`bloomWide`, `bloomKnee`, `cars`, `tone`, `exposure`, `contrast`, `saturation`, `probe`, `carRadiance`, `grain`,
+`vignette`, and `debug` (1 gloss, 2 reflections alone, 3 ray results: green hit, blue a lit car lens, red miss; 4 ownership: red lamp share, green gloss), `lampRadiance`,
+`lensKnee` / `lensCeiling` (a traced car cell's light, hue kept), and two CPU switches: `probeEvery` (2: the local
+probe renders a face every second frame in the real picture) and `shadowCasters` (1: the shadow maps from the cached
+shadow-casting lights inside an empty render; 0 walks the whole world for a camera that sees nothing, for A/B).
+
+## Frame budget and slow GPUs (the quality ladder)
+
+Players get `scale: 0`: the controller in `real/scale.ts` walks `QUALITY_LADDER` against a 16.7 ms budget (60 Hz),
+reading the whole WebGL frame's `EXT_disjoint_timer_query_webgl2` GPU time when the browser has it (Chrome, Firefox:
+from `RaceWorld.draw`'s `real.beginFrame()`, before the sky, the local probe and the car layer, to the pass's last
+draw; Codex review 1 #4), frame intervals otherwise (Safari). The ladder's job is holding a 60 Hz frame: 8 ms is the
+full-quality design target on the M4 Max, not a downshift threshold, so the thresholds below stay. Automated browsers (`navigator.webdriver`: captures, the perf harness) keep `scale: 1`.
+
+| Rung | World scale (linear, within the 1080p cap) | Reflection steps | Modelled cost |
+|---|---|---|---|
+| 1 | 1.0 | 28 | 1.00 |
+| 2 | 0.9 | 28 | 0.89 |
+| 3 | 0.8 | 24 | 0.77 |
+| 4 | 0.7 | 20 | 0.67 |
+| 5 | 0.6 | 16 | 0.57 |
+| 6 | 0.5 | 12 | 0.49 |
+| 7 | 0.5 | reflections off | 0.40 |
+
+- What drops first: the world's resolution (the world pass, its anti-aliasing input and its depth), 10% linear per
+  rung; from rung 3 also the reflection march's steps; last the reflections themselves (the materials then keep their
+  environment specular). The car layer, the reflection trace, bloom and the output stay at their output-anchored sizes:
+  the pixel cars and the HUD never change resolution.
+- Down: after 12 frames whose smoothed GPU time (or frame interval) exceeds 16.7 ms, one rung at once; then it waits 12
+  frames (the old rung's queued work) before judging again.
+- Up (GPU timer): after 120 consecutive frames whose cost predicted one rung up (measured cost x the rungs' modelled
+  ratio) stays under 82% of the budget (13.7 ms). Up (frame intervals): after 120 frames on budget it probes one rung
+  up; a probe that drops frames goes back and doubles the wait before the next.
+- The model (`rungCost`: 60% of the frame scales with world pixels, 15% with reflection steps) is a little optimistic:
+  on the merged tree at 1080p world 75% saved 1.83 ms of 8.7 ms (about 48% of the frame scales with world pixels), so a
+  frame far over budget may take two steps where one was predicted.
+- On an M4 Max the 1080p frame is about 8.7 ms GPU (paired measurement, merged tree 34c12c4d): the ladder stays on
+  rung 1 unless the GPU is shared. It is for slower GPUs and Retina-size canvases.
+
+## CPU
+
+The CPU is the pacing risk once the GPU fits: `--cpu real,pixel` with `--drive` times every phase of the frame in the
+page (performance.now around the world's methods, its sub-objects', each kind of render and the 2D hand-off), first in
+the game's own frame (`advanceTime`: the game step, HUD) and then in the moving replay, with sampled self time;
+`--cpuBefore` / `--cpuAfter` run each drive under two conditions; `--matrices` is the rigid-subtree census. Moving
+replay at 1080p (pipe-cpu-h, before the cuts): real 11.3 ms median / 15.0 p95, pixel 10.0 / 16.1 in the same run;
+the local probe 2.9, scene matrices 1.3, world pass 1.9, shadow pass 1.7 (0.9 of it the shadow maps), the car layer
+about 1.5, late layer 0.3, all fullscreen passes 0.4, the 2D hand-off 0.04. Cuts in: probe face every second frame
+(real picture), shadow maps without the walk, the instanced batches as rigid scenery (`RaceWorld.rigidBatches`).
+
+## Not shipped: ambient occlusion (round 26)
+
+A depth-only occlusion on the world's ambient light (half resolution, eight samples about the depth normal, a
+depth-aware blur, read a frame late through reprojection) cost 2.4-3.0 ms GPU at 1080p (nara-1986:0:0.5 2.43
+[1.06, 3.00], tokyo:1:0.9 2.99 [0.93, 3.40], paired, null within +-0.3) against a 0.4 ms budget. The materials'
+lookups were free (passes drawn, lookups off: -0.24 / -0.23 ms); moving the three passes to the end of the frame still
+cost 2.59 ms, and an eighth of the rows saved nothing: a fixed cost of the passes on ANGLE Metal, not shading. Dropped.
+The attempt: branch `claude/r26-pipeline-ao-attempt` (951a7baf) and `output/r26/pipeline/ao-dropped/` (v2 patch:
+per-vertex reprojection, early fetch, ping-pong outputs, alpha-cut materials excluded, picture-conditional compile).
+
+## Measuring
+
+`scripts/real-picture-perf.mjs` (paired in-page GPU timing, a b b a every drawn frame, each frame's WebGL draw and the
+game's 2D `drawImage` hand-off inside one timer query; see its header). Built-in toggles switch each stage off; a
+comparison with the pixel or clean picture is a fresh page of that picture (an in-page switch across real and not real
+builds a new world), and `--cpu` refuses pictures across the page's family. Wrap every run in the capture lock.

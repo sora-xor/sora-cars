@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, crownThin, crownThinGlsl, floraLeafGrowth, LEAF_HASH_GLSL, leafGrowthGlsl } from '../autumn-foliage';
 import { withCanopyGaps } from '../canopy-gaps';
 import { seeded } from './layout';
+import { isRealPicture } from '../graphics';
+import { REAL_FLORA_TREE_SCALE, realFloraCell, realFloraMaterials, realFloraTrees, realSplitCards, type RealFloraTree } from '../real/nature-trees';
 
 /**
  * Plants modelled for the autumn routes (Irohazaka, Aizu, Kyoto, Nara), built once per variant as real geometry:
@@ -526,10 +528,13 @@ function floraAtlas(): THREE.Texture {
 // ---------------------------------------------------------------- shared templates and materials
 
 interface Template { readonly wood: THREE.BufferGeometry | null; readonly leaves: THREE.BufferGeometry }
-let templates: Template[][] | null = null;
+// One set per picture (round 26: the real picture remaps the cards to its photographs), so switching the picture
+// between races never draws one picture's plants in the other.
+const templateSets = new Map<boolean, Template[][]>();
 function floraTemplates(): Template[][] {
-  if (templates) return templates;
-  return templates = [
+  const real = isRealPicture(), cached = templateSets.get(real);
+  if (cached) return cached;
+  const templates: Template[][] = [
     Array.from({ length: VARIANTS[0] }, (_, i) => buildMaple(1101 + i * 37)),
     Array.from({ length: VARIANTS[1] }, (_, i) => buildCedar(2203 + i * 41)),
     Array.from({ length: VARIANTS[2] }, (_, i) => ({ wood: null, leaves: buildSusuki(i) })),
@@ -539,14 +544,53 @@ function floraTemplates(): Template[][] {
     Array.from({ length: VARIANTS[6] }, (_, i) => ({ wood: null, leaves: buildBush(5501 + i * 53) })),
     Array.from({ length: VARIANTS[7] }, (_, i) => ({ wood: null, leaves: buildSward(6607 + i * 59) })),
   ];
+  if (real) for (const list of templates) for (const t of list) realCards(t.leaves);
+  // Round 26: the real picture's grass tufts and swards carry two smaller blade cards for each painted one, turned apart
+  // so a tuft stands in depth, and a bush three smaller leaf clusters for each painted pad, so close to the road it
+  // reads as leaves rather than as cards (real/nature-trees.ts); its maples and cedars are trees of their own
+  // (floraTreeMeshes).
+  if (real) {
+    for (const kind of [FLORA_KIND.grass, FLORA_KIND.sward])
+      templates[kind] = templates[kind]!.map((t, i) => ({ ...t, leaves: realSplitCards(t.leaves, 2, .7, 7200 + kind * 10 + i, .7, true) }));
+    templates[FLORA_KIND.bush] = templates[FLORA_KIND.bush]!.map((t, i) => ({ ...t, leaves: realSplitCards(t.leaves, 3, .58, 7300 + i, 1.1) }));
+  }
+  templateSets.set(real, templates);
+  return templates;
 }
 
-let materials: { wood: THREE.MeshStandardMaterial; foliage: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial } | null = null;
-function floraMaterials() {
-  if (materials) return materials;
-  const map = floraAtlas();
+/**
+ * Round 26 (NATURE): in the real picture each card shows the photographed cell of the mountain atlas that stands for its
+ * painted one (real/nature-trees.ts realFloraMaterials): maples the maples (their colour chosen by the instance's tint),
+ * sugi and pines the sugi sprays, willows the oak's green leaves, susuki the susuki, grass tufts bamboo grass and weeds.
+ */
+function realCards(leaves: THREE.BufferGeometry): void {
+  const uv = leaves.getAttribute('uv') as THREE.BufferAttribute;
+  for (let q = 0; q + 3 < uv.count; q += 4) {
+    let u = 0, v = 0;
+    for (let k = 0; k < 4; k++) { u += uv.getX(q + k) / 4; v += uv.getY(q + k) / 4; }
+    const px = u * ATLAS.width, py = (1 - v) * ATLAS.height;
+    const wide = py >= 512 && py < 1024, size = wide ? 512 : 256, column = Math.floor(px / size), top = Math.floor(py / size) * size;
+    const [row, photo] = py < 256 ? [1, column] : py < 512 ? (px < 512 ? [0, column] : [2, column]) : py < 1024 ? [3, 2]
+      : py < 1280 ? [0, (column + 2) % 4] : [3, column % 2 ? 3 : 0];
+    const painted = cell(column * size, top, size), [u0, v0, u1, v1] = realFloraCell(row, photo);
+    for (let k = 0; k < 4; k++) {
+      const fu = Math.round((uv.getX(q + k) - painted[0]) / (painted[2] - painted[0])), fv = Math.round((uv.getY(q + k) - painted[1]) / (painted[3] - painted[1]));
+      uv.setXY(q + k, fu ? u1 : u0, fv ? v1 : v0);
+    }
+  }
+  uv.needsUpdate = true;
+}
+
+type FloraMaterials = { wood: THREE.MeshStandardMaterial; foliage: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial };
+const materialSets = new Map<boolean, FloraMaterials>();
+function floraMaterials(): FloraMaterials {
+  const cached = materialSets.get(isRealPicture());
+  if (cached) return cached;
   const wood = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .92, metalness: 0 });
   wood.name = 'period-flora-bark';
+  // Round 26: the real picture's photographed leaves (real/nature-trees.ts); the painted atlas is never drawn.
+  if (isRealPicture()) { const real = { wood, ...realFloraMaterials() }; materialSets.set(true, real); return real; }
+  const map = floraAtlas();
   const foliage = new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: .5, side: THREE.DoubleSide, roughness: .82, metalness: 0 });
   foliage.name = 'period-flora-leaves';
   // A crown is lit as one mass: the back of a card keeps its volume normal instead of facing into the tree. It is lit
@@ -581,7 +625,9 @@ ${crownDuskGlsl('soraCrownDusk.x', 'soraCrownDusk', 'vSoraLeaf')}
   };
   foliage.customProgramCacheKey = () => 'period-flora-leaves-v8';
   const depth = withCanopyGaps(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: .5 }));
-  return materials = { wood, foliage, depth };
+  const painted = { wood, foliage, depth };
+  materialSets.set(false, painted);
+  return painted;
 }
 
 /**
@@ -589,10 +635,13 @@ ${crownDuskGlsl('soraCrownDusk.x', 'soraCrownDusk', 'vSoraLeaf')}
  * Their geometry is copied from the shared templates, so a chunk's meshes dispose on their own.
  */
 export function floraMeshes(data: readonly number[]): THREE.BatchedMesh[] {
-  const count = data.length / FLORA_STRIDE;
+  // Round 26: the real picture draws the maples and cedars as its photographed trees (floraTreeMeshes).
+  const real = isRealPicture(), rows: number[] = [];
+  for (let i = 0; i < data.length / FLORA_STRIDE; i++) if (!(real && REAL_TREE_KINDS.has(data[i * FLORA_STRIDE]!))) rows.push(i);
+  const count = rows.length;
   if (!count) return [];
   const all = floraTemplates(), used = new Map<Template, number>();
-  const pick = (i: number) => { const kind = data[i * FLORA_STRIDE]!, list = all[kind]!; return list[Math.abs(Math.floor(data[i * FLORA_STRIDE + 9]!)) % list.length]!; };
+  const pick = (r: number) => { const i = rows[r]!, kind = data[i * FLORA_STRIDE]!, list = all[kind]!; return list[Math.abs(Math.floor(data[i * FLORA_STRIDE + 9]!)) % list.length]!; };
   for (let i = 0; i < count; i++) { const t = pick(i); used.set(t, (used.get(t) ?? 0) + 1); }
   const size = (geometries: (THREE.BufferGeometry | null)[]) => geometries.reduce((sum, g) => g ? [sum[0]! + g.getAttribute('position').count, sum[1]! + g.index!.count] : sum, [0, 0]);
   const [woodVertices, woodIndices] = size([...used.keys()].map(t => t.wood)), [leafVertices, leafIndices] = size([...used.keys()].map(t => t.leaves));
@@ -609,7 +658,7 @@ export function floraMeshes(data: readonly number[]): THREE.BatchedMesh[] {
   const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), rotation = new THREE.Quaternion(), scale = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   const tint = new THREE.Color();
   for (let i = 0; i < count; i++) {
-    const o = i * FLORA_STRIDE, t = pick(i);
+    const o = rows[i]! * FLORA_STRIDE, t = pick(i);
     position.set(data[o + 1]!, data[o + 2]!, data[o + 3]!);
     rotation.setFromAxisAngle(up, data[o + 4]!); scale.setScalar(data[o + 5]!);
     matrix.compose(position, rotation, scale);
@@ -625,4 +674,32 @@ export function floraMeshes(data: readonly number[]): THREE.BatchedMesh[] {
     mesh.computeBoundingBox(); mesh.computeBoundingSphere();
   }
   return meshes;
+}
+
+const REAL_TREE_KINDS: ReadonlySet<number> = new Set([FLORA_KIND.maple, FLORA_KIND.cedar]);
+/** Round 26, the real picture only: the plantings' maples and cedars as its photographed trees (none in the others). */
+export function floraTreeMeshes(data: readonly number[]): THREE.InstancedMesh[] {
+  if (!isRealPicture()) return [];
+  const trees: RealFloraTree[] = [];
+  for (let o = 0; o < data.length; o += FLORA_STRIDE) if (REAL_TREE_KINDS.has(data[o]!)) trees.push(realFloraTree(data, o));
+  return realFloraTrees(trees);
+}
+
+/**
+ * A maple or cedar planting as the real picture's tree: autumn maples as iroha-momiji, a green one (its tint greener
+ * than red) as a mizunara oak, a cedar as sugi; at the painted plant's height, its tint a mild per-tree turn of the
+ * photographs' colour (crimson redder, gold yellower, the deep crimson darker), and a little of its own.
+ */
+function realFloraTree(data: readonly number[], o: number): RealFloraTree {
+  const kind = data[o]!, r = data[o + 6]!, g = data[o + 7]!, seed = Math.abs(Math.floor(data[o + 9]!));
+  const species = kind === FLORA_KIND.cedar ? 'sugi' : g > r ? 'oak' : 'maple';
+  const matrix = new THREE.Matrix4().compose(new THREE.Vector3(data[o + 1]!, data[o + 2]!, data[o + 3]!),
+    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), data[o + 4]!),
+    new THREE.Vector3().setScalar(data[o + 5]! * REAL_FLORA_TREE_SCALE[species]!));
+  const own = .9 + (Math.imul(seed + 1, 2654435761) >>> 0) / 4294967296 * .18, colour = new THREE.Color(own, own, own);
+  if (species === 'maple') {
+    const warm = THREE.MathUtils.clamp(g / Math.max(r, 1e-3) / .5, 0, 1), deep = r < .7 ? .78 : 1;
+    colour.multiply(new THREE.Color(1, .86 + .2 * warm, .86 + .04 * warm)).multiplyScalar(deep);
+  }
+  return { species, variant: seed, matrix, colour };
 }

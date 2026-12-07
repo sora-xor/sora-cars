@@ -12,13 +12,18 @@ import { createCarModel, type CarModel } from './car';
 import { createBuilding, createApartment, createTree, createStreetLamp, createSign, setFloweringCrown, setSignGlow, setWindowLights } from './scenery';
 import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } from './cinematic';
 import { createPixelArtPass } from './pixel-art/pass';
-import { createRealPass } from './real/pass';
+import { publishRealFrame } from './real/frame';
+import { createRealPass, type RealPass } from './real/pass';
+import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
+import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
+import { realLight as realLightState } from './real/light-state';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
 import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { scannedSurface, scannedSurfacesReady } from './surfaces';
-import { getPixelFinish, isRealPicture } from './graphics';
+import { getPixelFinish, isRealPicture, setDrawablePictures } from './graphics';
+import { picturesFor, probeLayouts } from './picture-support';
 import { CAR_DETAIL, loadDetailedCarFleet, setDetailedCarNight } from './asset-car';
 import { soraEmblemTexture, soraStripTexture } from './sora-emblem';
 import { TailStreaks } from './tail-streaks';
@@ -73,6 +78,8 @@ import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, 
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
+import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { decorateRealWater } from './real/nature-water';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
 // coordinates are right-positive. Convert once at the boundary: west = +X,
@@ -203,6 +210,12 @@ const FOLIAGE_DIRECT_CAP = 0.08;
 const BARK_DIRECT_CAP = 0.08;
 /** The ceiling by day (no effect: the sun lights the crowns in full). */
 const DAY_DIRECT_CAP = 50;
+/**
+ * The tree assets' leaves and bark caps (capDirectDiffuse). Module-level: the assets' materials outlive a RaceWorld (a
+ * picture change across real and not real builds a fresh world on the same page, Codex review #3), so they are
+ * decorated once and every world drives the same uniforms.
+ */
+const FOLIAGE_CAP_UNIFORM = { value: DAY_DIRECT_CAP }, BARK_CAP_UNIFORM = { value: DAY_DIRECT_CAP };
 /**
  * The autumn maples' crowns take the painted crown light the street-routes session's flora and authored trees use
  * (autumn-foliage.ts crownLightGlsl): the crown keeps its own crimson through light and shade, its sunlit leaves warm
@@ -617,8 +630,21 @@ export class RaceWorld {
   readonly pass;
   /** Hand-drawn pixel-art renderer (docs/pixel-art-renderer.md). */
   readonly pixelArt;
-  /** The real picture's pass: a photorealistic world with pixel-art cars (src/game/three/real/). */
-  readonly real;
+  private realPass: RealPass | null = null;
+  private realRig: RealLighting | null = null;
+  /**
+   * The real picture's pass: a photorealistic world with pixel-art cars (src/game/three/real/). Created with a real
+   * world, and never for pixel or clean (Codex review #11): they pay nothing for it.
+   */
+  get real(): RealPass {
+    if (!this.realPass) {
+      this.realPass = createRealPass(this.renderer);
+      this.realPass.setMovers(this.cars.map(model => model.group));
+    }
+    return this.realPass;
+  }
+  /** The real picture's light rig (real/light.ts): applied after the mood machinery while the real picture draws. */
+  private get realLighting(): RealLighting { return this.realRig ??= new RealLighting(this.renderer, this.scene); }
   /** Round 23: the coupes' screen-space detail levels (asset-car.ts CAR_DETAIL): `.value = 0` draws every triangle. */
   readonly carDetail = CAR_DETAIL;
   /**
@@ -733,6 +759,17 @@ export class RaceWorld {
   private warmGeneration = 0;
   private sceneryCell = NaN;
   private readonly rigidScenery = new WeakMap<THREE.Object3D, THREE.Matrix4>();
+  /**
+   * The instanced batches' groups (trees, secondary city blocks, plots, gardens): their meshes never move (the batches
+   * write instance matrices only), so they are rigid scenery too. Round 26 CPU cut: their full matrix walk was .13 ms
+   * of the frame's 1.27 ms (output/r26/perf/pipe-cpu-i.txt, the census). `rigidBatches` false restores the walk (A/B).
+   */
+  private readonly batchGroups = new WeakSet<THREE.Object3D>();
+  static rigidBatches = true;
+  private holdRigid(group: THREE.Object3D): void {
+    group.updateMatrixWorld(true);
+    this.rigidScenery.set(group, group.matrixWorld.clone()); this.batchGroups.add(group);
+  }
   private understoryStart = NaN;
   /** Only the current window's seeds keep their sampled roots. */
   private plantHeights = new Map<number, number[]>();
@@ -747,9 +784,9 @@ export class RaceWorld {
   /** The night ceiling on the lamps' direct light on the cherry crowns (capDirectDiffuse). */
   private readonly blossomDirectCap = { value: BLOSSOM_DIRECT_CAP };
   /** The night ceiling on the lamps' direct light on the street trees' leaves (capDirectDiffuse). */
-  private readonly foliageDirectCap = { value: DAY_DIRECT_CAP };
+  private readonly foliageDirectCap = FOLIAGE_CAP_UNIFORM;
   /** The night ceiling on the lamps' direct light on the street trees' trunks and branches (capDirectDiffuse). */
-  private readonly barkDirectCap = { value: DAY_DIRECT_CAP };
+  private readonly barkDirectCap = BARK_CAP_UNIFORM;
   /** While the crowns are autumn maples, by day: how much of the painted crown light they take (mapleCrownLight). */
   private readonly mapleLight = { value: 0 };
   /** 1 while the crowns are autumn maples: their leaves pass the key light at any hour (mapleCrownLight). */
@@ -838,9 +875,24 @@ export class RaceWorld {
   private readonly oilFilm: THREE.MeshPhysicalMaterial;
   private readonly rails: THREE.InstancedMesh;
 
+  /** The picture family this world was built for (real or not): a change across it gets a fresh world (getRaceWorld). */
+  readonly realPicture: boolean;
+  private disposed = false;
+
   constructor(private readonly output: HTMLCanvasElement) {
     RectAreaLightUniformsLib.init();
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, alpha: false, antialias: false, powerPreference: 'high-performance' });
+    // Round 26 (Codex review #2): which pictures this GPU can render (their framebuffer layouts), before anything here
+    // reads the picture; the race then draws the chosen picture or its fallback (graphics.ts racePicture), and with
+    // none the 2D compatibility renderer (getRaceWorld).
+    const layouts = probeLayouts(this.renderer), drawable = picturesFor(layouts);
+    setDrawablePictures(drawable);
+    output.dataset.drawablePictures = drawable.join(' ');
+    if (drawable.length === 0) {
+      this.renderer.dispose(); this.renderer.forceContextLoss();
+      throw new Error(`No race picture can render here: framebuffer layouts ${JSON.stringify(layouts)}`);
+    }
+    this.realPicture = isRealPicture();
     installSpotlightEarlyOut(this.renderer);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = RACE_TONE_MAPPING;
@@ -849,7 +901,8 @@ export class RaceWorld {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.pass = createCinematicPass(this.renderer);
     this.pixelArt = createPixelArtPass(this.renderer);
-    this.real = createRealPass(this.renderer);
+    // The real picture's own pass and light rig (its rain, air and sky) exist only in a real world.
+    if (this.realPicture) { void this.real; void this.realLighting; }
     this.localCarReflections = createLocalCarReflections(this.renderer);
     this.groupedVisuals = this.regionRoute && getPixelFinish();
     this.pass.setPaintedPixelGroups(this.groupedVisuals);
@@ -867,6 +920,8 @@ export class RaceWorld {
     this.periodCity.maxTextureSize = this.renderer.capabilities.maxTextureSize;
     this.periodCity.chunkBuilt = chunk => this.warmChunk(chunk);
     this.scene.add(this.periodCity.group);
+    // Round 26 NATURE: the real picture's moats, canals and harbour water (real/nature-water.ts).
+    if (isRealPicture()) decorateRealWater(this.periodCity['materials'].water);
     this.scene.add(this.tailStreaks.mesh, this.lampFarLights.points);
     // Lamp windows only for the race camera, placed as it renders (where it stands this frame; placed earlier in the frame
     // they trailed the lamps by the camera's travel and opened dark rings beside them at speed): the reflection probes
@@ -901,6 +956,8 @@ export class RaceWorld {
       output.dataset.lightingAsset = 'detailed';
     }, undefined, error => { output.dataset.lightingAsset = 'failed'; console.error('Dusk lighting failed to load.', error); });
     this.scene.fog = this.fog;
+    // The real picture draws with its own air (haze and ground mist), in place before the shader warm-up compiles.
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.useAir(this.scene);
     // The shadow map, reflection face and pixel-art pass share the world matrices placed by draw().
     this.scene.matrixWorldAutoUpdate = false;
     this.scene.add(this.fill, this.keyLight, this.keyLight.target, this.road);
@@ -919,7 +976,7 @@ export class RaceWorld {
     Object.assign(this.keyLight.shadow.camera, { left: -48, right: 48, top: 60, bottom: -36, near: 1, far: 190 });
     this.keyLight.shadow.bias = -0.0005; this.keyLight.shadow.normalBias = 0.035;
     for (let i = 0; i < 8; i++) { const car = createCarModel(LIVERIES[i % 6]!.color, this.flag); this.cars.push(car); this.scene.add(car.group); }
-    this.pixelArt.setMovers(this.cars.map(model => model.group)); this.real.setMovers(this.cars.map(model => model.group));
+    this.pixelArt.setMovers(this.cars.map(model => model.group)); this.realPass?.setMovers(this.cars.map(model => model.group));
     for (let i = 0; i < 48; i++) { const b = createBuilding(i, this.flag); this.buildings.push(b); this.scene.add(b); }
     for (let i = 0; i < 20; i++) { const b = createApartment(i); this.apartments.push(b); this.scene.add(b); b.visible = false; }
     const plotMaterials = {
@@ -928,7 +985,7 @@ export class RaceWorld {
       coping: new THREE.MeshStandardMaterial({ ...scannedSurface('grey_plaster_03'), color: '#aaa9a3', normalScale: new THREE.Vector2(.25, .25), roughness: .92 }),
     };
     Object.values(plotMaterials).forEach(material => this.vehicleAmbient.decorate(material));
-    this.cityPlotBatch = new CityPlotBatch(plotMaterials); this.scene.add(this.cityPlotBatch.group);
+    this.cityPlotBatch = new CityPlotBatch(plotMaterials); this.scene.add(this.cityPlotBatch.group); this.holdRigid(this.cityPlotBatch.group);
     const gardenMaterials = {
       clay: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .78,
         normalMap: scannedSurface('beige_wall_001').normalMap, normalScale: new THREE.Vector2(.18, .18) }),
@@ -937,10 +994,11 @@ export class RaceWorld {
       foliage: new THREE.MeshPhysicalMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: .55, clearcoat: .12, clearcoatRoughness: .35 }),
       wood: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 }),
     };
-    this.cityGardenBatch = new CityGardenBatch(gardenMaterials); this.scene.add(this.cityGardenBatch.group);
+    this.cityGardenBatch = new CityGardenBatch(gardenMaterials); this.scene.add(this.cityGardenBatch.group); this.holdRigid(this.cityGardenBatch.group);
     for (let i = 0; i < 40; i++) { const t = createTree(i % 2, i % 2 === 0); this.trees.push(t); this.scene.add(t); }
     // 20 a side (refine round 4): the autumn routes' maples stand 8 m apart in two rows (see the population below).
-    for (let i = 0; i < 40; i++) { const t = createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
+    // Round 26: the real picture's flowering trees are photographed blossom, maple and summer cherry (real/nature-trees.ts).
+    for (let i = 0; i < 40; i++) { const t = isRealPicture() ? createRealFloweringTree(i + 300) : createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
     this.scene.add(this.forestMass.group);
     // Blossom, not leaf: pale pink without the leaf texture, glowing softly as
     // lit night cherries (夜桜) and as petals backlit by the sunrise.
@@ -963,7 +1021,7 @@ export class RaceWorld {
       }
       mapleCrownLight(tone, this.mapleLight, this.mapleLeaves);
     });
-    this.sakura.forEach((tree, i) => tree.traverse(object => {
+    if (!isRealPicture()) this.sakura.forEach((tree, i) => tree.traverse(object => {
       if (object instanceof THREE.Mesh && !Array.isArray(object.material) && object.material.vertexColors)
         object.material = this.blossomTones[(i * 7) % this.blossomTones.length]!;
     }));
@@ -1043,30 +1101,36 @@ export class RaceWorld {
     void Promise.all([loadDetailedScenery(), loadShopProps(), scannedSurfacesReady(),
       this.architectureAmbient.apply([...this.buildings, ...this.apartments]), this.periodCity.artReady()]).then(async ([assets, props]) => {
       this.trees.forEach((tree, i) => {
-        const pine = assets.createMatureTree(i);
+        // Round 26: the real picture plants 1986 Tokyo's street species (real/nature-trees.ts).
+        const pine = isRealPicture() ? createRealStreetTree(i) : assets.createMatureTree(i);
         pine.position.copy(tree.position); pine.rotation.copy(tree.rotation);
         pine.visible = tree.visible; pine.userData = { ...pine.userData, ...tree.userData };
         this.scene.remove(tree); this.scene.add(pine); this.trees[i] = pine;
       });
-      for (let i = 0; i < 112; i++) { const tree = assets.createMatureTree(i + 40); this.forest.push(tree); this.scene.add(tree); }
-      for (let i = 0; i < 96; i++) { const tree = assets.createMatureTree(i + 152); this.woodland.push(tree); this.scene.add(tree); }
-      this.treeBatch = new TreeBatch([...this.trees, ...this.forest, ...this.woodland]);
+      const woodsTree = (seed: number) => isRealPicture() ? createRealForestTree(seed) : assets.createMatureTree(seed);
+      for (let i = 0; i < 112; i++) { const tree = woodsTree(i + 40); this.forest.push(tree); this.scene.add(tree); }
+      for (let i = 0; i < 96; i++) { const tree = woodsTree(i + 152); this.woodland.push(tree); this.scene.add(tree); }
+      this.treeBatch = new TreeBatch([...this.trees, ...this.forest, ...this.woodland, ...(isRealPicture() ? this.sakura : [])], isRealPicture());
       this.trees[0]?.traverse(object => {
         const material = (object as THREE.Mesh).material;
         if (material instanceof THREE.MeshStandardMaterial && /leaves/i.test(material.name)
           && !this.foliageMaterials.includes(material)) {
           this.foliageMaterials.push(material);
-          capDirectDiffuse(material, this.foliageDirectCap, 'sora-foliage-cap-v2', true);
-          // Round 23: the crowns beside a lamp head or a lit shop take its light all round (world-gi.ts).
-          decorateWorldGi(material, { lamps: .3, wrap: 1, floor: .03, key: 'leaf-v2' });
-          material.needsUpdate = true;
+          // Once per material, not per world (the assets' materials outlive it).
+          if (!material.userData.soraFoliageCap) {
+            material.userData.soraFoliageCap = true;
+            capDirectDiffuse(material, this.foliageDirectCap, 'sora-foliage-cap-v2', true);
+            // Round 23: the crowns beside a lamp head or a lit shop take its light all round (world-gi.ts).
+            decorateWorldGi(material, { lamps: .3, wrap: 1, floor: .03, key: 'leaf-v2' });
+            material.needsUpdate = true;
+          }
         } else if (material instanceof THREE.MeshStandardMaterial && /trunk|branches/i.test(material.name) && !material.userData.soraBarkCap) {
           material.userData.soraBarkCap = true;
           capDirectDiffuse(material, this.barkDirectCap, 'sora-bark-cap-v1', true);
           material.needsUpdate = true;
         }
       });
-      this.scene.add(this.treeBatch.group);
+      this.scene.add(this.treeBatch.group); this.holdRigid(this.treeBatch.group);
       this.detailedHazardTree = assets.createHazardTree;
       for (const [id, old] of this.hazards) {
         if (old.userData.raceHazardKind !== 'tree') continue;
@@ -1088,7 +1152,7 @@ export class RaceWorld {
       });
       await shopfrontReady();
       this.cityBatch = new CityBlockBatch({ buildings: this.buildings.slice(0, 4), apartments: this.apartments.slice(0, 2) });
-      this.scene.add(this.cityBatch.group);
+      this.scene.add(this.cityBatch.group); this.holdRigid(this.cityBatch.group);
       // Once the props are attached, placement moves each complete model as one rigid body.
       // Include every LOD and hidden part when taking its initial world transform.
       for (const group of [...this.buildings, ...this.apartments, ...this.trees, ...this.forest, ...this.woodland, ...this.sakura, ...this.lamps]) {
@@ -1118,7 +1182,7 @@ export class RaceWorld {
       this.cars.splice(0, this.cars.length, ...fleet);
       for (const model of fleet) this.scene.add(model.group);
       carFleet.setStock(fleet);
-      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.real.setMovers(this.cars.map(model => model.group));
+      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.realPass?.setMovers(this.cars.map(model => model.group));
       output.dataset.carAsset = 'detailed';
     }).catch(error => { output.dataset.carAsset = 'failed'; console.error('Detailed vehicle asset failed to load.', error); });
   }
@@ -1245,6 +1309,24 @@ export class RaceWorld {
     return this.canvas;
   }
 
+  /**
+   * Lets go of this world's GPU context and of the shared output canvas (getRaceWorld then builds a fresh one). Loading
+   * callbacks still in flight write their readiness to a detached canvas, never the next world's.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    (this as unknown as { output: HTMLCanvasElement }).output = document.createElement('canvas');
+    // A real world's light rig changed values every world shares (the bounce fill, the shop pools, the lamp profile, the
+    // published camera): put them back as switching away in place does (real/light.ts release), or the next world,
+    // pixel or clean, draws its walls and pavements under the real picture's light.
+    this.realRig?.release(this.scene, null, this.paintedSky);
+    try { this.localCarReflections.dispose(); this.realPass?.dispose(); this.realRig?.dispose(); } finally {
+      this.renderer.dispose();
+      this.renderer.forceContextLoss();
+    }
+  }
+
   renderStreet(track: CompiledStreetTrack, state: StreetRenderState, options: StreetRenderOptions, time: number): HTMLCanvasElement {
     const cars = state.cars.map((car, i): VisualCar => ({
       // A driving-model wreck (status 2) stays on the road until it is towed.
@@ -1332,7 +1414,10 @@ export class RaceWorld {
       }
     });
     // Palmate maple leaves on a rounded crown (scenery.ts), where the cherry's blossom sprays read as orange ovals.
-    for (const tree of this.sakura) setFloweringCrown(tree, momiji || !!course.storySummer);
+    for (const tree of this.sakura) {
+      if (isRealPicture()) setStreetSpecies(tree, realFloweringKind(momiji, !!course.storySummer));
+      else setFloweringCrown(tree, momiji || !!course.storySummer);
+    }
     this.mapleLeaves.value = momiji ? 1 : 0;
     const oldMaterials = new Set<THREE.Material>();
     this.road.traverse(o => {
@@ -1515,11 +1600,14 @@ export class RaceWorld {
     const slope = this.slope, wooded = districts;
     // The Arcade passes only: the street routes plant their own verges (period-city flora), which low-poly crowns crowded,
     // and Nikkō's cherry avenue (style 2) keeps its open dawn views, which a forest behind the cherries closed and darkened.
-    this.forestMass.setCourse(this.periodCity.active && course.style !== 2 && course.style !== 3 && !sceneFor(course) && slope && wooded ? { length: course.length, circuit: course.circuit,
+    // Round 26, the real picture only: the old capitals' momiji hills too (Nara's forest slopes: photographed trees),
+    // past their own roadside maples.
+    const realMomiji = isRealPicture() && course.style === 3 && sceneFor(course)?.trees?.kind === 'momiji';
+    this.forestMass.setCourse(this.periodCity.active && (course.style !== 2 && course.style !== 3 && !sceneFor(course) || realMomiji) && slope && wooded ? { length: course.length, circuit: course.circuit,
       from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), groundAt: slope.heightAt,
       clear: (x, z, radius, p, road) => slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),
       wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,
-      season: this.momiji && !course.storySummer ? 'autumn' : 'summer' } : null);
+      season: this.momiji && !course.storySummer ? 'autumn' : 'summer', ...(realMomiji ? { verge: false, density: .5 } : {}) } : null);
   }
 
   private prepareCityBlocks(): void {
@@ -1603,6 +1691,7 @@ export class RaceWorld {
       // user's rain-night target), clear of the shopping-street lamps every 16 m.
       const kerb = district === 'kanda';
       place(tree, p, side, kerb ? 1.15 : 2.55, false);
+      if (isRealPicture()) setStreetSpecies(tree, kerb ? 'keyaki' : 'ginkgo', kerb ? -station * 2.39996 : null);
       tree.scale.setScalar((kerb ? .66 : .62) + modulo(station * 5, 3) * .05);
       tree.rotation.y += station * 2.39996;
       tree.visible = tree.visible && course.style !== 2 && !['moat', 'harbour', 'freight-yard', 'quay'].includes(district ?? 'kanda')
@@ -1663,6 +1752,7 @@ export class RaceWorld {
         && this.periodCity.plantingClear(tree.position.x, tree.position.z, 3);
     };
     populate(this.forest, 8, 65, 4, (tree, station, p, side) => {
+      if (isRealPicture()) setStreetSpecies(tree, realForestKind(station, side, this.momiji && !course.storySummer));
       if (periodCity && course.style === 3) { periodTree(tree, station, p, side, false); return; }
       const variant = modulo(station * 13 + (side > 0 ? 1 : 0), 7);
       const offset = 19 + variant % 3 * 8;
@@ -1686,6 +1776,7 @@ export class RaceWorld {
     // Continue the vegetation up the banks instead of ending every tree at the
     // same shallow roadside strip and exposing an empty hill behind it.
     populate(this.woodland, 12, 70, 6, (tree, station, p, side) => {
+      if (isRealPicture()) setStreetSpecies(tree, realForestKind(station + 5000, side, this.momiji && !course.storySummer));
       if (periodCity && course.style === 3) { periodTree(tree, station, p, side, true); return; }
       const variant = modulo(station * 19 + (side > 0 ? 3 : 0), 11);
       const offset = 54 + variant % 3 * 19;
@@ -1784,7 +1875,7 @@ export class RaceWorld {
     this.scene.updateWorldMatrix(false, false);
     for (const root of this.scene.children) {
       const previous = this.rigidScenery.get(root);
-      if (!previous) { root.updateMatrixWorld(true); continue; }
+      if (!previous || !RaceWorld.rigidBatches && this.batchGroups.has(root)) { root.updateMatrixWorld(true); continue; }
       root.matrixWorldNeedsUpdate = true;
       root.updateWorldMatrix(false, false);
       // Every descendant is parentWorld × its fixed local transform. Identical
@@ -1908,13 +1999,21 @@ export class RaceWorld {
     clearGiEmitters(slot, GI_EMITTERS);
   }
 
+  /** The real picture's lamp lenses this frame (nearest first; reused). */
+  private readonly realLenses: THREE.Vector3[] = [];
+  private realLampHeads(lamps: readonly StreetLamp[]): THREE.Vector3[] {
+    this.realLenses.length = lamps.length;
+    for (let i = 0; i < lamps.length; i++) this.realLenses[i] = lamps[i]!.lens;
+    return this.realLenses;
+  }
+
   private draw(course: Course, cars: VisualCar[], slot: number, view: 'chase' | 'bumper' | 'aerial', hazards: Hazard[], wet: boolean, time: number,
     light: { readonly mood: RaceMood; readonly daylight: number } | null = null, crashes: { events: readonly DriveEvent[]; props: readonly Hazard[] } | null = null): void {
     this.setCourse(course);
     const pixelFinish = getPixelFinish();
     const useStreetGi = pixelFinish && !this.regionRoute && this.renderingMode !== 'cinematic'
       && this.periodCity.active && Number.isFinite(this.giWorld) && this.giWorld > 0;
-    const spotLevel = giSpotLevel(this.giSpots, useStreetGi);
+    const spotLevel = (isRealPicture() ? realSpotLevel() : null) ?? giSpotLevel(this.giSpots, useStreetGi);
     if (spotLevel !== this.warmSpotLayout) {
       this.applyGiSpotLayout(spotLevel);
       this.selectGiSpotLayout(spotLevel);
@@ -1924,6 +2023,8 @@ export class RaceWorld {
     const preparation = this.spotWarmups.get(this.warmSpotLayout);
     if (preparation && preparation.state !== 'ready') return;
     const player = cars[slot]; if (!player) return;
+    // The real picture's quality ladder times the whole WebGL frame from here (sky, probe, world, cars, post).
+    if (isRealPicture()) this.real.beginFrame();
     const at = poseAt(course, player.p), ahead = poseAt(course, player.p + 20);
     const reset = !Number.isFinite(this.lastProgress) || player.p < this.lastProgress - 5 || Math.abs(player.p - this.lastProgress) > 100;
     const dt = reset ? 1 : clamp(time - this.lastTime, 0, 0.1); this.lastTime = time; this.lastProgress = player.p;
@@ -1938,7 +2039,9 @@ export class RaceWorld {
     this.periodCity.animate(player.p, this.reduced.matches ? 0 : time, this.lastRoadWetness);
     const playerPosition = point(at, player.lateral);
     const closestLamps = this.closestLamps;
-    for (const lamp of closestLamps) lamp.distanceSq = lamp.position.distanceToSquared(playerPosition);
+    // The real picture spends its pools on the road the camera sees: nearest a point ahead of the car (real/light.ts).
+    const poolCentre = isRealPicture() && lightOptions.rig > 0 ? point(at, player.lateral, 0, REAL_POOL_AHEAD) : playerPosition;
+    for (const lamp of closestLamps) lamp.distanceSq = lamp.position.distanceToSquared(poolCentre);
     // Use the original pool order when lamps are equidistant, including after reversing through the course.
     closestLamps.sort((a, b) => a.distanceSq - b.distanceSq || a.id - b.id);
     this.lightPools.forEach((light, i) => {
@@ -2074,7 +2177,6 @@ export class RaceWorld {
     // the low sun, wet only after dusk; half dry, the leaf carpets on its verges glittered like a wet road).
     const roadWetness = THREE.MathUtils.lerp(THREE.MathUtils.lerp(mood.damp, SUNRISE_ROAD_WETNESS, Math.max(sunrise, golden)), 1, this.weather);
     this.roadFinish.setWetness(roadWetness); this.lastRoadWetness = roadWetness;
-    if (isRealPicture()) updateRealGround(roadWetness, this.weather, time);
     // A soaked night road stays navy under the lamps' own reflections (the rain-night target); dusk keeps its glowing sky.
     // Refine round 4: a damp dusk road is dark too (the street routes' dusk repaints: a navy road between the lights'
     // streaks, where the dusk key and sky lit ours grey-violet); sunrise and afternoon roads keep their light.
@@ -2214,10 +2316,24 @@ export class RaceWorld {
     this.paintedSky.racingHorizon(this.hazeToward, this.hazeAway);
     this.pixelArt.setAtmosphere(this.paintedSun, this.hazeToward, this.hazeAway, THREE.MathUtils.smoothstep(daylight, .3, .9));
     this.pixelArt.setDaylight(daylight);
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.apply({ daylight, sunElevation: trueElevation, night: mood.night ?? 'city',
+      weather: this.weather, golden, dawn, lampsOn, keyDirection: this.keyDirection, wet: roadWetness, time, height: this.output.height }, {
+      scene: this.scene, camera: this.camera, keyLight: this.keyLight, fill: this.fill, fog: this.fog, lampPools: this.lightPools,
+      lampPoolsLit: i => !!closestLamps[i], lampDistance: i => Math.sqrt(closestLamps[i]?.distanceSq ?? Infinity), shopLights: this.shopLights, lampHeads: this.realLampHeads(closestLamps), paintedSky: this.paintedSky,
+      headLights: this.headlights, farLamps: this.lampFarLights.points });
+    else this.realRig?.release(this.scene, this.lightingTarget?.texture ?? null, this.paintedSky);
+    // Round 26 (pipeline): ONE presentation weather this frame for every real area (road, tail streaks, spray, foliage,
+    // cars, the frame snapshot): the rain LIGHT pictures, just published above (the race's rain, Tokyo's rainy night, or
+    // LIGHT's forced value), else the race's.
+    // Outside the real picture these are the race's own values.
+    const realRain = isRealPicture() && lightOptions.rig > 0 ? realLightState.rain : this.weather;
+    // The road's wetness is LIGHT's photograph's (realLightState.wet: a clear dry night's road is dry) while its rig draws.
+    const realWetness = isRealPicture() ? Math.max(lightOptions.rig > 0 ? realLightState.wet : roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;
+    if (isRealPicture()) updateRealGround(realWetness, realRain, time);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.invalidateShaderWarmup();
-      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.real.setMovers(this.cars.map(model => model.group));
+      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.realPass?.setMovers(this.cars.map(model => model.group));
     }
     this.cars.forEach((model, i) => {
       const car = cars[i]; model.group.visible = !!car && !(view === 'bumper' && i === slot) && !(car?.retired && i !== slot);
@@ -2243,13 +2359,16 @@ export class RaceWorld {
       model.animate(car.speed, car.steer, car.braking, car.boosting, time);
       // Distant cars are drawn in their livery's palette ramp.
       this.pixelArt.setMoverColour(i, car.color);
+      if (this.realActive) { carLayerInputs.colours[i] = car.color; carLayerInputs.braking[i] = car.braking ? 1 : 0; }
     });
     // Wet roads mirror the tail lamps in long red streaks (the user's rain-night target).
     this.tailStreaks.setLook(this.tailLook());
-    this.tailStreaks.update(this.cars, roadWetness, this.camera.position);
+    // (The real picture lays its streaks once, after this frame's camera is placed, below: Codex review 1 #22.)
+    if (!isRealPicture()) this.tailStreaks.update(this.cars, realWetness, this.camera.position);
     if (reset) this.effects.reset();
     // Round 25 (cars): painted smoke and (carFxSpray) wet-road spray, fed the road's wetness.
     this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);
+    if (this.realActive) this.effects.setRealSpray(carsOptions.spray > 0, realSprayLight(1 - dusk, this.scratchColor), lampRadiance(1 - dusk, 0) * carsOptions.sprayTail);
     this.effects.update(cars.map((car, i) => {
       const cp = poseAt(course, car.p), heading = cp.heading + car.yaw;
       const contacts = (this.cars[i]?.group.userData.rearTyreContacts ?? [[0.7, 0, -1.13], [-0.7, 0, -1.13]]) as number[][];
@@ -2258,7 +2377,7 @@ export class RaceWorld {
         tyre.y = poseAt(course, car.p + contact[2]! * Math.cos(car.yaw) - contact[0]! * Math.sin(car.yaw)).y;
         return tyre;
       }), heading, speed: car.speed, slip: car.slip, braking: car.braking, visible: !car.retired };
-    }), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather), this.camera.position);
+    }), time, wet, this.reduced.matches, Math.max(realWetness, realRain), this.camera.position);
     for (const mesh of this.hazards.values()) mesh.visible = false;
     for (const hazard of hazards) {
       let relative = hazard.p - player.p;
@@ -2325,10 +2444,15 @@ export class RaceWorld {
     }
     this.camera.updateProjectionMatrix();
     this.periodCity.placeSkyline(this.camera.position, daylight);
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterCamera(this.camera, this.output.width, this.output.height, dt, reset, this.reduced.matches, at.y);
     // Everything is placed for this frame: the one matrix update every render below uses.
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
     this.updateWorldGi(mood, lampIntensity, windowGain);
+    // Off the period city the course's own lamps (the window LIGHT lights) light the crowns.
+    if (isRealPicture()) updateRealNature(time, this.camera, this.giLampHeads.length ? this.giLampHeads : this.realLenses, mood.lamp, THREE.MathUtils.smoothstep(this.periodCity.night, .3, .65)
+      * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), realWetness, !this.giLampHeads.length);
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterGi();
     if (spotLevel > 0) this.streetPools.update(this.shopLights, spotLevel === 2 ? this.lightPools : []);
     const groupedVisuals = this.regionRoute && pixelFinish;
     if (groupedVisuals !== this.groupedVisuals) {
@@ -2340,8 +2464,10 @@ export class RaceWorld {
     // the pixel-art renderer draws the frame.
     this.pixelArtActive = pixelFinish && !this.regionRoute && this.renderingMode !== 'cinematic';
     this.realActive = isRealPicture();
-    if (this.realActive && (reset || view !== this.realView)) this.real.resetHistory();
-    this.realView = view;
+    const realCut = reset || view !== this.realView;
+    if (this.realActive && realCut) this.real.resetHistory();
+    if (this.realActive) Object.assign(carLayerInputs, { night: 1 - dusk, wetness: realWetness, rain: realRain, daylight, player: slot });
+    this.realView = this.realActive ? view : null; // re-entering the real picture restarts its history
     this.roadFinish.setSpotSpecularLimit(this.pixelArtActive ? PIXEL_ROAD_SPOT_SPECULAR : 0);
     this.roadFinish.setRelief(this.pixelArtActive ? this.pixelArt.roadReliefStrength : 1);
     if (this.pixelArtActive) {
@@ -2419,7 +2545,10 @@ export class RaceWorld {
     this.paintedSky.setArtCell(this.pixelArtActive ? this.artGridSupersample
       : Math.max(1, Math.round(Math.min(this.output.width, this.output.height) / 540)));
     this.tailStreaks.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
+    // Round 26: the real picture's people are drawn in the car layer, at its supersample per art cell (real/car-layer.ts).
     this.periodCity.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
+    // Round 26: the real picture's people are drawn in the car layer, at its supersample per cell.
+    if (this.realActive) this.periodCity.setArtCell(carLayerSupersample());
     this.tailStreaks.setPaint(this.pixelArtActive && this.pixelArt.wetPaintActive);
     this.tailStreaks.setFineWidth(this.pixelArtActive ? this.pixelArt.wetFineWidth : 0);
     // Round 25 (cars): the lens-wide reflections, aimed from this frame's camera (placed above); re-laid when the
@@ -2427,6 +2556,8 @@ export class RaceWorld {
     const tailLook = this.tailStreaks.look;
     this.tailStreaks.setLook(this.tailLook());
     if (this.tailStreaks.look > 0 || tailLook !== this.tailStreaks.look) this.tailStreaks.update(this.cars, this.lastRoadWetness, this.camera.position);
+    // Round 26: the real picture's streaks and glow too (Codex's m1b review: aimed after the final camera placement).
+    else if (this.realActive) this.tailStreaks.update(this.cars, realWetness, this.camera.position);
     this.pass.setPixelation(this.renderingMode === 'cinematic' && pixelFinish);
     // Streamed scenery can add materials after world creation. Install the
     // same analytic light-value shader on each newly visible material.
@@ -2496,6 +2627,9 @@ export class RaceWorld {
     const skyCells = this.pixelArtActive && view !== 'aerial' && this.skyCells.value > 0
       && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
         this.skyCells.value >= 2);
+    // Round 26 (pipeline): the real picture's one read-only frame snapshot, after everything is placed (real/frame.ts).
+    if (this.realActive) publishRealFrame({ camera: this.camera, view, time, cars: this.cars.map(model => model.group), playerSlot: slot, rain: realRain,
+      wetness: realWetness, night: 1 - dusk, reset: realCut }, closestLamps, mood.lamp, lampIntensity);
     try {
       (this.pixelArtActive ? this.pixelArt : this.realActive ? this.real : this.pass)
         .render(this.scene, this.camera, this.output.width, this.output.height, time);
@@ -2511,7 +2645,11 @@ export class RaceWorld {
 }
 
 export function getRaceWorld(canvas: HTMLCanvasElement): RaceWorld | null {
-  if (worlds.has(canvas)) return worlds.get(canvas)!;
+  const cached = worlds.get(canvas);
+  // Round 26 (Codex review #3): materials, road, city, light rig and warm-up are built for one picture family; a
+  // Settings change across real and not real gets a fresh world on the same canvas (as a fresh load would).
+  if (cached && cached.realPicture !== isRealPicture()) { cached.dispose(); worlds.delete(canvas); }
+  else if (worlds.has(canvas)) return cached!;
   let world: RaceWorld | null = null;
   try { world = new RaceWorld(canvas); }
   catch (error) { console.warn('3D renderer unavailable; using the compatibility renderer.', error); canvas.dataset.renderer = 'canvas-compatibility'; }

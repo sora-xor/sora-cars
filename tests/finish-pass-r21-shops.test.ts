@@ -180,7 +180,11 @@ test('round twenty-one shops: enamel and painted wall signs are marked, and keep
   assert.ok(materials.includes("if (vColor.b > .99 && vColor.r + vColor.g < .01) totalEmissiveRadiance *= cityEnamelGlow;"));
   assert.ok(materials.includes(".replace('#include <color_fragment>', '')"));
   assert.ok(buildings.includes('const ENAMEL_SIGN = new THREE.Color(0, 0, 1);'));
-  assert.equal(buildings.split('b.colour.copy(ENAMEL_SIGN);').length - 1, 3, 'the tin strips, the tin board and the painted flank advertisement');
+  // Round 26 (CITY) marks two more painted faces in the real picture only (the A-board, a shed's lettering), each behind
+  // isRealPicture() on its own line: the pixel and clean pictures still mark these three.
+  const marks = buildings.split('\n').filter(line => line.includes('b.colour.copy(ENAMEL_SIGN);'));
+  assert.equal(marks.filter(line => !line.includes('isRealPicture()')).length, 3, 'the tin strips, the tin board and the painted flank advertisement');
+  assert.equal(marks.filter(line => line.includes('if (isRealPicture()) b.colour.copy(ENAMEL_SIGN);')).length, 2, 'the real picture\'s A-board and shed lettering');
   assert.ok(index.includes('set enamelGlow(value: number) { enamelSignGlow.value = Math.max(0, value); }'));
   // A low shed's flank carries marked strips; a fascia board, a lit box, is not marked.
   const builder = new CityMeshBuilder(0, 0);

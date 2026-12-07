@@ -27,6 +27,12 @@ const MIN_STEP = 0.2;
 export const MAX_PIXEL_ERROR = 0.5;
 /** Live coupe mesh/feature switch, exposed as world.carDetail. */
 export const CAR_DETAIL = { value: 1 };
+/**
+ * Round 26 (CARS): the image height a level is chosen for is the target's times this. The real picture's car layer
+ * draws S x S samples per art cell and sets it below 1 while it draws, so a level may deviate by part of a cell rather
+ * than half a sample; 1 everywhere else.
+ */
+export const DETAIL_VIEW = { heightScale: 1 };
 /** Normals take part in the error, so shading keeps its shape where the surface bends. */
 const NORMAL_WEIGHT = 0.5;
 
@@ -158,7 +164,7 @@ export function selectDetailByScreen(mesh: THREE.Mesh, enabled?: { readonly valu
     const detail = detailForDraw(geometry);
     if (!detail || (enabled && !(enabled.value > 0))) return;
     const target = renderer.getRenderTarget();
-    const level = levelForView(detail.levels, mesh, camera, target ? target.height : renderer.getDrawingBufferSize(buffer).y);
+    const level = levelForView(detail.levels, mesh, camera, (target ? target.height : renderer.getDrawingBufferSize(buffer).y) * DETAIL_VIEW.heightScale);
     geometry.drawRange.start = level.start; geometry.drawRange.count = level.count;
   };
   mesh.onAfterRender = function (renderer, scene, camera, geometry, material, group) {

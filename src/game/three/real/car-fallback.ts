@@ -30,15 +30,27 @@ uniform highp sampler2D carLayerColor;
 uniform highp sampler2D carLayerDepth;
 uniform vec4 carLayerGrid; // cell px, cells wide, cells high, output height px
 uniform vec2 carLayerProjection; // projection elements 10 and 14
-vec4 carLayerAt(vec2 fragCoordPx, float worldViewZ) {
+ivec2 carLayerTexel(vec2 fragCoordPx) {
   vec2 fromTop = vec2(fragCoordPx.x, carLayerGrid.w - fragCoordPx.y);
   ivec2 cell = ivec2(floor(fromTop / carLayerGrid.x));
-  ivec2 texel = ivec2(cell.x, int(carLayerGrid.z) - 1 - cell.y);
+  return ivec2(cell.x, int(carLayerGrid.z) - 1 - cell.y);
+}
+float carLayerDistanceAt(vec2 fragCoordPx) {
+  ivec2 texel = carLayerTexel(fragCoordPx);
+  if (texelFetch(carLayerColor, texel, 0).a <= 0.0) return 0.0;
+  float ndc = texelFetch(carLayerDepth, texel, 0).r * 2.0 - 1.0;
+  return carLayerProjection.y / (ndc + carLayerProjection.x);
+}
+// The one visibility test the composite, bloom, trace and late layer share (Codex review 1 #8).
+bool carLayerInFront(float carZ, float worldViewZ) { return carZ > 0.0 && carZ <= worldViewZ * 1.003 + 0.03; }
+float carLayerFrontDepth(float carZ, float worldViewZ) { return carLayerInFront(carZ, worldViewZ) ? carZ : worldViewZ; }
+vec4 carLayerAt(vec2 fragCoordPx, float worldViewZ) {
+  ivec2 texel = carLayerTexel(fragCoordPx);
   vec4 colour = texelFetch(carLayerColor, texel, 0);
   if (colour.a <= 0.0) return vec4(0.0);
   float ndc = texelFetch(carLayerDepth, texel, 0).r * 2.0 - 1.0;
   float viewZ = carLayerProjection.y / (ndc + carLayerProjection.x);
-  return viewZ <= worldViewZ * 1.003 + 0.03 ? colour : vec4(0.0);
+  return carLayerInFront(viewZ, worldViewZ) ? colour : vec4(0.0);
 }
 `;
 
