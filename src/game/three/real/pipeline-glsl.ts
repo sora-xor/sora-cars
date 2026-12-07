@@ -247,9 +247,10 @@ void main() {
         if (abs(hitRay - texelFetch(traceBuffer, ivec2(hitAt), 0).a) > thickness) { previousT = t; previousZ = rayZ; continue; }
         vec2 hitUv = hitAt / traceSize;
         hit = textureLod(traceBuffer, hitUv, 0.0).rgb;
-        hitDistance = b * rayLength;
+        // b is linear in screen space; the ray's own parameter follows 1/w (perspective): u = b k1 / mix(k0, k1, b).
+        hitDistance = rayLength * b * k1 / mix(k0, k1, b);
         vec2 edge = min(hitUv, 1.0 - hitUv);
-        confidence = smoothstep(0.0, 0.05, min(edge.x, edge.y)) * (1.0 - smoothstep(0.75, 1.0, b * rayLength / maxDistance));
+        confidence = smoothstep(0.0, 0.05, min(edge.x, edge.y)) * (1.0 - smoothstep(0.75, 1.0, hitDistance / maxDistance));
         break;
       }
       previousT = t; previousZ = rayZ;
