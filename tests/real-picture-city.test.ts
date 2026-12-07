@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { SHOP_TILES, SHOP_TILE_GRID } from '../src/game/three/period-city/shop-tiles';
 import { SHOP_ROOM_KINDS } from '../src/game/three/period-city/shop-rooms';
 import {
-  REAL_CITY_ASSETS, REAL_CITY_GLOSS, REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_SHOP_KINDS, realAwningShader, realCity, realNeonShader, realSkyline, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
+  REAL_CITY_ASSETS, REAL_CITY_GLOSS, REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_SHOP_KINDS, realAwningShader, realCity, realNeonShader, realSkyline, realSkylineAir, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
   type CityUniformSet, type RealShader,
 } from '../src/game/three/real/city';
 import { realGlossFragment } from '../src/game/three/real/gloss';
@@ -52,6 +52,14 @@ test('every real material edit lands in three\'s physical program (no silent mis
   }
 });
 
+test('a flat shop front never divides by the night\'s window gain (no NaN with the windows out: Codex review #10)', () => {
+  const shader = physical();
+  realShopShader(shader, uniforms(), null, { value: 0 });
+  const at = shader.fragmentShader.indexOf('vec3 rsRadiance'), line = shader.fragmentShader.slice(at, shader.fragmentShader.indexOf(';', at));
+  assert.ok(at >= 0 && line.includes('* cityWindows.y : max(cityWindows.y, rsDay * .35))'), line);
+  assert.ok(!/\/\s*max\(cityWindows\.y/.test(shader.fragmentShader), 'a division by the window gain');
+});
+
 test('the shop trace reads the real atlas\'s room kinds', () => {
   const shader = physical();
   realShopShader(shader, uniforms(), null, { value: 0 });
@@ -96,6 +104,25 @@ test('the far towers take the night haze, and their lights dim through it; by da
   realSkyline(day, new THREE.Color(1, 1, 1), 1);
   assert.deepEqual(day.toArray(), [.3, .2, .4]);
   realLight.haze.setRGB(0, 0, 0);
+});
+
+test('the far towers\' walls take the real picture\'s air in every mood (LIGHT\'s day frames: no black cut-outs); the others stay unfogged', () => {
+  const walls = new THREE.MeshBasicMaterial({ fog: false }), version = walls.version;
+  realSkylineAir(walls, false);
+  assert.equal(walls.fog, false);
+  assert.equal(walls.version, version, 'the pixel and clean pictures never touch the material');
+  realSkylineAir(walls, true);
+  assert.equal(walls.fog, true);
+  assert.equal(walls.version, version + 1, 'recompiled once with the fog');
+  realSkylineAir(walls, true);
+  assert.equal(walls.version, version + 1);
+  realCity.skylineAir = 0;
+  realSkylineAir(walls, true);
+  assert.equal(walls.fog, false);
+  realCity.skylineAir = 1;
+  const skyline = readFileSync(new URL('../src/game/three/period-city/skyline.ts', import.meta.url), 'utf8');
+  // Set at construction (the course's warm-up compiles it fogged) and kept every frame, in every picture's update.
+  assert.equal(skyline.split('realSkylineAir(this.silhouette, isRealPicture());').length - 1, 2);
 });
 
 test('a flood-lit board: its own marker, its lamps normalised to a mean of 1 over the board (the GLSL constants)', () => {

@@ -25,6 +25,8 @@ uniforms (window lighting, lamp heads, GI emitters, shop rooms) are shared: no n
 | `awning`, `roof`, `stone` (kept, decorated) | `realAwningShader`, `realWetShader` | Woven canvas, soiling, wet darkening, glow from the shop light under it; wet roofs and stone. |
 | vending machines | buildings.ts `vending` | In the real picture a machine's front is one of the three drink machines photographed on the `vending-row` side wall. |
 | far towers | skyline.ts `realSkyline` | The 1986 landmark towers take LIGHT's haze colour at night (not the cutscenes' violet) and their lit floors and aviation lights dim through it (`skylineLights`). |
+| far towers' air | skyline.ts `realSkylineAir` | The towers' and far ridges' walls take the real picture's air (LIGHT's fog: haze and ground mist, by their placed distance of 400-520 m) in every mood (`skylineAir`), so by day they stand pale in the haze instead of as black cut-outs and at night sink into it under their lit floors. The pixel and clean pictures keep them unfogged. |
+| streaming | period-city/index.ts `slice`, `reveal` | A chunk still far ahead (its centre 240 m or more) is built by slices, `streamMs` 1 ms a frame (a lot, the open ground, the street, or one material's geometry per slice), warmed (`chunkBuilt`) on the next frame alone, then shown `streamMB` 1.5 MB of geometry a frame, so its uploads spread too. A course start, a seek and a chunk near the car build whole at once, as do the other pictures. |
 
 Every real city material tells the pipeline its gloss through PIPELINE's `decorateRealGloss` (`REAL_CITY_GLOSS`:
 `rcGlossOut`, set in each shader's main), applied last, so the screen-space reflections replace the environment specular
@@ -48,7 +50,9 @@ window gain, none in the tile joints' recesses. Hierarchy: printed ink < flood-l
 `nightIndirect`, `boutiqueDepth`, `neonGain`, `skylineLights`, `floodGain`, `homeLit`, `officeLit`, `lod` (0: every room traced), `debug` (1: false
 colours: glass by room kind, red homes, green offices, blue shops, grey dark, yellow lobbies, magenta halls, bright when
 lit; signs cyan lightbox, orange paint, magenta flood-lit; shop fronts violet, flat fronts amber; neon white; walls dimmed),
-`perfProbe` (cost probes for the frame-time harness: 1 no shop room trace, 2 isotropic shop photographs).
+`perfProbe` (cost probes for the frame-time harness: 1 no shop room trace, 2 isotropic shop photographs), `streamMs`
+(0: a whole chunk in the frame it is wanted, as before), `streamMB` (0: a built chunk shows whole), `skylineAir` (0: the
+far towers unfogged).
 
 ## Assets (new files only, `public/assets/r26/city/`)
 
@@ -63,3 +67,6 @@ In the real picture the pixel picture's window-interiors and two shop-front atla
 material declares its gloss before the lights and PIPELINE's decorator writes it, the shop trace reads the real kinds and
 the boutique, the kinds table, the options, the asset paths, the far towers' haze, the flood-lit boards' marker and their
 lamps' normalisation (the GLSL constants against the same wash in TypeScript).
+`npx tsx --test tests/real-picture-city-stream.test.ts`: a far chunk streams in by slices, is warmed a frame later and
+shown one object a frame (its geometry the same as a seek builds); a chunk near the car, and every chunk outside the real
+picture, builds and shows whole at once.

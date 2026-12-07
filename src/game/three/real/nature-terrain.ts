@@ -13,10 +13,14 @@ import { realOptions } from './options';
 export const terrainOptions = realOptions('nature', {
   /** Rock on steep banks (0 none, 1 as built). */
   rock: 1,
+  /** The autumn hillsides' forest floor (0: the painted picture's carpet of litter; 1: litter in drifts, with soil, moss and
+   * grass and stones between, browned and less saturated). */
+  floor: 1,
 });
 
 export const realTerrainUniforms = {
   natureRock: { value: 1 },
+  natureFloor: { value: 1 },
   natureRockMap: { value: null as THREE.Texture | null },
   natureRockNormal: { value: null as THREE.Texture | null },
 };
@@ -55,14 +59,48 @@ export function shareRealTerrainUniforms(shader: { uniforms: Record<string, THRE
 }
 
 /** Live options into the uniforms (each frame). */
-export function updateRealTerrain(): void { realTerrainUniforms.natureRock.value = terrainOptions.rock!; }
+export function updateRealTerrain(): void {
+  realTerrainUniforms.natureRock.value = terrainOptions.rock!;
+  realTerrainUniforms.natureFloor.value = THREE.MathUtils.clamp(terrainOptions.floor!, 0, 1);
+}
+
+/**
+ * The autumn hillsides (terrain.ts's leaf litter, real picture): before the litter, the ground's own scan (moss, grass,
+ * soil) is kept. Declares natureUnderLitter.
+ */
+export const REAL_FLOOR_BEFORE = /* glsl */ `
+  vec3 natureUnderLitter = diffuseColor.rgb;`;
+/**
+ * After the litter: a forest floor, not an orange sheet. The litter lies in drifts a few metres across, thinning to bare
+ * dark soil and to the moss and grass scan between them, with stones; the leaves browned and less saturated, darker where
+ * they lie deep. All world-anchored noise at several metres to a hand's breadth, fading out where a pixel spans it.
+ */
+export const REAL_FLOOR_AFTER = /* glsl */ `
+  if (natureFloor > 0.) {
+    vec2 q = vSoraWorld.xz;
+    float span = max(fwidth(q.x), fwidth(q.y));
+    float fine = 1. - smoothstep(.08, .3, span);
+    float drifts = soraNoise(q / 4.3 + 61.) * .55 + soraNoise(q / 1.7 - 13.) * .3 + soraNoise(q / .55 + 5.) * .15 * fine;
+    // Where the litter thins: the forest floor between the drifts, dark soil or the scan's moss and grass.
+    float bare = (1. - smoothstep(.36, .52, drifts)) * natureFloor;
+    float mossy = smoothstep(.45, .68, soraNoise(q / 2.6 + 87.));
+    vec3 soil = vec3(.052, .04, .028) * (.75 + .5 * soraNoise(q / .23 + 3.) * fine + .25 * (1. - fine));
+    vec3 ground = mix(soil, natureUnderLitter * .85, mossy);
+    // The litter itself: browned, less saturated, deeper (darker) toward a drift's heart.
+    float luma = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722));
+    vec3 litter = mix(vec3(luma), diffuseColor.rgb, mix(1., .72, natureFloor)) * mix(1., .82 + .18 * (1. - smoothstep(.5, .8, drifts)), natureFloor);
+    diffuseColor.rgb = mix(litter, ground, bare);
+    // Stones: the bank's andesite in pieces a hand to a pace across.
+    float stone = smoothstep(.8, .9, soraNoise(q / .8 + 141.)) * (.4 + .6 * fine) * natureFloor;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.13, .125, .118) * (.75 + .5 * soraNoise(q / .15) * fine + .25 * (1. - fine)), stone);
+  }`;
 
 export const REAL_ROCK_VERTEX_HEADER = 'varying vec3 vNatureRockWorld;\nvarying vec3 vNatureRockNormal;';
 export const REAL_ROCK_VERTEX = `vNatureRockWorld = (modelMatrix * vec4(transformed, 1.)).xyz;
 vNatureRockNormal = normalize(mat3(modelMatrix) * objectNormal);`;
 
 export const REAL_ROCK_HEADER = /* glsl */ `
-uniform float natureRock;
+uniform float natureRock, natureFloor;
 uniform sampler2D natureRockMap;
 uniform sampler2D natureRockNormal;
 varying vec3 vNatureRockWorld;

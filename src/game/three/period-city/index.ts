@@ -18,7 +18,11 @@ import { PeriodSky } from './sky';
 import { PeriodSkyline, snowLineCut, type PeriodDistant } from './skyline';
 import { buildStreet, streetCrossings } from './street';
 import { setAutumnFoliage } from '../autumn-foliage';
-import { floraMeshes } from './flora';
+import { floraMeshes, floraTreeMeshes } from './flora';
+import { isRealPicture } from '../graphics';
+import { realCity } from '../real/city';
+import { countAttachments } from './attachments';
+export { periodCityAttachments } from './attachments';
 
 export { setPeriodCityLampHeads, setPeriodCityLighting } from './materials';
 export { MovingFarLights } from './far-lights';
@@ -29,9 +33,27 @@ export { QUAY, periodFarLandmarks } from './open-ground';
 export { ARCADE_DISTANT } from './skyline';
 export type { CityFixture } from './buildings';
 
-interface Chunk { readonly group: THREE.Group; readonly fixtures: readonly CityFixture[]; readonly triangles: number; used: number }
+interface Chunk {
+  readonly group: THREE.Group; readonly fixtures: readonly CityFixture[]; readonly triangles: number; used: number;
+  /** Round 26, the real picture: the chunk's objects still hidden, shown a few per frame (their geometry uploads as it shows). */
+  hidden?: THREE.Object3D[];
+}
 /** Chunks kept (hidden) after leaving the window, so a short reverse or a lap seam rebuilds nothing. */
 const RETAINED_CHUNKS = 14;
+/**
+ * Round 26 (the real picture's streaming): a missing chunk nearer than this (its centre, metres ahead; behind counts
+ * double) is built and shown whole in one frame, as before, however long it takes; farther ones stream in by slices.
+ */
+const STREAM_URGENT = 240;
+
+/** Bytes of an object's geometry the GPU receives when three.js first draws it (its attributes and index). */
+function geometryBytes(object: THREE.Object3D): number {
+  const geometry = (object as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+  if (!geometry?.attributes) return 0;
+  let bytes = geometry.index?.array.byteLength ?? 0;
+  for (const attribute of Object.values(geometry.attributes)) bytes += (attribute as THREE.BufferAttribute).array?.byteLength ?? 0;
+  return bytes;
+}
 const SHADOWLESS: ReadonlySet<CityMaterialKey> = new Set(['glass', 'lamp', 'sign', 'water', 'neon', 'flag', 'leaf']);
 
 /**
@@ -41,7 +63,9 @@ const SHADOWLESS: ReadonlySet<CityMaterialKey> = new Set(['glass', 'lamp', 'sign
  */
 export class PeriodCity {
   readonly group = new THREE.Group();
-  private readonly materials: Record<CityMaterialKey, THREE.Material>;
+  private materials: Record<CityMaterialKey, THREE.Material>;
+  /** What the city's material sets are made from (periodCityMaterials' arguments). */
+  private readonly materialUrls: Parameters<typeof periodCityMaterials>;
   private layout: PeriodCityLayout | null = null;
   private readonly chunks = new Map<number, Chunk>();
   private readonly fixtureDistances: number[] = [];
@@ -54,6 +78,10 @@ export class PeriodCity {
   private snow = 0;
   private signs: SignPools | null = null;
   private frame = 0;
+  /** Round 26, the real picture: the chunk being built by slices, if any (dropped whenever the chunks are). */
+  private pending: { readonly key: number; readonly layout: PeriodCityLayout; readonly steps: Generator<void, Chunk> } | null = null;
+  /** Round 26: a streamed chunk finished last frame, its warm-up (`chunkBuilt`) due this frame, on its own. */
+  private warmNext: THREE.Group | null = null;
   private buildWithWorldGi = true;
   /** Told of each chunk as it is built, so its shader programs can compile before it comes near. */
   chunkBuilt: ((chunk: THREE.Group) => void) | null = null;
@@ -69,7 +97,10 @@ export class PeriodCity {
   constructor(private readonly emblemUrl: string, spritesUrl?: string, interiorsUrl?: string, shopfrontsUrl?: string,
     spriteLadderUrl?: string, shopfrontsDayUrl?: string, spriteLadder2Urls?: readonly string[], shopPeopleUrl?: string) {
     this.group.name = 'SORA period city (Tokyo 1986)';
-    this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl);
+    // Round 26: every chunk attached or detached counts (attachments.ts; the car layer's hide plan compares it).
+    countAttachments(this.group);
+    this.materialUrls = [emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl];
+    this.materials = periodCityMaterials(...this.materialUrls);
     this.people = new PeriodPeople(spritesUrl, spriteLadderUrl, spriteLadder2Urls);
     if (!shopfrontsUrl) shopArt.value = 0;
   }
@@ -209,7 +240,8 @@ export class PeriodCity {
   /** Drop every built chunk and build the window around the player again at once (a build-time switch changed). */
   rebuild(): void {
     for (const chunk of this.chunks.values()) this.dispose(chunk);
-    this.chunks.clear();
+    this.chunks.clear(); this.pending = null; this.warmNext = null;
+    this.pictureMaterials();
     this.update(this.progress, true);
   }
 
@@ -228,12 +260,13 @@ export class PeriodCity {
   /** The zebra crossings' progress (m), for the real picture's road paint (real/road.ts). */
   zebraCrossings(): readonly number[] { return this.layout ? streetCrossings(this.layout) : []; }
   /** The moat water, so the race can give it the road's specular ceilings. */
-  get water(): THREE.MeshStandardMaterial { return this.materials.water as THREE.MeshStandardMaterial; }
+  get water(): THREE.MeshStandardMaterial { this.pictureMaterials(); return this.materials.water as THREE.MeshStandardMaterial; }
 
   /** `origin` (the course's real latitude and longitude) adds the distant 1986 skyline; `distant` adds far mountains. */
   setCourse(course: PeriodCityCourse, options: PeriodCityOptions & { readonly origin?: { readonly lat: number; readonly lon: number };
     readonly distant?: readonly PeriodDistant[]; readonly snow?: number; readonly signs?: SignPools | null }): void {
     this.clear();
+    this.pictureMaterials();
     this.layout = createPeriodCityLayout(course, options);
     setAutumnFoliage(this.layout.street.autumn ? 1 : 0);
     this.snow = options.snow ?? 0; this.signs = options.signs ?? null;
@@ -251,7 +284,7 @@ export class PeriodCity {
     this.skyline?.dispose(); this.skyline = null; this.skylineFrom = null;
     this.sky?.dispose(); this.sky = null;
     for (const chunk of this.chunks.values()) this.dispose(chunk);
-    this.chunks.clear(); this.layout = null; this.people.clear(); this.group.clear();
+    this.chunks.clear(); this.pending = null; this.warmNext = null; this.layout = null; this.people.clear(); this.group.clear();
   }
 
   /**
@@ -271,25 +304,43 @@ export class PeriodCity {
   update(progress: number, immediate = false, budget = 1): void {
     const layout = this.layout; if (!layout) return;
     // The shop-front atlas could not be loaded: build without it from here on, and again what was built with it.
-    if (shopTilesFailed.value && shopArt.value > 0) { shopArt.value = 0; for (const chunk of this.chunks.values()) this.dispose(chunk); this.chunks.clear(); immediate = true; }
+    if (shopTilesFailed.value && shopArt.value > 0) { shopArt.value = 0; for (const chunk of this.chunks.values()) this.dispose(chunk); this.chunks.clear(); this.warmNext = null; immediate = true; }
     this.frame++;
     const wanted = periodCityChunksNear(layout, progress);
-    if (wanted.some(key => !this.chunks.has(key))) {
-      const { course } = layout;
-      const distance = (key: number) => {
-        let delta = (key + .5) * layout.chunkLength - progress;
-        if (course.circuit) delta = ((delta + course.length / 2) % course.length + course.length) % course.length - course.length / 2;
-        return delta < 0 ? -delta * 2 : delta;
-      };
-      wanted.sort((a, b) => distance(a) - distance(b));
-    }
-    let built = 0;
+    const { course } = layout;
+    const distance = (key: number) => {
+      let delta = (key + .5) * layout.chunkLength - progress;
+      if (course.circuit) delta = ((delta + course.length / 2) % course.length + course.length) % course.length - course.length / 2;
+      return delta < 0 ? -delta * 2 : delta;
+    };
+    if (wanted.some(key => !this.chunks.has(key))) wanted.sort((a, b) => distance(a) - distance(b));
+    // Round 26, the real picture: a chunk still far ahead streams in, `realCity.streamMs` of building per frame (a lot
+    // or one material's geometry at a time), its warm-up the next frame, then its objects shown `streamMB` a frame. A
+    // course start, a seek and a chunk near the car are built whole at once, as in the other pictures.
+    const stream = !immediate && isRealPicture() && realCity.streamMs > 0;
+    if (!stream || this.pending?.layout !== layout) this.pending = null;
+    const warm = this.warmNext;
+    this.warmNext = null;
+    if (warm) this.chunkBuilt?.(warm);
+    if (!warm || immediate || !isRealPicture()) this.reveal(distance, immediate || !isRealPicture());
+    let built = 0, sliced = warm !== null; // A warm-up's frame builds nothing more far ahead.
     for (const key of wanted) {
       let chunk = this.chunks.get(key);
       if (!chunk) {
         if (!immediate && built >= budget) continue;
-        chunk = this.build(key, layout); this.chunks.set(key, chunk); built++;
-        this.chunkBuilt?.(chunk.group);
+        if (stream && distance(key) >= STREAM_URGENT) {
+          if (sliced) continue; // One chunk's slice a frame, the nearest missing first.
+          sliced = true;
+          const done = this.slice(key, layout, performance.now() + realCity.streamMs);
+          if (!done) continue;
+          chunk = done; this.chunks.set(key, chunk); built++;
+          this.group.add(chunk.group);
+          if (realCity.streamMB > 0) for (const object of chunk.hidden = [...chunk.group.children]) object.visible = false;
+          this.warmNext = chunk.group;
+        } else {
+          chunk = this.build(key, layout); this.chunks.set(key, chunk); built++;
+          this.chunkBuilt?.(chunk.group);
+        }
       }
       chunk.used = this.frame; chunk.group.visible = true;
     }
@@ -362,17 +413,67 @@ export class PeriodCity {
     return this.layout ? periodCityOpenAt(this.layout, p, side) : null;
   }
 
+  /** A chunk built whole, at once (a course start, a seek, a chunk near the car, and every chunk outside the real picture). */
   private build(key: number, layout: PeriodCityLayout): Chunk {
+    // The pending slices of this chunk, if any, are finished rather than thrown away.
+    const pending = this.pending?.key === key && this.pending.layout === layout ? this.pending : null;
+    if (pending) this.pending = null;
+    const steps = pending?.steps ?? this.buildSteps(key, layout);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    this.group.add(step.value.group);
+    return step.value;
+  }
+
+  /**
+   * Round 26, the real picture: build `key` by slices until `until` (performance.now(), at least one slice), returning the
+   * chunk once its last slice is done (not yet in the city's group), else null.
+   */
+  private slice(key: number, layout: PeriodCityLayout, until: number): Chunk | null {
+    if (this.pending?.key !== key) this.pending = { key, layout, steps: this.buildSteps(key, layout) };
+    const steps = this.pending.steps;
+    for (;;) {
+      const step = steps.next();
+      if (step.done) { this.pending = null; return step.value; }
+      if (performance.now() >= until) return null;
+    }
+  }
+
+  /**
+   * Round 26, the real picture: show a streamed chunk's hidden objects, nearest chunk first, up to `realCity.streamMB` of
+   * their geometry this frame (at least one object; three.js uploads a geometry the first frame it draws it). A chunk
+   * the car has come near, and every chunk with `all`, shows whole.
+   */
+  private reveal(distance: (key: number) => number, all: boolean): void {
+    let bytes = 0;
+    const budget = realCity.streamMB * 1e6;
+    for (const [key, chunk] of this.chunks) {
+      const hidden = chunk.hidden;
+      if (!hidden?.length) continue;
+      const whole = all || budget <= 0 || distance(key) < STREAM_URGENT;
+      while (hidden.length && (whole || bytes === 0 || bytes < budget)) {
+        const object = hidden.shift()!;
+        object.visible = true;
+        bytes += geometryBytes(object) || 1;
+      }
+      if (!hidden.length) chunk.hidden = undefined;
+    }
+  }
+
+  /** The steps of one chunk's build: a lot, the open ground, the street, then each material's geometry; returns the chunk. */
+  private *buildSteps(key: number, layout: PeriodCityLayout): Generator<void, Chunk> {
     const lots = layout.chunks.get(key) ?? [];
     const origin = lots[0] ?? { x: 0, z: 0 };
     const builder = new CityMeshBuilder(origin.x, origin.z, this.buildWithWorldGi), fixtures: CityFixture[] = [];
     builder.snow = this.snow; builder.signs = this.signs;
-    for (const lot of lots) buildLot(builder, lot, fixtures, layout.course);
+    for (const lot of lots) { buildLot(builder, lot, fixtures, layout.course); yield; }
     buildOpenGround(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength, this.snow);
+    yield;
     buildStreet(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength);
+    yield;
     const group = new THREE.Group();
     group.name = `Period city chunk ${key}`; group.position.set(origin.x, 0, origin.z);
-    for (const [material, geometry] of builder.finish()) {
+    for (const [material, geometry] of builder.finishEach()) {
       const mesh = new THREE.Mesh(geometry, this.materials[material]);
       mesh.name = `Period city ${key} ${material}`;
       // A painted shop front (round 21) is flat in its opening: it casts no shadow.
@@ -380,6 +481,7 @@ export class PeriodCity {
       // Round 25's light pools (shop-light.ts) are light on the pavement, not a surface: no shadow either way.
       if (material === 'pool') mesh.castShadow = mesh.receiveShadow = false;
       group.add(mesh);
+      yield;
     }
     // The far street's lamps, lanterns and box signs as glowing points (far-lights.ts).
     const lights = farLights(builder.beacons);
@@ -389,14 +491,25 @@ export class PeriodCity {
     if (wires) group.add(wires);
     // The modelled maples, cedars and grass of the autumn routes (flora.ts).
     for (const mesh of floraMeshes(builder.flora)) group.add(mesh);
+    // Round 26: the real picture's maples and cedars as its photographed trees (none in the other pictures).
+    for (const mesh of floraTreeMeshes(builder.flora)) group.add(mesh);
     group.updateMatrixWorld(true);
-    this.group.add(group);
     return { group, fixtures, triangles: builder.triangles, used: this.frame };
   }
+
+  /**
+   * Round 26 (Codex review #3): the material set of the picture the page draws now (materials.ts keeps one per picture
+   * family), asked for whenever the whole city is about to be built again, so a course entered after Settings -> Picture
+   * never mixes the old picture's materials with the new one's geometry. (A city made without its constructor, as the
+   * tests make one, keeps the materials it was given.)
+   */
+  private pictureMaterials(): void { if (this.materialUrls) this.materials = periodCityMaterials(...this.materialUrls); }
 
   private dispose(chunk: Chunk): void {
     chunk.group.traverse(object => {
       if (object instanceof THREE.BatchedMesh) object.dispose();
+      // Round 26: the real picture's flora trees share their templates' geometry (real/nature-trees.ts).
+      else if (object.userData.sharedGeometry && object instanceof THREE.InstancedMesh) object.dispose();
       else if (object instanceof THREE.Mesh || object instanceof THREE.Points) object.geometry.dispose();
     });
     this.group.remove(chunk.group);
