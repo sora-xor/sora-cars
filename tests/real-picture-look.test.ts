@@ -40,3 +40,33 @@ test('B2: a soaked road drowns the paint\'s beads and lowers its glow floor; a d
   assert.equal(shader.uniforms.soraRealPaintRetroSoaked!.value, 3); assert.equal(shader.uniforms.soraRealPaintGlowSoaked!.value, .5);
   configureReal('road', { paintRetroSoaked: 1, paintGlowSoaked: .2 });
 });
+
+test('B3: the real picture\'s street people keep a third of the night lift; the pixel and clean pictures keep it whole', async () => {
+  const { setPicture } = await import('../src/game/three/graphics');
+  const { PeriodPeople, PEOPLE_LOOK, REAL_PEOPLE_NIGHT_LIFT } = await import('../src/game/three/period-city/people');
+  const ladder = ['ladder-a.png', 'ladder-b.png'];
+  /** The lift the shader multiplies the figure's own colour by after dark (spriteShade.w). */
+  const lift = (people: InstanceType<typeof PeriodPeople>) => {
+    const shader = program(); (people.mesh.material as THREE.Material).onBeforeCompile(shader, renderer);
+    assert.ok(shader.fragmentShader.includes('totalEmissiveRadiance += diffuseColor.rgb * spriteNight * (spriteLook.x < .5 ? vec3(.1) : spriteShade.w * vec3(.92, .86, 1.3));'));
+    return (shader.uniforms.spriteShade!.value as THREE.Vector4).w;
+  };
+  assert.equal(REAL_PEOPLE_NIGHT_LIFT, 1 / 3);
+  try {
+    for (const picture of ['pixel', 'clean'] as const) {
+      setPicture(picture);
+      const people = new PeriodPeople(undefined, undefined, ladder);
+      assert.equal(people.nightLift, 1);
+      assert.equal(lift(people), PEOPLE_LOOK.lift, `${picture}: the merged lift`);
+    }
+    setPicture('real');
+    const real = new PeriodPeople(undefined, undefined, ladder);
+    assert.equal(real.options().lift, PEOPLE_LOOK.lift, 'the look itself is unchanged');
+    assert.ok(Math.abs(lift(real) - PEOPLE_LOOK.lift / 3) < 1e-9, 'a third of it drawn');
+    await real.configure({ lift: .6 });
+    assert.ok(Math.abs(lift(real) - .2) < 1e-9, 'a changed look keeps the share');
+    // Live, for A/B captures: the whole lift back.
+    real.nightLift = 1; await real.configure({});
+    assert.equal(lift(real), .6);
+  } finally { setPicture('pixel'); }
+});
