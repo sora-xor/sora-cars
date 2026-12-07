@@ -39,6 +39,8 @@ uniform vec3 skyCityGlow;     // the city's light under the deck and in the low 
 uniform float skyCloud;       // 0 clear .. 1 overcast
 uniform vec3 skySun;          // the sun's disc radiance (0 when hidden)
 uniform vec3 skyGround;       // below the horizon: the far ground's radiance
+uniform vec3 skyCloudLight;   // the key's light on a white cloud's lit side (radiance), 0 with no key
+uniform float skyBroken;      // 1 broken cloud below half cover, 0 an even blend toward the deck (A/B)
 const float SKY_PI = 3.14159265;
 float skyHash(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float skyNoise(vec3 x) {
@@ -70,10 +72,34 @@ vec3 realSky(vec3 dir) {
   // The city's light: a dome low over the horizon on a clear night; under cloud the whole deck's underside, rising into
   // the lit haze over the far blocks (about five times the zenith's at the horizon).
   vec3 glow = skyCityGlow * (exp(-eh / .1) * (1. - skyCloud) + skyCloud * (.4 + 1.6 * exp(-eh / .15)) * body);
-  vec3 sky = mix(clear, over, skyCloud) + glow;
+  // Cloud cover up to about half is broken cloud over the clear sky (below); from there the deck closes over it.
+  float deckShare = mix(skyCloud, smoothstep(.5, .95, skyCloud), skyBroken);
+  vec3 sky = mix(clear, over, deckShare) + glow;
+  // Broken cloud (cumulus a kilometre or two up) covering about its cover of the sky: the deck's noise on its own layer,
+  // cut at the share it covers, soft edged. A cloud's lit side takes the key's light (white by day, the moon's at
+  // night), brighter toward the light (forward scattering) and on its thin edges; its base and shaded side the low
+  // sky's light toward the sun (warm undersides at dusk and dawn, when the sun is below the clouds), greyer where thick.
+  // Toward the horizon the clouds crowd together and fade into the haze.
+  float cover = skyCloud * (1. - deckShare) * skyBroken, density = 0.;
+  if (cover > .005 && dir.y > 0.) {
+    vec2 layer = dir.xz / (dir.y + .06) * .55 + vec2(11.3, 4.7);
+    float n = skyBanks(layer) * .75 + .25 * skyNoise(vec3(layer * 6.1, 3.3));
+    float cut = .5 + .18 * (1. - 2. * cover);
+    float thick = smoothstep(cut, cut + .22, n);
+    density = smoothstep(cut - .03, cut + .07, n) * smoothstep(.01, .1, eh);
+    float toward = dot(normalize(dir), skyLight);
+    // The base's light: the sky's own (about twice its zenith's radiance) by day; with the sun low or set, its light
+    // from below the clouds, the horizon's glow toward it (warm at dusk and dawn).
+    vec3 zenithSky = texture2D(skyLut, vec2(${(0.5 / SKY_LUT.width).toFixed(6)}, ${(1 - 0.5 / SKY_LUT.height).toFixed(6)})).rgb * skyGain;
+    vec3 towardSun = texture2D(skyLut, vec2(${(0.5 / SKY_LUT.width).toFixed(6)}, ${(0.5 / SKY_LUT.height).toFixed(6)})).rgb * skyGain;
+    vec3 under = mix(zenithSky * 2., towardSun * .8, smoothstep(.2, -.02, skyLight.y));
+    vec3 cloud = skyCloudLight * (.55 + .45 * smoothstep(-.2, 1., toward)) * (1. - .45 * thick)
+      + under * (1. - .4 * thick) + glow;
+    sky = mix(sky, cloud, density);
+  }
   // The sun's disc (0.53 degrees across: its edge from 0.24 to 0.29 degrees off centre) with a little limb darkening.
   float c = dot(dir, skyLight);
-  sky += skySun * smoothstep(.999987, .999991, c) * (1. - skyCloud);
+  sky += skySun * smoothstep(.999987, .999991, c) * (1. - deckShare) * (1. - density);
   // Below the horizon: the haze thickens into the far ground (smoothstep's edges in order: GLSL ES leaves e0 > e1 undefined).
   // Bounded under the half float's 65504 (the day sun's disc).
   return min(mix(sky, skyGround, 1. - smoothstep(-.06, 0., e)), vec3(6e4));
@@ -94,6 +120,8 @@ export class RealSky {
     skyCloud: { value: 1 },
     skySun: { value: new THREE.Vector3() },
     skyGround: { value: new THREE.Vector3() },
+    skyCloudLight: { value: new THREE.Vector3() },
+    skyBroken: { value: 1 },
   };
   /**
    * The visible background (and the probe's sky) and the one a spread rebuild draws into: they swap when it ends, with
@@ -116,8 +144,8 @@ export class RealSky {
   private readonly material: THREE.ShaderMaterial;
   private lutElevation = NaN;
   /** The last drawn state (what is seen, or a spread rebuild's goal): rebuild when it moves by a visible step. */
-  private readonly drawn = new Float32Array(12).fill(NaN);
-  private readonly next = new Float32Array(12);
+  private readonly drawn = new Float32Array(13).fill(NaN);
+  private readonly next = new Float32Array(13);
   private lastBuild = -Infinity;
   /** A rebuild in progress (null: none): its step, the lookup row it has reached, the light's elevation, the sun's disc. */
   private build: { stage: number; row: number; elevation: number; sun: number } | null = null;
@@ -133,6 +161,8 @@ export class RealSky {
    * (arcade 2 by day). A sensor clips the disc to white long before that; capped, the glare stays tight round the sun.
    */
   sunCap = SUN_CAP;
+  /** Broken cloud below half cover (1), or the even blend toward the deck (0; A/B). */
+  broken = 1;
   /**
    * A restored WebGL context keeps the cubes' and the environment's targets but not what was drawn into them (three
    * re-creates them empty): forget the drawn state and any spread rebuild, so the next update draws them all at once.
@@ -189,9 +219,9 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       n[4 + c] = frame.overcast[c]! * frame.cloud;
       n[7 + c] = frame.cityGlow[c]! * (1 + frame.cloud);
     }
-    n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap;
+    n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap; n[12] = this.broken;
     const atOnce = force || this.immediate || !this.environmentTarget;
-    let step = atOnce || this.drawn[11] !== n[11] ? Infinity : 0;
+    let step = atOnce || this.drawn[11] !== n[11] || this.drawn[12] !== n[12] ? Infinity : 0;
     for (let i = 0; i < 12 && step < Infinity; i++) {
       const a = this.drawn[i]!, b = n[i]!;
       // The direction in radians-ish (a hundredth is the visible step), the radiances relative.
@@ -208,8 +238,12 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     u.skyLight.value.copy(light).normalize();
     u.skyGain.value = shown ? frame.skyGain : 0;
     u.skyCloud.value = frame.cloud;
+    u.skyBroken.value = this.broken > 0 ? 1 : 0;
     u.skyOvercast.value.fromArray(frame.overcast as unknown as number[]);
     u.skyCityGlow.value.fromArray(frame.cityGlow as unknown as number[]);
+    // A white cloud's lit side under the key: its irradiance times a cloud's albedo (.8) over pi, in the scene's units.
+    const cloudLight = frame.keyIntensity * .8 / Math.PI;
+    u.skyCloudLight.value.set(frame.keyColour[0] * cloudLight, frame.keyColour[1] * cloudLight, frame.keyColour[2] * cloudLight);
     // The sun's disc: about 1.2e5 times the clear sky beside it by day, clipped (`sunCap`); kept under half-float range.
     // Drawn into the background only, after the environment is filtered without it.
     const disc = frame.skyGain * 600, sun = (this.sunCap > 0 ? Math.min(disc, this.sunCap) : disc) * sunVisible;

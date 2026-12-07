@@ -167,7 +167,9 @@ test('round twenty-five (cars): the world aims the tail reflections after placin
   assert.match(world, /this\.tailStreaks\.setLook\(this\.tailLook\(\)\);\s*(?:\/\/[^\n]*\n\s*)?if \(!isRealPicture\(\)\) this\.tailStreaks\.update\(this\.cars, realWetness, this\.camera\.position\);/);
   assert.ok(world.includes('else if (this.realActive) this.tailStreaks.update(this.cars, realWetness, this.camera.position);'));
   assert.ok(world.includes('const realRain = isRealPicture() && lightOptions.rig > 0 ? realLightState.rain : this.weather;'));
-  assert.ok(world.includes('const realWetness = isRealPicture() ? Math.max(roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;'));
+  // Round 26 LIGHT: in the real picture the road's wetness is the photograph's while the rig draws (a clear moonlit
+  // night's road is dry); outside it, still the race's road wetness.
+  assert.ok(world.includes('const realWetness = isRealPicture() ? Math.max(lightOptions.rig > 0 ? realLightState.wet : roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;'));
   assert.match(world, /const tailLook = this\.tailStreaks\.look;\s*this\.tailStreaks\.setLook\(this\.tailLook\(\)\);\s*if \(this\.tailStreaks\.look > 0 \|\| tailLook !== this\.tailStreaks\.look\) this\.tailStreaks\.update\(this\.cars, this\.lastRoadWetness, this\.camera\.position\);/);
   assert.ok(pass.includes('get carTailReflect() { return settings.carTailReflect; },'));
 });
@@ -381,7 +383,9 @@ test('round twenty-five (cars): the world passes wetness to the effects and the 
   // pictures' spray and effects are exactly as before.
   assert.ok(world.includes('}), time, wet, this.reduced.matches, Math.max(realWetness, realRain), this.camera.position);'));
   assert.ok(world.includes('const realRain = isRealPicture() && lightOptions.rig > 0 ? realLightState.rain : this.weather;'));
-  assert.ok(world.includes('const realWetness = isRealPicture() ? Math.max(roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;'));
+  // Round 26 LIGHT: in the real picture the road's wetness is the photograph's while the rig draws (a clear moonlit
+  // night's road is dry); outside it, still the race's road wetness.
+  assert.ok(world.includes('const realWetness = isRealPicture() ? Math.max(lightOptions.rig > 0 ? realLightState.wet : roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;'));
   assert.ok(world.includes('this.crash.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
   assert.ok(world.includes('model.setFinish?.(!this.pixelArtActive || this.pixelArt.carWheelFinish > 0, this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
   assert.equal(CAR_DEFAULTS.carWheelFinish, 1); assert.equal(CAR_DEFAULTS.carFxPaint, 1);

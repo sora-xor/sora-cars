@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LIGHT_BOXES, RAIN_DENSITY, RAIN_DROPS, RAIN_REPRESENTATION_CAP, rainRepresentation } from '../src/game/three/real/rain';
 import { streetLampProfile } from '../src/game/three/street-pools';
-import { realLightFrame, twilightScatter, type RealLightInput } from '../src/game/three/real/light-moods';
+import { realLightFrame, realRoadWetness, skyScatter, twilightScatter, type RealLightInput } from '../src/game/three/real/light-moods';
 import { lightOptions } from '../src/game/three/real/light';
 
 /** The batwing as street-pools.ts's real gather evaluates it (cosine of the angle from nadir). */
@@ -120,4 +120,45 @@ test('rain at a night photograph\'s 1/40 s: a near drop draws a long thin line, 
   assert.ok(lean < 20, `lean ${lean.toFixed(1)} degrees`);
   // No line outshines a lamp's halo: its peak stays under the halo's tight shell (scene-linear .8 at the lens's edge).
   assert.ok(RAIN_PEAK > 0 && RAIN_PEAK < 0.8);
+});
+
+test('the road\'s wetness is the photograph\'s: a clear moonlit night\'s road is dry, rain soaks any road, day and dusk keep world.ts\'s', () => {
+  const input = (night: RealLightInput['night'], daylight: number, weather = 0) =>
+    ({ daylight, sunElevation: 0.6, night, weather, golden: 0, dawn: 0, lampsOn: 1 } as RealLightInput);
+  // Arcade 0, the moonlit mountain: world.ts's damp .6 is the pixel art's painted sheen; no rain has fallen.
+  const moonlit = realLightFrame(input('mountain', 0));
+  assert.equal(realRoadWetness(0.6, 0, moonlit), 0);
+  // The race's rain wets it all the same (world.ts's wetness then rises with the weather).
+  assert.ok(realRoadWetness(1, 1, realLightFrame(input('mountain', 0, 1))) >= 0.99);
+  assert.ok(realRoadWetness(0.8, 0.5, realLightFrame(input('mountain', 0, 0.5))) >= 0.5);
+  // Tokyo's rainy night is soaked whatever world.ts says; the damp harbour keeps its own; day and dusk are unchanged.
+  assert.ok(realRoadWetness(0.3, 0, realLightFrame(input('city', 0))) >= 0.99);
+  assert.equal(realRoadWetness(0.85, 0, realLightFrame(input('harbor', 0))), 0.85);
+  assert.equal(realRoadWetness(0.45, 0, realLightFrame(input('mountain', 1))), 0.45);
+  assert.equal(realRoadWetness(0.45, 0, realLightFrame(input('mountain', 0.45))), 0.45);
+});
+
+test('by day the sun stands to the sky as on a clear day: 2.5-4 times its light on level ground at 30 degrees', () => {
+  const luminance = (c: readonly number[]) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  const ratio = (degrees: number) => {
+    const sun = degrees * Math.PI / 180;
+    const frame = realLightFrame({ daylight: 1, sunElevation: sun, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 });
+    // The sky's irradiance on level ground: its radiance (the lookup's, at the frame's gain) over the hemisphere.
+    let sky = 0;
+    const rows = 40, columns = 40;
+    for (let i = 0; i < rows; i++) {
+      const e = (i + 0.5) / rows * Math.PI / 2;
+      for (let j = 0; j < columns; j++) {
+        const azimuth = (j + 0.5) / columns * Math.PI, c = skyScatter(e, azimuth, sun), m = twilightScatter(e, azimuth, sun);
+        sky += luminance([c[0] + m[0], c[1] + m[1], c[2] + m[2]]) * Math.sin(e) * Math.cos(e) * (Math.PI / 2 / rows) * (2 * Math.PI / columns);
+      }
+    }
+    return frame.keyIntensity * luminance(frame.keyColour) * Math.sin(sun) / (frame.skyGain * sky);
+  };
+  // A clear city sky's diffuse share (turbidity 3-4): about as much as the sun's low down, 2.7 times less at 30 degrees,
+  // 3.5 at 45 (gain 20 had given 1.3 at 30: a hazy day's flat grey shadows).
+  const low = ratio(10), mid = ratio(30), high = ratio(45);
+  assert.ok(low > 0.8 && low < 2, `10 degrees: ${low.toFixed(2)}`);
+  assert.ok(mid > 2.5 && mid < 4, `30 degrees: ${mid.toFixed(2)}`);
+  assert.ok(high > 3 && high < 5.5 && high > mid && mid > low, `45 degrees: ${high.toFixed(2)}`);
 });

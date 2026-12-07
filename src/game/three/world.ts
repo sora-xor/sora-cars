@@ -2323,7 +2323,8 @@ export class RaceWorld {
     // LIGHT's forced value), else the race's.
     // Outside the real picture these are the race's own values.
     const realRain = isRealPicture() && lightOptions.rig > 0 ? realLightState.rain : this.weather;
-    const realWetness = isRealPicture() ? Math.max(roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;
+    // The road's wetness is LIGHT's photograph's (realLightState.wet: a clear dry night's road is dry) while its rig draws.
+    const realWetness = isRealPicture() ? Math.max(lightOptions.rig > 0 ? realLightState.wet : roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;
     if (isRealPicture()) updateRealGround(realWetness, realRain, time);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
