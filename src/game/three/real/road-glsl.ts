@@ -11,8 +11,10 @@ import { pavingUniforms } from '../paving-joints';
  * camera's shutter would: a band the camera crosses within a frame is averaged along the travel rather than sampled
  * afresh each frame (which boils), and keeps its detail across the travel. Standing, nothing changes.
  *
- * - `soraRealRippleSlope(xz, footprint)`: rain rings on standing water (two layers, world-anchored, density by rain).
- * - `soraRealUndulationSlope(xz, footprint)`: the asphalt's shallow undulations that a water film follows.
+ * - `soraRealRipples(xz, footprint)`: rain rings on standing water (three layers, world-anchored, density by rain);
+ *   `soraRealRipples(xz, footprint, fx, fz, crest)`: filtered by the pixel's two footprint vectors, with the ridges' share.
+ * - `soraRealUndulationSlope(xz, footprint)`: the asphalt's shallow undulations that a water film follows, averaged along
+ *   the frame's travel; `soraRealUndulationSlope(xz, footprint, travel)` with vec2(0.): the film as it stands.
  * - `soraRealWaterSlope(rings, xz, footprint, gloss)` / `soraRealGroundSlope(world, footprint, gloss)`: the slope a
  *   wet surface gives its reflections, from the world position, the footprint and the gloss alone (the HDR alpha's
  *   1 - a). The asphalt and the covers shade with this very function and their own gloss, so PIPELINE's reflection
@@ -75,6 +77,7 @@ export const realGroundUniforms = {
   soraRealRippleGain: { value: 1 },
   soraRealPuddleGain: { value: 1 },
   soraRealFineGain: { value: 1 },
+  soraRealDenseGain: { value: 1 },
   /** The camera's travel over the ground per 30 Hz simulation tick (m, world XZ): the very uniform world.ts sets. */
   soraRealTravel: pavingUniforms.soraPavingTravel,
   soraRealMotion: { value: 1 },
@@ -99,6 +102,7 @@ uniform float soraRealWet;
 uniform float soraRealRippleGain;
 uniform float soraRealPuddleGain;
 uniform float soraRealFineGain;
+uniform float soraRealDenseGain;
 uniform vec2 soraRealTravel;
 uniform float soraRealMotion;
 
@@ -153,46 +157,73 @@ vec4 soraRGNoiseMoving(vec2 p, float footprint, vec2 travel) {
 }
 
 /**
- * One layer of rain rings: a drop per cell per period, at a random place and time; the ring (out to reach metres)
- * stays inside its cell, so no neighbour search. Returns the height gradient (dh/dx, dh/dz) in metres per metre.
+ * One layer of rain rings: a drop per cell per period, at a random place (margin to 1 - margin of the cell) and time;
+ * the ring (out to reach metres, its trough to 1.3 reach while it still shows) stays inside its cell, so no neighbour
+ * search. fx, fz: the pixel's footprint in world XZ (one screen pixel across, one down). Returns the height gradient
+ * (dh/dx, dh/dz) and, in .z, the crest's share of the pixel (0-1, by the ring's fade): where its ridge catches a lamp.
  */
-vec2 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitude, float density, float reach) {
+vec3 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitude, float density, float reach, float margin, vec2 fx, vec2 fz) {
   vec2 q = p / cell, id = floor(q), f = q - id;
   float h0 = soraRGHash(id + seed);
   float life = fract(soraRealTime * speed + h0);
   // Each period a cell fires or rests; the share that fires follows the rain.
   float fires = step(soraRGHash(id + seed + floor(soraRealTime * speed + h0) * 7.31), density);
-  vec2 centre = .15 + .7 * vec2(soraRGHash(id + seed + 5.17), soraRGHash(id + seed + 11.3));
+  vec2 centre = margin + (1. - 2. * margin) * vec2(soraRGHash(id + seed + 5.17), soraRGHash(id + seed + 11.3));
   vec2 d = (f - centre) * cell;
   float r = length(d);
-  // Drops differ: each ring's reach between .55 and 1 of the layer's.
-  reach *= .55 + .45 * soraRGHash(id + seed + 23.9);
+  // Drops differ: each ring's reach between .55 and 1 of the layer's; a drop near its cell's edge splashes smaller.
+  vec2 toEdge = min(centre, 1. - centre) * cell;
+  reach = min(reach * (.55 + .45 * soraRGHash(id + seed + 23.9)), min(toEdge.x, toEdge.y) / 1.3);
   float radius = life * reach, width = reach * (.12 + .18 * life);
-  float x = (r - radius) / width;
+  // Filtered across the crest by the pixel's footprint along the radius (a box f wide adds f^2 / 6 to the profile's
+  // w^2 and takes its slope down by (w / w')^3): on the grazing road a ring's arcs that run toward the eye stay sharp
+  // and those that face it blur, as a ring seen low does; nothing finer than a pixel is left to alias.
+  vec2 n = r > 1e-5 ? d / r : vec2(1., 0.);
+  float along = dot(fx, n) * dot(fx, n) + dot(fz, n) * dot(fz, n);
+  float wide = sqrt(width * width + along / 6.);
+  float x = (r - radius) / wide;
   // The splash takes a moment to open (no ring at full height on its first frame), then decays.
   float fade = smoothstep(0., .08, life) * (1. - life) * (1. - life) * fires;
   // Height bump exp(-x^2) moving outward, and a trailing trough: d/dr of A * x * exp(-x^2) form.
-  float dh = amplitude * fade * (1. - 2. * x * x) * exp(-x * x) / width;
-  return r > 1e-5 ? d / r * dh : vec2(0.);
+  float crest = fade * exp(-x * x), dh = amplitude * crest * (1. - 2. * x * x) * width * width / (wide * wide * wide);
+  // The ridge's share of the pixel: all of it on a ridge wider than the pixel, the ridge's width in the pixel's otherwise.
+  return r > 1e-5 ? vec3(n * dh, crest * width / wide) : vec3(0.);
 }
 
 /**
- * Rain rings on standing water (two scales), faded where the pixel cannot resolve them or the camera crosses them
- * within a frame (a ring is world-anchored: in motion it would flicker from place to place). .z: unresolved share.
+ * Rain rings on standing water (three scales): each filtered by the pixel's own footprint (fx, fz: one screen pixel
+ * across and one down, in world XZ; soraRGRingLayer), skipped where even its sharpest arcs are finer than the pixel,
+ * and faded where the camera crosses them within a frame (a ring is world-anchored: in motion it would flicker from
+ * place to place). .z: the unresolved share (the isotropic footprint's), which roughens the water. crest: the rings'
+ * ridges' share of the pixel (0-1), the glints' (the asphalt's soraRealGlint: a ridge's slopes sweep through every
+ * tilt, so some point of it mirrors each lamp).
  */
-vec3 soraRealRipples(vec2 xz, float footprint) {
+vec3 soraRealRipples(vec2 xz, float footprint, vec2 fx, vec2 fz, out float crest) {
   float rain = soraRealRain, gain = soraRealRippleGain;
+  crest = 0.;
   if (rain <= 0. || gain <= 0.) return vec3(0.);
-  float moving = max(footprint, length(soraRGTravel()));
+  float travel = length(soraRGTravel()), moving = max(footprint, travel), sharpest = min(length(fx), length(fz));
   float nearKeep = soraRGKeep(moving, .04), farKeep = soraRGKeep(moving, .07);
-  vec2 slope = vec2(0.);
-  // Small, sparse and brief: rings to 4.5 and 7 cm (each drop its own size, anywhere in its cell), gone in about
-  // a third of a second, in at most a third of the cells a period (none in a drizzle's first drops); the option scales
-  // their height.
-  if (nearKeep > 0.) slope += nearKeep * soraRGRingLayer(xz, .5, 3.7, 2.7, .002 * gain, rain * (.15 + .18 * rain), .045);
-  if (farKeep > 0.) slope += farKeep * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, 2.2, .0032 * gain, rain * (.12 + .15 * rain), .07);
-  return vec3(slope, gain * rain * (1. - .5 * (nearKeep + farKeep)));
+  float denseKeep = soraRGKeep(moving, .025) * soraRealDenseGain;
+  float nearOn = soraRGKeep(max(sharpest, travel), .04), farOn = soraRGKeep(max(sharpest, travel), .07);
+  float denseOn = soraRGKeep(max(sharpest, travel), .025) * soraRealDenseGain;
+  vec3 layers = vec3(0.);
+  // Rings to 4.5 and 7 cm (each drop its own size, anywhere in its cell), gone in about a third of a second, in at
+  // most a third of the cells a period (none in a drizzle's first drops); the option scales their height.
+  if (nearOn > 0.) layers += nearOn * soraRGRingLayer(xz, .5, 3.7, 2.7, .002 * gain, rain * (.15 + .18 * rain), .045, .15, fx, fz);
+  if (farOn > 0.) layers += farOn * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, 2.2, .0032 * gain, rain * (.12 + .15 * rain), .07, .15, fx, fz);
+  // Heavy rain's many small drops (option dense): rings of 1.4-2.5 cm in 8 cm cells (each drop in its cell's middle
+  // half), six in ten firing a period, each gone in .15 s (nine frames): the close road's points of light.
+  if (denseOn > 0.) layers += denseOn * soraRGRingLayer(xz + vec2(.37, .71), .08, 29.3, 6.7, .0025 * gain, .6 * rain, .025, .25, fx, fz);
+  crest = min(layers.z, 1.);
+  return vec3(layers.xy, gain * rain * (1. - (nearKeep + farKeep + denseKeep) / (2. + soraRealDenseGain)));
 }
+
+/** Without the ridges' share. */
+vec3 soraRealRipples(vec2 xz, float footprint, vec2 fx, vec2 fz) { float crest; return soraRealRipples(xz, footprint, fx, fz, crest); }
+
+/** The isotropic form (PIPELINE's reflection rays, NATURE's water): the footprint the same across and down. */
+vec3 soraRealRipples(vec2 xz, float footprint) { return soraRealRipples(xz, footprint, vec2(footprint, 0.), vec2(0., footprint)); }
 
 /** A speck-scale band kept to two pixels a wavelength (its mips filter it; past that it is roughness). */
 float soraRGSpeck(float footprint, float wavelength) { return 1. - smoothstep(.3, .55, footprint / wavelength); }
@@ -206,11 +237,13 @@ float soraRGSpeck(float footprint, float wavelength) { return 1. - smoothstep(.3
  * two from 4 cm cross-faded like mip levels (each world-anchored, so stationary), at a fixed slope of 1.6%: every lamp
  * column and tail-lamp track breaks into a stack of short dashes with dark gaps, a few pixels tall at any distance
  * (finer toward the horizon, a tyre's width at 10 m). No band is fixed at the 10-20 cm cell scale, so close up there
- * is nothing to fold a reflection into a net of loops. Each band fades by the footprint; in motion each is averaged
- * along the frame's travel (soraRGNoiseMoving), so the dashes smooth into the column instead of boiling.
+ * is nothing to fold a reflection into a net of loops. Each band fades by the footprint and is averaged along
+ * travel (m, world XZ; soraRGNoiseMoving): the two-argument form below passes the frame's (the ground's own, and
+ * PIPELINE's rays), so in motion the dashes smooth into the column instead of boiling; vec2(0.) gives the
+ * world-anchored film as it stands, for a caller that filters the motion its own way.
  */
-vec2 soraRealUndulationSlope(vec2 xz, float footprint) {
-  vec2 g = vec2(0.), travel = soraRGTravel();
+vec2 soraRealUndulationSlope(vec2 xz, float footprint, vec2 travel) {
+  vec2 g = vec2(0.);
   float grain = soraRGSpeck(footprint, .025), grit = soraRGSpeck(footprint, .016);
   float mid = soraRGKeep(footprint, .7), broad = soraRGKeep(footprint, 1.7);
   float fineLod = log2(max(footprint * 3., .04) / .04), fineK = floor(fineLod), fineT = fineLod - fineK;
@@ -231,6 +264,9 @@ vec2 soraRealUndulationSlope(vec2 xz, float footprint) {
   if (broad > 0.) g += soraRGNoiseMoving(xz / 1.7 + vec2(-51.6, 23.1), footprint / 1.7, travel / 1.7).yz * (.01 / 1.7) * broad;
   return g;
 }
+
+/** The film's slope as the ground shows it this frame: averaged along the camera's travel over the frame. */
+vec2 soraRealUndulationSlope(vec2 xz, float footprint) { return soraRealUndulationSlope(xz, footprint, soraRGTravel()); }
 
 /** The world-anchored basin field (0-1, low ground high) that standing water fills; metres-scale, stationary. */
 float soraRealBasin(vec2 xz, float footprint) {

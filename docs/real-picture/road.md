@@ -38,7 +38,11 @@ before.
   overlap, so the gloss alone tells them apart (the shared slope below). Far off, the share of the aggregate the water
   does not fill turns its tilts into roughness (the glints are the sparkle's, below). Gloss = 1 - roughness (x (1 - .6 metal)). F0 .04 dry, .02
   under water.
-- Albedo: damp bare aggregate x .72, under a film x .42, under standing water x .33; oil drip lines in the lane centres;
+- Albedo: damp bare aggregate x .72, under a film x `wetAlbedo` (.21; was .42: critique2 B1, the near wet road was a
+  lamp-lit brown sheet, median luma 62 at tokyo:0:0.95 against the target's 33; at .21 it is 40, at .14 31), under
+  standing water x .78 of that. The paint keeps .84 of its own under a film, so wet lines stand out more than dry
+  (paint against asphalt at 0:0.95 3.6 -> 5.3 times, 0:0.62 10 -> 17, 0:0.25 15 -> 25, the rainy dawn 3.3 -> 3.7;
+  the paint itself unchanged); oil drip lines in the lane centres;
   lighter polished tracks by day. Repairs: in some 31 m stretches a patch of newer (darker, or old and paler) asphalt
   over part of a lane with tar-sealed cut edges; in some 47 m stretches a crack sealed with tar wandering along a lane
   (tar: near-black, roughness .38 dry).
@@ -50,8 +54,14 @@ before.
   dark gaps a few pixels tall, finer toward the horizon, about a tyre's width at 10 m); and a slow wander, 4 and 10 mm
   over 0.7 and 1.7 m, slopes about half a percent, which bends whole streaks but never folds them. No band is fixed at
   the 10-20 cm cell scale: a fixed 9-22 cm band (round 26 m3c) folded the cars' reflections close up into a cellular
-  net of loops. Rain rings are small (to 4.5 and 7 cm, each drop its own size, anywhere in its cell), sparse (at most a
-  third of the cells a period) and brief (about 0.4 s)), exactly what PIPELINE's
+  net of loops. Rain rings: two sparse layers (to 4.5 and 7 cm, each drop its own size, anywhere in its cell, at most a
+  third of the cells a period, about 0.4 s) and, in heavy rain, a dense one (`dense`: 1.4-2.5 cm in 8 cm cells, each drop in
+  its cell's middle half, six in ten firing a period, each gone in .15 s, nine frames; a drop near its cell's edge
+  splashes smaller, so no ring is cut by its cell). Each ring is filtered by the pixel's footprint along its own radius (a box f wide adds f^2 / 6 to the
+  crest's w^2 and takes its slope down by (w / w')^3): on the grazing road a ring's arcs that run toward the eye stay
+  sharp and those facing it blur, as a ring seen low does, so the rings show close up instead of fading wherever the
+  pixel's long axis cannot hold them (the asphalt passes its footprint as two vectors; PIPELINE's rays, the covers and
+  NATURE's water the isotropic form)), exactly what PIPELINE's
   reflection pass computes from the gloss it reads back; plus the material's own 6 mm wheel-track ruts and the gutter's
   running water in rain (road-space slopes turned into world slopes with the screen Jacobians). Every band fades by the
   pixel's footprint before it can alias; the noise is the baked texture, read at the footprint's mip.
@@ -89,6 +99,16 @@ before.
   specular on the asphalt (lamps, shops, head lamps: the `soraRealPaintDirect` wrapper) takes that share over its mean
   (up to 4); where a pixel holds more tops than its mean they also rough the film's mirror (gloss down by up to .45),
   so reflections break into dashes. Not on paint, covers or standing water.
+- Glints (`glints`): where a second, coarser draw of the same stones (turned 48 degrees, 1.37 times the size) meets the
+  first, 1 in 16 of the close film is a tilted top; only a pixel mostly on one glints (smoothstep(.35, .8) of the
+  joint share), so they are sparse points, not a glitter, and a pixel holding many tops (far off, or moving) averages to
+  none. Each lamp reaches them through a lobe of roughness .2 (wider than the film's), 8 times the film's reflectance,
+  in the same light wrapper: a lamp's mirror column breaks into points with a few about it. World-anchored, filtered
+  like the sparkle (in motion along the travel too). The rain rings' ridges glint through the same lobe, on the film
+  and on standing water: `soraRealRipples` also returns each ridge's share of the pixel (all of a ridge wider than the
+  pixel, its width over the pixel's otherwise; by the ring's fade), at 3 times a top's (`ridges`: water's ridges are
+  smoother mirrors than stone), so arcs of points come and go round each drop where a lamp is in reach. Filtering a ring's slope alone left the dense rings invisible: averaged over a pixel a
+  ridge's tilt is a few degrees, while its slopes in fact sweep through every tilt and so mirror any lamp in reach.
 - Manhole covers (in 42% of 23 m stretches, in a lane) and drain grates (70% of 15 m stretches, each side, at the kerb)
   from the generated decals, looked up with explicit gradients.
 
@@ -112,8 +132,10 @@ beads on the rest; gloss .45 x (1 - roughness) up, .2 x on the faces toward the 
 as a false colour), `paintRetro` (3) and
 `paintGlow` (.5): the paint's glass beads and its sky-glow floor (0 and 0 for the A/B); `sparkle` (1, 0-1) and `fine`
 (1): the stones' glints and the fine break-up band (0 skips their fetches; `fine` sets the shared
-`soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it); `motion` (1, 0-1; 0 ignores the travel,
-the A/B's before).
+`soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it); `motion` (1, 0-1: the shutter, as a share
+of a 60 Hz frame; 0 ignores the travel, the A/B's before); `wetAlbedo` (.21), `dense` (1, 0-1), `glints` (1: the tops' and the ridges', 0
+skips the second facet fetch) and `ridges` (3: a ring's ridge against a glinting top; 1 barely showed, 6 read as
+glitter).
 
 ## Contracts
 
@@ -137,3 +159,11 @@ the A/B's before).
 - `realGroundUniforms.soraRealTravel` is the paving joints' own `soraPavingTravel` uniform object (per 30 Hz tick, set
   by world.ts each frame); every program that shares the ground uniforms (the materials, PIPELINE's reflection pass,
   CARS's streaks, NATURE's water) reads it with them.
+- The film's slope comes in two forms: `soraRealUndulationSlope(xz, footprint)` is the travel-averaged one the
+  ground itself draws (in motion each band is averaged over the frame's travel); callers that want the world-anchored
+  pattern as it lies, whatever the camera does (CARS's tail tracks), call the 3-arg form with no travel,
+  `soraRealUndulationSlope(xz, footprint, vec2(0.))`, the film at rest. Standing still on the grid the travel is
+  exactly zero (`soraPavingTravel` 0 from world.ts), so the two forms agree there.
+- `soraRealRipples(xz, footprint)` (2-arg, isotropic) stays for NATURE's water and the reflection pass; the asphalt
+  calls the 5-arg form with the screen derivatives of world xz, which filters each ring along its own radius, and
+  takes the ridges' share (`out float crest`) for its glints; the 4-arg form drops the share.
