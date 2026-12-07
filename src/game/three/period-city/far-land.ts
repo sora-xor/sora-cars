@@ -3,6 +3,8 @@ import { ART_SHORT_SIDE } from '../pixel-art/grid';
 import { hashInts, seeded } from './layout';
 import { cityGroundLights } from './materials';
 import type { PeriodDistant } from './skyline';
+import { isRealPicture } from '../graphics';
+import { realFarLand } from '../real/light-farland';
 
 /**
  * A route's land out to the horizon, for the views over a basin from a hill climb (Nara from Wakakusa-yama).
@@ -491,6 +493,8 @@ export class FarLand {
       ridge.w = THREE.MathUtils.lerp(ridge.w, 1, dusk);
       this.uniforms.farSnow.value.lerp(this.snow.dusk, dusk);
     }
+    // Round 26: the real picture lights and hazes the land with its own air, not the repaints' violet (LIGHT).
+    if (isRealPicture()) realFarLand(this.uniforms);
   }
 
   dispose(): void {

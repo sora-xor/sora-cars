@@ -9,6 +9,7 @@ import { RealStars } from './light-stars';
 import { StaticShadowCasters } from './light-casters';
 import { installSkyView, SkyView } from './light-skyview';
 import { installRealFog, RealFog, realFogInstalled, realFogUniforms } from './light-fog';
+import { realFarLandOn } from './light-farland';
 import { isRealPicture } from '../graphics';
 import { giFade, worldGi } from '../world-gi';
 import { setSignGlow, setWindowLights } from '../scenery';
@@ -120,6 +121,8 @@ export const lightOptions = realOptions('light', {
    * the away colour's luminance (the low sun's own disc and aureole stay the sky's).
    */
   hazePhase: 0.7, hazeToward: 3,
+  /** The far land (period-city/far-land.ts) in the real air and light (real/light-farland.ts; 0 the repaints' paint, A/B). */
+  farLand: 1,
   /** The sun's disc as drawn (scene-linear before exposure: a sensor's clip; 0 the physical disc, A/B). */
   sunDisc: SUN_CAP,
 });
@@ -308,6 +311,7 @@ export class RealLighting {
     const toward = this.sky.horizon(frame, true), awayLum = luminance(horizon), towardLum = luminance(toward);
     const cap = towardLum > 0 ? Math.min(1, Math.max(o.hazeToward, 1) * awayLum / towardLum) : 0;
     realFogUniforms.soraFogToward.value.set(toward[0] * cap, toward[1] * cap, toward[2] * cap, o.hazePhase > 0 ? 1 : 0);
+    realFarLandOn.value = o.farLand > 0;
     realFogUniforms.soraFogLight.value.set(this.skyDirection.x, this.skyDirection.y, this.skyDirection.z, Math.min(Math.max(o.hazePhase, 0), .95));
 
     // Street lamps: one fixture, one radiance. The pool (analytic field), the bounce, the halo all scale from it.
