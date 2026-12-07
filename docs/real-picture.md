@@ -112,7 +112,9 @@ Against the target photograph (night rain, Tokyo):
 - **The street.** Guard rails line both kerbs past the shops, every shop spills the same honey colour, and the office
   floors above the lobby at `tokyo:0:0.62` show ceiling lights but no furniture.
 - **The cars.** Rain beads can pop when their lattice changes size with distance, and the lamps' warm edge can light
-  cabin cells through the glass.
+  cabin cells through the glass. The plate is as bright as the target's beside the boot but a cooler white
+  (199,197,185 against 215,197,175). The body's night tone was judged on the stock hatch in nine paints at
+  `tokyo:0:0.95`; the other five bodies were not captured.
 
 Daylight:
 
