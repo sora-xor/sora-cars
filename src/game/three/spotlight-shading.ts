@@ -75,12 +75,14 @@ export function installSpotlightEarlyOut(renderer: THREE.WebGLRenderer): void {
   };
   decorators.set(renderer, decorate);
   const renderBufferDirect = renderer.renderBufferDirect;
-  renderer.renderBufferDirect = function (...args) {
+  renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
     // This public entry point precedes Three's program selection. Decorating
     // once here also covers asynchronously loaded and newly created materials,
     // without traversing the scene again or editing global ShaderChunk state.
-    decorate(args[3]);
-    return renderBufferDirect.apply(this, args);
+    // It runs for every draw (about 1,000 a race frame with the shadow and
+    // probe passes): fixed parameters and a direct call, no rest array and apply.
+    if ((material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && !materials.has(material)) decorate(material);
+    return renderBufferDirect.call(this, camera, scene, geometry, material, object, group);
   };
 }
 
