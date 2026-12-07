@@ -51,6 +51,24 @@ export const REAL_ROAD_DEFAULTS = {
    * and tail-lamp track into short dashes (road-glsl.ts soraRealUndulationSlope; PIPELINE's reflections take it too).
    */
   fine: 1,
+  /**
+   * The asphalt's albedo kept under a complete film (water fills the pores; the share in between follows the film):
+   * wet asphalt is near black, so the lamps' pools light it little and its reflections and glints carry the light.
+   * The paint darkens far less (.84), so the lines stand out more when wet.
+   */
+  wetAlbedo: .21,
+  /** Heavy rain's dense small rings on the water (0 off, 1 authored; road-glsl.ts soraRealRipples). */
+  dense: 1,
+  /**
+   * Glints on the film (0 off, 1 authored): a sparse population of the aggregate's tops (1 in 16 close up), each a
+   * small mirror tilted at random, catching the lamps in a lobe much wider than the film's own; world-anchored.
+   */
+  glints: 1,
+  /**
+   * The rain rings' ridges' glints against a glinting top's (a ridge wholly in the pixel; 0 off): water's ridges are
+   * smoother mirrors than stone, so 3 (round 26 sw6: 1 barely showed, 6 read as glitter).
+   */
+  ridges: 3,
   /** 1: in motion every band is averaged along the camera's travel over a frame (0 ignores the travel, for A/B). */
   motion: 1,
   /** Extra wetness (−1 … 1) on top of the game's, for A/B captures. */
@@ -62,6 +80,8 @@ export type RealRoadOptions = typeof REAL_ROAD_DEFAULTS;
 
 /** The glinting stones: one in four 7 mm cells (a 512-cell tile, 3.58 m), as the sparkle's base level. */
 const FACET_CELLS = 512, FACET_SIZE = .007, FACET_SHARE = .25;
+/** A glinting top's light against the film's own lobe (option glints scales it). */
+const GLINT_GAIN = 8;
 /**
  * The aggregate's glinting stones as a white-noise mask (1 in FACET_SHARE of the cells), mipmapped: a pixel's filtered
  * read is the share of glinting stones in its own footprint, whose spread narrows as the footprint takes in more
@@ -91,6 +111,9 @@ const asphaltUniforms = {
   soraRealPaintRetro: { value: REAL_ROAD_DEFAULTS.paintRetro },
   soraRealPaintGlow: { value: REAL_ROAD_DEFAULTS.paintGlow },
   soraRealSparkleGain: { value: REAL_ROAD_DEFAULTS.sparkle },
+  soraRealWetAlbedo: { value: REAL_ROAD_DEFAULTS.wetAlbedo },
+  soraRealGlintGain: { value: REAL_ROAD_DEFAULTS.glints },
+  soraRealRidgeGlint: { value: REAL_ROAD_DEFAULTS.ridges },
   /** Made on first real use (decorateRealAsphalt): the pixel and clean pictures never build it. */
   soraRealFacets: { value: null as THREE.DataTexture | null },
 };
@@ -120,7 +143,11 @@ export function realRoadOptions(): RealRoadOptions {
     realGroundUniforms.soraRealPuddleGain.value = values.puddles;
     realGroundUniforms.soraRealRippleGain.value = values.ripples;
     realGroundUniforms.soraRealFineGain.value = Math.max(0, values.fine);
+    realGroundUniforms.soraRealDenseGain.value = Math.max(0, Math.min(1, values.dense));
     realGroundUniforms.soraRealMotion.value = Math.max(0, Math.min(1, values.motion));
+    asphaltUniforms.soraRealWetAlbedo.value = Math.max(0, values.wetAlbedo);
+    asphaltUniforms.soraRealGlintGain.value = Math.max(0, values.glints);
+    asphaltUniforms.soraRealRidgeGlint.value = Math.max(0, values.ridges);
     asphaltUniforms.soraRealFilm.value = values.film;
     asphaltUniforms.soraRealAlbedo.value = values.albedo;
     asphaltUniforms.soraRealFilmF0.value = values.filmF0;
@@ -237,8 +264,13 @@ float soraRealPaintMask = 0.;
 vec3 soraRealRetro = vec3(0.);
 uniform sampler2D soraRealFacets;
 uniform float soraRealSparkleGain;
+uniform float soraRealWetAlbedo;
+uniform float soraRealGlintGain;
+uniform float soraRealRidgeGlint;
 /** The stones' glint here (1 where there is none to add: paint, standing water); scales the lamps' specular. */
 float soraRealSparkle = 1.;
+/** The tilted stone tops' glints here (0 none): their wide lobe's share of each lamp (soraRealPaintDirect). */
+float soraRealGlint = 0.;
 /**
  * The facets' share in a pixel's footprint (uv in facet cells / 512; travel the frame's, in the same units): standing,
  * the implicit footprint; moving, the footprint reaches along the travel too (textureGrad), so a stone the camera
@@ -260,7 +292,7 @@ float soraRealFacetShare(vec2 uv, vec2 travel) {
  * paint's glass beads: light returned toward its source in a lobe about 4 degrees wide, so a lane line ahead lights up
  * in the player's head lamps and toward a lamp behind the camera, and the asphalt beside it does not. The observation
  * angle is the one between the light and the eye seen from the paint. The asphalt's specular from each light takes
- * the stones' sparkle (soraRealSparkle). Inserted before main, after any earlier wrapper.
+ * the stones' sparkle (soraRealSparkle) and their glints (soraRealGlint). Inserted before main, after any earlier wrapper.
  */
 const PAINT_RETRO = /* glsl */ `
 void soraRealPaintDirect(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal,
@@ -269,6 +301,14 @@ void soraRealPaintDirect(const in IncidentLight directLight, const in vec3 geome
   vec3 specularBefore = reflectedLight.directSpecular;
   RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
   reflectedLight.directSpecular = specularBefore + (reflectedLight.directSpecular - specularBefore) * soraRealSparkle;
+  // The glinting stone tops: small mirrors tilted a little at random (a lobe of roughness .2 about the surface, wider
+  // than the film's), so a lamp's mirror column breaks into points with a few points about it.
+  if (soraRealGlint > 0.) {
+    PhysicalMaterial glintFacets = material;
+    glintFacets.roughness = .2;
+    reflectedLight.directSpecular += soraRealGlint * saturate(dot(geometryNormal, directLight.direction)) * directLight.color
+      * BRDF_GGX(directLight.direction, geometryViewDir, geometryNormal, glintFacets);
+  }
   if (soraRealPaintMask > 0. && dot(geometryNormal, directLight.direction) > 0.) {
     float observed = 2. * max(1. - dot(directLight.direction, geometryViewDir), 0.);
     reflectedLight.directDiffuse += soraRealRetro * (soraRealPaintRetro * exp(-observed / (2. * .07 * .07))) * directLight.color;
@@ -323,6 +363,8 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
     {
       vec3 sW = soraRealWorld;
       float sFoot = max(length(dFdx(sW)), length(dFdy(sW)));
+      // The footprint as two vectors (a pixel across, a pixel down; world XZ) for the rain rings' own filter.
+      vec2 sFx2 = dFdx(sW.xz), sFz2 = dFdy(sW.xz);
       float sHalf = soraRealRoad.z, sAcross = abs(soraRealRoad.x), sAlong = soraRealRoad.y;
       // Two lanes a side (as the paint): the centre line at .08 m, the divider at .48 of the half width.
       float sLane1 = .5 * (.08 + .48 * sHalf), sLane2 = .5 * (.48 + .945) * sHalf;
@@ -370,7 +412,8 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // undulations give is taken from the final gloss below (soraRealWaterSlope), as PIPELINE's reflections take it.
       vec3 sRings = vec3(0.);
       vec2 sSlope = vec2(0.);
-      if (sCover > 0.) sRings = soraRealRipples(sW.xz, sFoot);
+      float sCrest = 0.;
+      if (sCover > 0.) sRings = soraRealRipples(sW.xz, sFoot, sFx2, sFz2, sCrest);
       // Road-space relief to world slopes: the screen Jacobians give road metres to world metres (a rotation).
       {
         mat2 sJw = mat2(dFdx(sW.xz), dFdy(sW.xz)), sJr = mat2(dFdx(soraRealRoad.xy), dFdy(soraRealRoad.xy));
@@ -495,7 +538,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       soraRealRetro = sPaintColour * (sMarked * mix(1., .7, sCover) / .62);
       // Paint stands 2-3 mm proud: standing water parts round it and its film is thinner and rougher.
       sPool *= 1. - .85 * sMarked;
-      sAlbedo = mix(sAlbedo * mix(1., .42, sCover) * mix(1., .78, sPool), sPaintColour * mix(1., .84, sCover), sMarked);
+      sAlbedo = mix(sAlbedo * mix(1., soraRealWetAlbedo, sCover) * mix(1., .78, sPool), sPaintColour * mix(1., .84, sCover), sMarked);
       float sRough = mix(mix(sDry, sFilmRough, sCover), sPoolRough, sPool);
       sRough = mix(sRough, mix(.55, .3, sCover), sMarked);
       float sMetal = 0.;
@@ -553,15 +596,26 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // anisotropy filtered, world-anchored: stationary, unaliased): pin-point glints and gaps close up, evening out
       // with distance. Where a pixel holds more tops than its mean they glint in the lamps and rough the film's
       // mirror (the gloss below), so a reflection breaks into dashes. Not on paint or standing water.
-      // (The option at 0 skips the fetch: a uniform branch, so the implicit derivatives hold.)
+      // (The options at 0 skip the fetches: uniform branches, so the implicit derivatives hold.)
       float sStones = 1.;
       vec2 sTravel = soraRGTravel() * ${(1 / (FACET_CELLS * FACET_SIZE)).toFixed(6)};
-      if (soraRealSparkleGain > 0.) {
+      if (soraRealSparkleGain + soraRealGlintGain > 0.) {
         mat2 sTurn = mat2(.921, .391, -.391, .921);
         sStones = soraRealFacetShare(sTurn * sW.xz * ${(1 / (FACET_CELLS * FACET_SIZE)).toFixed(6)}, sTurn * sTravel) * ${(1 / FACET_SHARE).toFixed(2)};
       }
       float sBare = soraRealSparkleGain * (1. - sPool) * (1. - sMarked);
       soraRealSparkle = mix(1., min(sStones, 4.), sBare);
+      // Glints: where a second, coarser draw of the tops (turned 48 degrees, 1.37 times the size) meets the first, 1 in
+      // 16 of the close film is a tilted top; only a pixel mostly on one glints (sparse points, not a glitter), and a
+      // pixel holding many tops (far off, or moving) averages to none. The rain rings' ridges glint alike, on the film
+      // and on standing water (their share of the pixel, sCrest): arcs of points round each drop where a lamp is in reach.
+      if (soraRealGlintGain > 0.) {
+        mat2 sTurn = mat2(.669, -.743, .743, .669);
+        float sTops = sStones * soraRealFacetShare(sTurn * sW.xz * ${(1 / (FACET_CELLS * FACET_SIZE * 1.37)).toFixed(6)} + vec2(.31, .77),
+          sTurn * sTravel / 1.37) * ${(1 / FACET_SHARE).toFixed(2)};
+        soraRealGlint = soraRealGlintGain * ${GLINT_GAIN.toFixed(1)} * (smoothstep(.35, .8, sTops / 16.) * sCover * (1. - sPool)
+          + soraRealRidgeGlint * sCrest * max(sCover, sPool)) * (1. - sMarked);
+      }
 
       // Far off, the aggregate's tilts are finer than a pixel: they become roughness (Toksvig-like), not sparkle.
       // Water fills the aggregate (the share flattened below); only the exposed share's tilts become roughness.

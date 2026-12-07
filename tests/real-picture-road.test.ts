@@ -280,9 +280,11 @@ test('the wet asphalt sparkles and its film breaks into dashes at the pixel\'s o
   configureReal('road', { fine: 1, sparkle: 1 });
 
   // Rain rings: small (4.5 and 7 cm), in at most a third of the cells, about 0.4 s, anywhere in their cell.
-  assert.ok(REAL_GROUND_GLSL.includes('soraRGRingLayer(xz, .5, 3.7, 2.7, .002 * gain, rain * (.15 + .18 * rain), .045)'));
-  assert.ok(REAL_GROUND_GLSL.includes('soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, 2.2, .0032 * gain, rain * (.12 + .15 * rain), .07)'));
-  assert.ok(REAL_GROUND_GLSL.includes('vec2 centre = .15 + .7 * vec2('));
+  assert.ok(REAL_GROUND_GLSL.includes('soraRGRingLayer(xz, .5, 3.7, 2.7, .002 * gain, rain * (.15 + .18 * rain), .045, .15, fx, fz)'));
+  assert.ok(REAL_GROUND_GLSL.includes('soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, 2.2, .0032 * gain, rain * (.12 + .15 * rain), .07, .15, fx, fz)'));
+  assert.ok(REAL_GROUND_GLSL.includes('vec2 centre = margin + (1. - 2. * margin) * vec2('));
+  // Their rings stay inside the cell with room to spare (the edge cap never binds): 1.3 reach under .15 of the cell.
+  for (const [cell, reach] of [[.5, .045], [.9, .07]] as const) assert.ok(1.3 * reach <= .15 * cell, `cell ${cell}`);
 });
 
 test('the road and the rails follow the picture course by course, both ways (a Settings switch mixes nothing)', () => {
@@ -338,6 +340,76 @@ test('a damp road keeps a few wet patches, not a mirror; a soaked one films ever
   assert.equal(share(.85), 1, 'Tokyo\'s damp default films everywhere');
 });
 
+test('wet asphalt is near black under its film, the paint far less so; heavy rain rings it densely; tops glint', () => {
+  // The diffuse under a complete film: wet asphalt keeps a small share of its albedo, the paint most of its own.
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const f = shader.fragmentShader;
+  assert.ok(f.includes('sAlbedo = mix(sAlbedo * mix(1., soraRealWetAlbedo, sCover) * mix(1., .78, sPool), sPaintColour * mix(1., .84, sCover), sMarked);'));
+  assert.ok(.84 / REAL_ROAD_DEFAULTS.wetAlbedo >= 3, 'wet, the lines stand out at least three times more than dry');
+  assert.equal(shader.uniforms.soraRealWetAlbedo.value, REAL_ROAD_DEFAULTS.wetAlbedo);
+
+  // Dense small rings in heavy rain: 8 cm cells, six in ten firing, nine frames each, 1.4-2.5 cm, behind the same keeps.
+  assert.ok(REAL_GROUND_GLSL.includes('float denseOn = soraRGKeep(max(sharpest, travel), .025) * soraRealDenseGain;'));
+  assert.ok(REAL_GROUND_GLSL.includes('layers += denseOn * soraRGRingLayer(xz + vec2(.37, .71), .08, 29.3, 6.7, .0025 * gain, .6 * rain, .025, .25, fx, fz);'));
+  // Each drop in its cell's middle half: the edge cap (its distance to the edge over 1.3) leaves at least 1.5 cm.
+  assert.ok(.25 * .08 / 1.3 >= .015 && .025 * .55 >= .0135, 'dense rings reach 1.4-2.5 cm');
+  // Each ring filtered by the pixel's footprint along its radius (a box adds f^2 / 6 to w^2; slope x (w / w')^3), so
+  // on the grazing road its arcs toward the eye stay sharp and those facing it blur; the asphalt passes its footprint
+  // as two vectors, PIPELINE and NATURE the isotropic form.
+  assert.ok(REAL_GROUND_GLSL.includes('float wide = sqrt(width * width + along / 6.);'));
+  assert.ok(REAL_GROUND_GLSL.includes('* width * width / (wide * wide * wide);'));
+  assert.ok(REAL_GROUND_GLSL.includes('vec3 soraRealRipples(vec2 xz, float footprint) { return soraRealRipples(xz, footprint, vec2(footprint, 0.), vec2(0., footprint)); }'));
+  assert.ok(f.includes('sRings = soraRealRipples(sW.xz, sFoot, sFx2, sFz2, sCrest);') && f.includes('vec2 sFx2 = dFdx(sW.xz), sFz2 = dFdy(sW.xz);'));
+  // The ridges' share of the pixel comes back with the slope (all of a ridge wider than the pixel, its width otherwise).
+  assert.ok(REAL_GROUND_GLSL.includes('vec3 soraRealRipples(vec2 xz, float footprint, vec2 fx, vec2 fz, out float crest) {'));
+  assert.ok(REAL_GROUND_GLSL.includes('return r > 1e-5 ? vec3(n * dh, crest * width / wide) : vec3(0.);'));
+  assert.ok(REAL_GROUND_GLSL.includes('crest = min(layers.z, 1.);'));
+  assert.ok(REAL_GROUND_GLSL.includes('vec3 soraRealRipples(vec2 xz, float footprint, vec2 fx, vec2 fz) { float crest; return soraRealRipples(xz, footprint, fx, fz, crest); }'));
+  // The filter keeps a ring's slope integral (energy) to within the Gaussian model: the blurred peak falls as (w / w')^3.
+  const peak = (w: number, f: number) => { const wide = Math.sqrt(w * w + f * f / 6); return w * w / wide ** 3; };
+  assert.ok(Math.abs(peak(.005, 0) - 1 / .005) < 1e-9 && peak(.005, .024) < .15 * peak(.005, 0), 'a crest a pixel cannot hold fades');
+  assert.ok(REAL_GROUND_GLSL.includes('reach = min(reach * (.55 + .45 * soraRGHash(id + seed + 23.9)), min(toEdge.x, toEdge.y) / 1.3);'),
+    'a drop near its cell edge splashes smaller: no ring is cut by its cell');
+  assert.ok(60 / 6.7 >= 3, 'each ring lives at least three 60 Hz frames (a one-frame life reads as static)');
+  // With the dense layer off the unresolved share is the two-layer one.
+  assert.ok(REAL_GROUND_GLSL.includes('(1. - (nearKeep + farKeep + denseKeep) / (2. + soraRealDenseGain))'));
+
+  // Glints: two draws of the stones (the sparkle's, and one turned 48 degrees at 1.37 times the size) meet in 1 of 16
+  // close-up cells; a pixel's share over its mean, less one, over 15: 1 on a tilted top close up, 0 once averaged.
+  const facets = createFacetTexture(), data = facets.image.data as Uint8Array, size = facets.image.width;
+  const at = (u: number, v: number) => data[(((Math.floor(v) % size) + size) % size) * size + (((Math.floor(u) % size) + size) % size)]! > 0 ? 1 : 0;
+  let both = 0, samples = 0;
+  for (let i = 0; i < 200000; i++) {
+    const x = (i * 0.6180339887 % 1) * 40, z = (i * 0.7548776662 % 1) * 40, k = 1 / (512 * .007);
+    const u1 = (.921 * x - .391 * z) * k * size, v1 = (.391 * x + .921 * z) * k * size;
+    const u2 = ((.669 * x + .743 * z) * k / 1.37 + .31) * size, v2 = ((-.743 * x + .669 * z) * k / 1.37 + .77) * size;
+    both += at(u1, v1) * at(u2, v2); samples++;
+  }
+  assert.ok(Math.abs(both / samples - 1 / 16) < .006, `glinting share ${both / samples}`);
+  assert.ok(/float sTops = sStones \* soraRealFacetShare\(sTurn \* sW\.xz \* [\d.]+ \+ vec2\(\.31, \.77\),\s+sTurn \* sTravel \/ 1\.37\)/.test(f), 'world-anchored, travel-aware');
+  assert.ok(/soraRealGlint = soraRealGlintGain \* 8\.0 \* \(smoothstep\(\.35, \.8, sTops \/ 16\.\) \* sCover \* \(1\. - sPool\)\s+\+ soraRealRidgeGlint \* sCrest \* max\(sCover, sPool\)\) \* \(1\. - sMarked\);/.test(f),
+    'sparse points: the tops only on the film, the rings\' ridges on film and standing water; never on dry stone or paint');
+  const glint = f.indexOf('soraRealGlint = soraRealGlintGain');
+  assert.ok(glint > f.indexOf('float sMarked = max(sPaint, sYellow);') && glint < f.indexOf('#include <lights_fragment_begin>'));
+  // In the light wrapper: each lamp through a lobe wider than the film's (roughness .2) of the same film reflectance.
+  const wrapper = f.slice(f.indexOf('void soraRealPaintDirect('), f.indexOf('void main() {'));
+  assert.ok(wrapper.includes('glintFacets.roughness = .2;'));
+  assert.ok(wrapper.includes('BRDF_GGX(directLight.direction, geometryViewDir, geometryNormal, glintFacets)'));
+  realRoadOptions();
+  configureReal('road', { dense: 2, glints: 0 });
+  assert.equal(realGroundUniforms.soraRealDenseGain.value, 1, 'clamped to 0-1');
+  assert.equal(shader.uniforms.soraRealGlintGain.value, 0);
+  // A ring's ridge glints at 3 times a top (water is the smoother mirror); never below 0.
+  assert.equal(shader.uniforms.soraRealRidgeGlint.value, REAL_ROAD_DEFAULTS.ridges);
+  assert.equal(REAL_ROAD_DEFAULTS.ridges, 3);
+  configureReal('road', { ridges: -1 });
+  assert.equal(shader.uniforms.soraRealRidgeGlint.value, 0);
+  configureReal('road', { dense: 1, glints: 1, ridges: REAL_ROAD_DEFAULTS.ridges });
+});
+
 test('in motion every ground band is averaged along the frame\'s travel; standing, nothing changes', () => {
   // The travel is the paving joints' own uniform (world.ts sets it each tick's worth): one object, no copy to forget.
   assert.equal(realGroundUniforms.soraRealTravel, pavingUniforms.soraPavingTravel);
@@ -350,6 +422,10 @@ test('in motion every ground band is averaged along the frame\'s travel; standin
   // Every band of the film's slope reads through it, its travel scaled exactly as its position.
   const undulation = REAL_GROUND_GLSL.slice(REAL_GROUND_GLSL.indexOf('vec2 soraRealUndulationSlope('), REAL_GROUND_GLSL.indexOf('float soraRealBasin('));
   assert.ok(!undulation.includes('soraRGNoiseTex('), 'no band reads the noise standing only');
+  // The ground (and PIPELINE's rays, through the slope) take the frame's travel; a caller that wants the world-anchored
+  // film as it stands (CARS's streak filters its own motion) passes vec2(0.).
+  assert.ok(REAL_GROUND_GLSL.includes('vec2 soraRealUndulationSlope(vec2 xz, float footprint, vec2 travel) {'));
+  assert.ok(REAL_GROUND_GLSL.includes('vec2 soraRealUndulationSlope(vec2 xz, float footprint) { return soraRealUndulationSlope(xz, footprint, soraRGTravel()); }'));
   const reads = [...undulation.matchAll(/soraRGNoiseMoving\(([^;]+?)\)\.yz/g)].map(m => m[1]!);
   assert.equal(reads.length, 6, 'fine x2, grain, grit, mid, broad');
   for (const read of reads) {
@@ -357,7 +433,8 @@ test('in motion every ground band is averaged along the frame\'s travel; standin
     assert.ok(scale && read.includes(`footprint / ${scale}`) && read.includes(`travel / ${scale}`), read);
   }
   // Rings: world-anchored too, faded once a frame's travel nears their size (their slope becomes roughness).
-  assert.ok(REAL_GROUND_GLSL.includes('float moving = max(footprint, length(soraRGTravel()));'));
+  assert.ok(REAL_GROUND_GLSL.includes('float travel = length(soraRGTravel()), moving = max(footprint, travel), sharpest = min(length(fx), length(fz));'));
+  assert.ok(REAL_GROUND_GLSL.includes('float nearOn = soraRGKeep(max(sharpest, travel), .04), farOn = soraRGKeep(max(sharpest, travel), .07);'));
   assert.ok(REAL_GROUND_GLSL.includes('float nearKeep = soraRGKeep(moving, .04), farKeep = soraRGKeep(moving, .07);'));
   // The stones' sparkle and the gutter's flow on the asphalt alike; standing, the implicit read as before.
   const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
