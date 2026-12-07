@@ -66,14 +66,17 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   and day draw as before). A pale livery's painted body takes `bodyLift` (2.15) x the night lift and a warmth
   (`bodyWarm` 2: red up and blue down at the same luminance); its rain beads take the same lift. The share is set by
   how pale the livery is (`paleLivery`, linear luminance .25 to .6) and how unsaturated the cell is, so a deep red
-  keeps today's paint and the roof emblem keeps its red. The plate's background takes `plateLift` (.21) x the night
-  lift and sits just under the boot. The rear glass's dark pane takes `paneLift` (1), and the lit lens's red cells
+  keeps today's paint and the roof emblem keeps its red. Only a warm paint takes the warmth (`warmLivery`, linear red
+  over blue: cream, pearl, beige, champagne, pink); a silver, sky blue or mint car takes the light and keeps its
+  colour (warmed, all three read as cream: output/r26/fix/cars/body/lineup/sheet-lineup-rows.png). The plate's
+  background takes `plateLift` (.27) x the night lift and sits just under the boot. The rear glass's dark pane takes `paneLift` (1), and the lit lens's red cells
   round the bulbs darken by `lensDeep` (0) x the night. The lettering, the plate's border, the glass's catches and
   the club strip keep the body's lift. Codex critique 3 D proposed the plate, pane and lens shares. At
   tokyo:0:0.95 they alone took the plate from 245 down to 209 at most and left the boot at 140, against the target's
   boot 197 and plate 199. Round 26's body experiment set the defaults (output/r26/fix/cars/body/adopt: before, after
   and target sheets). The cream boot's luma went from 144 / 133 / 117 to 202 / 194 / 181 at tokyo:0:0.95 / 0.25 /
-  0.62; the target's boot is 197. The plate went from 245 to 178. The red rival's boot (169,49,50), the lenses, the
+  0.62; the target's boot is 197. The plate went from 245 to 196 (the trial's .21 gave a dull grey-green 178; .33
+  out-shone the boot at 208). The red rival's boot (169,49,50), the lenses, the
   glass and the emblem kept their colours, and tokyo:1:0.9 and nara-1986:0:0.5 by day stay within the frame's grain.
   All five are live options; `bodyLift` 1, `bodyWarm` 0 and `plateLift` 1 give the look from before.
 - **Lamps.** Rear-lens cells (car feature 1) keep the colour the finish drew (deep red housings, one or two hot bulb

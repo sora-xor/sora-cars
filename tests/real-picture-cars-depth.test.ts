@@ -235,14 +235,14 @@ test('the painted body, the plate\'s background, the glass\'s dark pane and the 
     emblem: cell(9, 0, [.7, .12, .14], [0, .6, 0]),
   };
   const cells = Object.values(parts), depths = [10, 0, 0, 0, 0, 0, 0, 0];
-  const night = { layerLift: [3], layerBeads: [0, 0, .03, 0], layerPale: [1, 0, 0, 0, 0, 0, 0, 0] };
+  const night = { layerLift: [3], layerBeads: [0, 0, .03, 0], layerPale: [1, 0, 0, 0, 0, 0, 0, 0], layerWarm: [1, 0, 0, 0, 0, 0, 0, 0] };
   const today = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerPartLift: [1, 1, 0] })).colour;
   const proposal = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerPartLift: [1 / 3, 1 / 3, .2], layerBody: [1.5, 1.1, 1, .75] })).colour;
   const ratio = (part: Cell, channel = 0) => proposal[part.x * 4 + channel]! / today[part.x * 4 + channel]!;
   // The defaults (round 26's body experiment): a pale body brighter and warmer at full night, the plate's background
   // just under it, the dark pane at the body's old lift and the lens as finished.
   assert.deepEqual([CARS_DEFAULTS.bodyLift, CARS_DEFAULTS.bodyWarm, CARS_DEFAULTS.plateLift, CARS_DEFAULTS.paneLift, CARS_DEFAULTS.lensDeep],
-    [2.15, 2, .21, 1, 0]);
+    [2.15, 2, .27, 1, 0]);
   const near = (a: number, b: number, name: string) => assert.ok(Math.abs(a - b) < 1e-3, `${name}: ${a} against ${b}`);
   near(ratio(parts.plate), 1 / 3, 'the plate\'s background at its finished colour');
   near(ratio(parts.pane), 1 / 3, 'the dark pane at its finished colour');
@@ -253,6 +253,10 @@ test('the painted body, the plate\'s background, the glass\'s dark pane and the 
   const deep = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerPale: [0, 0, 0, 0, 0, 0, 0, 0],
     layerPartLift: [1, 1, 0], layerBody: [1.5, 1.1, 1, .75] })).colour;
   near(deep[parts.body.x * 4]! / today[parts.body.x * 4]!, 1, 'a deep livery\'s body');
+  // A pale but cool paint (silver, sky blue, mint) takes the light and keeps its own colour: warmed it read as cream.
+  const cool = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerWarm: [0, 0, 0, 0, 0, 0, 0, 0],
+    layerPartLift: [1, 1, 0], layerBody: [1.5, 1.1, 1, .75] })).colour;
+  for (const channel of [0, 1, 2]) near(cool[parts.body.x * 4 + channel]! / today[parts.body.x * 4 + channel]!, 1.5, `a cool pale livery's body, channel ${channel}`);
   for (const name of ['lettering', 'border', 'strip', 'catch', 'bulb', 'emblem'] as const) near(ratio(parts[name]), 1, `${name} keeps its light`);
 });
 
@@ -275,7 +279,7 @@ test('the car\'s night tones fade in over the night\'s last half: dusk, dawn and
     assert.deepEqual([tone.body, tone.plate, tone.pane, tone.lens, ...tone.tint], [1, 1, 1, 0, 1, 1, 1], `the defaults at night ${night}: unchanged`);
   }
   const fullNight = layerBodyTone(1), [tr, tg, tb] = fullNight.tint;
-  assert.deepEqual([fullNight.body, fullNight.plate, fullNight.pane, fullNight.lens], [2.15, .21, 1, 0], 'the defaults at full night');
+  assert.deepEqual([fullNight.body, fullNight.plate, fullNight.pane, fullNight.lens], [2.15, .27, 1, 0], 'the defaults at full night');
   assert.ok(tr > tg && tb < tg, 'the defaults\' pale body: warmer');
 });
 
@@ -285,4 +289,11 @@ test('a pale livery takes the body\'s night tone, a deep one keeps today\'s', as
   for (const hex of ['#e04a30', '#d8402c', '#71202e', '#1d1d24', '#22305a']) assert.equal(paleLivery(hex), 0, `${hex}: the reds, wine, black, blue keep today's`);
   for (const hex of ['#b6babf', '#cfba94', '#ee9cb6']) assert.ok(paleLivery(hex) > .5 && paleLivery(hex) < 1, `${hex}: silver, beige, pink most of it`);
   assert.equal(paleLivery('not a colour'), 0);
+});
+
+test('only a warm paint takes the night tone\'s warmth: silver, sky blue and mint keep their colour', async () => {
+  const { warmLivery } = await import('../src/game/three/real/car-layer');
+  for (const hex of ['#f0e9dc', '#efe8de', '#cfba94', '#c9b089', '#ee9cb6']) assert.equal(warmLivery(hex), 1, `${hex}: cream, pearl, beige, champagne, pink`);
+  for (const hex of ['#b6babf', '#8fc0e2', '#a9e0cd', '#4ac8ba']) assert.equal(warmLivery(hex), 0, `${hex}: silver, sky blue, mint, teal`);
+  assert.equal(warmLivery('not a colour'), 0);
 });
