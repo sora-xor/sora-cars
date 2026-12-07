@@ -199,6 +199,42 @@ wheel no longer keeps turning it while it straightens. Unwinding more slowly
 than a sixth of a second made all of them weave; the faster the wheel came
 straight, the better every driver did. The AI drivers lose about 0.5 s a race.
 
+### Keys at any frame rate (December 7, 2026)
+
+The wheel turns the car by how long a key is held, so the keys have to reach
+the race at their own times whatever the frame rate. Until this change the loop
+read the live keys once per frame and gave every tick of that frame the same
+answer: at 10 to 30 frames a second a tap between two frames never reached the
+car (3 to 6 of 40 taps lost at every rate measured), a press was stretched or cut
+to whole frames (the same tap turned the car half or twice as far), and practice
+races were drawn one tick behind. The owner felt it as steering that was "very
+strange and unresponsive" once frames ran slow.
+
+`src/game/input-timeline.ts` now keeps each key, touch and gamepad change with
+its event time. Each tick takes the keys held at its own middle; the newest tick
+takes them when the frame runs; a tap no tick saw is owed one tick, in the order
+pressed. `src/game/race-clock.ts` runs the ticks up to the one that holds the
+present moment and the picture is drawn between the two newest ticks, so a press
+shows in the next frame drawn. Local races keep real time down to 4 frames a
+second (frames up to 0.25 s; live races keep the 0.1 s step). None of this
+touches the simulation's arithmetic: a replay still stores one set of control
+bits per tick, and the wheel's rates are unchanged.
+
+Measured with `scripts/measure-input-latency.mjs` (real Chromium on the GPU
+path, frame rates forced by blocking the main thread, keys sent through the
+browser's input pipeline), before → after in practice races:
+
+| Frames a second | Taps lost of 40 | Key handled → picture | Presses off by more than a tick |
+|---|---|---|---|
+| 60 | 3 → 0 | 38 → 15 ms | 4 → 3 |
+| 30 | 4 → 0 | 41 → 9 ms | 5 → 1 |
+| 20 | 6 → 0 | 62 → 13 ms | 11 → 1 |
+| 15 | 5 → 0 | 82 → 16 ms | 13 → 0 |
+| 10 | 6 → 0 | 124 → 25 ms | 29 → 1 |
+
+Street practice lost up to 6 of 40 taps and now loses none. A gamepad has no
+events and is still read once a frame.
+
 ## Racecraft, story fields and the race HUD
 
 Until 2026-12-05 every AI driver was one of three pace tiers on rails: nobody
