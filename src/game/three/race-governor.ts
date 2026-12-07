@@ -1,3 +1,4 @@
+import type * as THREE from 'three';
 import type { PixelArtGrid } from './pixel-art/grid';
 import type { PixelArtOptions, PixelArtPass } from './pixel-art/pass';
 import {
@@ -7,10 +8,12 @@ import {
 /**
  * The race picture's governor levels (frame-governor.ts), the smaller look
  * change first. Both are live options of the pixel-art pass. Before a level
- * can be needed, `warm` draws the frame once at each level (behind the loading
- * cover after a course's preparation; again after the picture is resized): its
- * render targets, programs and the driver's pipelines for that sample count
- * and those attachments all exist before the race asks for them.
+ * can be needed, `warm` gives its render paths their first draw after a frame
+ * (the scene into the other sample count's target; the composite handoff of
+ * the other GI setting): behind the loading cover after a preparation, again
+ * after the picture is resized. Its render targets, programs and the driver's
+ * pipelines for those sample counts and attachments then exist before the race
+ * asks for them, and no stage's history moves.
  *
  * Paired GPU savings (dec 7, M4 Max, blocks of four frames, 95% intervals):
  * msaa alone 2.7 [2.0, 3.5] ms Kanda night, 1.8 [1.1, 3.0] Hakone, 1.6 [1.0, 2.5] Yokohama, 2.8 [1.4, 3.5] Nikko dawn;
@@ -62,13 +65,13 @@ export function governorSteps(pass: PixelArtPass): Record<(typeof GOVERNOR_LADDE
 }
 
 export interface RaceGovernor extends FrameGovernor {
-  /** Each drawn race frame, before it renders. `fresh`: the first frame after a scene preparation (a new course). */
-  begin(now: number, fresh: boolean): void;
   /**
-   * Just before the frame renders: if the levels are cold (a new course, a new picture size, just switched on),
-   * `draw` the frame once at every other level, then put back the level and the pass's history.
+   * Each drawn race frame, before it renders. `course`: the course drawn (a new one starts the governor afresh at
+   * full quality); `prepared`: the first frame after a scene preparation (new materials: the levels are warmed again).
    */
-  warm(draw: () => void): void;
+  begin(now: number, course: object | null, prepared: boolean): void;
+  /** Just after the frame rendered: if the levels are cold (a preparation, a new picture size, just switched on), warm them. */
+  warm(scene: THREE.Scene, camera: THREE.Camera): void;
 }
 
 /** The governor for one world's pixel-art pass, on unless switched off (frame-governor.ts). */
@@ -76,8 +79,9 @@ export function createRaceGovernor(pass: PixelArtPass): RaceGovernor {
   const candidates = governorSteps(pass);
   const steps = GOVERNOR_LADDER.map(id => candidates[id]);
   const governor = createFrameGovernor(steps, { enabled: getFrameGovernorEnabled() });
-  /** The picture size the levels were last drawn at; null: cold. */
+  /** The picture size the levels were last warmed at; null: cold. */
   let warmGrid: PixelArtGrid | null = null;
+  let course: object | null = null;
   // While on, the pass keeps a scene target for both sample counts: a step swaps targets and allocates nothing.
   const keepTargets = () => {
     const full = candidates.msaa.saved()?.sceneSamples ?? pass.options().sceneSamples;
@@ -88,33 +92,44 @@ export function createRaceGovernor(pass: PixelArtPass): RaceGovernor {
     get level() { return governor.level; },
     get enabled() { return governor.enabled; },
     setEnabled(enabled) {
+      if (enabled === governor.enabled) return;
       governor.setEnabled(enabled);
       keepTargets();
-      if (enabled) warmGrid = null;
+      warmGrid = null;
     },
     force: level => governor.force(level),
     restart: () => governor.restart(),
-    rehearse: draw => governor.rehearse(draw),
     state: () => governor.state(),
-    begin(now, fresh) {
-      if (fresh) { governor.restart(); warmGrid = null; }
+    begin(now, next, prepared) {
+      if (next !== course) { course = next; governor.restart(); warmGrid = null; }
+      else if (prepared) warmGrid = null;
       governor.frame(now);
     },
-    warm(draw) {
+    warm(scene, camera) {
       if (!governor.enabled || (warmGrid !== null && warmGrid === pass.grid())) return;
       keepTargets();
-      pass.rehearse(() => governor.rehearse(() => draw()));
+      pass.warmSwitches(scene, camera);
       warmGrid = pass.grid();
     },
   };
-  // The preference reaches this governor while its world lives; a replaced world's pass is not kept alive by it.
+  followPreference(race);
+  // Inspection: state(), force(level | null), setEnabled(), and what each step changes.
+  expose(race, { ladder: GOVERNOR_LADDER, changes: Object.fromEntries(steps.map(step => [step.id, step.change])) });
+  return race;
+}
+
+// Kept apart from createRaceGovernor: a closure made there would share its scope, and the pass with it.
+/** The preference reaches this governor while its world lives; the listener holds it weakly. */
+function followPreference(race: RaceGovernor): void {
   const ref = new WeakRef(race);
   const unsubscribe = onFrameGovernorPreference(enabled => {
     const live = ref.deref();
     if (live) live.setEnabled(enabled); else unsubscribe();
   });
-  // Inspection: state(), force(level | null), setEnabled(), and what each step changes.
-  (window as unknown as { __soraFrameGovernor?: unknown }).__soraFrameGovernor = Object.assign(race,
-    { ladder: GOVERNOR_LADDER, changes: Object.fromEntries(steps.map(step => [step.id, step.change])) });
-  return race;
+}
+
+/** window.__soraFrameGovernor: the latest governor, held weakly. */
+function expose(race: RaceGovernor, details: object): void {
+  const ref = new WeakRef(Object.assign(race, details));
+  Object.defineProperty(window, '__soraFrameGovernor', { configurable: true, enumerable: false, get: () => ref.deref() });
 }

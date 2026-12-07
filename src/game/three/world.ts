@@ -2401,10 +2401,10 @@ export class RaceWorld {
         });
       return;
     }
-    // The frame governor times this drawn frame and may step the picture down before it renders. The first frame after
-    // a scene preparation (shaderAsset not yet detailed) starts it afresh at full quality.
-    const firstFrame = this.output.dataset.shaderAsset !== 'detailed';
-    if (this.pixelArtActive) (this.frameGovernor ??= createRaceGovernor(this.pixelArt)).begin(performance.now(), firstFrame);
+    // The frame governor times this drawn frame and may step the picture down before it renders. A new course starts
+    // it afresh at full quality; after a scene preparation (shaderAsset not yet detailed) it warms its levels again.
+    if (this.pixelArtActive) (this.frameGovernor ??= createRaceGovernor(this.pixelArt))
+      .begin(performance.now(), this.course, this.output.dataset.shaderAsset !== 'detailed');
     // Build a nearby radiance probe from the actual road, shops and sky. One
     // cube face is captured per frame, then roughness-filtered for all nearby
     // car paint and glass before the display-resolution pixel regions form.
@@ -2426,10 +2426,10 @@ export class RaceWorld {
       && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
         this.skyCells.value >= 2);
     try {
-      // The governor's other levels get their first draw (behind the loading cover after a preparation; after a resize).
-      if (this.pixelArtActive) this.frameGovernor?.warm(() => this.pixelArt.render(this.scene, this.camera, this.output.width, this.output.height, time));
       (this.pixelArtActive ? this.pixelArt : this.pass)
         .render(this.scene, this.camera, this.output.width, this.output.height, time);
+      // The governor's levels get their first draw after this frame (a preparation's first frame; after a resize).
+      if (this.pixelArtActive) this.frameGovernor?.warm(this.scene, this.camera);
     } finally { if (skyCells) this.paintedSky.endArtCells(); }
     // A successful real first frame, after compilation and texture upload, is
     // the readiness boundary. Finishing the compile promise alone is not enough.

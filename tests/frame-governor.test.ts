@@ -44,9 +44,20 @@ test('when no step helps (a 50 Hz display) the picture goes back at once and the
   assert.ok(reasons.includes('steps did not help'));
   assert.equal(state.level, 0);
   assert.equal(state.capMs, 20);
-  // When frames come back to 60, the learned cadence is dropped.
-  const after = simulate(state, () => BUDGET, 1, 2, 60000);
+  // One window back at 60 is not enough to drop the learned cadence; two in a row are.
+  let after = simulate(state, () => BUDGET, 1, 2, 60000);
+  assert.equal(after.state.capMs, 20);
+  after = simulate(after.state, () => BUDGET, 1, 2, 61000);
   assert.equal(after.state.capMs, 0);
+});
+
+test('a learned cadence survives single quick windows: no cycle of steps down and back', () => {
+  const { state } = simulate(initialGovernorState(), () => 20, 8, 2);
+  assert.equal(state.capMs, 20);
+  const means = [20, 20, BUDGET, 20, 20, 20, BUDGET, 20, 20, 20];
+  const later = simulate(state, (_, i) => means[i % means.length]!, 60, 2, 8000);
+  assert.ok(later.levels.every(level => level === 0));
+  assert.equal(later.state.capMs, 20);
 });
 
 test('jitter around the threshold cannot strand a useless step (18.5, 18.5, 18.3, then 18.5 for ever)', () => {
@@ -75,12 +86,12 @@ test('a step that helps is kept, and a later one that costs nothing in this ligh
   assert.ok(levels.slice(8).every(level => level <= 1));
 });
 
-test('steps up only after sustained good windows, and rolls a failed trial back with a longer wait', () => {
+test('steps up only after sustained time without a slow window, and rolls a failed trial back with a longer wait', () => {
   const start = { ...initialGovernorState(), level: 1, changedAt: 0 };
   let result = simulate(start, byLevel([22, BUDGET]), 9, 1);
-  assert.ok(result.levels.every(level => level === 1), 'no trial before upAfterMs of good frames');
+  assert.ok(result.levels.every(level => level === 1), 'no trial before upAfterMs without a slow window');
   result = simulate(result.state, byLevel([22, BUDGET]), 1, 1, 9000);
-  assert.equal(result.state.level, 0, 'trial after ten good seconds');
+  assert.equal(result.state.level, 0, 'trial after ten seconds');
   assert.ok(result.state.trial);
   result = simulate(result.state, byLevel([22, BUDGET]), 2, 1, 10000);
   assert.equal(result.state.level, 1, 'two slow windows roll the trial back');
@@ -122,7 +133,7 @@ test('very slow frames are still judged: a window waits for its ten intervals', 
   assert.equal(governor.level, 1);
 });
 
-test('pauses are cut out: good time before a pause does not count toward a trial', () => {
+test('pauses are cut out: time before a pause does not count toward a trial', () => {
   const { governor, run, pause } = harness(level => (level === 0 ? 25 : 16.7), 1);
   run(5000);
   assert.equal(governor.level, 1);
@@ -152,18 +163,45 @@ test('switching off or forcing restores every step, and bad levels are ignored',
   assert.equal(calls.length, 4, 'repeated calls change nothing');
 });
 
-test('a rehearsal draws every other level, then puts the level back without a decision', () => {
-  const { governor, calls, run } = harness(level => (level === 0 ? 25 : 16.7));
+test('a step is credited only when both windows beat the frames that caused it', () => {
+  // A passing load: two slow windows, then one quick window as it ends, then the frames are as slow as before.
+  const means = [22, 22, BUDGET, 21.5];
+  const { levels, reasons } = simulate(initialGovernorState(), (_, i) => means[i] ?? 21.5, 4, 2);
+  assert.deepEqual(levels, [0, 1, 1, 2]);
+  assert.equal(reasons.at(-1), 'trying the next step');
+});
+
+test('frames held just over budget by something else do not keep a step: the level above is tried and kept', () => {
+  // Level 1 was credited while a load passed; now every level runs at 17.8 ms (neither good nor slow).
+  const start = { ...initialGovernorState(), level: 1, changedAt: 0 };
+  const { state, levels } = simulate(start, () => 17.8, 20, 1);
+  assert.equal(state.level, 0);
+  assert.equal(levels.filter(level => level === 1).length, 9, 'tried after ten seconds without a slow window');
+  assert.equal(state.trial, null);
+  assert.equal(state.reason, 'trial kept');
+});
+
+test('a level cannot be forced while off, and switching on again keeps a forced level', () => {
+  const { governor, calls } = harness(() => 16.7);
+  governor.setEnabled(false);
+  governor.force(2);
+  assert.equal(governor.level, 0);
+  assert.deepEqual(calls, []);
+  governor.setEnabled(true);
+  governor.force(1);
+  governor.setEnabled(true);
+  assert.equal(governor.level, 1);
+  assert.equal(governor.state().forced, 1);
+  governor.restart();
+  assert.equal(governor.level, 1, 'a restart keeps a forced level');
+  governor.force(null);
+  assert.equal(governor.level, 0);
+});
+
+test('a restart (a new course) begins at full quality', () => {
+  const { governor, run } = harness(level => (level === 0 ? 25 : 16.7));
   run(5000);
   assert.equal(governor.level, 1);
-  const changes = governor.state().changes;
-  const drawn: number[] = [];
-  calls.length = 0;
-  governor.rehearse(level => { drawn.push(level); });
-  assert.deepEqual(drawn, [0, 2]);
-  assert.equal(governor.level, 1);
-  assert.deepEqual(calls, ['s0:off', 's0:on', 's1:on', 's1:off']);
-  assert.equal(governor.state().changes, changes);
   governor.restart();
-  assert.equal(governor.level, 0, 'a restart (a new course) begins at full quality');
+  assert.equal(governor.level, 0);
 });

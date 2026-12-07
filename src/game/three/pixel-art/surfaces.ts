@@ -8,7 +8,7 @@ import { WET_FINE_GLSL } from './wet-fine';
 import { createRoadGlow, ROAD_GLOW_COMPOSITE_GLSL, ROAD_GLOW_DEFAULTS, type RoadGlowOptions } from './road-glow';
 import {
   artTarget, PIXEL_ART_GRADE, PIXEL_ART_LUT_ADDRESS, stageMaterial,
-  type PixelArtSharedUniforms, type PixelArtStage,
+  type PixelArtFrame, type PixelArtSharedUniforms, type PixelArtStage,
 } from './stages';
 
 /**
@@ -3409,6 +3409,12 @@ export interface Surfaces {
   resetHistory(): void;
   /** Invalidate held palette colours when live lighting settings change. */
   resetColourHistory(): void;
+  /**
+   * Give the reflect composite's other handoff its first draw (graded into the two-attachment wet target while the GI
+   * composite grades; ungraded while it does not), so switching GI allocates nothing and builds no pipeline mid-race.
+   * The target written is rewritten before anything reads it; no history moves. False when the composite is off.
+   */
+  warmOtherComposite(frame: PixelArtFrame): boolean;
   /** Inspection: each mover slot's local box (null when inactive). */
   moverBounds(): ({ min: number[]; max: number[] } | null)[];
   /** The mover slots (boxes and transforms, updated in the surface stage's beginFrame), shared with cars.ts. */
@@ -3987,6 +3993,14 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     },
     lampHeads: ground.heads,
     resetColourHistory() { historyReset = true; },
+    warmOtherComposite(frame) {
+      if (!deps.grade || !reflect.enabled) return false;
+      const graded = compositeUniforms.compositeGrade.value;
+      compositeUniforms.compositeGrade.value = graded > 0 ? 0 : 1;
+      try { frame.draw(compositeMaterial, graded > 0 ? ungradedWetTarget : wetTarget); }
+      finally { compositeUniforms.compositeGrade.value = graded; }
+      return true;
+    },
     resetHistory() {
       historyReset = true; cameraTravel.reset(); lateral.reset(); speedSteps.reset(); turnSteps.reset(); roadGlow.resetHistory();
       pickTime = NaN; surfaceUniforms.pickMotion.value.set(0, 0, 0, 0);
