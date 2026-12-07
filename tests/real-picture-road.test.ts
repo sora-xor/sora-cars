@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, REAL_ROAD_DEFAULTS, realRoadOptions, updateRealGround } from '../src/game/three/real/road';
+import { REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from '../src/game/three/real/road-glsl';
+import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
+import { StreetPoolField } from '../src/game/three/street-pools';
+import { decorateRoadFinish } from '../src/game/three/road-finish';
+
+const renderer = {} as THREE.WebGLRenderer;
+function program() {
+  return { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+}
+const count = (source: string, text: string) => source.split(text).length - 1;
+
+test('the real asphalt composes after the road finish and writes 1 - gloss last', () => {
+  const arm = new THREE.Texture();
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture(), normalMap: new THREE.Texture(), roughnessMap: arm, aoMap: arm, metalnessMap: arm });
+  const finish = decorateRoadFinish(material);
+  finish.setEnabled(false);
+  const before = material.customProgramCacheKey();
+  decorateRealAsphalt(material);
+  assert.notEqual(material.customProgramCacheKey(), before);
+  assert.ok(material.customProgramCacheKey().endsWith(':sora-real-asphalt-v1'));
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const f = shader.fragmentShader, v = shader.vertexShader;
+  for (const chunk of ['map_fragment', 'normal_fragment_maps', 'roughnessmap_fragment', 'lights_physical_fragment', 'lights_fragment_begin',
+    'lights_fragment_end', 'opaque_fragment', 'dithering_fragment']) assert.equal(count(f, `#include <${chunk}>`), 1, chunk);
+  // The road finish's metadata alpha comes first; the real picture's gloss overrides it at the very end.
+  const finishAlpha = f.indexOf('gl_FragColor.a = .875;'), gloss = f.indexOf('gl_FragColor.a = 1. - clamp(soraRealGloss, 0., 1.);');
+  assert.ok(finishAlpha > 0 && gloss > finishAlpha, 'gloss alpha is written after every other alpha');
+  assert.ok(gloss > f.indexOf('#include <dithering_fragment>'));
+  // The ground state is set before the physical material reads it.
+  assert.ok(f.indexOf('roughnessFactor = sRough;') < f.indexOf('#include <lights_physical_fragment>'));
+  assert.ok(f.indexOf('material.specularColor = vec3(mix(.04, soraRealFilmF0') < f.indexOf('#include <lights_fragment_begin>'));
+  // Rule F2: the probe reflection steps aside where PIPELINE resolves the film's reflection.
+  assert.ok(f.includes('reflectedLight.indirectSpecular *= 1. - soraRealSsrOn'));
+  // Road space and the scan at its authored 3 m.
+  assert.ok(v.includes('attribute float roadWidth;') && v.includes('soraRealRoad = vec3(uv * 6.'));
+  assert.ok(v.includes('uv.y * 2.'), 'the 3 m scan along a 6 m ribbon UV');
+  for (const name of Object.keys(realGroundUniforms)) assert.equal(shader.uniforms[name], realGroundUniforms[name as keyof typeof realGroundUniforms]);
+  assert.ok(shader.uniforms.soraRealManhole && shader.uniforms.soraRealGrate, 'decals bound');
+  assert.equal(material.transparent, false);
+});
+
+test('ground covers wet only what faces up and keep their own film roughness', () => {
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRealCover(material, REAL_COVERS.kerb);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  assert.ok(shader.fragmentShader.includes('float cUp = smoothstep(.55, .85, cGeo.y);'));
+  assert.ok(shader.fragmentShader.includes(`roughnessFactor = mix(${REAL_COVERS.kerb.dry.toFixed(3)}, ${REAL_COVERS.kerb.wet.toFixed(3)}, cFilm);`));
+  assert.ok(shader.fragmentShader.includes('soraRealGloss = (1. - roughnessFactor) * cUp;'));
+  assert.ok(material.customProgramCacheKey().includes('sora-real-cover-kerb'));
+  for (const cover of Object.values(REAL_COVERS)) {
+    assert.ok(cover.wet < cover.dry, `${cover.key}: a film is smoother than the dry surface`);
+    assert.ok(cover.darken > 0 && cover.darken < 1);
+  }
+});
+
+test('the ground uniforms follow the game and the live options, clamped', () => {
+  realRoadOptions();
+  assert.deepEqual(realOptionDefaults().road, REAL_ROAD_DEFAULTS);
+  updateRealGround(.85, 1, 12.5);
+  assert.equal(realGroundUniforms.soraRealWet.value, .85);
+  assert.equal(realGroundUniforms.soraRealRain.value, 1);
+  assert.equal(realGroundUniforms.soraRealTime.value, 12.5);
+  updateRealGround(Number.NaN, 4, Number.POSITIVE_INFINITY);
+  assert.deepEqual([realGroundUniforms.soraRealWet.value, realGroundUniforms.soraRealRain.value, realGroundUniforms.soraRealTime.value], [0, 1, 0]);
+  configureReal('road', { wetBias: -.5, puddles: 0, ripples: .5 });
+  updateRealGround(.85, 0, 1);
+  assert.ok(Math.abs(realGroundUniforms.soraRealWet.value - .35) < 1e-9);
+  assert.equal(realGroundUniforms.soraRealPuddleGain.value, 0);
+  assert.equal(realGroundUniforms.soraRealRippleGain.value, .5);
+  configureReal('road', { wetBias: 0, puddles: 1, ripples: 1 });
+  assert.throws(() => configureReal('road', { puddle: 1 }), /Unknown real picture option road.puddle/);
+  // Time wraps well inside float precision.
+  updateRealGround(1, 1, 5000);
+  assert.ok(realGroundUniforms.soraRealTime.value < 4096);
+});
+
+test('the shared reflection GLSL exposes the slope PIPELINE bends its rays by', () => {
+  for (const fn of ['vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss)', 'vec3 soraRealRipples(vec2 xz, float footprint)',
+    'vec2 soraRealUndulationSlope(vec2 xz, float footprint)']) assert.ok(REAL_GROUND_GLSL.includes(fn), fn);
+  // No uniform shares a name with a function (GLSL would reject the program).
+  const uniforms = [...REAL_GROUND_GLSL.matchAll(/uniform float (\w+);/g)].map(m => m[1]!);
+  const functions = [...REAL_GROUND_GLSL.matchAll(/^\w+ (\w+)\(/gm)].map(m => m[1]!);
+  assert.equal(uniforms.filter(u => functions.includes(u)).length, 0);
+  assert.deepEqual(uniforms.sort(), Object.keys(realGroundUniforms).sort());
+  const shader = { uniforms: {} as Record<string, THREE.IUniform> };
+  shareRealGroundUniforms(shader);
+  assert.equal(shader.uniforms.soraRealSsrOn, realGroundUniforms.soraRealSsrOn);
+});
+
+test('street pools keep their pixel and clean programs outside the real picture', () => {
+  const field = new StreetPoolField(), material = new THREE.MeshStandardMaterial();
+  field.enabled = true;
+  field.decorate(material);
+  assert.equal(material.customProgramCacheKey().endsWith(':sora-street-pools-diffuse-1'), true);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  assert.ok(shader.fragmentShader.includes('vec3 poolIrradiance = vec3(0.);'), 'the diffuse gather, as before');
+  field.dispose();
+});

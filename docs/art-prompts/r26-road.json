@@ -1,0 +1,27 @@
+{
+  "round": "r26",
+  "area": "road",
+  "tool": "codex exec -m gpt-6.2-astra -c model_reasoning_effort=ultra, built-in image_gen",
+  "images": [
+    {
+      "output": "public/assets/r26/road/manhole-cover-v1.webp",
+      "bytes": 98668,
+      "size": "512x512",
+      "prompt": "Use your built-in image_gen tool (not code) to draw exactly one image. Do not create, edit or touch any files yourself; when the image is generated, reply with only the PNG path.\n\nThe image: a top-down, perfectly orthographic photograph of ONE round cast-iron sewer manhole cover set flush in dark asphalt, on a Tokyo street in 1986. Square image, 1024x1024. The cover is exactly centred and its outer iron rim circle fills about 88% of the frame width; the four corners show only dark, slightly wet-looking black asphalt with fine aggregate.\nDesign: a generic Japanese municipal sewer cover of the period: a plain outer iron ring, then a field of raised non-slip studs laid in concentric rings or a hexagonal lattice, a smaller plain central disc. Absolutely no text, no letters, no kanji, no numbers, no logos, no crest.\nMaterial: dark grey cast iron, the raised studs and rim polished pale steel-grey by tyres, darker iron and a little brown rust in the grooves, grit in the recesses.\nLighting: completely flat, even, diffuse overcast light straight from above, no cast shadows, no specular highlights, no reflections, no vignetting, no perspective, no lens distortion. Photographic, realistic, neutral colour, sharp detail. It will be used as a game texture decal.\n",
+      "source": "~/.codex/generated_images/01a25015-e769-7020-a404-bf72d4592472/exec-16c99e08-352c-4dd2-a778-1f1ed475cf56.png (1254x1254)",
+      "post": "ffmpeg crop=1184:1184:35:33 (the cover's outer rim), lanczos 512x512, cwebp -q 86",
+      "references": "none",
+      "checked": "native size: no text, no crest, round iron cover with stud rings, flat light"
+    },
+    {
+      "output": "public/assets/r26/road/drain-grate-v1.webp",
+      "bytes": 45448,
+      "size": "512x256",
+      "prompt": "Use your built-in image_gen tool (not code) to draw exactly one image. Do not create, edit or touch any files yourself; when the image is generated, reply with only the PNG path.\n\nThe image: a top-down, perfectly orthographic photograph of ONE rectangular steel street drain grating (a roadside gutter grate) on a Tokyo street in 1986, seen from straight above. Square image, 1024x1024. The grating's outer steel frame fills the frame from the left edge to the right edge and from about 25% to 75% of the height (a 2:1 rectangle, long axis horizontal); above and below it only dark asphalt (top) and a pale concrete gutter strip (bottom) are visible.\nDesign: a heavy galvanized steel frame with many narrow flat steel bars running across the short side (vertical in the image), evenly spaced about 3 cm apart, black void and a little wet debris visible in the gaps beneath; dull grey zinc with darker grime and some rust brown at the bar edges, the bar tops worn brighter.\nAbsolutely no text, no letters, no logos.\nLighting: completely flat, even, diffuse overcast light straight from above, no cast shadows, no specular highlights, no reflections, no vignetting, no perspective, no lens distortion. Photographic, realistic, neutral colour, sharp detail. It will be used as a game texture decal.\n",
+      "source": "~/.codex/generated_images/01a25015-e767-7613-b171-1717fee44bc6/exec-26bc1db5-60b7-40b3-a192-3a41f67df2e8.png (1254x1254)",
+      "post": "ffmpeg crop=1254:624:0:318 (the frame), lanczos 512x256, cwebp -q 86",
+      "references": "none",
+      "checked": "native size: no text, galvanized bars across the flow, flat light"
+    }
+  ]
+}

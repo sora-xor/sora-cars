@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REAL_GROUND_GLSL, shareRealGroundUniforms } from './real/road-glsl';
 
 /**
  * The guard rail's W-beam by daylight (finish pass, round twenty-two). As dark, mostly metallic steel the beam took
@@ -44,4 +45,51 @@ export function setRailBeam(rails: THREE.Mesh, steel: THREE.Material, beam: THRE
   const material = t > 0 ? beam : steel;
   if (rails.material !== material) rails.material = material;
   if (t > 0) applyRailFinish(beam, t);
+}
+
+/**
+ * The real picture's guard rail (round 26, ROAD): galvanized zinc as real metal. Spangle and white-rust patches vary
+ * its roughness, road grime darkens the lower folds, and rain lays a film on the faces that look up and beads on the
+ * rest, so a street lamp draws one narrow highlight along the upper fold. Writes the HDR alpha's `1 - gloss` (a rail
+ * is a weak, thin reflector: at most .45). Needs the real ground uniforms (real/road-glsl.ts).
+ */
+export function decorateRealRail(material: THREE.MeshStandardMaterial): void {
+  const previous = material.onBeforeCompile, previousKey = material.customProgramCacheKey;
+  const baseKey = previousKey === THREE.Material.prototype.customProgramCacheKey ? () => previous.toString() : () => previousKey.call(material);
+  material.onBeforeCompile = function (shader, renderer) {
+    previous.call(this, shader, renderer);
+    shareRealGroundUniforms(shader);
+    if (!shader.fragmentShader.includes('#include <lights_physical_fragment>') || !shader.vertexShader.includes('#include <project_vertex>'))
+      throw new Error('Unsupported rail material shader layout');
+    shader.vertexShader = 'varying vec3 soraRailWorld;\nvarying vec3 soraRailLocal;\n' + shader.vertexShader.replace('#include <project_vertex>', /* glsl */ `
+      #include <project_vertex>
+      vec4 soraRailAt = vec4(transformed, 1.);
+      #ifdef USE_INSTANCING
+        soraRailAt = instanceMatrix * soraRailAt;
+      #endif
+      soraRailWorld = (modelMatrix * soraRailAt).xyz;
+      soraRailLocal = transformed;`);
+    shader.fragmentShader = REAL_GROUND_GLSL + 'varying vec3 soraRailWorld;\nvarying vec3 soraRailLocal;\nfloat soraRealGloss = 0.;\n'
+      + shader.fragmentShader.replace('#include <lights_physical_fragment>', /* glsl */ `
+      {
+        vec3 rW = soraRailWorld;
+        // Spangle (cm crystals) and white-rust patches (dm) on the zinc; grime on the lower half.
+        float rSpangle = soraRGNoise(rW.xz * 31. + rW.y * 17.);
+        float rRust = smoothstep(.55, .85, soraRGNoise(vec2(rW.x + rW.z, rW.y * 3.) * 2.3));
+        float rLow = smoothstep(.12, -.12, soraRailLocal.y);
+        vec3 rGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
+        float rUp = smoothstep(.2, .7, rGeo.y);
+        float rWet = soraRealWet;
+        diffuseColor.rgb = vec3(.62, .645, .66) * (.88 + .16 * rSpangle) * mix(1., 1.12, rRust) * (1. - .22 * rLow);
+        metalnessFactor = mix(.82, .35, rRust) * (1. - .25 * rLow);
+        float rDry = mix(.36 + .12 * rSpangle, .78, rRust);
+        // A film on the faces that look up, beads (still glossy, broken) on the rest.
+        roughnessFactor = mix(rDry, mix(.32, .14, rUp), smoothstep(.3, .8, rWet));
+        soraRealGloss = .45 * (1. - roughnessFactor) * rUp;
+      }
+      #include <lights_physical_fragment>`)
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1. - clamp(soraRealGloss, 0., 1.);');
+  };
+  material.customProgramCacheKey = () => `${baseKey()}:sora-real-rail-v1`;
+  material.needsUpdate = true;
 }
