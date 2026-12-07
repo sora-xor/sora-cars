@@ -6,6 +6,7 @@ import { colourTarget, Fullscreen, fullscreenMaterial } from './fullscreen';
 import { realSsrOn } from './gloss';
 import { realGroundSlope } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
+import { isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticShadowFrames } from './shadows';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
 import { cubeUvSize, jitterTerms } from './pass-math';
@@ -320,6 +321,13 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   shadowScene.matrixWorldAutoUpdate = false;
   let castersOf: THREE.Scene | null = null, castersAge = 0;
   const allCasters: THREE.Light[] = [], casters: THREE.Light[] = [];
+  // Static lights (shadows.ts): their map is drawn from REAL_STATIC_CASTER_LAYER alone, and only when their shadow frame
+  // changed (or their owner asked); the rest every frame from the main camera's layers.
+  const staticView = new THREE.OrthographicCamera(-1e-3, 1e-3, 1e-3, -1e-3, 1e7, 1e7 + 1);
+  staticView.matrixWorldAutoUpdate = false;
+  staticView.layers.set(REAL_STATIC_CASTER_LAYER);
+  const staticFrames = staticShadowFrames();
+  const staticDue: THREE.Light[] = [], moving: THREE.Light[] = [];
   function shadowLights(scene: THREE.Scene, mask: number): THREE.Light[] {
     // A light added later is found within two seconds (the world adds none after it loads: the key light alone casts).
     if (castersOf !== scene || ++castersAge > 120) {
@@ -346,8 +354,20 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       renderer.setRenderTarget(shadowTarget);
       if (pipelineOptions.shadowCasters <= 0) { renderer.render(scene, shadowCamera); return true; }
       const lights = shadowLights(scene, camera.layers.mask);
+      staticDue.length = 0; moving.length = 0;
+      for (const light of lights) {
+        if (!isStaticShadowLight(light)) moving.push(light);
+        else if (staticFrames.due(light)) { (light as THREE.DirectionalLight).shadow.needsUpdate = true; staticDue.push(light); }
+      }
+      staticView.matrixWorld.copy(camera.matrixWorld);
+      staticView.matrixWorldInverse.copy(camera.matrixWorldInverse);
       const draw = shadows.render;
-      shadows.render = function (_lights, _scene, shadowView) { draw.call(this, lights, scene, shadowView); };
+      shadows.render = function (_lights, _scene, shadowView) {
+        const wanted = this.needsUpdate;
+        if (staticDue.length > 0) draw.call(this, staticDue, scene, staticView);
+        this.needsUpdate = wanted;
+        if (moving.length > 0) draw.call(this, moving, scene, shadowView);
+      };
       try { renderer.render(shadowScene, shadowCamera); } finally { shadows.render = draw; }
     }
     return true;
