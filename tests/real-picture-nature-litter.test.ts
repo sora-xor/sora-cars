@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { setPicture } from '../src/game/three/graphics';
+import { MAPLE_LEAF_GLSL } from '../src/game/three/maple-leaf-glsl';
+
+/** A stand-in for the period city's fallen-leaf material: its own hook declares the leaf frame and cuts the outline. */
+function leafMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('void main() {', `varying vec2 vLeaf;${MAPLE_LEAF_GLSL}void main() {`);
+  };
+  material.customProgramCacheKey = () => 'test-leaves';
+  return material;
+}
+
+function compile(material: THREE.Material): { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> } {
+  const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader, defines: {} };
+  material.onBeforeCompile(shader as never, undefined as never);
+  return shader;
+}
+
+test('real picture: fallen leaves lie dull, curled at the rim, wet and glossy in the rain; outside it nothing changes', async () => {
+  const { decorateRealLitter } = await import('../src/game/three/real/nature-litter');
+  setPicture('pixel');
+  const plain = leafMaterial();
+  assert.equal(decorateRealLitter(plain), false);
+  assert.equal(plain.customProgramCacheKey(), 'test-leaves');
+  setPicture('real');
+  const real = leafMaterial();
+  assert.equal(decorateRealLitter(real), true);
+  assert.equal(decorateRealLitter(real), false, 'decorated once');
+  const shader = compile(real);
+  assert.ok(shader.uniforms.natureWet && shader.uniforms.natureLitterTone, 'the wetness and tone uniforms are bound');
+  assert.match(shader.fragmentShader, /natureRim/);
+  assert.match(shader.fragmentShader, /roughnessFactor = mix\(roughnessFactor, \.3, natureWet\)/);
+  // The gloss channel (PIPELINE's helper) carries the wet film.
+  assert.match(shader.fragmentShader, /soraRealGloss = clamp\(float\(\.55 \* natureWet\)/);
+  assert.match(real.customProgramCacheKey(), /test-leaves:r26-nature-litter-v1/);
+  // Not the leaf material: refused loudly rather than compiled wrong.
+  const other = new THREE.MeshStandardMaterial();
+  decorateRealLitter(other);
+  assert.throws(() => compile(other), /fallen-leaf/);
+  setPicture('pixel');
+});
+
+test('real picture: blossom petals take more of a lamp among them and the street\'s bounce light; bark takes a wet sheen', async () => {
+  setPicture('real');
+  const { natureMaterials } = await import('../src/game/three/real/nature-trees');
+  const blossom = compile(natureMaterials('blossom').foliage), street = compile(natureMaterials('street').foliage);
+  // The petals' define switches the lamp lobe's facing and density (vertex) and their sky light (fragment).
+  assert.ok((natureMaterials('blossom').foliage.customProgramCacheKey()).includes('sora-world-gi-r26-blossom'));
+  assert.ok(!(natureMaterials('street').foliage.customProgramCacheKey()).includes('world-gi'));
+  for (const s of [blossom, street]) assert.match(s.vertexShader, /exp\(-1\.4 \* path\)/);
+  assert.match(blossom.fragmentShader, /soraGiFill/);
+  assert.doesNotMatch(street.fragmentShader, /soraGiFill/);
+  // By day the outer leaves glow against the sun.
+  assert.match(street.fragmentShader, /directionalLights\[0\]\.direction/);
+  const bark = compile(natureMaterials('street').bark);
+  assert.match(bark.vertexShader, /vNatureToward = /);
+  assert.match(bark.fragmentShader, /natureSheen/);
+  setPicture('pixel');
+});
