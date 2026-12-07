@@ -73,6 +73,7 @@ import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, 
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
+import { createRealStreetTree, setStreetSpecies, updateRealNature } from './real/nature-trees';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
 // coordinates are right-positive. Convert once at the boundary: west = +X,
@@ -1029,7 +1030,8 @@ export class RaceWorld {
     void Promise.all([loadDetailedScenery(), loadShopProps(), scannedSurfacesReady(),
       this.architectureAmbient.apply([...this.buildings, ...this.apartments]), this.periodCity.artReady()]).then(async ([assets, props]) => {
       this.trees.forEach((tree, i) => {
-        const pine = assets.createMatureTree(i);
+        // Round 26: the real picture plants 1986 Tokyo's street species (real/nature-trees.ts).
+        const pine = isRealPicture() ? createRealStreetTree(i) : assets.createMatureTree(i);
         pine.position.copy(tree.position); pine.rotation.copy(tree.rotation);
         pine.visible = tree.visible; pine.userData = { ...pine.userData, ...tree.userData };
         this.scene.remove(tree); this.scene.add(pine); this.trees[i] = pine;
@@ -1541,6 +1543,7 @@ export class RaceWorld {
       // user's rain-night target), clear of the shopping-street lamps every 16 m.
       const kerb = district === 'kanda';
       place(tree, p, side, kerb ? 1.15 : 2.55, false);
+      if (isRealPicture()) setStreetSpecies(tree, kerb ? 'keyaki' : 'ginkgo');
       tree.scale.setScalar((kerb ? .66 : .62) + modulo(station * 5, 3) * .05);
       tree.rotation.y += station * 2.39996;
       tree.visible = tree.visible && course.style !== 2 && !['moat', 'harbour', 'freight-yard', 'quay'].includes(district ?? 'kanda')
@@ -2281,6 +2284,8 @@ export class RaceWorld {
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
     this.updateWorldGi(mood, lampIntensity, windowGain);
+    if (isRealPicture()) updateRealNature(time, this.camera, this.giLampHeads, mood.lamp, THREE.MathUtils.smoothstep(this.periodCity.night, .3, .65)
+      * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), roadWetness);
     if (spotLevel > 0) this.streetPools.update(this.shopLights, spotLevel === 2 ? this.lightPools : []);
     const groupedVisuals = this.regionRoute && pixelFinish;
     if (groupedVisuals !== this.groupedVisuals) {
