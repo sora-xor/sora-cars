@@ -49,8 +49,12 @@ export const lightOptions = realOptions('light', {
   /** The overcast deck's and the city glow's radiance (multiplier; tuning). */
   deck: 1,
 });
-/** The rain's brightness per unit lamp light (tuned against the target: streaks in front of lamps and lit shops). */
-const RAIN_GAIN = 0.02;
+/**
+ * A drop's scattering efficiency: a drop much larger than the light's wavelength takes twice its cross-section out of the
+ * beam (extinction paradox), so its disc shows 2 x irradiance x phase; the streak spreads that over its length
+ * (rain.ts coverage). Physical, not tuned: each drawn drop stands for one drop at its place.
+ */
+const RAIN_GAIN = 2;
 /** A drop's share of the sky's light (the horizon radiance), so the nearest drops still read against the dark. */
 const RAIN_AMBIENT = 0.6;
 /** Lights a drop can take: the nearest lamp lenses, then the shop fronts and the head lamps. */
