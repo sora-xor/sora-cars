@@ -158,10 +158,11 @@ export interface PixelArtPass {
   keepSceneSamples(samples: readonly number[]): void;
   /**
    * After a rendered frame, give the paths a live switch would take their
-   * first draw: the whole scene (frustum culling off) into each kept spare
-   * sample count, and the reflect composite's handoff for the other GI setting
-   * (with GI on: graded into the wet target, or the grade stage alone, and the
-   * night radiance chain; with it off: the GI radiance chain and composite and
+   * first draw: the whole scene (frustum culling off) into the target of each
+   * kept sample count, the current one included (the next frame clears it),
+   * and the reflect composite's handoff for the other GI setting (with GI on:
+   * graded into the wet target, or the grade stage alone, and the night
+   * radiance chain; with it off: the GI radiance chain and composite and
    * the ungraded handoff). The frame governor's steps then allocate no target and
    * build no pipeline mid-race. Every target written here is one the next frame
    * rewrites before reading, and no stage runs: no history moves, so the next
@@ -624,14 +625,15 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       saveRendererState();
       try {
         for (const samples of keptSamples) {
-          if (samples === targets.scene.samples) continue;
-          let spare = spareSceneTargets.get(samples);
-          if (!spare) spareSceneTargets.set(samples, spare = createSceneTarget(samples));
-          spare.setSize(current.sceneWidth, current.sceneHeight);
-          renderer.setRenderTarget(spare);
+          // The current count's target too (the next frame clears it before drawing): an object out of view now may
+          // come into view at the other count and be back at this one only after a step up.
+          let target = samples === targets.scene.samples ? targets.scene : spareSceneTargets.get(samples);
+          if (!target) spareSceneTargets.set(samples, target = createSceneTarget(samples));
+          target.setSize(current.sceneWidth, current.sceneHeight);
+          renderer.setRenderTarget(target);
           renderer.autoClear = true;
           // Everything in the scene, not only what this camera sees: an object that comes into view later meets
-          // the other sample count's pipeline already built. Culling is put back at once.
+          // each sample count's pipeline already built. Culling is put back at once.
           unculled.length = 0;
           scene.traverseVisible(object => { if (object.frustumCulled) { object.frustumCulled = false; unculled.push(object); } });
           try { renderer.render(scene, camera); }
