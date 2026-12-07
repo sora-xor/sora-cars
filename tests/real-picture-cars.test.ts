@@ -20,10 +20,10 @@ test('the layer grid has square whole-pixel cells near the requested rows', () =
     assert.equal(grid.sceneWidth, grid.artWidth * grid.supersample);
     assert.equal(grid.sceneHeight, grid.artHeight * grid.supersample);
   }
-  assert.equal(carLayerGrid(1672, 941).cell, 3, 'the default is the target\'s ~1/345 of the frame height');
+  assert.equal(carLayerGrid(1672, 941).cell, 2, 'the default is Codex\'s measure of the target\'s car, ~1/470 of the frame height');
   assert.equal(carLayerGrid(NaN, Infinity).cell, 1, 'non-finite sizes fall back to one pixel');
   assert.equal(carLayerGrid(1920, 1080, 345, 9).supersample, 4, 'the supersample is capped');
-  assert.equal(CARS_DEFAULTS.gridRows, 345);
+  assert.equal(CARS_DEFAULTS.gridRows, 470);
 });
 
 test('a snapped point lands on its cell centre, never more than half a cell away', () => {
@@ -112,4 +112,13 @@ test('real spray: dim at night, brighter by day', async () => {
   assert.ok(Math.abs(night.g - defaults.sprayNight) < 1e-9 && Math.abs(day.g - defaults.sprayDay) < 1e-9);
   assert.ok(day.g > 5 * night.g);
   assert.ok(night.b > night.r, 'the mist is a little cool');
+});
+
+test('the layer finishes under the pipeline\'s tone map and exposure, or the renderer\'s without a pipeline', async () => {
+  const { layerToneAndExposure } = await import('../src/game/three/real/car-layer');
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, {}, 2), { tone: 0, exposure: 1.4 }, 'stub: Neutral at the renderer exposure');
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, { tone: 1, exposure: 1.3 }, 2), { tone: 1, exposure: 2.6 });
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, { tone: 7 }, .5), { tone: 2, exposure: .5 }, 'tone clamps to AgX');
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 3 }, { tone: 1, exposure: 1.3 }, 2), { tone: 1, exposure: 3 }, 'an explicit exposure wins');
+  assert.equal(layerToneAndExposure(NaN, { exposure: 0 }, {}, 1).exposure, 1);
 });

@@ -68,14 +68,23 @@ export function realStreakGain(night: number, braking: boolean, smoked: boolean,
  * asphalt's waves) that brighten and dim it farther out. Its brightness rides in the plane's height scale.
  */
 const REAL_STREAK = /* glsl */ `{
-          float x = (vStreak.x - .5) * 2.;
+          // Road-fixed ripple bands (the wet asphalt's waves, ~.3 m deep): each band its own brightness and a small
+          // sideways shift, soft gaps between them; solid under the bumper, more broken toward the camera.
           float y = vStreak.y;
-          float across = exp(-x * x * 4.5);
-          float core = exp(-x * x * 26.) * (1. - smoothstep(0., .4, y));
-          float along = pow(max(1. - y / .92, 0.), 1.7) * smoothstep(0., .08, y);
-          float ripple = .6 * sin(dot(vStreakWorld, vec2(.83, 3.7)) + 1.3) + .4 * sin(dot(vStreakWorld, vec2(-1.6, 6.9)) + .4);
-          float level = vStreakGain * along * across * mix(1., .62 + .38 * ripple, smoothstep(.04, .4, y));
-          gl_FragColor = vec4((vec3(1., .045, .03) + vec3(.0, .3, .12) * core) * level, opacity);
+          float along = dot(vStreakWorld, vStreakAxis);
+          float phase = along / .3;
+          float band = floor(phase);
+          float h1 = fract(sin(band * 12.9898 + 4.1) * 43758.5453), h2 = fract(sin(band * 78.233 + 1.7) * 43758.5453);
+          float broken = smoothstep(.06, .45, y);
+          float x = (vStreak.x - .5) * 2. - (h2 - .5) * .5 * broken;
+          float across = exp(-x * x * 7.);
+          float core = exp(-x * x * 40.) * (1. - smoothstep(0., .35, y));
+          float gap = smoothstep(0., .22, fract(phase)) * (1. - smoothstep(.72, 1., fract(phase)));
+          float patch = mix(1., mix(.08, 1., h1 * h1) * mix(.35, 1., gap), broken);
+          float fall = pow(max(1. - y / .94, 0.), 1.5) * smoothstep(0., .06, y);
+          float level = vStreakGain * fall * across * patch;
+          vec3 tint = mix(vec3(1., .05, .035), vec3(1., .3, .1), core + .35 * (1. - broken) * across);
+          gl_FragColor = vec4(tint * level, opacity);
           return;
         }`;
 
@@ -232,7 +241,18 @@ void main() {`)
           diffuseColor.a *= body * (1. - vStreak.y) * 1.3;
         }`);
     };
-    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real' : 'sora-tail-streaks-v8';
+    if (this.real) {
+      // Round 26: the streak's axis on the road, for road-fixed ripple bands.
+      const base = this.material.onBeforeCompile;
+      this.material.onBeforeCompile = (shader, renderer) => {
+        base.call(this.material, shader, renderer);
+        shader.vertexShader = shader.vertexShader.replace('void main() {', `varying vec2 vStreakAxis;
+void main() {
+  vStreakAxis = normalize((modelMatrix * instanceMatrix * vec4(0., 0., -1., 0.)).xz);`);
+        shader.fragmentShader = shader.fragmentShader.replace('varying vec2 vStreak, vStreakWorld;', 'varying vec2 vStreak, vStreakWorld, vStreakAxis;');
+      };
+    }
+    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real2' : 'sora-tail-streaks-v8';
     this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity);
     this.mesh.name = 'Wet-road tail lamp streaks';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;

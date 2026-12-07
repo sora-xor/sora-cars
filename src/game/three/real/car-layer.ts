@@ -5,6 +5,7 @@ import type { GroundEmitter } from '../pixel-art/surfaces';
 import { artTarget, stageMaterial, type PixelArtFrame, type PixelArtStage } from '../pixel-art/stages';
 import type { CarLayer as CarLayerContract, CarLayerModule, CarLayerOutput as CarLayerOutputContract } from './car-contract';
 import { CarContactShadows } from './car-shadows';
+import { realLight } from './frame';
 import { realOptions } from './options';
 
 /**
@@ -31,16 +32,20 @@ import { realOptions } from './options';
  */
 
 export const CARS_DEFAULTS = {
-  /** Art rows on the output's short side; the cell is the nearest whole number of output pixels. */
-  gridRows: 345,
+  /**
+   * Art rows on the output's short side; the cell is the nearest whole number of output pixels. 470 (the pixel
+   * picture's density, Codex's measure of the target's car) over 345 (the target's apparent step): at 345 the plate's
+   * serial and the roof emblem fall below legibility (output/r26/cars/notes.md, the grid sheet).
+   */
+  gridRows: 470,
   /** Scene samples per cell along each axis (with 4x MSAA on the cars-only render). */
   supersample: 2,
   /** 1 holds the player's car on a fixed sub-cell phase: it moves across the screen in whole cells, never crawls. */
   snap: 1,
   /** Lamp radiance (scene-linear, before exposure) of a lit tail lens at night, under braking, and the share by day. */
-  lampTail: 6,
-  lampBrake: 22,
-  lampBulb: 2.2,
+  lampTail: 1.3,
+  lampBrake: 4.2,
+  lampBulb: 5,
   lampDay: .45,
   /** Exposure the cells are finished under; 0 follows renderer.toneMappingExposure. */
   exposure: 0,
@@ -59,6 +64,22 @@ export const CARS_DEFAULTS = {
 };
 export type CarsOptions = typeof CARS_DEFAULTS;
 export const carsOptions: CarsOptions = realOptions('cars', { ...CARS_DEFAULTS });
+/**
+ * The pipeline's live options (registered by real/pass.ts; empty until it does): the layer finishes its cells under
+ * the pipeline's own tone map (`tone`: 0 Neutral, 1 ACES, 2 AgX) and exposure (LIGHT's exposure x `exposure`), and
+ * inverts exactly that on export, so the frame's one tone map lands every car cell on its finished colour.
+ */
+const pipelineValues = realOptions('pipeline', {}) as Partial<Record<'tone' | 'exposure', number>>;
+
+/** The tone map (0 Neutral, 1 ACES, 2 AgX) and exposure the layer finishes under; pure apart from the live options. */
+export function layerToneAndExposure(rendererExposure: number, options: Pick<CarsOptions, 'exposure'> = carsOptions,
+  pipeline: Partial<Record<'tone' | 'exposure', number>> = pipelineValues, lightExposure = realLight().exposure): { tone: number; exposure: number } {
+  const tone = pipeline.tone === undefined ? 0 : Math.min(2, Math.max(0, Math.round(pipeline.tone)));
+  const exposure = options.exposure > 0 ? options.exposure
+    : pipeline.tone === undefined ? rendererExposure : lightExposure * (pipeline.exposure ?? 1);
+  return { tone, exposure: Number.isFinite(exposure) && exposure > 0 ? exposure : 1 };
+}
+const TONE_NAMES = ['neutral', 'aces', 'agx'] as const;
 
 /** Scene samples per art cell of the layer's render (the people's sprites sample their ladder by it). */
 export function carLayerSupersample(): number { return carLayerGrid(1, 1, 1, carsOptions.supersample).supersample; }
@@ -194,6 +215,7 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
 /** GLSL for the export stage: the finished cell back to scene-linear HDR, lamps given real radiance. */
 const EXPORT_FRAGMENT = /* glsl */ `
 uniform float layerExposure;
+uniform int layerTone;           // the tone map the cells were finished under: 0 Neutral, 1 ACES, 2 AgX (three's curves)
 uniform vec4 layerLamp;          // x tail radiance, y brake radiance, z bulb gain, w 1 at night .. day share
 uniform vec4 layerBraking[2];    // per mover slot (8): braking 0/1
 uniform int layerGlassReach;
@@ -203,12 +225,49 @@ layout(location = 1) out vec4 outRadiance;
 layout(location = 2) out vec4 outDepth;
 vec3 layerLinear(vec3 c) { return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(vec3(.04045), c)); }
 /** Inverse of THREE.NeutralToneMapping (ignoring its slight highlight desaturation), as painted-sky.ts raceRadiance. */
-vec3 layerRadiance(vec3 display) {
-  vec3 color = min(layerLinear(max(display, vec3(0.))), vec3(.995));
+vec3 neutralInverse(vec3 color) {
+  color = min(color, vec3(.995));
   float peak = max(color.r, max(color.g, color.b));
   if (peak > .76) color *= (.0576 / (1. - peak) + .52) / peak;
   float floorLevel = min(color.r, min(color.g, color.b));
   color += floorLevel < .04 ? .4 * sqrt(floorLevel) - floorLevel : .04;
+  return color;
+}
+/** Inverse of THREE.ACESFilmicToneMapping (before its exposure): the output matrix, the RRT+ODT fit's quadratic, the input matrix. */
+vec3 acesInverse(vec3 color) {
+  const mat3 inputMat = mat3(vec3(.59719, .07600, .02840), vec3(.35458, .90834, .13383), vec3(.04823, .01566, .83777));
+  const mat3 outputMat = mat3(vec3(1.60475, -.10208, -.00327), vec3(-.53108, 1.10813, -.07276), vec3(-.07367, -.00605, 1.07602));
+  vec3 y = clamp(inverse(outputMat) * min(color, vec3(.995)), 0., 1.);
+  vec3 a = 1. - .983729 * y, b = .0245786 - .432951 * y, c = -(.000090537 + .238081 * y);
+  vec3 v = (-b + sqrt(max(b * b - 4. * a * c, vec3(0.)))) / (2. * a);
+  return max(inverse(inputMat) * v * .6, vec3(0.));
+}
+vec3 agxContrast(vec3 x) {
+  vec3 x2 = x * x, x4 = x2 * x2;
+  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + .4298 * x2 + .1191 * x - .00232;
+}
+/** Inverse of THREE.AgXToneMapping (before its exposure): matrices, gamma, the contrast curve by bisection, log2 range. */
+vec3 agxInverse(vec3 color) {
+  const mat3 rec2020ToSrgb = mat3(vec3(1.6605, -.1246, -.0182), vec3(-.5876, 1.1329, -.1006), vec3(-.0728, -.0083, 1.1187));
+  const mat3 srgbToRec2020 = mat3(vec3(.6274, .0691, .0164), vec3(.3293, .9195, .0880), vec3(.0433, .0113, .8956));
+  const mat3 inset = mat3(vec3(.856627153315983, .137318972929847, .11189821299995), vec3(.0951212405381588, .761241990602591, .0767994186031903),
+    vec3(.0482516061458583, .101439036467562, .811302368396859));
+  const mat3 outset = mat3(vec3(1.1271005818144368, -.1413297634984383, -.14132976349843826), vec3(-.11060664309660323, 1.157823702216272, -.11060664309660294),
+    vec3(-.016493938717834573, -.016493938717834257, 1.2519364065950405));
+  vec3 c = inverse(outset) * pow(max(inverse(rec2020ToSrgb) * clamp(color, 0., .995), vec3(0.)), vec3(1. / 2.2));
+  vec3 lo = vec3(0.), hi = vec3(1.);
+  for (int i = 0; i < 16; i++) {
+    vec3 mid = (lo + hi) * .5;
+    vec3 below = vec3(lessThan(agxContrast(mid), c));
+    lo = mix(lo, mid, below); hi = mix(mid, hi, below);
+  }
+  vec3 ev = (lo + hi) * .5 * (4.026069 + 12.47393) - 12.47393;
+  return max(inverse(srgbToRec2020) * (inverse(inset) * exp2(ev)), vec3(0.));
+}
+/** A finished cell's display colour back to scene-linear radiance at the layer's exposure. */
+vec3 layerRadiance(vec3 display) {
+  vec3 color = layerLinear(clamp(display, 0., 1.));
+  color = layerTone == 1 ? acesInverse(color) : layerTone == 2 ? agxInverse(color) : neutralInverse(color);
   return color / layerExposure;
 }
 float layerBrake(int id) {
@@ -247,11 +306,12 @@ void main() {
   if (id > 0 && depth <= 0.) depth = glassDepth(cell, id);
   if (id > 0 && artCarFeature(cell) == 1) {
     // A lit rear lens: the finished cell's colour decides what it is (red lens, warm bulb, dark housing, pale insert).
+    // The lens glows as bright as the finish drew it (lit tone #ec2427 full, the shade tone #a9141b about a third).
     float red = smoothstep(.3, .75, display.r) * smoothstep(1.8, 3.2, display.r / max(max(display.g, display.b), .04));
-    float bulb = smoothstep(.8, .95, display.r) * smoothstep(.5, .75, display.g);
+    float bulb = smoothstep(.8, .95, display.r) * smoothstep(.4, .6, display.g);
     float braking = layerBrake(id);
     float level = mix(layerLamp.x, max(layerLamp.x, layerLamp.y), braking) * layerLamp.w;
-    vec3 lens = vec3(1., .045, .03) * level;
+    vec3 lens = vec3(1., .045, .03) * level * pow(clamp(display.r / .925, 0., 1.2), 3.);
     vec3 hot = vec3(1., .42, .2) * level * layerLamp.z;
     radiance = mix(radiance, max(radiance, lens), red);
     radiance = mix(radiance, max(radiance, hot), bulb);
@@ -301,11 +361,11 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       return current && sameLayerGrid(current, next) ? current : (current = next);
     },
   });
-  pass.configure(LAYER_PIXEL_OPTIONS);
+  pass.configure({ ...LAYER_PIXEL_OPTIONS, toneMapping: 'neutral' });
 
   const output = artTarget(THREE.HalfFloatType, 'SORA real car layer', 3);
   const exportUniforms = {
-    layerExposure: { value: 1 },
+    layerExposure: { value: 1 }, layerTone: { value: 0 },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerGlassReach: { value: 40 },
@@ -403,7 +463,12 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     const autoShadows = renderer.shadowMap.autoUpdate, shadowsNeeded = renderer.shadowMap.needsUpdate;
     const clearAlpha = renderer.getClearAlpha();
     renderer.getClearColor(savedClear);
-    exportUniforms.layerExposure.value = options.exposure > 0 ? options.exposure : renderer.toneMappingExposure;
+    const finish = layerToneAndExposure(renderer.toneMappingExposure);
+    exportUniforms.layerExposure.value = finish.exposure;
+    if (finish.tone !== exportUniforms.layerTone.value) {
+      exportUniforms.layerTone.value = finish.tone;
+      pass.configure({ toneMapping: TONE_NAMES[finish.tone] });
+    }
     const savedExposure = renderer.toneMappingExposure;
     let pending: Promise<void> | null = null;
     try {
