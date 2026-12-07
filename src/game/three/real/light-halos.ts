@@ -76,7 +76,7 @@ export class RealHalos {
           float lens = (1. - smoothstep(vCore * .7, vCore, r)) * haloCore * pow(${LENS_RADIUS.toFixed(3)} / vCore, 2.);
           // The wet air's forward scatter: a tight bright shell and a soft wider glow (its radiance held as it widens with
           // the lamp's distance: the scatter round a far lamp gathers over a longer path), gone by the reach.
-          float shell = exp(-r / .26) * .8 + exp(-r / vWide) * .16;
+          float shell = exp(-r / .32) * .8 + exp(-r / vWide) * .24;
           shell *= 1. - smoothstep(vReach * .6, vReach, r);
           // The same haze as the fog between the lamp and the camera.
           float through = exp(-pow(haloFog * vDistance, 2.));

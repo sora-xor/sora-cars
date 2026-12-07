@@ -34,7 +34,7 @@ export const LIGHT_BOXES = 8;
  * The rain's density in drawn-drop terms (visible drops per cubic metre; heavy rain carries a few hundred of all sizes),
  * and the most drops one far drawn streak may stand for (beyond it the far rain is the haze's).
  */
-export const RAIN_DENSITY = 2.5, RAIN_REPRESENTATION_CAP = 60;
+export const RAIN_DENSITY = 5, RAIN_REPRESENTATION_CAP = 60;
 
 /** How many drops of the rain's density one drawn drop of each box stands for (its volume over its drawn drops). */
 export function rainRepresentation(density = RAIN_DENSITY, drops = RAIN_DROPS): [number, number, number, number] {

@@ -47,6 +47,8 @@ export const lightOptions = realOptions('light', {
    * 0: the old downward cone (A/B).
    */
   lampFloor: 0.12,
+  /** With `lampFloor` 0: the downward cone's half-angle (degrees; 0 keeps world.ts's 60) and penumbra share. */
+  lampCone: 0, lampPenumbra: 0.7,
   /** Rain streaks: on (1) / off (0), their brightness, the wind across the course (m/s). */
   rainDraw: 1, rainGain: 1, wind: 2.2,
   /** Stars and moon on clear nights (multiplier; 0 off). */
@@ -113,7 +115,7 @@ export interface RealLightApply extends RealLightInput {
 }
 
 /** Defaults we override on shared objects, restored by `release`. */
-interface Saved { giFill: THREE.Vector3; paintedSky: boolean; shopPool: THREE.Vector4 }
+interface Saved { giFill: THREE.Vector3; paintedSky: boolean; shopPool: THREE.Vector4; shops: { light: THREE.SpotLight; colour: THREE.Color }[] }
 
 /** The analytic light layout (world-gi.ts giSpotLevel) the real picture uses: every lamp pool and shop spill drawn by the
  * world-space street-pools field, none as a three.js spot light; null leaves world.ts's own choice. */
@@ -171,7 +173,8 @@ export class RealLighting {
     this.rainLightCount = 0;
     if (!(o.rig > 0)) return;
     const { scene, keyLight, fill, fog } = targets;
-    if (!this.saved) this.saved = { giFill: worldGi.fill.value.clone(), paintedSky: false, shopPool: shopPoolLight.value.clone() };
+    if (!this.saved) this.saved = { giFill: worldGi.fill.value.clone(), paintedSky: false, shopPool: shopPoolLight.value.clone(),
+      shops: targets.shopLights.map(light => ({ light, colour: light.color.clone() })) };
     let frame = realLightFrame(input, { rain: o.rain >= 0 ? o.rain : undefined, cloud: o.cloud >= 0 ? o.cloud : undefined });
     if (o.deck !== 1) {
       const k = Math.max(o.deck, 0), scale = (c: Rgb): Rgb => [c[0] * k, c[1] * k, c[2] * k];
@@ -214,8 +217,10 @@ export class RealLighting {
     // The pools follow the nearest lamps; each fades out as it nears the edge of that set (the next lamp's distance),
     // so a pool never pops on or off down the road when the order changes (giFade, as the bounce light's emitters).
     const edge = targets.lampDistance(targets.lampPools.length);
+    const cone = o.lampCone > 0 ? THREE.MathUtils.degToRad(Math.min(o.lampCone, 89)) : 0;
     targets.lampPools.forEach((light, i) => {
       set(light.color, frame.lampColour);
+      if (cone > 0) { light.angle = cone; light.penumbra = THREE.MathUtils.clamp(o.lampPenumbra, 0, 1); }
       light.intensity = targets.lampPoolsLit(i) ? lampIntensity * (Number.isFinite(edge) ? giFade(targets.lampDistance(i), edge) : 1) : 0;
     });
     // Their distribution: a road luminaire's batwing (the analytic field's lamp slots).
@@ -237,7 +242,8 @@ export class RealLighting {
     setPeriodCityLighting(frame.windowsUpper, frame.windowsGround, gain, frame.windowCool, frame.signs * 2.4,
       input.lampsOn, frame.signs * 1.1);
     // The world bounce fill (world-gi.ts): a faint neutral sky bounce, not the pixel art's violet.
-    worldGi.fill.value.set(frame.giFill[0], frame.giFill[1], frame.giFill[2]).multiplyScalar(o.fill);
+    // (Its level, `afterGi`, carries the `fill` switch: applied once.)
+    worldGi.fill.value.set(frame.giFill[0], frame.giFill[1], frame.giFill[2]);
 
     // Halos round the lamp heads in the wet air. They are the lamps seen down the street, so world.ts's far beacons
     // (a second glowing point on each head) stay hidden while the halos draw.
@@ -333,6 +339,9 @@ export class RealLighting {
     if (!this.saved) return;
     worldGi.fill.value.copy(this.saved.giFill);
     shopPoolLight.value.copy(this.saved.shopPool);
+    for (const { light, colour } of this.saved.shops) light.color.copy(colour);
+    // The published camera back to neutral (no real rig is setting it).
+    realLight.exposure = 1; realLight.white.set(1, 1, 1); realLight.bloom = 1;
     if (this.saved.paintedSky) paintedSky.setEnabled(true);
     scene.background = hdr ?? new THREE.Color('#202449');
     scene.environment = hdr;
