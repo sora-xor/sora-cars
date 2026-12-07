@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { PixelArtGrid } from '../pixel-art/grid';
-import { createPixelArtPass, type PixelArtOptions, type PixelArtPass } from '../pixel-art/pass';
+import { createPixelArtPass, type PixelArtLayerCells, type PixelArtOptions, type PixelArtPass } from '../pixel-art/pass';
 import { GROUND_EMITTER_NOMINAL, type GroundEmitter } from '../pixel-art/surfaces';
 import { artTarget, stageMaterial, type PixelArtFrame, type PixelArtStage } from '../pixel-art/stages';
 import type { CarLayer as CarLayerContract, CarLayerModule, CarLayerOutput as CarLayerOutputContract } from './car-contract';
@@ -72,6 +72,13 @@ export const CARS_DEFAULTS = {
    * sliver of one cell's colour). The lamps, plate, emblem, flags and numbers always draw. 0 draws every part.
    */
   farCells: 0,
+  /**
+   * 1 draws only the art cells round the cars and people (critique 2 F3): the tiles (`scissorTile` cells) under each one's
+   * projected bounds plus `scissorPad` cells (the stages' widest reach), with the last two frames' (the cells they leave
+   * are drawn empty again; the pass's image history alternates two targets); the scene pass is scissored to their bounds,
+   * the stages cover their rectangles only (LayerTiles). 0 draws every cell (the tiles still kept: A/B frame by frame).
+   */
+  scissor: 1, scissorPad: 8, scissorTile: 16,
   /** 1 lights the cars with the scene's shown lights (the own scene); 0 with none: a measurement switch only. */
   layerLights: 1,
   /** 1 draws the cars and people into the layer's scene target; 0 draws an empty scene (stages only): measurement only. */
@@ -368,6 +375,16 @@ export interface CarLayer extends CarLayerContract {
 }
 
 /**
+ * Round 26 (critique 2 F3): how far an instanced inhabitant reaches from its instance's origin (m, before the instance's
+ * scale): a sphere of `radius` about the point `up` above it. The street people's quads (period-city/people.ts) are
+ * sized in their vertex shader: SPRITE_CELL.height / SPRITE_PIXELS_PER_METRE x the figure's scale (at most 1.05) tall
+ * (2.2 m), up to 1.33 times that wide (a profile bicycle), swaying .08 of their height, standing on the origin.
+ */
+export const INHABITANT_REACH = { up: 1.2, radius: 2.1 } as const;
+
+
+
+/**
  * The pixel picture's car stages on a cars-only view, with the world's stages off and a neutral grade: the pipeline's
  * one tone map and grade finish the frame, the cars included.
  */
@@ -539,18 +556,19 @@ export function hidePlan(scene: THREE.Scene, movers: readonly THREE.Object3D[], 
   return { hide, inhabitants, lights };
 }
 
-/** What a plan was made under: the scene, its child count, the period city's attachment count, the people switch, the frame. */
-export interface PlanKey { scene: THREE.Scene | null; children: number; attachments: number; inhabitants: number; frame: number }
+/** What a plan was made under: the scene, its child count, the period city's attachment count, the people switch. */
+export interface PlanKey { scene: THREE.Scene | null; children: number; attachments: number; inhabitants: number }
 
 /**
- * True while a plan made under `planned` still holds `now` (re-read every 30 frames regardless). Codex review 1 #5: the
- * period city attaches a streamed chunk beneath its group (kept for its street people), the scene's own child count
- * unchanged, so a plan re-read on that count alone drew the new buildings as pixel art for up to 30 frames; CITY's
- * count of the city's attachments (period-city/attachments.ts) moves with every chunk attached or detached.
+ * True while a plan made under `planned` still holds `now`. Codex review 1 #5: the period city attaches a streamed chunk
+ * beneath its group (kept for its street people), the scene's own child count unchanged, so a plan re-read on that count
+ * alone drew the new buildings as pixel art; CITY's count of the city's attachments (period-city/attachments.ts) moves
+ * with every chunk attached or detached. Critique 2 F3: no re-read on a timer (the every-30-frames traverse showed as
+ * p95 spikes); new movers or builds re-plan through `setMovers`.
  */
 export function planCurrent(planned: PlanKey, now: PlanKey): boolean {
   return planned.scene === now.scene && planned.children === now.children && planned.attachments === now.attachments
-    && planned.inhabitants === now.inhabitants && now.frame - planned.frame <= 30;
+    && planned.inhabitants === now.inhabitants;
 }
 
 /** True when `object` and every ancestor up to `scene` is visible (false when it hangs outside the scene). */
@@ -565,11 +583,14 @@ function shownIn(object: THREE.Object3D, scene: THREE.Scene, skip: ReadonlySet<T
 export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const options = carsOptions;
   let current: CarLayerGrid | null = null;
+  const tiles = new LayerTiles();
+  let drawsTiles = false;
   const pass = createPixelArtPass(renderer, {
     grid: (width, height) => {
       const next = carLayerGrid(width, height, options.gridRows, options.supersample);
       return current && sameLayerGrid(current, next) ? current : (current = next);
     },
+    cells: () => drawsTiles ? tiles : null,
   });
   pass.configure({ ...LAYER_PIXEL_OPTIONS, toneMapping: 'neutral' });
   let msaa = LAYER_PIXEL_OPTIONS.sceneSamples!;
@@ -625,9 +646,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     own.environmentRotation.copy(scene.environmentRotation); own.background = null;
     return own;
   }
-  const planned: PlanKey = { scene: null, children: -1, attachments: -1, inhabitants: -1, frame: 0 };
+  const planned: PlanKey = { scene: null, children: -1, attachments: -1, inhabitants: -1 };
   let plans = 0;
-  let frames = 0;
   const layerObjects = () => options.inhabitants > 0 ? [...movers, ...inhabitants, ...extras] : movers;
   // The movers' meshes that may drop out far away (re-read with the plan: a build's kit changes them).
   let parts: { mesh: THREE.Mesh; mover: THREE.Object3D }[] = [];
@@ -663,6 +683,81 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   let lastColours: string[] = [];
   let lastNight = -1, lastWet = -1, lastRain = -1, lastDaylight = -1;
   const glassHeads: GroundEmitter[] = [];
+
+  // The drawn cells (critique 2 F3): each mover's box in its own frame (read with the plan); LayerTiles keeps the tiles.
+  const moverBoxes = new Map<THREE.Object3D, THREE.Box3>();
+  const bounds = new THREE.Box2(), viewProjection = new THREE.Matrix4();
+  const worldBox = new THREE.Box3(), clipFromLocal = new THREE.Matrix4(), rows = new THREE.Vector4();
+  function readBoxes() {
+    moverBoxes.clear();
+    for (const mover of movers) {
+      // The parts' frames from the mover's own (a mover added this frame has not been through a render yet).
+      mover.updateWorldMatrix(false, true);
+      const box = new THREE.Box3(), inverse = new THREE.Matrix4().copy(mover.matrixWorld).invert();
+      mover.traverse(object => {
+        const mesh = object as THREE.Mesh;
+        if (!mesh.isMesh || (mesh as unknown as THREE.InstancedMesh).isInstancedMesh) return;
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        worldBox.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld).applyMatrix4(inverse);
+        box.union(worldBox);
+      });
+      // Wheels turn and steer, bodies crumple: a margin round the box read with the plan.
+      if (!box.isEmpty()) moverBoxes.set(mover, box.expandByScalar(.35));
+    }
+  }
+  /** Marks the tiles under `bounds` (NDC) padded by `pad` cells; empties `bounds`. */
+  function markBounds(g: CarLayerGrid, pad: number) {
+    if (bounds.isEmpty()) return;
+    tiles.mark(Math.floor((bounds.min.x * .5 + .5) * g.artWidth) - pad, Math.floor((bounds.min.y * .5 + .5) * g.artHeight) - pad,
+      Math.ceil((bounds.max.x * .5 + .5) * g.artWidth) + pad, Math.ceil((bounds.max.y * .5 + .5) * g.artHeight) + pad);
+    bounds.makeEmpty();
+  }
+  /** Marks this frame's objects' tiles (each object's projected bounds plus `pad` cells); false when one cannot be bounded. */
+  function markObjects(g: CarLayerGrid, pad: number): boolean {
+    viewProjection.multiplyMatrices(layerCamera.projectionMatrix, layerCamera.matrixWorldInverse);
+    bounds.makeEmpty();
+    for (const mover of movers) {
+      if (!mover.visible) continue;
+      const box = moverBoxes.get(mover);
+      if (!box) return false;
+      addBoxBounds(bounds, box, clipFromLocal.multiplyMatrices(viewProjection, mover.matrixWorld));
+      markBounds(g, pad);
+    }
+    if (options.inhabitants > 0) for (const object of [...inhabitants, ...extras]) {
+      if (!object.visible) continue;
+      const many = object as THREE.InstancedMesh;
+      if (many.isInstancedMesh) {
+        // Each figure: a sphere about its instance's origin (INHABITANT_REACH: the street sprites size their quads in the
+        // vertex shader, so the geometry's own bounds say nothing), or the geometry's at the instance's scale if larger.
+        if (!many.geometry.boundingSphere) many.geometry.computeBoundingSphere();
+        const sphere = many.geometry.boundingSphere!, a = many.instanceMatrix.array, c = sphere.center;
+        clipFromLocal.multiplyMatrices(viewProjection, many.matrixWorld);
+        clipRowLengths(clipFromLocal, rows);
+        for (let i = 0, o = 0; i < many.count; i++, o += 16) {
+          const scale = Math.sqrt(Math.max(a[o]! * a[o]! + a[o + 1]! * a[o + 1]! + a[o + 2]! * a[o + 2]!,
+            a[o + 4]! * a[o + 4]! + a[o + 5]! * a[o + 5]! + a[o + 6]! * a[o + 6]!, a[o + 8]! * a[o + 8]! + a[o + 9]! * a[o + 9]! + a[o + 10]! * a[o + 10]!));
+          const own = sphere.radius * scale + Math.hypot(c.x, c.y - INHABITANT_REACH.up, c.z) * scale;
+          addSphereBounds(bounds, clipFromLocal, rows, a[o + 4]! * INHABITANT_REACH.up + a[o + 12]!, a[o + 5]! * INHABITANT_REACH.up + a[o + 13]!,
+            a[o + 6]! * INHABITANT_REACH.up + a[o + 14]!, Math.max(INHABITANT_REACH.radius * scale, own));
+          markBounds(g, pad);
+        }
+      } else {
+        addBoxBounds(bounds, worldBox.setFromObject(object), viewProjection);
+        markBounds(g, pad);
+      }
+    }
+    return true;
+  }
+  /**
+   * This frame's drawn cells (`drawsTiles`: the pass reads `tiles`; false, every cell). The objects' tiles are marked
+   * with `scissor` 0 too (a whole frame draws them as a tiled one would), so the switch can alternate frame by frame.
+   */
+  function frameCells(g: CarLayerGrid) {
+    tiles.resize(g.artWidth, g.artHeight, options.scissorTile);
+    tiles.begin();
+    if (!markObjects(g, Math.max(0, Math.round(options.scissorPad)))) tiles.markAll();
+    drawsTiles = tiles.finish(options.scissor > 0);
+  }
 
   function placeCamera(camera: THREE.Camera, width: number, height: number, grid: CarLayerGrid) {
     const source = camera as THREE.PerspectiveCamera;
@@ -714,13 +809,12 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     carLayerInputs.outputHeight = height;
     placeCamera(camera, width, height, current);
     feedInputs();
-    frames++;
     const withInhabitants = options.inhabitants > 0 ? 1 : 0;
-    const now: PlanKey = { scene, children: scene.children.length, attachments: periodCityAttachments.value, inhabitants: withInhabitants, frame: frames };
+    const now: PlanKey = { scene, children: scene.children.length, attachments: periodCityAttachments.value, inhabitants: withInhabitants };
     if (!plan || !planCurrent(planned, now)) {
       const next = hidePlan(scene, withInhabitants ? [...movers, ...extras] : movers, withInhabitants > 0);
       plan = next.hide; inhabitants = next.inhabitants; lights = next.lights; plans++;
-      readParts();
+      readParts(); readBoxes();
       Object.assign(planned, now);
     }
     const finish = layerToneAndExposure(renderer.toneMappingExposure);
@@ -755,8 +849,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = false;
       renderer.setClearColor(0x000000, 0);
       renderer.toneMappingExposure = finish.finish;
-      if (compile) pending = pass.prepare(scene, layerCamera, width, height, time);
-      else pass.render(target, layerCamera, width, height, time);
+      if (compile) { tiles.forget(); drawsTiles = false; pending = pass.prepare(scene, layerCamera, width, height, time); }
+      else { frameCells(current); pass.render(target, layerCamera, width, height, time); }
     } finally {
       DETAIL_VIEW.heightScale = savedDetail;
       scene.matrixWorldAutoUpdate = autoMatrices;
@@ -779,7 +873,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   // A restored WebGL context recreates the targets empty: the palette lookup and the histories are drawn again
   // (Codex review 1 #6: the lookup stayed marked clean, every car cell read an empty palette).
   const canvas = renderer.domElement as HTMLCanvasElement | undefined;
-  const restored = () => { repaint(); pass.resetHistory(); };
+  const restored = () => { repaint(); pass.resetHistory(); tiles.forget(); };
   canvas?.addEventListener?.('webglcontextrestored', restored);
 
   const layer: CarLayer = {
@@ -825,14 +919,15 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       // pass's palette lookup written when it never was: mark it dirty again.
       repaint();
     },
-    resetHistory() { pass.resetHistory(); },
+    resetHistory() { pass.resetHistory(); tiles.forget(); },
     dispose() {
       canvas?.removeEventListener?.('webglcontextrestored', restored);
       shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose();
     },
   };
   // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
-  if (typeof window !== 'undefined') (window as unknown as { __soraCarLayer?: unknown }).__soraCarLayer = { pass, options, layer, output, plans: () => plans, plan: () => plan };
+  if (typeof window !== 'undefined') (window as unknown as { __soraCarLayer?: unknown }).__soraCarLayer = { pass, options, layer, output, plans: () => plans, plan: () => plan,
+    cells: () => drawsTiles ? { count: tiles.count, bounds: tiles.bounds.toArray(), quads: Array.from(tiles.quads.subarray(0, tiles.count * 4)) } : null };
   return layer;
 }
 
@@ -848,6 +943,156 @@ function sceneOf(objects: readonly THREE.Object3D[]): THREE.Scene | null {
 
 /** Car meshes the far-parts cut never drops: the lamps, the plate, the emblem and flags, the racing number. */
 const ALWAYS_DRAWN = /LampCovers|LicensePlate|SORA|Racing number|Primary/;
+
+const clipCorners = Array.from({ length: 8 }, () => new THREE.Vector4()), clipCrossing = new THREE.Vector4();
+const ndcBoxPoint = new THREE.Vector2(), sphereBox = new THREE.Box3();
+const addClipPoint = (bounds: THREE.Box2, c: THREE.Vector4) => { bounds.expandByPoint(ndcBoxPoint.set(c.x / c.w, c.y / c.w)); };
+
+/**
+ * Round 26 (critique 2 F3): adds to `bounds` (NDC) what shows of a box through `clipFromBox` (its frame to clip space):
+ * its corners in front of the near plane (z >= -w) and, where it crosses that plane, its edges' crossings (a car or a
+ * figure beside the camera reaches off the grid on that side). Nothing for a box wholly behind it.
+ */
+export function addBoxBounds(bounds: THREE.Box2, box: THREE.Box3, clipFromBox: THREE.Matrix4): void {
+  let front = 0;
+  for (let i = 0; i < 8; i++) {
+    const c = clipCorners[i]!.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z, 1)
+      .applyMatrix4(clipFromBox);
+    if (c.z + c.w >= 0) { front++; addClipPoint(bounds, c); }
+  }
+  if (front === 0 || front === 8) return;
+  for (let i = 0; i < 8; i++) for (let bit = 1; bit < 8; bit <<= 1) {
+    if (i & bit) continue;
+    const a = clipCorners[i]!, b = clipCorners[i | bit]!, da = a.z + a.w, db = b.z + b.w;
+    if ((da >= 0) !== (db >= 0)) addClipPoint(bounds, clipCrossing.copy(a).lerp(b, da / (da - db)));
+  }
+}
+
+/** The lengths of a matrix's x, y, z and w rows (first three entries): how far a unit step moves each clip coordinate. */
+export function clipRowLengths(m: THREE.Matrix4, out: THREE.Vector4): THREE.Vector4 {
+  const e = m.elements;
+  return out.set(Math.hypot(e[0]!, e[4]!, e[8]!), Math.hypot(e[1]!, e[5]!, e[9]!), Math.hypot(e[2]!, e[6]!, e[10]!), Math.hypot(e[3]!, e[7]!, e[11]!));
+}
+
+/**
+ * Round 26 (critique 2 F3): adds to `bounds` (NDC) a sphere (centre x y z, `radius`, in the frame `clipFromLocal` maps
+ * to clip space; `rows` its clipRowLengths). Each clip coordinate lies within the radius times its row's length of the
+ * centre's, so while the whole sphere is in front of the camera the NDC bounds follow from those intervals; nearer, its
+ * box (addBoxBounds, cut at the near plane). Cheap: one per street figure each frame.
+ */
+export function addSphereBounds(bounds: THREE.Box2, clipFromLocal: THREE.Matrix4, rows: THREE.Vector4, x: number, y: number, z: number, radius: number): void {
+  const e = clipFromLocal.elements;
+  const cx = e[0]! * x + e[4]! * y + e[8]! * z + e[12]!, cy = e[1]! * x + e[5]! * y + e[9]! * z + e[13]!;
+  const cz = e[2]! * x + e[6]! * y + e[10]! * z + e[14]!, cw = e[3]! * x + e[7]! * y + e[11]! * z + e[15]!;
+  const rx = radius * rows.x, ry = radius * rows.y, rz = radius * rows.z, rw = radius * rows.w;
+  const w0 = cw - rw, w1 = cw + rw;
+  // Wholly behind the near plane (z + w < 0 everywhere): nothing shows.
+  if (cz + cw + rz + rw < 0) return;
+  if (w0 <= 1e-6 || cz + cw - rz - rw < 0) {
+    sphereBox.min.set(x - radius, y - radius, z - radius); sphereBox.max.set(x + radius, y + radius, z + radius);
+    addBoxBounds(bounds, sphereBox, clipFromLocal);
+    return;
+  }
+  const x0 = cx - rx, x1 = cx + rx, y0 = cy - ry, y1 = cy + ry;
+  bounds.expandByPoint(ndcBoxPoint.set(Math.min(x0 / w0, x0 / w1), Math.min(y0 / w0, y0 / w1)));
+  bounds.expandByPoint(ndcBoxPoint.set(Math.max(x1 / w0, x1 / w1), Math.max(y1 / w0, y1 / w1)));
+}
+
+/**
+ * Round 26 (critique 2 F3): the art cells a layer frame draws, in square tiles of `tile` cells. Each object's padded
+ * cells mark the tiles they touch; a frame draws the tiles marked in it and in the two frames before (the cells they drew
+ * must be drawn empty again, and the pass's image history alternates two targets), as rectangles: runs along a row of
+ * tiles, each joined with the same run in the rows above. Until two frames are known (a new grid, a reset, a compile),
+ * or when every tile is drawn, a frame draws every cell.
+ */
+export class LayerTiles implements PixelArtLayerCells {
+  cols = 0;
+  rows = 0;
+  tile = 16;
+  private width = 0;
+  private height = 0;
+  private marks: Uint8Array[] = [];
+  private head = 0;
+  private known = 0;
+  private drawn = new Uint8Array(0);
+  private open = new Int32Array(0);
+  quads = new Float32Array(0);
+  count = 0;
+  readonly bounds = new THREE.Vector4();
+
+  /** A grid of width x height cells in tiles of `tile` cells (a new size forgets the history). */
+  resize(width: number, height: number, tile = this.tile): void {
+    tile = Math.max(1, Math.round(tile));
+    if (width === this.width && height === this.height && tile === this.tile) return;
+    this.width = width; this.height = height; this.tile = tile;
+    this.cols = Math.ceil(width / tile); this.rows = Math.ceil(height / tile);
+    const n = this.cols * this.rows;
+    this.marks = [new Uint8Array(n), new Uint8Array(n), new Uint8Array(n)];
+    this.drawn = new Uint8Array(n); this.open = new Int32Array((this.cols + 2) * 3);
+    this.quads = new Float32Array(n * 4);
+    this.known = 0;
+  }
+  /** Forget the frames before (the next two draw every cell). */
+  forget(): void { this.known = 0; }
+  /** Start a frame's marks. */
+  begin(): void { this.head = (this.head + 1) % 3; this.marks[this.head]!.fill(0); }
+  /** Marks every tile (this frame's objects could not be bounded). */
+  markAll(): void { this.marks[this.head]!.fill(1); }
+  /** Marks the tiles under cells [x0, x1) x [y0, y1) (clamped to the grid). */
+  mark(x0: number, y0: number, x1: number, y1: number): void {
+    const T = this.tile;
+    const c0 = Math.max(0, Math.floor(x0 / T)), c1 = Math.min(this.cols, Math.ceil(x1 / T));
+    const r0 = Math.max(0, Math.floor(y0 / T)), r1 = Math.min(this.rows, Math.ceil(y1 / T));
+    const m = this.marks[this.head]!;
+    for (let r = r0; r < r1; r++) m.fill(1, r * this.cols + c0, r * this.cols + Math.max(c0, c1));
+  }
+  /**
+   * Ends the frame: true with `quads`, `count` and `bounds` set when it draws only some cells (`enabled` and two frames
+   * known); false for every cell.
+   */
+  finish(enabled: boolean): boolean {
+    const known = this.known;
+    this.known = Math.min(2, known + 1);
+    if (!enabled || known < 2 || this.cols === 0) return false;
+    const [a, b, c] = [this.marks[this.head]!, this.marks[(this.head + 2) % 3]!, this.marks[(this.head + 1) % 3]!];
+    const d = this.drawn;
+    let all = true;
+    for (let i = 0; i < d.length; i++) { d[i] = a[i]! | b[i]! | c[i]!; if (!d[i]) all = false; }
+    if (all) return false;
+    // Runs along each row of tiles; a run with the same ends as one open from the row below extends it.
+    const open = this.open, T = this.tile;
+    let opened = 0, count = 0;
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    const close = (k: number, r1: number) => {
+      const x0 = open[k * 3]! * T, x1 = Math.min(open[k * 3 + 1]! * T, this.width), y0 = open[k * 3 + 2]! * T, y1 = Math.min(r1 * T, this.height);
+      this.quads.set([x0, y0, x1, y1], count * 4); count++;
+      bx0 = Math.min(bx0, x0); by0 = Math.min(by0, y0); bx1 = Math.max(bx1, x1); by1 = Math.max(by1, y1);
+    };
+    for (let r = 0; r <= this.rows; r++) {
+      let next = 0;
+      const kept = new Uint8Array(opened);
+      for (let col = 0; r < this.rows && col < this.cols;) {
+        if (!d[r * this.cols + col]) { col++; continue; }
+        const start = col;
+        while (col < this.cols && d[r * this.cols + col]) col++;
+        let k = 0;
+        while (k < opened && !(open[k * 3] === start && open[k * 3 + 1] === col)) k++;
+        if (k < opened) kept[k] = 1;
+        else { open[(opened + next) * 3] = start; open[(opened + next) * 3 + 1] = col; open[(opened + next) * 3 + 2] = r; next++; }
+      }
+      // Close the runs this row did not continue; keep the rest, then the new ones.
+      let w = 0;
+      for (let k = 0; k < opened + next; k++) {
+        if (k < opened && !kept[k]) { close(k, r); continue; }
+        open[w * 3] = open[k * 3]!; open[w * 3 + 1] = open[k * 3 + 1]!; open[w * 3 + 2] = open[k * 3 + 2]!; w++;
+      }
+      opened = w;
+    }
+    this.count = count;
+    this.bounds.set(bx0, by0, bx1 - bx0, by1 - by0);
+    return true;
+  }
+}
 
 function sameLayerGrid(a: CarLayerGrid, b: CarLayerGrid): boolean {
   return a.artWidth === b.artWidth && a.artHeight === b.artHeight && a.cell === b.cell && a.supersample === b.supersample;

@@ -248,24 +248,24 @@ test('a city chunk streamed in beneath a kept group re-plans the layer (Codex re
   const plan = hidePlan(scene, [car], true);
   assert.deepEqual(plan.inhabitants, [people]);
   assert.ok(plan.hide.includes(chunk) && !plan.hide.includes(city) && !plan.hide.includes(people) && !plan.hide.includes(car));
-  const key = (frame: number) => ({ scene, children: scene.children.length, attachments: periodCityAttachments.value, inhabitants: 1, frame });
-  const planned = key(0);
-  assert.ok(planCurrent(planned, key(30)) && !planCurrent(planned, key(31)), 'a plan holds 30 frames');
+  const key = () => ({ scene, children: scene.children.length, attachments: periodCityAttachments.value, inhabitants: 1 });
+  const planned = key();
+  assert.ok(planCurrent(planned, key()), 'a plan holds until something changes (critique 2 F3: no re-read on a timer)');
   // The streamed chunk joins the city's group: the scene's own child count is unchanged, the old plan misses it.
   const next = new THREE.Group();
   city.add(next);
   assert.equal(scene.children.length, 2);
   assert.ok(!plan.hide.includes(next), 'the old plan would draw the new chunk in the layer');
-  assert.ok(!planCurrent(planned, key(1)), 'the attach makes the plan stale in the next frame');
+  assert.ok(!planCurrent(planned, key()), 'the attach makes the plan stale in the next frame');
   assert.ok(hidePlan(scene, [car], true).hide.includes(next), 'the new plan hides it');
-  const after = key(2);
+  const after = key();
   city.remove(chunk);
-  assert.ok(!planCurrent(after, key(3)), 'a chunk leaving makes it stale too');
+  assert.ok(!planCurrent(after, key()), 'a chunk leaving makes it stale too');
   next.visible = false;
-  const shown = key(4);
+  const shown = key();
   next.visible = true;
-  assert.ok(planCurrent(shown, key(5)), 'showing or hiding a chunk changes nothing');
-  assert.ok(!planCurrent({ ...planned, scene: new THREE.Scene() }, key(1)) && !planCurrent(key(0), { ...key(1), inhabitants: 0 }));
+  assert.ok(planCurrent(shown, key()), 'showing or hiding a chunk changes nothing');
+  assert.ok(!planCurrent({ ...key(), scene: new THREE.Scene() }, key()) && !planCurrent(key(), { ...key(), inhabitants: 0 }));
 });
 
 test('the rear glass catches the nearby lamps at the real rig\'s intensity (Codex review 1 #19)', async () => {
@@ -356,4 +356,108 @@ test('the tail-lamp tracks stay dashes in motion and deep red under the grade (m
   assert.match(REAL_GRADE_GLSL, /c \*= graded \/ max\(l, 1e-10\);/);
   for (const [value, old] of [[CARS_DEFAULTS.streakTintG, .03], [CARS_DEFAULTS.streakTintB, .02], [CARS_DEFAULTS.streakCoreG, .14],
     [CARS_DEFAULTS.streakCoreB, .05]] as const) assert.ok(value <= old ** 1.2 + 5e-4, `${value} against ${old} ** 1.2`);
+});
+
+test('the layer draws its objects\' cells: a box or a figure bounds what shows of it, cut at the near plane (critique 2 F3)', async () => {
+  const { addBoxBounds, addSphereBounds, clipRowLengths, INHABITANT_REACH } = await import('../src/game/three/real/car-layer');
+  const { SPRITE_CELL, SPRITE_PIXELS_PER_METRE } = await import('../src/game/three/period-city/street-sprites');
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, .1, 500);
+  camera.position.set(.3, 1.4, 2); camera.lookAt(0, .5, -6); camera.updateMatrixWorld();
+  const clip = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  /** Every sampled point in front of the near plane lands inside `bounds` (NDC); returns how many did. */
+  const holds = (bounds: THREE.Box2, sample: () => THREE.Vector3) => {
+    let shown = 0;
+    for (let i = 0; i < 4000; i++) {
+      const p = new THREE.Vector4().copy(sample() as unknown as THREE.Vector4).setW(1).applyMatrix4(clip);
+      if (p.z + p.w < 0) continue;
+      shown++;
+      const x = p.x / p.w, y = p.y / p.w;
+      assert.ok(x >= bounds.min.x - 1e-9 && x <= bounds.max.x + 1e-9 && y >= bounds.min.y - 1e-9 && y <= bounds.max.y + 1e-9,
+        `a shown point (${x.toFixed(3)}, ${y.toFixed(3)}) outside the bounds`);
+    }
+    return shown;
+  };
+  const inBox = (box: THREE.Box3) => () => new THREE.Vector3(THREE.MathUtils.lerp(box.min.x, box.max.x, random()),
+    THREE.MathUtils.lerp(box.min.y, box.max.y, random()), THREE.MathUtils.lerp(box.min.z, box.max.z, random()));
+  // A car ahead, a car beside the camera (through the near plane), one behind it.
+  const ahead = new THREE.Box3(new THREE.Vector3(-.9, 0, -9), new THREE.Vector3(.9, 1.3, -5));
+  const beside = new THREE.Box3(new THREE.Vector3(.6, 0, -1), new THREE.Vector3(2.4, 1.3, 3.5));
+  const behind = new THREE.Box3(new THREE.Vector3(-1, 0, 4), new THREE.Vector3(1, 1.3, 8));
+  const bounds = new THREE.Box2();
+  addBoxBounds(bounds.makeEmpty(), ahead, clip);
+  assert.ok(holds(bounds, inBox(ahead)) === 4000 && bounds.max.x - bounds.min.x < 1, 'a car ahead: its corners bound it');
+  addBoxBounds(bounds.makeEmpty(), beside, clip);
+  assert.ok(holds(bounds, inBox(beside)) > 500 && Number.isFinite(bounds.max.x) && bounds.max.x > 1, 'a car through the near plane reaches off the grid');
+  addBoxBounds(bounds.makeEmpty(), behind, clip);
+  assert.ok(bounds.isEmpty(), 'nothing of a car behind the camera');
+  // Figures: spheres ahead, through the near plane, behind.
+  const rows = clipRowLengths(clip, new THREE.Vector4());
+  for (const [centre, radius, shows] of [[new THREE.Vector3(-3, 1.2, -12), 2.1, true], [new THREE.Vector3(-1.6, 1.2, 1.5), 2.1, true],
+    [new THREE.Vector3(0, 1.2, 9), 2.1, false]] as const) {
+    addSphereBounds(bounds.makeEmpty(), clip, rows, centre.x, centre.y, centre.z, radius);
+    const onSphere = () => new THREE.Vector3().randomDirection().multiplyScalar(radius * Math.cbrt(random())).add(centre);
+    if (shows) assert.ok(holds(bounds, onSphere) > 0 && !bounds.isEmpty());
+    else assert.ok(bounds.isEmpty() && holds(bounds, onSphere) === 0);
+  }
+  // The street people's quads fit the reach: 2.2 m tall at their largest scale, up to 1.33 times as wide, swaying .08.
+  const tall = SPRITE_CELL.height / SPRITE_PIXELS_PER_METRE * 1.05, half = tall * 2 * SPRITE_CELL.width / SPRITE_CELL.height / 2 + .08 * tall;
+  for (const [x, y] of [[half, tall], [half, 0], [0, tall]]) assert.ok(Math.hypot(x, y - INHABITANT_REACH.up) <= INHABITANT_REACH.radius);
+});
+
+test('the layer draws the tiles its objects touched in this frame and the two before, as few rectangles (critique 2 F3)', async () => {
+  const { LayerTiles } = await import('../src/game/three/real/car-layer');
+  const tiles = new LayerTiles(), LAYER_TILE = 16;
+  tiles.resize(836, 471, LAYER_TILE);
+  assert.equal(tiles.cols, Math.ceil(836 / LAYER_TILE)); assert.equal(tiles.rows, Math.ceil(471 / LAYER_TILE));
+  let seed = 3;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const history: Set<number>[] = [];
+  /** One frame: random objects' cells marked; returns what it draws (null: every cell). */
+  const frame = (enabled = true) => {
+    tiles.begin();
+    const marked = new Set<number>();
+    for (let k = 0; k < 1 + Math.floor(random() * 6); k++) {
+      const x0 = Math.floor(random() * 900) - 30, y0 = Math.floor(random() * 520) - 30;
+      const x1 = x0 + Math.floor(random() * 120), y1 = y0 + Math.floor(random() * 80);
+      tiles.mark(x0, y0, x1, y1);
+      for (let r = Math.max(0, Math.floor(y0 / LAYER_TILE)); r < Math.min(tiles.rows, Math.ceil(y1 / LAYER_TILE)); r++)
+        for (let c = Math.max(0, Math.floor(x0 / LAYER_TILE)); c < Math.min(tiles.cols, Math.ceil(x1 / LAYER_TILE)); c++) marked.add(r * tiles.cols + c);
+    }
+    history.unshift(marked);
+    return tiles.finish(enabled);
+  };
+  /** The tiles the frame's rectangles cover, each once, ends on tile edges or the grid's. */
+  const covered = () => {
+    const seen = new Set<number>();
+    for (let i = 0; i < tiles.count; i++) {
+      const [x0, y0, x1, y1] = tiles.quads.subarray(i * 4, i * 4 + 4);
+      assert.ok(x0! % LAYER_TILE === 0 && y0! % LAYER_TILE === 0 && (x1! % LAYER_TILE === 0 || x1 === 836) && (y1! % LAYER_TILE === 0 || y1 === 471));
+      for (let y = y0!; y < y1!; y += LAYER_TILE) for (let x = x0!; x < x1!; x += LAYER_TILE) {
+        const tile = Math.floor(y / LAYER_TILE) * tiles.cols + Math.floor(x / LAYER_TILE);
+        assert.ok(!seen.has(tile), 'a tile drawn twice'); seen.add(tile);
+      }
+    }
+    return seen;
+  };
+  assert.equal(frame(), false, 'first frame: every cell'); assert.equal(frame(), false, 'second: every cell');
+  for (let f = 0; f < 40; f++) {
+    const enabled = f % 7 !== 3;
+    const some = frame(enabled);
+    const union = new Set([...history[0]!, ...history[1]!, ...history[2]!]);
+    if (!enabled) { assert.equal(some, false); continue; }
+    if (union.size === tiles.cols * tiles.rows) { assert.equal(some, false); continue; }
+    assert.ok(some);
+    assert.deepEqual([...covered()].sort((a, b) => a - b), [...union].sort((a, b) => a - b), `frame ${f}: the last three frames' tiles`);
+    assert.ok(tiles.count <= union.size);
+    const [bx, by, bw, bh] = tiles.bounds.toArray();
+    for (let i = 0; i < tiles.count; i++) {
+      const [x0, y0, x1, y1] = tiles.quads.subarray(i * 4, i * 4 + 4);
+      assert.ok(x0! >= bx && y0! >= by && x1! <= bx + bw && y1! <= by + bh);
+    }
+  }
+  // Objects that cannot be bounded, a reset: every cell, until two frames are known again.
+  tiles.begin(); tiles.markAll(); assert.equal(tiles.finish(true), false);
+  tiles.forget(); assert.equal(frame(), false); assert.equal(frame(), false);
 });
