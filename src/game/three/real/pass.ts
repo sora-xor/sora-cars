@@ -6,6 +6,7 @@ import { colourTarget, Fullscreen, fullscreenMaterial } from './fullscreen';
 import { realSsrOn } from './gloss';
 import { realGroundSlope } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
+import { createFrameTimer } from './frame-timer';
 import { createStaticShadowCache, isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticCasterSignature, staticShadowFrames } from './shadows';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
@@ -251,37 +252,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const savedClearColor = new THREE.Color();
   const euler = new THREE.Euler(), rotation = new THREE.Matrix4();
   // Dynamic resolution: one TIME_ELAPSED query per frame where the browser has the timer (never Safari), read a few
-  // frames later; frame intervals otherwise. Only while `pipeline.scale` is 0.
-  const gl = renderer.getContext() as WebGL2RenderingContext;
-  const timer = renderer.extensions.has('EXT_disjoint_timer_query_webgl2')
-    ? renderer.extensions.get('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } : null;
-  const queries: WebGLQuery[] = [];
-  /** The query `beginFrame` started, ended by `render` (or dropped by the next beginFrame if render never came). */
-  let frameQuery: WebGLQuery | null = null;
+  // frames later (frame-timer.ts); frame intervals otherwise. Only while `pipeline.scale` is 0. The query `beginFrame`
+  // opens is closed by `render` (or dropped by the next beginFrame if render never came).
+  const frameTimer = createFrameTimer(renderer);
   const controller = createScaleController({ steps: QUALITY_LADDER.map(rung => rung.scale), costs: QUALITY_LADDER.map(rung => rungCost(rung)) });
   let lastFrameAt = -1, rung: QualityRung = QUALITY_LADDER[0]!;
-  /** The newest finished GPU time, once (null when none finished since the last call); a disjoint drops them all. */
-  function pollTimer(): number | null {
-    if (!timer) return null;
-    if (gl.getParameter(timer.GPU_DISJOINT_EXT)) {
-      for (const query of queries) gl.deleteQuery(query);
-      queries.length = 0;
-      return null;
-    }
-    let fresh: number | null = null;
-    while (queries.length > 0 && gl.getQueryParameter(queries[0]!, gl.QUERY_RESULT_AVAILABLE)) {
-      const query = queries.shift()!;
-      fresh = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6;
-      gl.deleteQuery(query);
-    }
-    return fresh;
-  }
-  function beginTimer(): WebGLQuery | null {
-    if (!timer || queries.length > 4 || gl.getQuery(timer.TIME_ELAPSED_EXT, gl.CURRENT_QUERY) !== null) return null;
-    const query = gl.createQuery();
-    if (query) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
-    return query;
-  }
   /** This frame's world scale (and quality rung): the option within the ~1080p world cap, or the controller's rung. */
   function updateScale(): number {
     const cap = worldCap(outputWidth, outputHeight);
@@ -290,10 +265,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       return THREE.MathUtils.clamp(Math.min(pipelineOptions.scale, cap), 0.25, 1);
     }
     const now = performance.now();
-    const fresh = pollTimer();
-    // With a GPU timer each finished measurement counts once; without one, every frame interval.
-    if (timer ? fresh !== null : lastFrameAt >= 0) {
-      controller.update(lastFrameAt >= 0 ? now - lastFrameAt : 0, timer ? fresh : null);
+    const fresh = frameTimer.poll(), timed = frameTimer.available;
+    // With a GPU timer each finished measurement counts once; without one (or while the context is lost), every frame
+    // interval.
+    if (timed ? fresh !== null : lastFrameAt >= 0) {
+      controller.update(lastFrameAt >= 0 ? now - lastFrameAt : 0, timed ? fresh : null);
       rung = QUALITY_LADDER[controller.index]!;
     }
     lastFrameAt = now;
@@ -689,8 +665,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   return {
     beginFrame() {
       if (disposed) return;
-      if (frameQuery && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); gl.deleteQuery(frameQuery); }
-      frameQuery = compiling || pipelineOptions.scale > 0 ? null : beginTimer();
+      frameTimer.drop();
+      if (!compiling && pipelineOptions.scale <= 0) frameTimer.begin();
     },
     async prepare(scene, camera, width, height, time) {
       if (disposed) return;
@@ -725,15 +701,14 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       if (drawingBuffer.x !== outputWidth || drawingBuffer.y !== outputHeight || renderer.getPixelRatio() !== 1) {
         renderer.setDrawingBufferSize(outputWidth, outputHeight, 1);
       }
-      const query = frameQuery ?? (compiling || pipelineOptions.scale > 0 ? null : beginTimer());
-      frameQuery = null;
+      if (!frameTimer.open && !compiling && pipelineOptions.scale <= 0) frameTimer.begin();
       try {
         renderer.xr.enabled = false;
         renderer.autoClear = false;
         renderer.setScissorTest(false);
         draw(scene, camera, time);
       } finally {
-        if (query && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); queries.push(query); }
+        frameTimer.end();
         // The canvas's viewport and scissor first (three applies them to whatever is bound), the caller's target last.
         renderer.setRenderTarget(null);
         renderer.setViewport(savedViewport);
@@ -755,9 +730,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       grainTexture.dispose();
       for (const material of materials) material.dispose();
       fullscreen.dispose();
-      for (const query of queries) gl.deleteQuery(query);
-      queries.length = 0;
-      if (frameQuery && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); gl.deleteQuery(frameQuery); frameQuery = null; }
+      frameTimer.dispose();
       for (const target of targets) target.dispose();
       shadowTarget.dispose();
       worldDepth.dispose();
