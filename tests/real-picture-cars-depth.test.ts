@@ -19,8 +19,13 @@ test('one visibility test for every consumer of the car layer\'s depth', async (
   assert.match(CAR_LAYER_GLSL, /return depth > 0\. && !carLayerInFront\(depth, worldViewDepth\) \? vec4\(0\.\) : colour;/);
   const pipeline = source('real/pipeline-glsl.ts');
   assert.ok(pipeline.includes('float onCar = carLayerInFront(carZ, viewDistance('), 'bloom');
-  assert.ok(pipeline.includes('fragColor = vec4(radiance, carLayerFrontDepth(carZ, worldZ));'), 'trace');
+  // The trace: each footprint pixel's car against that pixel's own world depth; its distance signed (negative: a car
+  // shows), which the reflection march reads instead of re-deciding (PIPELINE, Codex review 1 #8).
+  assert.ok(pipeline.includes('if (carLayerInFront(z, pixelWorldZ)) { carZ = z; carPx = px; carWorldZ = pixelWorldZ; }'), 'trace');
+  assert.ok(pipeline.includes('fragColor = vec4(radiance, carZ > 0.0 ? -carZ : worldZ);'), 'trace distance');
+  assert.ok(pipeline.includes('if (gloss < 0.02 || here.a < 0.0 || here.a >= skyDistance)'), 'reflection receivers');
+  assert.ok(pipeline.includes('bool carHit = hitSigned < 0.0;'), 'reflection hits');
   assert.ok(pipeline.includes('float depth = carLayerInFront(carZ, worldZ) ? 0.5 * (projection.y / carZ - projection.x) + 0.5 : rawDepth;'), 'late layer');
   // No consumer keeps a private comparison of its own.
-  assert.ok(!/carZ < worldZ|min\(carZ, worldZ\)|carZ < viewDistance/.test(pipeline));
+  assert.ok(!/carZ < worldZ|min\(carZ, worldZ\)|carZ < viewDistance|\* 0\.995 - 0\.02/.test(pipeline));
 });
