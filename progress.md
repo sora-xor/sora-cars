@@ -6917,7 +6917,7 @@ The user asked for Opus 5.5 (xhigh) and Codex gpt-6.2-astra (ultra) agents to ma
 - **Old pictures:** pixel and clean are unchanged (0.00–0.01% of pixels against the round's baseline at three Tokyo spots). A picture change across real builds a fresh world, and a proof script fails on any draw, program, uniform or shader-source difference from a fresh load.
 - **Art:** 17 new files under `public/assets/r26/` (shop fronts, rooms, mannequins, road covers, leaves, bark, rock, far canopy). No approved art is replaced.
 - **Review:** Codex critiqued and reviewed the first half of the round; its quota ran out on December 7, so the second critique and the final code review were done by independent Opus 5.5 agents. The final review found no high-severity defect. Its findings #1–#7 and #12 are fixed with tests that fail before each fix; #8–#11 are listed in the doc for the owner.
-- **Not done:** glass-walled offices beside the Tokyo start, a hot core in the tail-lamp tracks, a cap on the far lamp halos, and sun shadows within their 0.3 ms budget (they cost 0.7–0.9 ms).
+- **Not done:** glass-walled offices beside the Tokyo start, a hot core in the tail-lamp tracks, a cap on the far lamp halos, sun shadows within their 0.3 ms budget (they cost 0.7–0.9 ms), and the car layer's fixed cost of about 3 ms. The drive's slowest frames still pass 16.7 ms (4–6% of them), and the clean picture's start-up read up to 0.9 s longer than before with no cause found.
 
 Checks: the type check passes. The unit suite passes 1258 of 1259; the native-source check fails only in a worktree path. Final sheets, BEFORE (pixel) | AFTER (real) | TARGET, are `output/r26/hero/m9/sheet-final-night.png` and `output/r26/hero/m9-day/sheet-final-day.png`.
 

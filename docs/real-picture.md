@@ -76,7 +76,14 @@ By day the chain after the world costs 1.2–1.3 ms, the cars 2.1–2.3 ms, the 
 canyon's sky share 0.18–0.25 ms.
 
 The target was about 8 ms of GPU time for the whole frame at 1080p. The night drive's median meets it; standing
-frames sit just above it.
+frames sit just above it. A second run of the same drive read a median of 9.9 ms with p95 17.6 ms and 5.9% of frames
+over 16.7 ms, so the tail is not yet inside a 60 Hz frame; its spikes (up to 27–34 ms) are not attributed.
+
+Of the cars' 4.1 ms, drawing the cars and people into the layer's cells is about 1.0 ms and their lights 0.64 ms; the
+other 3 ms or so are the layer's own stages and the pipeline's reads of it, whatever it draws. That fixed cost is the
+largest lever left.
+
+At 2560×1440 the real picture reads 9.1–9.3 ms (the world stays capped near 1080p) and the pixel picture 15.0–16.4 ms.
 
 The quality ladder (`real/scale.ts`) holds a 60 Hz frame on slower GPUs: world resolution drops first, then
 reflection steps, last the reflections themselves; the pixel cars and the HUD never change resolution.
@@ -110,6 +117,12 @@ Daylight:
 - Tree crowns' shadows keep the last step's levels and wind pose between redraws of the static shadow map.
 - The street canyon's sky share ignores eaves, canopies, crowns and side streets.
 - Kyoto `0:0.5` is a twilight (sun 1.24° under the horizon), not a sunlit golden hour (`sunElevationAt`).
+
+Old pictures:
+
+- The clean picture's time to a ready race read 0.9 s longer than the round's base on the dev server (5.6 s against
+  4.6–4.7 s; earlier runs +0.3 to +2.1 s, one none) with identical programs, draws, geometries and textures. The cause
+  was not found. The pixel picture's is equal.
 
 Code, from the independent review (`output/r26/codex/review2-opus.md`; #1–#7 and #12 are fixed), left for the owner:
 
