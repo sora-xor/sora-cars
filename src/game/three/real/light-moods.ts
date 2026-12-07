@@ -49,12 +49,28 @@ export function pointIrradiance(intensity: number, distance: number, cosine = 1,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The atmosphere (single scattering, Nishita 1993; constants as in Bruneton & Neyret 2008).
+// The atmosphere (single scattering, Nishita 1993; Mie as in Bruneton & Neyret 2008; Rayleigh and ozone per channel).
 // ---------------------------------------------------------------------------------------------------------------
 const EARTH = 6360e3, TOP = 6420e3, H_R = 8e3, H_M = 1.2e3;
-const BETA_R: Rgb = [5.8e-6, 13.5e-6, 33.1e-6];
+/**
+ * Rayleigh scattering per metre at sea level for the picture's linear sRGB channels: lambda^-4 averaged over each
+ * channel's sensitivity (CIE 1931 through sRGB's matrix, equal-energy light), not the usual single wavelengths 680, 550
+ * and 440 nm (5.8, 13.5, 33.1). Red at 680 nm scattered a quarter too little: the sky lit by a low sun too cyan, the sun
+ * itself too red.
+ */
+const BETA_R: Rgb = [7.33e-6, 13.74e-6, 32.64e-6];
 const BETA_M = 21e-6, MIE_EXTINCTION = 1.11, MIE_G = 0.76;
 const VIEW_STEPS = 12, LIGHT_STEPS = 6;
+/**
+ * Ozone's absorption (per metre at the layer's peak, 300 Dobson units; it scatters nothing), in a layer peaking at 25
+ * km and gone at 10 and 40 (critique 2's C2), averaged over the channels as Rayleigh's is. The Chappuis band peaks at
+ * 600 nm, inside the red channel: it takes red and some green out of light that has crossed a long slant of air and
+ * leaves blue, which is why the zenith stays blue after sunset. The single wavelengths (0.650, 1.881, 0.085 per 1000 km
+ * at 680, 550 and 440 nm) took green three times as fast as red and turned a set sun's sky magenta
+ * (kyoto-1986:0:0.5, round 26 m7b: the open shade's light R 1.47 : G .85 : B 1.04 at unit luminance).
+ */
+const BETA_O: Rgb = [2.66e-6, 1.71e-6, 0];
+const ozone = (height: number) => Math.max(0, 1 - Math.abs(height - 25e3) / 15e3);
 /** The horizon's lift (rad, about 3.4 degrees): skyScatter. */
 const HORIZON_LIFT = 0.06;
 
@@ -69,17 +85,17 @@ function hitsGround(height: number, mu: number): boolean {
   return b * b - c >= 0;
 }
 
-/** Optical depth (Rayleigh, Mie) from a point at radius `height` toward a direction with cosine `mu`. */
+/** Optical depth (Rayleigh, Mie, ozone) from a point at radius `height` toward a direction with cosine `mu`. */
 function opticalDepth(height: number, mu: number, out: MutableRgb): MutableRgb | null {
   if (hitsGround(height, mu)) return null;
   const length = rayToTop(height, mu), step = length / LIGHT_STEPS;
-  let r = 0, m = 0;
+  let r = 0, m = 0, o = 0;
   for (let i = 0; i < LIGHT_STEPS; i++) {
     const t = (i + 0.5) * step;
     const h = Math.sqrt(height * height + t * t + 2 * height * t * mu) - EARTH;
-    r += Math.exp(-h / H_R) * step; m += Math.exp(-h / H_M) * step;
+    r += Math.exp(-h / H_R) * step; m += Math.exp(-h / H_M) * step; o += ozone(h) * step;
   }
-  out[0] = r; out[1] = m; out[2] = 0;
+  out[0] = r; out[1] = m; out[2] = o;
   return out;
 }
 
@@ -89,8 +105,8 @@ const scratchDepth: MutableRgb = [0, 0, 0];
 export function sourceTransmittance(elevation: number): Rgb {
   const depth = opticalDepth(EARTH + 2, Math.sin(Math.max(elevation, -0.02)), scratchDepth);
   if (!depth) return [0, 0, 0];
-  const [r, m] = depth;
-  return BETA_R.map(beta => Math.exp(-(beta * r + BETA_M * MIE_EXTINCTION * m))) as unknown as Rgb;
+  const [r, m, o] = depth;
+  return BETA_R.map((beta, k) => Math.exp(-(beta * r + BETA_M * MIE_EXTINCTION * m + BETA_O[k]! * o))) as unknown as Rgb;
 }
 
 /**
@@ -110,21 +126,21 @@ export function skyScatter(elevation: number, azimuth: number, lightElevation: n
   const g2 = MIE_G * MIE_G;
   const phaseM = 3 / (8 * Math.PI) * ((1 - g2) * (1 + mu * mu)) / ((2 + g2) * Math.pow(1 + g2 - 2 * MIE_G * mu, 1.5));
   const height = EARTH + 2, length = rayToTop(height, view[1]), step = length / VIEW_STEPS;
-  let sumR0 = 0, sumR1 = 0, sumR2 = 0, sumM0 = 0, sumM1 = 0, sumM2 = 0, depthR = 0, depthM = 0;
+  let sumR0 = 0, sumR1 = 0, sumR2 = 0, sumM0 = 0, sumM1 = 0, sumM2 = 0, depthR = 0, depthM = 0, depthO = 0;
   for (let i = 0; i < VIEW_STEPS; i++) {
     const t = (i + 0.5) * step;
     const x = view[0] * t, y = height + view[1] * t, z = view[2] * t;
     const radius = Math.sqrt(x * x + y * y + z * z), h = radius - EARTH;
     const hr = Math.exp(-h / H_R) * step, hm = Math.exp(-h / H_M) * step;
-    depthR += hr; depthM += hm;
+    depthR += hr; depthM += hm; depthO += ozone(h) * step;
     // The light's cosine at this sample (the local up is the sample's radius).
     const lightMu = (x * light[0] + y * light[1] + z * light[2]) / radius;
     const toLight = opticalDepth(radius, lightMu, scratchDepth);
     if (!toLight) continue;
-    const tauR = depthR + toLight[0], tauM = (depthM + toLight[1]) * MIE_EXTINCTION;
-    const a0 = Math.exp(-(BETA_R[0] * tauR + BETA_M * tauM));
-    const a1 = Math.exp(-(BETA_R[1] * tauR + BETA_M * tauM));
-    const a2 = Math.exp(-(BETA_R[2] * tauR + BETA_M * tauM));
+    const tauR = depthR + toLight[0], tauM = (depthM + toLight[1]) * MIE_EXTINCTION, tauO = depthO + toLight[2];
+    const a0 = Math.exp(-(BETA_R[0] * tauR + BETA_M * tauM + BETA_O[0] * tauO));
+    const a1 = Math.exp(-(BETA_R[1] * tauR + BETA_M * tauM + BETA_O[1] * tauO));
+    const a2 = Math.exp(-(BETA_R[2] * tauR + BETA_M * tauM + BETA_O[2] * tauO));
     sumR0 += a0 * hr; sumR1 += a1 * hr; sumR2 += a2 * hr;
     sumM0 += a0 * hm; sumM1 += a1 * hm; sumM2 += a2 * hm;
   }

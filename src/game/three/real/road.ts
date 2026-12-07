@@ -51,6 +51,8 @@ export const REAL_ROAD_DEFAULTS = {
    * and tail-lamp track into short dashes (road-glsl.ts soraRealUndulationSlope; PIPELINE's reflections take it too).
    */
   fine: 1,
+  /** 1: in motion every band is averaged along the camera's travel over a frame (0 ignores the travel, for A/B). */
+  motion: 1,
   /** Extra wetness (−1 … 1) on top of the game's, for A/B captures. */
   wetBias: 0,
   /** 1 draws the ground's gloss (the HDR alpha's 1 - a) as a false colour (red: gloss², green: gloss), for checking the water mask. */
@@ -118,6 +120,7 @@ export function realRoadOptions(): RealRoadOptions {
     realGroundUniforms.soraRealPuddleGain.value = values.puddles;
     realGroundUniforms.soraRealRippleGain.value = values.ripples;
     realGroundUniforms.soraRealFineGain.value = Math.max(0, values.fine);
+    realGroundUniforms.soraRealMotion.value = Math.max(0, Math.min(1, values.motion));
     asphaltUniforms.soraRealFilm.value = values.film;
     asphaltUniforms.soraRealAlbedo.value = values.albedo;
     asphaltUniforms.soraRealFilmF0.value = values.filmF0;
@@ -236,6 +239,20 @@ uniform sampler2D soraRealFacets;
 uniform float soraRealSparkleGain;
 /** The stones' glint here (1 where there is none to add: paint, standing water); scales the lamps' specular. */
 float soraRealSparkle = 1.;
+/**
+ * The facets' share in a pixel's footprint (uv in facet cells / 512; travel the frame's, in the same units): standing,
+ * the implicit footprint; moving, the footprint reaches along the travel too (textureGrad), so a stone the camera
+ * crosses within a frame is averaged rather than glinting afresh each frame. Derivatives taken in uniform flow.
+ */
+float soraRealFacetShare(vec2 uv, vec2 travel) {
+  vec2 dx = dFdx(uv), dy = dFdy(uv);
+  if (travel == vec2(0.)) return texture(soraRealFacets, uv).r;
+  float t = length(travel);
+  vec2 along = travel / t, across = vec2(-along.y, along.x);
+  float width = max(abs(dot(dx, across)), abs(dot(dy, across)));
+  float reach = max(t, max(abs(dot(dx, along)), abs(dot(dy, along))));
+  return textureGrad(soraRealFacets, uv, along * reach, across * width).r;
+}
 `;
 
 /**
@@ -369,7 +386,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
           float sFlowKeep = soraRGKeep(sFoot, .08) * sGutter * soraRealRain;
           if (sFlowKeep > 0.) {
             vec2 sFlowAt = vec2(soraRealRoad.x * 9., (sAlong - soraRealTime * .9) * 3.5);
-            sRoadSlope += soraRGNoiseTex(sFlowAt, sFoot * 9.).yz * vec2(9., 3.5) * .0016 * sFlowKeep;
+            sRoadSlope += soraRGNoiseMoving(sFlowAt, sFoot * 9., vec2(0., length(soraRGTravel()) * 3.5)).yz * vec2(9., 3.5) * .0016 * sFlowKeep;
           }
           // Under standing water the surface is the water's: the rut no longer tilts it.
           sSlope += sToWorld * sRoadSlope * (1. - sPool);
@@ -538,7 +555,11 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // mirror (the gloss below), so a reflection breaks into dashes. Not on paint or standing water.
       // (The option at 0 skips the fetch: a uniform branch, so the implicit derivatives hold.)
       float sStones = 1.;
-      if (soraRealSparkleGain > 0.) sStones = texture(soraRealFacets, mat2(.921, .391, -.391, .921) * sW.xz * ${(1 / (FACET_CELLS * FACET_SIZE)).toFixed(6)}).r * ${(1 / FACET_SHARE).toFixed(2)};
+      vec2 sTravel = soraRGTravel() * ${(1 / (FACET_CELLS * FACET_SIZE)).toFixed(6)};
+      if (soraRealSparkleGain > 0.) {
+        mat2 sTurn = mat2(.921, .391, -.391, .921);
+        sStones = soraRealFacetShare(sTurn * sW.xz * ${(1 / (FACET_CELLS * FACET_SIZE)).toFixed(6)}, sTurn * sTravel) * ${(1 / FACET_SHARE).toFixed(2)};
+      }
       float sBare = soraRealSparkleGain * (1. - sPool) * (1. - sMarked);
       soraRealSparkle = mix(1., min(sStones, 4.), sBare);
 

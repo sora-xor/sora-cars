@@ -83,6 +83,13 @@ export const natureOptions = realOptions('nature', {
    */
   blossomRose: 1,
   /**
+   * Bark only (LIGHT, critique 2's B8): the street lamps' light on trunks and limbs, their direct pool and its spill (at 1
+   * a wet limb by a lamp took its full sodium as bright orange plastic, tokyo:0:0.62). Wet bark is also darker and greyer
+   * (water fills the furrows: albedo near .04) and its film shines only toward grazing (water's Fresnel), not as a broad
+   * gloss.
+   */
+  barkSpill: .5,
+  /**
    * Leaves and bark (not petals): the street's spill on them, as on the ground (world-gi.ts: the lamp heads' and lit shop
    * fronts' bounce at LIGHT's levels and reach, and the night fill), on the leaves facing it, glinting on wet leaves
    * (0: none; 1: the ground's share). LIGHT's balance since its Tokyo night fill (.075, .08, .095 at full share) and its
@@ -1126,6 +1133,9 @@ export function realFloraCell(row: number, column: number): readonly [number, nu
   return [u0 + e, v0 + e, u1 - e, v1 - e];
 }
 
+/** Bark's own share of the lamps (`barkSpill`). */
+const barkSpill = { value: .5 };
+
 /** The bark every tree shares: the generated bark tile, tinted per species by vertex colour. */
 function barkMaterials(barkMap: THREE.Texture, barkNormal: THREE.Texture) {
   const bark = new THREE.MeshStandardMaterial({ map: barkMap, normalMap: barkNormal, normalScale: new THREE.Vector2(1.2, 1.2), vertexColors: true,
@@ -1133,6 +1143,7 @@ function barkMaterials(barkMap: THREE.Texture, barkNormal: THREE.Texture) {
   bark.name = 'r26-street-bark';
   bark.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, natureUniforms);
+    shader.uniforms.natureBarkSpill = barkSpill;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WIND_GLSL}`)
@@ -1144,29 +1155,33 @@ ${WORLD_GLSL}
     vNatureToward = (viewMatrix * vec4(natureToward, 0.)).xyz;
   }`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;`)
-      .replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${SPOT_GLSL('1.')}`)
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nuniform float natureBarkSpill;\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;`)
+      .replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${SPOT_GLSL('natureBarkSpill')}`)
       .replace('#include <lights_fragment_begin>', '#define getSpotLightInfo( a, b, c ) natureSpotInfo( a, b, c )\n#include <lights_fragment_begin>\n#undef getSpotLightInfo')
-      // Wet bark: darker (water fills the furrows) and glossier on the ridges.
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1. - .45 * natureWet;')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .42, natureWet * natureWetSheen);')
-      .replace('#include <opaque_fragment>', `outgoingLight += vNatureLamp * diffuseColor.rgb * .12;
+      // Wet bark: darker and greyer (water fills the furrows: some .04 albedo), its ridges a rough film.
+      .replace('#include <color_fragment>', `#include <color_fragment>
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722))), .5 * natureWet) * (1. - .6 * natureWet);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .5, natureWet * natureWetSheen);')
+      .replace('#include <opaque_fragment>', `outgoingLight += vNatureLamp * diffuseColor.rgb * .12 * natureBarkSpill;
   {
     // A wet trunk in the rain: the water film on the bark's ridges takes a narrow sheen along the lamp's side (the
     // relief breaks it up), so a trunk reads as round and wet, not as a black cut-out.
     float natureLampPower = length(vNatureToward);
     if (natureWet > 0. && natureLampPower > 1e-4) {
       vec3 natureHalf = normalize(vNatureToward / natureLampPower + normalize(vViewPosition));
-      float natureSheen = pow(max(dot(normal, natureHalf), 0.), 24.) * natureWet * natureWetSheen;
-      outgoingLight += natureLampColour * natureLampPower * natureSheen * 1.2;
+      // Water's Fresnel: the film shines toward grazing, the limb's outline, not across its face.
+      float natureFresnel = .02 + .98 * pow(1. - max(dot(normal, normalize(vViewPosition)), 0.), 5.);
+      float natureSheen = pow(max(dot(normal, natureHalf), 0.), 24.) * natureWet * natureWetSheen * natureFresnel;
+      outgoingLight += natureLampColour * natureLampPower * natureSheen * 6. * natureBarkSpill;
     }
   }
 #include <opaque_fragment>`);
   };
-  bark.customProgramCacheKey = () => 'r26-street-bark-v5';
-  // The street's spill on the trunks and limbs, as on the ground beside them (world-gi.ts at LIGHT's levels).
-  decorateWorldGi(bark, { fill: 1.2, shops: 1, lamps: 1, wrap: .4, key: 'r26-bark-spill-v1' });
-  decorateRealGloss(bark, '.3 * natureWet * natureWetSheen');
+  bark.customProgramCacheKey = () => 'r26-street-bark-v6';
+  // The street's spill on the trunks and limbs, as on the ground beside them (world-gi.ts at LIGHT's levels), the lamps'
+  // at bark's own share (`barkSpill`'s default).
+  decorateWorldGi(bark, { fill: 1.2, shops: 1, lamps: .5, wrap: .4, key: 'r26-bark-spill-v2' });
+  decorateRealGloss(bark, '.15 * natureWet * natureWetSheen');
 
   const barkDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   barkDepth.onBeforeCompile = shader => {
@@ -1445,6 +1460,7 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   u.natureBlossomLamp.value = Math.max(0, o.blossomLamp!); u.natureBlossomFill.value = Math.max(0, o.blossomFill!);
   u.natureBlossomAlbedo.value = THREE.MathUtils.clamp(o.blossomAlbedo!, 0, 2);
   u.natureBlossomSpill.value = Math.max(0, o.blossomSpill!); u.natureBlossomRose.value = THREE.MathUtils.clamp(o.blossomRose!, 0, 1);
+  barkSpill.value = Math.max(0, o.barkSpill!);
   u.natureSpill.value = Math.max(0, o.spill!); u.natureSpillInside.value = THREE.MathUtils.clamp(o.spillInside!, 0, 1);
   // The plants take the lamps as the road does: LIGHT's candela (or the tuned level's), its pools' cone.
   u.natureLeafColour.value = THREE.MathUtils.clamp(o.leafColour!, 0, 1.5); u.natureCrownShade.value = THREE.MathUtils.clamp(o.crownShade!, 0, 1);

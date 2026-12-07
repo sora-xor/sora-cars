@@ -55,6 +55,17 @@ before.
   reflection pass computes from the gloss it reads back; plus the material's own 6 mm wheel-track ruts and the gutter's
   running water in rain (road-space slopes turned into world slopes with the screen Jacobians). Every band fades by the
   pixel's footprint before it can alias; the noise is the baked texture, read at the footprint's mip.
+- In motion, each band's filter also reaches along the camera's travel over one 60 Hz frame (`soraRGTravel()`: half
+  the paving joints' per-tick travel, `soraPavingTravel`, which world.ts sets from the player's speed; 1.16 m at 250
+  km/h), as a camera's shutter would. The noise bands read through `soraRGNoiseMoving` (textureGrad: the footprint
+  stretched along the travel and kept across it, the noise texture's 16 anisotropic taps; past 16 footprints the
+  hardware widens it across too); the rain rings fade once a frame's travel nears their size (their slope becomes
+  roughness); the stones' sparkle reads its facets the same way (`soraRealFacetShare`); the gutter's flow too. A band
+  the camera crosses within a frame is averaged along the travel instead of sampled afresh each frame, which boiled
+  (the 4-30 cm bands at 250 km/h moved several wavelengths a frame): the dashes smooth into the lamp's column and the
+  tail-lamp track (CARS's streak reads the same undulations, so it follows), and come back as the car slows. Standing,
+  every read is the standing one: nothing softens at rest. PIPELINE's reflection rays bend by the same slope, so they
+  follow without a change of their own.
 - Markings in the shader (box-filtered, no ribbons, no z-fight): 15 cm edge lines at .945 w, the 5 m / 5 m dashed divider
   at .48 w, the yellow double centre line; 1986 ladder crossings (梯子型: bars plus rails across their ends, as Japan painted
   them before 1992) and stop lines from `PeriodCity.zebraCrossings()` through a 16 m bucket table (row 0), and the diamond
@@ -101,7 +112,8 @@ beads on the rest; gloss .45 x (1 - roughness) up, .2 x on the faces toward the 
 as a false colour), `paintRetro` (3) and
 `paintGlow` (.5): the paint's glass beads and its sky-glow floor (0 and 0 for the A/B); `sparkle` (1, 0-1) and `fine`
 (1): the stones' glints and the fine break-up band (0 skips their fetches; `fine` sets the shared
-`soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it).
+`soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it); `motion` (1, 0-1; 0 ignores the travel,
+the A/B's before).
 
 ## Contracts
 
@@ -122,3 +134,6 @@ as a false colour), `paintRetro` (3) and
   e.g. rails: none): that is the material's
   own slope. The 2-arg form (a basin-only estimate, not the material's mask) stays until the pass switches.
 - NATURE's water uses `soraRealRipples` (rings: density ramps in from zero rain, the `ripples` option scales height).
+- `realGroundUniforms.soraRealTravel` is the paving joints' own `soraPavingTravel` uniform object (per 30 Hz tick, set
+  by world.ts each frame); every program that shares the ground uniforms (the materials, PIPELINE's reflection pass,
+  CARS's streaks, NATURE's water) reads it with them.

@@ -86,6 +86,12 @@ the crown's shade, read olive grey through its red). The cards share one warm ti
 1 / .9 / .8, so the crimson is not rose) and their own brightness (.74-1.1); the crown's inside falls to a deep shade
 (occlusion floor .16 for the other species' .3), so the outer shell reads against it.
 
+Wet bark by a lamp (LIGHT, critique 2's B8): water fills the furrows, so wet bark is darker and greyer (albedo times .4
+and half its colour at full wetness: near .04), and its film shines only toward grazing (water's Fresnel on a rough .5
+film: the limb's outline catches the lamp, not its face). The lamps take it at bark's own share, `barkSpill` .5, for
+the direct pool, its sheen and world-gi's lamp spill alike. At the old full share and full colour a lamp-lit limb read
+as orange plastic (tokyo:0:0.62, top left).
+
 ## Forests (`forest-mass.ts`, `real/nature-trees.ts`)
 
 In the real picture the round-25 forest mass instances photographed trees: Hakone and Nikko sugi (20 m, whorled
