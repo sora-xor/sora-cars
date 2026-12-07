@@ -414,14 +414,24 @@ test('in motion every ground band is averaged along the frame\'s travel; standin
   // The travel is the paving joints' own uniform (world.ts sets it each tick's worth): one object, no copy to forget.
   assert.equal(realGroundUniforms.soraRealTravel, pavingUniforms.soraPavingTravel);
   assert.ok(REAL_GROUND_GLSL.includes('vec2 soraRGTravel() { return soraRealTravel * (.5 * soraRealMotion); }'), 'a 60 Hz frame of a 30 Hz tick');
-  // The moving read falls back to the standing one wherever the travel is under the footprint (always, standing).
+  // The moving read is the standing one, its filter widened analytically along the travel: one sample, no taps along
+  // the travel (textureGrad with 16 anisotropic taps cost 1.6-1.8 ms a frame, p10). Standing it returns the read as is.
   const moving = REAL_GROUND_GLSL.slice(REAL_GROUND_GLSL.indexOf('vec4 soraRGNoiseMoving('), REAL_GROUND_GLSL.indexOf('/**', REAL_GROUND_GLSL.indexOf('vec4 soraRGNoiseMoving(')));
-  assert.ok(moving.includes('if (t <= footprint) return soraRGNoiseTex(p, footprint);'));
-  assert.ok(/textureGrad\(soraRealNoise, p \* [\d.]+, along, across\)/.test(moving));
-  assert.equal(createRealNoiseTexture().anisotropy, 16, 'anisotropic taps along the travel');
+  assert.ok(moving.includes('vec4 n = soraRGNoiseTex(p, footprint);') && moving.includes('if (t <= footprint) return n;'));
+  assert.equal(count(moving, 'soraRGNoiseTex('), 1, 'one read per band');
+  assert.ok(!/texture(Grad|Lod)?\(/.test(moving.replace('soraRGNoiseTex(', '')));
+  assert.ok(moving.includes('along * soraRGKeep(t, 1.) + (n.yz - along) * across'), 'fades along the travel, keeps a shutter\'s share across');
+  assert.ok(!/textureGrad\(soraRealNoise/.test(REAL_GROUND_GLSL));
+  assert.equal(createRealNoiseTexture().anisotropy, 1, 'every noise read picks its level');
+  // Across, a value-noise band averaged over t wavelengths keeps about sqrt(.45 / t) of its spread: continuous where
+  // the along component has just faded (t = .45), a tenth at 45 wavelengths (grain at 250 km/h).
+  const across = (t: number) => Math.min(1, Math.sqrt(.45 / t));
+  assert.equal(across(.45), 1); assert.ok(Math.abs(across(45) - .1) < 1e-9);
   // Every band of the film's slope reads through it, its travel scaled exactly as its position.
   const undulation = REAL_GROUND_GLSL.slice(REAL_GROUND_GLSL.indexOf('vec2 soraRealUndulationSlope('), REAL_GROUND_GLSL.indexOf('float soraRealBasin('));
   assert.ok(!undulation.includes('soraRGNoiseTex('), 'no band reads the noise standing only');
+  // The bands' own keeps and levels stay the standing footprint's: the motion is all in the read's analytic filter.
+  assert.ok(undulation.includes('float grain = soraRGSpeck(footprint, .025), grit = soraRGSpeck(footprint, .016);'));
   // The ground (and PIPELINE's rays, through the slope) take the frame's travel; a caller that wants the world-anchored
   // film as it stands (CARS's streak filters its own motion) passes vec2(0.).
   assert.ok(REAL_GROUND_GLSL.includes('vec2 soraRealUndulationSlope(vec2 xz, float footprint, vec2 travel) {'));
@@ -442,7 +452,10 @@ test('in motion every ground band is averaged along the frame\'s travel; standin
   decorateRealAsphalt(material);
   const shader = program(); material.onBeforeCompile(shader, renderer);
   const f = shader.fragmentShader;
-  assert.ok(f.includes('if (travel == vec2(0.)) return texture(soraRealFacets, uv).r;'));
+  const facets = f.slice(f.indexOf('float soraRealFacetShare('), f.indexOf('\n}\n', f.indexOf('float soraRealFacetShare(')));
+  assert.ok(facets.includes('float share = texture(soraRealFacets, uv).r;') && facets.includes('if (travel == vec2(0.)) return share;'));
+  assert.equal(count(facets, 'texture'), 1, 'one read, standing or moving');
+  assert.ok(facets.includes('mix(0.25, share, sqrt(stones / crossed))'), 'its spread about the mean narrows as averaging over the crossed stones would');
   assert.ok(/sStones = soraRealFacetShare\(sTurn \* sW\.xz \* [\d.]+, sTurn \* sTravel\)/.test(f));
   assert.ok(f.includes('soraRGNoiseMoving(sFlowAt, sFoot * 9., vec2(0., length(soraRGTravel()) * 3.5))'));
   assert.equal(shader.uniforms.soraRealTravel, pavingUniforms.soraPavingTravel);

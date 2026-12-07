@@ -7,9 +7,10 @@ import { pavingUniforms } from '../paving-joints';
  *
  * Every field is anchored to world (or road) metres, analytic where it can be and filtered by the pixel's footprint
  * (metres per pixel): a band that a pixel cannot resolve fades out and its slope variance goes into roughness instead.
- * In motion each band's filter also reaches along the camera's travel over one 60 Hz frame (1.16 m at 250 km/h), as a
- * camera's shutter would: a band the camera crosses within a frame is averaged along the travel rather than sampled
- * afresh each frame (which boils), and keeps its detail across the travel. Standing, nothing changes.
+ * In motion each band's filter is also anisotropic: the pixel's footprint plus the camera's travel over one 60 Hz
+ * frame (1.16 m at 250 km/h) along the direction of motion, applied analytically to the band's one read (no extra
+ * samples): a band whose wavelength is under the travel fades along that axis (rather than being sampled afresh each
+ * frame, which boils) and keeps across it the share a shutter would leave. Standing, nothing changes.
  *
  * - `soraRealRipples(xz, footprint)`: rain rings on standing water (three layers, world-anchored, density by rain);
  *   `soraRealRipples(xz, footprint, fx, fz, crest)`: filtered by the pixel's two footprint vectors, with the ridges' share.
@@ -62,8 +63,7 @@ export function createRealNoiseTexture(): THREE.DataTexture {
   texture.name = 'Real ground noise';
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearMipmapLinearFilter;
-  // Anisotropy serves the moving reads (textureGrad along the travel); the standing reads pick their level explicitly.
-  texture.generateMipmaps = true; texture.anisotropy = 16; texture.colorSpace = THREE.NoColorSpace;
+  texture.generateMipmaps = true; texture.colorSpace = THREE.NoColorSpace;
   texture.needsUpdate = true;
   return texture;
 }
@@ -144,16 +144,21 @@ float soraRGKeep(float footprint, float wavelength) { return 1. - smoothstep(.18
 vec2 soraRGTravel() { return soraRealTravel * (.5 * soraRealMotion); }
 
 /**
- * soraRGNoiseTex for a pixel the camera carries along (p, footprint and travel in lattice units): the filter reaches
- * along the frame's travel and keeps the pixel's own footprint across it (textureGrad, the texture's anisotropic taps;
- * past 16 footprints the hardware widens it across too). Where the travel is under the footprint, soraRGNoiseTex.
+ * soraRGNoiseTex for a pixel the camera carries along (p, footprint and travel in lattice units, a lattice cell the
+ * band's wavelength): the same one read, its filter widened analytically by the frame's travel along the direction of
+ * motion. The gradient's component along the travel fades as the travel nears a wavelength (soraRGKeep: the band
+ * moves too far within a frame to show); across it, the band keeps what averaging it over the travel leaves of its
+ * spread (about the square root of a wavelength over the travel), as do the values. Where the travel is under the
+ * footprint (always, standing) soraRGNoiseTex exactly. (Round 26 first sampled along the travel with textureGrad and
+ * 16 anisotropic taps: 1.6-1.8 ms a frame at speed, paired, p10.)
  */
 vec4 soraRGNoiseMoving(vec2 p, float footprint, vec2 travel) {
+  vec4 n = soraRGNoiseTex(p, footprint);
   float t = length(travel);
-  if (t <= footprint) return soraRGNoiseTex(p, footprint);
-  vec2 along = travel * ${(1 / NOISE_CELLS).toFixed(5)}, across = vec2(-travel.y, travel.x) * (footprint / t * ${(1 / NOISE_CELLS).toFixed(5)});
-  vec4 s = textureGrad(soraRealNoise, p * ${(1 / NOISE_CELLS).toFixed(5)}, along, across);
-  return vec4(s.x, s.yz * 3. - 1.5, s.w);
+  if (t <= footprint) return n;
+  vec2 a = travel / t, along = a * dot(a, n.yz);
+  float across = min(1., sqrt(.45 / t));
+  return vec4(mix(.5, n.x, across), along * soraRGKeep(t, 1.) + (n.yz - along) * across, mix(.5, n.w, across));
 }
 
 /**
@@ -237,8 +242,8 @@ float soraRGSpeck(float footprint, float wavelength) { return 1. - smoothstep(.3
  * two from 4 cm cross-faded like mip levels (each world-anchored, so stationary), at a fixed slope of 1.6%: every lamp
  * column and tail-lamp track breaks into a stack of short dashes with dark gaps, a few pixels tall at any distance
  * (finer toward the horizon, a tyre's width at 10 m). No band is fixed at the 10-20 cm cell scale, so close up there
- * is nothing to fold a reflection into a net of loops. Each band fades by the footprint and is averaged along
- * travel (m, world XZ; soraRGNoiseMoving): the two-argument form below passes the frame's (the ground's own, and
+ * is nothing to fold a reflection into a net of loops. Each band fades by the footprint, and in motion along the
+ * travel too (m, world XZ; soraRGNoiseMoving): the two-argument form below passes the frame's (the ground's own, and
  * PIPELINE's rays), so in motion the dashes smooth into the column instead of boiling; vec2(0.) gives the
  * world-anchored film as it stands, for a caller that filters the motion its own way.
  */
