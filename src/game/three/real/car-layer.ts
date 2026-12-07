@@ -92,6 +92,15 @@ export const CARS_DEFAULTS = {
   lampTail: 6,
   lampBrake: 25,
   lampBulb: 1.6,
+  /**
+   * Critique 2 D: the bulb cells' radiance over their finished colour (1 + bulbLift: the target's lamps are saturated
+   * red blocks with one or two hot bulb cells per side; at 1.5 they went pale yellow-white), and rain beads at night in
+   * the rain (layerBeadShares: x rain x night): the share of the body's upper cells (roof, boot) and of the rear glass's
+   * cells that catch a lamp, one cell each, on a car-anchored lattice of rainBeadSize metres (coarser while a box spans
+   * under two cells), at rainBeadLevel of near white (display): pale speckles like the target's, not stars. At .04 / .12
+   * the glass read as snow, at .12 / .2 (2x2 blobs before one-cell beads) as frost, at .02 / .06 white as a starfield.
+   */
+  bulbLift: .5, rainBeads: .015, rainBeadsGlass: .04, rainBeadSize: .03, rainBeadLevel: .6,
   lampDay: .45,
   /**
    * The lamps' radiance as the reflections see it (the layer's radiance output, over lampRadiance; the cells keep
@@ -140,10 +149,12 @@ export const CARS_DEFAULTS = {
   mirror: .5,
   /**
    * Lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, the share of the lamp's radiance the film
-   * returns toward the camera, held softly under a peak (scene-linear: about .63 for a tail lamp, under .9 braking, so
-   * the track stays deep red; .2 without a peak blew it to orange-white, m3b), and PIPELINE's alpha rule (0 off).
+   * returns toward the camera, held softly under a peak (scene-linear: about .94 for a tail lamp, under 1.3 braking,
+   * so the track stays deep red; .2 without a peak blew it to orange-white, m3b), and PIPELINE's alpha rule (0 off).
+   * Critique 2 B3 found the tracks at about half the target's energy: .18 and .9 held a tail lamp at .63 (at 1.6 the
+   * brighter dashes leaned orange: red pixels (213, 74, 53) against the target's (182, 49, 41)).
    */
-  streaks: 1, streakReflect: .18, streakPeak: .9, streakAlpha: 0,
+  streaks: 1, streakReflect: .28, streakPeak: 1.3, streakAlpha: 0,
   /**
    * The track's shape (tail-streaks.ts REAL_STREAK): how level ROAD's film must lie along the view to catch the lamp
    * (tan; smaller: shorter dashes, longer gaps), the track's edge across the view beyond the lens (tan), the gain on
@@ -155,8 +166,10 @@ export const CARS_DEFAULTS = {
    * fade, which left only its long swells: blocks a hand tall, v11), how far down the road the
    * track fades (m, from under the lamp), and the mirror's own geometry along the view (1: dark under the bumper,
    * brightest at the mirror point, m3a; 0: the whole track in the mirror, from the car's bottom edge, as the target).
+   * Critique 2 B3: at .024 (was .013) the tracks are as dense as the target's columns (red pixels .46 of the track's
+   * box at tokyo:0:0.95 against the target's .475; .31 before).
    */
-  streakAlong: .013, streakAcross: .02, streakFilm: 1, streakFilmAcross: .15, streakRagged: .2, streakSpeck: 1,
+  streakAlong: .024, streakAcross: .02, streakFilm: 1, streakFilmAcross: .15, streakRagged: .2, streakSpeck: 1,
   streakLength: 2.5, streakMirror: 0,
   /**
    * The track's width as a share of the lens's (the target's columns run narrower than the lamps) and its core: how much
@@ -169,17 +182,20 @@ export const CARS_DEFAULTS = {
    * PIPELINE's grade keeps colour ratios since a5a1ebd1 (contrast on luminance; the per-channel power had raised every
    * ratio to the contrast, 1.2), so these are the old (1, .03, .02) and (1, .14, .05) raised to 1.2: the track lands on
    * the deep red it had (red pixels' mean (182, 44, 20) at tokyo:0:0.95 against (195, 44, 15) before; the old tints
-   * under the new grade gave (183, 56, 28), m7c).
+   * under the new grade gave (183, 56, 28), m7c). Critique 2 B3: the brighter, denser tracks take less green and more
+   * blue, toward the target's crimson instead of orange (the target's red pixels (182, 49, 41), green and blue .27 and
+   * .23 of red; with .015 / .009 / .094 / .027 the B3 tracks gave (213, 74, 53) at peak 1.6, these (208, 47, 45) at
+   * 1.3 on ROAD's final film, .23 and .22); the critic's hotter core tints went orange-pink (196, 94, 65).
    */
-  streakTintG: .015, streakTintB: .009, streakCoreG: .094, streakCoreB: .027,
+  streakTintG: .008, streakTintB: .03, streakCoreG: .07, streakCoreB: .07,
   /**
-   * The track's share of ROAD's travel averaging (tail-streaks.ts realStreakMotion; road.ts `motion`): ROAD's film
-   * bands are averaged along the camera's travel over a frame, and the track's dashes are those bands read at the
-   * pixel's narrow side, so the full travel smoothed them into solid bars (m7c; .05 already merged them at
-   * tokyo:0:0.95's capture). At .02 a dash stretches about 2 cm along the travel at 250 km/h (the film's grain band)
-   * and stays a speck at race speeds.
+   * Critique 2 B3: the bumper's own shadow on the film: the track starts streakGap metres from the lamp's plane (none
+   * under the rest of the car) and rises over streakRise metres (tail-streaks.ts realStreakRise; below -.9, off: the
+   * track from under the car). The race camera sees the film under the rear overhang just below the layer's dark
+   * undertray rows (the target's black band under the bumper), so -.7 starts the track a third of that band's height
+   * below it, the target's small dark gap; 0 left a gap three times the target's (output/r26/cars/sheets/b3-gap.png).
    */
-  streakMotion: .02,
+  streakGap: -.7, streakRise: .2,
   /**
    * The lamp's short red glow on the bare asphalt right behind it (a share of the track's peak). The mirror track itself
    * follows ROAD's film (tail-streaks.ts realStreakWet: on the filmed patches only, by the road's own curve; its own
@@ -382,6 +398,16 @@ export interface CarLayer extends CarLayerContract {
  */
 export const INHABITANT_REACH = { up: 1.2, radius: 2.1 } as const;
 
+/**
+ * Critique 2 D: the rain beads' shares of the body's upper cells and of the rear glass's (the export's layerBeads.xy):
+ * `rainBeads` and `rainBeadsGlass` x the rain x night (none by day: the lamps they catch are off). Pure.
+ */
+export function layerBeadShares(rain: number, night: number, options: Pick<CarsOptions, 'rainBeads' | 'rainBeadsGlass'> = carsOptions): [number, number] {
+  const clamp01 = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
+  const n = clamp01(night), t = Math.min(1, Math.max(0, (n - .5) / .5)), wet = clamp01(rain) * t * t * (3 - 2 * t);
+  return [Math.max(0, options.rainBeads) * wet, Math.max(0, options.rainBeadsGlass) * wet];
+}
+
 
 
 /**
@@ -398,9 +424,14 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
   lightChromaCompression: 0, nightLightChromaCompression: 0, plumStrength: 0, groundLift: 0, nightFoliageOlive: 0,
   // The lamps' red bloom on the cells around them is the pipeline's (optical bloom on real radiance).
   carLampHalo: 0,
-  // The nearby lamps (glassLampHeads) light the rear glass's catches only: no pixel rim light on the bodies (the real
-  // lamps already light them).
-  carRimLamp: 0,
+  // The nearby lamps (glassLampHeads) light the rear glass's catches, and (critique 2 D) a modest warm edge on the upper
+  // surfaces: at .6 the cream roof warms by about 7 levels and its bands stay flat (the pixel picture's candidate 2.4).
+  carRimLamp: .6,
+  // Critique 2 D: darker rear glass, nearly neutral (the target's reads near black, (37, 30, 40), with a few sharp
+  // catches; the pixel picture's .1 / .6 / .04 gave an indigo (37, 40, 82) at tokyo:0:0.95, these (39, 38, 56)). Only
+  // the cabin's darker cells (carGlassMax .2): at the pixel picture's .32 the darker remap also took the rear glass's
+  // SORA banner, emblem and all, to a murky grey; at .2 it keeps its own colours as on the target.
+  carGlassFloor: .03, carGlassKeep: .4, carGlassChroma: .01, carGlassMax: .2,
   sceneSamples: 4,
 };
 
@@ -416,6 +447,9 @@ uniform float layerLampMirror;   // the lens cells as the trace mirrors them whi
 uniform float layerLift;         // the cars' own light over the world's (cars.lift at this hour): car cells but the lamps'
 uniform int layerGlassReach;
 uniform float layerInhabitants;
+uniform vec4 layerBeads;         // rain beads (night rain): x share of the body's upper cells, y of the glass's; z bead (m); w bulb lift
+uniform float layerBeadLevel;    // the beads' display level (1: near white)
+uniform mat4 layerToLocal[8];    // per mover slot: world to the car's own frame (the beads' lattice)
 layout(location = 0) out vec4 outColour;
 layout(location = 1) out vec4 outRadiance;
 layout(location = 2) out vec4 outDepth;
@@ -520,6 +554,40 @@ void main() {
     vec3 hot = vec3(1., .42, .2) * level * layerLamp.z;
     lit = max(max(lit, radiance), max(lens * red, hot * bulb) * layerLampReflect);
   }
+  if (id > 0 && artCarFeature(cell) == 1 && layerBeads.w > 0.) {
+    // Critique 2 D: the bulb cells (the finish's warm centre and cream core) burn hotter than the lens round them.
+    float bulbCell = smoothstep(.8, .95, display.r) * smoothstep(.4, .6, display.g);
+    radiance *= 1. + layerBeads.w * bulbCell;
+  }
+  if (id > 0 && (layerBeads.x > 0. || layerBeads.y > 0.)) {
+    // Critique 2 D: rain beads catching the lamps on the roof, the boot and the rear glass at night in the rain, single
+    // cells that ride with the car: a car-local lattice of boxes (layerBeads.z metres, an octave coarser while a box
+    // spans under two cells), each lit box one point, drawn by the one cell whose ray passes within half a cell of it
+    // (a bead never grows into a blob). The share is the cells': a box holds (box / cell)^2 of them. The layer runs no
+    // surface stage (its anchors are unset): the position comes from the cell's depth and the car's own world-to-local.
+    // The approved parts stay as drawn: no bead on a marked cell (ink, the roof emblem, the glass's own catches and
+    // rain, glows) nor on the glass's lighter cells (the club strip and its emblem; the beads sit on the dark pane).
+    int feature = artCarFeature(cell);
+    vec3 n = texelFetch(normals, cell, 0).xyz;
+    vec4 marked = texelFetch(marks, cell, 0);
+    bool drawn = marked.r > .5 || marked.g > .3 || marked.b > .5;
+    float share = drawn ? 0. : feature == 3 ? (dot(display, vec3(.2126, .7152, .0722)) < .25 ? layerBeads.y : 0.)
+      : feature == 0 && n.y > .55 ? layerBeads.x : 0.;
+    if (share > 0. && depth > 0. && id <= 8) {
+      float size = artCellWorldSize(depth);
+      float bead = layerBeads.z * exp2(ceil(log2(max(2. * size / layerBeads.z, 1.))));
+      mat4 toLocal = layerToLocal[id - 1];
+      vec3 local = (toLocal * vec4(artWorldPosition(vec2(cell) + .5, depth), 1.)).xyz;
+      vec3 ray = normalize(mat3(toLocal) * artWorldRay(vec2(cell) + .5));
+      vec3 q = floor(local / bead);
+      float lit = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+      vec3 point = (q + .25 + .5 * fract(sin(q.yzx * vec3(39.35, 27.17, 91.73) + q.zxy) * 43758.5453)) * bead;
+      vec3 d = local - point;
+      d -= ray * dot(d, ray);
+      if (lit < share * (bead / size) * (bead / size) && dot(d, d) < .25 * size * size)
+        radiance = max(radiance, layerRadiance(layerBeadLevel * (feature == 3 ? vec3(.92, .94, 1.) : vec3(.98, .95, .88))));
+    }
+  }
   outColour = vec4(radiance, 1.);
   outRadiance = vec4(lit, 1.);
   outDepth = vec4(depth, float(id), float(kind), 1.);
@@ -603,6 +671,9 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerBraking: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerGlassReach: { value: 40 },
     layerInhabitants: { value: 1 },
+    layerBeads: { value: new THREE.Vector4() },
+    layerBeadLevel: { value: 1 },
+    layerToLocal: { value: Array.from({ length: 8 }, () => new THREE.Matrix4()) },
   };
   let exportMaterial: THREE.RawShaderMaterial | null = null;
   const exportStage: PixelArtStage = {
@@ -801,6 +872,16 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     exportUniforms.layerLampMirror.value = Math.max(0, options.lampMirror);
     exportUniforms.layerGlassReach.value = Math.max(1, Math.min(64, Math.round(options.glassDepthReach)));
     exportUniforms.layerInhabitants.value = options.inhabitants > 0 ? 1 : 0;
+    const [bodyBeads, glassBeads] = layerBeadShares(inputs.rain, n, options);
+    exportUniforms.layerBeads.value.set(bodyBeads, glassBeads, Math.max(.005, options.rainBeadSize), Math.max(0, options.bulbLift));
+    exportUniforms.layerBeadLevel.value = Math.min(1, Math.max(0, Number.isFinite(options.rainBeadLevel) ? options.rainBeadLevel : 1));
+    if (exportUniforms.layerBeads.value.x > 0 || exportUniforms.layerBeads.value.y > 0) {
+      const toLocal = exportUniforms.layerToLocal.value;
+      for (let i = 0; i < 8; i++) {
+        const mover = movers[i];
+        if (mover) toLocal[i]!.copy(mover.matrixWorld).invert(); else toLocal[i]!.identity();
+      }
+    }
   }
 
   function draw(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number, compile: boolean): Promise<void> | null {

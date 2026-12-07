@@ -12,7 +12,8 @@ import { poseAt, type PeriodCityLayout } from '../period-city/layout';
  * block behind a low frontage raises it). Around the car a 512 m square map (2 m texels) holds, for each texel, its
  * distance to each side's frontage, the frontage tops and the street's cross direction, written from the course's
  * cross-sections (`SkyView.update`, again each 32 m the car moves). Every lit three.js material then takes, in
- * `lights_fragment_end` (`installSkyView`, patched once in a page that draws the real picture, as the fog is):
+ * `lights_fragment_end` (`installSkyView`, patched once while a real world lives, as the fog is, and put back by
+ * `uninstallSkyView`):
  *
  *   an upward face:        (cos eL + cos eR) / 2         (eL, eR: each frontage top's elevation across the street)
  *   a wall across it:      1 - sin e                     (e: the opposite frontage top's), against an open wall's half sky
@@ -158,11 +159,36 @@ export function installSkyView(): void {
     return;
   }
   installed = true;
+  const stock = { lights_pars_begin: chunk.lights_pars_begin!, lights_fragment_end: chunk.lights_fragment_end! };
   chunk.lights_pars_begin += SKY_VIEW_PARS;
   chunk.lights_fragment_end = SKY_VIEW_APPLY + chunk.lights_fragment_end;
-  for (const name of ['standard', 'physical', 'lambert', 'phong', 'toon'] as const) Object.assign(THREE.ShaderLib[name].uniforms, skyViewUniforms);
+  for (const name of SKY_VIEW_LIBS) Object.assign(THREE.ShaderLib[name].uniforms, skyViewUniforms);
+  saved = { stock, patched: { lights_pars_begin: chunk.lights_pars_begin!, lights_fragment_end: chunk.lights_fragment_end! } };
 }
 export function skyViewInstalled(): boolean { return installed; }
+/** The lit materials the street canyon reaches. */
+const SKY_VIEW_LIBS = ['standard', 'physical', 'lambert', 'phong', 'toon'] as const;
+type LightChunk = 'lights_pars_begin' | 'lights_fragment_end';
+let saved: { readonly stock: Record<LightChunk, string>; readonly patched: Record<LightChunk, string> } | null = null;
+
+/**
+ * Puts three's light chunks and the lit materials' uniforms back as shipped (review 2 #4; real/light.ts calls it when the
+ * last real world is disposed). A chunk someone patched again since is left as it is, with a warning.
+ */
+export function uninstallSkyView(): void {
+  if (!installed || !saved) return;
+  const chunk = THREE.ShaderChunk as unknown as Record<string, string>;
+  for (const name of ['lights_pars_begin', 'lights_fragment_end'] as const) {
+    if (chunk[name] === saved.patched[name]) chunk[name] = saved.stock[name];
+    else console.warn(`real picture: ${name} was patched again after the street canyon; left as it is`);
+  }
+  const keys = Object.keys(skyViewUniforms) as (keyof typeof skyViewUniforms)[];
+  for (const name of SKY_VIEW_LIBS) {
+    const uniforms = THREE.ShaderLib[name].uniforms;
+    for (const key of keys) if (uniforms[key] === skyViewUniforms[key]) delete uniforms[key];
+  }
+  installed = false; saved = null;
+}
 
 /** Half-float bits of a value (finite, in range). */
 const halfView = new Float32Array(1), halfBits = new Uint32Array(halfView.buffer);

@@ -66,6 +66,23 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   cells), lifted a little under braking. Lamp light lives in the radiance output and around the car, not in the
   cells: `lampRadiance` (tail 6 at night, brake 25, a share by day; bulbs `lampBulb` times that) drives the
   reflections, the glow and the spray.
+- **Night rain on the cells** (critique 2 D; the approved parts, mask, bands, outline, plate and emblem, untouched;
+  cell size unchanged). The lens's bulb cells (its warm centre and cream core) burn `1 + bulbLift` (.5; at 1.5 they
+  went pale yellow-white) over the lens. Rain beads catch the lamps at night in the rain (`layerBeadShares`: x rain x
+  night, none by day): single pale cells (`rainBeadLevel` .6 of near white; at 1 the glass read as a starfield) on the
+  body's upper surfaces (feature 0, world normal up past .55: roof, boot, bumper top; `rainBeads` .015 of them) and on
+  the rear glass's dark pane (feature 3 darker than .25 in display, `rainBeadsGlass` .04, about the target's count),
+  on a car-local lattice (`rainBeadSize` .03 m, an octave coarser while a box spans under two cells) whose lit boxes
+  are one point each, drawn by the one cell whose ray passes within half a cell of it, so they ride with the car and
+  never grow into blobs (`layerToLocal`: the layer runs no surface stage, so its anchors are unset). No bead lands on
+  a marked cell (the pass's marks: ink, the roof emblem, the glass's own catches and rain runs, glows) or on the club
+  strip across the glass. The rear glass is darker and nearly neutral on the cabin's darker cells
+  (`LAYER_PIXEL_OPTIONS` carGlassFloor .03, carGlassKeep .4, carGlassChroma .01, carGlassMax .2: (39, 38, 56) against
+  the target's (37, 30, 40); the pixel picture's values gave indigo (37, 40, 82); at its carGlassMax .32 the darker
+  remap took the club strip and its emblem to a murky grey), and the nearest lamps put a modest warm edge on the upper
+  surfaces (`carRimLamp` .6: the cream roof warms by about 7 levels, its bands stay flat). The black band under the
+  bumper is already the layer's dark undertray rows; a ground band added past them (contact shadow out to .3 m) read
+  as a detached stripe across the road, so it was left out.
 - **Output** (`CarLayerOutput`, car-contract.ts): `color` premultiplied linear HDR + coverage, `radiance` the cell's lit
   radiance before the pixel finish (smooth HDR body and lamps, for reflection rays), `depth` r = positive view depth
   along the camera axis in metres (glass takes the depth of the body around it), g = car slot + 1, b = kind.
@@ -94,20 +111,30 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   (`measureLampMounts`: the 'LampCovers' vertices inside the 'TailightFrame' box, the head lamps at the nose; the
   AE86's mounts where a model has none), on the car's own road plane (a banked road tilts it), aimed after the final
   camera placement. Under each lamp a narrow, hard-edged track about the lens wide (the half vector to the camera and
-  to the lens's nearest point, across the view: `streakAcross`), from under the car (its depth hides that part, so the
-  track begins at the car's bottom edge, brightest there) a long way down the screen (`streakLength`), deep red: the
-  peak is held softly under `streakPeak` (`realStreakGain`: about .63 for a tail lamp, under .9 braking) so the tone
-  map never turns it orange-white. ROAD's film breaks it into short sharp dashes: the water film's undulations
-  (`soraRealUndulationSlope`; not the rain rings, which stamped big rings into the track) read along the track's
-  centre line, so each row lights or not across the narrow track (`streakRagged` off the line for ragged ends), along
-  the view against `streakAlong`, a little across (`streakFilmAcross`). ROAD's bands fade by the pixel's narrow side
-  (`streakSpeck` 1), so the aggregate's grain breaks the track into one-row specks and short dashes; the track spans
-  `streakWidth` of the lens, its centre line denser, brighter and a little warmer than its edges (`streakCore`). Two
-  tracks per car with a dark gap. ROAD averages every film band along the camera's travel over a frame (road.ts
-  `motion`); the track takes only `streakMotion` (.02) of that travel (`realStreakMotion`, its own `soraRealMotion`
-  uniform): with the road's full travel its specks, read at the pixel's narrow side, averaged into solid bars (m7c), and
-  with none they would be resampled afresh each frame at speed. Its tints (`streakTint*`, `streakCore*`) are set for
-  PIPELINE's ratio-keeping grade: the per-channel grade's (1, .03, .02) and (1, .14, .05) raised to its 1.2.
+  to the lens's nearest point, across the view: `streakAcross`), from a small dark gap under the bumper (critique 2
+  B3: none under the car until `streakGap` (-.7) metres from the lamp's plane, rising over `streakRise` (.2),
+  `realStreakRise`; the race camera sees the film under the rear overhang just below the layer's dark undertray rows,
+  the target's black band, so the track starts a third of that band's height below it, as the target's; at 0 the gap
+  was three times the target's) a long way down the screen (`streakLength`), deep red: the peak is held softly under
+  `streakPeak` (`realStreakGain`: about .94 for a tail lamp, under 1.3 braking; .63 and .9 were about half the
+  target's energy, B3) so the tone map never turns it orange-white. ROAD's film breaks it into short sharp dashes: the
+  water film's undulations (`soraRealUndulationSlope`; not the rain rings, which stamped big rings into the track)
+  read along the track's centre line, so each row lights or not across the narrow track (`streakRagged` off the line
+  for ragged ends), along the view against `streakAlong`, a little across (`streakFilmAcross`). ROAD's bands fade by
+  the pixel's narrow side (`streakSpeck` 1), so the aggregate's grain breaks the track into one-row specks and short
+  dashes; the track spans `streakWidth` of the lens, its centre line denser, brighter and a little warmer than its
+  edges (`streakCore`). Two tracks per car with a dark gap. The track reads the film as it stands
+  (`soraRealUndulationSlope(xz, footprint, vec2(0.))`), not ROAD's moving read: its dashes are the film's finest bands
+  read along the track, which runs along the camera's travel, and ROAD's motion filters fade exactly those (m7c: the
+  multi-tap average; m8a: the analytic filter, the along component gone by half a wavelength of travel, so even a .02
+  share of the travel made solid bars at 150 km/h). A world-anchored dash in motion is a lamp's reflection in a film
+  that moves under it, as on a real road; the m7c test runs the streak's own film read through ROAD's GLSL in WebGL2
+  at 0, 63, 150 and 250 km/h. Its green tints (`streakTintG` .008, `streakCoreG` .07) stay under the per-channel
+  grade's .03 and .14 raised to PIPELINE's 1.2 (the ratio-keeping grade, m7c), and its blue (`streakTintB` .03,
+  `streakCoreB` .07) leans the brighter B3 tracks toward the target's crimson instead of orange (red pixels (208, 47,
+  45) at tokyo:0:0.95, green and blue .23 and .22 of red, against the target's (182, 49, 41), .27 and .23; at peak 1.6
+  with the old tints (213, 74, 53); the critic's hotter core went orange-pink).
+  `streakAlong` .024 makes them as dense as the target's columns (red pixels .46 of the track's box against .475).
   The mirror track is the reflection in ROAD's film, so it follows ROAD's own
   filmed-share curve (`ROAD_FILM`, `realStreakWet`; pinned to road.ts's asphalt shader): it lies only on the filmed
   patches (none to wetness .45, a sixth of the road at .6, three quarters at .7, all from .85), shorter while the road
@@ -135,7 +162,8 @@ See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap
 lampBrake, lampBulb, lampDay, lampReflect, lampMirror, lampGlow, lampHead, exposure, lift, liftDay, inhabitants,
 glassDepthReach, shadow, shadowGloss, mirror, streaks, streakReflect, streakPeak, streakAlpha, streakAlong,
 streakAcross, streakFilm, streakFilmAcross, streakRagged, streakLength, streakMirror, streakGlowDry, streakSpeck,
-streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, streakMotion, spray, sprayNight, sprayDay,
-sprayTail; measurement switches farCells (far cars' sub-cell
-parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the drawn tiles).
+streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, streakGap, streakRise, bulbLift,
+rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, sprayDay, sprayTail; measurement switches
+farCells (far cars' sub-cell parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the
+drawn tiles).
 The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews).

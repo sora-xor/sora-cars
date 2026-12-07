@@ -7,8 +7,8 @@ import { RealHalos } from './light-halos';
 import { RAIN_LIGHTS, RealRain, type RainLight } from './rain';
 import { RealStars } from './light-stars';
 import { StaticShadowCasters } from './light-casters';
-import { installSkyView, SkyView } from './light-skyview';
-import { installRealFog, RealFog, realFogInstalled, realFogUniforms } from './light-fog';
+import { installSkyView, SkyView, skyViewInstalled, uninstallSkyView } from './light-skyview';
+import { installRealFog, RealFog, realFogInstalled, realFogUniforms, uninstallRealFog } from './light-fog';
 import { realFarLandOn } from './light-farland';
 import { isRealPicture } from '../graphics';
 import { giFade, worldGi } from '../world-gi';
@@ -111,6 +111,12 @@ export const lightOptions = realOptions('light', {
    */
   stillPlants: 1,
   /**
+   * The trees' shadow batches, which TreeBatch refills from the camera every frame (each tree's level of detail), held
+   * as a static copy refilled only when the key's frame steps (real/light-casters.ts): cached as they are, a tree crossing
+   * a level redrew the cache on half the frames of a forest drive (review 2 #3); 0 caches the batches themselves (A/B).
+   */
+  holdTrees: 1,
+  /**
    * The street canyon (real/light-skyview.ts): the sky's light at each point as its share of the sky the city's frontages
    * leave it (0 off, A/B); the blocked sky's replacement for the diffuse light and the reflections (a share of the sky's).
    */
@@ -206,6 +212,15 @@ interface Saved {
  * world-space street-pools field, none as a three.js spot light; null leaves world.ts's own choice. */
 export function realSpotLevel(): 0 | 2 | null { return lightOptions.rig > 0 ? lightOptions.analyticLamps > 0 ? 2 : 0 : null; }
 
+/**
+ * The real worlds that hold three's patched fog and light chunks (real/light-fog.ts, real/light-skyview.ts). The last one
+ * disposed puts the stock chunks and uniforms back, so a pixel or clean world built after a visit to the real picture
+ * compiles the programs a fresh load does (review 2 #4).
+ */
+let patchHolders = 0;
+/** How many real worlds hold the patched chunks (tests). */
+export function realPatchHolders(): number { return patchHolders; }
+
 export class RealLighting {
   readonly sky: RealSky;
   readonly halos = new RealHalos();
@@ -233,13 +248,21 @@ export class RealLighting {
   private readonly casters = new StaticShadowCasters();
   /** The street canyon's map around the car. */
   private readonly skyView = new SkyView();
+  /** Whether this world counts among the patch holders. */
+  private holdsPatches = false;
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
     this.sky = new RealSky(renderer);
     scene.add(this.halos.mesh, this.rain.mesh, this.stars.mesh);
     // With the visible sky (layer 1: the race camera's, not the reflection probe's).
     this.stars.mesh.layers.set(1);
-    if (isRealPicture()) { installRealFog(); installSkyView(); }
+    if (isRealPicture()) this.holdPatches();
+  }
+
+  /** Patches three's fog and light chunks (once in the page) and counts this world among their holders. */
+  private holdPatches(): void {
+    installRealFog(); installSkyView();
+    if (!this.holdsPatches && (realFogInstalled() || skyViewInstalled())) { this.holdsPatches = true; patchHolders++; }
   }
 
   /**
@@ -247,7 +270,7 @@ export class RealLighting {
    * program compiles, so the shader warm-up builds the real picture's programs; `apply` keeps it there every frame.
    */
   useAir(scene: THREE.Scene): void {
-    installRealFog(); installSkyView();
+    this.holdPatches();
     if (!realFogInstalled() || lightOptions.mist < 0) {
       if (this.replacedFog !== undefined && scene.fog === this.air) scene.fog = this.replacedFog;
       this.replacedFog = undefined;
@@ -278,7 +301,8 @@ export class RealLighting {
     set(keyLight.color, frame.keyColour);
     keyLight.intensity = frame.keyIntensity;
     if (o.shadow >= 0) keyLight.shadow.intensity = Math.min(o.shadow, 1);
-    this.casters.update(targets.scene, keyLight, targets.cars, Math.max(o.shadowStep, 0), KEY_TURN, o.stillPlants > 0, targets.camera.layers.mask);
+    this.casters.update(targets.scene, keyLight, targets.cars, Math.max(o.shadowStep, 0), KEY_TURN, o.stillPlants > 0, targets.camera.layers.mask,
+      o.holdTrees > 0);
     this.skyView.update(targets.city?.layout ?? null, targets.city?.progress ?? NaN, Math.max(o.skyView, 0), o.skyViewBounce, o.skyViewGlint);
     set(fill.color, frame.fillSky); set(fill.groundColor, frame.fillGround);
     fill.intensity = frame.fillIntensity * o.fill;
@@ -416,6 +440,8 @@ export class RealLighting {
    * takes its share of the old one.
    */
   afterGi(): void {
+    // The trees' batches are filled for the frame: the held copies of them take their trees if the key's frame stepped.
+    this.casters.hold();
     const frame = this.frame, o = lightOptions;
     if (!frame || !(o.rig > 0)) return;
     const level = worldGi.level.value;
@@ -467,5 +493,11 @@ export class RealLighting {
     this.saved = null;
   }
 
-  dispose(): void { this.casters.release(); this.skyView.release(); this.sky.dispose(); this.halos.dispose(); this.rain.dispose(); this.stars.dispose(); }
+  dispose(): void {
+    this.casters.release(); this.skyView.release(); this.sky.dispose(); this.halos.dispose(); this.rain.dispose(); this.stars.dispose();
+    if (this.holdsPatches) {
+      this.holdsPatches = false;
+      if (--patchHolders === 0) { uninstallRealFog(); uninstallSkyView(); }
+    }
+  }
 }

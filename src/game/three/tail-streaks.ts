@@ -245,9 +245,12 @@ const REAL_STREAK = /* glsl */ `{
           // the track's centre line (world points: the dashes stay on the road as the track slides over it), a little
           // off it for ragged ends (tailRagged): each row lights or not across the narrow track, so the break-up reads
           // as short horizontal dashes (read at the fragment itself, the zero lines of the film's slope drew diagonal
-          // worms through the track).
+          // worms through the track). The film as it stands (travel vec2(0.)): the dashes are its finest bands read
+          // along the track, which is along the travel, and any travel through ROAD's moving read fades exactly those
+          // (m7c with its multi-tap average, m8a with its analytic filter: solid bars); a world-anchored dash in motion
+          // is a lamp's reflection in a film that moves, as on a real road.
           vec3 at = mix(vStreakStart + axis * dot(vStreakPos - vStreakStart, axis), vStreakPos, tailRagged);
-          vec2 film = soraRealUndulationSlope(at.xz, footprint) * tailFilm;
+          vec2 film = soraRealUndulationSlope(at.xz, footprint, vec2(0.)) * tailFilm;
           // Brightest and densest down the track's centre line (the target's columns: a hot core of close specks, fewer
           // and dimmer outward): the film's tolerance there x (1 + tailLobe.w / 2), at the edges x (1 - tailLobe.w / 2).
           float centre = dot(vStreakPos - vStreakStart, side) / halfWidth, core = exp(-centre * centre * 1.5);
@@ -255,8 +258,11 @@ const REAL_STREAK = /* glsl */ `{
           float across = (need.y + dot(film, side.xz) * tailShape.y) / tailLobe.y;
           float dash = smoothstep(.3, .75, exp(-along * along));
           float lobe = dash * (1. - smoothstep(.5, 1.3, abs(across))) * (.3 + .7 * core);
-          float behind = max(vStreak.y * ${LENGTH.toFixed(3)} - ${UNDER.toFixed(3)}, 0.);
+          float past = vStreak.y * ${LENGTH.toFixed(3)} - ${UNDER.toFixed(3)}, behind = max(past, 0.);
           float fade = exp(-behind / max(tailShape.z * tailWet.y, .05)) * (1. - smoothstep(.7, 1., vStreak.y));
+          // The bumper's own shadow on the film (critique 2 B3): no track under the car and for tailGap.x metres behind
+          // the lamp, then it rises over tailGap.y metres: a small dark gap under the bumper, the track's peak below it.
+          float rise = smoothstep(tailGap.x, tailGap.x + tailGap.y, past);
           // The lamp's own light on the asphalt right behind it (dry or wet): short and soft, about the lens wide.
           float off = max(abs(dot(vStreakPos - vStreakStart, side)) - vStreakLens.w, 0.);
           // The dry road's short faint glow right behind the lamp: about 15 cm long, a few centimetres past the lens (at 25 cm
@@ -278,20 +284,24 @@ const REAL_STREAK = /* glsl */ `{
           tint = mix(tint, vec3(1., .9, .75), vColor.g);
 #endif
           // Added on the late layer (cars.streakAlpha 1: x DST_ALPHA, the frame's alpha 1 - the receiver's car share).
-          gl_FragColor = vec4(tint * vStreakGain * (lobe * fade * filmed + glow * (1. - filmed)) * opacity, 1.);
+          gl_FragColor = vec4(tint * vStreakGain * (lobe * fade * rise * filmed + glow * (1. - filmed)) * opacity, 1.);
           return;
         }`;
 
 /**
- * Round 26 (the m7c regression): how much of ROAD's travel averaging (road.ts `motion`, soraRGTravel: every band of
- * soraRealUndulationSlope read along the camera's travel over a frame) the real track's film read takes, the road's
- * own motion option times `streakMotion`. The track's dashes are that film's finest bands read along its centre line
- * at the pixel's narrow side, so the road's full travel (0.29 m a frame at 63 km/h, 1.16 m at 250 km/h) averaged them
- * into a solid bar; a small share keeps them world-anchored dashes, stretched a little along the travel at speed.
+ * Round 26 (critique 2 B3): the track's start, as the real shader's `rise` (tailGap): 0 under the car and for
+ * `streakGap` metres behind the lamp's plane (`past` metres behind it; negative under the car), full `streakRise` metres
+ * later. A gap below -UNDER is off: the track from under the car, as before. Pure, for tests.
  */
-export function realStreakMotion(roadMotion: number, options: Pick<typeof carsOptions, 'streakMotion'> = carsOptions): number {
-  const clamp01 = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
-  return clamp01(roadMotion) * clamp01(options.streakMotion);
+export function realStreakRise(past: number, options: Pick<typeof carsOptions, 'streakGap' | 'streakRise'> = carsOptions): number {
+  const [gap, rise] = realStreakGap(options);
+  const t = Math.min(1, Math.max(0, (past - gap) / rise));
+  return t * t * (3 - 2 * t);
+}
+
+/** The shader's tailGap: the gap (m, -2 when not finite) and the rise (at least a centimetre: smoothstep's edges stay ordered). */
+function realStreakGap(options: Pick<typeof carsOptions, 'streakGap' | 'streakRise'>): [number, number] {
+  return [Number.isFinite(options.streakGap) ? options.streakGap : -2, Math.max(.01, Number.isFinite(options.streakRise) ? options.streakRise : .01)];
 }
 
 export class TailStreaks {
@@ -333,8 +343,8 @@ export class TailStreaks {
   private readonly ragged = { value: 0 };
   private readonly wet = { value: new THREE.Vector4(1, 1, 0, 1) };
   private readonly tints = { value: new THREE.Vector4(.015, .009, .094, .027) };
-  /** The track's share of ROAD's travel averaging (realStreakMotion), bound in place of the road's soraRealMotion. */
-  private readonly motion = { value: 0 };
+  /** Round 26 (critique 2 B3): where the track starts behind the lamp and the length it rises over (cars.streakGap, streakRise). */
+  private readonly gap = { value: new THREE.Vector2(-2, .01) };
   private readonly carUp = new THREE.Vector3();
   private readonly back = new THREE.Vector3();
   private readonly across = new THREE.Vector3();
@@ -483,14 +493,13 @@ void main() {`)
         base.call(this.material, shader, renderer);
         if (!this.real) return;
         shareRealGroundUniforms(shader);
-        // The track's own share of ROAD's travel averaging (realStreakMotion): its own uniform, not the road's.
-        shader.uniforms.soraRealMotion = this.motion;
         shader.uniforms.tailFilm = this.film;
         shader.uniforms.tailLobe = this.lobe;
         shader.uniforms.tailShape = this.shape;
         shader.uniforms.tailRagged = this.ragged;
         shader.uniforms.tailWet = this.wet;
         shader.uniforms.tailTint = this.tints;
+        shader.uniforms.tailGap = this.gap;
         shader.vertexShader = shader.vertexShader.replace('void main() {', `attribute vec4 streakLens;
 varying vec3 vStreakPos, vStreakUp, vStreakSide, vStreakStart;
 varying vec4 vStreakLens;
@@ -505,12 +514,13 @@ uniform vec4 tailLobe;
 uniform vec4 tailShape;
 uniform vec4 tailWet;
 uniform vec4 tailTint;
+uniform vec2 tailGap;
 varying vec3 vStreakPos, vStreakUp, vStreakSide, vStreakStart;
 varying vec4 vStreakLens;
 void main() {`);
       };
     }
-    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real14' : 'sora-tail-streaks-v8';
+    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real16' : 'sora-tail-streaks-v8';
     // Room for the real picture's head-lamp reflections too (two per car facing the camera).
     this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity * 2);
     this.mesh.name = 'Wet-road tail lamp streaks';
@@ -675,7 +685,6 @@ void main() {`);
     if (this.real) {
       this.lenses.needsUpdate = true;
       this.film.value = Math.max(0, carsOptions.streakFilm);
-      this.motion.value = realStreakMotion(realRoadOptions().motion, carsOptions);
       this.lobe.value.set(Math.max(1e-3, carsOptions.streakAlong), Math.max(1e-3, carsOptions.streakAcross),
         THREE.MathUtils.clamp(carsOptions.streakWidth, .1, 1), THREE.MathUtils.clamp(carsOptions.streakCore, 0, 1.5));
       this.ragged.value = THREE.MathUtils.clamp(carsOptions.streakRagged, 0, 1);
@@ -686,6 +695,8 @@ void main() {`);
         THREE.MathUtils.clamp(carsOptions.streakMirror, 0, 1));
       const tint = (v: number) => THREE.MathUtils.clamp(Number.isFinite(v) ? v : 0, 0, 1);
       this.tints.value.set(tint(carsOptions.streakTintG), tint(carsOptions.streakTintB), tint(carsOptions.streakCoreG), tint(carsOptions.streakCoreB));
+      // Below -UNDER the gap is off (realStreakRise).
+      this.gap.value.set(...realStreakGap(carsOptions));
     }
     this.glow.count = g; this.glow.visible = this.real && g > 0;
     if (g > 0) this.glow.instanceMatrix.needsUpdate = true;

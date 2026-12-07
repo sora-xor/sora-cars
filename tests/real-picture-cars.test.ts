@@ -280,8 +280,9 @@ test('the rear glass catches the nearby lamps at the real rig\'s intensity (Code
   assert.ok(Math.abs(out[3]!.intensity / 5 - 900 / 620) < 1e-9);
   assert.equal(glassLampHeads(lamps.slice(0, 2), 620, out), 2);
   assert.ok(Math.abs(out[1]!.intensity - 5) < 1e-9);
-  // The lamps light the glass only: no pixel rim light on the bodies.
-  assert.equal(LAYER_PIXEL_OPTIONS.carRimLamp, 0);
+  // Critique 2 D: a modest warm edge from the nearest lamps on the upper surfaces (the pixel picture's candidate is 2.4;
+  // at .6 the cream roof warms by about 7 levels and its bands stay flat: output/r26/cars/sheets/d-car.png).
+  assert.ok(LAYER_PIXEL_OPTIONS.carRimLamp! > 0 && LAYER_PIXEL_OPTIONS.carRimLamp! <= 1);
 });
 
 test('the tail-lamp glow joins the scene only in a real world: the old pictures warm up no program for it (Codex review 1 #11)', async () => {
@@ -316,16 +317,100 @@ test('the dry glow behind a lamp follows the night and the brake: none by day un
   assert.equal(realStreakGlowShare(7, false), 1);
 });
 
-test('the tail-lamp tracks stay dashes in motion and deep red under the grade (m7c: ROAD\'s travel averaging, PIPELINE\'s ratio-keeping grade)', async () => {
-  const { TailStreaks, realStreakMotion } = await import('../src/game/three/tail-streaks');
-  const { realGroundUniforms, REAL_GROUND_GLSL } = await import('../src/game/three/real/road-glsl');
+/**
+ * The real track's film read run in WebGL2 (headless Chromium) through ROAD's own GLSL (REAL_GROUND_GLSL: its baked
+ * noise, soraRGNoiseMoving and every band of soraRealUndulationSlope), exactly as the compiled streak program has it
+ * (its `film`, `along` and `dash` lines), along 2 m of a track's centre line in samples 4 mm apart (a near pixel's
+ * narrow side), with the ground uniforms the program binds and the camera travelling along the track at each speed.
+ * One row per speed: the track's `dash` (0 gap .. 1 lit) at each sample.
+ */
+async function trackDashes(fragment: string, uniforms: Record<string, THREE.IUniform>, kmh: readonly number[]): Promise<number[][]> {
+  const { REAL_GROUND_GLSL, realGroundNoise } = await import('../src/game/three/real/road-glsl');
+  const { launchChromium } = await import('../scripts/lib/browser-launch.mjs');
+  // The streak's own lines (ROAD's GLSL above them has an `along` of its own).
+  const track = fragment.slice(fragment.indexOf('vec2 film = '));
+  const line = (pattern: RegExp) => { const found = pattern.exec(track)?.[0]; assert.ok(found, String(pattern)); return found; };
+  const glsl = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+${REAL_GROUND_GLSL}
+uniform float tailFilm;
+uniform vec4 tailLobe;
+uniform vec4 tailShape;
+out vec4 outColour;
+void main() {
+  vec3 axis = vec3(0., 0., -1.);
+  vec3 at = vec3(3.7, 0., -12. - (gl_FragCoord.x - .5) * .004);
+  float footprint = .004, core = 1.;
+  vec2 need = vec2(0.);
+  ${line(/vec2 film = [^;]+;/)}
+  ${line(/float along = [^;]+;/)}
+  ${line(/float dash = [^;]+;/)}
+  outColour = vec4(dash, 0., 0., 1.);
+}`;
+  const floats = Object.fromEntries(Object.entries(uniforms).filter(([name, u]) => name.startsWith('soraReal') && typeof u.value === 'number')
+    .map(([name, u]) => [name, u.value as number]));
+  const noise = realGroundNoise();
+  const { data, width } = noise.image as { data: Uint8Array; width: number };
+  const browser = await launchChromium({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const args = {
+      glsl, floats, size: width, noise: Buffer.from(data).toString('base64'),
+      tail: { film: uniforms.tailFilm!.value as number, lobe: (uniforms.tailLobe!.value as THREE.Vector4).toArray(),
+        shape: (uniforms.tailShape!.value as THREE.Vector4).toArray() },
+      // The camera's travel per 30 Hz tick along the track (world.ts: heading x speed / 30), as the paving joints have it.
+      travels: kmh.map(v => v / 3.6 / 30),
+    };
+    // A plain script (the test runner's keepNames helpers do not exist in the page).
+    return await page.evaluate(`((args) => { const { glsl, floats, tail, noise, size, travels } = args;
+      const canvas = document.createElement('canvas');
+      canvas.width = 500; canvas.height = 1;
+      const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
+      function shader(type, source) {
+        const s = gl.createShader(type); gl.shaderSource(s, source); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'compile');
+        return s;
+      }
+      const program = gl.createProgram();
+      gl.attachShader(program, shader(gl.VERTEX_SHADER, '#version 300 es\\nvoid main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1., 0., 1.); }'));
+      gl.attachShader(program, shader(gl.FRAGMENT_SHADER, glsl));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'link');
+      gl.useProgram(program);
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      const bytes = Uint8Array.from(atob(noise), function (c) { return c.charCodeAt(0); });
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.uniform1i(gl.getUniformLocation(program, 'soraRealNoise'), 0);
+      for (const [name, value] of Object.entries(floats)) gl.uniform1f(gl.getUniformLocation(program, name), value);
+      gl.uniform1f(gl.getUniformLocation(program, 'tailFilm'), tail.film);
+      gl.uniform4fv(gl.getUniformLocation(program, 'tailLobe'), tail.lobe);
+      gl.uniform4fv(gl.getUniformLocation(program, 'tailShape'), tail.shape);
+      return travels.map(function (travel) {
+        gl.uniform2f(gl.getUniformLocation(program, 'soraRealTravel'), 0, -travel);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        const pixels = new Uint8Array(500 * 4);
+        gl.readPixels(0, 0, 500, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return Array.from({ length: 500 }, function (_, i) { return pixels[i * 4] / 255; });
+      });
+    })(${JSON.stringify(args)})`) as number[][];
+  } finally { await browser.close(); }
+}
+
+test('the tail-lamp tracks stay dashes in motion and deep red under the grade (m7c, m8a: ROAD\'s motion filters, PIPELINE\'s ratio-keeping grade)', { timeout: 90_000 }, async () => {
+  const { TailStreaks } = await import('../src/game/three/tail-streaks');
   const { REAL_GRADE_GLSL } = await import('../src/game/three/real/pipeline-glsl');
-  const { realRoadOptions } = await import('../src/game/three/real/road');
   const { getPicture, setPicture } = await import('../src/game/three/graphics');
-  // ROAD's film read averages every band along the frame's travel times soraRealMotion; the track's dashes are those
-  // bands read at the pixel's narrow side, so it binds a motion of its own (the road's full travel made solid bars).
-  assert.match(REAL_GROUND_GLSL, /vec2 soraRGTravel\(\) \{ return soraRealTravel \* \(\.5 \* soraRealMotion\); \}/);
+  // The track's dashes are ROAD's finest film bands read along its centre line, which runs along the camera's travel;
+  // ROAD's moving read fades exactly those (m7c: its multi-tap average; m8a: its analytic filter, the along component
+  // gone by half a wavelength of travel, while the streak still took .02 of the travel: solid bars at 150 km/h). The
+  // track reads the film as it stands, so its dashes stay world-anchored at any speed.
   const before = getPicture();
+  let rows: number[][] = [];
   try {
     setPicture('real');
     const streaks = new TailStreaks(4);
@@ -335,27 +420,82 @@ test('the tail-lamp tracks stay dashes in motion and deep red under the grade (m
       vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader,
     } as unknown as THREE.WebGLProgramParametersWithUniforms;
     material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
-    assert.ok(shader.fragmentShader.includes('soraRealUndulationSlope(at.xz, footprint)'), 'the real track reads ROAD\'s film');
-    assert.notEqual(shader.uniforms.soraRealMotion, realGroundUniforms.soraRealMotion, 'not the road\'s full travel averaging');
     streaks.update([], 1, new THREE.Vector3());
-    assert.equal(shader.uniforms.soraRealMotion!.value, realStreakMotion(realRoadOptions().motion));
+    rows = await trackDashes(shader.fragmentShader, shader.uniforms, [0, 63, 150, 250]);
     streaks.dispose();
   } finally { setPicture(before); }
-  // At 250 km/h the camera crosses 1.16 m a 60 Hz frame: a speck stretches by at most the film's grain band (2.5 cm;
-  // its finest band is 1.6 cm, the fine one 4 cm), at the target's 63 km/h by under 1 cm. The road option at 0 (its
-  // A/B) turns it off here too.
-  const frame = (kmh: number) => kmh / 3.6 / 60;
-  assert.ok(frame(250) * realStreakMotion(1) <= .025);
-  assert.ok(frame(63) * realStreakMotion(1) < .01);
-  assert.ok(realStreakMotion(1) > 0, 'world-anchored dashes still take a little of the travel');
-  assert.equal(realStreakMotion(0), 0);
-  assert.equal(realStreakMotion(NaN), 0);
+  const gaps = rows.map(row => row.filter(dash => dash < .5).length / row.length);
+  // Standing, a broken track: dashes with dark gaps between, neither a bar nor nothing.
+  assert.ok(gaps[0]! > .15 && gaps[0]! < .85, `gap share standing ${gaps[0]}`);
+  // At the target's 63 km/h and at race speeds the same dashes (as many gaps as standing).
+  for (const [i, kmh] of [[1, 63], [2, 150], [3, 250]] as const) assert.ok(gaps[i]! >= .9 * gaps[0]!, `gap share at ${kmh} km/h ${gaps[i]} against ${gaps[0]} standing`);
   // Deep red under the grade: the grade keeps colour ratios (contrast on Rec. 709 luminance), so the track's hue before
-  // the tone map is its tint's; the tints are the per-channel grade's (1, .03, .02) and (1, .14, .05) raised to its 1.2.
-  // If the grade changes again, re-derive streakTint* (the old tints under this grade went orange, m7c).
+  // the tone map is its tint's; the green tints are the per-channel grade's .03 and .14 raised to its 1.2. If the grade
+  // changes again, re-derive streakTint* (the old tints under this grade went orange, m7c). Blue only leans it toward
+  // the target's crimson (its red pixels average (182, 49, 41); critique 2 B3), never past the green: red, not pink.
   assert.match(REAL_GRADE_GLSL, /c \*= graded \/ max\(l, 1e-10\);/);
-  for (const [value, old] of [[CARS_DEFAULTS.streakTintG, .03], [CARS_DEFAULTS.streakTintB, .02], [CARS_DEFAULTS.streakCoreG, .14],
-    [CARS_DEFAULTS.streakCoreB, .05]] as const) assert.ok(value <= old ** 1.2 + 5e-4, `${value} against ${old} ** 1.2`);
+  for (const [value, old] of [[CARS_DEFAULTS.streakTintG, .03], [CARS_DEFAULTS.streakCoreG, .14]] as const)
+    assert.ok(value <= old ** 1.2 + 5e-4, `${value} against ${old} ** 1.2`);
+  assert.ok(CARS_DEFAULTS.streakTintB <= .03 && CARS_DEFAULTS.streakCoreB <= CARS_DEFAULTS.streakCoreG);
+});
+
+test('the tail-lamp tracks start at a small dark gap under the bumper, denser and brighter (critique 2 B3)', async () => {
+  const { TailStreaks, realStreakRise, realStreakGain } = await import('../src/game/three/tail-streaks');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  const { streakGap: gap, streakRise: rise } = CARS_DEFAULTS;
+  // The bumper's shadow on the film: nothing under the car until the rear overhang (the race camera sees the film there,
+  // below the layer's dark undertray rows), then the track's peak within a short rise.
+  assert.ok(gap > -.9 && gap < 0 && rise > 0 && rise <= .3, `gap ${gap}, rise ${rise}`);
+  assert.equal(realStreakRise(-.85), 0, 'none under the car');
+  assert.equal(realStreakRise(gap), 0);
+  assert.equal(realStreakRise(gap + rise), 1);
+  for (let past = gap; past < gap + rise; past += .05) assert.ok(realStreakRise(past + .05) >= realStreakRise(past));
+  // Below -UNDER it is off (the track from under the car, as before), and a broken option keeps it ordered.
+  assert.equal(realStreakRise(-.85, { streakGap: -2, streakRise: .01 }), 1);
+  assert.equal(realStreakRise(.1, { streakGap: NaN, streakRise: NaN }), 1);
+  // The critic's "about half the target's energy": a brighter held peak (still under the m3b orange-white limit
+  // braking) and a wider film tolerance (the target's tracks are dense columns; red share .44 against its .475).
+  assert.ok(realStreakGain(1, false, false) > .9 && realStreakGain(1, true, false) <= CARS_DEFAULTS.streakPeak);
+  assert.ok(CARS_DEFAULTS.streakAlong > .013);
+  const before = getPicture();
+  try {
+    setPicture('real');
+    const streaks = new TailStreaks(4);
+    const shader = {
+      uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.basic.uniforms),
+      vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader,
+    } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    (streaks.mesh.material as THREE.MeshBasicMaterial).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    assert.ok(shader.fragmentShader.includes('float rise = smoothstep(tailGap.x, tailGap.x + tailGap.y, past);'));
+    assert.ok(shader.fragmentShader.includes('(lobe * fade * rise * filmed + glow * (1. - filmed))'), 'the dry glow keeps its place');
+    streaks.update([], 1, new THREE.Vector3());
+    assert.deepEqual((shader.uniforms.tailGap!.value as THREE.Vector2).toArray(), [gap, rise]);
+    streaks.dispose();
+  } finally { setPicture(before); }
+});
+
+test('the car cells at night in the rain: bulb cells, rain beads on the roof, boot and glass, darker glass (critique 2 D)', async () => {
+  const { layerBeadShares, LAYER_PIXEL_OPTIONS } = await import('../src/game/three/real/car-layer');
+  const { CAR_DEFAULTS } = await import('../src/game/three/pixel-art/cars');
+  const [body, glass] = layerBeadShares(1, 1);
+  assert.ok(body > 0 && body <= .05 && glass > body && glass <= .15, `beads ${body}, ${glass}: single specks, the glass catching more`);
+  assert.deepEqual(layerBeadShares(0, 1), [0, 0], 'no rain, no beads');
+  assert.deepEqual(layerBeadShares(1, .4), [0, 0], 'by day none (the lamps they catch are off)');
+  assert.deepEqual(layerBeadShares(NaN, NaN), [0, 0]);
+  assert.ok(CARS_DEFAULTS.bulbLift > 0 && CARS_DEFAULTS.bulbLift <= 1, 'brighter bulb cells, still orange, not white');
+  assert.ok(CARS_DEFAULTS.rainBeadLevel > 0 && CARS_DEFAULTS.rainBeadLevel < 1, 'pale speckles, not white stars');
+  // The rear glass darker than the pixel picture's (the target's reads near black with a few sharp catches), on the
+  // cabin's darker cells only: the club strip on the glass, emblem and all, keeps its own colours.
+  assert.ok(LAYER_PIXEL_OPTIONS.carGlassFloor! < CAR_DEFAULTS.carGlassFloor && LAYER_PIXEL_OPTIONS.carGlassKeep! < CAR_DEFAULTS.carGlassKeep);
+  assert.ok(LAYER_PIXEL_OPTIONS.carGlassMax! < CAR_DEFAULTS.carGlassMax);
+  // The approved parts stay: the export only lifts the lens's bulb cells and adds beads on body (feature 0) and glass (3),
+  // never on a marked cell (ink, the roof emblem, the glass's own catches and rain) nor on the glass's lighter cells.
+  const source = (await import('node:fs')).readFileSync(new URL('../src/game/three/real/car-layer.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('if (id > 0 && artCarFeature(cell) == 1 && layerBeads.w > 0.) {'));
+  assert.ok(source.includes('bool drawn = marked.r > .5 || marked.g > .3 || marked.b > .5;'));
+  assert.ok(source.includes('float share = drawn ? 0. : feature == 3 ? (dot(display, vec3(.2126, .7152, .0722)) < .25 ? layerBeads.y : 0.)'));
+  assert.ok(source.includes(': feature == 0 && n.y > .55 ? layerBeads.x : 0.;'));
+  assert.ok(source.includes('dot(d, d) < .25 * size * size'), 'one cell per bead');
 });
 
 test('the layer draws its objects\' cells: a box or a figure bounds what shows of it, cut at the near plane (critique 2 F3)', async () => {

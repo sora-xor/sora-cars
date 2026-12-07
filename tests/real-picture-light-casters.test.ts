@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { casterKind, snapKeyFrame, StaticShadowCasters } from '../src/game/three/real/light-casters';
-import { isStaticCaster, isStaticShadowLight, shadowFrameKey } from '../src/game/three/real/shadows';
+import { isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, shadowFrameKey, staticCasterSignature } from '../src/game/three/real/shadows';
+import { TreeBatch } from '../src/game/three/tree-batch';
+import { configureReal, realOptions } from '../src/game/three/real/options';
 import { periodCityAttachments } from '../src/game/three/period-city/attachments';
 
 function keyLight(): THREE.DirectionalLight {
@@ -71,6 +73,16 @@ test('the key light steps: its frame holds while the car moves inside a step, an
   assert.ok(held.equals(before));
   place(light, new THREE.Vector3(3, 0, 1), sun.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), .01));
   assert.equal(snapKeyFrame(light, held, 8, .002), true);
+  // world.ts turning its key by less than the turn every frame (Tokyo's late chapters): the frame holds to the bit, though
+  // the direction's length differs in the last place from frame to frame.
+  const start = shadowFrameKey(light).join();
+  for (let k = 1; k <= 60; k++) {
+    const turning = sun.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), .01 + k * 1e-6);
+    light.target.position.set(3, 0, 1);
+    light.position.set(3 + turning.x * 120, turning.y * 120, 1 + turning.z * 120);
+    snapKeyFrame(light, held, 8, .002);
+    assert.equal(shadowFrameKey(light).join(), start, `frame ${k}`);
+  }
 });
 
 test('static casters: marked with the light, re-marked when a city chunk streams in, all taken back on release', () => {
@@ -112,4 +124,79 @@ test('static casters: marked with the light, re-marked when a city chunk streams
   assert.ok(!isStaticShadowLight(light) && !isStaticCaster(wall) && !isStaticCaster(roof));
   assert.ok(light.shadow.autoUpdate);
   assert.deepEqual([light.shadow.camera.left, light.shadow.camera.right, light.shadow.camera.top, light.shadow.camera.bottom], [-48, 48, 60, -36]);
+});
+
+test('the trees\' shadow batches: held as a static copy that changes only when the key\'s frame steps, not as the camera picks levels', () => {
+  const scene = new THREE.Scene(), light = keyLight();
+  scene.add(light, light.target);
+  // A row of maples along the road, each a LOD: the full crown near the camera, a cheaper one past 30 m.
+  const near = new THREE.BoxGeometry(), far = new THREE.BoxGeometry(), crown = new THREE.MeshStandardMaterial({ name: 'r26-mountain-crown' });
+  const trees: THREE.Group[] = [];
+  for (let i = 0; i < 12; i++) {
+    const tree = new THREE.Group(), lod = new THREE.LOD();
+    const full = new THREE.Mesh(near, crown), cheap = new THREE.Mesh(far, crown);
+    full.name = 'r26 maple crown 1'; cheap.name = 'r26 maple crown far';
+    full.castShadow = cheap.castShadow = true;
+    lod.addLevel(full, 0); lod.addLevel(cheap, 30);
+    tree.add(lod); tree.position.set(6, 0, i * 8); trees.push(tree); scene.add(tree);
+  }
+  const batch = new TreeBatch(trees, true);
+  scene.add(batch.group);
+  const shadowBatches = batch.group.children.filter(o => (o as THREE.Mesh).castShadow) as THREE.InstancedMesh[];
+  assert.equal(shadowBatches.length, 2);
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, .1, 500);
+  const casters = new StaticShadowCasters(), cameraLayers = camera.layers.mask;
+  const frame = (cameraZ: number, lightZ: number, holdTrees = true) => {
+    place(light, new THREE.Vector3(0, 0, lightZ), new THREE.Vector3(.3, .7, .2).normalize());
+    camera.position.set(0, 2, cameraZ); camera.lookAt(0, 1, cameraZ + 20);
+    scene.updateMatrixWorld();
+    casters.update(scene, light, [], 8, .002, true, cameraLayers, holdTrees);
+    batch.update(camera, light);
+    casters.hold();
+  };
+  frame(0, 40);
+  const copies = casters.heldCopies;
+  assert.equal(copies.length, 2);
+  for (const copy of copies) {
+    assert.ok(isStaticCaster(copy) && copy.castShadow, 'the copies are static casters');
+    assert.equal(copy.layers.mask, 1 << REAL_STATIC_CASTER_LAYER, 'only the static view draws them');
+  }
+  assert.ok(shadowBatches.every(b => !b.castShadow && !isStaticCaster(b)), 'the batches themselves cast nothing while held');
+  const counts = () => shadowBatches.map(b => b.count).join();
+  const held = () => copies.map(c => c.count).join();
+  assert.equal(held(), counts());
+  const signature = staticCasterSignature(copies, scene), refills = casters.refills, before = counts();
+  // The car drives on inside the key's step: trees cross from the full crown to the cheap one.
+  frame(14, 40);
+  assert.notEqual(counts(), before, 'the camera picked other levels');
+  assert.equal(held(), before, 'the held copies keep the step\'s trees');
+  assert.equal(staticCasterSignature(copies, scene), signature, 'so the cache is not due');
+  assert.equal(casters.refills, refills);
+  // The key's frame steps: the copies take the batches' trees as filled for it.
+  frame(14, 72);
+  assert.equal(casters.refills, refills + 1);
+  assert.equal(held(), counts());
+  const copy = copies[0]!, filled = shadowBatches[0]!;
+  assert.deepEqual([...copy.instanceMatrix.array.slice(0, filled.count * 16)], [...filled.instanceMatrix.array.slice(0, filled.count * 16)]);
+  // PIPELINE's whole walk (its A/B) sees only the camera's layers: the batches cast for themselves those frames, with
+  // no new marks (the walk alternates with the cached path frame by frame).
+  realOptions('pipeline', { shadowCasters: 1 });
+  const passes = casters.passes;
+  configureReal('pipeline', { shadowCasters: 0 });
+  frame(14, 72);
+  assert.ok(shadowBatches.every(b => b.castShadow && !isStaticCaster(b)));
+  configureReal('pipeline', { shadowCasters: 1 });
+  frame(14, 72);
+  assert.ok(shadowBatches.every(b => !b.castShadow));
+  assert.equal(casters.passes, passes);
+  // Off (A/B): the batches are cached as they are again, and the copies go.
+  frame(14, 72, false);
+  assert.ok(shadowBatches.every(b => b.castShadow && isStaticCaster(b)));
+  assert.equal(casters.heldCopies.length, 0);
+  frame(14, 72);
+  assert.equal(casters.heldCopies.length, 2);
+  // Released: the batches cast for themselves and the copies leave the scene.
+  casters.release();
+  assert.ok(shadowBatches.every(b => b.castShadow && !isStaticCaster(b)));
+  assert.equal(casters.heldGroup.parent, null);
 });
