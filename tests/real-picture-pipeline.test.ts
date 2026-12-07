@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
-import { cubeUvSize, jitterTerms, reprojectUv } from '../src/game/three/real/pass-math';
+import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, reprojectUv, shadowUnlit } from '../src/game/three/real/pass-math';
 import { realGroundSlope, setRealGroundSlope } from '../src/game/three/real/ground-detail';
 import { REAL_GRADE_GLSL, reflectFragment } from '../src/game/three/real/pipeline-glsl';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost } from '../src/game/three/real/scale';
@@ -162,22 +162,65 @@ test('temporal: reprojection returns last frame\'s uv of a static point for a mo
   assert.equal(reprojectUv(uv[0]!, uv[1]!, depth, current.clone().invert().elements, viewProjection().elements), null);
 });
 
-test('grade: the exported inverse undoes the grade (cars land on their finished colours)', () => {
+test('grade: contrast on luminance alone keeps colour ratios, and the exported inverse undoes it (cars land on their finished colours)', () => {
   // A line-by-line JS mirror of REAL_GRADE_GLSL (asserted to still read as written).
-  assert.match(REAL_GRADE_GLSL, /c = 0\.18 \* pow\(max\(c, 0\.0\) \/ 0\.18, vec3\(contrast\)\);/);
-  assert.match(REAL_GRADE_GLSL, /return 0\.18 \* pow\(c \/ 0\.18, vec3\(1\.0 \/ max\(contrast, 1e-3\)\)\);/);
+  assert.match(REAL_GRADE_GLSL, /float graded = 0\.18 \* pow\(max\(l, 1e-10\) \/ 0\.18, contrast\);\s+c \*= graded \/ max\(l, 1e-10\);/);
+  assert.match(REAL_GRADE_GLSL, /float ungraded = 0\.18 \* pow\(max\(l, 1e-10\) \/ 0\.18, 1\.0 \/ max\(contrast, 1e-3\)\);\s+return c \* \(ungraded \/ max\(l, 1e-10\)\);/);
   const luma = (c: number[]) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
   const grade = (c: number[], k: number, s: number) => {
-    const g = c.map(v => 0.18 * (Math.max(v, 0) / 0.18) ** k), l = luma(g);
-    return g.map(v => Math.max(l + (v - l) * s, 0));
+    const clamped = c.map(v => Math.max(v, 0)), l = luma(clamped), graded = 0.18 * (Math.max(l, 1e-10) / 0.18) ** k;
+    const g = clamped.map(v => v * graded / Math.max(l, 1e-10));
+    return g.map(v => Math.max(graded + (v - graded) * s, 0));
   };
   const inverse = (c: number[], k: number, s: number) => {
-    const l = luma(c), u = c.map(v => Math.max(l + (v - l) / s, 0));
-    return u.map(v => 0.18 * (v / 0.18) ** (1 / k));
+    const l = luma(c), u = c.map(v => Math.max(l + (v - l) / s, 0)), ungraded = 0.18 * (Math.max(l, 1e-10) / 0.18) ** (1 / k);
+    return u.map(v => v * ungraded / Math.max(l, 1e-10));
   };
   // Exact inside the gamut the saturation keeps positive (a lens past it loses only the channel the grade clipped).
-  for (const colour of [[0.02, 0.015, 0.01], [0.3, 0.25, 0.2], [1.2, 0.2, 0.1], [0.05, 0.06, 0.09]]) {
+  for (const colour of [[0.02, 0.015, 0.01], [0.3, 0.25, 0.2], [1.2, 0.2, 0.1], [0.05, 0.06, 0.09], [0.004, 0.002, 0.001]]) {
     const back = inverse(grade(colour, 1.2, 1.1), 1.2, 1.1);
     colour.forEach((v, i) => assert.ok(Math.abs(back[i]! - v) < 1e-9 * Math.max(1, v), `${colour} -> ${back}`));
+    // Contrast alone keeps every colour ratio (a per-channel power raised them to the contrast: orange darks).
+    const contrastOnly = grade(colour, 1.2, 1);
+    assert.ok(Math.abs(contrastOnly[0]! / contrastOnly[2]! - colour[0]! / colour[2]!) < 1e-9 * colour[0]! / colour[2]!);
   }
+});
+
+test('shadows: a light that gives no light keeps its map undrawn, never before its map exists, and is drawn again once lit (critique 2 F1)', () => {
+  const key = new THREE.DirectionalLight(0xffffff, 0);
+  key.castShadow = true;
+  // Never drawn: drawn this frame whatever its light (a receiver must not sample a missing map).
+  assert.equal(shadowUnlit(key), false);
+  key.shadow.map = new THREE.WebGLRenderTarget(4, 4);
+  assert.equal(shadowUnlit(key), true, 'intensity 0 (Tokyo\'s overcast night)');
+  // Dawn: the first frame with any light is drawn (no stale map under a lit key).
+  key.intensity = 1e-6;
+  assert.equal(shadowUnlit(key), false);
+  key.color.setRGB(0, 0, 0);
+  assert.equal(shadowUnlit(key), true, 'black colour');
+  key.color.setRGB(0, 0, 1e-6);
+  assert.equal(shadowUnlit(key), false, 'any channel lit');
+  // Program-defining state is never touched.
+  assert.equal(key.castShadow, true);
+  key.shadow.map.dispose();
+});
+
+test('grain: the tile is clumped (2-3 px), unit variance per channel, the channels 90% shared, and it tiles (critique 2 B9)', () => {
+  const size = 128, bytes = grainTile(size, 0.8);
+  assert.deepEqual(grainTile(size, 0.8), bytes, 'deterministic');
+  const field = (c: number) => Float64Array.from({ length: size * size }, (_, i) => (bytes[i * 4 + c]! - 128) / GRAIN_BYTES_PER_UNIT);
+  const [r, g, b] = [0, 1, 2].map(field) as [Float64Array, Float64Array, Float64Array];
+  const mean = (f: Float64Array) => f.reduce((a, v) => a + v, 0) / f.length;
+  const covariance = (f: Float64Array, h: Float64Array) => { const mf = mean(f), mh = mean(h); let s = 0; for (let i = 0; i < f.length; i++) s += (f[i]! - mf) * (h[i]! - mh); return s / f.length; };
+  for (const f of [r, g, b]) assert.ok(Math.abs(covariance(f, f) - 1) < 0.03, `variance ${covariance(f, f)}`);
+  const correlation = covariance(r, b) / Math.sqrt(covariance(r, r) * covariance(b, b));
+  assert.ok(correlation > 0.85 && correlation < 0.95, `channels ${correlation}`);
+  // Autocorrelation along x (wrapping): high at 1 px, gone by 4 px (white noise: 0 at 1 px).
+  const lag = (d: number) => { const shifted = Float64Array.from(r, (_, i) => r[Math.floor(i / size) * size + (i % size + d) % size]!); return covariance(r, shifted) / covariance(r, r); };
+  assert.ok(lag(1) > 0.55 && lag(1) < 0.8, `lag 1 ${lag(1)}`);
+  assert.ok(Math.abs(lag(4)) < 0.1, `lag 4 ${lag(4)}`);
+  // It tiles: the wrap seam correlates as an inner pair does.
+  let seam = 0, inner = 0;
+  for (let y = 0; y < size; y++) { seam += r[y * size + size - 1]! * r[y * size]!; inner += r[y * size + 10]! * r[y * size + 11]!; }
+  assert.ok(Math.abs(seam / size - inner / size) < 0.2, `seam ${seam / size} inner ${inner / size}`);
 });
