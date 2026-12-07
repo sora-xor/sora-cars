@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MAPLE_LEAF_GLSL } from './maple-leaf-glsl';
 import { ManagedTextureLoader } from './asset-texture-loader';
 import { isRealPicture } from './graphics';
-import { REAL_CANOPY_TILE, REAL_ROCK_FRAGMENT, REAL_ROCK_HEADER, REAL_ROCK_VERTEX, REAL_ROCK_VERTEX_HEADER, realCanopyTile, shareRealTerrainUniforms } from './real/nature-terrain';
+import { REAL_CANOPY_TILE, REAL_ROCK_FRAGMENT, REAL_ROCK_HEADER, REAL_ROCK_NORMAL, REAL_ROCK_VERTEX, REAL_ROCK_VERTEX_HEADER, realCanopyTile, shareRealTerrainUniforms } from './real/nature-terrain';
 
 export interface TerrainPose { x: number; y: number; z: number; heading: number; width: number; p: number }
 
@@ -371,7 +371,8 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
         .replace('texture2D( roughnessMap, vRoughnessMapUv )', 'soraTerrainSurface'))
       .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps
         .replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
-          'vec3 mapN = normalize(mix(texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0, soraGrassNormalSample(soraGrassUvA, soraGrassUvB), vTerrainBlend.x));'))
+          'vec3 mapN = normalize(mix(texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0, soraGrassNormalSample(soraGrassUvA, soraGrassUvB), vTerrainBlend.x));'
+          + (real ? REAL_ROCK_NORMAL : '')))
       .replace('#include <aomap_fragment>', THREE.ShaderChunk.aomap_fragment
         .replace('texture2D( aoMap, vAoMapUv ).r', 'soraTerrainSurface.r'))
       // Grass, moss and soil mirror nothing (terrainGroundGlare).

@@ -18,6 +18,7 @@ export const terrainOptions = realOptions('nature', {
 export const realTerrainUniforms = {
   natureRock: { value: 1 },
   natureRockMap: { value: null as THREE.Texture | null },
+  natureRockNormal: { value: null as THREE.Texture | null },
 };
 
 /** The canopy tile's size on the ground in the real picture (m). */
@@ -48,6 +49,7 @@ export function realCanopyTile(autumn: boolean): THREE.Texture {
 /** Binds the rock maps and switches (call from the ground material's onBeforeCompile). */
 export function shareRealTerrainUniforms(shader: { uniforms: Record<string, THREE.IUniform> }): void {
   realTerrainUniforms.natureRockMap.value ??= photo('rock-bank-color.webp', true);
+  realTerrainUniforms.natureRockNormal.value ??= photo('rock-bank-normal.webp', false);
   realTerrainUniforms.natureRock.value = terrainOptions.rock!;
   Object.assign(shader.uniforms, realTerrainUniforms);
 }
@@ -62,6 +64,7 @@ vNatureRockNormal = normalize(mat3(modelMatrix) * objectNormal);`;
 export const REAL_ROCK_HEADER = /* glsl */ `
 uniform float natureRock;
 uniform sampler2D natureRockMap;
+uniform sampler2D natureRockNormal;
 varying vec3 vNatureRockWorld;
 varying vec3 vNatureRockNormal;
 float natureRockHash(vec2 p) { vec3 h = fract(vec3(p.xyx) * .1031); h += dot(h, h.yzx + 33.33); return fract((h.x + h.y) * h.z); }
@@ -83,6 +86,14 @@ vec3 natureRockColour() {
   vec3 p = vNatureRockWorld / ${ROCK_TILE}.;
   return texture2D(natureRockMap, vec2(p.z, -p.y)).rgb * w.x + texture2D(natureRockMap, vec2(p.x, -p.y)).rgb * w.y;
 }
+// Its relief (tangent space of the projections, blended into the ground's own tangent-space normal).
+vec3 natureRockRelief() {
+  vec3 n = abs(normalize(vNatureRockNormal));
+  vec2 w = vec2(pow(n.x, 4.), pow(n.z, 4.));
+  w /= w.x + w.y + 1e-5;
+  vec3 p = vNatureRockWorld / ${ROCK_TILE}.;
+  return normalize((texture2D(natureRockNormal, vec2(p.z, -p.y)).xyz * 2. - 1.) * w.x + (texture2D(natureRockNormal, vec2(p.x, -p.y)).xyz * 2. - 1.) * w.y);
+}
 `;
 
 /** After the ground's own colour (and before the canopy): bare rock on steep banks. Declares natureRockAmount. */
@@ -93,3 +104,7 @@ export const REAL_ROCK_FRAGMENT = /* glsl */ `
     natureRockAmount = natureRockShare();
     diffuseColor.rgb = mix(diffuseColor.rgb, natureRockColour(), natureRockAmount);
   }`;
+
+/** After the ground's tangent-space normal (mapN): the rock's relief where the bank is rock. */
+export const REAL_ROCK_NORMAL = /* glsl */ `
+  if (natureRock > 0.) mapN = normalize(mix(mapN, natureRockRelief(), natureRockAmount));`;
