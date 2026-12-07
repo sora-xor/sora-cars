@@ -114,10 +114,14 @@ async function freeze(page) {
         window.__soraPixelArt?.resetHistory?.();
         for (let i = 0; i < 7; i++) draw();
         const world = getRaceWorld(canvas);
-        world.renderStreet(track, state, options, time);
+        // One whole frame's draw calls and triangles (three resets them per render call by default).
         const info = world.renderer.info;
+        info.autoReset = false; info.reset();
+        try { world.renderStreet(track, state, options, time); } finally { info.autoReset = true; }
+        const calls = info.render.calls, triangles = info.render.triangles;
         return { url: world.canvas.toDataURL('image/png'), waits, settleMs: Math.round(performance.now() - t0),
-          programs: info.programs?.length ?? null, calls: info.render.calls, triangles: info.render.triangles,
+          programs: info.programs?.length ?? null, calls, triangles,
+          programNames: (info.programs ?? []).map(program => program.name).sort(),
           geometries: info.memory.geometries, textures: info.memory.textures,
           picture: graphics.racePicture?.() ?? graphics.getPicture(), chosen: graphics.getPicture(), style: canvas.dataset.renderStyle, drawable: canvas.dataset.drawablePictures };
       },

@@ -211,6 +211,12 @@ const BARK_DIRECT_CAP = 0.08;
 /** The ceiling by day (no effect: the sun lights the crowns in full). */
 const DAY_DIRECT_CAP = 50;
 /**
+ * The tree assets' leaves and bark caps (capDirectDiffuse). Module-level: the assets' materials outlive a RaceWorld (a
+ * picture change across real and not real builds a fresh world on the same page, Codex review #3), so they are
+ * decorated once and every world drives the same uniforms.
+ */
+const FOLIAGE_CAP_UNIFORM = { value: DAY_DIRECT_CAP }, BARK_CAP_UNIFORM = { value: DAY_DIRECT_CAP };
+/**
  * The autumn maples' crowns take the painted crown light the street-routes session's flora and authored trees use
  * (autumn-foliage.ts crownLightGlsl): the crown keeps its own crimson through light and shade, its sunlit leaves warm
  * toward gold and its highlights stay under the tone curve's shoulder, where plain lighting paled the lit sides to peach.
@@ -778,9 +784,9 @@ export class RaceWorld {
   /** The night ceiling on the lamps' direct light on the cherry crowns (capDirectDiffuse). */
   private readonly blossomDirectCap = { value: BLOSSOM_DIRECT_CAP };
   /** The night ceiling on the lamps' direct light on the street trees' leaves (capDirectDiffuse). */
-  private readonly foliageDirectCap = { value: DAY_DIRECT_CAP };
+  private readonly foliageDirectCap = FOLIAGE_CAP_UNIFORM;
   /** The night ceiling on the lamps' direct light on the street trees' trunks and branches (capDirectDiffuse). */
-  private readonly barkDirectCap = { value: DAY_DIRECT_CAP };
+  private readonly barkDirectCap = BARK_CAP_UNIFORM;
   /** While the crowns are autumn maples, by day: how much of the painted crown light they take (mapleCrownLight). */
   private readonly mapleLight = { value: 0 };
   /** 1 while the crowns are autumn maples: their leaves pass the key light at any hour (mapleCrownLight). */
@@ -1110,10 +1116,14 @@ export class RaceWorld {
         if (material instanceof THREE.MeshStandardMaterial && /leaves/i.test(material.name)
           && !this.foliageMaterials.includes(material)) {
           this.foliageMaterials.push(material);
-          capDirectDiffuse(material, this.foliageDirectCap, 'sora-foliage-cap-v2', true);
-          // Round 23: the crowns beside a lamp head or a lit shop take its light all round (world-gi.ts).
-          decorateWorldGi(material, { lamps: .3, wrap: 1, floor: .03, key: 'leaf-v2' });
-          material.needsUpdate = true;
+          // Once per material, not per world (the assets' materials outlive it).
+          if (!material.userData.soraFoliageCap) {
+            material.userData.soraFoliageCap = true;
+            capDirectDiffuse(material, this.foliageDirectCap, 'sora-foliage-cap-v2', true);
+            // Round 23: the crowns beside a lamp head or a lit shop take its light all round (world-gi.ts).
+            decorateWorldGi(material, { lamps: .3, wrap: 1, floor: .03, key: 'leaf-v2' });
+            material.needsUpdate = true;
+          }
         } else if (material instanceof THREE.MeshStandardMaterial && /trunk|branches/i.test(material.name) && !material.userData.soraBarkCap) {
           material.userData.soraBarkCap = true;
           capDirectDiffuse(material, this.barkDirectCap, 'sora-bark-cap-v1', true);
