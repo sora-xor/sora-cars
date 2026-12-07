@@ -83,10 +83,34 @@ function mergeFittings(parts: readonly Fitting[]): THREE.BufferGeometry {
   return geometry;
 }
 
+/** The outer boundary wall: its faces beyond the road edge (m) and its foot against the road. */
+const BOUNDARY_WALL = { inner: 13.6, outer: 14.05, foot: -0.08 } as const;
+/** How far (m) the ground may fall below the wall's foot before a span of it is left out (it would hang in the air). */
+const WALL_SUPPORT = 0.15;
+/**
+ * Whether the ground holds a span of the outer boundary wall from pose `a` to `b` on `side` (critique 3's E2): at both
+ * ends, under both faces, the ground stands no more than WALL_SUPPORT below its foot. On a hillside falling away (the
+ * Irohazaka bends) the wall, footed at the road's level 13.6 m out, hung in mid-air with the trees seen under it; there
+ * the parapet at the road's edge is the road's wall. NaN or null: no ground there (beyond the hillside, a gorge).
+ */
+export function boundaryWallSupported(a: RoadPose, b: RoadPose, side: number,
+  groundHeightAt: (x: number, z: number) => number | null): boolean {
+  for (const pose of [a, b]) for (const lateral of [BOUNDARY_WALL.inner, BOUNDARY_WALL.outer]) {
+    const at = position(pose, side * (pose.width + lateral), 0), ground = groundHeightAt(at.x, at.z);
+    if (ground === null || !Number.isFinite(ground) || ground < pose.y + BOUNDARY_WALL.foot - WALL_SUPPORT) return false;
+  }
+  return true;
+}
+
 /** Roadside civil work uses the same route samples as the tarmac. */
-/** `boundaryWalls` (default on) may choose per progress and side, so a town can drop the walls its lots replace. */
+/**
+ * `boundaryWalls` (default on) may choose per progress and side, so a town can drop the walls its lots replace.
+ * `groundHeightAt` (absolute ground height at a world point; NaN or null where there is none): the real picture builds
+ * only the boundary wall's spans the ground holds up (boundaryWallSupported). The other pictures ignore it.
+ */
 export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
-  boundaryWalls: boolean | ((p: number, side: number) => boolean) = true): THREE.Group {
+  boundaryWalls: boolean | ((p: number, side: number) => boolean) = true,
+  groundHeightAt?: (x: number, z: number) => number | null): THREE.Group {
   const group = new THREE.Group(); group.name = 'Route sidewalks, retaining stone and utility service';
   const concrete = new THREE.MeshStandardMaterial({ ...scannedSurface('grey_plaster_03'), color: '#aaa9a3', roughness: 0.92, normalScale: new THREE.Vector2(0.3, 0.3) });
   // Kerb stones and walkway slabs with joints (paving-joints.ts); the poles and copings of this material keep plain concrete.
@@ -110,9 +134,9 @@ export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
   // Continuous curb cross-sections with a beveled upper edge. The walkable
   // shoulder lies outside the native road edge and never changes its width.
   const section = (material: THREE.Material, profile: number[][], side: number, name: string,
-    include: (p: RoadPose) => boolean = () => true) => {
+    include: (p: RoadPose, next: RoadPose) => boolean = () => true) => {
     const segments: number[] = [];
-    for (let i = 0; i + 1 < poses.length; i++) if (include(poses[i]!)) segments.push(i);
+    for (let i = 0; i + 1 < poses.length; i++) if (include(poses[i]!, poses[i + 1]!)) segments.push(i);
     if (!segments.length) return;
     const count = segments.length * (profile.length - 1) * 6;
     const vertices = new THREE.Float32BufferAttribute(count * 3, 3);
@@ -143,8 +167,11 @@ export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
     section(concrete, [[0.25, -0.04], [0.25, 0.12], [0.31, 0.18], [1.6, 0.18], [1.67, 0.1], [1.67, -0.04]], side, 'Beveled curb and sidewalk');
     const height = urban ? 1.25 : 1.85;
     const walled = (p: RoadPose) => typeof boundaryWalls === 'function' ? boundaryWalls(p.p, side) : boundaryWalls;
-    const wallRuns = (p: RoadPose) => walled(p) && (urban ? Math.floor(p.p / 24) % 5 !== 0 : Math.floor(p.p / 32) % 6 !== 0);
-    section(stone, [[13.6, -0.08], [13.6, height], [14.05, height], [14.05, -0.08]], side, 'Masonry boundary retaining wall', wallRuns);
+    const supported = isRealPicture() && groundHeightAt ? groundHeightAt : null;
+    const wallRuns = (p: RoadPose, next: RoadPose) => walled(p) && (urban ? Math.floor(p.p / 24) % 5 !== 0 : Math.floor(p.p / 32) % 6 !== 0)
+      && (!supported || boundaryWallSupported(p, next, side, supported));
+    const { inner, outer, foot } = BOUNDARY_WALL;
+    section(stone, [[inner, foot], [inner, height], [outer, height], [outer, foot]], side, 'Masonry boundary retaining wall', wallRuns);
     section(concrete, [[13.52, height], [13.52, height + 0.13], [14.13, height + 0.13], [14.13, height]], side, 'Stone wall coping', wallRuns);
   }
 

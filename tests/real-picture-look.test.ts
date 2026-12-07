@@ -187,3 +187,46 @@ test('E1: the real picture\'s lamp lens glows with its fixture and is dark by da
     globals.document = saved.document; globals.Image = saved.Image;
   }
 });
+
+test('E2: the real picture builds only the boundary wall the ground holds up; the other pictures build it all', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const { runnerImport } = await import('vite'), { fileURLToPath } = await import('node:url');
+  const { module: { createRoadsideInfrastructure, boundaryWallSupported, setPicture } } =
+    await runnerImport<typeof import('./helpers/look-infrastructure')>(fileURLToPath(new URL('./helpers/look-infrastructure.ts', import.meta.url)));
+  // A straight rural road north along z at 10 m (heading 0: the right side, +1, lies toward +x), a wall span every 20 m.
+  const poses = Array.from({ length: 16 }, (_, i) => ({ p: i * 20, x: 0, y: 10, z: i * 20, heading: 0, width: 4 }));
+  const flat = () => 10;
+  // A hillside falling away 6 m on the right (the Irohazaka bends), beyond 150 m along the road.
+  const falling = (x: number, z: number) => x > 0 && z > 150 ? 4 : 10;
+  const walls = (ground?: (x: number, z: number) => number | null) => {
+    const group = createRoadsideInfrastructure(poses, false, true, ground);
+    const count = (name: string) => group.children.filter(o => o.name === name)
+      .reduce((sum, o) => sum + (o as THREE.Mesh).geometry.getAttribute('position').count, 0);
+    return { wall: count('Masonry boundary retaining wall'), coping: count('Stone wall coping') };
+  };
+  try {
+    setPicture('pixel');
+    const merged = walls(), pixel = walls(falling);
+    assert.ok(merged.wall > 0);
+    assert.deepEqual(pixel, merged, 'the pixel picture builds every span, as merged (its wall still hangs over a valley)');
+    setPicture('clean'); assert.deepEqual(walls(falling), merged);
+    setPicture('real');
+    assert.deepEqual(walls(), merged, 'no ground given: every span');
+    assert.deepEqual(walls(flat), merged, 'level ground holds every span');
+    // The spans from 140-160 m on have an end over the fall on the right: 6 of its 11 runs (0-40 and 200-240 m are the
+    // rural wall's gaps), each 3 faces of 6 vertices; its coping (also 3 faces) goes with it. The left side keeps all.
+    const real = walls(falling), runs = (n: number) => n * 3 * 6;
+    assert.equal(merged.wall, 2 * runs(11));
+    assert.equal(merged.wall - real.wall, runs(6)); assert.equal(merged.coping - real.coping, runs(6));
+    // No ground at all there (beyond the hillside's reach, NaN; or null) leaves those spans out too.
+    assert.deepEqual(walls((x, z) => x > 0 && z > 150 ? Number.NaN : 10), real);
+    assert.deepEqual(walls((x, z) => x > 0 && z > 150 ? null : 10), real);
+  } finally { setPicture('pixel'); }
+  // The test itself: both ends, both faces; the ground may lie up to .15 m below the wall's foot (-.08 m).
+  const a = poses[0]!, b = poses[1]!;
+  assert.equal(boundaryWallSupported(a, b, 1, () => 10 - .08 - .15), true);
+  assert.equal(boundaryWallSupported(a, b, 1, () => 10 - .08 - .16), false);
+  assert.equal(boundaryWallSupported(a, b, 1, () => 30), true, 'a bank rising above the road holds it');
+  assert.equal(boundaryWallSupported(a, b, -1, (x, z) => x < -17.8 && z > 10 ? 0 : 10), false, 'the outer face at the far end');
+  assert.equal(boundaryWallSupported(a, b, -1, (x, z) => x > 0 ? 0 : 10), true, 'the other side’s ground does not count');
+});
