@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isRealPicture } from './graphics';
 
 // One entry per street lamp or shop. Store the indices of the pools reaching each 8 m square as
 // two exact 24-bit integers (six four-bit indices per channel, zero terminates each list).
@@ -8,7 +9,10 @@ type Receiver = 'diffuse' | 'steel';
 
 /** A receiver reads one world-space tile, then gathers only its local sources. Wrapped grid
  * addresses can add candidates at a distant switchback. The full 3-D range test rejects them. */
-function gather(receiver: Receiver): string {
+function gather(receiver: Receiver, physical = false): string {
+  // The real picture lights every receiver through the full BRDF: on wet ground the lamp's own specular is the long
+  // streak down the film, and the diffuse pool stays soft.
+  if (physical) receiver = 'steel';
   return /* glsl */ `
   {
     vec3 poolWorld = (vec4(-vViewPosition, 0.) * viewMatrix).xyz + cameraPosition;
@@ -81,6 +85,7 @@ export class StreetPoolField {
     material.addEventListener('dispose', forget);
     const previous = material.onBeforeCompile, previousKey = material.customProgramCacheKey;
     const baseKey = previousKey === THREE.Material.prototype.customProgramCacheKey ? () => previous.toString() : () => previousKey.call(material);
+    const physical = isRealPicture();
     material.onBeforeCompile = (shader, renderer) => {
       previous.call(material, shader, renderer);
       // Three reuses the latest uniforms table when switching back to a cached variant.
@@ -90,9 +95,9 @@ export class StreetPoolField {
       const end = '#include <lights_fragment_end>';
       if (!shader.fragmentShader.includes(end)) throw new Error('Unsupported material shader layout for street pools');
       shader.fragmentShader = 'uniform highp sampler2D soraStreetPools; uniform vec4 soraPoolBounds;\n'
-        + shader.fragmentShader.replace(end, gather(receiver) + '\n' + end);
+        + shader.fragmentShader.replace(end, gather(receiver, physical) + '\n' + end);
     };
-    material.customProgramCacheKey = () => this.active ? `${baseKey()}:sora-street-pools-${receiver}-1` : baseKey();
+    material.customProgramCacheKey = () => this.active ? `${baseKey()}:sora-street-pools-${receiver}-1${physical ? '-real' : ''}` : baseKey();
     material.needsUpdate = true;
   }
 

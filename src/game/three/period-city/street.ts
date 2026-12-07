@@ -5,6 +5,7 @@ import { CANAL_COPING, canalDistance, hashInts, periodCityPlantingClear, periodC
 import { IROHA, neonPrint, NEON_COUNTS, printSlice, signPrint, SORA_BOARDS, SORA_NOBORI } from './signs';
 import { FLORA_KIND } from './flora';
 import { buildRoadStructures } from './road-structures';
+import { isRealPicture } from '../graphics';
 
 /**
  * The street itself, as 1980s Japan furnished it: zebra crossings under
@@ -88,9 +89,12 @@ export function streetCrossings(layout: PeriodCityLayout): readonly number[] {
 
 /** Zebra stripes and stop lines across the road, signals on arms facing the approach. */
 function crossing(b: CityMeshBuilder, w: number): void {
-  b.colour.set('#e4e0d6');
-  for (let x = -w + .3; x < w - .3; x += .9) b.flat('wall', x, x + .45, 0, 4, .017);
-  b.flat('wall', -w, w, -2.2, -1.75, .017); b.flat('wall', -w, w, 5.75, 6.2, .017);
+  // The real picture paints the crossing into the asphalt (real/road.ts); the others lay these flats on it.
+  if (!isRealPicture()) {
+    b.colour.set('#e4e0d6');
+    for (let x = -w + .3; x < w - .3; x += .9) b.flat('wall', x, x + .45, 0, 4, .017);
+    b.flat('wall', -w, w, -2.2, -1.75, .017); b.flat('wall', -w, w, 5.75, 6.2, .017);
+  }
   for (const side of [-1, 1] as const) {
     const px = side * (w + 1), reach = side < 0 ? 4.2 : 2.6;
     b.colour.set('#5a5c60'); b.cylinder('metal', px, 0, -1.2, .1, 5.8, 8);
