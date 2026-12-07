@@ -175,5 +175,9 @@ test('round twenty-five forest: the world plants it on its wooded stretches and 
   assert.ok(world.includes('clear: (x, z, radius, p, road) => slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),'));
   assert.ok(world.includes('this.sceneryCell = cell;\n    this.forestMass.place(progress);'));
   // Not on the city routes (their own lead's streets), Nikkō's cherry avenue (style 2) or a course without the period city.
-  assert.ok(world.includes('this.forestMass.setCourse(this.periodCity.active && course.style !== 2 && course.style !== 3 && !sceneFor(course) && slope && wooded ?'));
+  // Round 26: in the real picture only, the old capitals' momiji hills too (Nara), past their own maple rows (no verge
+  // band), at half the density; the pixel and clean pictures plant exactly as before.
+  assert.ok(world.includes('this.forestMass.setCourse(this.periodCity.active && (course.style !== 2 && course.style !== 3 && !sceneFor(course) || realMomiji) && slope && wooded ?'));
+  assert.ok(world.includes("const realMomiji = isRealPicture() && course.style === 3 && sceneFor(course)?.trees?.kind === 'momiji';"));
+  assert.ok(world.includes("...(realMomiji ? { verge: false, density: .5 } : {}) } : null);"));
 });

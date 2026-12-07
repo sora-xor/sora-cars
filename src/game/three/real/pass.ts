@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { createCinematicPass } from '../cinematic';
 import type { CarLayer, CarLayerModule, CarLayerOutput } from './car-contract';
 import { fallbackCarLayer } from './car-fallback';
 import { realLight, realLocalProbe } from './frame';
@@ -22,6 +21,11 @@ import {
 export interface RealPass {
   /** Prepare the active scene and the pass's own programs without drawing a frame. */
   prepare(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): Promise<void>;
+  /**
+   * The start of the race's WebGL frame (before the sky, the local probe and the rest of its GPU work): the quality
+   * ladder's GPU timer measures from here to the end of `render` (Codex review #4). Without the call it starts in render.
+   */
+  beginFrame(): void;
   /** Dimensions are physical output pixels. The caller owns camera projection. */
   render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): void;
   /** The cars (one group each): drawn as the pixel-art layer, never by the photorealistic world pass. */
@@ -113,29 +117,18 @@ const BLOOM_LEVELS = 6;
 const STRETCH_LEVELS = 3;
 const SKY_DISTANCE_SHARE = 0.98;
 
-function halfFloatRenderable(renderer: THREE.WebGLRenderer): boolean {
-  return renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
-}
-
 /**
  * Real frame: world (no cars, linear HDR, depth) -> edge filter -> pixel cars -> reflections -> late layer -> bloom ->
  * the one tone map. Targets are allocated once per output size; nothing is allocated per frame.
  */
 export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
-  // Without renderable half floats there is no HDR world target: keep the cinematic frame (still the real materials).
-  if (!halfFloatRenderable(renderer)) {
-    const cinematic = createCinematicPass(renderer);
-    return {
-      prepare: (scene, camera, width, height, time) => cinematic.prepare(scene, camera, width, height, time),
-      render: (scene, camera, width, height, time) => cinematic.render(scene, camera, width, height, time),
-      setMovers: () => {}, resetHistory: () => {}, dispose: () => cinematic.dispose(),
-    };
-  }
-
+  // Drawn only where the GPU renders every layout of the real picture (picture-support.ts; graphics.ts racePicture
+  // falls back to pixel or clean elsewhere, so no frame of it is ever black).
   const carLayer: CarLayer = carModule.createCarLayer(renderer);
   const fullscreen = new Fullscreen();
 
-  // World: linear HDR, alpha = 1 - gloss, sampleable depth; allocated at output size, drawn in a scaled viewport.
+  // World: linear HDR, alpha = 1 - gloss, sampleable depth; allocated at the largest world the cap allows (a 4K canvas
+  // keeps a ~1080p world target, Codex review #13), drawn in a scaled viewport from its corner.
   const worldDepth = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   worldDepth.name = 'SORA real world depth';
   worldDepth.minFilter = worldDepth.magFilter = THREE.NearestFilter;
@@ -236,6 +229,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const timer = renderer.extensions.has('EXT_disjoint_timer_query_webgl2')
     ? renderer.extensions.get('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } : null;
   const queries: WebGLQuery[] = [];
+  /** The query `beginFrame` started, ended by `render` (or dropped by the next beginFrame if render never came). */
+  let frameQuery: WebGLQuery | null = null;
   const controller = createScaleController({ steps: QUALITY_LADDER.map(rung => rung.scale), costs: QUALITY_LADDER.map(rung => rungCost(rung)) });
   let lastFrameAt = -1, rung: QualityRung = QUALITY_LADDER[0]!;
   /** The newest finished GPU time, once (null when none finished since the last call); a disjoint drops them all. */
@@ -262,7 +257,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   }
   /** This frame's world scale (and quality rung): the option within the ~1080p world cap, or the controller's rung. */
   function updateScale(): number {
-    const cap = Math.min(1, Math.sqrt(Math.max(1, pipelineOptions.maxWorldPixels) / Math.max(1, outputWidth * outputHeight)));
+    const cap = worldCap(outputWidth, outputHeight);
     if (pipelineOptions.scale > 0) {
       lastFrameAt = -1; rung = QUALITY_LADDER[0]!;
       return THREE.MathUtils.clamp(Math.min(pipelineOptions.scale, cap), 0.25, 1);
@@ -283,17 +278,24 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   let carOutput: CarLayerOutput | null = null;
 
   let traceDivisor = 2, bloomDivisor = 2;
+  /** The world's largest linear share of the output: `maxWorldPixels`, never under a quarter (`updateScale`'s floor). */
+  function worldCap(width: number, height: number): number {
+    return Math.min(1, Math.sqrt(Math.max(1, pipelineOptions.maxWorldPixels) / Math.max(1, width * height)));
+  }
+  let maxScale = 1;
   function resize(width: number, height: number) {
     // The effects' divisors of the output (2..8, from the output height and the row budgets).
     const traceBy = THREE.MathUtils.clamp(Math.ceil(height / Math.max(1, pipelineOptions.ssrRows)), 2, 8);
     const bloomBy = THREE.MathUtils.clamp(Math.round(height / Math.max(1, pipelineOptions.bloomRows)), 2, 8);
-    if (width === outputWidth && height === outputHeight && traceBy === traceDivisor && bloomBy === bloomDivisor) return;
-    traceDivisor = traceBy; bloomDivisor = bloomBy;
+    const largest = THREE.MathUtils.clamp(worldCap(width, height), 0.25, 1);
+    if (width === outputWidth && height === outputHeight && traceBy === traceDivisor && bloomBy === bloomDivisor && largest === maxScale) return;
+    traceDivisor = traceBy; bloomDivisor = bloomBy; maxScale = largest;
     outputWidth = width; outputHeight = height;
-    world.setSize(width, height);
+    world.setSize(Math.max(1, Math.round(width * maxScale)), Math.max(1, Math.round(height * maxScale)));
     composed.setSize(width, height);
     lit.setSize(width, height);
-    for (const target of histories) target.setSize(width, height);
+    // The temporal histories exist at output size only while temporal anti-aliasing runs (draw sizes them).
+    for (const target of histories) if (target.width > 1) target.setSize(width, height);
     historyValid = false;
     const traceWidth = Math.max(1, Math.ceil(width / traceDivisor)), traceHeight = Math.max(1, Math.ceil(height / traceDivisor));
     trace.setSize(traceWidth, traceHeight);
@@ -412,6 +414,24 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     output.uniforms.bloomWide!.value = strength * wide / sum;
   }
 
+  let movers: readonly THREE.Object3D[] = [];
+  /**
+   * The objects a render of `scene` through `camera` can draw, as something three's compile walks (its `traverse`; no
+   * lights of its own, so they come from the scene): every mesh, points, line or sprite on the camera's layers, hidden
+   * ones too (they may show later), outside the cars.
+   */
+  function drawnBy(scene: THREE.Scene, camera: THREE.Camera): THREE.Object3D {
+    const drawn: THREE.Object3D[] = [], skip = new Set(movers);
+    const visit = (object: THREE.Object3D) => {
+      if (skip.has(object)) return;
+      const kind = object as THREE.Mesh & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean };
+      if ((kind.isMesh || kind.isPoints || kind.isLine || kind.isSprite) && object.layers.test(camera.layers)) drawn.push(object);
+      for (const child of object.children) visit(child);
+    };
+    visit(scene);
+    return { traverse: (callback: (object: THREE.Object3D) => void) => drawn.forEach(callback), traverseVisible: () => {} } as unknown as THREE.Object3D;
+  }
+
   function drawLate(scene: THREE.Scene, camera: THREE.Camera) {
     if (frame % 120 === 0 || compiling) {
       const bit = 1 << REAL_LATE_LAYER;
@@ -430,12 +450,14 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
 
   function draw(scene: THREE.Scene, camera: THREE.Camera, time: number) {
     camera.updateMatrixWorld();
-    const sceneScale = compiling ? 1 : updateScale();
-    const worldWidth = Math.max(1, Math.round(outputWidth * sceneScale)), worldHeight = Math.max(1, Math.round(outputHeight * sceneScale));
-    worldRect.set(worldWidth / outputWidth, worldHeight / outputHeight, 1 / outputWidth, 1 / outputHeight);
+    const sceneScale = compiling ? maxScale : Math.min(maxScale, updateScale());
+    const worldWidth = Math.min(world.width, Math.max(1, Math.round(outputWidth * sceneScale)));
+    const worldHeight = Math.min(world.height, Math.max(1, Math.round(outputHeight * sceneScale)));
+    // Output uv -> world target uv, and the target's texel (the target is the largest world, not the output).
+    worldRect.set(worldWidth / world.width, worldHeight / world.height, 1 / world.width, 1 / world.height);
     world.viewport.set(0, 0, worldWidth, worldHeight);
     world.scissor.set(0, 0, worldWidth, worldHeight);
-    world.scissorTest = sceneScale < 1;
+    world.scissorTest = worldWidth < world.width || worldHeight < world.height;
     worldSize.set(worldWidth, worldHeight);
     projection.set(camera.projectionMatrix.elements[10]!, camera.projectionMatrix.elements[14]!);
     // Preparation compiles every program, whatever the options and rung.
@@ -443,7 +465,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     const temporalOn = pipelineOptions.aa >= 2 && !compiling;
     if (!temporalOn) historyValid = false;
     if (temporalOn) jitter.fromArray(haltonJitter(frame, 8, pair)); else jitter.set(0, 0);
-    depthJitter.set(jitter.x / outputWidth, jitter.y / outputHeight);
+    depthJitter.set(jitter.x / world.width, jitter.y / world.height);
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     currentToWorld.copy(viewProjection).invert();
 
@@ -480,6 +502,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
 
     // 3. World anti-aliasing and scale to output size.
     if (temporalOn) {
+      for (const target of histories) if (target.width !== outputWidth || target.height !== outputHeight) { target.setSize(outputWidth, outputHeight); historyValid = false; }
       const next = histories[historyIndex ^ 1]!;
       temporal.uniforms.history!.value = histories[historyIndex]!.texture;
       temporal.uniforms.historyValid!.value = historyValid ? 1 : 0;
@@ -549,12 +572,22 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   }
 
   return {
+    beginFrame() {
+      if (disposed) return;
+      if (frameQuery && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); gl.deleteQuery(frameQuery); }
+      frameQuery = compiling || pipelineOptions.scale > 0 ? null : beginTimer();
+    },
     async prepare(scene, camera, width, height, time) {
       if (disposed) return;
-      // Run the exact frame with every draw replaced by an asynchronous compile, under the targets each draw uses.
+      // Run the exact frame with every draw replaced by an asynchronous compile, under the targets each draw uses. A
+      // draw of the scene compiles only what that draw can show (its camera's layers, never the cars: the car layer
+      // prepares its own), with the scene's lights for that camera: three's compile of a whole scene would also build
+      // unlit variants of the whole street for the late layer, and world variants of the cars and the rain (Codex #12).
       const render = renderer.render;
       const pending: Promise<unknown>[] = [];
-      renderer.render = (object, activeCamera) => { pending.push(renderer.compileAsync(object, activeCamera, scene)); };
+      renderer.render = (object, activeCamera) => {
+        pending.push(renderer.compileAsync(object === scene ? drawnBy(scene, activeCamera) : object, activeCamera, scene));
+      };
       compiling = true;
       try {
         this.render(scene, camera, width, height, time);
@@ -577,7 +610,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       if (drawingBuffer.x !== outputWidth || drawingBuffer.y !== outputHeight || renderer.getPixelRatio() !== 1) {
         renderer.setDrawingBufferSize(outputWidth, outputHeight, 1);
       }
-      const query = compiling || pipelineOptions.scale > 0 ? null : beginTimer();
+      const query = frameQuery ?? (compiling || pipelineOptions.scale > 0 ? null : beginTimer());
+      frameQuery = null;
       try {
         renderer.xr.enabled = false;
         renderer.autoClear = false;
@@ -596,7 +630,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
         renderer.xr.enabled = savedXrEnabled;
       }
     },
-    setMovers(objects) { carLayer.setMovers(objects); },
+    setMovers(objects) { movers = objects; carLayer.setMovers(objects); },
     resetHistory() { carLayer.resetHistory(); lastFrameAt = -1; historyValid = false; },
     dispose() {
       if (disposed) return;
@@ -606,6 +640,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       fullscreen.dispose();
       for (const query of queries) gl.deleteQuery(query);
       queries.length = 0;
+      if (frameQuery && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); gl.deleteQuery(frameQuery); frameQuery = null; }
       for (const target of targets) target.dispose();
       shadowTarget.dispose();
       worldDepth.dispose();

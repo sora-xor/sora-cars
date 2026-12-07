@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, REAL_ROAD_DEFAULTS, realRoadOptions, updateRealGround } from '../src/game/three/real/road';
+import { createFacetTexture, decorateRealAsphalt, decorateRealCover, REAL_COVERS, REAL_ROAD_DEFAULTS, realRoadOptions, updateRealGround } from '../src/game/three/real/road';
 import { createRealNoiseTexture, REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from '../src/game/three/real/road-glsl';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 import { StreetPoolField } from '../src/game/three/street-pools';
-import { realGlossFragment } from '../src/game/three/real/gloss';
+import { realGlossFragment, realSsrOn } from '../src/game/three/real/gloss';
 import { realGroundSlope } from '../src/game/three/real/ground-detail';
 import { useRealLight } from '../src/game/three/real/frame';
 import { decorateRoadFinish } from '../src/game/three/road-finish';
 import { decorateKerb } from '../src/game/three/paving-joints';
 import { guardrailGeometry } from '../src/game/three/infrastructure';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 
 const renderer = {} as THREE.WebGLRenderer;
 function program() {
@@ -19,6 +20,8 @@ function program() {
     uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
 }
 const count = (source: string, text: string) => source.split(text).length - 1;
+// Before any test touches the real picture: importing the modules bakes nothing.
+const bakedAtImport = [realGroundUniforms.soraRealNoise.value];
 
 test('the real asphalt composes after the road finish and hands its gloss to PIPELINE\'s helper', () => {
   const arm = new THREE.Texture();
@@ -170,9 +173,20 @@ test('the pixel and clean pictures build the guard rail as before: only the real
   const infrastructure = readFileSync(new URL('../src/game/three/infrastructure.ts', import.meta.url), 'utf8');
   assert.match(infrastructure, /export function guardrailGeometry\(rolled = isRealPicture\(\)\)/);
   const plain = guardrailGeometry(), faceted = guardrailGeometry(false), rolled = guardrailGeometry(true);
-  assert.deepEqual(Array.from(plain.getAttribute('position').array), Array.from(faceted.getAttribute('position').array));
-  assert.deepEqual(Array.from(plain.getAttribute('normal').array), Array.from(faceted.getAttribute('normal').array));
-  assert.notDeepEqual(Array.from(rolled.getAttribute('normal').array), Array.from(faceted.getAttribute('normal').array));
+  // Pinned: the digest of claude/r26-base's guardrailGeometry() (positions, normals, uvs, index), so the pixel and clean
+  // beam cannot drift together with this code. The default (outside the real picture) is that same beam.
+  const digest = (geometry: THREE.BufferGeometry) => {
+    const hash = createHash('sha256');
+    for (const name of ['position', 'normal', 'uv']) {
+      const attribute = geometry.getAttribute(name);
+      if (attribute) hash.update(name).update(Buffer.from(new Float32Array(attribute.array as ArrayLike<number>).buffer));
+    }
+    if (geometry.index) hash.update('index').update(Buffer.from(new Uint32Array(geometry.index.array as ArrayLike<number>).buffer));
+    return hash.digest('hex').slice(0, 32);
+  };
+  assert.equal(digest(faceted), 'f850cc3fa3bd6697e3944a019b225039');
+  assert.equal(digest(plain), 'f850cc3fa3bd6697e3944a019b225039');
+  assert.notEqual(digest(rolled), digest(faceted));
 });
 
 test('road paint returns the lights toward the eye (glass beads) and keeps a sky-glow floor; the asphalt does not', () => {
@@ -195,4 +209,130 @@ test('road paint returns the lights toward the eye (glass beads) and keeps a sky
   assert.ok(f.indexOf('soraRealPaintGlow * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);') < f.indexOf('#include <lights_fragment_end>'));
   assert.equal(shader.uniforms.soraRealPaintRetro.value, REAL_ROAD_DEFAULTS.paintRetro);
   assert.equal(shader.uniforms.soraRealPaintGlow.value, REAL_ROAD_DEFAULTS.paintGlow);
+});
+
+test('a real course makes no lane-ribbon materials, so none stays registered with the street pools', () => {
+  // The teardown finds a course's materials through the road; paint and yellow exist only with their ribbons.
+  const world = readFileSync('src/game/three/world.ts', 'utf8');
+  const legacy = world.indexOf("if (!isRealPicture()) {\n      const paint = new THREE.MeshStandardMaterial({ color: '#d7cebe', roughness: 0.89 });");
+  assert.ok(legacy > 0, 'paint made inside the legacy-ribbon branch');
+  assert.equal(count(world, "new THREE.MeshStandardMaterial({ color: '#d7cebe'"), 1);
+  assert.equal(count(world, "new THREE.MeshStandardMaterial({ color: '#c2a368'"), 1);
+  assert.ok(world.indexOf("for (const material of [paint, yellow]) { this.vehicleAmbient.decorate(material); this.streetPools.decorate(material); }") > legacy);
+  assert.ok(!world.includes('[ground, shoulder, paint, yellow]'));
+});
+
+test('the road never sets PIPELINE\'s realSsrOn: the local cube capture keeps its environment specular', () => {
+  realSsrOn.value = 0;
+  realRoadOptions();
+  updateRealGround(1, 1, 3);
+  assert.equal(realSsrOn.value, 0);
+  assert.ok(!('ssrPreview' in REAL_ROAD_DEFAULTS));
+});
+
+test('the wet asphalt sparkles and its film breaks into dashes at the pixel\'s own scale, with small sparse rings', () => {
+  // The stones: a stationary white-noise mask, one cell in four, mipmapped and anisotropy filtered (a pixel reads the
+  // share in its own footprint), no lattice of its own.
+  const facets = createFacetTexture(), data = facets.image.data as Uint8Array, size = facets.image.width;
+  assert.equal(size, 512); assert.equal(facets.format, THREE.RedFormat); assert.equal(facets.generateMipmaps, true);
+  assert.equal(facets.minFilter, THREE.LinearMipmapLinearFilter); assert.ok(facets.anisotropy >= 8);
+  let on = 0, along = 0, across = 0;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const v = data[y * size + x]! > 0 ? 1 : 0, right = data[y * size + ((x + 1) % size)]! > 0 ? 1 : 0, below = data[((y + 1) % size) * size + x]! > 0 ? 1 : 0;
+    on += v; along += v * right; across += v * below;
+  }
+  const share = on / (size * size);
+  assert.ok(Math.abs(share - .25) < .01, `share ${share}`);
+  // Neighbours independent: the joint share of two stones side by side is the share squared.
+  for (const pair of [along, across]) assert.ok(Math.abs(pair / (size * size) - share * share) < .006, `pair ${pair / (size * size)}`);
+  assert.deepEqual([...data.slice(0, 64)], [...(createFacetTexture().image.data as Uint8Array).slice(0, 64)], 'the same stones every build');
+
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const f = shader.fragmentShader;
+  assert.equal(shader.uniforms.soraRealFacets.value.name, 'Real road facets');
+  assert.equal(shader.uniforms.soraRealSparkleGain.value, REAL_ROAD_DEFAULTS.sparkle);
+  // Each direct light's specular takes the sparkle inside the wrapper (the paint's beads add to the diffuse).
+  const wrapper = f.slice(f.indexOf('void soraRealPaintDirect('), f.indexOf('void main() {'));
+  assert.ok(wrapper.includes('reflectedLight.directSpecular = specularBefore + (reflectedLight.directSpecular - specularBefore) * soraRealSparkle;'));
+  // Set before the lights, never on paint or standing water; the film's gloss loses up to .45 where the stones crowd.
+  const sparkle = f.indexOf('soraRealSparkle = mix(1., min(sStones, 4.), sBare);');
+  assert.ok(sparkle > f.indexOf('float sMarked = max(sPaint, sYellow);') && sparkle < f.indexOf('#include <lights_fragment_begin>'));
+  assert.ok(f.includes('float sBare = soraRealSparkleGain * (1. - sPool) * (1. - sMarked);'));
+  assert.ok(f.indexOf('soraRealGroundGloss *= 1. - .45 * sBare * sCover') > f.indexOf('soraRealGroundGloss = (1. - sRough)'));
+  assert.ok(f.indexOf('soraRealGroundGloss *= 1. - .45 * sBare * sCover') < f.indexOf('soraRealWaterSlope(sRings, sW.xz, sFoot, soraRealGroundGloss)'),
+    'the slope reads the final gloss, as PIPELINE does');
+
+  // The fine band follows the pixel (octaves of 4 cm and up, cross-faded) at a fixed slope, on the shared option.
+  const undulation = REAL_GROUND_GLSL.slice(REAL_GROUND_GLSL.indexOf('vec2 soraRealUndulationSlope('), REAL_GROUND_GLSL.indexOf('float soraRealBasin('));
+  assert.ok(undulation.includes('float fineLod = log2(max(footprint * 3., .04) / .04)'));
+  assert.ok(undulation.includes('.016 * soraRealFineGain'));
+  // Nothing fixed between the grain (2.5 cm) and the slow wander (0.7 m): no 10-20 cm cells to fold a reflection.
+  const fixed = [...undulation.matchAll(/soraRGNoiseTex\(xz \/ ([\d.]+) /g)].map(m => Number(m[1]));
+  assert.deepEqual(fixed.filter(l => l > .03 && l < .6), []);
+  realRoadOptions();
+  configureReal('road', { fine: .5, sparkle: 3 });
+  assert.equal(realGroundUniforms.soraRealFineGain.value, .5);
+  assert.equal(shader.uniforms.soraRealSparkleGain.value, 1, 'clamped to 0-1');
+  configureReal('road', { fine: 1, sparkle: 1 });
+
+  // Rain rings: small (4.5 and 7 cm), in at most a third of the cells, about 0.4 s, anywhere in their cell.
+  assert.ok(REAL_GROUND_GLSL.includes('soraRGRingLayer(xz, .5, 3.7, 2.7, .002 * gain, rain * (.15 + .18 * rain), .045)'));
+  assert.ok(REAL_GROUND_GLSL.includes('soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, 2.2, .0032 * gain, rain * (.12 + .15 * rain), .07)'));
+  assert.ok(REAL_GROUND_GLSL.includes('vec2 centre = .15 + .7 * vec2('));
+});
+
+test('the road and the rails follow the picture course by course, both ways (a Settings switch mixes nothing)', () => {
+  // Checked in the page by tmp/road-switch.mjs (pixel -> real -> pixel, new and same course); here the wiring.
+  const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.ok(world.includes('if (this.course === course && this.roadReal === isRealPicture()) return;'), 'a switch rebuilds the same course');
+  assert.ok(world.includes('if (this.roadReal !== isRealPicture()) this.useRoadPicture(isRealPicture());'));
+  assert.ok(world.includes('get roadMaterial(): THREE.MeshStandardMaterial { return this.roadReal ? this.roadMaterials.real! : this.roadMaterials.legacy; }'));
+  // The real road's roadWidth with the real material only; the legacy lane ribbons only outside the real picture.
+  assert.ok(world.includes('realRoad = this.roadReal && material === this.roadMaterial'));
+  // Neither picture's road material is disposed with a course; the finish the kerbs share is off in real.
+  assert.ok(world.includes('if (material !== this.roadMaterials.legacy && material !== this.roadMaterials.real) oldMaterials.add(material);'));
+  const use = world.slice(world.indexOf('  private useRoadPicture(real: boolean): void {'), world.indexOf('  private setCourse(course: Course): void {'));
+  assert.ok(use.includes('this.roadFinish.setEnabled(!real);'));
+  // The real road decorated as before: the finish (off) under the wet asphalt.
+  assert.ok(use.indexOf('decorateRoadFinish(road).setEnabled(false);') < use.indexOf('decorateRealAsphalt(road);'));
+  assert.ok(use.includes('this.posts.material = rails.steel; this.rails.material = rails.steel; this.rails.geometry = rails.geometry;'));
+  assert.ok(use.includes('guardrailGeometry(real)'));
+  // A switched-to picture's rails are finished as the constructor finishes its own (bounce light, zinc, pools).
+  const finish = world.slice(world.indexOf('  private finishRails('), world.indexOf('  private useRoadPicture('));
+  for (const step of ["decorateWorldGi(material, { fill: .6, shops: .35, wrap: .55, floor: .1, key: 'rail-v6' })",
+    'if (real) for (const material of [steel, beam]) decorateRealRail(material);', "this.streetPools.decorate(material, 'steel')"]) assert.ok(finish.includes(step), step);
+});
+
+test('the old pictures pay nothing for the real ground: its noise and stones bake on first real use', () => {
+  assert.deepEqual(bakedAtImport, [null]);
+  realRoadOptions();
+  assert.equal(realGroundUniforms.soraRealNoise.value?.image.width, 256);
+  const shader = { uniforms: {} as Record<string, THREE.IUniform> };
+  shareRealGroundUniforms(shader);
+  assert.equal(shader.uniforms.soraRealNoise!.value, realGroundUniforms.soraRealNoise.value, 'one texture, made once');
+  assert.equal(realGroundSlope().uniforms.soraRealNoise!.value, realGroundUniforms.soraRealNoise.value);
+});
+
+test('a damp road keeps a few wet patches, not a mirror; a soaked one films everywhere', () => {
+  // The filmed share from the shader's own curve (asphalt and covers alike) over the baked noise's patch channel.
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const curve = /sLift = ([\d.]+) \* smoothstep\(([\d.]+), ([\d.]+), sWet\) - ([\d.]+);/.exec(shader.fragmentShader);
+  assert.ok(curve, 'the asphalt curve');
+  const [gain, from, to, drop] = curve!.slice(1).map(Number) as [number, number, number, number];
+  const cover = new THREE.MeshStandardMaterial({ map: new THREE.Texture() }); decorateKerb(cover); decorateRealCover(cover, REAL_COVERS.kerb);
+  const coverShader = program(); cover.onBeforeCompile(coverShader, renderer);
+  assert.ok(coverShader.fragmentShader.includes(`cLift = ${curve![1]} * smoothstep(${curve![2]}, ${curve![3]}, soraRealWet) - ${curve![4]};`), 'the covers dry alike');
+  const noise = createRealNoiseTexture().image.data as Uint8Array, n = noise.length / 4;
+  const smooth = (x: number) => { const u = Math.min(1, Math.max(0, (x - from) / (to - from))); return u * u * (3 - 2 * u); };
+  const share = (wet: number) => { const lift = gain * smooth(wet) - drop; let c = 0; for (let i = 0; i < n; i++) if (noise[i * 4 + 3]! / 255 + lift > 0) c++; return c / n; };
+  assert.equal(share(.45), 0);
+  assert.ok(share(.6) > .05 && share(.6) < .25, `damp .6: ${share(.6)}`);
+  assert.ok(share(.75) > .8, `.75: ${share(.75)}`);
+  assert.equal(share(.85), 1, 'Tokyo\'s damp default films everywhere');
 });

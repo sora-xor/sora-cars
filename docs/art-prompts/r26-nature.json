@@ -129,5 +129,191 @@
       "use": "blossom atlas (1024, 2 x 2 cells): the Somei-Yoshino in bloom of the flowering pool (Chidorigafuchi, Nikko's Sakura Pass)",
       "build": "scripts/build-r26-nature-atlas.mjs with output/r26/nature/gen/blossom-leaves.json (twig: dark, so the pale petals keep their translucency)"
     }
-  ]
+  ],
+  "builds": {
+    "note": "How every file under public/assets/r26/nature/ is rebuilt (run from the repository root; the raw squares in output/r26/nature/gen/*-raw.png are unchanged copies of the image_gen sources listed under images). Atlases are written to a scratch folder first and their .webp files copied over; the alpha-levels script prints the coverage-preserving cutoffs that nature-trees.ts's MIP_CUTOFF holds.",
+    "layouts": {
+      "output/r26/nature/gen/street-leaves.json": {
+        "name": "street-leaves",
+        "size": 2048,
+        "cells": 4,
+        "normalSize": 1024,
+        "rows": [
+          {
+            "source": "ginkgo-raw.png",
+            "quadrants": [
+              0,
+              1,
+              2,
+              3
+            ]
+          },
+          {
+            "source": "keyaki-raw.png",
+            "quadrants": [
+              0,
+              1,
+              2,
+              3
+            ]
+          },
+          {
+            "source": "plane-raw.png",
+            "quadrants": [
+              0,
+              1,
+              2,
+              3
+            ]
+          },
+          {
+            "cells": [
+              {
+                "source": "cherry-raw.png",
+                "quadrant": 1
+              },
+              {
+                "source": "cherry-raw.png",
+                "quadrant": 3
+              },
+              {
+                "source": "shrub-raw.png",
+                "quadrant": 0
+              },
+              {
+                "source": "shrub-raw.png",
+                "quadrant": 2
+              }
+            ]
+          }
+        ]
+      },
+      "output/r26/nature/gen/mountain-leaves.json": {
+        "name": "mountain-leaves",
+        "size": 2048,
+        "cells": 4,
+        "normalSize": 1024,
+        "rows": [
+          {
+            "source": "sugi-raw.png",
+            "quadrants": [
+              0,
+              1,
+              2,
+              3
+            ]
+          },
+          {
+            "source": "maple-raw.png",
+            "quadrants": [
+              0,
+              1,
+              2,
+              3
+            ]
+          },
+          {
+            "source": "broadleaf-raw.png",
+            "quadrants": [
+              0,
+              1,
+              2,
+              3
+            ]
+          },
+          {
+            "source": "verge-raw.png",
+            "quadrants": [
+              0,
+              1,
+              2,
+              3
+            ]
+          }
+        ]
+      },
+      "output/r26/nature/gen/blossom-leaves.json": {
+        "name": "blossom-leaves",
+        "size": 1024,
+        "cells": 2,
+        "normalSize": 512,
+        "twig": "dark",
+        "rows": [
+          {
+            "source": "blossom-raw.png",
+            "quadrants": [
+              0,
+              1
+            ]
+          },
+          {
+            "source": "blossom-raw.png",
+            "quadrants": [
+              2,
+              3
+            ]
+          }
+        ]
+      }
+    },
+    "files": [
+      {
+        "files": [
+          "street-leaves-color.webp",
+          "street-leaves-normal.webp"
+        ],
+        "command": "node scripts/build-r26-nature-atlas.mjs <scratch> output/r26/nature/gen/street-leaves.json && node scripts/r26-nature-alpha-levels.mjs <scratch>/street-leaves-color.png"
+      },
+      {
+        "files": [
+          "mountain-leaves-color.webp",
+          "mountain-leaves-normal.webp"
+        ],
+        "command": "node scripts/build-r26-nature-atlas.mjs <scratch> output/r26/nature/gen/mountain-leaves.json && node scripts/r26-nature-alpha-levels.mjs <scratch>/mountain-leaves-color.png"
+      },
+      {
+        "files": [
+          "blossom-leaves-color.webp",
+          "blossom-leaves-normal.webp"
+        ],
+        "command": "node scripts/build-r26-nature-atlas.mjs <scratch> output/r26/nature/gen/blossom-leaves.json && node scripts/r26-nature-alpha-levels.mjs <scratch>/blossom-leaves-color.png"
+      },
+      {
+        "files": [
+          "bark-street-color.webp"
+        ],
+        "command": "node scripts/build-r26-nature-tile.mjs output/r26/nature/gen/bark-raw.png <scratch> bark-street 1024 2.5"
+      },
+      {
+        "files": [
+          "bark-street-normal.webp"
+        ],
+        "command": "node scripts/build-r26-nature-tile.mjs output/r26/nature/gen/bark-raw.png <scratch> bark-street 512 2.5 (the 512 px normal)"
+      },
+      {
+        "files": [
+          "rock-bank-color.webp"
+        ],
+        "command": "node scripts/build-r26-nature-tile.mjs output/r26/nature/gen/rock-raw.png <scratch> rock-bank 1024 3"
+      },
+      {
+        "files": [
+          "rock-bank-normal.webp"
+        ],
+        "command": "node scripts/build-r26-nature-tile.mjs output/r26/nature/gen/rock-raw.png <scratch> rock-bank 512 3 (the 512 px normal)"
+      },
+      {
+        "files": [
+          "canopy-far-color.webp"
+        ],
+        "command": "node scripts/build-r26-nature-tile.mjs output/r26/nature/gen/canopy-raw.png <scratch> canopy-far 1024 1.5 (colour only)"
+      },
+      {
+        "files": [
+          "canopy-far-autumn-color.webp"
+        ],
+        "command": "SEAM=.12 SAT=.82 node scripts/build-r26-nature-tile.mjs <image_gen source of canopy-autumn> <scratch> canopy-far-autumn 1024 (colour only)"
+      }
+    ]
+  }
 }

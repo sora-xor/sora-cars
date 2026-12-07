@@ -9,7 +9,7 @@ before.
 
 | File | What |
 |---|---|
-| `src/game/three/real/road-glsl.ts` | Shared GLSL and uniforms (`realGroundUniforms`): the baked noise texture (`soraRealNoise`, 256², mipmapped: value noise, its gradient, a second noise), rain rings, the asphalt's undulations, the basin field and water level, and `soraRealWaterSlope` / `soraRealGroundSlope(world, footprint, gloss)`, the one slope the materials shade with and PIPELINE's reflection rays bend by (registered with `setRealGroundSlope`). GLSL 3 safe. |
+| `src/game/three/real/road-glsl.ts` | Shared GLSL and uniforms (`realGroundUniforms`): the baked noise texture (`soraRealNoise`, 256², mipmapped: value noise, its gradient, a second noise; baked on first real use, `realGroundNoise`), rain rings, the asphalt's undulations, the basin field and water level, and `soraRealWaterSlope` / `soraRealGroundSlope(world, footprint, gloss)`, the one slope the materials shade with and PIPELINE's reflection rays bend by (registered with `setRealGroundSlope`). GLSL 3 safe. |
 | `src/game/three/real/road.ts` | `decorateRealAsphalt` (the road), `decorateRealCover` + `REAL_COVERS` (gutter, kerb with tactile blocks, frontage paving), `setRealRoadCrossings`, `updateRealGround`, the `road` options. |
 | `src/game/three/rail-finish.ts` | `decorateRealRail`: galvanized W-beam and posts. |
 | `src/game/three/infrastructure.ts` | `guardrailGeometry(rolled = isRealPicture())`: the W-beam with welded (round-shaded) folds in the real picture only (world.ts's construction line is unchanged; the pixel and clean pictures keep the faceted beam, A/B at output/r26/road/shots/rail-pixel-ab-sheet.png); the kerb cover. |
@@ -23,9 +23,11 @@ before.
   road ribbon in the real picture only.
 - `asphalt_02` at its authored 3 m (3.2 m across), sampled twice at two scales/offsets blended by a 7 m world field, so
   its cracks do not repeat in a grid. Albedo: scan x `albedo` (.82) — linear mean about .085 dry.
-- Water: a film from the road wetness. A damp road (wetness .4-.7) is filmed in patches (a 3 m world field against a
-  threshold that falls with the wetness, its edge filtered to the pixel): each place is either bare darkened aggregate or
-  film, never one averaged sheen. Standing water where `basin + wheel tracks + gutter - crown` rises over the water level
+- Water: a film from the road wetness. A damp road is filmed in patches (a 3 m world field against a threshold that
+  falls with the wetness, its edge filtered to the pixel): each place is either bare darkened aggregate or film, never
+  one averaged sheen. The filmed share: none up to .45, 2% at .55, 17% at .6 (the arcade's clear mountain night and
+  the damp street moods keep a few wet patches, not a mirror), 73% at .7, 93% at .75, all from .85 (Tokyo's damp
+  default; before: 35% at .55, 58% at .6, all from .75). Standing water where `basin + wheel tracks + gutter - crown` rises over the water level
   (shared `soraRealBasin`, `soraRealWaterLevel`): none on a damp road, about a quarter of a soaked road in rain, mostly in
   the wheel tracks, low basins and the gutter, with long calm filmed stretches between. Paint, manholes, grates part it.
 - Where it rains the road is soaked: `updateRealGround` takes max(race weather, LIGHT's rain in the picture) and wets
@@ -34,18 +36,22 @@ before.
 - Roughness (perceptual): dry .6-.92 by the scan minus tyre polish in the wheel tracks (damp bare aggregate .8-.9); film
   .25-.45 damp, .08-.14 soaked; standing water .045-.07 (with unresolved rings). Soaked film and standing water do not
   overlap, so the gloss alone tells them apart (the shared slope below). Far off, the share of the aggregate the water
-  does not fill turns its tilts into roughness (no sparkle). Gloss = 1 - roughness (x (1 - .6 metal)). F0 .04 dry, .02
+  does not fill turns its tilts into roughness (the glints are the sparkle's, below). Gloss = 1 - roughness (x (1 - .6 metal)). F0 .04 dry, .02
   under water.
 - Albedo: damp bare aggregate x .72, under a film x .42, under standing water x .33; oil drip lines in the lane centres;
   lighter polished tracks by day. Repairs: in some 31 m stretches a patch of newer (darker, or old and paler) asphalt
   over part of a lane with tar-sealed cut edges; in some 47 m stretches a crack sealed with tar wandering along a lane
   (tar: near-black, roughness .38 dry).
 - Normal: the scan's aggregate, flattened under water; then the water's slope from the final gloss through
-  `soraRealWaterSlope` (rain rings on standing water and, at .35, on the film; under a film two bands with nothing
-  between: the aggregate's grain, 1-2 mm over 1.6 and 2.5 cm on lattices turned 37 degrees apart, slopes about .05,
-  which break a reflection into specks and short dashes close up, and the long undulations, 2-14 mm over 0.38-1.7 m,
-  slopes under 1%, which bend whole streaks but never fold them. A 9-22 cm band (round 26 m3c) folded the cars'
-  reflections into a cellular net of loops; rings are small (7 and 11 cm), sparse and brief), exactly what PIPELINE's
+  `soraRealWaterSlope` (rain rings on standing water and, at .35, on the film; under a film: the aggregate's grain, 1-2
+  mm over 1.6 and 2.5 cm on lattices turned 37 degrees apart; the fine break-up band at the pixel's own scale (two
+  octaves of the noise either side of three footprints, power-of-two wavelengths from 4 cm cross-faded like mip levels,
+  each world-anchored, at a 1.6% slope: every lamp column and tail-lamp track breaks into a stack of short dashes with
+  dark gaps a few pixels tall, finer toward the horizon, about a tyre's width at 10 m); and a slow wander, 4 and 10 mm
+  over 0.7 and 1.7 m, slopes about half a percent, which bends whole streaks but never folds them. No band is fixed at
+  the 10-20 cm cell scale: a fixed 9-22 cm band (round 26 m3c) folded the cars' reflections close up into a cellular
+  net of loops. Rain rings are small (to 4.5 and 7 cm, each drop its own size, anywhere in its cell), sparse (at most a
+  third of the cells a period) and brief (about 0.4 s)), exactly what PIPELINE's
   reflection pass computes from the gloss it reads back; plus the material's own 6 mm wheel-track ruts and the gutter's
   running water in rain (road-space slopes turned into world slopes with the screen Jacobians). Every band fades by the
   pixel's footprint before it can alias; the noise is the baked texture, read at the footprint's mip.
@@ -65,6 +71,13 @@ before.
   the player's lamps; the asphalt beside it gets nothing. And a sky-glow floor on the paint alone (`paintGlow` .5,
   irradiance): a line with no lamp in reach still reads as a pale band, while the wet asphalt (albedo about .04) stays
   as dark as the scene's own light leaves it.
+- Sparkle: the aggregate's glinting stone tops as a white-noise mask (`soraRealFacets`: one in four 7 mm cells, a
+  512-cell tile of 3.58 m turned 23 degrees to the world, mipmapped and anisotropy filtered), so each pixel reads the
+  share of glinting tops in its own footprint: pin-point glints and gaps close up, evening out with distance as a pixel
+  takes in more stones, with no scale of its own and no crawl (world-anchored, texture filtered). Each direct light's
+  specular on the asphalt (lamps, shops, head lamps: the `soraRealPaintDirect` wrapper) takes that share over its mean
+  (up to 4); where a pixel holds more tops than its mean they also rough the film's mirror (gloss down by up to .45),
+  so reflections break into dashes. Not on paint, covers or standing water.
 - Manhole covers (in 42% of 23 m stretches, in a lane) and drain grates (70% of 15 m stretches, each side, at the kerb)
   from the generated decals, looked up with explicit gradients.
 
@@ -85,18 +98,27 @@ beads on the rest; gloss .45 x (1 - roughness) up, .2 x on the faces toward the 
 ## Live options (`window.__soraReal.configure('road', {...})`)
 
 `puddles` (1), `ripples` (1), `film` (1), `albedo` (.82), `filmF0` (.02), `wetBias` (0), `debugGloss` (0: 1 shows gloss
-as a false colour), `ssrPreview` (1: sets PIPELINE's `realSsrOn` while the stub pass draws), `paintRetro` (3) and
-`paintGlow` (.5): the paint's glass beads and its sky-glow floor (0 and 0 for the A/B).
+as a false colour), `paintRetro` (3) and
+`paintGlow` (.5): the paint's glass beads and its sky-glow floor (0 and 0 for the A/B); `sparkle` (1, 0-1) and `fine`
+(1): the stones' glints and the fine break-up band (0 skips their fetches; `fine` sets the shared
+`soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it).
 
 ## Contracts
 
 - Gloss only through PIPELINE's `decorateRealGloss(material, 'soraRealGroundGloss')` (rule F2: the probe reflection steps
-  aside by the gloss while the pipeline's reflections run).
+  aside by the gloss while the pipeline's reflections run). `realSsrOn` is PIPELINE's alone, set only during its world
+  draw: the road never sets it (it did once, as a preview before the pass existed, and the local cube capture then lost
+  its environment specular).
 - `setRealGroundSlope(REAL_GROUND_GLSL, realGroundUniforms)` once, in the RaceWorld constructor.
+- The road and the guard rails follow the picture course by course (world.ts `useRoadPicture`): the asphalt material
+  (the legacy one with the pixel finish, the real one with the finish off under the wet asphalt), the road ribbon's
+  `roadWidth`, the legacy lane ribbons and the rails' steel, beam and folds are picked together in `setCourse`, which
+  a Settings switch now runs even for the same course; each picture's materials are made once, on first use, and kept
+  (neither road material is disposed with a course). Checked both ways in the page by `tmp/road-switch.mjs` (scratch).
 - `updateRealGround(wetness, rain, time)` per frame from `world.ts`; it also reads the rain LIGHT registers with the
   pipeline (`realLight().rain`, last frame's), so no swap is needed at merge.
 - PIPELINE's reflection rays should call the 3-arg `soraRealGroundSlope(world, footprint, gloss)` with the gloss they
-  read (standing water gloss > .93: rings; film .55-.92: the aggregate's grain, the long undulations and rings at .35; under .45,
+  read (standing water gloss > .93: rings; film .45-.92: the aggregate's grain, the fine band, the slow wander and rings at .35; under .45,
   e.g. rails: none): that is the material's
   own slope. The 2-arg form (a basin-only estimate, not the material's mask) stays until the pass switches.
 - NATURE's water uses `soraRealRipples` (rings: density ramps in from zero rain, the `ripples` option scales height).

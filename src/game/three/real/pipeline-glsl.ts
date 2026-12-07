@@ -144,8 +144,7 @@ void main() {
   if (bloomCore > 0.0 || bloomWide > 0.0) {
     glare = bloomCore * textureLod(bloom0, vUv, 0.0).rgb;
     float carZ = carGlare < 1.0 ? carLayerDistanceAt(gl_FragCoord.xy) : 0.0;
-    float onCar = carZ > 0.0
-      && carZ < viewDistance(textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r, projection) ? 1.0 : 0.0;
+    float onCar = carLayerInFront(carZ, viewDistance(textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r, projection)) ? 1.0 : 0.0;
     float spread = mix(1.0, carGlare, onCar);
     if (spread > 0.0) glare += spread * (bloomCore * (bicubic(bloom1, vUv) + bicubic(bloom2, vUv))
       + bloomWide * (bicubic(bloom3, vUv) + bicubic(bloom4, vUv) + bicubic(bloom5, vUv)));
@@ -169,7 +168,10 @@ void main() {
 
 /**
  * The reflection trace buffer at ½ x ½ output: rgb = pre-reflection HDR radiance (world after AA with the cars),
- * a = view distance in metres of the nearer of world and car.
+ * a = the view distance in metres of what shows there: the world's (positive), or a car's (NEGATIVE): the nearest car
+ * cell among the texel's output pixels that `carLayerInFront` shows against that pixel's own world depth, as the
+ * composite does. The reflection march reads the sign (a car receives no ray, a hit on it is a car hit) and abs() as
+ * the distance, so it never re-decides car against world (Codex review 1 #8).
  */
 export function traceBufferFragment(carLayerGlsl: string): string {
   return COMMON + carLayerGlsl + /* glsl */ `
@@ -190,7 +192,7 @@ void main() {
   // The nearest car cell among the output pixels this texel covers (carSpan x carSpan, the trace's divisor), so
   // one-cell lamps and rails stay hittable.
   // Output pixel centres inside this texel: [ceil(start - .5), ceil(end - .5)) per axis (odd sizes included).
-  float carZ = 0.0;
+  float carZ = 0.0, carWorldZ = worldZ;
   vec2 ratio = outputSize / traceSize;
   ivec2 first = ivec2(ceil((gl_FragCoord.xy - 0.5) * ratio - 0.5)), last = ivec2(ceil((gl_FragCoord.xy + 0.5) * ratio - 0.5)) - 1;
   vec2 carPx = gl_FragCoord.xy * ratio;
@@ -200,15 +202,18 @@ void main() {
       if (first.x + x > last.x) break;
       vec2 px = vec2(first + ivec2(x, y)) + 0.5;
       float z = carLayerDistanceAt(px);
-      if (z > 0.0 && (carZ == 0.0 || z < carZ)) { carZ = z; carPx = px; }
+      if (z <= 0.0 || carZ > 0.0 && z >= carZ) continue;
+      float pixelWorldZ = viewDistance(textureLod(worldDepth, depthUv(px / outputSize, worldRect, depthJitter), 0.0).r, projection);
+      if (carLayerInFront(z, pixelWorldZ)) { carZ = z; carPx = px; carWorldZ = pixelWorldZ; }
     }
   }
 #ifdef CAR_LAYER_RADIANCE
   // CARS: the road mirrors the cars' pre-quantization radiance (smooth body light, the lamps' real HDR red).
-  vec4 carRadiance = carLayerRadianceAt(carPx, worldZ);
-  if (carRadiance.a > 0.0 && carRadianceOn > 0.5) radiance = carRadiance.rgb;
+  vec4 carRadiance = carLayerRadianceAt(carPx, carWorldZ);
+  if (carZ > 0.0 && carRadiance.a > 0.0 && carRadianceOn > 0.5) radiance = carRadiance.rgb;
 #endif
-  fragColor = vec4(radiance, carZ > 0.0 ? min(carZ, worldZ) : worldZ);
+  // carLayerFrontDepth's value (the car's where it shows, else the world's), signed: negative where a car shows.
+  fragColor = vec4(radiance, carZ > 0.0 ? -carZ : worldZ);
 }
 `;
 }
@@ -274,17 +279,15 @@ void main() {
   vec2 uv = gl_FragCoord.xy / traceSize;
   float gloss = 1.0 - textureLod(composed, uv, 0.0).a;
   vec4 here = texelFetch(traceBuffer, pixel, 0);
-  if (gloss < 0.02 || here.a >= skyDistance) { fragColor = vec4(0.0); return; }
-  // A texel whose nearest surface is a car is no wet receiver (its gloss is the road's beside it).
-  float worldHere = viewDistance(textureLod(worldDepth, depthUv(uv, worldRect, depthJitter), 0.0).r, projection);
-  if (here.a < worldHere * 0.995 - 0.02) { fragColor = vec4(0.0); return; }
+  // A texel where a car shows (negative distance) is no wet receiver (its gloss is the road's beside it).
+  if (gloss < 0.02 || here.a < 0.0 || here.a >= skyDistance) { fragColor = vec4(0.0); return; }
   vec3 position = viewPositionAt(uv, here.a);
   // Depth normal from the closer neighbour on each axis (no bleeding across silhouettes).
   ivec2 size = ivec2(traceSize) - 1;
-  float l = texelFetch(traceBuffer, clamp(pixel - ivec2(1, 0), ivec2(0), size), 0).a;
-  float r = texelFetch(traceBuffer, clamp(pixel + ivec2(1, 0), ivec2(0), size), 0).a;
-  float d = texelFetch(traceBuffer, clamp(pixel - ivec2(0, 1), ivec2(0), size), 0).a;
-  float u = texelFetch(traceBuffer, clamp(pixel + ivec2(0, 1), ivec2(0), size), 0).a;
+  float l = abs(texelFetch(traceBuffer, clamp(pixel - ivec2(1, 0), ivec2(0), size), 0).a);
+  float r = abs(texelFetch(traceBuffer, clamp(pixel + ivec2(1, 0), ivec2(0), size), 0).a);
+  float d = abs(texelFetch(traceBuffer, clamp(pixel - ivec2(0, 1), ivec2(0), size), 0).a);
+  float u = abs(texelFetch(traceBuffer, clamp(pixel + ivec2(0, 1), ivec2(0), size), 0).a);
   vec2 texel = 1.0 / traceSize;
   vec3 dx = abs(r - here.a) < abs(l - here.a) ? viewPositionAt(uv + vec2(texel.x, 0.0), r) - position
                                              : position - viewPositionAt(uv - vec2(texel.x, 0.0), l);
@@ -344,6 +347,7 @@ void main() {
       float t = startT + (tMax - startT) * f * f;
       vec2 at = s0 + delta * t;
       vec4 scene = texelFetch(traceBuffer, ivec2(min(at, traceSize - 1.0)), 0);
+      scene.a = abs(scene.a);
       float rayZ = -mix(q0, q1, t) / mix(k0, k1, t);
       float thickness = max(0.2 + 0.04 * scene.a, (rayZ - previousZ) * 1.5);
       endsInSky = scene.a >= skyDistance;
@@ -354,20 +358,19 @@ void main() {
         for (int j = 0; j < 4; j++) {
           float m = 0.5 * (a + b);
           vec2 mAt = s0 + delta * m;
-          float mScene = texelFetch(traceBuffer, ivec2(min(mAt, traceSize - 1.0)), 0).a;
+          float mScene = abs(texelFetch(traceBuffer, ivec2(min(mAt, traceSize - 1.0)), 0).a);
           float mRay = -mix(q0, q1, m) / mix(k0, k1, m);
           if (mRay > mScene) b = m; else a = m;
         }
         // Recheck the refined point: a ray that slipped behind a thin object is a miss, not a smear of it.
         vec2 hitAt = s0 + delta * b;
         float hitRay = -mix(q0, q1, b) / mix(k0, k1, b);
-        float hitScene = texelFetch(traceBuffer, ivec2(min(hitAt, traceSize - 1.0)), 0).a;
+        float hitSigned = texelFetch(traceBuffer, ivec2(min(hitAt, traceSize - 1.0)), 0).a, hitScene = abs(hitSigned);
         if (abs(hitRay - hitScene) > thickness) { previousT = t; previousZ = rayZ; continue; }
         vec2 hitUv = hitAt / traceSize;
-        // What it hit is a car where the trace's surface is nearer than the world's.
+        // What it hit is a car where the trace shows one (negative: carLayerInFront, as the composite).
         // A car's lit lens (the trace holds its HDR red): its light is the trace's here, not the analytic streak's.
-        vec2 hitTexelUv = (floor(min(hitAt, traceSize - 1.0)) + 0.5) / traceSize;
-        bool carHit = hitScene < viewDistance(textureLod(worldDepth, depthUv(hitTexelUv, worldRect, depthJitter), 0.0).r, projection) * 0.995 - 0.02;
+        bool carHit = hitSigned < 0.0;
         vec3 lens = texelFetch(traceBuffer, ivec2(min(hitAt, traceSize - 1.0)), 0).rgb;
         lampHit = carHit && lens.r > lampRadiance && lens.r > 4.0 * max(lens.g, lens.b);
         hit = textureLod(traceBuffer, hitUv, 0.0).rgb;
@@ -461,7 +464,7 @@ void main() {
   float rawDepth = textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r;
   float worldZ = viewDistance(rawDepth, projection);
   float carZ = carLayerDistanceAt(gl_FragCoord.xy);
-  float depth = carZ > 0.0 && carZ < worldZ ? 0.5 * (projection.y / carZ - projection.x) + 0.5 : rawDepth;
+  float depth = carLayerInFront(carZ, worldZ) ? 0.5 * (projection.y / carZ - projection.x) + 0.5 : rawDepth;
   gl_FragDepth = depth;
   float gloss = 1.0 - base.a;
   vec3 colour = debugView == 0 ? base.rgb : debugView == 1 ? vec3(gloss) * 0.4 : vec3(0.0);

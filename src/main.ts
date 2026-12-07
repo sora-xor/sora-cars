@@ -162,6 +162,15 @@ const nativeProof = new FinalizedProvingPanel(screen);
 const presentation = new RacePresentation();
 const renderer = new RaceRenderer(canvas), dialog = document.querySelector<HTMLDialogElement>('#dialog')!;
 const observer = new ResizeObserver(() => view === 'street' ? street.resize() : renderer.resize()); observer.observe(canvas);
+// A window moved between displays changes the device pixel ratio but not the canvas's CSS size, which is all the
+// observer sees: a media query on the current ratio, re-armed on each change, resizes the backing store then too.
+const watchPixelRatio = (): void => {
+  matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener('change', () => {
+    if (view === 'street') street.resize(); else renderer.resize();
+    watchPixelRatio();
+  }, { once: true });
+};
+watchPixelRatio();
 const live = new LiveRacingPanel({
   client: () => chain, screen, showRoom: () => setView('room'), showDialog, notify: toast,
   carId: () => carId, appearance: () => garage.appearance, build: () => stockCars ? undefined : playerRaceBuild(), input: () => view === 'race' && !paused ? playerControls() : 0,

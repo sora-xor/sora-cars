@@ -61,16 +61,24 @@ export function createRealNoiseTexture(): THREE.DataTexture {
 }
 
 export const realGroundUniforms = {
-  soraRealNoise: { value: createRealNoiseTexture() },
+  /** Baked on first real use (realGroundNoise): the pixel and clean pictures never pay for it. */
+  soraRealNoise: { value: null as THREE.DataTexture | null },
   soraRealTime: { value: 0 },
   soraRealRain: { value: 0 },
   soraRealWet: { value: 0 },
   soraRealRippleGain: { value: 1 },
   soraRealPuddleGain: { value: 1 },
+  soraRealFineGain: { value: 1 },
 };
 
-/** Shares the ground uniforms with a program (call from its onBeforeCompile). */
+/** The baked ground noise, made on its first use (a real program's compile or the road's registration). */
+export function realGroundNoise(): THREE.DataTexture {
+  return realGroundUniforms.soraRealNoise.value ??= createRealNoiseTexture();
+}
+
+/** Shares the ground uniforms with a program (call from its onBeforeCompile); bakes the noise on first use. */
 export function shareRealGroundUniforms(shader: { uniforms: Record<string, THREE.IUniform> }): void {
+  realGroundNoise();
   Object.assign(shader.uniforms, realGroundUniforms);
 }
 
@@ -81,6 +89,7 @@ uniform float soraRealRain;
 uniform float soraRealWet;
 uniform float soraRealRippleGain;
 uniform float soraRealPuddleGain;
+uniform float soraRealFineGain;
 
 float soraRGHash(vec2 p) {
   vec3 h = fract(vec3(p.xyx) * .1031);
@@ -126,9 +135,11 @@ vec2 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
   float life = fract(soraRealTime * speed + h0);
   // Each period a cell fires or rests; the share that fires follows the rain.
   float fires = step(soraRGHash(id + seed + floor(soraRealTime * speed + h0) * 7.31), density);
-  vec2 centre = .32 + .36 * vec2(soraRGHash(id + seed + 5.17), soraRGHash(id + seed + 11.3));
+  vec2 centre = .15 + .7 * vec2(soraRGHash(id + seed + 5.17), soraRGHash(id + seed + 11.3));
   vec2 d = (f - centre) * cell;
   float r = length(d);
+  // Drops differ: each ring's reach between .55 and 1 of the layer's.
+  reach *= .55 + .45 * soraRGHash(id + seed + 23.9);
   float radius = life * reach, width = reach * (.12 + .18 * life);
   float x = (r - radius) / width;
   // The splash takes a moment to open (no ring at full height on its first frame), then decays.
@@ -142,12 +153,13 @@ vec2 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
 vec3 soraRealRipples(vec2 xz, float footprint) {
   float rain = soraRealRain, gain = soraRealRippleGain;
   if (rain <= 0. || gain <= 0.) return vec3(0.);
-  float nearKeep = soraRGKeep(footprint, .055), farKeep = soraRGKeep(footprint, .11);
+  float nearKeep = soraRGKeep(footprint, .04), farKeep = soraRGKeep(footprint, .07);
   vec2 slope = vec2(0.);
-  // Small, sparse and brief: rings to 7 and 11 cm, gone in about half a second, in at most half the cells a period
-  // (none in a drizzle's first drops); the option scales their height.
-  if (nearKeep > 0.) slope += nearKeep * soraRGRingLayer(xz, .5, 3.7, 1.8, .003 * gain, rain * (.3 + .2 * rain), .07);
-  if (farKeep > 0.) slope += farKeep * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, 1.4, .005 * gain, rain * (.25 + .2 * rain), .11);
+  // Small, sparse and brief: rings to 4.5 and 7 cm (each drop its own size, anywhere in its cell), gone in about
+  // a third of a second, in at most a third of the cells a period (none in a drizzle's first drops); the option scales
+  // their height.
+  if (nearKeep > 0.) slope += nearKeep * soraRGRingLayer(xz, .5, 3.7, 2.7, .002 * gain, rain * (.15 + .18 * rain), .045);
+  if (farKeep > 0.) slope += farKeep * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, 2.2, .0032 * gain, rain * (.12 + .15 * rain), .07);
   return vec3(slope, gain * rain * (1. - .5 * (nearKeep + farKeep)));
 }
 
@@ -155,25 +167,36 @@ vec3 soraRealRipples(vec2 xz, float footprint) {
 float soraRGSpeck(float footprint, float wavelength) { return 1. - smoothstep(.3, .55, footprint / wavelength); }
 
 /**
- * What a water film follows (stationary), in two bands with nothing between (a 10-20 cm band folds a reflection
- * into a cellular net of loops): the aggregate's grain (1-2 mm over 1.6 and 2.5 cm, the two lattices turned 37
- * degrees apart so neither shows: slopes about .05, which break a reflection into specks and short dashes with dark
- * gaps close up), and the surface's long undulations (2-14 mm over 0.38-1.7 m, slopes under 1%, low enough never to
- * fold a reflection: they bend whole streaks). Each band fades by the footprint.
+ * What a water film follows (stationary): the aggregate's grain (1-2 mm over 1.6 and 2.5 cm, the two lattices turned
+ * 37 degrees apart so neither shows), the film's fine break-up at the pixel's own scale, and a slow wander (4 and
+ * 10 mm over 0.7 and 1.7 m, slopes about half a percent: it bends whole streaks, never folds them).
+ *
+ * The fine band (option fine): two octaves of the noise either side of three footprints, their wavelengths powers of
+ * two from 4 cm cross-faded like mip levels (each world-anchored, so stationary), at a fixed slope of 1.6%: every lamp
+ * column and tail-lamp track breaks into a stack of short dashes with dark gaps, a few pixels tall at any distance
+ * (finer toward the horizon, a tyre's width at 10 m). No band is fixed at the 10-20 cm cell scale, so close up there
+ * is nothing to fold a reflection into a net of loops. Each band fades by the footprint.
  */
 vec2 soraRealUndulationSlope(vec2 xz, float footprint) {
   vec2 g = vec2(0.);
   float grain = soraRGSpeck(footprint, .025), grit = soraRGSpeck(footprint, .016);
-  float swell = soraRGKeep(footprint, .38), mid = soraRGKeep(footprint, .7), broad = soraRGKeep(footprint, 1.7);
+  float mid = soraRGKeep(footprint, .7), broad = soraRGKeep(footprint, 1.7);
+  float fineLod = log2(max(footprint * 3., .04) / .04), fineK = floor(fineLod), fineT = fineLod - fineK;
+  // Up to 2.56 m wavelengths (half a kilometre off); past that the far road is roughness.
+  float fine = .016 * soraRealFineGain * (1. - smoothstep(5., 6., fineLod));
+  if (fine > 0.) {
+    float l0 = .04 * exp2(fineK), l1 = 2. * l0;
+    g += fine * (1. - fineT) * soraRGNoiseTex(xz / l0 + vec2(17.3, -9.1) * fineK, footprint / l0).yz;
+    g += fine * fineT * soraRGNoiseTex(xz / l1 + vec2(17.3, -9.1) * (fineK + 1.), footprint / l1).yz;
+  }
   if (grain > 0.) g += soraRGNoiseTex(xz / .025 + vec2(-7.9, 3.3), footprint / .025).yz * (.0016 / .025) * grain;
   if (grit > 0.) {
     // Sampled in a frame turned 37 degrees; its gradient turned back.
     vec2 turned = mat2(.799, .602, -.602, .799) * xz;
     g += mat2(.799, -.602, .602, .799) * soraRGNoiseTex(turned / .016 + vec2(21.4, -11.6), footprint / .016).yz * (.0009 / .016) * grit;
   }
-  if (swell > 0.) g += soraRGNoiseTex(xz / .38 + vec2(13.1, 7.7), footprint / .38).yz * (.0022 / .38) * swell;
-  if (mid > 0.) g += soraRGNoiseTex(xz / .7 + vec2(37.3, -19.7), footprint / .7).yz * (.007 / .7) * mid;
-  if (broad > 0.) g += soraRGNoiseTex(xz / 1.7 + vec2(-51.6, 23.1), footprint / 1.7).yz * (.014 / 1.7) * broad;
+  if (mid > 0.) g += soraRGNoiseTex(xz / .7 + vec2(37.3, -19.7), footprint / .7).yz * (.004 / .7) * mid;
+  if (broad > 0.) g += soraRGNoiseTex(xz / 1.7 + vec2(-51.6, 23.1), footprint / 1.7).yz * (.01 / 1.7) * broad;
   return g;
 }
 

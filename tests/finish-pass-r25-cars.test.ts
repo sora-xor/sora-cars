@@ -163,7 +163,9 @@ test('round twenty-five (cars): the world aims the tail reflections after placin
   // the faded matrices after a switch), and re-laid after the camera whenever it is on or has just changed.
   // Round 26 (the real picture's one presentation weather, bb8d8c70): the streaks take realWetness, which outside the
   // real picture IS the race's road wetness (pinned below), so the pixel and clean pictures lay them exactly as before.
-  assert.match(world, /this\.tailStreaks\.setLook\(this\.tailLook\(\)\);\s*this\.tailStreaks\.update\(this\.cars, realWetness, this\.camera\.position\);/);
+  // (The real picture skips this first lay-out: it lays its streaks once, after the camera, below; Codex review 1 #22.)
+  assert.match(world, /this\.tailStreaks\.setLook\(this\.tailLook\(\)\);\s*(?:\/\/[^\n]*\n\s*)?if \(!isRealPicture\(\)\) this\.tailStreaks\.update\(this\.cars, realWetness, this\.camera\.position\);/);
+  assert.ok(world.includes('else if (this.realActive) this.tailStreaks.update(this.cars, realWetness, this.camera.position);'));
   assert.ok(world.includes('const realRain = isRealPicture() && lightOptions.rig > 0 ? realLightState.rain : this.weather;'));
   assert.ok(world.includes('const realWetness = isRealPicture() ? Math.max(roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;'));
   assert.match(world, /const tailLook = this\.tailStreaks\.look;\s*this\.tailStreaks\.setLook\(this\.tailLook\(\)\);\s*if \(this\.tailStreaks\.look > 0 \|\| tailLook !== this\.tailStreaks\.look\) this\.tailStreaks\.update\(this\.cars, this\.lastRoadWetness, this\.camera\.position\);/);
