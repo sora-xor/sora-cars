@@ -62,6 +62,20 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 - **The cars' own light.** Car cells but the lamp clusters leave the layer x `cars.lift` at night (`liftDay` by day),
   their reflections' radiance too: under the frame's exposure the cream car's trunk sat at #594536 where the pixel
   picture finishes it #d5966b; with it the sprite reads bright cream and red, hard cells, as the target's.
+- **The car's night tones** (`layerBodyTone`, faded in over the night's last half like the rain beads, so dusk, dawn
+  and day draw as before). A pale livery's painted body takes `bodyLift` (2.15) x the night lift and a warmth
+  (`bodyWarm` 2: red up and blue down at the same luminance); its rain beads take the same lift. The share is set by
+  how pale the livery is (`paleLivery`, linear luminance .25 to .6) and how unsaturated the cell is, so a deep red
+  keeps today's paint and the roof emblem keeps its red. The plate's background takes `plateLift` (.21) x the night
+  lift and sits just under the boot. The rear glass's dark pane takes `paneLift` (1), and the lit lens's red cells
+  round the bulbs darken by `lensDeep` (0) x the night. The lettering, the plate's border, the glass's catches and
+  the club strip keep the body's lift. Codex critique 3 D proposed the plate, pane and lens shares. At
+  tokyo:0:0.95 they alone took the plate from 245 down to 209 at most and left the boot at 140, against the target's
+  boot 197 and plate 199. Round 26's body experiment set the defaults (output/r26/fix/cars/body/adopt: before, after
+  and target sheets). The cream boot's luma went from 144 / 133 / 117 to 202 / 194 / 181 at tokyo:0:0.95 / 0.25 /
+  0.62; the target's boot is 197. The plate went from 245 to 178. The red rival's boot (169,49,50), the lenses, the
+  glass and the emblem kept their colours, and tokyo:1:0.9 and nara-1986:0:0.5 by day stay within the frame's grain.
+  All five are live options; `bodyLift` 1, `bodyWarm` 0 and `plateLift` 1 give the look from before.
 - **Lamps.** Rear-lens cells (car feature 1) keep the colour the finish drew (deep red housings, one or two hot bulb
   cells), lifted a little under braking. Lamp light lives in the radiance output and around the car, not in the
   cells: `lampRadiance` (tail 6 at night, brake 25, a share by day; bulbs `lampBulb` times that) drives the
@@ -85,7 +99,11 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   as a detached stripe across the road, so it was left out.
 - **Output** (`CarLayerOutput`, car-contract.ts): `color` premultiplied linear HDR + coverage, `radiance` the cell's lit
   radiance before the pixel finish (smooth HDR body and lamps, for reflection rays), `depth` r = positive view depth
-  along the camera axis in metres (glass takes the depth of the body around it), g = car slot + 1, b = kind.
+  along the camera axis in metres (glass takes the depth of the body around it), g = car slot + 1, b = kind. A glass
+  cell whose search (`glassDepthReach` cells in four directions) finds no opaque cell of its car takes the car's own
+  depth (its box's centre, per mover slot, `layerCarDepth`), and a cell with no depth at all stays empty (Codex review
+  3 #6: a covered cell at depth 0 drew over a rail in front of the car while bloom, the reflections and the rain took
+  the pixel for the world).
 - **Composite** (`CAR_LAYER_GLSL`, `bindCarLayer`): `carLayerAt(fragCoordPx, worldViewZ)` per OUTPUT pixel, nearest
   cell, depth-tested against the world by `carLayerInFront` (2 % + 5 cm bias): a rail in front of a car covers part of
   a chunky cell. The bloom's car mask, the trace's stored distance and the late layer's depth use the same test and
@@ -159,11 +177,14 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 ## Options (`window.__soraReal.configure('cars', {...})`)
 
 See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap, reuseMatrices, ownScene, lampTail,
-lampBrake, lampBulb, lampDay, lampReflect, lampMirror, lampGlow, lampHead, exposure, lift, liftDay, inhabitants,
+lampBrake, lampBulb, lampDay, lampReflect, lampMirror, lampGlow, lampHead, exposure, lift, liftDay, bodyLift,
+bodyWarm, plateLift, paneLift, lensDeep (the car's night tones), inhabitants,
 glassDepthReach, shadow, shadowGloss, mirror, streaks, streakReflect, streakPeak, streakAlpha, streakAlong,
 streakAcross, streakFilm, streakFilmAcross, streakRagged, streakLength, streakMirror, streakGlowDry, streakSpeck,
 streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, streakGap, streakRise, bulbLift,
 rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, sprayDay, sprayTail; measurement switches
 farCells (far cars' sub-cell parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the
 drawn tiles).
-The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews).
+The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews); a
+disposed layer removes the handle while it is still its own (Codex review 3 #5). Only a layer-mode pass holds the
+tile rectangles' buffers, and only the real picture's tail streaks the room for head-lamp reflections (review 3 #12).
