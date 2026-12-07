@@ -8,7 +8,7 @@ import { realSsrOn } from './gloss';
 import { realGroundSlope } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
 import { realOptions } from './options';
-import { createScaleController, haltonJitter } from './scale';
+import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
 import { cubeUvDefines, jitterTerms } from './pass-math';
 import {
   BLOOM_DOWN_FRAGMENT, BLOOM_UP_FRAGMENT, composeFragment, OUTPUT_FRAGMENT, reflectComposeFragment, reflectFragment,
@@ -37,7 +37,10 @@ const carModule: CarLayerModule = Object.values(carModules)[0] ?? fallbackCarLay
 
 /** Live switches: `window.__soraReal.configure('pipeline', {...})`. */
 export const pipelineOptions = realOptions('pipeline', {
-  /** World resolution as a share of the output (linear); 0 = the dynamic controller (GPU timer, else frame intervals). */
+  /**
+   * World resolution as a share of the output (linear, within `maxWorldPixels`); 0 = the dynamic controller (GPU timer,
+   * else frame intervals) walking the quality ladder (`QUALITY_LADDER` in scale.ts: world scale, then reflection steps).
+   */
   scale: 1,
   /** Most world pixels at a fixed scale (the real picture's canvas can be Retina-sized; the world stays ~1080p). */
   maxWorldPixels: 1920 * 1080,
@@ -188,8 +191,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const timer = renderer.extensions.has('EXT_disjoint_timer_query_webgl2')
     ? renderer.extensions.get('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } : null;
   const queries: WebGLQuery[] = [];
-  const controller = createScaleController();
-  let lastFrameAt = -1, gpuMs: number | null = null, dynamicScale = 1;
+  const controller = createScaleController({ steps: QUALITY_LADDER.map(rung => rung.scale), costs: QUALITY_LADDER.map(rung => rungCost(rung)) });
+  let lastFrameAt = -1, gpuMs: number | null = null, rung: QualityRung = QUALITY_LADDER[0]!;
   function pollTimer() {
     if (!timer) return;
     const disjoint = gl.getParameter(timer.GPU_DISJOINT_EXT);
@@ -205,17 +208,18 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     if (query) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
     return query;
   }
+  /** This frame's world scale (and quality rung): the option within the ~1080p world cap, or the controller's rung. */
   function updateScale(): number {
+    const cap = Math.min(1, Math.sqrt(Math.max(1, pipelineOptions.maxWorldPixels) / Math.max(1, outputWidth * outputHeight)));
     if (pipelineOptions.scale > 0) {
-      lastFrameAt = -1;
-      const cap = Math.sqrt(Math.max(1, pipelineOptions.maxWorldPixels) / Math.max(1, outputWidth * outputHeight));
+      lastFrameAt = -1; rung = QUALITY_LADDER[0]!;
       return THREE.MathUtils.clamp(Math.min(pipelineOptions.scale, cap), 0.25, 1);
     }
     const now = performance.now();
     pollTimer();
-    if (lastFrameAt >= 0) dynamicScale = controller.update(now - lastFrameAt, timer ? gpuMs : null);
+    if (lastFrameAt >= 0) { controller.update(now - lastFrameAt, timer ? gpuMs : null); rung = QUALITY_LADDER[controller.index]!; }
     lastFrameAt = now;
-    return dynamicScale;
+    return THREE.MathUtils.clamp(rung.scale * cap, 0.25, 1);
   }
 
   let outputWidth = 0, outputHeight = 0, frame = 0, disposed = false, compiling = false;
@@ -338,7 +342,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     world.scissorTest = sceneScale < 1;
     worldSize.set(worldWidth, worldHeight);
     projection.set(camera.projectionMatrix.elements[10]!, camera.projectionMatrix.elements[14]!);
-    const ssr = pipelineOptions.ssr > 0;
+    // Preparation compiles every program, whatever the options and rung.
+    const ssr = compiling || (pipelineOptions.ssr > 0 && rung.ssrSteps > 0);
     const temporalOn = pipelineOptions.aa >= 2 && !compiling;
     if (!temporalOn) historyValid = false;
     if (temporalOn) jitter.fromArray(haltonJitter(frame)); else jitter.set(0, 0);
@@ -402,7 +407,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       rayInverseProjection.copy(perspective.projectionMatrixInverse);
       rayCameraWorld.copy(perspective.matrixWorld);
       reflectUniforms.maxDistance!.value = pipelineOptions.ssrDistance;
-      reflectUniforms.steps!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.ssrSteps, 4, 64));
+      reflectUniforms.steps!.value = Math.round(THREE.MathUtils.clamp(Math.min(pipelineOptions.ssrSteps, rung.ssrSteps), 4, 64));
       reflectUniforms.skyDistance!.value = (perspective.far ?? 1e9) * SKY_DISTANCE_SHARE;
       fullscreen.draw(renderer, reflect, reflected);
       drawStretch();
@@ -417,7 +422,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     drawLate(scene, camera);
     // 7. Bloom from the HDR frame, then exposure, the one tone map, grade and grain to the canvas.
     const light = realLight();
-    if (pipelineOptions.bloom > 0) drawBloom();
+    if (compiling || pipelineOptions.bloom > 0) drawBloom();
     output.uniforms.bloomStrength!.value = Math.max(0, pipelineOptions.bloom) * light.bloom * 2 / BLOOM_LEVELS;
     exposure.copy(light.white).multiplyScalar(light.exposure * pipelineOptions.exposure);
     output.uniforms.tone!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.tone, 0, 2));

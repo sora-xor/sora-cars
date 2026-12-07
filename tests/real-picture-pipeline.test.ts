@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
 import { cubeUvDefines, jitterTerms, reprojectUv } from '../src/game/three/real/pass-math';
-import { createScaleController, haltonJitter } from '../src/game/three/real/scale';
+import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost } from '../src/game/three/real/scale';
 
 const physical = THREE.ShaderLib.physical.fragmentShader;
 const basic = THREE.ShaderLib.basic.fragmentShader;
@@ -89,6 +89,23 @@ test('scale controller (frame intervals only): down on dropped frames, probes up
   feed(1, 16.7);
   assert.equal(c.scale, 1);
   assert.equal(c.update(Number.NaN, null), 1, 'bad samples change nothing');
+});
+
+test('quality ladder: full frame first, cost falls on every rung, reflections off last; the controller walks it both ways', () => {
+  assert.deepEqual(QUALITY_LADDER[0], { scale: 1, ssrSteps: 28 });
+  assert.equal(rungCost(QUALITY_LADDER[0]!), 1);
+  const costs = QUALITY_LADDER.map(rung => rungCost(rung));
+  for (let i = 1; i < costs.length; i++) assert.ok(costs[i]! < costs[i - 1]!, `rung ${i} is cheaper than rung ${i - 1}`);
+  assert.equal(QUALITY_LADDER.at(-1)!.ssrSteps, 0);
+  const c = createScaleController({ steps: QUALITY_LADDER.map(rung => rung.scale), costs, downFrames: 4, upFrames: 10 });
+  for (let i = 0; i < 400; i++) c.update(16.7, 60);
+  assert.equal(c.index, QUALITY_LADDER.length - 1, 'a GPU far over budget ends with the reflections off');
+  // At the last rung the scale does not change going up one rung; the costs still predict the reflections' price.
+  const last = costs.at(-1)!, previous = costs.at(-2)!;
+  for (let i = 0; i < 30; i++) c.update(16.7, 0.8 * 16.67 * 0.82 * last / previous);
+  assert.equal(c.index, QUALITY_LADDER.length - 2, 'headroom for the reflections: they come back');
+  for (let i = 0; i < 30; i++) c.update(16.7, 16.67 * 0.82 * (costs.at(-2)! / costs.at(-3)!) * 1.05);
+  assert.equal(c.index, QUALITY_LADDER.length - 2, 'not enough headroom for the next rung: stay');
 });
 
 test('jitter: Halton(2,3) centred sub-pixel offsets, cycle of 8, mean near zero', () => {

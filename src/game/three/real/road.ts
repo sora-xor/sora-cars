@@ -483,7 +483,9 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
       vec3 cGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
       float cUp = smoothstep(.55, .85, cGeo.y);
       float cDamp = soraRGNoise(cW.xz / 2.7 + 4.4);
-      float cFilm = smoothstep(.3, .75, soraRealWet + .3 * (cDamp - .5)) * cUp;
+      // Like the asphalt, a drying pavement is filmed in patches (filtered to the pixel), not one averaged sheen.
+      float cEdge = .04 + .5 * cFoot / 2.7;
+      float cFilm = smoothstep(-cEdge, cEdge, cDamp - 1.15 + 1.4 * smoothstep(.25, .95, soraRealWet)) * step(.01, soraRealWet) * cUp;
       soraRealWetCover = cFilm;
       // Risers and vertical faces darken a little in rain (splash), never mirror.
       diffuseColor.rgb *= ${(cover.albedo ?? 1).toFixed(3)} * mix(1., ${cover.darken.toFixed(3)}, cFilm) * (1. - .12 * soraRealWet * (1. - cUp));
@@ -536,7 +538,8 @@ const TACTILE_GLSL = /* glsl */ `
 
 /** The road's covers by kind (concrete gutter, granite kerb and concrete flags). */
 export const REAL_COVERS = {
-  gutter: { dry: .85, wet: .4, darken: .55, albedo: .8, key: 'gutter' },
-  kerb: { dry: .82, wet: .5, darken: .58, albedo: .78, key: 'kerb', tactile: true },
-  paving: { dry: .9, wet: .52, darken: .55, key: 'paving' },
+  // Running water along the gutter; wet granite and concrete flags hold a film that mirrors the shop lights.
+  gutter: { dry: .85, wet: .22, darken: .55, albedo: .8, key: 'gutter' },
+  kerb: { dry: .82, wet: .32, darken: .58, albedo: .78, key: 'kerb', tactile: true },
+  paving: { dry: .9, wet: .3, darken: .55, key: 'paving' },
 } as const satisfies Record<string, RealCover>;

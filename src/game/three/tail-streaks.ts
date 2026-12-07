@@ -86,9 +86,9 @@ const REAL_STREAK = /* glsl */ `{
           float across = exp(-x * x * 7.);
           float core = exp(-x * x * 40.) * (1. - smoothstep(0., .35, y));
           float gap = smoothstep(0., .22, fract(phase)) * (1. - smoothstep(.72, 1., fract(phase)));
-          float patch = mix(1., mix(.08, 1., h1 * h1) * mix(.35, 1., gap), broken);
+          float bandLevel = mix(1., mix(.08, 1., h1 * h1) * mix(.35, 1., gap), broken);
           float fall = pow(max(1. - y / .94, 0.), 1.5) * smoothstep(0., .06, y);
-          float level = vStreakGain * fall * across * patch;
+          float level = vStreakGain * fall * across * bandLevel;
           vec3 tint = mix(vec3(1., .05, .035), vec3(1., .3, .1), core + .35 * (1. - broken) * across);
           gl_FragColor = vec4(tint * level, opacity);
           return;
