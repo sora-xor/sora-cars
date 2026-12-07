@@ -97,8 +97,18 @@ vec3 realGradeInverse(vec3 c, float contrast, float saturation) {
 }
 `;
 
-export const OUTPUT_FRAGMENT = COMMON + REAL_GRADE_GLSL + THREE.ShaderChunk.tonemapping_pars_fragment + /* glsl */ `
+/**
+ * The output: glare, exposure, grade, the one tone map, grain. Over the pixel cars (in front of the world) the glare is
+ * the narrow lobe's first level only: a lamp's wide haze lies on the street around a car, never over its cells.
+ */
+export function outputFragment(carLayerGlsl: string): string {
+  return COMMON + carLayerGlsl + REAL_GRADE_GLSL + THREE.ShaderChunk.tonemapping_pars_fragment + /* glsl */ `
 uniform sampler2D hdr;
+uniform sampler2D worldDepth;
+uniform vec4 worldRect;
+uniform vec2 depthJitter;
+uniform vec2 projection;
+uniform float carGlare;
 uniform sampler2D bloom0;
 uniform sampler2D bloom1;
 uniform sampler2D bloom2;
@@ -130,10 +140,16 @@ vec3 bicubic(sampler2D t, vec2 uv) {
 }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main() {
-  vec3 glare = bloomCore > 0.0 || bloomWide > 0.0
-    ? bloomCore * (textureLod(bloom0, vUv, 0.0).rgb + bicubic(bloom1, vUv) + bicubic(bloom2, vUv))
-      + bloomWide * (bicubic(bloom3, vUv) + bicubic(bloom4, vUv) + bicubic(bloom5, vUv))
-    : vec3(0.0);
+  vec3 glare = vec3(0.0);
+  if (bloomCore > 0.0 || bloomWide > 0.0) {
+    glare = bloomCore * textureLod(bloom0, vUv, 0.0).rgb;
+    float carZ = carGlare < 1.0 ? carLayerDistanceAt(gl_FragCoord.xy) : 0.0;
+    float onCar = carZ > 0.0
+      && carZ < viewDistance(textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r, projection) ? 1.0 : 0.0;
+    float spread = mix(1.0, carGlare, onCar);
+    if (spread > 0.0) glare += spread * (bloomCore * (bicubic(bloom1, vUv) + bicubic(bloom2, vUv))
+      + bloomWide * (bicubic(bloom3, vUv) + bicubic(bloom4, vUv) + bicubic(bloom5, vUv)));
+  }
   vec3 colour = (textureLod(hdr, vUv, 0.0).rgb + glare) * exposure;
   vec2 centred = (vUv - 0.5) * vec2(resolution.x / resolution.y, 1.0);
   colour *= 1.0 - vignette * smoothstep(0.35, 1.25, length(centred));
@@ -149,6 +165,7 @@ void main() {
   fragColor = vec4(colour, 1.0);
 }
 `;
+}
 
 /**
  * The reflection trace buffer at ½ x ½ output: rgb = pre-reflection HDR radiance (world after AA with the cars),
@@ -406,6 +423,7 @@ uniform vec4 worldRect;
 uniform vec2 projection;
 uniform vec2 traceSize;
 uniform float focalPx;
+uniform vec2 gatherRoughness;
 uniform float reflections;
 uniform float stretch;
 uniform float maxDistance;
@@ -448,7 +466,7 @@ void main() {
     // Image-space gathering: the reflection's footprint grows with the film's roughness and with the distance from
     // the receiver to what it mirrors (own.a), relative to the eye's distance; the pyramid only stretches it down
     // the screen (grazing wet road), widening it a little across.
-    float r = mix(0.40, 0.08, gloss);
+    float r = mix(gatherRoughness.x, gatherRoughness.y, gloss);
     float major = clamp(stretch * 2.0 * r * r * focalPx * own.a / (worldZ + own.a), 1.0, ${4 ** levels}.0);
     float level = clamp(0.5 * log2(major), 0.0, ${levels - 1}.999);
     int lo = int(floor(level));
