@@ -1361,9 +1361,7 @@ export class RaceWorld {
       : new THREE.MeshStandardMaterial({ ...scannedSurface('forest_ground_04'), color: '#a9a2a6', normalScale: new THREE.Vector2(0.7, 0.7), roughness: 1 });
     this.groundTextures = ground.userData.urbanPavingTextures ?? [ground.map, ground.normalMap, ground.roughnessMap];
     const shoulder = new THREE.MeshStandardMaterial({ ...scannedSurface('grey_plaster_03'), color: '#999b9e', roughness: 0.96 });
-    const paint = new THREE.MeshStandardMaterial({ color: '#d7cebe', roughness: 0.89 });
-    const yellow = new THREE.MeshStandardMaterial({ color: '#c2a368', roughness: 0.86 });
-    for (const material of [ground, shoulder, paint, yellow]) this.vehicleAmbient.decorate(material);
+    for (const material of [ground, shoulder]) this.vehicleAmbient.decorate(material);
     if (isRealPicture()) {
       decorateRealCover(shoulder, REAL_COVERS.gutter);
       if (course.style === 3) decorateRealCover(ground, REAL_COVERS.paving);
@@ -1374,7 +1372,7 @@ export class RaceWorld {
     // The gutter strip takes the road's key-specular ceiling (R3 Nikko glare),
     // and so does the moat: a smooth sheet otherwise mirrors the key as one pink band.
     shareSpecularLimits(shoulder, this.roadFinish, true);
-    for (const material of [ground, shoulder, paint, yellow]) this.streetPools.decorate(material);
+    for (const material of [ground, shoulder]) this.streetPools.decorate(material);
     shareSpecularLimits(this.periodCity.water, this.roadFinish);
     if (course.style === 3) {
       // The period city's moats and lawns replace the paved ground beside them.
@@ -1468,11 +1466,17 @@ export class RaceWorld {
     }
     ribbon(p => -p.width - 1.65, p => p.width + 1.65, -0.015, shoulder);
     ribbon(p => -p.width, p => p.width, 0, this.roadMaterial);
-    // The real picture paints its lines into the asphalt itself (real/road.ts).
-    if (!isRealPicture()) for (const side of [-1, 1]) {
-      ribbon(p => side * p.width * 0.945 - 0.055, p => side * p.width * 0.945 + 0.055, 0.012, paint);
-      ribbon(p => side * p.width * 0.48 - 0.045, p => side * p.width * 0.48 + 0.045, 0.013, paint, true);
-      ribbon(() => side * 0.08 - 0.028, () => side * 0.08 + 0.028, 0.014, yellow);
+    // The real picture paints its lines into the asphalt itself (real/road.ts). The ribbons' materials are made and
+    // registered only here, so a real course leaves none unattached (the teardown finds materials through the road).
+    if (!isRealPicture()) {
+      const paint = new THREE.MeshStandardMaterial({ color: '#d7cebe', roughness: 0.89 });
+      const yellow = new THREE.MeshStandardMaterial({ color: '#c2a368', roughness: 0.86 });
+      for (const material of [paint, yellow]) { this.vehicleAmbient.decorate(material); this.streetPools.decorate(material); }
+      for (const side of [-1, 1]) {
+        ribbon(p => side * p.width * 0.945 - 0.055, p => side * p.width * 0.945 + 0.055, 0.012, paint);
+        ribbon(p => side * p.width * 0.48 - 0.045, p => side * p.width * 0.48 + 0.045, 0.013, paint, true);
+        ribbon(() => side * 0.08 - 0.028, () => side * 0.08 + 0.028, 0.014, yellow);
+      }
     }
     // The period city builds its own lot edges; its Arcade forests and the
     // classic city keep their boundary walls.

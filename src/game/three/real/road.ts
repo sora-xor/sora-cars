@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ManagedTextureLoader } from '../asset-texture-loader';
 import { realOptions } from './options';
 import { REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from './road-glsl';
-import { decorateRealGloss, realSsrOn } from './gloss';
+import { decorateRealGloss } from './gloss';
 import { setRealGroundSlope } from './ground-detail';
 import { realLight } from './frame';
 import { KERB_STONE, KERB_STONE_END } from '../paving-joints';
@@ -44,12 +44,6 @@ export const REAL_ROAD_DEFAULTS = {
   wetBias: 0,
   /** 1 draws the ground's gloss (the HDR alpha's 1 - a) as a false colour (red: gloss², green: gloss), for checking the water mask. */
   debugGloss: 0,
-  /**
-   * This branch's preview of rule F2 while the stub pass draws: 1 sets PIPELINE's `realSsrOn` each frame (the ground
-   * drops its probe reflection by its gloss, as with PIPELINE's reflections running); 0 leaves it to the pass.
-   * PIPELINE's pass sets `realSsrOn` itself during render, after this, so the option never overrides it.
-   */
-  ssrPreview: 1,
 };
 export type RealRoadOptions = typeof REAL_ROAD_DEFAULTS;
 
@@ -143,7 +137,6 @@ export function updateRealGround(wetness: number, rain: number, time: number): v
   realGroundUniforms.soraRealRain.value = falling;
   // Wrapped well before float precision suffers; ring cells re-seed per period, so the wrap is invisible.
   realGroundUniforms.soraRealTime.value = Number.isFinite(time) ? time % 4096 : 0;
-  if (o.ssrPreview > 0) realSsrOn.value = 1;
 }
 
 /** Chains a decorator onto a material's existing hooks and cache key. */
