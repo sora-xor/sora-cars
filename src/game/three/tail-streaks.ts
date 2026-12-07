@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { CarModel } from './car';
+import { isRealPicture } from './graphics';
 import { pavingUniforms } from './paving-joints';
+import { carLayerInputs, carsOptions, lampRadiance } from './real/car-layer';
 
 /**
  * Wet roads mirror the cars' tail lamps in long red streaks running from
@@ -48,6 +50,35 @@ export function tailFacingFade(facing: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Round 26 (the real picture): a tail lamp's reflection's peak radiance (scene-linear), the lamp's own radiance
+ * (real/car-layer.ts lampRadiance) times the wet road's reflectance toward a low camera (`streakReflect`) and the
+ * `streaks` gain, less the share the pipeline's screen-space reflections already carry (`streakSsr`, 0 until they
+ * land: never both at full strength); a smoked lens is dimmer. Pure.
+ */
+export function realStreakGain(night: number, braking: boolean, smoked: boolean,
+  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakSsr'> = carsOptions): number {
+  const share = Math.max(0, options.streaks) * Math.max(0, options.streakReflect) * (1 - THREE.MathUtils.clamp(options.streakSsr, 0, 1));
+  return lampRadiance(night, braking ? 1 : 0, options) * share * (smoked ? TAIL_REFLECT.smoked : 1);
+}
+
+/**
+ * Round 26: the real picture's streak, smooth (no art cells): a gaussian across the lens's width with a hot
+ * orange-white core near the bumper, a long falloff toward the camera, and broad world-space ripple bands (the wet
+ * asphalt's waves) that brighten and dim it farther out. Its brightness rides in the plane's height scale.
+ */
+const REAL_STREAK = /* glsl */ `{
+          float x = (vStreak.x - .5) * 2.;
+          float y = vStreak.y;
+          float across = exp(-x * x * 4.5);
+          float core = exp(-x * x * 26.) * (1. - smoothstep(0., .4, y));
+          float along = pow(max(1. - y / .92, 0.), 1.7) * smoothstep(0., .08, y);
+          float ripple = .6 * sin(dot(vStreakWorld, vec2(.83, 3.7)) + 1.3) + .4 * sin(dot(vStreakWorld, vec2(-1.6, 6.9)) + .4);
+          float level = vStreakGain * along * across * mix(1., .62 + .38 * ripple, smoothstep(.04, .4, y));
+          gl_FragColor = vec4((vec3(1., .045, .03) + vec3(.0, .3, .12) * core) * level, opacity);
+          return;
+        }`;
+
 export class TailStreaks {
   readonly mesh: THREE.InstancedMesh;
   private readonly material: THREE.MeshBasicMaterial;
@@ -66,6 +97,8 @@ export class TailStreaks {
   private readonly lookUniform = { value: 0 };
   private readonly rear = new THREE.Vector3();
   private readonly toCamera = new THREE.Vector3();
+  /** Round 26: the real picture's smooth streaks (fixed for the life of the race world). */
+  private readonly real: boolean;
 
   constructor(capacity = 16) {
     // Flat on the road, running back from the lamp (uv.y 0 at the lamp, 1 at the far end).
@@ -73,6 +106,11 @@ export class TailStreaks {
     this.material = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, .035, .03), transparent: true, opacity: 0, depthWrite: false,
       blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.material.name = 'Wet-road tail lamp streaks';
+    // Round 26 (the real picture, constant for a race world): a light mirrored in wet asphalt as a photograph shows it,
+    // smooth HDR radiance added to the world pass without touching its alpha (the real picture's gloss channel).
+    this.real = isRealPicture();
+    if (this.real) Object.assign(this.material, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
     this.material.onBeforeCompile = shader => {
       shader.uniforms.tailArtCell = this.artCell;
       shader.uniforms.tailPaint = this.paint;
@@ -111,6 +149,7 @@ void main() {`)
         // sideways, step in level, crack along their first row or, a share of them, drop to dark road. Art cells on
         // screen, so it holds still under a still car.
         .replace('#include <alphamap_fragment>', /* glsl */ `#include <alphamap_fragment>
+        ${this.real ? REAL_STREAK : ''}
         if (tailLook > .5 && tailPaint > .5 && tailArtCell > 0.) {
           // Round 25 (cars): the lens's own width. Ripple bands on the art grid's screen rows (2-3 rows deep, their
           // stretches 4-10 cells long shifting a cell sideways or dropping to the asphalt), as round 21's; a hot core
@@ -193,7 +232,7 @@ void main() {`)
           diffuseColor.a *= body * (1. - vStreak.y) * 1.3;
         }`);
     };
-    this.material.customProgramCacheKey = () => 'sora-tail-streaks-v8';
+    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real' : 'sora-tail-streaks-v8';
     this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity);
     this.mesh.name = 'Wet-road tail lamp streaks';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
@@ -215,7 +254,7 @@ void main() {`)
 
   /** Follow the visible cars; `wetness` (0-1) is the road's; each streak points from its lamp toward `camera`. */
   update(cars: readonly CarModel[], wetness: number, camera: THREE.Vector3): void {
-    this.material.opacity = THREE.MathUtils.clamp((wetness - .3) / .55, 0, 1) * .85;
+    this.material.opacity = THREE.MathUtils.clamp((wetness - .3) / .55, 0, 1) * (this.real ? 1 : .85);
     let n = 0;
     if (this.material.opacity > 0) for (const car of cars) {
       if (!car.group.visible || n + 2 > this.mesh.instanceMatrix.count) continue;
@@ -225,6 +264,18 @@ void main() {`)
         // The streak's length runs along its local -Z: turn that toward the camera across the ground.
         this.turn.setFromAxisAngle(this.up, Math.atan2(this.lamp.x - camera.x, this.lamp.z - camera.z));
         const braking = (car.group.userData.tailLamp as { braking?: boolean } | undefined)?.braking === true;
+        if (this.real) {
+          // Round 26: brightness is the lamp's real radiance times the wet road's reflectance (the plane's height scale),
+          // less the share the pipeline's screen-space reflection already mirrors; faded as the lens turns away.
+          this.rear.set(0, 0, -1).applyQuaternion(car.group.quaternion);
+          const fade = tailFacingFade(this.rear.dot(this.toCamera.subVectors(camera, this.lamp).setY(0).normalize()));
+          const gain = realStreakGain(carLayerInputs.night, braking,
+            (car.group.userData.tailLamp as { smoked?: boolean } | undefined)?.smoked === true);
+          if (fade <= 0 || gain <= 0) continue;
+          this.reach.set((braking ? tailBrake.width : 1) * fade, gain, (braking ? tailBrake.length : 1) * (.55 + .45 * fade));
+          this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, this.reach));
+          continue;
+        }
         if (this.lookUniform.value > 0) {
           // Round 25: the rear lens's facing toward the camera fades the reflection; its brightness rides in the
           // flat plane's height scale (braking, a smoked lens).

@@ -1,0 +1,196 @@
+import * as THREE from 'three';
+import { REAL_LATE_LAYER } from './late';
+
+/**
+ * Rain you can see (round 26, LIGHT): falling drops in the space between things, as a photograph at about 1/60 s
+ * records them: each drop a fine streak along its motion RELATIVE TO THE CAMERA during the exposure (so the streaks lean
+ * with the wind and with the car's speed), as thin as the drop is (under a pixel far away, its energy kept by coverage),
+ * and only as bright as the light it scatters. A drop is lit by the lamps and shop fronts near it, most strongly when the
+ * light is BEHIND it (water drops scatter forward), so rain shows as bright streaks in front of lamps and lit shops and
+ * all but vanishes against the dark; a faint share of the sky's light keeps the nearest drops readable.
+ *
+ * World-anchored: every drop has a fixed seed in a box that wraps round a point ahead of the camera, three boxes for
+ * three depth bands (near, middle, far), so the rain parallaxes and streams past at speed instead of sliding with the
+ * lens. One instanced draw (two triangles a drop), additive into the HDR world before the tone map, depth tested.
+ * Splashes and ripples on the ground belong to ROAD; the head lamps' beams catch the rain here (as two of the lights).
+ *
+ * Cost: one draw, up to RAIN_DROPS instances (8 vertices of work each incl. the light loop over RAIN_LIGHTS), fragment
+ * work only on the streaks' few pixels.
+ */
+export const RAIN_DROPS = 3000;
+export const RAIN_LIGHTS = 16;
+/** The three bands' boxes (m): near streaks, the street's middle distance, the far rain in front of the towers. */
+const BANDS = [9, 26, 70] as const;
+const BAND_SHARE = [0.36, 0.38, 0.26] as const;
+
+export interface RainLight { position: THREE.Vector3; colour: THREE.Color; intensity: number }
+
+export class RealRain {
+  readonly mesh: THREE.Mesh;
+  private readonly geometry = new THREE.InstancedBufferGeometry();
+  private readonly lights = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector4());
+  private readonly colours = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector3());
+  readonly uniforms = {
+    rainCentre: { value: new THREE.Vector3() },
+    rainTime: { value: 0 },
+    rainFall: { value: new THREE.Vector3(0, -8.5, 0) },
+    rainCameraVelocity: { value: new THREE.Vector3() },
+    rainShutter: { value: 1 / 60 },
+    rainBox: { value: new THREE.Vector3(...BANDS) },
+    rainAmount: { value: 0 },
+    rainViewport: { value: new THREE.Vector2(1920, 1080) },
+    rainLights: { value: this.lights },
+    rainLightColours: { value: this.colours },
+    rainLightCount: { value: 0 },
+    rainAmbient: { value: new THREE.Color() },
+    rainFog: { value: 0 },
+    rainGain: { value: 1 },
+    rainWidth: { value: 0.003 },
+  };
+  private readonly lastCamera = new THREE.Vector3(NaN, NaN, NaN);
+  private readonly velocity = new THREE.Vector3();
+  private readonly forward = new THREE.Vector3();
+  private readonly scratch = new THREE.Vector3();
+
+  constructor() {
+    const seeds = new Float32Array(RAIN_DROPS * 4);
+    let k = 0;
+    for (let band = 0; band < BANDS.length; band++) {
+      const count = Math.round(RAIN_DROPS * BAND_SHARE[band]!);
+      for (let i = 0; i < count && k < RAIN_DROPS; i++, k++) {
+        // Low-discrepancy seeds (R3 sequence) fill each box evenly, no clumps.
+        const n = k + 1;
+        seeds[k * 4] = (0.5 + n * 0.8191725134) % 1;
+        seeds[k * 4 + 1] = (0.5 + n * 0.6710436067) % 1;
+        seeds[k * 4 + 2] = (0.5 + n * 0.5497004779) % 1;
+        seeds[k * 4 + 3] = band + ((n * 0.7548776662) % 1) * 0.999;
+      }
+    }
+    // A quad per drop: x across the streak (-1, 1), y along it (0 head, 1 tail).
+    this.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
+    this.geometry.setIndex([0, 2, 1, 1, 2, 3]);
+    this.geometry.setAttribute('rainSeed', new THREE.InstancedBufferAttribute(seeds, 4));
+    this.geometry.instanceCount = k;
+    const material = new THREE.ShaderMaterial({
+      name: 'Real rain', uniforms: this.uniforms,
+      transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
+      vertexShader: /* glsl */ `
+        attribute vec4 rainSeed;
+        uniform vec3 rainCentre, rainFall, rainCameraVelocity, rainBox;
+        uniform float rainTime, rainShutter, rainAmount, rainFog, rainGain, rainWidth;
+        uniform vec2 rainViewport;
+        uniform vec4 rainLights[${RAIN_LIGHTS}];
+        uniform vec3 rainLightColours[${RAIN_LIGHTS}];
+        uniform int rainLightCount;
+        uniform vec3 rainAmbient;
+        varying vec3 vLight;
+        varying float vSide;
+        void main() {
+          int band = int(rainSeed.w);
+          float box = band == 0 ? rainBox.x : band == 1 ? rainBox.y : rainBox.z;
+          float jitter = fract(rainSeed.w);
+          // Rain rate: drops beyond the amount are not drawn (collapsed off screen).
+          if (jitter > rainAmount) { gl_Position = vec4(2., 2., 2., 1.); vLight = vec3(0.); vSide = 0.; return; }
+          // Each drop falls at its own speed (terminal velocity 6-9 m/s for 1-3 mm drops).
+          vec3 fall = rainFall * (.8 + .35 * fract(jitter * 7.31));
+          vec3 seeded = rainSeed.xyz * box + fall * rainTime;
+          vec3 world = rainCentre + mod(seeded - rainCentre, box) - .5 * box;
+          // The streak: where the drop is and where it was, relative to the camera, during the exposure.
+          vec3 relative = fall - rainCameraVelocity;
+          vec4 head = projectionMatrix * viewMatrix * vec4(world, 1.);
+          vec4 tail = projectionMatrix * viewMatrix * vec4(world - relative * rainShutter, 1.);
+          float distance = -(viewMatrix * vec4(world, 1.)).z;
+          if (head.w < .3 || tail.w < .3 || distance < .35) { gl_Position = vec4(2., 2., 2., 1.); vLight = vec3(0.); vSide = 0.; return; }
+          vec2 halfView = rainViewport * .5;
+          vec2 sh = head.xy / head.w * halfView, st = tail.xy / tail.w * halfView;
+          vec2 along = sh - st;
+          float streak = max(length(along), 1.);
+          vec2 dir = streak > 1. ? along / streak : vec2(0., 1.);
+          vec2 across = vec2(-dir.y, dir.x);
+          // The drop's true width in pixels; drawn at least a pixel wide with its light thinned to keep the energy.
+          float pixelsPerMetre = halfView.y * projectionMatrix[1][1] / distance;
+          float width = rainWidth * pixelsPerMetre;
+          float coverage = clamp(width, .03, 1.);
+          vec4 clip = position.y < .5 ? head : tail;
+          // Half a pixel past each end, so a short streak is still a dot.
+          vec2 pad = dir * (position.y < .5 ? .5 : -.5);
+          clip.xy += (across * position.x * max(width, 1.) * .5 + pad) / halfView * clip.w;
+          gl_Position = clip;
+          vSide = position.x;
+          // Light the drop: every light near it, inverse square, scattered forward (Henyey-Greenstein, g .7) when the
+          // light stands behind the drop as the camera sees it, a little all round.
+          vec3 view = normalize(world - cameraPosition), light = vec3(0.);
+          for (int i = 0; i < ${RAIN_LIGHTS}; i++) {
+            if (i >= rainLightCount) break;
+            vec3 to = rainLights[i].xyz - world;
+            float d2 = max(dot(to, to), .25);
+            float c = dot(to * inversesqrt(d2), view);
+            float phase = .0406 / pow(1.49 - 1.4 * c, 1.5);
+            light += rainLightColours[i] * (rainLights[i].w / d2 * (phase + .02));
+          }
+          // The exposure spreads the drop's light along its streak: a fast streak is fainter per pixel.
+          float dwell = clamp(max(width, .35) * 3. / streak, .04, 1.);
+          float air = exp(-pow(rainFog * distance, 2.));
+          float near = smoothstep(.35, 1.2, distance);
+          vLight = (light + rainAmbient) * rainGain * coverage * dwell * air * near;
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec3 vLight;
+        varying float vSide;
+        void main() {
+          // A soft cross-section (no hard white line).
+          float profile = 1. - smoothstep(.2, 1., abs(vSide));
+          gl_FragColor = vec4(vLight * profile, 1.);
+        }`,
+    });
+    this.mesh = new THREE.Mesh(this.geometry, material);
+    this.mesh.name = 'Real rain';
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 20;
+    this.mesh.visible = false;
+    // Drawn by the pipeline after the world's anti-aliasing and reflections (no ghosts, never mirrored twice), depth
+    // tested against the world and the cars (real/late.ts).
+    this.mesh.layers.set(REAL_LATE_LAYER);
+  }
+
+  /**
+   * This frame's rain. `amount` 0..1 (0 hides it), `wind` the world wind (m/s, horizontal), the lights near the camera
+   * (lamp lenses, shop fronts, head lamps: colour times intensity in cd), the ambient light a drop scatters from the sky
+   * and the fog density. `still` freezes the fall (reduced motion); `reset` forgets the camera's last position (a cut).
+   */
+  update(camera: THREE.PerspectiveCamera, width: number, height: number, time: number, dt: number, amount: number, wind: THREE.Vector3,
+    lights: readonly RainLight[], ambient: THREE.Color, fogDensity: number, gain: number, still: boolean, reset: boolean): void {
+    this.mesh.visible = amount > 0.001;
+    if (!this.mesh.visible) { this.lastCamera.set(NaN, NaN, NaN); return; }
+    const u = this.uniforms;
+    // The camera's velocity, smoothed (the streaks lean with it); a cut or a still frame has none.
+    if (reset || still || !Number.isFinite(this.lastCamera.x) || !(dt > 0)) this.velocity.set(0, 0, 0);
+    else {
+      const measured = this.scratch.subVectors(camera.position, this.lastCamera).divideScalar(dt);
+      if (measured.length() > 120) measured.set(0, 0, 0);
+      this.velocity.lerp(measured, 1 - Math.exp(-dt * 12));
+    }
+    this.lastCamera.copy(camera.position);
+    u.rainCameraVelocity.value.copy(this.velocity);
+    camera.getWorldDirection(this.forward);
+    // The boxes wrap round a point ahead of the camera, so few drops are spent behind it.
+    u.rainCentre.value.copy(camera.position).addScaledVector(this.forward, BANDS[0] * 0.3);
+    u.rainTime.value = still ? 0 : time;
+    u.rainFall.value.set(wind.x, -8.2, wind.z);
+    u.rainAmount.value = Math.min(Math.max(amount, 0), 1);
+    u.rainViewport.value.set(width, height);
+    let count = 0;
+    for (const light of lights) {
+      if (count >= RAIN_LIGHTS || !(light.intensity > 0)) continue;
+      this.lights[count]!.set(light.position.x, light.position.y, light.position.z, light.intensity);
+      this.colours[count]!.set(light.colour.r, light.colour.g, light.colour.b);
+      count++;
+    }
+    u.rainLightCount.value = count;
+    u.rainAmbient.value.copy(ambient);
+    u.rainFog.value = fogDensity;
+    u.rainGain.value = gain;
+  }
+
+  dispose(): void { this.geometry.dispose(); (this.mesh.material as THREE.Material).dispose(); }
+}
