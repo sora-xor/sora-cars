@@ -33,10 +33,12 @@ float rcFresnel(float f0, float cosTheta) { float k = 1. - clamp(cosTheta, 0., 1
  * pixel in metres (per axis), `pattern` (WALL_PATTERN rounded), `sheet` (painted iron sheet), `world` (world position).
  * Out: `albedo` multiplier, `height` (m, for the bump), `rough` roughness, `gloss` (0-1, wet reflectivity), `glazed`,
  * `tilt` (each tile's or panel's own small lean off the wall's plane, along and up, in radians: no wall of glazed tile is
- * flat, so the lamps and the sky glow break on it tile by tile and its grid shows at night).
+ * flat, so the lamps and the sky glow break on it tile by tile and its grid shows at night), `jointMean` (the joints' share
+ * of the face, the mean `joint` filters to: the night fill's occlusion in the joints keeps the wall's mean by it) and
+ * `resolved` (1 where single tiles cover pixels, 0 where only their mean shows).
  */
 export const RC_FACADE_GLSL = /* glsl */ `
-struct RcFinish { float tone; float height; float rough; float gloss; float glazed; float joint; vec2 tilt; };
+struct RcFinish { float tone; float height; float rough; float gloss; float glazed; float joint; vec2 tilt; float jointMean; float resolved; };
 // Round 26 (rcOpt7.y, realCity.stucco): painted boards and precast panels weather by day as the period's walls do, in
 // broad stains and long runs down the face from the roof's edge and the ledges.
 float rcWeathered(vec2 m, vec3 world) {
@@ -45,7 +47,7 @@ float rcWeathered(vec2 m, vec3 world) {
   return 1. - rcOpt7.y * (.14 * smoothstep(.5, .85, stain) + .12 * smoothstep(.55, .9, runs));
 }
 RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float wet) {
-  RcFinish f = RcFinish(1., 0., .9, 0., 0., 0., vec2(0.));
+  RcFinish f = RcFinish(1., 0., .9, 0., 0., 0., vec2(0.), 0., 1.);
   // x: unit along; y: course height; z: stagger; w: joint width (m). Real sizes: 二丁掛け tile 227 x 60, brick 210 x 60,
   // cladding panels, 45 mm mosaic, lapped boards 210, sheet ribs 76 mm.
   vec4 unit = pattern < .5 ? vec4(0.) : pattern < 1.5 ? vec4(.235, .068, .5, .009) : pattern < 2.5 ? vec4(.22, .07, .5, .011)
@@ -73,6 +75,9 @@ RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float 
   float resolved = 1. - smoothstep(.25, .7, max(fw.x / max(unit.x, 1e-3), fw.y / max(unit.y, 1e-3)));
   float id = rcHash(vec2(floor(along), row) + floor(world.xz * .07));
   f.joint = joint;
+  float jmx = unit.x > 0. ? unit.w / unit.x : 0., jmy = unit.y > 0. ? unit.w / unit.y : 0.;
+  f.jointMean = jmx + jmy - jmx * jmy;
+  f.resolved = resolved;
   if (pattern < 2.5 || (pattern > 4.5 && pattern < 5.5)) {
     // Glazed tile or brick: each tile its own tone and glaze, recessed grey joints.
     bool brick = pattern > 1.5 && pattern < 2.5;

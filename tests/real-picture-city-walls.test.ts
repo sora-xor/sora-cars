@@ -6,6 +6,7 @@ import { buildLot, wallSpill } from '../src/game/three/period-city/buildings';
 import { CityMeshBuilder, WALL_LAMP_STRIDE, WINDOW_KIND, wallSpillReach, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import type { PeriodDistrict, PeriodLot, PeriodTypology } from '../src/game/three/period-city/layout';
 import { realCity, realWallLamps, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
+import { realLight } from '../src/game/three/real/light-state';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 
 // Round 26 (CITY, the coordinator's hero walls and daylight facades): real-picture-only changes to the period city's
@@ -143,9 +144,53 @@ test('the street\'s small lamps are listed for the walls round them in the real 
   assert.ok(shader.fragmentShader.includes('vec4 lamp = rcWallLamps[i];') && shader.fragmentShader.includes('rcOpt7.z'), 'the wall lamps on their switch');
 });
 
+test('the night fill takes the wall\'s relief as a hemisphere, the lit rooms light the wall round them, wet glaze mirrors the night', () => {
+  const shader: RealShader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+  realWallShader(shader, {
+    windows: { value: new THREE.Vector4() }, cityNight: { value: 1 }, windowLook: { value: new THREE.Vector3() }, upperGain: { value: 1 }, lobbyShare: { value: 1 },
+    lampHeads: { value: [] }, lampWash: { value: 1 }, groundLights: { value: 1 }, wallGi: { value: new THREE.Vector4() }, windowLitGlsl: 'float cityWindowLit(float s, float k) { return 1.; }',
+    shopLight: { value: new THREE.Vector4() }, shopRoom: { value: new THREE.Vector4() }, shopRoomFit: { value: new THREE.Vector3() }, shopRoomDay: { value: 1 }, signs: { value: 1 },
+  }, null);
+  const source = shader.fragmentShader;
+  // 1: the fill through the normals, flat with its switch off; a wall facing the street keeps the flat fill's mean.
+  assert.ok(source.includes('float rcFillK = 1.;') && source.includes('rcFillK = mix(1., rcHemi * rcOcc, rcOpt8.x);')
+    && source.includes('soraGiFill * soraGiLevel.y * rcOpt3.x * rcFillK'), 'the fill shaped on its switch');
+  const hemi = '(1.5 * (.5 + .5 * rcFillN.y) + .5 * (.5 + .5 * dot(rcFillN, rcToStreet))) * (1. / 1.2144)';
+  assert.ok(source.includes(hemi) && source.includes('normalize(rcStreet - vec3(0., .6, 0.))'), 'the hemisphere as checked here');
+  const toStreet = new THREE.Vector3(1, -.6, 0).normalize(), facing = new THREE.Vector3(1, 0, 0);
+  const at = (n: THREE.Vector3) => (1.5 * (.5 + .5 * n.y) + .5 * (.5 + .5 * n.dot(toStreet))) / 1.2144;
+  assert.ok(Math.abs(at(facing) - 1) < 1e-3, `a street-facing wall ${at(facing)}`);
+  assert.ok(at(new THREE.Vector3(0, 1, 0)) > 1.2 && at(new THREE.Vector3(0, -1, 0)) < .4 && at(new THREE.Vector3(0, 0, 1)) < .9, 'up brighter, down and along the street darker');
+  // Tilted up and down by the same angle (a joint's two lips), the two faces average to the flat face's fill.
+  const tilt = .3, up = at(new THREE.Vector3(Math.cos(tilt), Math.sin(tilt), 0)), down = at(new THREE.Vector3(Math.cos(tilt), -Math.sin(tilt), 0));
+  assert.ok(up > 1.1 && down < .9 && Math.abs((up + down) / 2 - at(facing)) < .02, `lips ${up} ${down}`);
+  assert.ok(source.includes('(1. - .45 * rcFin.joint) / (1. - .45 * rcFin.jointMean)') && source.includes('f.jointMean = jmx + jmy - jmx * jmy;'),
+    'the joints\' shade kept to their share of the face');
+  // 2: the rooms' spill on its switch, round 23's with it off.
+  assert.ok(source.includes('float rcSpillK = reach * reach * .2;') && source.includes('if (rcOpt8.y > 0.) {')
+    && source.includes('rcSpillK = rcOpt8.y * .6 * rcSoft') && source.includes('* rcSpillK * soraGiLevel.z'), 'the rooms\' spill on its switch');
+  // 3: the sheen on glazed tile only, at night only (LIGHT's night in rcSky.w).
+  assert.ok(source.includes('rcOpt8.z > 0. && rcFin.glazed > 0. && rcSheenNight > 0.') && source.includes('float rcSheenNight = clamp(rcSky.w * 2. - 1., 0., 1.);'),
+    'the sheen on glazed tile at night');
+  const saved = { haze: realLight.haze.clone(), night: realLight.night };
+  try {
+    realLight.haze.setRGB(.03, .04, .05); realLight.night = 1;
+    const sky = (shader.uniforms.rcSky as { value: THREE.Vector4 }).value;
+    assert.deepEqual([sky.x, sky.y, sky.z, sky.w].map(v => +v.toFixed(4)), [.03, .04, .05, 1]);
+    realLight.night = 0;
+    assert.equal((shader.uniforms.rcSky as { value: THREE.Vector4 }).value.w, 0, 'no sheen by day');
+  } finally { realLight.haze.copy(saved.haze); realLight.night = saved.night; }
+  configureReal('city', { fillShape: 0, roomSpill: 0, tileSheen: 0 });
+  try { assert.deepEqual((shader.uniforms.rcOpt8 as { value: THREE.Vector4 }).value.toArray().slice(0, 3), [0, 0, 0]); }
+  finally { configureReal('city', { fillShape: 1, roomSpill: 1, tileSheen: 1 }); }
+  assert.deepEqual((shader.uniforms.rcOpt8 as { value: THREE.Vector4 }).value.toArray().slice(0, 3), [1, 1, 1]);
+});
+
 test('round 26\'s city switches register with their defaults', () => {
   const defaults = realOptionDefaults().city!;
-  for (const key of ['wallSplash', 'tileTilt', 'windowBands', 'streetLights', 'litSpread', 'glassFaces', 'roofRails', 'sillStreaks', 'deepSills', 'spillReach', 'stucco', 'wallLamps'])
+  for (const key of ['wallSplash', 'tileTilt', 'windowBands', 'streetLights', 'litSpread', 'glassFaces', 'roofRails', 'sillStreaks', 'deepSills', 'spillReach', 'stucco', 'wallLamps',
+    'fillShape', 'roomSpill', 'tileSheen'])
     assert.ok(typeof defaults[key] === 'number', key);
   assert.equal(defaults.glassFaces, 2);
+  assert.equal(defaults.fillShape, 1); assert.equal(defaults.roomSpill, 1); assert.equal(defaults.tileSheen, 1);
 });
