@@ -87,8 +87,15 @@ export const pipelineOptions = realOptions('pipeline', {
   saturation: 1.1,
   /** Rays that miss on screen take the local street probe's light (1) or the scene's sky environment (0). */
   probe: 1,
+  /**
+   * The local probe (reflections.ts) renders one cube face every this many frames in the real picture (1: every frame,
+   * as the other pictures do): a six-face capture then takes 14 frames (.23 s) instead of 7.
+   */
+  probeEvery: 2,
   /** Red radiance above which (and 4x its green and blue) a traced car cell counts as a lit lens for lamp ownership. */
   lampRadiance: 0.6,
+  /** A traced car cell's light (largest channel, hue kept) eases off above `lensKnee` toward `lensCeiling`. */
+  lensKnee: 2, lensCeiling: 4,
   /** The trace mirrors the car layer's smooth radiance where it offers one (1) or its finished pixel colour (0). */
   carRadiance: 1,
   /** Debug view: 0 the picture, 1 gloss (HDR alpha), 2 the reflections alone, 3 ray results (green hit, red miss). */
@@ -180,7 +187,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     rayCameraWorld: { value: rayCameraWorld }, envRotation: { value: envRotation }, envIntensity: { value: 1 },
     hasEnv: { value: 0 }, skyFallback: { value: skyFallback }, maxDistance: { value: 90 }, steps: { value: 28 },
     skyDistance: { value: 1e9 }, cubeUvSize: { value: cubeUvSize(256, new THREE.Vector3()) },
-    probePosition: { value: new THREE.Vector3() }, probeRadius: { value: 0 }, lampRadiance: { value: 0.6 },
+    probePosition: { value: new THREE.Vector3() }, probeRadius: { value: 0 }, lampRadiance: { value: 0.6 }, carCeiling: { value: new THREE.Vector2(2, 4) },
   };
   let slopeVersion = -1;
   const reflect = fullscreenMaterial('SORA real reflections', reflectFragment(realGroundSlope().glsl), reflectUniforms);
@@ -296,11 +303,34 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   temporal.uniforms.outputSize!.value = outputSize;
 
   // The cars must cast into the world: three draws shadow maps only inside a top-level render (its light state exists
-  // only there), so a render with the cars visible through a camera that sees nothing (a 1 x 1 frustum 10,000 km
-  // ahead, the main camera's layers) updates them; the world pass and the car layer then reuse them.
+  // only there), so a render through a camera that sees nothing (a 1 x 1 frustum 10,000 km ahead, the main camera's
+  // layers) updates them with the cars visible; the world pass and the car layer then reuse them. That render is of an
+  // EMPTY scene, its shadow-map call handed the world's scene and its shadow-casting lights (found by a traversal once
+  // a scene, checked for visibility and layers each frame): walking the whole world for a camera that sees nothing cost
+  // 0.8 ms of CPU a frame in the moving replay (output/r26/perf/pipe-cpu-h.txt), the shadow maps themselves 0.9.
   const shadowTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false });
   const shadowCamera = new THREE.OrthographicCamera(-1e-3, 1e-3, 1e-3, -1e-3, 1e7, 1e7 + 1);
   shadowCamera.matrixWorldAutoUpdate = false;
+  const shadowScene = new THREE.Scene();
+  shadowScene.matrixWorldAutoUpdate = false;
+  let castersOf: THREE.Scene | null = null, castersAge = 0;
+  const allCasters: THREE.Light[] = [], casters: THREE.Light[] = [];
+  function shadowLights(scene: THREE.Scene, mask: number): THREE.Light[] {
+    // A light added later is found within two seconds (the world adds none after it loads: the key light alone casts).
+    if (castersOf !== scene || ++castersAge > 120) {
+      allCasters.length = 0;
+      scene.traverse(object => { if ((object as THREE.Light).isLight && object.castShadow) allCasters.push(object as THREE.Light); });
+      castersOf = scene; castersAge = 0;
+    }
+    casters.length = 0;
+    for (const light of allCasters) {
+      if (!light.castShadow || (light.layers.mask & mask) === 0) continue;
+      let shown: THREE.Object3D | null = light;
+      while (shown && shown !== scene && shown.visible) shown = shown.parent;
+      if (shown === scene && scene.visible) casters.push(light);
+    }
+    return casters;
+  }
   function renderShadows(scene: THREE.Scene, camera: THREE.Camera): boolean {
     const shadows = renderer.shadowMap;
     if (!shadows.enabled || !(shadows.autoUpdate || shadows.needsUpdate)) return false;
@@ -308,8 +338,13 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       shadowCamera.layers.mask = camera.layers.mask;
       shadowCamera.matrixWorld.copy(camera.matrixWorld);
       shadowCamera.matrixWorldInverse.copy(camera.matrixWorldInverse);
-      renderer.setRenderTarget(shadowTarget);
-      renderer.render(scene, shadowCamera);
+      const lights = shadowLights(scene, camera.layers.mask);
+      const draw = shadows.render;
+      shadows.render = function (_lights, _scene, shadowView) { draw.call(this, lights, scene, shadowView); };
+      try {
+        renderer.setRenderTarget(shadowTarget);
+        renderer.render(shadowScene, shadowCamera);
+      } finally { shadows.render = draw; }
     }
     return true;
   }
@@ -474,6 +509,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       rayCameraWorld.copy(perspective.matrixWorld);
       reflectUniforms.maxDistance!.value = pipelineOptions.ssrDistance;
       reflectUniforms.lampRadiance!.value = Math.max(0, pipelineOptions.lampRadiance);
+      const knee = Math.max(0, pipelineOptions.lensKnee);
+      (reflectUniforms.carCeiling!.value as THREE.Vector2).set(knee, Math.max(knee + 1e-3, pipelineOptions.lensCeiling));
       reflectUniforms.steps!.value = Math.round(THREE.MathUtils.clamp(Math.min(pipelineOptions.ssrSteps, rung.ssrSteps), 4, 64));
       reflectUniforms.skyDistance!.value = (perspective.far ?? 1e9) * SKY_DISTANCE_SHARE;
       fullscreen.draw(renderer, reflect, reflected);
