@@ -6905,3 +6905,20 @@ The user asked for Opus 5.5 (xhigh) agents and Codex gpt-6.2-astra (ultra) to im
 Checks: the type check and the production build pass. The unit suite passes 1100 of 1102 before the last merge; the palette's input list has since been fixed, and the native-source check fails only in a worktree path. Final sheets, BEFORE (master) | AFTER | TARGET, are in `output/dec05/final/sheets-merged-db233af0-base/`.
 
 Not merged into master and not pushed: both wait for the owner.
+
+## December 8, 2026 · Round 26: the real picture, a photographed world with pixel-art cars
+
+The user asked for Opus 5.5 (xhigh) and Codex gpt-6.2-astra (ultra) agents to make the race look photorealistic with the pixel-art cars kept on purpose, like a rainy Tokyo night screenshot they attached, and to make it fast; Unreal 5.9 Preview 2 was the fallback if three.js could not do it. It could. The round adds a third race picture, `real`, beside `pixel` (still the default) and `clean`, on three.js and WebGL 2. Six leads (pipeline, cars, road, city, light, nature) each had a worktree; everything is merged on `claude/r26-integrate`. See [real-picture.md](docs/real-picture.md).
+
+- **The frame:** an HDR world, the cars and street people drawn as whole pixel-art cells and composited over it, traced reflections on wet ground, a late layer for rain, spray and lamp glow, bloom, and a film grade with clumped grain. A quality ladder holds 60 Hz on slower GPUs.
+- **Night rain:** near-black wet asphalt with rain rings and glints, lamp columns broken by the water film, deep-red tail-lamp tracks, dark glass with rain beads on the cars, lit rooms behind windows, photographed shop fronts, lamp-lit crowns and dusky blossom.
+- **Daylight:** a physical sky with clouds and ozone, sun shadows from scenery through a cached static map, the street canyon's share of sky, haze toward the sun, true-size leaves and denser forest. It reads as a good game picture, not yet as a photograph; ambient occlusion cost 2.4–3.0 ms and was dropped.
+- **Speed (M4 Max, 1080p, paired in-page frames):** a 100 km/h night drive through Tokyo in the rain has a GPU median of 7.9 ms (p95 15.5 ms) and a CPU median of 3.8 ms. Standing at the same night spot the real picture takes 8.3–9.1 ms and the pixel picture 13.4–14.0 ms. The target was about 8 ms.
+- **Old pictures:** pixel and clean are unchanged (0.00–0.01% of pixels against the round's baseline at three Tokyo spots). A picture change across real builds a fresh world, and a proof script fails on any draw, program, uniform or shader-source difference from a fresh load.
+- **Art:** 17 new files under `public/assets/r26/` (shop fronts, rooms, mannequins, road covers, leaves, bark, rock, far canopy). No approved art is replaced.
+- **Review:** Codex critiqued and reviewed the first half of the round; its quota ran out on December 7, so the second critique and the final code review were done by independent Opus 5.5 agents. The final review found no high-severity defect. Its findings #1–#7 and #12 are fixed with tests that fail before each fix; #8–#11 are listed in the doc for the owner.
+- **Not done:** glass-walled offices beside the Tokyo start, a hot core in the tail-lamp tracks, a cap on the far lamp halos, and sun shadows within their 0.3 ms budget (they cost 0.7–0.9 ms).
+
+Checks: the type check passes. The unit suite passes 1258 of 1259; the native-source check fails only in a worktree path. Final sheets, BEFORE (pixel) | AFTER (real) | TARGET, are `output/r26/hero/m9/sheet-final-night.png` and `output/r26/hero/m9-day/sheet-final-day.png`.
+
+Not merged into master and not pushed: both wait for the owner, as does making `real` the default picture.
