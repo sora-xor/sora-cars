@@ -32,12 +32,13 @@ const BAND_AHEAD = 0.42;
 export const LIGHT_BOXES = 12;
 /**
  * The rain's density in drawn-drop terms (1.5 mm drops per cubic metre), and the most drops one drawn streak may stand
- * for (the middle and far bands reach it; beyond it the rain is the haze's). A 25 mm/h downpour (Marshall-Palmer) takes
+ * for (the far band reaches it; beyond it the rain is the haze's; at 60 the middle band, the rain across the frame, drew
+ * a sixth of its drops' light). A 25 mm/h downpour (Marshall-Palmer) takes
  * about 2e-3 of a beam per metre, some 500 of these drops' cross-sections; 50 is a steady rain's tenth of that, the rest
  * left to the haze, so the near streaks and the drizzle in the lights read as the photograph's bright strokes (5 drew
  * them a tenth as bright, all but invisible away from the lamps).
  */
-export const RAIN_DENSITY = 50, RAIN_REPRESENTATION_CAP = 60;
+export const RAIN_DENSITY = 50, RAIN_REPRESENTATION_CAP = 400;
 /**
  * The exposure the streaks are drawn with (s). A press photographer's 1/250 s freezes heavy rain into many short bright
  * strokes (the target); 1/90 s drew few long thin lines. The drop's light is the same either way (coverage): shorter

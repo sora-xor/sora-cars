@@ -404,7 +404,9 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     fillSky: key.fillSky, fillGround: key.fillGround,
     // An overcast deck lights everything evenly: the fill rises as the key falls under it (by day).
     fillIntensity: key.fill * (1 + 1.2 * cloud * (1 - night)),
-    skyGain: key.skyGain, overcast: key.overcast, cityGlow: key.cityGlow,
+    // Under the moon (until the sky turns, MOON_UNTIL) the sky is the night's: the dusk's gain belongs to the set sun's
+    // twilight (Kyoto's blue hour at daylight .22 drew a moonlit sky as bright as day).
+    skyGain: moon ? nightKey.skyGain : key.skyGain, overcast: key.overcast, cityGlow: key.cityGlow,
     environment: 1,
     fogColour: [0, 0, 0], fogDensity, mist,
     lampColour: lampColour(key.lamp), lampIntensity: key.lampIntensity * lampsOn,
