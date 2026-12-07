@@ -74,3 +74,54 @@ test('street trees: the lamps nearest ahead light the crowns, fading in from the
   updateRealNature(3, camera, lamps, new THREE.Color(1, 1, 1), 0, 0);
   assert.equal(natureUniforms.natureLampLevel.value, 0, 'no lamp light by day');
 });
+
+test('trees: bark faces outward (its winding agrees with its normals), at every level and for every kind', () => {
+  for (const species of [...STREET_SPECIES, 'oak', 'beech', 'maple', 'sugi'] as const) for (const level of [0, 1, 2] as const) {
+    const { bark } = buildStreetTree(species, 11, level);
+    const position = bark.getAttribute('position'), normal = bark.getAttribute('normal'), index = bark.index!;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), face = new THREE.Vector3();
+    let agree = 0, total = 0;
+    for (let i = 0; i < index.count; i += 3) {
+      const [ia, ib, ic] = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+      a.fromBufferAttribute(position, ia); b.fromBufferAttribute(position, ib); c.fromBufferAttribute(position, ic);
+      face.subVectors(b, a).cross(c.clone().sub(a));
+      if (face.lengthSq() < 1e-12) continue;
+      n.fromBufferAttribute(normal, ia).add(new THREE.Vector3().fromBufferAttribute(normal, ib)).add(new THREE.Vector3().fromBufferAttribute(normal, ic));
+      total++; if (face.dot(n) > 0) agree++;
+    }
+    assert.ok(total > 0 && agree / total > .97, `${species} level ${level}: ${agree}/${total} faces outward`);
+  }
+});
+
+test('trees: a coarser level grows the same tree (its cards sit where the nearest level\'s first cards do)', () => {
+  const centres = (g: THREE.BufferGeometry) => {
+    const p = g.getAttribute('position'), out: THREE.Vector3[] = [];
+    for (let i = 0; i + 3 < p.count; i += 4) {
+      const c = new THREE.Vector3();
+      for (let k = 0; k < 4; k++) c.add(new THREE.Vector3().fromBufferAttribute(p, i + k));
+      out.push(c.multiplyScalar(.25));
+    }
+    return out;
+  };
+  for (const species of ['keyaki', 'ginkgo', 'maple'] as const) {
+    const near = centres(buildStreetTree(species, 9, 0).leaves), mid = centres(buildStreetTree(species, 9, 1).leaves);
+    const shared = Math.min(near.length, mid.length);
+    let sum = 0;
+    for (let i = 0; i < shared; i++) sum += near[i]!.distanceTo(mid[i]!);
+    assert.ok(sum / shared < 1.2, `${species}: cards move ${(sum / shared).toFixed(2)} m on average between levels`);
+  }
+});
+
+test('trees: the lamps fade out toward the first lamp left out of the set (none switches on in one frame)', () => {
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 2, 0); camera.lookAt(0, 2, 10); camera.updateMatrixWorld();
+  // Seventeen lamps in a ring 30-31.6 m from the reference point: the sixteenth and the omitted seventeenth nearly tie.
+  const lamps = Array.from({ length: NATURE_LAMPS + 1 }, (_, i) => {
+    const a = i / (NATURE_LAMPS + 1) * Math.PI * 2, r = 30 + i * .1;
+    return new THREE.Vector3(Math.cos(a) * r, 6.6, 25 + Math.sin(a) * r);
+  });
+  updateRealNature(3, camera, lamps, new THREE.Color(1, 1, 1), 1, 0);
+  const slots = natureUniforms.natureLamps.value;
+  assert.ok(slots[NATURE_LAMPS - 1]!.w < .05, `the last member ${slots[NATURE_LAMPS - 1]!.w}`);
+  assert.ok(slots[0]!.w < natureOptions.lampGain! * .5, 'all close to the omitted one: all faded');
+});
