@@ -85,16 +85,30 @@ const crossingUniforms = {
 };
 crossingUniforms.soraRealCrossings.value.needsUpdate = true;
 
-/** The course's ladder crossings (梯子型, as Japan painted them before 1992) and their stop lines, by progress (m). */
+/** Where the diamond marks before a crossing lie (m along the traffic before its near edge) and their extent. */
+export const CROSSING_DIAMONDS = [30, 50] as const, DIAMOND_HALF = [.75, 2.5] as const;
+
+/**
+ * The course's ladder crossings (梯子型, as Japan painted them before 1992) and their stop lines, by progress (m).
+ * Row 0 of the table: per 16 m of the course, the crossing painted there; row 1: the crossing whose diamond marks
+ * (横断歩道あり, 30 and 50 m before it on each approach) lie there.
+ */
 export function setRealRoadCrossings(crossings: readonly number[]): void {
   const valid = crossings.filter(p => Number.isFinite(p) && p > -1e5);
-  const buckets = Math.max(1, Math.min(8192, Math.ceil((Math.max(0, ...valid) + 8) / CROSSING_BUCKET) + 1));
-  const data = new Float32Array(buckets).fill(-1e6);
+  const reach = CROSSING_DIAMONDS[1] + DIAMOND_HALF[1] + 6;
+  const buckets = Math.max(1, Math.min(8192, Math.ceil((Math.max(0, ...valid) + reach) / CROSSING_BUCKET) + 1));
+  const data = new Float32Array(buckets * 2).fill(-1e6);
+  const fill = (row: number, p: number, from: number, to: number) => {
+    for (let k = Math.max(0, Math.floor(from / CROSSING_BUCKET)); k <= Math.floor(to / CROSSING_BUCKET) && k < buckets; k++) data[row * buckets + k] = p;
+  };
   for (const p of valid) {
-    for (let k = Math.max(0, Math.floor((p - 2.5) / CROSSING_BUCKET)); k <= Math.floor((p + 6.5) / CROSSING_BUCKET) && k < buckets; k++) data[k] = p;
+    fill(0, p, p - 2.5, p + 6.5);
+    // Approaching on the left (toward +progress) before p; on the right (toward -progress) beyond its far rail at p + 4.
+    fill(1, p, p - reach + 6, p - CROSSING_DIAMONDS[0] + DIAMOND_HALF[1] + 1);
+    fill(1, p, p + 4 + CROSSING_DIAMONDS[0] - DIAMOND_HALF[1] - 1, p + 4 + reach - 6);
   }
   crossingUniforms.soraRealCrossings.value.dispose();
-  const texture = new THREE.DataTexture(data, buckets, 1, THREE.RedFormat, THREE.FloatType);
+  const texture = new THREE.DataTexture(data, buckets, 2, THREE.RedFormat, THREE.FloatType);
   texture.name = 'Real road crossings'; texture.needsUpdate = true;
   crossingUniforms.soraRealCrossings.value = texture;
   crossingUniforms.soraRealCrossingBuckets.value = buckets;
@@ -348,6 +362,22 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         }
       }
       sDivider *= 1. - sClear; sCentre *= 1. - sClear;
+      // Diamond marks (横断歩道あり): a lane-wide rhombus outline in each approaching lane, 30 and 50 m before it.
+      if (sBucket >= 0 && float(sBucket) < soraRealCrossingBuckets) {
+        float sDP = texelFetch(soraRealCrossings, ivec2(sBucket, 1), 0).r;
+        // Traffic keeps left: lateral > 0 runs toward +progress.
+        float sBefore = soraRealRoad.x > 0. ? sDP - sAlong : sAlong - (sDP + 4.);
+        float sV = sBefore - (sBefore < ${(CROSSING_DIAMONDS[0] + CROSSING_DIAMONDS[1]) / 2}. ? ${CROSSING_DIAMONDS[0]}. : ${CROSSING_DIAMONDS[1]}.);
+        float sU = sAcross - (sAcross < .5 * (sLane1 + sLane2) ? sLane1 : sLane2);
+        vec2 sAB = vec2(${DIAMOND_HALF[0]}, ${DIAMOND_HALF[1]});
+        if (abs(sV) < sAB.y + .3 && abs(sU) < sAB.x + .3) {
+          // Signed distance to the rhombus' sides (metres), its pixel footprint along their normal.
+          vec2 sNrm = normalize(vec2(1. / sAB.x, 1. / sAB.y));
+          float sD = (abs(sU) / sAB.x + abs(sV) / sAB.y - 1.) / length(vec2(1. / sAB.x, 1. / sAB.y));
+          float sDF = sNrm.x * sFx + sNrm.y * sFy;
+          sDivider = max(sDivider, soraRealBand(sD, -.2, 0., sDF));
+        }
+      }
       float sPaint = max(max(sEdgeLine, sDivider), sZebra), sYellow = sCentre;
       vec3 sPaintColour = vec3(.62, .61, .58);
       // The wear and tone noise only where there is paint (most of the road has none).
