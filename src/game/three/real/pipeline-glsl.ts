@@ -146,6 +146,7 @@ uniform vec2 depthJitter;
 uniform vec2 projection;
 uniform vec2 outputSize;
 uniform vec2 traceSize;
+uniform float carRadianceOn;
 out vec4 fragColor;
 void main() {
   // Trace texel centres are the march's convention (uv = fragment / trace size; odd output sizes included).
@@ -164,7 +165,7 @@ void main() {
 #ifdef CAR_LAYER_RADIANCE
   // CARS: the road mirrors the cars' pre-quantization radiance (smooth body light, the lamps' real HDR red).
   vec4 carRadiance = carLayerRadianceAt(carPx, worldZ);
-  if (carRadiance.a > 0.0) radiance = carRadiance.rgb;
+  if (carRadiance.a > 0.0 && carRadianceOn > 0.5) radiance = carRadiance.rgb;
 #endif
   fragColor = vec4(radiance, carZ > 0.0 ? min(carZ, worldZ) : worldZ);
 }
