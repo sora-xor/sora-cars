@@ -31,10 +31,13 @@ const BAND_SHARE = [0.24, 0.28, 0.13, 0.35] as const;
 const BAND_AHEAD = 0.42;
 export const LIGHT_BOXES = 12;
 /**
- * The rain's density in drawn-drop terms (visible drops per cubic metre; heavy rain carries a few hundred of all sizes),
- * and the most drops one drawn streak may stand for (the middle and far bands reach it; beyond it the rain is the haze's).
+ * The rain's density in drawn-drop terms (1.5 mm drops per cubic metre), and the most drops one drawn streak may stand
+ * for (the middle and far bands reach it; beyond it the rain is the haze's). A 25 mm/h downpour (Marshall-Palmer) takes
+ * about 2e-3 of a beam per metre, some 500 of these drops' cross-sections; 50 is a steady rain's tenth of that, the rest
+ * left to the haze, so the near streaks and the drizzle in the lights read as the photograph's bright strokes (5 drew
+ * them a tenth as bright, all but invisible away from the lamps).
  */
-export const RAIN_DENSITY = 5, RAIN_REPRESENTATION_CAP = 60;
+export const RAIN_DENSITY = 50, RAIN_REPRESENTATION_CAP = 60;
 /**
  * The exposure the streaks are drawn with (s). A press photographer's 1/250 s freezes heavy rain into many short bright
  * strokes (the target); 1/90 s drew few long thin lines. The drop's light is the same either way (coverage): shorter
@@ -52,9 +55,13 @@ export function rainRepresentation(density = RAIN_DENSITY, drops = RAIN_DROPS): 
 
 /**
  * A light the rain catches: position, colour, intensity (cd) and its beam: `direction` (unit, where it shines) and
- * `cone` the cosine of its half-angle (-1 lights every direction). Drops outside the beam take nothing from it.
+ * `cone` the cosine of its half-angle (-1 lights every direction), and optionally a skirt round it: `skirt` its share of
+ * the intensity out to `outer` (cosine; a street lamp's skirt, street-pools.ts). Drops outside both take nothing.
  */
-export interface RainLight { position: THREE.Vector3; colour: THREE.Color; intensity: number; direction: THREE.Vector3; cone: number }
+export interface RainLight {
+  position: THREE.Vector3; colour: THREE.Color; intensity: number; direction: THREE.Vector3; cone: number;
+  skirt?: number; outer?: number;
+}
 
 export class RealRain {
   readonly mesh: THREE.Mesh;
@@ -62,6 +69,7 @@ export class RealRain {
   private readonly lights = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector4());
   private readonly colours = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector3());
   private readonly beams = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector4(0, -1, 0, -1));
+  private readonly skirts = Array.from({ length: RAIN_LIGHTS }, () => new THREE.Vector2(0, 1));
   readonly uniforms = {
     rainCentre: { value: new THREE.Vector3() },
     rainForward: { value: new THREE.Vector3(0, 0, -1) },
@@ -77,6 +85,7 @@ export class RealRain {
     rainLights: { value: this.lights },
     rainLightColours: { value: this.colours },
     rainLightBeams: { value: this.beams },
+    rainLightSkirts: { value: this.skirts },
     rainLightCount: { value: 0 },
     rainAmbient: { value: new THREE.Color() },
     rainFog: { value: 0 },
@@ -122,6 +131,7 @@ export class RealRain {
         uniform vec4 rainLights[${RAIN_LIGHTS}];
         uniform vec3 rainLightColours[${RAIN_LIGHTS}];
         uniform vec4 rainLightBeams[${RAIN_LIGHTS}];
+        uniform vec2 rainLightSkirts[${RAIN_LIGHTS}];
         uniform vec3 rainWind;
         uniform int rainLightCount;
         uniform vec3 rainAmbient;
@@ -133,7 +143,9 @@ export class RealRain {
           float jitter = fract(rainSeed.w);
           // The box's centre: ahead of the camera by its depth, or round its light (in the light's beam, half a box on).
           vec3 centre = rainCentre + rainForward * box * ${BAND_AHEAD.toFixed(2)};
-          int slot = int(fract(jitter * 13.71) * ${LIGHT_BOXES.toFixed(1)});
+          // The light a box drop belongs to: by instance, independent of the rain-rate gate below (at a light rain every
+          // light still gets its share).
+          int slot = gl_InstanceID % ${LIGHT_BOXES};
           if (band == 3) {
             if (slot >= rainBoxCount) { gl_Position = vec4(2., 2., 2., 1.); vLight = vec3(0.); vSide = 0.; return; }
             vec4 aim = rainLightBeams[slot];
@@ -156,8 +168,9 @@ export class RealRain {
           vec2 halfView = rainViewport * .5;
           vec2 sh = head.xy / head.w * halfView, st = tail.xy / tail.w * halfView;
           vec2 along = sh - st;
-          float streak = max(length(along), 1.);
-          vec2 dir = streak > 1. ? along / streak : vec2(0., 1.);
+          // The streak's own direction however short (a sub-pixel streak padded the wrong way collapsed to nothing).
+          float streak = length(along);
+          vec2 dir = streak > 1e-4 ? along / streak : vec2(0., -1.);
           vec2 across = vec2(-dir.y, dir.x);
           // The drop's true width in pixels; drawn at least a pixel wide with its light thinned to keep the energy.
           float pixelsPerMetre = halfView.y * projectionMatrix[1][1] / distance;
@@ -178,7 +191,9 @@ export class RealRain {
             vec3 l = to / max(d, 1e-3);
             // Inside the light's beam only (a head lamp lights nothing behind its housing).
             vec4 beam = rainLightBeams[i];
-            float inBeam = smoothstep(beam.w - .05, beam.w + .05, dot(-l, beam.xyz));
+            float along = dot(-l, beam.xyz);
+            vec2 skirt = rainLightSkirts[i];
+            float inBeam = max(smoothstep(beam.w - .05, beam.w + .05, along), skirt.x * smoothstep(skirt.y - .05, skirt.y + .05, along));
             float phase = .0406 / pow(1.49 - 1.4 * dot(l, view), 1.5);
             light += rainLightColours[i] * (rainLights[i].w / max(d * d, .25) * phase * inBeam);
           }
@@ -245,6 +260,7 @@ export class RealRain {
       this.lights[count]!.set(light.position.x, light.position.y, light.position.z, light.intensity);
       this.colours[count]!.set(light.colour.r, light.colour.g, light.colour.b);
       this.beams[count]!.set(light.direction.x, light.direction.y, light.direction.z, light.cone);
+      this.skirts[count]!.set(light.skirt ?? 0, light.outer ?? 1);
       count++;
     }
     u.rainLightCount.value = count;
