@@ -192,6 +192,8 @@ export interface PixelArtPass {
   setNight(night: number): void;
   /** Round 23: the share of the screen-space ambient fill the hour allows (0 .. 1, 1 by default; world.ts GI_FILL_NIGHT). */
   setGiFill(fill: number): void;
+  /** The frame governor's GI fade (0 .. 1, 1 the configured picture): scales the bounce live, no history touched. */
+  setGiFade(fade: number): void;
   /** Round 25 (atmosphere.ts): the painted sun's direction, the sky's horizon colours toward and away from it (display sRGB) and the hour's sun glow. */
   setAtmosphere(sun: THREE.Vector3, toward: THREE.Color, away: THREE.Color, glow: number): void;
   /** Round 25 second pass (finish-light.ts): the mood's daylight (0 night, .45 dusk, 1 dawn and day) for the value framing. */
@@ -684,6 +686,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       updateRoadColour();
     },
     setGiFill: value => gi.setFill(value),
+    setGiFade: value => gi.setFade(value),
     setAtmosphere: (sun, toward, away, glow) => atmosphere.setSky(sun, toward, away, glow),
     setDaylight: daylight => finishLight.setDaylight(daylight),
     setNight: value => {
@@ -844,7 +847,7 @@ function registerDebugHandle(pass: PixelArtPass) {
   (window as unknown as { __soraPixelArt?: unknown }).__soraPixelArt = {
     views: PIXEL_ART_DEBUG_VIEWS,
     setDebugView: pass.setDebugView, debugView: pass.debugView,
-    configure: pass.configure, options: pass.options,
+    configure: pass.configure, options: pass.options, setGiFade: pass.setGiFade,
     stageNames: pass.stageNames, grid: pass.grid, resetHistory: pass.resetHistory, moverBounds: pass.moverBounds,
     inspectViews: pass.inspectViews, scrollStep: pass.scrollStep, benchStages: pass.benchStages,
   };

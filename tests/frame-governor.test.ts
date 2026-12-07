@@ -241,3 +241,26 @@ test('a restart (a new course) begins at full quality', () => {
   governor.restart();
   assert.equal(governor.level, 0);
 });
+
+test('a step easing between its looks is judged on its own frames, not on the fade', () => {
+  // The step's frames are slow while it fades (its passes still run) and quick once it has settled.
+  let settlingUntil = -Infinity, now = 0;
+  const instants: boolean[] = [];
+  const step: GovernorStep = {
+    id: 'fade', change: 'fade',
+    apply: (_reduced, instant = false) => { instants.push(instant); if (!instant) settlingUntil = now + 2000; },
+    settling: () => now < settlingUntil,
+  };
+  const governor = createFrameGovernor([step]);
+  const interval = () => (governor.level === 0 || now < settlingUntil ? 25 : BUDGET);
+  const run = (ms: number) => { const end = now + ms; while (now < end) governor.frame(now += interval()); };
+  run(2600);
+  assert.equal(governor.level, 1, 'two slow windows step down');
+  run(1900);
+  assert.equal(governor.level, 1, 'slow frames during a two-second fade are not judged: the step is not given up');
+  run(3000);
+  assert.equal(governor.level, 1);
+  assert.equal(governor.state().reason, 'step helped', 'judged on the frames after the fade');
+  governor.setEnabled(false);
+  assert.deepEqual(instants, [false, true], 'a governed step eases; switching off restores at once');
+});

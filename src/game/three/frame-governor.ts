@@ -30,6 +30,8 @@
  *   `backoffMaxMs`); a long pause (a menu, a course load) resets both waits.
  * - An interval longer than `gapMs` (a pause, a hidden tab, loading) restarts
  *   the window, and runs of slow or good windows start again.
+ * - While a step eases between its looks (the GI step fades) no window is
+ *   judged: a step down is judged on its own frames, not on the fade.
  *
  * Off: ?governor=off for one visit, or setFrameGovernorEnabled(false), which
  * saves the choice under FRAME_GOVERNOR_KEY (a Settings row can call it).
@@ -176,12 +178,18 @@ export function governWindow(state: GovernorState, window: GovernorWindow, level
   return { ...current, slow: 0, slowSum: 0, calmSince: since };
 }
 
-/** A prepared quality change: `apply(true)` takes it, `apply(false)` restores the full picture. */
+/**
+ * A prepared quality change: `apply(true)` takes it, `apply(false)` restores the full picture. A step may ease between
+ * the two looks over a few frames (the GI step fades): `instant` (switching off, a forced level, a new course) asks
+ * for the end look at once, and while `settling` reports true no window is judged, so a step is judged on its own
+ * frames, not on the fade.
+ */
 export interface GovernorStep {
   readonly id: string;
   /** What the eye sees when this step is taken. */
   readonly change: string;
-  apply(reduced: boolean): void;
+  apply(reduced: boolean, instant?: boolean): void;
+  settling?(): boolean;
 }
 
 export interface GovernorSnapshot {
@@ -222,15 +230,19 @@ export function createFrameGovernor(steps: readonly GovernorStep[], options: { e
   const clampLevel = (level: number) => Math.max(0, Math.min(steps.length, Math.round(level)));
   const restartWindow = (now: number) => { windowStart = now; windowSum = 0; windowFrames = 0; };
   /** Steps are cumulative: level n takes the first n. Restore in reverse order. */
-  const move = (level: number) => {
+  const move = (level: number, instant: boolean) => {
     const target = clampLevel(level);
-    if (target > applied) for (let i = applied; i < target; i++) steps[i]!.apply(true);
-    else for (let i = applied - 1; i >= target; i--) steps[i]!.apply(false);
+    if (target > applied) for (let i = applied; i < target; i++) steps[i]!.apply(true, instant);
+    else for (let i = applied - 1; i >= target; i--) steps[i]!.apply(false, instant);
     applied = target;
   };
-  const apply = (level: number) => {
+  const apply = (level: number, instant = false) => {
     if (clampLevel(level) === applied) return;
-    move(level); changes++;
+    move(level, instant); changes++;
+  };
+  const settling = () => {
+    for (const step of steps) if (step.settling?.()) return true;
+    return false;
   };
   const reset = () => { state = initialGovernorState(tuning); last = NaN; };
 
@@ -247,6 +259,8 @@ export function createFrameGovernor(steps: readonly GovernorStep[], options: { e
         }
         last = now; restartWindow(now); return;
       }
+      // A step still easing between looks: its frames are not judged (active time still runs).
+      if (settling()) { last = now; restartWindow(now); return; }
       windowSum += now - last; windowFrames++; last = now;
       if (now - windowStart < tuning.windowMs || windowFrames < tuning.minFrames) return;
       lastWindow = { at: now - paused, frames: windowFrames, mean: windowSum / windowFrames };
@@ -259,16 +273,16 @@ export function createFrameGovernor(steps: readonly GovernorStep[], options: { e
     setEnabled(next) {
       if (next === enabled) return;
       enabled = next; forced = null;
-      reset(); apply(0);
+      reset(); apply(0, true);
     },
     force(level) {
       if (!enabled || (level !== null && !Number.isFinite(level))) return;
       forced = level === null ? null : clampLevel(level);
-      reset(); apply(forced ?? 0);
+      reset(); apply(forced ?? 0, true);
     },
     restart() {
       reset();
-      if (forced === null) apply(0);
+      if (forced === null) apply(0, true);
     },
     state() {
       return { enabled, forced, level: applied, steps: steps.slice(0, applied).map(step => step.id), capMs: state.capMs,

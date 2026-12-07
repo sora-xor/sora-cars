@@ -15,15 +15,19 @@ function fakePass() {
   const options = { sceneSamples: 4, giBounce: 1 };
   const kept: number[][] = [];
   const warmed: string[] = [];
+  /** Every configure and GI fade, in order, with the frame time they came at. */
+  const log: { at: number; configure?: Partial<typeof options>; fade?: number }[] = [];
+  const clock = { now: 0 };
   let grid = { artWidth: 835 };
   const pass = {
     options: () => ({ ...options }),
-    configure: (next: Partial<typeof options>) => { Object.assign(options, next); },
+    configure: (next: Partial<typeof options>) => { Object.assign(options, next); log.push({ at: clock.now, configure: { ...next } }); },
+    setGiFade: (fade: number) => { log.push({ at: clock.now, fade }); },
     keepSceneSamples: (samples: readonly number[]) => { kept.push([...samples]); },
     warmSwitches: () => { warmed.push(`${options.sceneSamples}/${options.giBounce} keeps ${kept.at(-1)?.join(',')}`); },
     grid: () => grid,
   };
-  return { pass: pass as unknown as PixelArtPass, options, kept, warmed, resize: () => { grid = { artWidth: 835 }; } };
+  return { pass: pass as unknown as PixelArtPass, options, kept, warmed, log, clock, resize: () => { grid = { artWidth: 835 }; } };
 }
 
 /** Drawn frames for `seconds` through begin, as the world calls it: 25 ms apart at full quality, 60 fps below. */
@@ -111,4 +115,58 @@ test('every step says what it changes', () => {
     .window.__soraFrameGovernor;
   assert.deepEqual([...handle.ladder], [...GOVERNOR_LADDER]);
   for (const id of GOVERNOR_LADDER) assert.ok(handle.changes[id]!.length > 80, id);
+});
+
+test('the GI step fades its light out and back in; its passes stop only at the dark end', () => {
+  const { pass, options, log, clock } = fakePass();
+  const race = createRaceGovernor(pass);
+  const kanda = {};
+  // MSAA saves nothing here and GI saves its full cost only once its stage is off (the fade still runs its passes).
+  const interval = () => (options.giBounce === 0 ? 1000 / 60 : 25);
+  let now = 0;
+  const drive = (ms: number) => { for (const end = now + ms; now < end; now += interval()) { clock.now = now; race.begin(now, kanda, 0); } };
+  drive(8000);
+  assert.equal(race.level, 2);
+  assert.equal(race.state().reason, 'step helped', 'the GI step is judged on the frames after its fade');
+  const off = log.findIndex(entry => entry.configure?.giBounce === 0);
+  const fadeOut = log.slice(0, off).filter(entry => entry.fade !== undefined && entry.fade < 1);
+  assert.ok(fadeOut.length >= 25, 'eased over many frames, not switched in one');
+  for (let i = 1; i < fadeOut.length; i++) assert.ok(fadeOut[i]!.fade! < fadeOut[i - 1]!.fade!, 'darkening steadily');
+  assert.ok(log[off]!.at - fadeOut[0]!.at >= 750, 'about 0.8 s');
+  assert.ok(fadeOut.at(-1)!.fade! < 0.01, 'no light left when the stage stops');
+  assert.equal(log.slice(0, off).filter(entry => entry.configure?.giBounce !== undefined).length, 0,
+    'no configure (and no history reset) during the fade');
+  // Ten seconds without a slow window: the level above is tried, the stage comes back with no light and fades it in.
+  const mark = log.length;
+  drive(11000);
+  const on = log.findIndex((entry, i) => i >= mark && entry.configure?.giBounce === 1);
+  assert.ok(on > 0, 'the level above is tried');
+  assert.equal(log[on - 1]!.fade, 0, 'back on with no light');
+  const fadeIn = log.slice(on + 1).filter(entry => entry.fade !== undefined);
+  const full = fadeIn.findIndex(entry => entry.fade === 1);
+  assert.ok(full >= 25, 'eased in');
+  for (let i = 1; i <= full; i++) assert.ok(fadeIn[i]!.fade! >= fadeIn[i - 1]!.fade!, 'brightening steadily');
+  assert.ok(fadeIn[full]!.at - log[on]!.at >= 750);
+});
+
+test('switching off, a forced level and a new course change the GI light at once', () => {
+  const { pass, options, log } = fakePass();
+  const race = createRaceGovernor(pass);
+  race.force(2);
+  assert.deepEqual(options, { sceneSamples: 0, giBounce: 0 }, 'forced: the end look at once');
+  race.setEnabled(false);
+  assert.deepEqual(options, { sceneSamples: 4, giBounce: 1 });
+  assert.equal(log.filter(entry => entry.fade !== undefined).every(entry => entry.fade === 1), true, 'no fade');
+  race.setEnabled(true);
+  // Mid-fade, a new course restores the full light at once.
+  const kanda = {}, hakone = {};
+  let now = 0;
+  for (; now < 8000 && race.level < 2; now += 25) race.begin(now, kanda, 0);
+  for (const end = now + 300; now < end; now += 25) race.begin(now, kanda, 0);
+  assert.equal(race.level, 2);
+  assert.ok(log.at(-1)!.fade! > 0 && log.at(-1)!.fade! < 1 && options.giBounce === 1, 'fading out');
+  race.begin(now += 25, hakone, 0);
+  assert.equal(race.level, 0);
+  assert.deepEqual(options, { sceneSamples: 4, giBounce: 1 });
+  assert.equal(log.at(-1)!.fade ?? 1, 1, 'full light');
 });
