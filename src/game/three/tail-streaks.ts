@@ -488,7 +488,9 @@ void main() {`);
     this.glow.layers.set(REAL_LATE_LAYER);
     this.glow.count = 0; this.glow.frustumCulled = false; this.glow.visible = false;
     this.glow.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.add(this.glow);
+    // Only a real world carries it: the warm-up compiles every program in the scene, and the pixel and clean pictures
+    // must start with exactly the programs they had before the round (Codex review 1 #11).
+    if (this.real) this.mesh.add(this.glow);
   }
 
   /**
@@ -570,6 +572,7 @@ void main() {`);
     const real = isRealPicture();
     if (real !== this.real || (real && this.alpha !== carsOptions.streakAlpha > 0)) {
       this.real = real; this.applyPicture(); this.material.needsUpdate = true;
+      if (real && !this.glow.parent) this.mesh.add(this.glow);
     }
     // Round 26: the real picture lays its streaks at any wetness (a dry road keeps the lamp's short glow behind it;
     // the mirror track follows the wetness through tailWet, realStreakWet).

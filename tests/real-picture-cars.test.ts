@@ -283,3 +283,23 @@ test('the rear glass catches the nearby lamps at the real rig\'s intensity (Code
   // The lamps light the glass only: no pixel rim light on the bodies.
   assert.equal(LAYER_PIXEL_OPTIONS.carRimLamp, 0);
 });
+
+test('the tail-lamp glow joins the scene only in a real world: the old pictures warm up no program for it (Codex review 1 #11)', async () => {
+  const { TailStreaks } = await import('../src/game/three/tail-streaks');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  const before = getPicture();
+  try {
+    setPicture('pixel');
+    const old = new TailStreaks(4);
+    assert.equal(old.glow.parent, null, 'a pixel world: the glow is in no scene, so the warm-up never compiles it');
+    assert.equal(old.mesh.children.length, 0);
+    // A picture change inside one world (tests, tools) still gets its glow.
+    setPicture('real');
+    old.update([], 1, new THREE.Vector3());
+    assert.equal(old.glow.parent, old.mesh);
+    old.dispose();
+    const real = new TailStreaks(4);
+    assert.equal(real.glow.parent, real.mesh, 'a real world carries it from the start');
+    real.dispose();
+  } finally { setPicture(before); }
+});
