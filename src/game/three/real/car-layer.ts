@@ -3,7 +3,10 @@ import type { PixelArtGrid } from '../pixel-art/grid';
 import { createPixelArtPass, type PixelArtOptions, type PixelArtPass } from '../pixel-art/pass';
 import type { GroundEmitter } from '../pixel-art/surfaces';
 import { artTarget, stageMaterial, type PixelArtFrame, type PixelArtStage } from '../pixel-art/stages';
+import type { CarLayer as CarLayerContract, CarLayerModule, CarLayerOutput as CarLayerOutputContract } from './car-contract';
 import { CarContactShadows } from './car-shadows';
+import { realLight } from './frame';
+import { realSsrOn } from './gloss';
 import { realOptions } from './options';
 
 /**
@@ -30,16 +33,20 @@ import { realOptions } from './options';
  */
 
 export const CARS_DEFAULTS = {
-  /** Art rows on the output's short side; the cell is the nearest whole number of output pixels. */
-  gridRows: 345,
+  /**
+   * Art rows on the output's short side; the cell is the nearest whole number of output pixels. 470 (the pixel
+   * picture's density, Codex's measure of the target's car) over 345 (the target's apparent step): at 345 the plate's
+   * serial and the roof emblem fall below legibility (output/r26/cars/notes.md, the grid sheet).
+   */
+  gridRows: 470,
   /** Scene samples per cell along each axis (with 4x MSAA on the cars-only render). */
   supersample: 2,
   /** 1 holds the player's car on a fixed sub-cell phase: it moves across the screen in whole cells, never crawls. */
   snap: 1,
   /** Lamp radiance (scene-linear, before exposure) of a lit tail lens at night, under braking, and the share by day. */
-  lampTail: 6,
-  lampBrake: 22,
-  lampBulb: 2.2,
+  lampTail: 1.3,
+  lampBrake: 4.2,
+  lampBulb: 5,
   lampDay: .45,
   /** Exposure the cells are finished under; 0 follows renderer.toneMappingExposure. */
   exposure: 0,
@@ -50,11 +57,50 @@ export const CARS_DEFAULTS = {
   /** Darkest occlusion of the soft contact shadow under each car (car-shadows.ts), 0 off. */
   shadow: .7,
   /** Tail-lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, the road's reflectance toward a low
-   * camera, and the share the pipeline's screen-space reflections already carry (0 until they land). */
-  streaks: 1, streakReflect: .3, streakSsr: 0,
+   * camera, and how far to trust the pipeline's screen-space reflections to carry a lamp they can see (ssrLampCarry):
+   * 1 hands them every on-screen lamp big enough to trace, 0 keeps the analytic streak everywhere. */
+  streaks: 1, streakReflect: .3, streakSsr: 1,
+  /** Soft real spray from the rear tyres on wet roads (driving-effects.ts), its light at night and by day, and the tail
+   * lamps' red glow on it near the car (a share of the lamp radiance). */
+  spray: 1, sprayNight: .05, sprayDay: .55, sprayTail: .06,
 };
 export type CarsOptions = typeof CARS_DEFAULTS;
 export const carsOptions: CarsOptions = realOptions('cars', { ...CARS_DEFAULTS });
+/**
+ * The pipeline's live options (registered by real/pass.ts; empty until it does): the layer finishes its cells under
+ * the pipeline's own tone map (`tone`: 0 Neutral, 1 ACES, 2 AgX) and exposure (LIGHT's exposure x `exposure`), and
+ * inverts exactly that on export, so the frame's one tone map lands every car cell on its finished colour.
+ */
+const pipelineValues = realOptions('pipeline', {}) as Partial<Record<'tone' | 'exposure' | 'ssr', number>>;
+
+/** The pipeline's screen-space reflection strength this frame (0 off or no pipeline; gloss.ts's switch x its option). */
+export function realSsrStrength(): number {
+  return realSsrOn.value > 0 ? THREE.MathUtils.clamp(pipelineValues.ssr ?? 1, 0, 1) : 0;
+}
+
+/**
+ * How much of a lamp's mirror image on the wet road the pipeline's screen-space reflections already carry (0..1):
+ * they see the lamp only while it is on screen (with the trace's 5% edge fade) and big enough for the half-resolution
+ * march to land on it (`lampPixels`, the lens's height in output pixels: none under ~3, all from ~10). Pure.
+ */
+export function ssrLampCarry(lampPixels: number, ndcX: number, ndcY: number, ssr: number): number {
+  if (!(ssr > 0) || !Number.isFinite(lampPixels) || !Number.isFinite(ndcX) || !Number.isFinite(ndcY)) return 0;
+  const edge = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(ndcX), Math.abs(ndcY)), .9, 1);
+  return Math.min(1, ssr) * THREE.MathUtils.smoothstep(lampPixels, 3, 10) * edge;
+}
+
+/** The tone map (0 Neutral, 1 ACES, 2 AgX) and exposure the layer finishes under; pure apart from the live options. */
+export function layerToneAndExposure(rendererExposure: number, options: Pick<CarsOptions, 'exposure'> = carsOptions,
+  pipeline: Partial<Record<'tone' | 'exposure', number>> = pipelineValues, lightExposure = realLight().exposure): { tone: number; exposure: number } {
+  const tone = pipeline.tone === undefined ? 0 : Math.min(2, Math.max(0, Math.round(pipeline.tone)));
+  const exposure = options.exposure > 0 ? options.exposure
+    : pipeline.tone === undefined ? rendererExposure : lightExposure * (pipeline.exposure ?? 1);
+  return { tone, exposure: Number.isFinite(exposure) && exposure > 0 ? exposure : 1 };
+}
+const TONE_NAMES = ['neutral', 'aces', 'agx'] as const;
+
+/** Scene samples per art cell of the layer's render (the people's sprites sample their ladder by it). */
+export function carLayerSupersample(): number { return carLayerGrid(1, 1, 1, carsOptions.supersample).supersample; }
 
 /** The layer's art grid: a PixelArtGrid whose cells are `cell` output pixels square. */
 export interface CarLayerGrid extends PixelArtGrid { readonly cell: number }
@@ -113,6 +159,13 @@ export function lampRadiance(night: number, braking: number, options: Pick<CarsO
   return THREE.MathUtils.lerp(tail, Math.max(tail, Math.max(0, options.lampBrake) * THREE.MathUtils.lerp(.6, 1, n)), b);
 }
 
+/** The real spray's light (linear rgb on the mist) for the hour, into `out`; pure. */
+export function realSprayLight(night: number, out: THREE.Color, options: Pick<CarsOptions, 'sprayNight' | 'sprayDay'> = carsOptions): THREE.Color {
+  const n = THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
+  const level = THREE.MathUtils.lerp(Math.max(0, options.sprayDay), Math.max(0, options.sprayNight), n);
+  return out.setRGB(level * .95, level, level * 1.08);
+}
+
 /** World-side inputs of the layer, written by RaceWorld each frame while the real picture is on. */
 export const carLayerInputs = {
   /** 0 day .. 1 night (world.ts: 1 - dusk). */
@@ -123,6 +176,8 @@ export const carLayerInputs = {
   daylight: 0,
   /** The player's mover slot (the car the chase camera follows), -1 none. */
   player: 0,
+  /** The output height (px) the layer last drew for (a lamp's size on screen for ssrLampCarry). */
+  outputHeight: 0,
   /** Per mover slot: livery colour (sRGB hex) and braking 0/1. */
   colours: [] as string[],
   braking: [] as number[],
@@ -130,8 +185,8 @@ export const carLayerInputs = {
   emitters: [] as GroundEmitter[], emitterCount: 0,
 };
 
-/** What the pipeline composites, valid after `render` until the next call. */
-export interface CarLayerOutput {
+/** What the pipeline composites, valid after `render` until the next call (car-contract.ts plus the layer's extras). */
+export interface CarLayerOutput extends CarLayerOutputContract {
   readonly grid: CarLayerGrid;
   readonly color: THREE.Texture;
   readonly radiance: THREE.Texture;
@@ -141,16 +196,18 @@ export interface CarLayerOutput {
   readonly height: number;
 }
 
-export interface CarLayer {
+export interface CarLayer extends CarLayerContract {
   /** The cars (one group each, in mover-slot order). */
   setMovers(objects: readonly THREE.Object3D[]): void;
+  /** Further pixel-art inhabitants drawn with the cars (besides the scene's objects tagged `userData.pixelInhabitant`). */
+  setExtras(objects: readonly THREE.Object3D[]): void;
   /**
    * Hides the layer's objects for the world pass (the cars, and the pixel-art inhabitants: objects tagged
    * `userData.pixelInhabitant`, found in the scene by the layer's render); returns the restore.
    */
   hideForWorld(): () => void;
   /** Draws the layer for an output of width x height pixels from `camera` (unjittered). */
-  render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): CarLayerOutput | null;
+  render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): CarLayerOutput;
   prepare(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): Promise<void>;
   resetHistory(): void;
   /** The private pixel-art pass (inspection and A/B captures). */
@@ -178,6 +235,7 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
 /** GLSL for the export stage: the finished cell back to scene-linear HDR, lamps given real radiance. */
 const EXPORT_FRAGMENT = /* glsl */ `
 uniform float layerExposure;
+uniform int layerTone;           // the tone map the cells were finished under: 0 Neutral, 1 ACES, 2 AgX (three's curves)
 uniform vec4 layerLamp;          // x tail radiance, y brake radiance, z bulb gain, w 1 at night .. day share
 uniform vec4 layerBraking[2];    // per mover slot (8): braking 0/1
 uniform int layerGlassReach;
@@ -187,12 +245,49 @@ layout(location = 1) out vec4 outRadiance;
 layout(location = 2) out vec4 outDepth;
 vec3 layerLinear(vec3 c) { return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(vec3(.04045), c)); }
 /** Inverse of THREE.NeutralToneMapping (ignoring its slight highlight desaturation), as painted-sky.ts raceRadiance. */
-vec3 layerRadiance(vec3 display) {
-  vec3 color = min(layerLinear(max(display, vec3(0.))), vec3(.995));
+vec3 neutralInverse(vec3 color) {
+  color = min(color, vec3(.995));
   float peak = max(color.r, max(color.g, color.b));
   if (peak > .76) color *= (.0576 / (1. - peak) + .52) / peak;
   float floorLevel = min(color.r, min(color.g, color.b));
   color += floorLevel < .04 ? .4 * sqrt(floorLevel) - floorLevel : .04;
+  return color;
+}
+/** Inverse of THREE.ACESFilmicToneMapping (before its exposure): the output matrix, the RRT+ODT fit's quadratic, the input matrix. */
+vec3 acesInverse(vec3 color) {
+  const mat3 inputMat = mat3(vec3(.59719, .07600, .02840), vec3(.35458, .90834, .13383), vec3(.04823, .01566, .83777));
+  const mat3 outputMat = mat3(vec3(1.60475, -.10208, -.00327), vec3(-.53108, 1.10813, -.07276), vec3(-.07367, -.00605, 1.07602));
+  vec3 y = clamp(inverse(outputMat) * min(color, vec3(.995)), 0., 1.);
+  vec3 a = 1. - .983729 * y, b = .0245786 - .432951 * y, c = -(.000090537 + .238081 * y);
+  vec3 v = (-b + sqrt(max(b * b - 4. * a * c, vec3(0.)))) / (2. * a);
+  return max(inverse(inputMat) * v * .6, vec3(0.));
+}
+vec3 agxContrast(vec3 x) {
+  vec3 x2 = x * x, x4 = x2 * x2;
+  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + .4298 * x2 + .1191 * x - .00232;
+}
+/** Inverse of THREE.AgXToneMapping (before its exposure): matrices, gamma, the contrast curve by bisection, log2 range. */
+vec3 agxInverse(vec3 color) {
+  const mat3 rec2020ToSrgb = mat3(vec3(1.6605, -.1246, -.0182), vec3(-.5876, 1.1329, -.1006), vec3(-.0728, -.0083, 1.1187));
+  const mat3 srgbToRec2020 = mat3(vec3(.6274, .0691, .0164), vec3(.3293, .9195, .0880), vec3(.0433, .0113, .8956));
+  const mat3 inset = mat3(vec3(.856627153315983, .137318972929847, .11189821299995), vec3(.0951212405381588, .761241990602591, .0767994186031903),
+    vec3(.0482516061458583, .101439036467562, .811302368396859));
+  const mat3 outset = mat3(vec3(1.1271005818144368, -.1413297634984383, -.14132976349843826), vec3(-.11060664309660323, 1.157823702216272, -.11060664309660294),
+    vec3(-.016493938717834573, -.016493938717834257, 1.2519364065950405));
+  vec3 c = inverse(outset) * pow(max(inverse(rec2020ToSrgb) * clamp(color, 0., .995), vec3(0.)), vec3(1. / 2.2));
+  vec3 lo = vec3(0.), hi = vec3(1.);
+  for (int i = 0; i < 16; i++) {
+    vec3 mid = (lo + hi) * .5;
+    vec3 below = vec3(lessThan(agxContrast(mid), c));
+    lo = mix(lo, mid, below); hi = mix(mid, hi, below);
+  }
+  vec3 ev = (lo + hi) * .5 * (4.026069 + 12.47393) - 12.47393;
+  return max(inverse(srgbToRec2020) * (inverse(inset) * exp2(ev)), vec3(0.));
+}
+/** A finished cell's display colour back to scene-linear radiance at the layer's exposure. */
+vec3 layerRadiance(vec3 display) {
+  vec3 color = layerLinear(clamp(display, 0., 1.));
+  color = layerTone == 1 ? acesInverse(color) : layerTone == 2 ? agxInverse(color) : neutralInverse(color);
   return color / layerExposure;
 }
 float layerBrake(int id) {
@@ -231,11 +326,12 @@ void main() {
   if (id > 0 && depth <= 0.) depth = glassDepth(cell, id);
   if (id > 0 && artCarFeature(cell) == 1) {
     // A lit rear lens: the finished cell's colour decides what it is (red lens, warm bulb, dark housing, pale insert).
+    // The lens glows as bright as the finish drew it (lit tone #ec2427 full, the shade tone #a9141b about a third).
     float red = smoothstep(.3, .75, display.r) * smoothstep(1.8, 3.2, display.r / max(max(display.g, display.b), .04));
-    float bulb = smoothstep(.8, .95, display.r) * smoothstep(.5, .75, display.g);
+    float bulb = smoothstep(.8, .95, display.r) * smoothstep(.4, .6, display.g);
     float braking = layerBrake(id);
     float level = mix(layerLamp.x, max(layerLamp.x, layerLamp.y), braking) * layerLamp.w;
-    vec3 lens = vec3(1., .045, .03) * level;
+    vec3 lens = vec3(1., .045, .03) * level * pow(clamp(display.r / .925, 0., 1.2), 3.);
     vec3 hot = vec3(1., .42, .2) * level * layerLamp.z;
     radiance = mix(radiance, max(radiance, lens), red);
     radiance = mix(radiance, max(radiance, hot), bulb);
@@ -285,11 +381,11 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       return current && sameLayerGrid(current, next) ? current : (current = next);
     },
   });
-  pass.configure(LAYER_PIXEL_OPTIONS);
+  pass.configure({ ...LAYER_PIXEL_OPTIONS, toneMapping: 'neutral' });
 
   const output = artTarget(THREE.HalfFloatType, 'SORA real car layer', 3);
   const exportUniforms = {
-    layerExposure: { value: 1 },
+    layerExposure: { value: 1 }, layerTone: { value: 0 },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerGlassReach: { value: 40 },
@@ -313,10 +409,11 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   let movers: THREE.Object3D[] = [];
   /** The inhabitants the last plan found (tagged `userData.pixelInhabitant`), drawn in the layer while `inhabitants` is on. */
   let inhabitants: THREE.Object3D[] = [];
+  let extras: THREE.Object3D[] = [];
   let plan: THREE.Object3D[] | null = null;
   let planScene: THREE.Scene | null = null, planFrame = 0, planChildren = -1, planInhabitants = -1;
   let frames = 0;
-  const layerObjects = () => options.inhabitants > 0 ? [...movers, ...inhabitants] : movers;
+  const layerObjects = () => options.inhabitants > 0 ? [...movers, ...inhabitants, ...extras] : movers;
 
   const layerCamera = new THREE.PerspectiveCamera();
   layerCamera.matrixAutoUpdate = false;
@@ -371,12 +468,13 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   function draw(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number, compile: boolean): Promise<void> | null {
     const grid = carLayerGrid(width, height, options.gridRows, options.supersample);
     if (!current || !sameLayerGrid(current, grid)) current = grid;
+    carLayerInputs.outputHeight = height;
     placeCamera(camera, width, height, current);
     feedInputs();
     frames++;
     const withInhabitants = options.inhabitants > 0 ? 1 : 0;
     if (!plan || planScene !== scene || scene.children.length !== planChildren || withInhabitants !== planInhabitants || frames - planFrame > 30) {
-      const next = hidePlan(scene, movers, withInhabitants > 0);
+      const next = hidePlan(scene, withInhabitants ? [...movers, ...extras] : movers, withInhabitants > 0);
       plan = next.hide; inhabitants = next.inhabitants;
       planScene = scene; planChildren = scene.children.length; planFrame = frames; planInhabitants = withInhabitants;
     }
@@ -386,7 +484,12 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     const autoShadows = renderer.shadowMap.autoUpdate, shadowsNeeded = renderer.shadowMap.needsUpdate;
     const clearAlpha = renderer.getClearAlpha();
     renderer.getClearColor(savedClear);
-    exportUniforms.layerExposure.value = options.exposure > 0 ? options.exposure : renderer.toneMappingExposure;
+    const finish = layerToneAndExposure(renderer.toneMappingExposure);
+    exportUniforms.layerExposure.value = finish.exposure;
+    if (finish.tone !== exportUniforms.layerTone.value) {
+      exportUniforms.layerTone.value = finish.tone;
+      pass.configure({ toneMapping: TONE_NAMES[finish.tone] });
+    }
     const savedExposure = renderer.toneMappingExposure;
     let pending: Promise<void> | null = null;
     try {
@@ -406,9 +509,10 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     return pending;
   }
 
-  return {
+  const layer: CarLayer = {
     pass,
     setMovers(objects) { movers = [...objects]; pass.setMovers(objects); plan = null; },
+    setExtras(objects) { extras = [...objects]; plan = null; },
     hideForWorld() {
       shadows.setStrength(options.shadow);
       shadows.mesh.visible = options.shadow > 0;
@@ -418,10 +522,12 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       return () => { for (const object of hidden) object.visible = true; };
     },
     render(scene, camera, width, height, time) {
-      if (!(width > 0) || !(height > 0)) return null;
+      const w = Math.max(1, Math.round(width > 0 ? width : 1)), h = Math.max(1, Math.round(height > 0 ? height : 1));
       if (shadowScene !== scene) { shadowScene?.remove(shadows.mesh); scene.add(shadows.mesh); shadowScene = scene; }
-      draw(scene, camera, width, height, time, false);
-      return { grid: current!, color: output.textures[0]!, radiance: output.textures[1]!, depth: output.textures[2]!, width, height };
+      draw(scene, camera, w, h, time, false);
+      const grid = current!;
+      return { grid, cell: grid.cell, cellsWide: grid.artWidth, cellsHigh: grid.artHeight,
+        color: output.textures[0]!, radiance: output.textures[1]!, depth: output.textures[2]!, width: w, height: h };
     },
     async prepare(scene, camera, width, height, time) {
       await draw(scene, camera, width, height, time, true);
@@ -429,6 +535,9 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     resetHistory() { pass.resetHistory(); },
     dispose() { shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose(); },
   };
+  // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
+  if (typeof window !== 'undefined') (window as unknown as { __soraCarLayer?: unknown }).__soraCarLayer = { pass, options, layer, output };
+  return layer;
 }
 
 function sameLayerGrid(a: CarLayerGrid, b: CarLayerGrid): boolean {
@@ -442,6 +551,7 @@ function sameLayerGrid(a: CarLayerGrid, b: CarLayerGrid): boolean {
  * `world * (1 - a) + rgb`. `carLayerRadianceAt` is the smooth (pre-finish) radiance for reflection rays.
  */
 export const CAR_LAYER_GLSL = /* glsl */ `
+#define CAR_LAYER_RADIANCE 1
 uniform sampler2D carLayerColor;
 uniform sampler2D carLayerRadiance;
 uniform sampler2D carLayerDepth;
@@ -463,8 +573,8 @@ vec4 carLayerRadianceAt(vec2 fragCoord, float worldViewDepth) {
   float depth = texelFetch(carLayerDepth, cell, 0).r;
   return radiance.a > 0. && !(depth > worldViewDepth * 1.02 + .05) ? radiance : vec4(0.);
 }
-/** Positive view depth (m) of a layer cell, 0 where it is empty. */
-float carLayerDepthAt(vec2 fragCoord) { return texelFetch(carLayerDepth, carLayerCell(fragCoord), 0).r; }
+/** The car's (or inhabitant's) positive view distance along the camera axis (m) there, 0 where the layer is empty. */
+float carLayerDistanceAt(vec2 fragCoord) { return texelFetch(carLayerDepth, carLayerCell(fragCoord), 0).r; }
 `;
 
 /** Uniform objects for CAR_LAYER_GLSL. */
@@ -475,11 +585,19 @@ export function carLayerUniforms(): Record<string, THREE.IUniform> {
   };
 }
 
-/** Points CAR_LAYER_GLSL's uniforms at this frame's layer output. */
-export function bindCarLayer(uniforms: Record<string, THREE.IUniform>, out: CarLayerOutput): void {
+/**
+ * Adds (first call) and points CAR_LAYER_GLSL's uniforms at this frame's layer output. The grid's lift is measured
+ * against the output the layer was drawn for.
+ */
+export function bindCarLayer(uniforms: Record<string, THREE.IUniform>, out: CarLayerOutputContract): void {
+  if (!uniforms.carLayerGrid) Object.assign(uniforms, carLayerUniforms());
+  const layer = out as Partial<CarLayerOutput>;
   uniforms.carLayerColor!.value = out.color;
-  uniforms.carLayerRadiance!.value = out.radiance;
+  uniforms.carLayerRadiance!.value = layer.radiance ?? out.color;
   uniforms.carLayerDepth!.value = out.depth;
-  (uniforms.carLayerGrid!.value as THREE.Vector4).set(out.grid.cell, out.grid.artHeight * out.grid.cell - out.height,
-    out.grid.artWidth, out.grid.artHeight);
+  const lift = layer.height !== undefined ? out.cellsHigh * out.cell - layer.height : 0;
+  (uniforms.carLayerGrid!.value as THREE.Vector4).set(out.cell, lift, out.cellsWide, out.cellsHigh);
 }
+
+/** The module shape the real pipeline loads (car-contract.ts). */
+export const carLayerModule: CarLayerModule = { createCarLayer, CAR_LAYER_GLSL, bindCarLayer };

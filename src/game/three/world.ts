@@ -14,8 +14,8 @@ import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } fr
 import { createPixelArtPass } from './pixel-art/pass';
 import { publishRealFrame } from './real/frame';
 import { createRealPass } from './real/pass';
+import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
 import { lightOptions, RealLighting, realSpotLevel } from './real/light';
-import { carLayerInputs } from './real/car-layer';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
 import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -2223,6 +2223,7 @@ export class RaceWorld {
     if (reset) this.effects.reset();
     // Round 25 (cars): painted smoke and (carFxSpray) wet-road spray, fed the road's wetness.
     this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);
+    if (this.realActive) this.effects.setRealSpray(carsOptions.spray > 0, realSprayLight(1 - dusk, this.scratchColor), lampRadiance(1 - dusk, 0) * carsOptions.sprayTail);
     this.effects.update(cars.map((car, i) => {
       const cp = poseAt(course, car.p), heading = cp.heading + car.yaw;
       const contacts = (this.cars[i]?.group.userData.rearTyreContacts ?? [[0.7, 0, -1.13], [-0.7, 0, -1.13]]) as number[][];
@@ -2397,7 +2398,8 @@ export class RaceWorld {
     this.paintedSky.setArtCell(this.pixelArtActive ? this.artGridSupersample
       : Math.max(1, Math.round(Math.min(this.output.width, this.output.height) / 540)));
     this.tailStreaks.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
-    this.periodCity.setArtCell(this.pixelArtActive ? this.artGridSupersample : 0);
+    // Round 26: the real picture's people are drawn in the car layer, at its supersample per art cell (real/car-layer.ts).
+    this.periodCity.setArtCell(this.pixelArtActive ? this.artGridSupersample : this.realActive ? carLayerSupersample() : 0);
     this.tailStreaks.setPaint(this.pixelArtActive && this.pixelArt.wetPaintActive);
     this.tailStreaks.setFineWidth(this.pixelArtActive ? this.pixelArt.wetFineWidth : 0);
     // Round 25 (cars): the lens-wide reflections, aimed from this frame's camera (placed above); re-laid when the

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { CarModel } from './car';
 import { isRealPicture } from './graphics';
 import { pavingUniforms } from './paving-joints';
-import { carLayerInputs, carsOptions, lampRadiance } from './real/car-layer';
+import { carLayerInputs, carsOptions, lampRadiance, realSsrStrength, ssrLampCarry } from './real/car-layer';
+import { realFrame } from './real/frame';
 
 /**
  * Wet roads mirror the cars' tail lamps in long red streaks running from
@@ -53,14 +54,19 @@ export function tailFacingFade(facing: number): number {
 /**
  * Round 26 (the real picture): a tail lamp's reflection's peak radiance (scene-linear), the lamp's own radiance
  * (real/car-layer.ts lampRadiance) times the wet road's reflectance toward a low camera (`streakReflect`) and the
- * `streaks` gain, less the share the pipeline's screen-space reflections already carry (`streakSsr`, 0 until they
- * land: never both at full strength); a smoked lens is dimmer. Pure.
+ * `streaks` gain, less the share the pipeline's screen-space reflections already carry (`ssrCarry`, real/car-layer.ts
+ * ssrLampCarry, trusted by `streakSsr`): never both at full strength. A smoked lens is dimmer. Pure.
  */
 export function realStreakGain(night: number, braking: boolean, smoked: boolean,
-  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakSsr'> = carsOptions): number {
-  const share = Math.max(0, options.streaks) * Math.max(0, options.streakReflect) * (1 - THREE.MathUtils.clamp(options.streakSsr, 0, 1));
+  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakSsr'> = carsOptions,
+  ssrCarry = 0): number {
+  const carried = THREE.MathUtils.clamp((Number.isFinite(ssrCarry) ? ssrCarry : 0) * Math.max(0, options.streakSsr), 0, 1);
+  const share = Math.max(0, options.streaks) * Math.max(0, options.streakReflect) * (1 - carried);
   return lampRadiance(night, braking ? 1 : 0, options) * share * (smoked ? TAIL_REFLECT.smoked : 1);
 }
+
+/** Round 26: the rear lens's height above the road and its own height (m), for its place and size on screen. */
+const LENS_Y = .75, LENS_HEIGHT = .14;
 
 /**
  * Round 26: the real picture's streak, smooth (no art cells): a gaussian across the lens's width with a hot
@@ -68,14 +74,23 @@ export function realStreakGain(night: number, braking: boolean, smoked: boolean,
  * asphalt's waves) that brighten and dim it farther out. Its brightness rides in the plane's height scale.
  */
 const REAL_STREAK = /* glsl */ `{
-          float x = (vStreak.x - .5) * 2.;
+          // Road-fixed ripple bands (the wet asphalt's waves, ~.3 m deep): each band its own brightness and a small
+          // sideways shift, soft gaps between them; solid under the bumper, more broken toward the camera.
           float y = vStreak.y;
-          float across = exp(-x * x * 4.5);
-          float core = exp(-x * x * 26.) * (1. - smoothstep(0., .4, y));
-          float along = pow(max(1. - y / .92, 0.), 1.7) * smoothstep(0., .08, y);
-          float ripple = .6 * sin(dot(vStreakWorld, vec2(.83, 3.7)) + 1.3) + .4 * sin(dot(vStreakWorld, vec2(-1.6, 6.9)) + .4);
-          float level = vStreakGain * along * across * mix(1., .62 + .38 * ripple, smoothstep(.04, .4, y));
-          gl_FragColor = vec4((vec3(1., .045, .03) + vec3(.0, .3, .12) * core) * level, opacity);
+          float along = dot(vStreakWorld, vStreakAxis);
+          float phase = along / .3;
+          float band = floor(phase);
+          float h1 = fract(sin(band * 12.9898 + 4.1) * 43758.5453), h2 = fract(sin(band * 78.233 + 1.7) * 43758.5453);
+          float broken = smoothstep(.06, .45, y);
+          float x = (vStreak.x - .5) * 2. - (h2 - .5) * .5 * broken;
+          float across = exp(-x * x * 7.);
+          float core = exp(-x * x * 40.) * (1. - smoothstep(0., .35, y));
+          float gap = smoothstep(0., .22, fract(phase)) * (1. - smoothstep(.72, 1., fract(phase)));
+          float patch = mix(1., mix(.08, 1., h1 * h1) * mix(.35, 1., gap), broken);
+          float fall = pow(max(1. - y / .94, 0.), 1.5) * smoothstep(0., .06, y);
+          float level = vStreakGain * fall * across * patch;
+          vec3 tint = mix(vec3(1., .05, .035), vec3(1., .3, .1), core + .35 * (1. - broken) * across);
+          gl_FragColor = vec4(tint * level, opacity);
           return;
         }`;
 
@@ -97,6 +112,7 @@ export class TailStreaks {
   private readonly lookUniform = { value: 0 };
   private readonly rear = new THREE.Vector3();
   private readonly toCamera = new THREE.Vector3();
+  private readonly lens = new THREE.Vector3();
   /** Round 26: the real picture's smooth streaks (fixed for the life of the race world). */
   private readonly real: boolean;
 
@@ -232,7 +248,18 @@ void main() {`)
           diffuseColor.a *= body * (1. - vStreak.y) * 1.3;
         }`);
     };
-    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real' : 'sora-tail-streaks-v8';
+    if (this.real) {
+      // Round 26: the streak's axis on the road, for road-fixed ripple bands.
+      const base = this.material.onBeforeCompile;
+      this.material.onBeforeCompile = (shader, renderer) => {
+        base.call(this.material, shader, renderer);
+        shader.vertexShader = shader.vertexShader.replace('void main() {', `varying vec2 vStreakAxis;
+void main() {
+  vStreakAxis = normalize((modelMatrix * instanceMatrix * vec4(0., 0., -1., 0.)).xz);`);
+        shader.fragmentShader = shader.fragmentShader.replace('varying vec2 vStreak, vStreakWorld;', 'varying vec2 vStreak, vStreakWorld, vStreakAxis;');
+      };
+    }
+    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real2' : 'sora-tail-streaks-v8';
     this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity);
     this.mesh.name = 'Wet-road tail lamp streaks';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
@@ -252,6 +279,21 @@ void main() {`)
   setLook(look: number): void { this.lookUniform.value = look > 0 ? 1 : 0; }
   get look(): number { return this.lookUniform.value; }
 
+  /**
+   * Round 26: how much of a rear lens's mirror image (car `matrix`, `side` -1/1) the pipeline's screen-space reflections
+   * carry themselves: an on-screen lens big enough to trace (real/car-layer.ts ssrLampCarry).
+   */
+  private ssrCarry(matrix: THREE.Matrix4, side: number): number {
+    const ssr = realSsrStrength(), view = realFrame.camera, height = carLayerInputs.outputHeight;
+    if (ssr <= 0 || !view || height <= 0) return 0;
+    this.lens.set(side * LAMP.x, LENS_Y, LAMP.z).applyMatrix4(matrix).applyMatrix4(view.matrixWorldInverse);
+    const distance = -this.lens.z;
+    if (distance <= .1) return 0;
+    this.lens.applyMatrix4(view.projectionMatrix);
+    const pixels = LENS_HEIGHT * view.projectionMatrix.elements[5]! * height / 2 / distance;
+    return ssrLampCarry(pixels, this.lens.x, this.lens.y, ssr);
+  }
+
   /** Follow the visible cars; `wetness` (0-1) is the road's; each streak points from its lamp toward `camera`. */
   update(cars: readonly CarModel[], wetness: number, camera: THREE.Vector3): void {
     this.material.opacity = THREE.MathUtils.clamp((wetness - .3) / .55, 0, 1) * (this.real ? 1 : .85);
@@ -270,7 +312,7 @@ void main() {`)
           this.rear.set(0, 0, -1).applyQuaternion(car.group.quaternion);
           const fade = tailFacingFade(this.rear.dot(this.toCamera.subVectors(camera, this.lamp).setY(0).normalize()));
           const gain = realStreakGain(carLayerInputs.night, braking,
-            (car.group.userData.tailLamp as { smoked?: boolean } | undefined)?.smoked === true);
+            (car.group.userData.tailLamp as { smoked?: boolean } | undefined)?.smoked === true, carsOptions, this.ssrCarry(car.group.matrix, side));
           if (fade <= 0 || gain <= 0) continue;
           this.reach.set((braking ? tailBrake.width : 1) * fade, gain, (braking ? tailBrake.length : 1) * (.55 + .45 * fade));
           this.mesh.setMatrixAt(n++, this.matrix.compose(this.lamp, this.turn, this.reach));

@@ -114,6 +114,11 @@ void main() {
   vec3 radiance = textureLod(composed, uv, 0.0).rgb;
   float worldZ = viewDistance(textureLod(worldDepth, worldUv(uv, worldRect), 0.0).r, projection);
   float carZ = carLayerDistanceAt(outputPx - 0.5);
+#ifdef CAR_LAYER_RADIANCE
+  // CARS: the road mirrors the cars' pre-quantization radiance (smooth body light, the lamps' real HDR red).
+  vec4 carRadiance = carLayerRadianceAt(outputPx - 0.5, worldZ);
+  if (carRadiance.a > 0.0) radiance = carRadiance.rgb;
+#endif
   fragColor = vec4(radiance, carZ > 0.0 ? min(carZ, worldZ) : worldZ);
 }
 `;
