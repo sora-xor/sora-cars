@@ -19,19 +19,20 @@ vec3 expandHdr(vec3 c) { return c / max(1.0 - maxOf(c), 1.0 / 65504.0); }
 float lumaOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 `;
 
-/** World colour (scaled viewport) to output size, with an optional FXAA-class edge filter on display-referred luma. */
-export const RESOLVE_FRAGMENT = COMMON + /* glsl */ `
+/**
+ * World colour (scaled viewport) at an output uv, with an optional FXAA-class edge filter on display-referred luma
+ * (`edgeFilter` > .5). Part of the car composite (no pass of its own).
+ */
+const RESOLVE_WORLD = /* glsl */ `
 uniform sampler2D worldColor;
-uniform vec4 worldRect;
 uniform float edgeFilter;
-out vec4 fragColor;
 vec3 fetchWorld(vec2 uv) {
   return compressHdr(textureLod(worldColor, clamp(uv, worldRect.zw * 0.5, worldRect.xy - worldRect.zw * 0.5), 0.0).rgb);
 }
-void main() {
-  vec2 uv = worldUv(vUv, worldRect);
+vec4 resolveWorld(vec2 outputUv) {
+  vec2 uv = worldUv(outputUv, worldRect);
   vec4 centre = textureLod(worldColor, uv, 0.0);
-  if (edgeFilter < 0.5) { fragColor = centre; return; }
+  if (edgeFilter < 0.5) return centre;
   vec2 texel = worldRect.zw;
   vec3 rgbM = compressHdr(centre.rgb);
   vec3 rgbNW = fetchWorld(uv + vec2(-1.0, -1.0) * texel), rgbNE = fetchWorld(uv + vec2(1.0, -1.0) * texel);
@@ -39,7 +40,7 @@ void main() {
   float lumaNW = lumaOf(rgbNW), lumaNE = lumaOf(rgbNE), lumaSW = lumaOf(rgbSW), lumaSE = lumaOf(rgbSE), lumaM = lumaOf(rgbM);
   float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
   float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
-  if (lumaMax - lumaMin < max(0.02, lumaMax * 0.125)) { fragColor = centre; return; }
+  if (lumaMax - lumaMin < max(0.02, lumaMax * 0.125)) return centre;
   vec2 dir = vec2(-((lumaNW + lumaNE) - (lumaSW + lumaSE)), (lumaNW + lumaSW) - (lumaNE + lumaSE));
   float reduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * (0.25 / 8.0), 1.0 / 128.0);
   float rcpMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
@@ -48,11 +49,15 @@ void main() {
   vec3 rgbB = rgbA * 0.5 + 0.25 * (fetchWorld(uv - dir * 0.5) + fetchWorld(uv + dir * 0.5));
   float lumaB = lumaOf(rgbB);
   vec3 filtered = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
-  fragColor = vec4(expandHdr(filtered), centre.a);
+  return vec4(expandHdr(filtered), centre.a);
 }
 `;
 
-/** The pixel-art cars over the resolved world at output size (the car layer's own GLSL decides each output pixel). */
+/**
+ * The pixel-art cars over the world at output size (the car layer's own GLSL decides each output pixel). The world is
+ * the temporal resolve's output (`fromWorld` 0) or resolved here from the world target (`fromWorld` 1: scale + edge
+ * filter, no pass of its own).
+ */
 export function composeFragment(carLayerGlsl: string): string {
   return COMMON + carLayerGlsl + /* glsl */ `
 uniform sampler2D resolved;
@@ -60,9 +65,11 @@ uniform sampler2D worldDepth;
 uniform vec4 worldRect;
 uniform vec2 depthJitter;
 uniform vec2 projection;
+uniform float fromWorld;
 out vec4 fragColor;
+` + RESOLVE_WORLD + /* glsl */ `
 void main() {
-  vec4 world = textureLod(resolved, vUv, 0.0);
+  vec4 world = fromWorld > 0.5 ? resolveWorld(vUv) : textureLod(resolved, vUv, 0.0);
   float worldZ = viewDistance(textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r, projection);
   vec4 car = carLayerAt(gl_FragCoord.xy, worldZ);
   // Alpha stays 1 - gloss of the world; a car cell is matte.
@@ -74,9 +81,18 @@ void main() {
 /** Exposure, white balance, the one tone map, sRGB output, grain and vignette, to the canvas. */
 export const OUTPUT_FRAGMENT = COMMON + THREE.ShaderChunk.tonemapping_pars_fragment + /* glsl */ `
 uniform sampler2D hdr;
-uniform sampler2D bloom;
-uniform float bloomStrength;
+uniform sampler2D bloom0;
+uniform sampler2D bloom1;
+uniform sampler2D bloom2;
+uniform sampler2D bloom3;
+uniform sampler2D bloom4;
+uniform sampler2D bloom5;
+// Strength of the core (1/2 .. 1/8) and wide (1/16 .. 1/64) levels, normalized, times the bloom strength.
+uniform float bloomCore;
+uniform float bloomWide;
 uniform vec3 exposure;
+uniform float contrast;
+uniform float saturation;
 uniform int tone;
 uniform float grain;
 uniform float vignette;
@@ -84,11 +100,29 @@ uniform float frame;
 uniform vec2 resolution;
 out vec4 fragColor;
 vec3 srgbOetf(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+// Cubic B-spline filtered lookup in four bilinear taps (smooth glare from the small levels, no square blobs).
+vec3 bicubic(sampler2D t, vec2 uv) {
+  vec2 size = vec2(textureSize(t, 0)), p = uv * size - 0.5, i = floor(p), f = p - i;
+  vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (3.0 * f * f * f - 6.0 * f * f + 4.0) / 6.0;
+  vec2 w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
+  vec2 g0 = w0 + w1, g1 = w2 + w3;
+  vec2 h0 = (i - 0.5 + w1 / g0) / size, h1 = (i + 1.5 + w3 / g1) / size;
+  return g0.y * (g0.x * textureLod(t, h0, 0.0).rgb + g1.x * textureLod(t, vec2(h1.x, h0.y), 0.0).rgb)
+       + g1.y * (g0.x * textureLod(t, vec2(h0.x, h1.y), 0.0).rgb + g1.x * textureLod(t, h1, 0.0).rgb);
+}
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main() {
-  vec3 colour = (textureLod(hdr, vUv, 0.0).rgb + bloomStrength * textureLod(bloom, vUv, 0.0).rgb) * exposure;
+  vec3 glare = bloomCore > 0.0 || bloomWide > 0.0
+    ? bloomCore * (textureLod(bloom0, vUv, 0.0).rgb + bicubic(bloom1, vUv) + bicubic(bloom2, vUv))
+      + bloomWide * (bicubic(bloom3, vUv) + bicubic(bloom4, vUv) + bicubic(bloom5, vUv))
+    : vec3(0.0);
+  vec3 colour = (textureLod(hdr, vUv, 0.0).rgb + glare) * exposure;
   vec2 centred = (vUv - 0.5) * vec2(resolution.x / resolution.y, 1.0);
   colour *= 1.0 - vignette * smoothstep(0.35, 1.25, length(centred));
+  // The grade before the curve: contrast about mid grey in scene-linear (deeper blacks, brighter practicals) and
+  // saturation about luminance.
+  colour = 0.18 * pow(max(colour, 0.0) / 0.18, vec3(contrast));
+  colour = max(mix(vec3(lumaOf(colour)), colour, saturation), 0.0);
   colour = tone == 0 ? NeutralToneMapping(colour) : tone == 1 ? ACESFilmicToneMapping(colour) : AgXToneMapping(colour);
   colour = srgbOetf(clamp(colour, 0.0, 1.0));
   // Fine luminance grain, strongest in the mid tones, new each frame.
@@ -234,13 +268,15 @@ void main() {
   float confidence = 0.0, hitDistance = maxDistance;
   if (pixels > 1.0 && rayLength > 0.01) {
     float jitter = interleavedNoise(gl_FragCoord.xy);
+    // Rough films blur their reflection over many rows: half the steps at gloss 0.
+    float raySteps = max(4.0, floor(steps * mix(0.5, 1.0, gloss)));
     float startT = 1.0 / length(delta);
     float previousT = startT, previousZ = here.a;
     vec3 lastSky = vec3(-1.0);
     bool endsInSky = false;
     for (float i = 0.0; i < 64.0; i++) {
-      if (i >= steps) break;
-      float f = (i + jitter) / steps;
+      if (i >= raySteps) break;
+      float f = (i + jitter) / raySteps;
       float t = startT + (tMax - startT) * f * f;
       vec2 at = s0 + delta * t;
       vec4 scene = texelFetch(traceBuffer, ivec2(min(at, traceSize - 1.0)), 0);
@@ -282,7 +318,7 @@ void main() {
 `;
 }
 
-/** One level of the vertical-only blur pyramid (level k: H / 2^k rows, a blur of about 2^k trace rows): half the rows, a 4-row tent down and a narrow 3-column tent across. */
+/** One level of the vertical-only blur pyramid (level k: H / 4^k rows, a blur of about 4^k trace rows): a quarter of the rows, a 4-row tent down and a narrow 3-column tent across. */
 export const STRETCH_FRAGMENT = /* glsl */ `
 uniform sampler2D source;
 uniform vec2 sourceTexel;
@@ -292,10 +328,11 @@ out vec4 fragColor;
 // The unblurred reflections carry the hit distance in alpha: as a source they count as a receiver mask (0/1).
 vec4 tap(vec2 uv) { vec4 s = textureLod(source, uv, 0.0); return firstLevel > 0.5 ? vec4(s.rgb, min(s.a * 1e4, 1.0)) : s; }
 void main() {
+  // Eight source rows under this row (a tent 1 3 5 7 7 5 3 1), three columns (1 2 1) across.
   vec4 sum = vec4(0.0);
-  for (int y = 0; y < 4; y++) {
-    float dy = (float(y) - 1.5) * sourceTexel.y;
-    float wy = (y == 0 || y == 3) ? 1.0 / 8.0 : 3.0 / 8.0;
+  for (int y = 0; y < 8; y++) {
+    float dy = (float(y) - 3.5) * sourceTexel.y;
+    float wy = (y < 4 ? float(2 * y + 1) : float(15 - 2 * y)) / 32.0;
     sum += wy * (0.5 * tap(vUv + vec2(0.0, dy)) + 0.25 * tap(vUv + vec2(-across * sourceTexel.x, dy))
       + 0.25 * tap(vUv + vec2(across * sourceTexel.x, dy)));
   }
@@ -322,6 +359,8 @@ uniform vec2 traceSize;
 uniform float focalPx;
 uniform float reflections;
 uniform float stretch;
+uniform float maxDistance;
+uniform int debugView;
 out vec4 fragColor;
 vec4 levelAt(int i, vec2 uv) {
 ${picks}
@@ -335,20 +374,22 @@ void main() {
   float depth = carZ > 0.0 && carZ < worldZ ? 0.5 * (projection.y / carZ - projection.x) + 0.5 : rawDepth;
   gl_FragDepth = depth;
   float gloss = 1.0 - base.a;
-  vec3 colour = base.rgb;
+  vec3 colour = debugView == 0 ? base.rgb : debugView == 1 ? vec3(gloss) * 0.4 : vec3(0.0);
   vec4 own = texelFetch(level0, ivec2(min(vUv * traceSize, traceSize - 1.0)), 0);
+  // Debug 3: receivers by ray result: green = hit (brighter = nearer), red = miss or open sky.
+  if (debugView == 3 && own.a > 0.0) colour = own.a >= maxDistance * 0.999 ? vec3(0.4, 0.0, 0.0) : vec3(0.0, 0.4 * (1.0 - own.a / maxDistance), 0.0);
   if (gloss > 0.02 && reflections > 0.0 && own.a > 0.0) {
     // Image-space gathering: the reflection's footprint grows with the film's roughness and with the distance from
     // the receiver to what it mirrors (own.a), relative to the eye's distance; the pyramid only stretches it down
     // the screen (grazing wet road), widening it a little across.
     float r = mix(0.40, 0.08, gloss);
-    float major = clamp(stretch * 2.0 * r * r * focalPx * own.a / (worldZ + own.a), 1.0, ${2 ** levels}.0);
-    float level = clamp(log2(major), 0.0, ${levels - 1}.999);
+    float major = clamp(stretch * 2.0 * r * r * focalPx * own.a / (worldZ + own.a), 1.0, ${4 ** levels}.0);
+    float level = clamp(0.5 * log2(major), 0.0, ${levels - 1}.999);
     int lo = int(floor(level));
     vec4 a = lo == 0 ? vec4(own.rgb, 1.0) : levelAt(lo, vUv);
     vec4 b = levelAt(lo + 1, vUv);
     vec3 ra = a.rgb / max(a.a, 1e-3), rb = b.rgb / max(b.a, 1e-3);
-    colour += reflections * gloss * mix(ra, rb, fract(level));
+    if (debugView == 0 || debugView == 2) colour += reflections * gloss * mix(ra, rb, fract(level));
   }
   fragColor = vec4(colour, 1.0);
 }
@@ -360,8 +401,15 @@ export const BLOOM_DOWN_FRAGMENT = COMMON + /* glsl */ `
 uniform sampler2D source;
 uniform vec2 sourceTexel;
 uniform float karis;
+uniform float knee;
 out vec4 fragColor;
-vec3 tap(vec2 o) { return textureLod(source, vUv + o * sourceTexel, 0.0).rgb; }
+// First level: a soft knee, c x L / (L + knee): lamps keep their energy, dim mid-tones barely glow (no lifted blacks).
+vec3 tap(vec2 o) {
+  vec3 c = textureLod(source, vUv + o * sourceTexel, 0.0).rgb;
+  if (karis < 0.5 || knee <= 0.0) return c;
+  float l = lumaOf(c);
+  return c * (l / (l + knee));
+}
 vec3 group(vec3 a, vec3 b, vec3 c, vec3 d) {
   vec4 sum = vec4(0.0);
   vec3 s[4] = vec3[4](a, b, c, d);
@@ -375,23 +423,6 @@ void main() {
   vec3 j = tap(vec2(-1.0, 1.0)), k = tap(vec2(1.0, 1.0)), l = tap(vec2(-1.0, -1.0)), m = tap(vec2(1.0, -1.0));
   vec3 colour = group(j, k, l, m) * 0.5 + (group(a, b, d, e) + group(b, c, e, f) + group(d, e, g, h) + group(e, f, h, i)) * 0.125;
   fragColor = vec4(min(colour, vec3(64000.0)), 1.0);
-}
-`;
-
-/** Bloom: tent upsample of the smaller level added to this level's downsample. */
-export const BLOOM_UP_FRAGMENT = /* glsl */ `
-uniform sampler2D smaller;
-uniform sampler2D current;
-uniform vec2 smallerTexel;
-uniform float weight;
-out vec4 fragColor;
-void main() {
-  vec3 up = vec3(0.0);
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0) / 16.0;
-    up += w * textureLod(smaller, vUv + vec2(float(x), float(y)) * smallerTexel, 0.0).rgb;
-  }
-  fragColor = vec4(up + weight * textureLod(current, vUv, 0.0).rgb, 1.0);
 }
 `;
 
