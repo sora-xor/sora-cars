@@ -9,6 +9,12 @@ const installed = new WeakSet<THREE.WebGLRenderer>();
  * the disposed renderers reachable from the materials.
  */
 const materials = new WeakSet<THREE.Material>();
+/**
+ * The shader objects already edited. A hook copied from a wrapped material onto a new one (a clone chaining its
+ * source's onBeforeCompile, as ArchitectureAmbient's do) stacks two wrappers on one compile: in a rebuilt world the
+ * second edit redefined soraDirectionalShadow and the program failed to compile (round 26, PIPELINE).
+ */
+const edited = new WeakSet<object>();
 const directCall = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
 const rectAreaCall = 'RE_Direct_RectArea( rectAreaLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
 /** Program cache suffix of the guarded light chunk. */
@@ -71,7 +77,8 @@ function decorate(material: THREE.Material): void {
   const defaultKey = key === THREE.Material.prototype.customProgramCacheKey ? key.call(material) : undefined;
   material.onBeforeCompile = function (shader, activeRenderer) {
     compile.call(this, shader, activeRenderer);
-    if (installed.has(activeRenderer)) {
+    if (installed.has(activeRenderer) && !edited.has(shader)) {
+      edited.add(shader);
       shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', guarded);
       // Three uploads a mat4 array on every material refresh. Its single-matrix path skips
       // an unchanged value, as on the race courses sharing one directional shadow map.
