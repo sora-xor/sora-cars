@@ -89,17 +89,27 @@ const SIZE = SKY_VIEW_TEXELS * SKY_VIEW_TEXEL;
  * One texture (a material can bind only 16, and the real road already binds 15 or 16): the left half per texel the
  * distance (m) to the + and - frontage and their tops (absolute y), the right half the street's + direction (x, z).
  */
-const W = SKY_VIEW_TEXELS * 2, mapData = new Uint16Array(W * SKY_VIEW_TEXELS * 4);
-function texture(data: Uint16Array): THREE.DataTexture {
-  const map = new THREE.DataTexture(data, W, SKY_VIEW_TEXELS, THREE.RGBAFormat, THREE.HalfFloatType);
+const W = SKY_VIEW_TEXELS * 2;
+/** The map's texels (1 MiB): allocated on the first real use, never by a pixel or clean load (review 3 #12). */
+let mapData: Uint16Array | null = null;
+function texture(): THREE.DataTexture {
+  const map = new THREE.DataTexture(null, W, SKY_VIEW_TEXELS, THREE.RGBAFormat, THREE.HalfFloatType);
   map.magFilter = map.minFilter = THREE.LinearFilter; map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
-  map.generateMipmaps = false; map.colorSpace = THREE.NoColorSpace; map.needsUpdate = true;
+  map.generateMipmaps = false; map.colorSpace = THREE.NoColorSpace;
   return shared(map);
+}
+/** The map's texels, given to the shared texture the first time they are wanted (installing the canyon, or a write). */
+function skyMapData(): Uint16Array {
+  if (mapData) return mapData;
+  mapData = new Uint16Array(W * SKY_VIEW_TEXELS * 4);
+  const map = skyViewUniforms.soraSkyMap.value;
+  map.image.data = mapData; map.needsUpdate = true;
+  return mapData;
 }
 /** The uniforms every lit program shares (exported for tests). */
 export const skyViewUniforms = {
   /** The frontages (left half) and the street's direction (right half). */
-  soraSkyMap: { value: texture(mapData) },
+  soraSkyMap: { value: texture() },
   /** The map's corner (x, z), 1 / its size (m), strength (0: no change at all). */
   soraSkyFrame: { value: shared(new THREE.Vector4(0, 0, 1 / SIZE, 0)) },
   /** The blocked sky's replacement (diffuse, reflection; a share of the sky's light), the edge fade (as a share of the map). */
@@ -159,6 +169,8 @@ export function installSkyView(): void {
     return;
   }
   installed = true;
+  // Every lit program binds the map from here on: its texels exist before any of them uploads it.
+  skyMapData();
   const stock = { lights_pars_begin: chunk.lights_pars_begin!, lights_fragment_end: chunk.lights_fragment_end! };
   chunk.lights_pars_begin += SKY_VIEW_PARS;
   chunk.lights_fragment_end = SKY_VIEW_APPLY + chunk.lights_fragment_end;
@@ -231,7 +243,7 @@ export class SkyView {
   release(): void { skyViewUniforms.soraSkyFrame.value.w = 0; this.layout = null; this.sections = null; this.centre.set(Infinity, Infinity); }
 
   private write(layout: PeriodCityLayout, progress: number, centreX: number, centreZ: number): void {
-    const s = this.sections!, { course } = layout, nearest = this.nearest, n = SKY_VIEW_TEXELS;
+    const s = this.sections!, { course } = layout, nearest = this.nearest, n = SKY_VIEW_TEXELS, mapData = skyMapData();
     const x0 = centreX - SIZE / 2, z0 = centreZ - SIZE / 2;
     for (let i = 0; i < n * n; i++) {
       const row = Math.floor(i / n), f = (row * W + (i % n)) * 4, a = f + n * 4;

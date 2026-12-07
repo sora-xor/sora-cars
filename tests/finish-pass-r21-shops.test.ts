@@ -164,7 +164,8 @@ test('round twenty-one shops: the material lights the painting by its own light 
   assert.ok(materials.includes('material.userData.ready = Promise.all([night, dayReady]).then(() => undefined);'));
   assert.ok(index.includes('return Promise.all([this.materials.shop.userData.ready as Promise<void> | undefined, this.people.ready()]).then(() => undefined);'));
   assert.ok(world.includes('this.architectureAmbient.apply([...this.buildings, ...this.apartments]), this.periodCity.artReady()]).then(async ([assets, props]) => {'));
-  assert.ok(index.includes('if (shopTilesFailed.value && shopArt.value > 0) { shopArt.value = 0;'));
+  assert.ok(index.includes('const real = isRealPicture(), paintedFailed = shopTilesFailed.value && !real;'));
+  assert.ok(index.includes('if (paintedFailed && shopArt.value > 0) { shopArtSetAside = shopArt.value; shopArt.value = 0;'));
   assert.ok(index.includes("mesh.castShadow = !SHADOWLESS.has(material) && material !== 'shop';"));
   assert.ok(index.includes('if (!shopfrontsUrl) shopArt.value = 0;'));
   assert.ok(geometry.includes("key === 'awning' || key === 'shop'"));
