@@ -92,6 +92,9 @@ export const pipelineOptions = realOptions('pipeline', {
    * as the other pictures do): a six-face capture then takes 14 frames (.23 s) instead of 7.
    */
   probeEvery: 2,
+  /** Shadow maps from the cached shadow-casting lights in an empty render (1), or the old walk of the world for a
+   * camera that sees nothing (0; for A/B only). */
+  shadowCasters: 1,
   /** Red radiance above which (and 4x its green and blue) a traced car cell counts as a lit lens for lamp ownership. */
   lampRadiance: 0.6,
   /** A traced car cell's light (largest channel, hue kept) eases off above `lensKnee` toward `lensCeiling`. */
@@ -338,13 +341,12 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       shadowCamera.layers.mask = camera.layers.mask;
       shadowCamera.matrixWorld.copy(camera.matrixWorld);
       shadowCamera.matrixWorldInverse.copy(camera.matrixWorldInverse);
+      renderer.setRenderTarget(shadowTarget);
+      if (pipelineOptions.shadowCasters <= 0) { renderer.render(scene, shadowCamera); return true; }
       const lights = shadowLights(scene, camera.layers.mask);
       const draw = shadows.render;
       shadows.render = function (_lights, _scene, shadowView) { draw.call(this, lights, scene, shadowView); };
-      try {
-        renderer.setRenderTarget(shadowTarget);
-        renderer.render(shadowScene, shadowCamera);
-      } finally { shadows.render = draw; }
+      try { renderer.render(shadowScene, shadowCamera); } finally { shadows.render = draw; }
     }
     return true;
   }
