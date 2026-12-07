@@ -85,13 +85,15 @@ beads on the rest; gloss .45 x (1 - roughness) up, .2 x on the faces toward the 
 ## Live options (`window.__soraReal.configure('road', {...})`)
 
 `puddles` (1), `ripples` (1), `film` (1), `albedo` (.82), `filmF0` (.02), `wetBias` (0), `debugGloss` (0: 1 shows gloss
-as a false colour), `ssrPreview` (1: sets PIPELINE's `realSsrOn` while the stub pass draws), `paintRetro` (3) and
+as a false colour), `paintRetro` (3) and
 `paintGlow` (.5): the paint's glass beads and its sky-glow floor (0 and 0 for the A/B).
 
 ## Contracts
 
 - Gloss only through PIPELINE's `decorateRealGloss(material, 'soraRealGroundGloss')` (rule F2: the probe reflection steps
-  aside by the gloss while the pipeline's reflections run).
+  aside by the gloss while the pipeline's reflections run). `realSsrOn` is PIPELINE's alone, set only during its world
+  draw: the road never sets it (it did once, as a preview before the pass existed, and the local cube capture then lost
+  its environment specular).
 - `setRealGroundSlope(REAL_GROUND_GLSL, realGroundUniforms)` once, in the RaceWorld constructor.
 - `updateRealGround(wetness, rain, time)` per frame from `world.ts`; it also reads the rain LIGHT registers with the
   pipeline (`realLight().rain`, last frame's), so no swap is needed at merge.
