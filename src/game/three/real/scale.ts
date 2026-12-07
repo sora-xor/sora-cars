@@ -39,7 +39,7 @@ export interface ScaleController {
   readonly index: number;
   /** Feeds one frame: its interval in ms and, when a timer exists, its GPU ms (null otherwise). Returns the scale. */
   update(frameMs: number, gpuMs: number | null): number;
-  /** Starts again at the top step (a cut, a new course, a resize). */
+  /** Starts again at the top step (the real pass: a scene preparation, a new output size; a cut keeps the step). */
   reset(): void;
 }
 
@@ -64,6 +64,9 @@ export function createScaleController(options: Partial<ScaleOptions> = {}): Scal
         changed(index + 1);
         return o.steps[index]!;
       }
+      // A probe that holds its rung this long succeeded, at full quality too (review 3 #7: left open at rung zero, the
+      // next independent slowdown counted it as failed and doubled the wait, 132 frames growing to 3,612).
+      if (probing && under >= o.downFrames * 4) probing = false;
       if (index > 0) {
         if (gpuMs !== null) {
           // Consecutive frames whose predicted cost one rung up fits (a lagging average after a load rise cannot climb).
@@ -72,7 +75,7 @@ export function createScaleController(options: Partial<ScaleOptions> = {}): Scal
           if (headroom >= o.upFrames) changed(index - 1);
         } else if (under >= probeWait) {
           changed(index - 1); probing = true;
-        } else if (probing && under >= o.downFrames * 4) probing = false;
+        }
       }
       return o.steps[index]!;
     },
