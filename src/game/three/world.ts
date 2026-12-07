@@ -976,7 +976,7 @@ export class RaceWorld {
     }
     const railMaterial = new THREE.MeshStandardMaterial({ color: '#727b80', roughness: 0.55, metalness: 0.65 });
     this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.85, 0.13), railMaterial, 200);
-    this.rails = new THREE.InstancedMesh(guardrailGeometry(isRealPicture()), railMaterial, 200);
+    this.rails = new THREE.InstancedMesh(guardrailGeometry(), railMaterial, 200);
     // The beam's day finish (rail-finish.ts): its own material while the sun is up, the posts' steel otherwise.
     this.railBeam = new THREE.MeshStandardMaterial({ ...RAIL_STEEL });
     // Round 23: the rail and its posts before a lit shop take its warm spill (world-gi.ts); the lamps light them already.

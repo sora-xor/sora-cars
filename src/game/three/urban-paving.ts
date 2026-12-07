@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PAVING_JOINTS_GLSL, sharePavingUniforms } from './paving-joints';
 import { scannedSurface } from './surfaces';
+import { isRealPicture } from './graphics';
 
 /** The frontage's paving flags (m): the period's 45 cm concrete flags. */
 const SLAB = 0.45;
@@ -26,7 +27,10 @@ export function createUrbanPavingMaterial(): THREE.MeshStandardMaterial {
   material.userData.urbanPavingTextures = [soil.map, soil.normalMap, soil.roughnessMap,
     paving.map, paving.normalMap, paving.surface];
   material.userData.urbanPaving = { fullDistance: 15, soilDistance: 22, pavingRepeat: 2.1, soilRepeat: 3.15 };
-  material.customProgramCacheKey = () => 'sora-urban-frontage-paving-v2';
+  // The real picture samples each scan only where it shows (perf: the frontage is all concrete, the lots behind all
+  // soil; both only in the 7 m blend), with explicit gradients so the branches are safe; the same values as the mix.
+  const real = isRealPicture();
+  material.customProgramCacheKey = () => real ? 'sora-urban-frontage-paving-v2-real' : 'sora-urban-frontage-paving-v2';
   material.onBeforeCompile = shader => {
     sharePavingUniforms(shader);
     shader.uniforms.soraUrbanPavingColor = { value: paving.map };
@@ -84,6 +88,38 @@ reflectedLight.indirectDiffuse *= soraUrbanOcclusion;
   float soraUrbanDotNV = saturate(dot(geometryNormal, geometryViewDir));
   reflectedLight.indirectSpecular *= computeSpecularOcclusion(soraUrbanDotNV, soraUrbanOcclusion, material.roughness);
 #endif`);
+    if (real) shader.fragmentShader = realPavingFetches(shader.fragmentShader);
   };
   return material;
+}
+
+/** Fetch only the scan a fragment shows (real picture): explicit gradients taken before the branches. */
+function realPavingFetches(fragment: string): string {
+  const swaps: [string, string][] = [
+    ['vec4 soraUrbanSurface = mix(texture2D(roughnessMap, vRoughnessMapUv),\n  texture2D(soraUrbanPavingSurface, soraUrbanPavingUv), soraUrbanPavingWeight);', `
+vec2 soraUrbanSoilDx = dFdx(vMapUv), soraUrbanSoilDy = dFdy(vMapUv);
+vec2 soraUrbanPaveDx = soraUrbanSoilDx * 1.5, soraUrbanPaveDy = soraUrbanSoilDy * 1.5;
+vec2 soraUrbanRoughDx = dFdx(vRoughnessMapUv), soraUrbanRoughDy = dFdy(vRoughnessMapUv);
+vec4 soraUrbanSurface = soraUrbanPavingWeight >= 1.0 ? textureGrad(soraUrbanPavingSurface, soraUrbanPavingUv, soraUrbanPaveDx, soraUrbanPaveDy)
+  : soraUrbanPavingWeight <= 0.0 ? textureGrad(roughnessMap, vRoughnessMapUv, soraUrbanRoughDx, soraUrbanRoughDy)
+  : mix(textureGrad(roughnessMap, vRoughnessMapUv, soraUrbanRoughDx, soraUrbanRoughDy),
+    textureGrad(soraUrbanPavingSurface, soraUrbanPavingUv, soraUrbanPaveDx, soraUrbanPaveDy), soraUrbanPavingWeight);`],
+    ['mix(texture2D(map, vMapUv) * vec4(soraUrbanSoilTint, 1.0), texture2D(soraUrbanPavingColor, soraUrbanPavingUv), soraUrbanPavingWeight)',
+      `(soraUrbanPavingWeight >= 1.0 ? textureGrad(soraUrbanPavingColor, soraUrbanPavingUv, soraUrbanPaveDx, soraUrbanPaveDy)
+  : soraUrbanPavingWeight <= 0.0 ? textureGrad(map, vMapUv, soraUrbanSoilDx, soraUrbanSoilDy) * vec4(soraUrbanSoilTint, 1.0)
+  : mix(textureGrad(map, vMapUv, soraUrbanSoilDx, soraUrbanSoilDy) * vec4(soraUrbanSoilTint, 1.0),
+    textureGrad(soraUrbanPavingColor, soraUrbanPavingUv, soraUrbanPaveDx, soraUrbanPaveDy), soraUrbanPavingWeight))`],
+    [`vec3 soraUrbanSoilNormal = texture2D(normalMap, vNormalMapUv).xyz * 2.0 - 1.0;
+vec3 soraUrbanConcreteNormal = texture2D(soraUrbanPavingNormal, soraUrbanPavingUv).xyz * 2.0 - 1.0;`,
+    `vec2 soraUrbanNormalDx = dFdx(vNormalMapUv), soraUrbanNormalDy = dFdy(vNormalMapUv);
+vec3 soraUrbanSoilNormal = soraUrbanPavingWeight >= 1.0 ? vec3(0.0, 0.0, 1.0)
+  : textureGrad(normalMap, vNormalMapUv, soraUrbanNormalDx, soraUrbanNormalDy).xyz * 2.0 - 1.0;
+vec3 soraUrbanConcreteNormal = soraUrbanPavingWeight <= 0.0 ? vec3(0.0, 0.0, 1.0)
+  : textureGrad(soraUrbanPavingNormal, soraUrbanPavingUv, soraUrbanPaveDx, soraUrbanPaveDy).xyz * 2.0 - 1.0;`],
+  ];
+  for (const [from, to] of swaps) {
+    if (!fragment.includes(from)) throw new Error('Unsupported urban paving layout for the real picture');
+    fragment = fragment.replace(from, to);
+  }
+  return fragment;
 }

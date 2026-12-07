@@ -185,7 +185,7 @@ export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
 
 /** Pressed W-beam steel profile, one metre along local Z for instancing. `rolled` (the real picture) welds the profile's
  * vertices so its folds shade round, as rolled steel does, and a lamp draws a narrow highlight along the upper fold. */
-export function guardrailGeometry(rolled = false): THREE.BufferGeometry {
+export function guardrailGeometry(rolled = isRealPicture()): THREE.BufferGeometry {
   const profile = [[-0.01, -0.14], [0.045, -0.11], [-0.025, -0.035], [-0.035, 0], [-0.025, 0.035], [0.045, 0.11], [-0.01, 0.14]];
   const shape = new THREE.Shape();
   profile.forEach(([x, y], i) => i ? shape.lineTo(x!, y!) : shape.moveTo(x!, y!));

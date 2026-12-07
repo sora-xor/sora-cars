@@ -14,14 +14,54 @@ import * as THREE from 'three';
  *   wet surface gives its reflections, from the world position, the footprint and the gloss alone (the HDR alpha's
  *   1 - a). The asphalt and the covers shade with this very function and their own gloss, so PIPELINE's reflection
  *   pass, calling it with the gloss it reads back, bends its rays exactly as the shading does: standing water (gloss
- *   over .91, perceptual roughness .05-.09) takes the rings; a film (roughness .10-.45) follows the undulations and
- *   takes a fifth of the rings; dry ground (gloss under .45) and the rails (gloss .41 at most) take nothing. Only
- *   road-coordinate relief (wheel-track ruts, the gutter's flow, flag tilts) stays the material's own.
+ *   over .93, perceptual roughness .045-.07) takes the rain rings; a film (roughness .08-.45) follows the aggregate and
+ *   the undulations and takes the rings at .6 (the film is water too);
+ *   dry ground (gloss under .45) and the rails (gloss .41 at most) take nothing. Only road-coordinate relief
+ *   (wheel-track ruts, the gutter's flow, flag tilts) stays the material's own.
+ * - `soraRGNoiseTex(p, footprint)`: the baked, mip-filtered value noise and its gradient (`soraRealNoise`).
  *
  * Uniforms (share `realGroundUniforms` into any program that includes the GLSL): soraRealTime (s), soraRealRain
  * (0-1 rain falling), soraRealWet (0-1 road wetness), soraRealRippleGain (0-1+, the option).
  */
+/** Lattice cells per side of the noise texture, and its texels per cell. */
+const NOISE_CELLS = 32, NOISE_TEXELS = 8;
+
+/**
+ * The ground's value noise baked once (perf: a texture fetch in place of four hashes per octave, filtered by its mips):
+ * 32 x 32 lattice cells, tiling, 8 texels a cell. R: cubic value noise; GB: its gradient in lattice units (g / 3 + .5);
+ * A: a second, independent value noise. Texel centres sit at (k + .5) / 8 lattice units, as `soraRGNoiseTex` reads them.
+ */
+export function createRealNoiseTexture(): THREE.DataTexture {
+  const size = NOISE_CELLS * NOISE_TEXELS, data = new Uint8Array(size * size * 4);
+  let seed = 0x5eed1986;
+  const random = () => { seed = (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9) | 0; return ((seed >>> 0) % 65536) / 65535; };
+  const a = Float32Array.from({ length: NOISE_CELLS * NOISE_CELLS }, random);
+  const b = Float32Array.from({ length: NOISE_CELLS * NOISE_CELLS }, random);
+  const at = (lattice: Float32Array, x: number, y: number) => lattice[((y & (NOISE_CELLS - 1)) * NOISE_CELLS) + (x & (NOISE_CELLS - 1))]!;
+  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
+  for (let ty = 0; ty < size; ty++) for (let tx = 0; tx < size; tx++) {
+    const px = (tx + .5) / NOISE_TEXELS, py = (ty + .5) / NOISE_TEXELS, ix = Math.floor(px), iy = Math.floor(py);
+    const fx = px - ix, fy = py - iy, ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+    const dux = 6 * fx * (1 - fx), duy = 6 * fy * (1 - fy);
+    const sample = (lattice: Float32Array) => {
+      const p00 = at(lattice, ix, iy), p10 = at(lattice, ix + 1, iy), p01 = at(lattice, ix, iy + 1), p11 = at(lattice, ix + 1, iy + 1);
+      return [p00 + (p10 - p00) * ux + (p01 - p00 + (p11 - p01 - p10 + p00) * ux) * uy,
+        ((p10 - p00) + (p11 - p01 - p10 + p00) * uy) * dux, ((p01 - p00) + (p11 - p01 - p10 + p00) * ux) * duy] as const;
+    };
+    const [value, gx, gy] = sample(a), [second] = sample(b), i = (ty * size + tx) * 4;
+    data[i] = byte(value); data[i + 1] = byte(gx / 3 + .5); data[i + 2] = byte(gy / 3 + .5); data[i + 3] = byte(second);
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.name = 'Real ground noise';
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter; texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true; texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export const realGroundUniforms = {
+  soraRealNoise: { value: createRealNoiseTexture() },
   soraRealTime: { value: 0 },
   soraRealRain: { value: 0 },
   soraRealWet: { value: 0 },
@@ -35,6 +75,7 @@ export function shareRealGroundUniforms(shader: { uniforms: Record<string, THREE
 }
 
 export const REAL_GROUND_GLSL = /* glsl */ `
+uniform sampler2D soraRealNoise;
 uniform float soraRealTime;
 uniform float soraRealRain;
 uniform float soraRealWet;
@@ -60,6 +101,16 @@ vec2 soraRGNoiseGradient(vec2 p) {
   vec2 u = f * f * (3. - 2. * f), du = 6. * f * (1. - f);
   float a = soraRGHash(i), b = soraRGHash(i + vec2(1., 0.)), c = soraRGHash(i + vec2(0., 1.)), d = soraRGHash(i + vec2(1.));
   return vec2(mix(b - a, d - c, u.y), mix(c - a, d - b, u.x)) * du;
+}
+
+/**
+ * The baked noise at p (lattice units) for a pixel footprint (lattice units), mip-filtered: x the value noise, yz its
+ * gradient (lattice units), w a second value noise. Explicit level: safe in any control flow, and the same in the
+ * material and in PIPELINE's reflection pass for the same footprint.
+ */
+vec4 soraRGNoiseTex(vec2 p, float footprint) {
+  vec4 t = textureLod(soraRealNoise, p * ${(1 / NOISE_CELLS).toFixed(5)}, log2(max(footprint * ${NOISE_TEXELS}., 1.)));
+  return vec4(t.x, t.yz * 3. - 1.5, t.w);
 }
 
 /** 1 where a band of this wavelength (m) is resolved by the footprint (m per pixel), 0 where it would alias. */
@@ -91,27 +142,35 @@ vec2 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
 vec3 soraRealRipples(vec2 xz, float footprint) {
   float rain = soraRealRain, gain = soraRealRippleGain;
   if (rain <= 0. || gain <= 0.) return vec3(0.);
-  float nearKeep = soraRGKeep(footprint, .045), farKeep = soraRGKeep(footprint, .11);
+  float nearKeep = soraRGKeep(footprint, .055), farKeep = soraRGKeep(footprint, .11);
   vec2 slope = vec2(0.);
   // Drops per cell from none (a drizzle's first drops) to most cells in a downpour; the option scales their height.
-  if (nearKeep > 0.) slope += nearKeep * soraRGRingLayer(xz, .42, 3.7, 1.15, .0025 * gain, rain * (.55 + .35 * rain));
-  if (farKeep > 0.) slope += farKeep * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, .8, .0055 * gain, rain * (.45 + .3 * rain));
+  if (nearKeep > 0.) slope += nearKeep * soraRGRingLayer(xz, .5, 3.7, 1.15, .004 * gain, rain * (.55 + .35 * rain));
+  if (farKeep > 0.) slope += farKeep * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, .8, .0065 * gain, rain * (.45 + .3 * rain));
   return vec3(slope, gain * rain * (1. - .5 * (nearKeep + farKeep)));
 }
 
-/** The asphalt's shallow, stationary undulations (2-15 mm over 0.2-1.6 m) that a water film follows. */
+/**
+ * What a water film follows (stationary): the aggregate's tops and the wind's ripple close up (3-5 mm over 3.5-9 cm:
+ * slopes of .05-.09, which break every reflection into sharp fragments with dark gaps where the camera is close), and
+ * the asphalt's shallow undulations (2-15 mm over 0.2-1.7 m) farther off. Each band fades by the footprint.
+ */
 vec2 soraRealUndulationSlope(vec2 xz, float footprint) {
   vec2 g = vec2(0.);
+  float grain = soraRGKeep(footprint, .035), chip = soraRGKeep(footprint, .09);
   float fine = soraRGKeep(footprint, .22), mid = soraRGKeep(footprint, .7), broad = soraRGKeep(footprint, 1.7);
-  if (fine > 0.) g += soraRGNoiseGradient(xz / .22 + vec2(13.1, 7.7)) * (.0022 / .22) * fine;
-  if (mid > 0.) g += soraRGNoiseGradient(xz / .7 + vec2(37.3, -19.7)) * (.007 / .7) * mid;
-  if (broad > 0.) g += soraRGNoiseGradient(xz / 1.7 + vec2(-51.6, 23.1)) * (.014 / 1.7) * broad;
+  if (grain > 0.) g += soraRGNoiseTex(xz / .035 + vec2(-7.9, 3.3), footprint / .035).yz * (.003 / .035) * grain;
+  if (chip > 0.) g += soraRGNoiseTex(xz / .09 + vec2(21.4, -11.6), footprint / .09).yz * (.005 / .09) * chip;
+  if (fine > 0.) g += soraRGNoiseTex(xz / .22 + vec2(13.1, 7.7), footprint / .22).yz * (.0045 / .22) * fine;
+  if (mid > 0.) g += soraRGNoiseTex(xz / .7 + vec2(37.3, -19.7), footprint / .7).yz * (.007 / .7) * mid;
+  if (broad > 0.) g += soraRGNoiseTex(xz / 1.7 + vec2(-51.6, 23.1), footprint / 1.7).yz * (.014 / 1.7) * broad;
   return g;
 }
 
 /** The world-anchored basin field (0-1, low ground high) that standing water fills; metres-scale, stationary. */
-float soraRealBasin(vec2 xz) {
-  return .55 * soraRGNoise(xz / 5.5) + .3 * soraRGNoise(xz / 1.9 + 7.3) + .15 * soraRGNoise(xz / .6 - 4.1);
+float soraRealBasin(vec2 xz, float footprint) {
+  return .55 * soraRGNoiseTex(xz / 5.5, footprint / 5.5).x + .3 * soraRGNoiseTex(xz / 1.9 + 7.3, footprint / 1.9).w
+    + .15 * soraRGNoiseTex(xz / .6 - 4.1, footprint / .6).x;
 }
 
 /** The water level the basin field is filled to (lower: more standing water), from wetness, rain and the option. */
@@ -127,14 +186,14 @@ float soraRealWaterLevel() {
  */
 vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss) {
   if (gloss < .45) return vec2(0.);
-  float pooled = smoothstep(.9, .91, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
-  return rings.xy * (pooled + .2 * film) + (film > 0. ? soraRealUndulationSlope(xz, footprint) * film : vec2(0.));
+  float pooled = smoothstep(.92, .93, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
+  return rings.xy * (pooled + .6 * film) + (film > 0. ? soraRealUndulationSlope(xz, footprint) * film : vec2(0.));
 }
 
 /** PIPELINE's form: the slope at a world position, its footprint (metres per pixel) and the gloss read back. */
 vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) {
   if (gloss < .45) return vec2(0.);
-  return soraRealWaterSlope(soraRealRipples(world.xz, footprint), world.xz, footprint, gloss);
+  return soraRealWaterSlope(gloss > .55 ? soraRealRipples(world.xz, footprint) : vec3(0.), world.xz, footprint, gloss);
 }
 
 /**
@@ -145,7 +204,7 @@ vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) {
 vec2 soraRealGroundSlope(vec3 world, float footprint) {
   float level = soraRealWaterLevel();
   // The material's low-ground score without its wheel tracks and gutter (their average share).
-  float pooled = smoothstep(level, level + .035, .62 * soraRealBasin(world.xz) + .08);
+  float pooled = smoothstep(level, level + .035, .62 * soraRealBasin(world.xz, footprint) + .08);
   float film = smoothstep(.28, .7, soraRealWet);
   return soraRealGroundSlope(world, footprint, mix(mix(.2, .8, film), .95, pooled));
 }

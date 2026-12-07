@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, REAL_ROAD_DEFAULTS, realRoadOptions, updateRealGround } from '../src/game/three/real/road';
-import { REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from '../src/game/three/real/road-glsl';
+import { createRealNoiseTexture, REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from '../src/game/three/real/road-glsl';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 import { StreetPoolField } from '../src/game/three/street-pools';
 import { realGlossFragment } from '../src/game/three/real/gloss';
@@ -10,6 +10,8 @@ import { realGroundSlope } from '../src/game/three/real/ground-detail';
 import { useRealLight } from '../src/game/three/real/frame';
 import { decorateRoadFinish } from '../src/game/three/road-finish';
 import { decorateKerb } from '../src/game/three/paving-joints';
+import { guardrailGeometry } from '../src/game/three/infrastructure';
+import { readFileSync } from 'node:fs';
 
 const renderer = {} as THREE.WebGLRenderer;
 function program() {
@@ -116,7 +118,7 @@ test('the shared reflection GLSL exposes the slope PIPELINE bends its rays by', 
     'vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss)',
     'vec2 soraRealUndulationSlope(vec2 xz, float footprint)']) assert.ok(REAL_GROUND_GLSL.includes(fn), fn);
   // No uniform shares a name with a function (GLSL would reject the program).
-  const uniforms = [...REAL_GROUND_GLSL.matchAll(/uniform float (\w+);/g)].map(m => m[1]!);
+  const uniforms = [...REAL_GROUND_GLSL.matchAll(/uniform (?:float|sampler2D) (\w+);/g)].map(m => m[1]!);
   const functions = [...REAL_GROUND_GLSL.matchAll(/^\w+ (\w+)\(/gm)].map(m => m[1]!);
   assert.equal(uniforms.filter(u => functions.includes(u)).length, 0);
   assert.deepEqual(uniforms.sort(), Object.keys(realGroundUniforms).sort());
@@ -130,6 +132,25 @@ test('the shared reflection GLSL exposes the slope PIPELINE bends its rays by', 
   assert.equal(realGroundSlope().uniforms, realGroundUniforms);
 });
 
+test('the baked ground noise tiles, and its gradient channels are the slope of its value channel', () => {
+  const texture = createRealNoiseTexture(), data = texture.image.data as Uint8Array, size = texture.image.width;
+  assert.equal(size, 256); assert.equal(texture.wrapS, THREE.RepeatWrapping); assert.equal(texture.generateMipmaps, true);
+  const at = (x: number, y: number, c: number) => data[((((y % size) + size) % size) * size + (((x % size) + size) % size)) * 4 + c]! / 255;
+  let mean = 0, error = 0, n = 0;
+  for (let y = 3; y < size; y += 17) for (let x = 5; x < size; x += 13) {
+    mean += at(x, y, 0);
+    // Central difference over two texels (a quarter lattice cell) against the stored gradient (lattice units).
+    const slopeX = (at(x + 1, y, 0) - at(x - 1, y, 0)) / (2 / 8), slopeY = (at(x, y + 1, 0) - at(x, y - 1, 0)) / (2 / 8);
+    error += Math.abs(slopeX - (at(x, y, 1) * 3 - 1.5)) + Math.abs(slopeY - (at(x, y, 2) * 3 - 1.5)); n++;
+  }
+  assert.ok(Math.abs(mean / n - .5) < .08, `mean ${mean / n}`);
+  assert.ok(error / (2 * n) < .06, `gradient error ${error / (2 * n)}`);
+  // Seamless: the last texel column continues into the first.
+  let seam = 0;
+  for (let y = 0; y < size; y++) seam = Math.max(seam, Math.abs(at(size - 1, y, 0) - at(0, y, 0)));
+  assert.ok(seam < .12, `seam ${seam}`);
+});
+
 test('street pools keep their pixel and clean programs outside the real picture', () => {
   const field = new StreetPoolField(), material = new THREE.MeshStandardMaterial();
   field.enabled = true;
@@ -138,4 +159,18 @@ test('street pools keep their pixel and clean programs outside the real picture'
   const shader = program(); material.onBeforeCompile(shader, renderer);
   assert.ok(shader.fragmentShader.includes('vec3 poolIrradiance = vec3(0.);'), 'the diffuse gather, as before');
   field.dispose();
+});
+
+test('the pixel and clean pictures build the guard rail as before: only the real picture rolls its folds', () => {
+  // world.ts keeps its pinned construction line (tests/finish-pass-r22-daylight.test.ts); the profile keys itself on
+  // the picture, so outside the real picture the beam is the same faceted geometry, vertex for vertex.
+  const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.match(world, /this\.rails = new THREE\.InstancedMesh\(guardrailGeometry\(\), railMaterial, 200\);/);
+  assert.match(world, /if \(isRealPicture\(\)\) for \(const material of \[railMaterial, this\.railBeam\]\) decorateRealRail\(material\);/);
+  const infrastructure = readFileSync(new URL('../src/game/three/infrastructure.ts', import.meta.url), 'utf8');
+  assert.match(infrastructure, /export function guardrailGeometry\(rolled = isRealPicture\(\)\)/);
+  const plain = guardrailGeometry(), faceted = guardrailGeometry(false), rolled = guardrailGeometry(true);
+  assert.deepEqual(Array.from(plain.getAttribute('position').array), Array.from(faceted.getAttribute('position').array));
+  assert.deepEqual(Array.from(plain.getAttribute('normal').array), Array.from(faceted.getAttribute('normal').array));
+  assert.notDeepEqual(Array.from(rolled.getAttribute('normal').array), Array.from(faceted.getAttribute('normal').array));
 });
