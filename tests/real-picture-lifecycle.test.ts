@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { runnerImport } from 'vite';
+
+/**
+ * The race world's lifecycle (round 26 review 3: #1, #2, #4, #5, #10), built for real in node: a stand-in WebGL 2
+ * context (every call accepted; `checkFramebufferStatus` answers as `layouts` says, as the GPU probe reads it), a 2D
+ * canvas that draws nothing, and the network held by the test (`fetches`): each request waits until the test answers it.
+ */
+const fetches: { url: string; resolve: (response: unknown) => void; reject: (error: unknown) => void }[] = [];
+const harness = { layouts: (_call: number) => true };
+const images: string[] = [];
+
+function fakeGl(canvas: object) {
+  const constants = new Map<string, number>();
+  const c = (name: string) => { if (!constants.has(name)) constants.set(name, 0x10000 + constants.size); return constants.get(name)!; };
+  let statusCalls = 0;
+  const methods: Record<string, unknown> = {
+    canvas, drawingBufferWidth: 1, drawingBufferHeight: 1,
+    getParameter: (p: number) => p === c('VERSION') ? 'WebGL 2.0' : p === c('SHADING_LANGUAGE_VERSION') ? 'WebGL GLSL ES 3.00'
+      : p === c('VIEWPORT') || p === c('SCISSOR_BOX') ? new Int32Array([0, 0, 1, 1]) : p === c('MAX_SAMPLES') ? 4 : 4096,
+    getShaderPrecisionFormat: () => ({ precision: 23, rangeMin: 127, rangeMax: 127 }),
+    getExtension: () => null, getSupportedExtensions: () => [],
+    getContextAttributes: () => ({ alpha: false, antialias: false, depth: true, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false }),
+    checkFramebufferStatus: () => harness.layouts(statusCalls++) ? c('FRAMEBUFFER_COMPLETE') : c('FRAMEBUFFER_UNSUPPORTED'),
+    getError: () => c('NO_ERROR'), isContextLost: () => false,
+    getProgramInfoLog: () => '', getShaderInfoLog: () => '', getShaderSource: () => '',
+  };
+  return new Proxy({}, { get(_, key) {
+    if (typeof key !== 'string') return undefined;
+    if (key in methods) return methods[key];
+    if (/^[A-Z0-9_]+$/.test(key)) return c(key);
+    return () => ({});
+  } });
+}
+
+function fake2d() {
+  return new Proxy({}, { get(_, key) {
+    if (key === 'getImageData' || key === 'createImageData') return (...size: number[]) => {
+      const [w, h] = key === 'getImageData' ? [size[2]!, size[3]!] : [size[0]!, size[1]!];
+      return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h };
+    };
+    if (key === 'measureText') return () => ({ width: 10, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 });
+    if (key === 'createLinearGradient' || key === 'createRadialGradient' || key === 'createPattern') return () => ({ addColorStop() {} });
+    return () => undefined;
+  }, set() { return true; } });
+}
+
+const listeners = { addEventListener() {}, removeEventListener() {} };
+const g = globalThis as Record<string, unknown>;
+g.document = {
+  fonts: { load: () => Promise.resolve([]), ready: Promise.resolve() },
+  createElement: () => {
+    const canvas: Record<string, unknown> = { width: 1, height: 1, style: {}, ...listeners, setAttribute() {}, toDataURL: () => '' };
+    canvas.getContext = (kind: string) => kind === '2d' ? fake2d() : kind === 'webgl2' ? fakeGl(canvas) : null;
+    return canvas;
+  },
+  createElementNS: () => ({ ...listeners, set src(url: string) { images.push(url); } }),
+};
+g.Image = class { decoding = ''; addEventListener() {} removeEventListener() {} set src(url: string) { images.push(url); } decode() { return Promise.resolve(); } };
+g.Request = class { constructor(readonly url: string) {} };
+g.fetch = (request: string | { url: string }) => new Promise((resolve, reject) =>
+  fetches.push({ url: typeof request === 'string' ? request : request.url, resolve, reject }));
+g.window = { location: { search: '' }, matchMedia: () => ({ matches: false, ...listeners }), localStorage: { getItem: () => null, setItem() {} } };
+
+const { module: life } = await runnerImport<typeof import('./helpers/race-world-lifecycle-entry')>(
+  fileURLToPath(new URL('./helpers/race-world-lifecycle-entry.ts', import.meta.url)));
+
+/** The world's private parts, as the tests reach them. */
+type World = Record<string, any>;
+function canvas() { return { dataset: {} as Record<string, string>, width: 640, height: 360 }; }
+function build(output = canvas()): World { return new life.RaceWorld(output as unknown as HTMLCanvasElement) as unknown as World; }
+const raceWorld = (output: ReturnType<typeof canvas>) => life.getRaceWorld(output as unknown as HTMLCanvasElement) as unknown as World | null;
+/** Answers every request made so far with a network failure; `settled` once the loaders have heard. */
+function offline() { for (const request of fetches.splice(0)) request.reject(new TypeError('offline')); }
+const settled = () => new Promise(resolve => setTimeout(resolve, 100));
+async function until(done: () => boolean, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!done() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 5));
+  return done();
+}
+
+/** A 1 x 1 Radiance HDR, as the dusk lighting's file arrives. */
+function hdr() {
+  const header = new TextEncoder().encode('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n');
+  const bytes = new Uint8Array(header.length + 4); bytes.set(header); bytes.set([128, 128, 128, 129], header.length);
+  return { status: 200, body: undefined, headers: new Headers(), arrayBuffer: async () => bytes.buffer };
+}
+/** Answers the requests made so far for `path` with `response`. */
+function answer(path: string, response: unknown) {
+  for (let i = fetches.length - 1; i >= 0; i--) if (fetches[i]!.url.endsWith(path)) fetches.splice(i, 1)[0]!.resolve(response);
+}
+const quiet = (t: TestContext) => ({ errors: t.mock.method(console, 'error', () => {}), warnings: t.mock.method(console, 'warn', () => {}) });
+const LOADS = ['lightingAsset', 'understoryAsset', 'sceneryAsset', 'carAsset'] as const;
+
+test('a world disposed while it loads writes nothing on its canvas when its loads fail (review 3 #1)', async t => {
+  const { errors } = quiet(t);
+  life.setPicture('pixel'); life.setDrawablePictures(null); harness.layouts = () => true;
+  const output = canvas(), world = build(output);
+  world.dispose();
+  // getRaceWorld builds the next world on the same canvas: the readiness there is the next world's own.
+  for (const key of LOADS) output.dataset[key] = 'loading';
+  offline();
+  const failed = () => errors.mock.calls.map(call => String(call.arguments[0]));
+  assert.ok(await until(() => ['Dusk lighting', 'Forest understory', 'Detailed roadside', 'Detailed vehicle']
+    .every(what => failed().some(message => message.startsWith(what)))), `every load failed: ${failed()}`);
+  assert.deepEqual(LOADS.map(key => output.dataset[key]), ['loading', 'loading', 'loading', 'loading'],
+    'the dead world\'s failures are not the next world\'s');
+});
+
+test('a world replaced while its lighting loads leaves it unused: nothing drawn with its lost renderer (review 3 #1)', async t => {
+  quiet(t);
+  life.setPicture('pixel'); life.setDrawablePictures(null); harness.layouts = () => true;
+  const output = canvas();
+  const old = raceWorld(output)!;
+  // A Settings change across the picture families: the old world goes, a real one takes the canvas.
+  life.setPicture('real');
+  const next = raceWorld(output);
+  assert.ok(next && next !== old && next.realPicture);
+  const drawn = t.mock.method(old.renderer, 'setRenderTarget');
+  answer('/lighting/qwantani-dusk.hdr', hdr());
+  assert.ok(await until(() => output.dataset.lightingAsset === 'detailed'), 'the next world\'s lighting arrived');
+  assert.ok(next.lightingTarget, 'and it filtered it');
+  assert.equal(old.lightingTarget, undefined, 'the old world filtered nothing');
+  assert.equal(old.scene.environment, null);
+  assert.equal(drawn.mock.callCount(), 0, 'its lost renderer drew nothing');
+  offline(); await settled();
+});
+
+test('a disposed world releases the understory and the cars that arrive late, and places no scenery (review 3 #1)', async t => {
+  quiet(t);
+  life.setPicture('pixel'); life.setDrawablePictures(null); harness.layouts = () => true;
+  const output = canvas(), world = build(output);
+  world.dispose();
+  for (const key of LOADS) output.dataset[key] = 'loading';
+  const released: string[] = [];
+  const understory = { group: new THREE.Group(), dispose: () => released.push('understory') };
+  world.understoryLoaded(understory);
+  const cars = [0, 1].map(i => ({ group: new THREE.Group(), dispose: () => released.push(`car ${i}`) }));
+  const placeholders = [...world.cars];
+  world.carFleetLoaded(cars);
+  world.sceneryPlaced();
+  assert.deepEqual(released, ['understory', 'car 0', 'car 1'], 'released, not kept');
+  assert.equal(world.understory, null);
+  assert.deepEqual(world.cars, placeholders);
+  assert.equal(world.cityBatch, undefined, 'no city blocks batched');
+  assert.deepEqual(LOADS.map(key => output.dataset[key]), ['loading', 'loading', 'loading', 'loading']);
+  offline(); await settled();
+});
