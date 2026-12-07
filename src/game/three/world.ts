@@ -2418,26 +2418,27 @@ export class RaceWorld {
     // drawing receivers would bind a colour placeholder to sampler2DShadow.
     // Let the first beauty pass create it, then start the probe next frame.
     // The batch's source trees draw nothing in any pass: out of the probe's, the shadow map's and the beauty pass's
-    // scene walks until the frame is drawn (TreeBatch.hideSources).
-    this.treeBatch?.hideSources();
-    if (this.scene.environment && this.keyLight.shadow.map !== null) {
-      const probePosition = playerPosition.clone();
-      probePosition.y += 1.1;
-      const reflection = this.localCarReflections.update(this.scene,
-        this.cars.map(model => model.group), probePosition, time, this.treeBatch, this.giWorld);
-      this.output.dataset.localReflectionReady = String(reflection.ready);
-      this.output.dataset.localReflectionGenerations = String(reflection.generations);
-    }
-    // In the aerial view, terrain occludes most or all of the sky before its procedural shader runs.
-    const skyCells = this.pixelArtActive && view !== 'aerial' && this.skyCells.value > 0
-      && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
-        this.skyCells.value >= 2);
+    // scene walks until the frame is drawn (TreeBatch.hideSources), and back even if a step throws.
+    let skyCells = false;
     try {
+      this.treeBatch?.hideSources();
+      if (this.scene.environment && this.keyLight.shadow.map !== null) {
+        const probePosition = playerPosition.clone();
+        probePosition.y += 1.1;
+        const reflection = this.localCarReflections.update(this.scene,
+          this.cars.map(model => model.group), probePosition, time, this.treeBatch, this.giWorld);
+        this.output.dataset.localReflectionReady = String(reflection.ready);
+        this.output.dataset.localReflectionGenerations = String(reflection.generations);
+      }
+      // In the aerial view, terrain occludes most or all of the sky before its procedural shader runs.
+      skyCells = this.pixelArtActive && view !== 'aerial' && this.skyCells.value > 0
+        && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
+          this.skyCells.value >= 2);
       (this.pixelArtActive ? this.pixelArt : this.pass)
         .render(this.scene, this.camera, this.output.width, this.output.height, time);
       // The governor's levels get their first draw after this frame (a preparation's first frame; after a resize).
       if (this.pixelArtActive) this.frameGovernor?.warm(this.scene, this.camera);
-    } finally { if (skyCells) this.paintedSky.endArtCells(); this.treeBatch?.showSources(); }
+    } finally { this.treeBatch?.showSources(); if (skyCells) this.paintedSky.endArtCells(); }
     // A successful real first frame, after compilation and texture upload, is
     // the readiness boundary. Finishing the compile promise alone is not enough.
     this.output.dataset.shaderAsset = 'detailed';

@@ -95,17 +95,21 @@ export class TreeBatch {
   }
 
   /**
-   * Takes the visible source trees out of the renderer's scene walks (beauty, shadow map, reflection faces) until
-   * showSources(). They draw nothing there, yet every walk visited their meshes and updated their LODs, which update()
-   * has already placed for this camera.
+   * Takes what the visible source trees hold out of the renderer's scene walks (beauty, shadow map, reflection faces)
+   * until showSources(). They draw nothing there, yet every walk visited their meshes and updated their LODs, which
+   * update() has already placed for this camera. A tree's own visibility stays scenery placement's: only its children
+   * are hidden, so a frame lost before showSources() cannot leave placement reading or writing a batch-hidden tree
+   * (update() restores them before it reads visibility).
    */
   hideSources(): void {
     if (!this.enabled || this.hidden.length > 0) return;
-    for (const tree of this.sourceOnly) if (tree.visible) { tree.visible = false; this.hidden.push(tree); }
+    for (const tree of this.sourceOnly) if (tree.visible) for (const child of tree.children) {
+      if (child.visible) { child.visible = false; this.hidden.push(child); }
+    }
   }
 
   showSources(): void {
-    for (const tree of this.hidden) tree.visible = true;
+    for (const child of this.hidden) child.visible = true;
     this.hidden.length = 0;
   }
 
