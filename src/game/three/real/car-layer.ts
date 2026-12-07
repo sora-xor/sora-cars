@@ -173,14 +173,6 @@ export const CARS_DEFAULTS = {
    */
   streakTintG: .015, streakTintB: .009, streakCoreG: .094, streakCoreB: .027,
   /**
-   * The track's share of ROAD's travel averaging (tail-streaks.ts realStreakMotion; road.ts `motion`): ROAD's film
-   * bands are averaged along the camera's travel over a frame, and the track's dashes are those bands read at the
-   * pixel's narrow side, so the full travel smoothed them into solid bars (m7c; .05 already merged them at
-   * tokyo:0:0.95's capture). At .02 a dash stretches about 2 cm along the travel at 250 km/h (the film's grain band)
-   * and stays a speck at race speeds.
-   */
-  streakMotion: .02,
-  /**
    * The lamp's short red glow on the bare asphalt right behind it (a share of the track's peak). The mirror track itself
    * follows ROAD's film (tail-streaks.ts realStreakWet: on the filmed patches only, by the road's own curve; its own
    * wetness ramp left the arcade's clear night, wetness .6, a sixth filmed, with full red tracks, m4c); the glow stays
