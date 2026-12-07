@@ -103,11 +103,14 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   the view against `streakAlong`, a little across (`streakFilmAcross`). ROAD's bands fade by the pixel's narrow side
   (`streakSpeck` 1), so the aggregate's grain breaks the track into one-row specks and short dashes; the track spans
   `streakWidth` of the lens, its centre line denser, brighter and a little warmer than its edges (`streakCore`). Two
-  tracks per car with a dark gap. ROAD averages every film band along the camera's travel over a frame (road.ts
-  `motion`); the track takes only `streakMotion` (.02) of that travel (`realStreakMotion`, its own `soraRealMotion`
-  uniform): with the road's full travel its specks, read at the pixel's narrow side, averaged into solid bars (m7c), and
-  with none they would be resampled afresh each frame at speed. Its tints (`streakTint*`, `streakCore*`) are set for
-  PIPELINE's ratio-keeping grade: the per-channel grade's (1, .03, .02) and (1, .14, .05) raised to its 1.2.
+  tracks per car with a dark gap. The track reads the film as it stands (`soraRealUndulationSlope(xz, footprint,
+  vec2(0.))`), not ROAD's moving read: its dashes are the film's finest bands read along the track, which runs along the
+  camera's travel, and ROAD's motion filters fade exactly those (m7c: the multi-tap average; m8a: the analytic filter,
+  the along component gone by half a wavelength of travel, so even a .02 share of the travel made solid bars at 150
+  km/h). A world-anchored dash in motion is a lamp's reflection in a film that moves under it, as on a real road; the
+  m7c test runs the streak's own film read through ROAD's GLSL in WebGL2 at 0, 63, 150 and 250 km/h.
+  Its tints (`streakTint*`, `streakCore*`) are set for PIPELINE's ratio-keeping grade: the per-channel grade's
+  (1, .03, .02) and (1, .14, .05) raised to its 1.2.
   The mirror track is the reflection in ROAD's film, so it follows ROAD's own
   filmed-share curve (`ROAD_FILM`, `realStreakWet`; pinned to road.ts's asphalt shader): it lies only on the filmed
   patches (none to wetness .45, a sixth of the road at .6, three quarters at .7, all from .85), shorter while the road
@@ -135,7 +138,7 @@ See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap
 lampBrake, lampBulb, lampDay, lampReflect, lampMirror, lampGlow, lampHead, exposure, lift, liftDay, inhabitants,
 glassDepthReach, shadow, shadowGloss, mirror, streaks, streakReflect, streakPeak, streakAlpha, streakAlong,
 streakAcross, streakFilm, streakFilmAcross, streakRagged, streakLength, streakMirror, streakGlowDry, streakSpeck,
-streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, streakMotion, spray, sprayNight, sprayDay,
+streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, spray, sprayNight, sprayDay,
 sprayTail; measurement switches farCells (far cars' sub-cell
 parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the drawn tiles).
 The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews).

@@ -245,9 +245,12 @@ const REAL_STREAK = /* glsl */ `{
           // the track's centre line (world points: the dashes stay on the road as the track slides over it), a little
           // off it for ragged ends (tailRagged): each row lights or not across the narrow track, so the break-up reads
           // as short horizontal dashes (read at the fragment itself, the zero lines of the film's slope drew diagonal
-          // worms through the track).
+          // worms through the track). The film as it stands (travel vec2(0.)): the dashes are its finest bands read
+          // along the track, which is along the travel, and any travel through ROAD's moving read fades exactly those
+          // (m7c with its multi-tap average, m8a with its analytic filter: solid bars); a world-anchored dash in motion
+          // is a lamp's reflection in a film that moves, as on a real road.
           vec3 at = mix(vStreakStart + axis * dot(vStreakPos - vStreakStart, axis), vStreakPos, tailRagged);
-          vec2 film = soraRealUndulationSlope(at.xz, footprint) * tailFilm;
+          vec2 film = soraRealUndulationSlope(at.xz, footprint, vec2(0.)) * tailFilm;
           // Brightest and densest down the track's centre line (the target's columns: a hot core of close specks, fewer
           // and dimmer outward): the film's tolerance there x (1 + tailLobe.w / 2), at the edges x (1 - tailLobe.w / 2).
           float centre = dot(vStreakPos - vStreakStart, side) / halfWidth, core = exp(-centre * centre * 1.5);
@@ -281,18 +284,6 @@ const REAL_STREAK = /* glsl */ `{
           gl_FragColor = vec4(tint * vStreakGain * (lobe * fade * filmed + glow * (1. - filmed)) * opacity, 1.);
           return;
         }`;
-
-/**
- * Round 26 (the m7c regression): how much of ROAD's travel averaging (road.ts `motion`, soraRGTravel: every band of
- * soraRealUndulationSlope read along the camera's travel over a frame) the real track's film read takes, the road's
- * own motion option times `streakMotion`. The track's dashes are that film's finest bands read along its centre line
- * at the pixel's narrow side, so the road's full travel (0.29 m a frame at 63 km/h, 1.16 m at 250 km/h) averaged them
- * into a solid bar; a small share keeps them world-anchored dashes, stretched a little along the travel at speed.
- */
-export function realStreakMotion(roadMotion: number, options: Pick<typeof carsOptions, 'streakMotion'> = carsOptions): number {
-  const clamp01 = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
-  return clamp01(roadMotion) * clamp01(options.streakMotion);
-}
 
 export class TailStreaks {
   readonly mesh: THREE.InstancedMesh;
@@ -333,8 +324,6 @@ export class TailStreaks {
   private readonly ragged = { value: 0 };
   private readonly wet = { value: new THREE.Vector4(1, 1, 0, 1) };
   private readonly tints = { value: new THREE.Vector4(.015, .009, .094, .027) };
-  /** The track's share of ROAD's travel averaging (realStreakMotion), bound in place of the road's soraRealMotion. */
-  private readonly motion = { value: 0 };
   private readonly carUp = new THREE.Vector3();
   private readonly back = new THREE.Vector3();
   private readonly across = new THREE.Vector3();
@@ -483,8 +472,6 @@ void main() {`)
         base.call(this.material, shader, renderer);
         if (!this.real) return;
         shareRealGroundUniforms(shader);
-        // The track's own share of ROAD's travel averaging (realStreakMotion): its own uniform, not the road's.
-        shader.uniforms.soraRealMotion = this.motion;
         shader.uniforms.tailFilm = this.film;
         shader.uniforms.tailLobe = this.lobe;
         shader.uniforms.tailShape = this.shape;
@@ -510,7 +497,7 @@ varying vec4 vStreakLens;
 void main() {`);
       };
     }
-    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real14' : 'sora-tail-streaks-v8';
+    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real15' : 'sora-tail-streaks-v8';
     // Room for the real picture's head-lamp reflections too (two per car facing the camera).
     this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity * 2);
     this.mesh.name = 'Wet-road tail lamp streaks';
@@ -675,7 +662,6 @@ void main() {`);
     if (this.real) {
       this.lenses.needsUpdate = true;
       this.film.value = Math.max(0, carsOptions.streakFilm);
-      this.motion.value = realStreakMotion(realRoadOptions().motion, carsOptions);
       this.lobe.value.set(Math.max(1e-3, carsOptions.streakAlong), Math.max(1e-3, carsOptions.streakAcross),
         THREE.MathUtils.clamp(carsOptions.streakWidth, .1, 1), THREE.MathUtils.clamp(carsOptions.streakCore, 0, 1.5));
       this.ragged.value = THREE.MathUtils.clamp(carsOptions.streakRagged, 0, 1);
