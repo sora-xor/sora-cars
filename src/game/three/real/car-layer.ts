@@ -69,6 +69,11 @@ export const CARS_DEFAULTS = {
    */
   lampReflect: 0,
   /**
+   * With lampReflect 0, the lens cells as the trace mirrors them: their finished colour x this (the streak carries the
+   * lamp's light and shape; at 1 the trace's mirror of the bright lens added a wide blob 60 px under the bumper, m3b).
+   */
+  lampMirror: .25,
+  /**
    * The tail lamps' red glow in the rain around each lit lens (tail-streaks.ts, late layer), as a share of its radiance:
    * a halo round the lamp, little over the lens cells themselves (output/r26/cars/shots/v4/under.png: .14 of the old
    * 1.3 tail washed the bumper's cells red; .015 of 6 is half that halo).
@@ -101,19 +106,39 @@ export const CARS_DEFAULTS = {
    */
   mirror: .5,
   /**
-   * Lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, and the lamp's light the film returns toward
-   * the camera at its mirror point (about PIPELINE's Fresnel there x lampReflect, so the streak and the trace hand over
-   * at one level; at .08 the target's bright broken tracks sank to dull red at the frame's foot, cars/shots/v7).
+   * Lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, the share of the lamp's radiance the film
+   * returns toward the camera, held softly under a peak (scene-linear: about .63 for a tail lamp, under .9 braking, so
+   * the track stays deep red; .2 without a peak blew it to orange-white, m3b), and PIPELINE's alpha rule (0 off).
    */
-  streaks: 1, streakReflect: .2, streakAlpha: 0,
+  streaks: 1, streakReflect: .18, streakPeak: .9, streakAlpha: 0,
   /**
-   * The streak's lobe (tail-streaks.ts REAL_STREAK): its width in normal tilt (tan) along the view and across it (a wet
-   * film stretches a light down the screen, about the lens wide; along .16 lit only the foot of the frame, 1.1 m behind
-   * the bumper from the chase camera, where the target's tracks run from the bumper down: .35 reaches .3 m behind it), the gain on ROAD's ground slope that breaks it
-   * (soraRealGroundSlope, the field PIPELINE bends its rays by; the rain-roughened film of the target breaks harder than
-   * the undulations alone), and the lamp's short soft spill on the road behind it (a share of the return's peak).
+   * The track's shape (tail-streaks.ts REAL_STREAK): how level ROAD's film must lie along the view to catch the lamp
+   * (tan; smaller: shorter dashes, longer gaps), the track's edge across the view beyond the lens (tan), the gain on
+   * ROAD's film slope (soraRealUndulationSlope: the undulations a water film follows, not the rain rings, which
+   * stamped rings into the track at x4) and its share across (ragged edges, no widening), how far off the track's
+   * centre line the film is read (0: straight horizontal dashes; at 1, the fragment itself, diagonal worms), the
+   * footprint ROAD's bands fade by, as a share of the pixel's narrow side (1: the aggregate's grain stays in, one value
+   * per screen row: the track breaks into specks and short dashes as the target's; 0: the whole footprint, ROAD's own
+   * fade, which left only its long swells: blocks a hand tall, v11), how far down the road the
+   * track fades (m, from under the lamp), and the mirror's own geometry along the view (1: dark under the bumper,
+   * brightest at the mirror point, m3a; 0: the whole track in the mirror, from the car's bottom edge, as the target).
    */
-  streakAlong: .35, streakAcross: .045, streakFilm: 4, streakSpill: .12,
+  streakAlong: .013, streakAcross: .02, streakFilm: 1, streakFilmAcross: .15, streakRagged: .2, streakSpeck: 1,
+  streakLength: 2.5, streakMirror: 0,
+  /**
+   * The track's width as a share of the lens's (the target's columns run narrower than the lamps) and its core: how much
+   * denser, brighter and warmer its centre line is than its edges (0: even across; the target's columns have a hot core
+   * of close specks thinning outward, v13).
+   */
+  streakWidth: .7, streakCore: .8,
+  /**
+   * The lamp's short red glow on the bare asphalt right behind it (a share of the track's peak). The mirror track itself
+   * follows ROAD's film (tail-streaks.ts realStreakWet: on the filmed patches only, by the road's own curve; its own
+   * wetness ramp left the arcade's clear night, wetness .6, a sixth filmed, with full red tracks, m4c); the glow stays
+   * off the filmed patches and fades as the film spreads (on a soaked road it laid a red haze between the tracks, v12;
+   * .15 a red pool a metre long behind the car on the arcade's dry night, v15d).
+   */
+  streakGlowDry: .05,
   /** Soft real spray from the rear tyres on wet roads (driving-effects.ts), its light at night and by day, and the tail
    * lamps' red glow on it near the car (a share of the lamp radiance). */
   spray: 1, sprayNight: .05, sprayDay: .55, sprayTail: .013,
@@ -303,6 +328,7 @@ uniform int layerTone;           // the tone map the cells were finished under: 
 uniform vec4 layerLamp;          // x tail radiance, y brake radiance (both at this hour, lampRadiance), z bulb gain, w gain
 uniform vec4 layerBraking[2];    // per mover slot (8): braking 0/1
 uniform float layerLampReflect;  // the lamps' radiance for the reflections over the lens's finished radiance
+uniform float layerLampMirror;   // the lens cells as the trace mirrors them while the streak owns their light
 uniform float layerLift;         // the cars' own light over the world's (cars.lift at this hour): car cells but the lamps'
 uniform int layerGlassReach;
 uniform float layerInhabitants;
@@ -395,7 +421,8 @@ void main() {
   int kind = id > 0 ? artCarKind(cell) : 0;
   if (id > 0 && depth <= 0.) depth = glassDepth(cell, id);
   if (id > 0 && artCarFeature(cell) != 1) { radiance *= layerLift; lit *= layerLift; }
-  if (id > 0 && artCarFeature(cell) == 1) {
+  if (id > 0 && artCarFeature(cell) == 1 && layerLampReflect <= 0.) lit = radiance * layerLampMirror;
+  else if (id > 0 && artCarFeature(cell) == 1) {
     // A lit rear lens: the finished cell's colour decides what it is (red lens, warm bulb, dark housing, pale insert).
     // The cell keeps the colour the finish drew (deep red under the frame's tone map; a hotter lens turns salmon), lifted
     // a little under braking; the reflections see the lamp as the light it is, as bright as the finish drew the lens
@@ -459,7 +486,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const output = artTarget(THREE.HalfFloatType, 'SORA real car layer', 3);
   const exportUniforms = {
     layerExposure: { value: 1 }, layerGrade: { value: new THREE.Vector2(1, 1) }, layerTone: { value: 0 }, layerLampReflect: { value: 1 },
-    layerLift: { value: 1 },
+    layerLift: { value: 1 }, layerLampMirror: { value: .25 },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerGlassReach: { value: 40 },
@@ -538,6 +565,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     exportUniforms.layerLamp.value.set(lampRadiance(n, 0, options), lampRadiance(n, 1, options), Math.max(0, options.lampBulb), 1);
     exportUniforms.layerLampReflect.value = Math.max(0, options.lampReflect);
     exportUniforms.layerLift.value = carLift(n, options);
+    exportUniforms.layerLampMirror.value = Math.max(0, options.lampMirror);
     exportUniforms.layerGlassReach.value = Math.max(1, Math.min(64, Math.round(options.glassDepthReach)));
     exportUniforms.layerInhabitants.value = options.inhabitants > 0 ? 1 : 0;
   }

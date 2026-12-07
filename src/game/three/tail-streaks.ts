@@ -4,7 +4,8 @@ import { isRealPicture } from './graphics';
 import { pavingUniforms } from './paving-joints';
 import { carLayerInputs, carsOptions, lampRadiance } from './real/car-layer';
 import { REAL_LATE_LAYER } from './real/late';
-import { REAL_GROUND_GLSL, shareRealGroundUniforms } from './real/road-glsl';
+import { realRoadOptions } from './real/road';
+import { REAL_GROUND_GLSL, realGroundNoise, shareRealGroundUniforms } from './real/road-glsl';
 
 /**
  * Wet roads mirror the cars' tail lamps in long red streaks running from
@@ -54,14 +55,64 @@ export function tailFacingFade(facing: number): number {
 
 /**
  * Round 26 (the real picture): a tail lamp's reflection's peak radiance (scene-linear), the lamp's own radiance
- * (real/car-layer.ts lampRadiance) times the wet film's reflectance at its mirror point (`streakReflect`) and the
- * `streaks` gain; a smoked lens is dimmer. The streak owns the lamps' light on the film (the trace mirrors the lens's
+ * (real/car-layer.ts lampRadiance) times what the film returns (`streakReflect`), softly held under `streakPeak` (a
+ * braking lamp brighter, never past deep red into orange-white under the frame's tone map: m3b), times the `streaks`
+ * gain; a smoked lens is dimmer. The streak owns the lamps' light on the film (the trace mirrors the lens's
  * finished colour only, cars.lampReflect 0); cars.streakAlpha 1 is PIPELINE's rule instead (x DST_ALPHA). Pure.
  */
 export function realStreakGain(night: number, braking: boolean, smoked: boolean,
-  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect'> = carsOptions): number {
-  return lampRadiance(night, braking ? 1 : 0, options) * Math.max(0, options.streaks) * Math.max(0, options.streakReflect)
-    * (smoked ? TAIL_REFLECT.smoked : 1);
+  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakPeak'> = carsOptions): number {
+  const light = lampRadiance(night, braking ? 1 : 0, options) * Math.max(0, options.streakReflect);
+  const peak = Number.isFinite(options.streakPeak) && options.streakPeak > 0 ? options.streakPeak : Infinity;
+  const held = peak === Infinity ? light : peak * (1 - Math.exp(-light / peak));
+  return held * Math.max(0, options.streaks) * (smoked ? TAIL_REFLECT.smoked : 1);
+}
+
+/**
+ * Round 26 (ROAD's damp road, 47a4e939): the asphalt's own filmed-share curve. A place on the road is filmed where the
+ * ground noise's patch channel (A, read at `xz / cell + offset`) plus `lift = gain * smoothstep(from, to, wetness) -
+ * drop` passes 0: none to .45, 2% at .55, 17% at .6, 73% at .7, all from .85. The lamp's mirror track is the film's
+ * reflection, so it lies on the same patches (tests pin these numbers to road.ts's asphalt shader).
+ */
+export const ROAD_FILM = { gain: 1.4, from: .4, to: .95, drop: 1.15, cell: 3.1, offset: 9.2 } as const;
+
+/** Round 26: ROAD's film lift at a wetness (the asphalt's `sLift`; -2, no film anywhere, below 1% wet). Pure. */
+export function roadFilmLift(wetness: number): number {
+  const w = Number.isFinite(wetness) ? wetness : 0;
+  return w < .01 ? -2 : ROAD_FILM.gain * THREE.MathUtils.smoothstep(w, ROAD_FILM.from, ROAD_FILM.to) - ROAD_FILM.drop;
+}
+
+/** The ground noise's patch channel as a cumulative count (entry k: texels whose byte is at most k), made once. */
+let patchCounts: Uint32Array | null = null;
+/** Round 26: the share of the road ROAD films at a wetness (its curve over the baked noise's patch channel). */
+export function roadFilmedShare(wetness: number): number {
+  const lift = roadFilmLift(wetness);
+  if (lift <= -1) return 0;
+  if (lift >= 0) return 1;
+  if (!patchCounts) {
+    const data = realGroundNoise().image.data as Uint8Array, counts = new Uint32Array(256);
+    for (let i = 3; i < data.length; i += 4) counts[data[i]!]!++;
+    for (let k = 1; k < 256; k++) counts[k]! += counts[k - 1]!;
+    patchCounts = counts;
+  }
+  // Filmed where byte / 255 + lift > 0, i.e. byte > -lift * 255.
+  const total = patchCounts[255]!, at = Math.floor(-lift * 255);
+  return (total - patchCounts[Math.min(255, Math.max(0, at))]!) / total;
+}
+
+/**
+ * Round 26: how the real lamp reflection follows the road's wetness (0 dry .. 1 soaked), keyed to ROAD's film so the
+ * streak and the road agree. `track`: the filmed share (roadFilmedShare); the shader lays the track only on the filmed
+ * patches themselves (`lift`, ROAD's curve), so a damp road (wetness .6, a sixth filmed) shows it in a few places and a
+ * clear night's dry one (.45 and below) none; `length`: its reach's share, shorter on a damp road; `glow`: the lamp's
+ * short red glow on the bare asphalt right behind it (the shader keeps it off the filmed patches; it fades as the film
+ * spreads). Pure apart from the noise's one bake.
+ */
+export function realStreakWet(wetness: number, options: Pick<typeof carsOptions, 'streakGlowDry'> = carsOptions):
+  { track: number; length: number; glow: number; lift: number } {
+  const track = roadFilmedShare(wetness);
+  return { track, length: THREE.MathUtils.lerp(.25, 1, track * track), glow: Math.max(0, options.streakGlowDry) * (1 - track),
+    lift: roadFilmLift(wetness) };
 }
 
 /** Round 26: the streak tints (instance colour g: 0 red, 1 white). */
@@ -150,37 +201,65 @@ void main() {
   gl_FragColor = vec4(vec3(1., .05, .03) * vGain * glow, 1.);
 }`;
 /** Round 26: how far (m) a real streak's plane reaches past its lens's half width on either side (room for the lobe). */
-const REAL_SPREAD = .55;
+const REAL_SPREAD = .3;
 
 /**
- * Round 26 (after Codex's m1b review): the real picture's lamp reflection, smooth (no art cells), as the wet film
- * returns it. A road point lights where its normal mirrors the lamp into the camera: the half vector between the
- * directions to the camera and to the nearest point of the lens (a finite source, its projected half width in
- * `streakLens.w`) against the film's own tilt, ROAD's ground slope (real/road-glsl.ts soraRealGroundSlope, the field
- * PIPELINE bends its reflection rays by) times `tailFilm`. An anisotropic lobe (`tailLobe`: along the view, across it):
- * long down the screen, about the lens wide, dark under the bumper where the mirror would need a steep tilt, brightest
- * round the lamp's mirror point, broken where the film tilts away. A short soft spill (`tailSpill`, the lamp lighting
- * the road behind it, 1/r^3). Brightness rides in the plane's height scale (realStreakGain).
+ * Round 26 (after the m3b judgment): the real picture's lamp reflection, smooth (no art cells), as the target draws
+ * it: under each lamp a narrow track about the lens wide (the half vector to the camera and to the nearest point of
+ * the lens, across the view, `tailLobe.y`), from the car's bottom edge (the plane starts under the car; the car's
+ * depth hides that part) a long way down the screen, brightest at the car and fading over `tailShape.z` metres,
+ * deep red, hard-edged. ROAD's film breaks it into short sharp dashes: the asphalt's undulations a water film follows
+ * (soraRealUndulationSlope, not the rain rings) read along the track's centre line, along the view against
+ * `tailLobe.x` (x `tailFilm`), a little across (x `tailShape.y`). `tailShape.w` 1 adds the mirror's own geometry along the view (dark under the bumper, brightest at
+ * the lamp's mirror point; m3a), 0 lays the whole track in the mirror. Brightness rides in the plane's height scale
+ * (realStreakGain).
  */
 const REAL_STREAK = /* glsl */ `{
           vec3 up = normalize(vStreakUp), side = normalize(vStreakSide), axis = cross(side, up);
           vec3 toLens = vStreakLens.xyz - vStreakPos;
-          vec3 toward = normalize(toLens + side * clamp(-dot(toLens, side), -vStreakLens.w, vStreakLens.w));
+          // The track spans tailLobe.z of the lens's width (the target's columns run narrower than the lamps).
+          float halfWidth = max(vStreakLens.w * tailLobe.z, .01);
+          vec3 toward = normalize(toLens + side * clamp(-dot(toLens, side), -halfWidth, halfWidth));
           vec3 halfway = normalize(toward + normalize(cameraPosition - vStreakPos));
           vec2 need = vec2(dot(halfway, axis), dot(halfway, side)) / max(dot(halfway, up), .05);
-          vec2 slope = soraRealGroundSlope(vStreakPos, max(length(fwidth(vStreakPos)), 1e-4)) * tailFilm;
-          vec2 error = (need + vec2(dot(slope, axis.xz), dot(slope, side.xz))) / tailLobe;
-          float lobe = exp(-dot(error, error));
-          float rise = max(dot(toLens, up), .05);
-          float spill = tailSpill * pow(rise * rise / max(dot(toLens, toLens), 1e-4), 1.5) * smoothstep(0., .25, dot(toLens, axis));
-          float ends = smoothstep(0., .05, vStreak.y) * (1. - smoothstep(.7, 1., vStreak.y)) * (1. - smoothstep(.3, .5, abs(vStreak.x - .5)));
-          float hot = smoothstep(.55, 1., lobe);
-          vec3 tint = mix(vec3(1., .035, .025), vec3(1., .2, .07), hot);
+          // The film's bands fade by the pixel's narrow side times tailShape.x (0: its whole footprint, ROAD's own fade):
+          // read along the centre line, each screen row picks one value of the aggregate's grain, so the track breaks
+          // into one-row specks and short dashes where ROAD's surface would blur them to a smooth column.
+          float footprint = max(length(fwidth(vStreakPos)), 1e-4);
+          if (tailShape.x > 0.) footprint = max(min(length(dFdx(vStreakPos)), length(dFdy(vStreakPos))) * tailShape.x, 1e-4);
+          // ROAD's film (soraRealUndulationSlope: the undulations a water film follows, not the rain rings) read along
+          // the track's centre line (world points: the dashes stay on the road as the track slides over it), a little
+          // off it for ragged ends (tailRagged): each row lights or not across the narrow track, so the break-up reads
+          // as short horizontal dashes (read at the fragment itself, the zero lines of the film's slope drew diagonal
+          // worms through the track).
+          vec3 at = mix(vStreakStart + axis * dot(vStreakPos - vStreakStart, axis), vStreakPos, tailRagged);
+          vec2 film = soraRealUndulationSlope(at.xz, footprint) * tailFilm;
+          // Brightest and densest down the track's centre line (the target's columns: a hot core of close specks, fewer
+          // and dimmer outward): the film's tolerance there x (1 + tailLobe.w / 2), at the edges x (1 - tailLobe.w / 2).
+          float centre = dot(vStreakPos - vStreakStart, side) / halfWidth, core = exp(-centre * centre * 1.5);
+          float along = (need.x * tailShape.w + dot(film, axis.xz)) / (tailLobe.x * (1. + tailLobe.w * (core - .5)));
+          float across = (need.y + dot(film, side.xz) * tailShape.y) / tailLobe.y;
+          float dash = smoothstep(.3, .75, exp(-along * along));
+          float lobe = dash * (1. - smoothstep(.5, 1.3, abs(across))) * (.3 + .7 * core);
+          float behind = max(vStreak.y * ${LENGTH.toFixed(3)} - ${UNDER.toFixed(3)}, 0.);
+          float fade = exp(-behind / max(tailShape.z * tailWet.y, .05)) * (1. - smoothstep(.7, 1., vStreak.y));
+          // The lamp's own light on the asphalt right behind it (dry or wet): short and soft, about the lens wide.
+          float off = max(abs(dot(vStreakPos - vStreakStart, side)) - vStreakLens.w, 0.);
+          // The dry road's short faint glow right behind the lamp: about 15 cm long, a few centimetres past the lens (at 25 cm
+          // and 11 cm with .15 of the peak it laid a red pool a metre long and wider than the car at the arcade, v15d).
+          float glow = tailWet.z * exp(-behind / .15) * exp(-off * off * 300.);
+          // ROAD's patches (its asphalt's own curve, ROAD_FILM; tailWet.w its lift): the mirror track lies on the filmed
+          // places only, the glow on the bare ones.
+          float patchFoot = max(length(dFdx(vStreakPos)), length(dFdy(vStreakPos)));
+          float patchEdge = .04 + .5 * patchFoot / ${ROAD_FILM.cell.toFixed(1)}, filmed = tailWet.w >= patchEdge ? 1. : tailWet.w <= -1. - patchEdge ? 0.
+            : smoothstep(-patchEdge, patchEdge, soraRGNoiseTex(vStreakPos.xz / ${ROAD_FILM.cell.toFixed(1)} + ${ROAD_FILM.offset.toFixed(1)}, patchFoot / ${ROAD_FILM.cell.toFixed(1)}).w + tailWet.w);
+          // Deep red, a little warmer in the hot core (never white: the gain is held under the peak).
+          vec3 tint = mix(vec3(1., .03, .02), vec3(1., .14, .05), tailLobe.w * core * dash);
 #ifdef USE_COLOR
-          tint = mix(tint, mix(vec3(1., .86, .66), vec3(1., .96, .88), hot), vColor.g);
+          tint = mix(tint, vec3(1., .9, .75), vColor.g);
 #endif
           // Added on the late layer (cars.streakAlpha 1: x DST_ALPHA, the frame's alpha 1 - the receiver's car share).
-          gl_FragColor = vec4(tint * vStreakGain * (lobe + spill) * ends * opacity, 1.);
+          gl_FragColor = vec4(tint * vStreakGain * (lobe * fade * filmed + glow * (1. - filmed)) * opacity, 1.);
           return;
         }`;
 
@@ -216,8 +295,10 @@ export class TailStreaks {
   /** Round 26: each real streak's lens (world xyz, projected half width), per instance. */
   private readonly lenses: THREE.InstancedBufferAttribute;
   private readonly film = { value: 1 };
-  private readonly lobe = { value: new THREE.Vector2(1, 1) };
-  private readonly spill = { value: 0 };
+  private readonly lobe = { value: new THREE.Vector4(1, 1, 1, 0) };
+  private readonly shape = { value: new THREE.Vector4(0, 0, 1, 0) };
+  private readonly ragged = { value: 0 };
+  private readonly wet = { value: new THREE.Vector4(1, 1, 0, 1) };
   private readonly carUp = new THREE.Vector3();
   private readonly back = new THREE.Vector3();
   private readonly across = new THREE.Vector3();
@@ -368,24 +449,28 @@ void main() {`)
         shareRealGroundUniforms(shader);
         shader.uniforms.tailFilm = this.film;
         shader.uniforms.tailLobe = this.lobe;
-        shader.uniforms.tailSpill = this.spill;
+        shader.uniforms.tailShape = this.shape;
+        shader.uniforms.tailRagged = this.ragged;
+        shader.uniforms.tailWet = this.wet;
         shader.vertexShader = shader.vertexShader.replace('void main() {', `attribute vec4 streakLens;
-varying vec3 vStreakPos, vStreakUp, vStreakSide;
+varying vec3 vStreakPos, vStreakUp, vStreakSide, vStreakStart;
 varying vec4 vStreakLens;
 void main() {
   mat4 streakFrame = modelMatrix * instanceMatrix;
   vStreakPos = (streakFrame * vec4(position, 1.)).xyz;
-  vStreakUp = streakFrame[1].xyz; vStreakSide = streakFrame[0].xyz;
+  vStreakUp = streakFrame[1].xyz; vStreakSide = streakFrame[0].xyz; vStreakStart = streakFrame[3].xyz;
   vStreakLens = streakLens;`);
         shader.fragmentShader = shader.fragmentShader.replace('void main() {', `${REAL_GROUND_GLSL}
-uniform float tailFilm, tailSpill;
-uniform vec2 tailLobe;
-varying vec3 vStreakPos, vStreakUp, vStreakSide;
+uniform float tailFilm, tailRagged;
+uniform vec4 tailLobe;
+uniform vec4 tailShape;
+uniform vec4 tailWet;
+varying vec3 vStreakPos, vStreakUp, vStreakSide, vStreakStart;
 varying vec4 vStreakLens;
 void main() {`);
       };
     }
-    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real3' : 'sora-tail-streaks-v8';
+    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real12' : 'sora-tail-streaks-v8';
     // Room for the real picture's head-lamp reflections too (two per car facing the camera).
     this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity * 2);
     this.mesh.name = 'Wet-road tail lamp streaks';
@@ -486,7 +571,9 @@ void main() {`);
     if (real !== this.real || (real && this.alpha !== carsOptions.streakAlpha > 0)) {
       this.real = real; this.applyPicture(); this.material.needsUpdate = true;
     }
-    this.material.opacity = THREE.MathUtils.clamp((wetness - .3) / .55, 0, 1) * (this.real ? 1 : .85);
+    // Round 26: the real picture lays its streaks at any wetness (a dry road keeps the lamp's short glow behind it;
+    // the mirror track follows the wetness through tailWet, realStreakWet).
+    this.material.opacity = this.real ? 1 : THREE.MathUtils.clamp((wetness - .3) / .55, 0, 1) * .85;
     let n = 0, g = 0;
     // Round 26: the glow is the lamps' own (wet or dry); the streaks need a wet road.
     if (this.material.opacity > 0 || (this.real && carsOptions.lampGlow > 0)) for (const car of cars) {
@@ -543,8 +630,14 @@ void main() {`);
     if (this.real) {
       this.lenses.needsUpdate = true;
       this.film.value = Math.max(0, carsOptions.streakFilm);
-      this.lobe.value.set(Math.max(1e-3, carsOptions.streakAlong), Math.max(1e-3, carsOptions.streakAcross));
-      this.spill.value = Math.max(0, carsOptions.streakSpill);
+      this.lobe.value.set(Math.max(1e-3, carsOptions.streakAlong), Math.max(1e-3, carsOptions.streakAcross),
+        THREE.MathUtils.clamp(carsOptions.streakWidth, .1, 1), THREE.MathUtils.clamp(carsOptions.streakCore, 0, 1.5));
+      this.ragged.value = THREE.MathUtils.clamp(carsOptions.streakRagged, 0, 1);
+      // ROAD's film is the wetness times its film option (the asphalt's sWet).
+      const wet = realStreakWet(wetness * realRoadOptions().film, carsOptions);
+      this.wet.value.set(wet.track, wet.length, wet.glow, wet.lift);
+      this.shape.value.set(Math.max(0, carsOptions.streakSpeck), Math.max(0, carsOptions.streakFilmAcross), Math.max(.05, carsOptions.streakLength),
+        THREE.MathUtils.clamp(carsOptions.streakMirror, 0, 1));
     }
     this.glow.count = g; this.glow.visible = this.real && g > 0;
     if (g > 0) this.glow.instanceMatrix.needsUpdate = true;
