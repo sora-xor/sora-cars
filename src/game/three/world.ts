@@ -714,8 +714,8 @@ export class RaceWorld {
   /** A switchback route's single hillside, which also places its trees. */
   private slope: SlopeTerrain | null = null;
   private treeBatch?: TreeBatch;
-  /** Round 25: the wooded stretches' massed forest (forest-mass.ts). */
-  private readonly forestMass = new ForestMass();
+  /** Round 25: the wooded stretches' massed forest (forest-mass.ts); built for the picture the GPU probe chose. */
+  private readonly forestMass: ForestMass;
   /** The mature trees' shared leaf materials (night canopy light). */
   private readonly foliageMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly vehicleAmbient = new VehicleAmbientOcclusion();
@@ -808,10 +808,10 @@ export class RaceWorld {
   private roadAmbientDim = 0;
   private readonly scratchColor = new THREE.Color();
   private readonly scratch = new THREE.Object3D();
-  /** Wet-road reflections of the cars' tail lamps. */
-  private readonly tailStreaks = new TailStreaks();
+  /** Wet-road reflections of the cars' tail lamps; built for the picture the GPU probe chose. */
+  private readonly tailStreaks: TailStreaks;
   /** The street lamps' heads as glowing points down the street (period-city/far-lights.ts). */
-  private readonly lampFarLights = new MovingFarLights(40);
+  private readonly lampFarLights: MovingFarLights;
   /** Lamp windows through the roadside crowns (LAMP_WINDOWS): false for A/B captures. */
   lampWindowsOn = true;
   /** Dusk on the autumn crowns (autumn-foliage.ts crownDusk): false for A/B captures. */
@@ -899,6 +899,10 @@ export class RaceWorld {
       this.renderer.dispose(); this.renderer.forceContextLoss();
       throw new Error(`No race picture can render here: framebuffer layouts ${JSON.stringify(layouts)}`);
     }
+    // Review 3 #4: the forest and the tail lamps choose their picture when they are made, so they wait for the probe
+    // (as field initializers, a cold ?picture=real on a GPU without it built the real ones). The far lamps come after
+    // them as before: three breaks draw-order ties by creation order, so pixel and clean draw what they drew.
+    this.forestMass = new ForestMass(); this.tailStreaks = new TailStreaks(); this.lampFarLights = new MovingFarLights(40);
     this.realPicture = isRealPicture();
     installSpotlightEarlyOut(this.renderer);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;

@@ -189,3 +189,35 @@ test('disposing a real world lets go of its published frame: its camera and cars
   assert.equal(life.realFrame.reset, true, 'the next real world starts its history afresh');
   offline(); await settled();
 });
+
+test('a cold ?picture=real on a GPU that cannot draw real builds the fallback\'s forest and tail lamps (review 3 #4)', async t => {
+  quiet(t);
+  // The page's first world: nothing probed yet. The GPU renders the pixel and clean layouts (hdrDepth, hdrMultisampled,
+  // float, cellResolve), not the real picture's (hdrDepthTexture, hdrTriple).
+  life.setPicture('real'); life.setDrawablePictures(null); harness.layouts = call => call < 4;
+  const output = canvas(), world = build(output);
+  assert.equal(output.dataset.drawablePictures, 'pixel clean');
+  assert.equal(world.realPicture, false, 'the race falls back to pixel');
+  assert.equal(world.tailStreaks.real, false, 'the pixel picture\'s tail lamps, not the real glow');
+  const crowns = world.forestMass.group.children.map((mesh: World) => String(mesh.material.name));
+  assert.ok(crowns.length > 0 && crowns.every((name: string) => !name.startsWith('r26-')), `the painted forest, not the photographed one: ${crowns}`);
+  world.dispose(); offline(); await settled();
+});
+
+test('the forest, the tail lamps and the far lamps keep their place in the build order on a GPU that draws every picture (review 3 #4)', async t => {
+  // three sorts opaque draws by material id, and equal depths by object id: built after the probe, they are still made
+  // after the sky and the road and before everything the constructor builds, so pixel and clean draw what they drew.
+  quiet(t);
+  for (const picture of ['pixel', 'clean'] as const) {
+    life.setPicture(picture); life.setDrawablePictures(null); harness.layouts = () => true;
+    const world = build();
+    const objects = [world.paintedSky.mesh, world.road, world.forestMass.group, world.tailStreaks.mesh, world.lampFarLights.points, world.posts];
+    // (The far lamps share the period city's one material, made with the module.)
+    const materials = [world.paintedSky.mesh, world.forestMass.group.children[0], world.tailStreaks.mesh, world.posts]
+      .map((object: World) => object.material);
+    for (const [what, list] of [['objects', objects], ['materials', materials]] as const)
+      assert.deepEqual(list.map((item: World) => item.id), list.map((item: World) => item.id).sort((a: number, b: number) => a - b), `${picture}: ${what}`);
+    world.dispose();
+  }
+  offline(); await settled();
+});
