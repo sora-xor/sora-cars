@@ -2432,6 +2432,8 @@ export class RaceWorld {
     const tailLook = this.tailStreaks.look;
     this.tailStreaks.setLook(this.tailLook());
     if (this.tailStreaks.look > 0 || tailLook !== this.tailStreaks.look) this.tailStreaks.update(this.cars, this.lastRoadWetness, this.camera.position);
+    // Round 26: the real picture's streaks and glow too (Codex's m1b review: aimed after the final camera placement).
+    else if (this.realActive) this.tailStreaks.update(this.cars, this.lastRoadWetness, this.camera.position);
     this.pass.setPixelation(this.renderingMode === 'cinematic' && pixelFinish);
     // Streamed scenery can add materials after world creation. Install the
     // same analytic light-value shader on each newly visible material.
