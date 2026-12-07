@@ -14,11 +14,11 @@ const RATES = [1000 / 60, 1000 / 30, 50, 1000 / 15, 100];
 function raceFrames(frames: readonly number[], changes: readonly { time: number; bits: number }[]) {
   const input = new InputTimeline(); input.rebase(0);
   let accumulated = 0, last = 0, next = 0;
-  const ticks: { bits: number; frame: number }[] = [];
+  const ticks: { bits: number; frame: number; end: number }[] = [];
   for (const clock of frames) {
     while (next < changes.length && changes[next]!.time <= clock) { input.set(changes[next]!.bits, changes[next]!.time); next++; }
     accumulated += Math.min(MAX_FRAME_SECONDS, (clock - last) / 1000); last = clock;
-    while (tickDue(accumulated)) { accumulated -= TICK_SECONDS; ticks.push({ bits: input.tick(clock - accumulated * 1000, clock), frame: clock }); }
+    while (tickDue(accumulated)) { accumulated -= TICK_SECONDS; const end = clock - accumulated * 1000; ticks.push({ bits: input.tick(end, clock), frame: clock, end }); }
   }
   return ticks;
 }
@@ -41,33 +41,29 @@ test('every tap reaches the race at any frame rate, however short', () => {
   }
 });
 
-test('a hold is raced for its length within a tick, on average the same at every frame rate', () => {
+test('a hold is raced for its length on average at every frame rate, nearly always to the tick below or above', () => {
   for (const held of [42, 60, 80, 100, 140, 240, 500]) {
     const exact = held / TICK_MS;
     for (const period of RATES) {
       const counts: number[] = [];
-      for (let i = 0; i < 90; i++) {
-        const at = 400 + i * 1.7;
-        counts.push(count(race(period, press(at, held), 1500, phaseOf(i, period)), CONTROL.left));
-      }
-      // The tick raced while the key was still down (its release not yet known) may make one more than the nearest;
-      // the same press is never raced two different lengths more than a tick apart.
-      const low = Math.min(...counts), high = Math.max(...counts), mean = counts.reduce((a, b) => a + b, 0) / counts.length;
-      assert.ok(low >= Math.floor(exact) && high <= Math.ceil(exact) + 1 && high - low <= 1,
-        `${held} ms, ${period.toFixed(1)} ms frames: ${low}-${high} ticks`);
-      assert.ok(Math.abs(mean - exact) <= 0.3, `${held} ms, ${period.toFixed(1)} ms frames: ${mean.toFixed(2)} ticks on average for ${exact.toFixed(2)}`);
+      for (let i = 0; i < 120; i++) counts.push(count(race(period, press(400 + i * 1.7, held), 1500, phaseOf(i, period)), CONTROL.left));
+      const mean = counts.reduce((a, b) => a + b, 0) / counts.length;
+      const near = counts.filter(n => n >= Math.floor(exact) && n <= Math.ceil(exact)).length;
+      assert.ok(counts.every(n => Math.abs(n - exact) < 2), `${held} ms, ${period.toFixed(1)} ms frames: ${Math.min(...counts)}-${Math.max(...counts)} ticks`);
+      assert.ok(Math.abs(mean - exact) <= 0.15, `${held} ms, ${period.toFixed(1)} ms frames: ${mean.toFixed(2)} ticks on average for ${exact.toFixed(2)}`);
+      // Exact multiples of a tick have one nearest count; others two.
+      assert.ok(near >= counts.length * (Number.isInteger(exact) ? 0.7 : 0.85), `${held} ms, ${period.toFixed(1)} ms frames: ${near} of ${counts.length} to the tick below or above`);
     }
   }
 });
 
-test('a press is raced from the tick that holds it or the one after, never later', () => {
+test('a press is in the first frame after it that runs a tick, in the tick that holds it or the next', () => {
   for (const period of RATES) for (let i = 0; i < 50; i++) {
     const at = 600.2 + i * 3.1, ticks = race(period, press(at, 120), 1500, phaseOf(i, period));
     const first = ticks.findIndex(tick => tick.bits & CONTROL.left), holding = Math.ceil(at / TICK_MS) - 1;
     assert.ok(first === holding || first === holding + 1, `press at ${at.toFixed(1)}, frames ${period.toFixed(1)}: tick ${first}, holds ${holding}`);
-    // And it is in the race by the first frame after the press that runs a tick.
     const frame = ticks.find(tick => tick.frame >= at)!.frame;
-    assert.ok(ticks[first]!.frame <= frame + (period < TICK_MS ? TICK_MS : 0) + 1e-9, `press at ${at.toFixed(1)}: raced at ${ticks[first]!.frame}, frame ${frame}`);
+    assert.equal(ticks[first]!.frame, frame, `press at ${at.toFixed(1)}, frames ${period.toFixed(1)}`);
   }
 });
 
@@ -82,7 +78,7 @@ test('a reversal inside one tick steers the new way; holding one way and tapping
   assert.equal(input.tick(TICK_MS * 4, 200), CONTROL.right);
 });
 
-test('a tick simulated past the present holds the keys down now; a later release ends at the next tick', () => {
+test('the tick that holds the present takes the keys held now; a later release ends at the next tick', () => {
   const input = new InputTimeline(); input.rebase(0);
   input.set(CONTROL.right, 10);
   // The frame at 20 ms runs the tick to 33.3 ms: right is down now, so it is held to the tick's end.
@@ -102,20 +98,25 @@ test('changes stamped before what a tick already read count at once; rebase forg
   assert.equal(input.held, CONTROL.throttle);
 });
 
-test('a press whose events a busy page handles late is raced late, for as long as it was held', () => {
+test('key events a busy page hands over late count from then: never lost, never raced before they arrived', () => {
   const input = new InputTimeline(); input.rebase(0);
-  const frames = [TICK_MS, TICK_MS * 2, TICK_MS * 3, TICK_MS * 4];
-  for (const frame of frames) assert.equal(input.tick(frame, frame), 0);
-  // A 100 ms press at 10-110 ms whose keydown and keyup both arrive after the ticks have read to 133 ms.
+  for (let k = 1; k <= 4; k++) assert.equal(input.tick(TICK_MS * k, TICK_MS * k), 0);
+  // A press at 10-110 ms whose keydown and keyup both arrive after the ticks have taken 116.7 ms: a tap.
   input.set(CONTROL.left, 10); input.set(0, 110);
   const ticks: number[] = [];
-  for (let k = 5; k <= 10; k++) ticks.push(input.tick(TICK_MS * k, TICK_MS * k));
-  assert.deepEqual(ticks.map(bits => bits & CONTROL.left ? 1 : 0), [1, 1, 1, 0, 0, 0], 'three ticks, from the next one');
-  // A keydown handled late but its keyup on time: still the press's own length.
-  input.set(CONTROL.right, 300); input.set(0, 400);
+  for (let k = 5; k <= 8; k++) ticks.push(input.tick(TICK_MS * k, TICK_MS * k));
+  assert.deepEqual(ticks.map(bits => bits & CONTROL.left ? 1 : 0), [1, 0, 0, 0]);
+  // A keydown handed over late, its keyup on time: raced from its arrival to the release.
+  input.set(CONTROL.right, 230); input.set(0, 330);
   const rest: number[] = [];
-  for (let k = 11; k <= 18; k++) rest.push(input.tick(TICK_MS * k, TICK_MS * k + 1));
-  assert.equal(rest.filter(bits => bits & CONTROL.right).length, 3, 'a 100 ms press is three ticks');
+  for (let k = 9; k <= 14; k++) rest.push(input.tick(TICK_MS * k, TICK_MS * k + 1));
+  const right = rest.filter(bits => bits & CONTROL.right).length;
+  assert.ok(right >= 2 && right <= 3, `${right} ticks`);
+  // Events stamped before the race last started count only for what they leave held.
+  const start = new InputTimeline(); start.rebase(0);
+  start.rebase(100);
+  start.set(CONTROL.left, 20); start.set(0, 90); start.set(CONTROL.throttle, 95);
+  assert.equal(start.tick(100 + TICK_MS, 140), CONTROL.throttle, 'a countdown tap handed over after GO is not raced');
 });
 
 test('taps after GO in the frame that crosses it are raced, and a key pressed after GO counts from its press', () => {
@@ -141,12 +142,25 @@ test('two taps are two ticks, and taps one way then the other are raced in order
     const ticks = race(period, [...press(at, 6), ...press(at + 16, 5, CONTROL.right)], 1500, phase);
     const steering = ticks.map(tick => tick.bits & (CONTROL.left | CONTROL.right)).filter(bits => bits);
     assert.deepEqual(steering, [CONTROL.left, CONTROL.right], `left then right tap at ${at.toFixed(1)}, ${period.toFixed(1)} ms frames`);
+    const three = race(period, [...press(at, 2), ...press(at + 4, 2, CONTROL.right), ...press(at + 8, 2)], 1500, phase);
+    assert.deepEqual(three.map(tick => tick.bits & (CONTROL.left | CONTROL.right)).filter(bits => bits), [CONTROL.left, CONTROL.right, CONTROL.left], `three taps at ${at.toFixed(1)}, ${period.toFixed(1)} ms frames`);
     // A tap one way then a hold the other: the tap first, then the hold.
     const turn = race(period, [{ time: at, bits: CONTROL.left }, { time: at + 6, bits: 0 }, { time: at + 12, bits: CONTROL.right }, { time: at + 212, bits: 0 }], 1500, phase);
     const first = turn.findIndex(tick => tick.bits & (CONTROL.left | CONTROL.right));
     assert.equal(turn[first]!.bits & (CONTROL.left | CONTROL.right), CONTROL.left, `tap then hold at ${at.toFixed(1)}, ${period.toFixed(1)} ms frames`);
     assert.ok(Math.abs(count(turn, CONTROL.right) - 6) <= 1, `the 200 ms hold the other way: ${count(turn, CONTROL.right)} ticks`);
   }
+});
+
+test('a tap the other way while a key is held is raced with it, or not at all once that key is let go', () => {
+  // Held left 0-70 ms, right tapped at 55-60 ms, one frame at 100 ms: right was only ever down together with left.
+  const late = new InputTimeline(); late.rebase(0);
+  late.set(CONTROL.left, 0); late.set(CONTROL.left | CONTROL.right, 55); late.set(CONTROL.left, 60); late.set(0, 70);
+  assert.deepEqual([1, 2, 3, 4].map(k => late.tick(TICK_MS * k, 100 + (k > 3 ? 100 : 0))), [CONTROL.left, CONTROL.left, 0, 0]);
+  // Held right throughout, left tapped: both for a tick (straight), then right again.
+  const held = new InputTimeline(); held.rebase(0);
+  held.set(CONTROL.right, 0); held.set(CONTROL.right | CONTROL.left, 20); held.set(CONTROL.right, 24);
+  assert.deepEqual([1, 2, 3].map(k => held.tick(TICK_MS * k, 100)), [CONTROL.right, CONTROL.right | CONTROL.left, CONTROL.right]);
 });
 
 test('a key held through a stall the race skips does not steer afterwards for the time skipped', () => {
@@ -165,6 +179,50 @@ test('a key held through a stall the race skips does not steer afterwards for th
   const through = raceFrames(frames, press(500, 6000));
   const after = through.filter(tick => tick.frame > 6000);
   assert.ok(Math.abs(count(after, CONTROL.left) - 15) <= 2, `${count(after, CONTROL.left)} ticks after the stall`);
+});
+
+test('random key play at random frame rates: every press raced, nothing raced before its press or for long after its release', () => {
+  let seed = 12345;
+  const rnd = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+  const keys = [CONTROL.left, CONTROL.right, CONTROL.throttle];
+  for (let run = 0; run < 300; run++) {
+    // Frames: a random rate from 120 to 8 fps with jitter, and now and then a hitch (some longer than the race catches up).
+    const period = 1000 / (8 + rnd() * 112), frames: number[] = [];
+    for (let t = rnd() * period; t < 3000;) { frames.push(t); t += rnd() < 0.03 ? 100 + rnd() * 400 : period * (0.6 + rnd() * 0.8); }
+    // Presses: random keys, 2-300 ms long, often overlapping other keys or close together.
+    const kept: { bit: number; down: number; up: number }[] = [], free = new Map<number, number>();
+    for (let t = 100 + rnd() * 50; t < 2200; t += 5 + rnd() * 120) {
+      const bit = keys[Math.floor(rnd() * keys.length)]!;
+      if ((free.get(bit) ?? 0) > t) continue;
+      const up = t + 2 + rnd() * rnd() * 300;
+      kept.push({ bit, down: t, up }); free.set(bit, up + 1);
+    }
+    const events = kept.flatMap(p => [{ time: p.down, bit: p.bit, down: true }, { time: p.up, bit: p.bit, down: false }]).sort((x, y) => x.time - y.time);
+    let bits = 0;
+    const changes = events.map(event => ({ time: event.time, bits: bits = event.down ? bits | event.bit : bits & ~event.bit }));
+    const ticks = raceFrames(frames, changes);
+    const last = Math.max(...kept.map(p => p.up));
+    for (const bit of keys) {
+      const mine = kept.filter(p => p.bit === bit);
+      const raced = ticks.filter(t => t.bits & bit);
+      // Every press is raced, at least one tick each; but a tap one way made wholly while the other way was held may
+      // be dropped (it is raced only together with that key).
+      const opposite = bit & (CONTROL.left | CONTROL.right) ? (CONTROL.left | CONTROL.right) & ~bit : 0;
+      const free = mine.filter(p => !kept.some(q => q.bit === opposite && q.down <= p.down && q.up >= p.up));
+      assert.ok(raced.length >= free.length, `run ${run}: ${free.length} presses of ${bit}, ${raced.length} ticks`);
+      if (!mine.length) { assert.equal(raced.length, 0); continue; }
+      // Nothing before the first press is raced (a tick raced at a frame before the press cannot carry it).
+      assert.ok(raced.every(t => t.frame >= mine[0]!.down), `run ${run}: ${bit} raced before its first press`);
+      // Within the presses' own lengths, give or take a tick each, and a few taps that had to wait their turn.
+      const bound = mine.reduce((sum, p) => sum + Math.max(1, Math.ceil((p.up - p.down) / TICK_MS) + 1), 0);
+      assert.ok(raced.length <= bound, `run ${run}: ${bit}: ${raced.length} ticks for presses worth at most ${bound}`);
+    }
+    // Ticks wholly after the last release race only the taps still owed, a few at most, and then the race is straight.
+    const after = ticks.filter(t => t.end - TICK_MS > last);
+    let busy = after.length; while (busy > 0 && !after[busy - 1]!.bits) busy--;
+    const recent = kept.filter(p => p.up > last - 600).length;
+    assert.ok(busy <= 2 + recent, `run ${run}: keys raced ${busy} ticks after the last release`);
+  }
 });
 
 test('float residue is not a tick: a frame lined up with the ticks does not run the next one early', () => {

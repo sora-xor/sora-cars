@@ -225,7 +225,7 @@ export class StreetPractice {
   }
   seek(tick: number): void {
     if (!this.#playback || !Number.isInteger(tick) || tick < 0 || tick > this.#playback.length) return;
-    this.#current = this.#playback.seek(tick); this.#previous = undefined; this.#impact = undefined;
+    this.#current = this.#playback.seek(tick); this.#previous = undefined; this.#impact = undefined; this.#accumulator = 0;
     this.#resyncMusic = true; this.#musicAfter = 0;
     this.#resume = 'driving'; this.#setPhase(tick === this.#playback.length ? 'results' : 'paused');
   }
@@ -247,7 +247,7 @@ export class StreetPractice {
       }
       // Three seconds after the player's wreck, or two after the flag, the rest of the field races on to the flag at once.
       const drive = this.#session instanceof DriveStreetSession && !this.#playback ? this.#session : null, me = drive?.race.cars[0];
-      if (this.#phase === 'driving' && drive && me && (me.wreckTick >= 0 && drive.race.tick - me.wreckTick >= 90
+      if (this.#phase === 'driving' && raced > 0 && drive && me && (me.wreckTick >= 0 && drive.race.tick - me.wreckTick >= 90
         || me.status === DriveStatus.Finished && drive.race.tick - me.finishTime >= 60)) {
         const from = drive.race.tick;
         for (let n = 0; n < 450 && !drive.race.done; n++) {
