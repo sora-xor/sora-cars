@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
-import { cubeUvDefines } from '../src/game/three/real/pass-math';
+import { cubeUvDefines, jitterTerms, reprojectUv } from '../src/game/three/real/pass-math';
 import { createScaleController, haltonJitter } from '../src/game/three/real/scale';
 
 const physical = THREE.ShaderLib.physical.fragmentShader;
@@ -102,4 +102,36 @@ test('jitter: Halton(2,3) centred sub-pixel offsets, cycle of 8, mean near zero'
 
 test('cube-UV defines match three r186 for a 256-high PMREM', () => {
   assert.deepEqual(cubeUvDefines(256), { CUBEUV_TEXEL_WIDTH: String(1 / 336), CUBEUV_TEXEL_HEIGHT: String(1 / 256), CUBEUV_MAX_MIP: '6.0' });
+});
+
+test('temporal: the jitter terms move a projected point by exactly the jitter in world pixels', () => {
+  const camera = new THREE.PerspectiveCamera(58, 1920 / 1080, 0.12, 600);
+  camera.position.set(0, 1.4, 5); camera.lookAt(0, 0.5, -20); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
+  const point = new THREE.Vector3(2.3, 0.2, -14);
+  const toPixels = () => { const p = point.clone().project(camera); return [(p.x * 0.5 + 0.5) * 1920, (p.y * 0.5 + 0.5) * 1080]; };
+  const [x0, y0] = toPixels();
+  const [jx, jy] = jitterTerms(0.25, -0.375, 1920, 1080);
+  camera.projectionMatrix.elements[8]! -= jx; camera.projectionMatrix.elements[9]! -= jy;
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  const [x1, y1] = toPixels();
+  assert.ok(Math.abs(x1 - x0 - 0.25) < 1e-6 && Math.abs(y1 - y0 + 0.375) < 1e-6, `moved ${x1 - x0}, ${y1 - y0}`);
+});
+
+test('temporal: reprojection returns last frame\'s uv of a static point for a moving, turning camera', () => {
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.12, 600);
+  const place = (z: number, yaw: number) => { camera.position.set(0.3, 1.3, z); camera.rotation.set(-0.08, yaw, 0); camera.updateMatrixWorld(); camera.updateProjectionMatrix(); };
+  const viewProjection = () => new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  const point = new THREE.Vector3(-1.7, 0, -22);
+  place(0, 0.02);
+  const previous = viewProjection();
+  const before = point.clone().applyMatrix4(previous);
+  place(-1.16, 0.035); // 250 km/h at 60 Hz, turning
+  const current = viewProjection(), now = point.clone().applyMatrix4(current);
+  const uv = [now.x * 0.5 + 0.5, now.y * 0.5 + 0.5], depth = now.z * 0.5 + 0.5;
+  const back = reprojectUv(uv[0]!, uv[1]!, depth, current.clone().invert().elements, previous.elements);
+  assert.ok(back);
+  assert.ok(Math.abs(back[0] - (before.x * 0.5 + 0.5)) < 1e-5 && Math.abs(back[1] - (before.y * 0.5 + 0.5)) < 1e-5);
+  // A point behind last frame's camera (it turned round) does not reproject.
+  place(-1.16, 0.035 + Math.PI);
+  assert.equal(reprojectUv(uv[0]!, uv[1]!, depth, current.clone().invert().elements, viewProjection().elements), null);
 });

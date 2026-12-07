@@ -21,8 +21,8 @@ export function contactShadowAt(x: number, z: number, strength = 1): number {
   const { halfWidth, halfLength, soft, core } = CONTACT_SHADOW;
   const qx = Math.abs(x) - (halfWidth - soft), qz = Math.abs(z) - (halfLength - soft);
   const outside = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0);
-  const edge = 1 - smooth(-soft, soft * .6, outside);
-  const inner = 1 - smooth(-soft * 1.6, 0, outside);
+  const edge = 1 - smooth(-soft * .2, soft, outside);
+  const inner = 1 - smooth(-soft * .9, 0, outside);
   return Math.max(0, Math.min(1, strength * ((1 - core) * edge + core * inner)));
 }
 function smooth(a: number, b: number, x: number): number {
@@ -58,8 +58,8 @@ export class CarContactShadows {
         void main() {
           vec2 q = abs(vLocal) - vec2(${(halfWidth - CONTACT_SHADOW.soft).toFixed(3)}, ${(halfLength - CONTACT_SHADOW.soft).toFixed(3)});
           float outside = length(max(q, 0.)) + min(max(q.x, q.y), 0.);
-          float edge = 1. - smoothstep(${(-CONTACT_SHADOW.soft).toFixed(3)}, ${(CONTACT_SHADOW.soft * .6).toFixed(3)}, outside);
-          float inner = 1. - smoothstep(${(-CONTACT_SHADOW.soft * 1.6).toFixed(3)}, 0., outside);
+          float edge = 1. - smoothstep(${(-CONTACT_SHADOW.soft * .2).toFixed(3)}, ${CONTACT_SHADOW.soft.toFixed(3)}, outside);
+          float inner = 1. - smoothstep(${(-CONTACT_SHADOW.soft * .9).toFixed(3)}, 0., outside);
           float occlusion = clamp(shadowStrength * (${(1 - CONTACT_SHADOW.core).toFixed(3)} * edge + ${CONTACT_SHADOW.core.toFixed(3)} * inner), 0., 1.);
           gl_FragColor = vec4(0., 0., 0., occlusion);
         }`,
