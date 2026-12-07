@@ -8,7 +8,7 @@ import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-s
 import { poolBays, poolKerb, poolRuns, shopPool, shopPools, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { isRealPicture } from '../graphics';
-import { REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_VENDING_FRONTS, realTilePrint } from '../real/city';
+import { REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_VENDING_FRONTS, realCity, realTilePrint } from '../real/city';
 import { suiteRuns, suiteSeed, windowSuites } from './window-suites';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
@@ -136,7 +136,8 @@ interface SpillRoom { readonly x0: number; readonly x1: number; readonly y0: num
   readonly leftFrame?: boolean; readonly rightFrame?: boolean }
 /** A window's spill (geometry.ts WallSpill): out to wallSpillReach on each side, or to the edge of its room if nearer. */
 export function wallSpill(seed: number, kind: number, x0: number, x1: number, y0: number, y1: number, room?: SpillRoom): WallSpill {
-  const reach = Math.max(0, wallSpillReach.value), side = (space: number) => room ? Math.max(0, Math.min(reach, space)) : reach;
+  // (Round 26, the real picture: realCity.spillReach x the reach, so a lit room lights more of the tile round it.)
+  const reach = Math.max(0, wallSpillReach.value) * (isRealPicture() ? realCity.spillReach : 1), side = (space: number) => room ? Math.max(0, Math.min(reach, space)) : reach;
   return { seed, kind, x0, x1, y0, y1, left: side(room ? x0 - room.x0 : 0), right: side(room ? room.x1 - x1 : 0),
     down: side(room ? y0 - room.y0 : 0), up: side(room ? room.y1 - y1 : 0) };
 }
@@ -161,6 +162,11 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
   // The grid's lines: the facade's own edges, and half way between one opening and the next.
   const xEdge = (column: number) => column <= 0 ? x0 : column >= columns.length ? x1 : (right(column - 1) + left(column)) / 2;
   const yEdge = (floor: number) => floor <= 0 ? floors[0]! : floor > top ? floors[top + 1]! : (headAt(floor - 1) + sillAt(floor)) / 2;
+  // Round 26, the real picture: each building keeps its own hours (realCity.litSpread): its rooms' seeds scaled by a factor
+  // of the lot (0.52-1.32 at 0.8), so one block is lit floor upon floor and the next has a third of its rooms dark (the
+  // target's far towers); most stay lit, as Tokyo's offices worked late.
+  const hours = isRealPicture() && realCity.litSpread > 0
+    ? 1 + realCity.litSpread * ((hashInts(x.lot.seed, 26, 41) >>> 0) / 4294967296 - .6) : 1;
   for (let floor = 0; floor < floors.length - 1; floor++) {
     const y0 = floors[floor]!, y1 = floors[floor + 1]!, ws = sillAt(floor), wh = headAt(floor);
     // Offices work late floor by floor: their panes share most of a floor's seed. GFX-CITY-2: and rooms light suite by suite
@@ -186,8 +192,8 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
         if (room) b.front('wall', room.x0, room.x1, room.y0, room.y1, 0); else b.front('wall', a, c, ws, wh, 0);
       } else {
         const own = random();
-        opening(x, f, a, c, ws, wh, mullions, f.kind, suites ? suiteSeed(x.lot.seed, 401, storey, suites[column]!, floorSeed, own, office)
-          : floorSeed * shared + own * (1 - shared), room);
+        const seed = suites ? suiteSeed(x.lot.seed, 401, storey, suites[column]!, floorSeed, own, office) : floorSeed * shared + own * (1 - shared);
+        opening(x, f, a, c, ws, wh, mullions, f.kind, hours === 1 ? seed : Math.min(.999, seed * hours), room);
         // An air conditioner under some upper windows of the frontage, as the cutscenes hang them under nearly every
         // flat's window (refine round 4); chosen by a hash of the lot, floor and window, so no draw from its streams.
         if (x.detail === 2 && floor > 0 && c - a > 1 && (hashInts(x.lot.seed, floor, column, 61) >>> 0) % 100 < (f.kind === WINDOW_KIND.office ? 8 : 22))
@@ -204,6 +210,8 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
     if (!rooms && x1 > edge + .001) { b.colour.copy(f.wall); b.front('wall', edge, x1, ws, wh, 0); }
   }
 }
+/** Round 26, the real picture: punched office and zakkyo floors glazed as long bands (realCity.windowBands; build time). */
+const realBands = () => isRealPicture() && realCity.windowBands > 0;
 const evenColumns = (x0: number, x1: number, count: number, width: number) =>
   Array.from({ length: count }, (_, i) => [x0 + (x1 - x0) * (i + .5) / count, width] as const);
 const levels = (ground: number, storey: number, storeys: number) => Array.from({ length: storeys + 1 }, (_, i) => i === 0 ? 0 : ground + (i - 1) * storey);
@@ -457,6 +465,12 @@ function verticalSign(x: Context, px: number, y0: number, y1: number, reach: num
     b.side('sign', px - t / 2 - .01, z0, z1, a, c, -1);
     b.side('sign', px + t / 2 + .01, z0, z1, a, c, 1);
   }
+  // Round 26, the real picture: the lightbox's tubes light the wall either side of it (its faces look along the facade),
+  // a cool white point every 3.5 m of its height (realCity.wallLamps; geometry.ts wallLamp).
+  if (isRealPicture() && realCity.streetLights > 0) {
+    const lamps = Math.max(1, Math.round((y1 - y0) / 3.5));
+    for (let i = 0; i < lamps; i++) b.wallLamp(px, y0 + (y1 - y0) * (i + .5) / lamps, (z0 + z1) / 2, -.9, x.lot.p);
+  }
 }
 /** A shop fascia board above the opening. */
 function fascia(x: Context, x0: number, x1: number, y0: number, y1: number, print: PrintRect): void {
@@ -576,6 +590,33 @@ function vending(x: Context, px: number, facing = -1): void {
   b.colour.set('#e9f1ff'); b.front('lamp', px - .42, px + .42, .95, 1.7, -.78);
   b.colour.set('#ff9a6a'); b.front('lamp', px - .42, px + .42, .78, .88, -.78);
 }
+/**
+ * Round 26, the real picture: the small warm sources the target's pavement is never without (realCity.streetLights; build
+ * time). `realMachines`: a row of photographed drink machines against the frontage at px, lit as side walls, their glow
+ * on the pavement and as a far light; by the lot's hash (no draw from its streams).
+ */
+function realMachines(x: Context, px: number, count: number): void {
+  const { b, lot } = x;
+  for (let i = 0; i < count; i++) {
+    const cx = px + (i - (count - 1) / 2) * 1.02, hash = hashInts(lot.seed, Math.round(cx * 10), 27) >>> 0;
+    b.colour.set(BODY[hash % BODY.length]!); b.box('metal', cx - .5, cx + .5, 0, 1.83, -.77, -.02, 'b');
+    b.print = realTilePrint('vending-row', ...REAL_VENDING_FRONTS[(hash >>> 8) % REAL_VENDING_FRONTS.length]!); b.colour.setRGB(2, 1, 0);
+    b.front('shop', cx - .49, cx + .49, .02, 1.81, -.78);
+  }
+  b.beacon(px, 1.1, -.8, 1.5, 1.6, 1.7, .8 * count);
+  b.wallLamp(px, 1.1, -.85, -.5 * count, lot.p);
+  frontPool(x, px - count * .51 - .3, px + count * .51 + .3, .55);
+}
+/** Round 26, the real picture: a bracket lamp (門灯) on the wall at px, y metres up, z its wall's plane; a far light. */
+function realDoorLamp(x: Context, px: number, y: number, z = 0): void {
+  const { b } = x;
+  b.colour.set('#2a2826'); b.box('metal', px - .025, px + .025, y + .1, y + .15, z - .3, z, 'b');
+  b.colour.set('#ffd49a'); b.box('lamp', px - .08, px + .08, y - .13, y + .1, z - .4, z - .22);
+  b.beacon(px, y, z - .31, 2.2, 1.6, .9, .22);
+  b.wallLamp(px, y, z - .31, .6, x.lot.p);
+}
+const realStreetLights = () => isRealPicture() && realCity.streetLights > 0;
+
 function acUnit(x: Context, px: number, y: number, z: number): void {
   const { b } = x;
   b.colour.set('#d9d4c6'); b.box('metal', px - .4, px + .4, y, y + .55, z - .28, z, 'bk');
@@ -1378,6 +1419,8 @@ function machiya(x: Context): void {
   if (detail === 2 && random() < .5) {
     b.colour.copy(dark(wood)); b.box('metal', w / 2 - .62, w / 2 - .58, ground - .5, ground - .38, -.34, -.26, 'b');
     b.colour.set('#ffcf7a'); b.cylinder('lamp', w / 2 - .6, ground - .95, -.3, .17, .45, 8);
+    // Round 26, the real picture: the lantern lights the pavement before the door.
+    if (realStreetLights()) { frontPool(x, w / 2 - 1.8, w / 2 - .05, .3); b.wallLamp(w / 2 - .6, ground - .73, -.3, .45, x.lot.p); }
   }
   streetFurniture(x, w, false);
   shopLife(x, w, null, ground - .2);
@@ -1394,10 +1437,13 @@ function zakkyo(x: Context): void {
   parapet(x, f.trim, w, d, h, .8 + random() * .4);
   const band = random() < .5, floors = levels(ground, storey, storeys).slice(1);
   const panes = band ? Math.max(2, Math.round((w - 1.2) / 1.6)) : Math.max(1, Math.round(w / 3.2));
+  // Round 26, the real picture: the punched floors take long window bands too (the target's tiled blocks: rows of
+  // rooms behind wide glass, narrow tiled piers between), the same openings and draws, only wider and taller.
+  const wide = !band && realBands();
   const columns = band
     ? Array.from({ length: panes }, (_, i) => [-w / 2 + .6 + (w - 1.2) * (i + .5) / panes, (w - 1.2) / panes - .08] as const)
-    : evenColumns(-w / 2, w / 2, panes, Math.min(1.9, w / panes - .9));
-  windowRows(x, f, -w / 2, w / 2, floors, columns, band ? .85 : .9, band ? 2.4 : 2.3, band ? 0 : 1);
+    : evenColumns(-w / 2, w / 2, panes, wide ? w / panes - .3 : Math.min(1.9, w / panes - .9));
+  windowRows(x, f, -w / 2, w / 2, floors, columns, band ? .85 : wide ? .75 : .9, band ? 2.4 : wide ? 2.65 : 2.3, band ? 0 : wide ? 2 : 1);
   // Ground: a lit shop beside a narrow lit lobby with its mailboxes.
   const split = w > 7.5 ? -w / 2 + 1.6 : null, shopTop = ground - .7;
   b.colour.copy(wall); b.front('wall', -w / 2, w / 2, shopTop, ground, 0);
@@ -1411,6 +1457,8 @@ function zakkyo(x: Context): void {
     b.window = [random() * .5, WINDOW_KIND.lobby]; b.colour.set('#5a5048'); b.front('glass', -w / 2 + .25, split - .05, 0, shopTop - .3, .8);
     b.colour.set('#3a3632'); b.side('wall', -w / 2 + .25, 0, .8, 0, shopTop, 1); b.side('wall', split - .05, 0, .8, 0, shopTop, -1);
     b.flat('wall', -w / 2 + .25, split - .05, 0, .8, shopTop, -1); b.front('wall', -w / 2 + .25, split - .05, shopTop - .3, shopTop, .8);
+    // Round 26, the real picture: a bracket lamp over the lobby's door (a warm point at the street every few lots).
+    if (detail === 2 && realStreetLights()) { realDoorLamp(x, (-w / 2 + split) / 2, shopTop + .32); frontPool(x, -w / 2 + .25, split - .05, .35); }
   } else { open = random() < .8; shopfront(x, -w / 2 + .25, w / 2 - .25, shopTop, open); }
   const shop = pickSign(x.b.signs, 'fascia', random), own = random() < .35;
   paintShop(x, fasciaTitle(shop));
@@ -1470,9 +1518,10 @@ function office(x: Context): void {
     const module = 1.6 + random() * .4, n = Math.max(3, Math.round((w - 1) / module));
     windowRows(x, f, -w / 2, w / 2, floors, Array.from({ length: n }, (_, i) => [-w / 2 + .5 + (w - 1) * (i + .5) / n, (w - 1) / n - .1] as const), 1, 2.65, 1);
   } else if (style < .85) {
-    // Punched windows in stone or tile, a cornice above.
-    const n = Math.max(3, Math.round(w / 2.6));
-    windowRows(x, f, -w / 2, w / 2, floors, evenColumns(-w / 2, w / 2, n, Math.min(1.7, w / n - .8)), .95, 2.55, 1);
+    // Punched windows in stone or tile, a cornice above (round 26, the real picture: wide openings between narrow piers,
+    // the target's rows of lit office floors; the same draws).
+    const n = Math.max(3, Math.round(w / 2.6)), wide = realBands();
+    windowRows(x, f, -w / 2, w / 2, floors, evenColumns(-w / 2, w / 2, n, wide ? w / n - .4 : Math.min(1.7, w / n - .8)), wide ? .8 : .95, wide ? 2.85 : 2.55, 1);
     b.colour.copy(f.trim); b.box('wall', -w / 2 - .2, w / 2 + .2, h - .2, h + .25, -.35, 0, 'bk');
   } else {
     // Dark curtain wall on a thin aluminium grid.
@@ -1483,7 +1532,8 @@ function office(x: Context): void {
   if (detail && style >= .55 && style < .85 && random() < .5) {
     // Vertical fins of the 1960s.
     b.colour.copy(f.trim);
-    for (let i = 0, n = Math.round(w / 3.2); i <= n; i++) { const px = -w / 2 + w * i / n; b.box('wall', px - .12, px + .12, ground, h, -.55, 0, 'bk'); }
+    // (Round 26, the real picture: one on every pier between the wide openings, none across the glass.)
+    for (let i = 0, n = realBands() ? Math.max(3, Math.round(w / 2.6)) : Math.round(w / 3.2); i <= n; i++) { const px = -w / 2 + w * i / n; b.box('wall', px - .12, px + .12, ground, h, -.55, 0, 'bk'); }
   }
   // Lobby: granite piers, a tall lit glass hall and an entrance canopy.
   b.colour.set(random() < .5 ? '#5a4e4a' : '#7a7470');
@@ -1582,6 +1632,8 @@ function mansion(x: Context): number {
   const hall = (random() - .5) * (w - 4);
   b.window = [random() * .4, WINDOW_KIND.lobby]; b.colour.set('#5a5048'); b.front('glass', hall - 1.3, hall + 1.3, 0, ground - .5, .6);
   b.colour.set('#3a3632'); b.side('wall', hall - 1.3, 0, .6, 0, ground - .5, 1); b.side('wall', hall + 1.3, 0, .6, 0, ground - .5, -1); b.flat('wall', hall - 1.3, hall + 1.3, 0, .6, ground - .5, -1);
+  // Round 26, the real picture: the entrance's lamps either side of the hall and their light on the pavement.
+  if (detail === 2 && realStreetLights()) { realDoorLamp(x, hall - 1.55, 2.35); realDoorLamp(x, hall + 1.55, 2.35); frontPool(x, hall - 1.6, hall + 1.6, .5); }
   // Round 21: on a shopping street the flats stand over shops (下駄履きマンション): painted fronts (shop-tiles.ts) between
   // piers either side of the hall, most under a canvas awning, where a blank wall ran the length of the block at the
   // pavement. By the lot's seed: the building's draws are as before.
@@ -1747,6 +1799,9 @@ function parking(x: Context): void {
     b.colour.set('#57534d'); b.box('wall', -w / 2, w / 2, lot.rise, lot.rise + 2.62, d - .3, d - .1, 'b');
     shopTiles(x, -w / 2, w / 2, 2.5, d - .32, '', 'side', .1, 1, 61, -1, false, { base: lot.rise });
   }
+  // Round 26, the real picture: a pair of drink machines at the car park's street corner (the 1980s' commonest light on a
+  // dark frontage), clear of the board and the chain posts.
+  if (detail === 2 && realStreetLights() && w >= 6) realMachines(x, -toward * (w / 2 - 1.35), 2);
   if (!detail || !level) return;
   for (let i = 0; i < bays; i++) {
     if (random() < .45) continue;

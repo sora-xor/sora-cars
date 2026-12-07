@@ -26,6 +26,7 @@ uniforms (window lighting, lamp heads, GI emitters, shop rooms) are shared: no n
 | vending machines | buildings.ts `vending` | In the real picture a machine's front is one of the three drink machines photographed on the `vending-row` side wall. |
 | far towers | skyline.ts `realSkyline` | The 1986 landmark towers take LIGHT's haze colour at night (not the cutscenes' violet) and their lit floors and aviation lights dim through it (`skylineLights`). |
 | far towers' air | skyline.ts `realSkylineAir` | The towers' and far ridges' walls take the real picture's air (LIGHT's fog: haze and ground mist, by their placed distance of 400-520 m) in every mood (`skylineAir`), so by day they stand pale in the haze instead of as black cut-outs and at night sink into it under their lit floors. The pixel and clean pictures keep them unfogged. |
+| hero walls (coordinator's corrections, the night) | buildings.ts, geometry.ts, index.ts, real/city.ts, real/city-glsl.ts | Built in the real picture only, from the lot's hashes (every draw kept: the same signs, panes and seeds as the pixel picture). Punched zakkyo and office floors glaze long bands between narrow piers (`windowBands`: 0.3 m zakkyo, 0.4 m office piers, sills 0.75-0.8 m, heads 2.65-2.85 m: 43-47 % of the hero's near facades above the shop, was 19-23 %). Each building keeps its own hours (`litSpread` 0.8: its rooms' seeds scaled by 0.52-1.32 by the lot, one block lit floor upon floor, the next with about a third of its rooms dark; most stay lit). A lit window lights `spillReach` 1.6 x as far over the wall round it. Glazed tiles each set a little off true (`tileTilt`: up to about 2.5 degrees, a brick hardly, panels slightly), so a lamp breaks into separate glints. Rain keeps the bottom metre or so soaked, a sheen that mirrors the street (`wallSplash`). Warm points at the street (`streetLights`): a bracket lamp over a zakkyo's lobby door and a mansion's entrance, two drink machines at a parking lot's edge, a lit machiya lantern's pool. These small lamps, and a projecting lightbox's tubes (a cool point every 3.5 m of its height), light the wall round them (`wallLamps`, live): each is listed with its lot's place (geometry.ts `wallLamp`), the period city puts the eight nearest a point 12 m ahead of the car (within 60 m of the camera) into `realWallLamps` every frame (index.ts `placeWallLamps`, from `placeSkyline`), and the wall shader adds their light through the tiles' own normals (inverse square, gone within 5 m; machines and lightboxes cool white). |
 | streaming | period-city/index.ts `slice`, `reveal` | A chunk still far ahead (its centre 240 m or more) is built by slices, `streamMs` 1 ms a frame (a lot, the open ground, the street, or one material's geometry per slice), warmed (`chunkBuilt`) on the next frame alone, then shown `streamMB` 1.5 MB of geometry a frame, so its uploads spread too. A course start, a seek and a chunk near the car build whole at once, as do the other pictures. |
 
 Every real city material tells the pipeline its gloss through PIPELINE's `decorateRealGloss` (`REAL_CITY_GLOSS`:
@@ -52,7 +53,9 @@ colours: glass by room kind, red homes, green offices, blue shops, grey dark, ye
 lit; signs cyan lightbox, orange paint, magenta flood-lit; shop fronts violet, flat fronts amber; neon white; walls dimmed),
 `perfProbe` (cost probes for the frame-time harness: 1 no shop room trace, 2 isotropic shop photographs), `streamMs`
 (0: a whole chunk in the frame it is wanted, as before), `streamMB` (0: a built chunk shows whole), `skylineAir` (0: the
-far towers unfogged).
+far towers unfogged), `wallSplash`, `tileTilt` and `wallLamps` live; `windowBands`, `litSpread`, `streetLights` and `spillReach` (1: as the
+pixel picture) at build time, so after
+configuring them call `world.periodCity.rebuild()`.
 
 ## Assets (new files only, `public/assets/r26/city/`)
 
@@ -67,6 +70,10 @@ In the real picture the pixel picture's window-interiors and two shop-front atla
 material declares its gloss before the lights and PIPELINE's decorator writes it, the shop trace reads the real kinds and
 the boutique, the kinds table, the options, the asset paths, the far towers' haze, the flood-lit boards' marker and their
 lamps' normalisation (the GLSL constants against the same wash in TypeScript).
+`npx tsx --test tests/real-picture-city-walls.test.ts`: the real picture keeps every draw (signs and panes with their
+seeds as the pixel picture's), the zakkyo's bands (glazed share up, and switched off the pixel picture's glass), the
+spill's reach, the splash and tilt in the wall shader, the street's small lamps (real only, read by the wall shader), the
+switches' defaults.
 `npx tsx --test tests/real-picture-city-stream.test.ts`: a far chunk streams in by slices, is warmed a frame later and
 shown one object a frame (its geometry the same as a seek builds); a chunk near the car, and every chunk outside the real
 picture, builds and shows whole at once.
