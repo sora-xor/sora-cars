@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ADD_LIGHT_KEEP_ALPHA } from './light-halos';
 
 /**
  * Stars and the moon of a clear night as a photograph shows them (round 26, LIGHT): exposed for the street lamps, a
@@ -27,7 +28,7 @@ export class RealStars {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
     const material = new THREE.ShaderMaterial({
       name: 'Real stars and moon', uniforms: this.uniforms,
-      depthWrite: false, depthTest: true, transparent: true, blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
+      depthWrite: false, depthTest: true, transparent: true, ...ADD_LIGHT_KEEP_ALPHA, fog: false, toneMapped: false,
       vertexShader: 'void main() { gl_Position = vec4(position.xy, 1., 1.); }',
       fragmentShader: /* glsl */ `
         uniform mat4 starsInverseProjection, starsCameraWorld;

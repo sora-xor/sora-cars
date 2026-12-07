@@ -19,6 +19,15 @@ export const MAX_HALOS = 40;
 const HALO_REACH = 2.6, HALO_REACH_MAX = 7, LENS_RADIUS = 0.2, HALO_ANGLE = 0.022, HALO_WIDE = 0.9;
 /** The street lamp's intensity (cd) at which the lens and halo take their authored radiance. */
 const LAMP_REFERENCE = 500;
+/**
+ * The real picture's added light (halos, stars, rain): its colour added to the frame, the frame's alpha kept. The world
+ * buffer carries 1 - gloss in its alpha (the reflections read it); three's AdditiveBlending (SRC_ALPHA, ONE on all four
+ * channels) added each quad's alpha 1 there, so a halo's whole rectangle erased the wet road's reflections behind it.
+ */
+export const ADD_LIGHT_KEEP_ALPHA = {
+  blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+  blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+} as const;
 
 export class RealHalos {
   private readonly at = new Float32Array(MAX_HALOS * 4);
@@ -44,7 +53,7 @@ export class RealHalos {
     this.geometry.instanceCount = 0;
     const material = new THREE.ShaderMaterial({
       name: 'Real lamp halos', uniforms: this.uniforms,
-      transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
+      transparent: true, depthWrite: false, depthTest: true, ...ADD_LIGHT_KEEP_ALPHA, fog: false, toneMapped: false,
       vertexShader: /* glsl */ `
         attribute vec4 haloAt;
         uniform float haloPixels, haloFog, haloMist;

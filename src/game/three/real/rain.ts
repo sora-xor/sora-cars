@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { REAL_LATE_LAYER } from './late';
+import { ADD_LIGHT_KEEP_ALPHA } from './light-halos';
 
 /**
  * Rain you can see (round 26, LIGHT): falling drops in the space between things, as a photograph at 1/250 s
@@ -121,7 +122,7 @@ export class RealRain {
     this.geometry.instanceCount = k;
     const material = new THREE.ShaderMaterial({
       name: 'Real rain', uniforms: this.uniforms,
-      transparent: true, depthWrite: false, depthTest: true, blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
+      transparent: true, depthWrite: false, depthTest: true, ...ADD_LIGHT_KEEP_ALPHA, fog: false, toneMapped: false,
       vertexShader: /* glsl */ `
         attribute vec4 rainSeed;
         uniform vec3 rainCentre, rainForward, rainFall, rainCameraVelocity;
