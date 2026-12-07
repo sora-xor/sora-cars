@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { buildStreetTree, createRealStreetTree, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, updateRealNature } from '../src/game/three/real/nature-trees';
+import { buildStreetTree, createRealStreetTree, natureOptions, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, updateRealNature } from '../src/game/three/real/nature-trees';
 
 const triangles = (g: THREE.BufferGeometry) => g.index!.count / 3;
 const finite = (g: THREE.BufferGeometry) => Object.values(g.attributes).every(a => Array.from(a.array as Float32Array).every(Number.isFinite));
@@ -34,15 +34,19 @@ test('street trees: deterministic per seed', () => {
 
 test('street trees: a group shows one species, each a three-level LOD sharing one bark and one foliage material', () => {
   const tree = createRealStreetTree(5, ['ginkgo', 'keyaki']);
-  const lods = tree.children as THREE.LOD[];
+  const lods = tree.children.filter(child => child instanceof THREE.LOD) as THREE.LOD[];
   assert.equal(lods.length, 2);
+  const planter = tree.children.find(child => child.userData.kerbPlanter)!;
+  assert.ok(planter && !planter.visible, 'a kerb planter, hidden until asked for');
+  setStreetSpecies(tree, 'keyaki', 1.2);
+  assert.ok(planter.visible && planter.rotation.y === 1.2, 'the planter lies square to the kerb');
   for (const lod of lods) assert.deepEqual(lod.levels.map(level => level.distance), [...STREET_TREE_LOD]);
   setStreetSpecies(tree, 'keyaki');
   assert.deepEqual(lods.map(lod => lod.visible), [false, true]);
   setStreetSpecies(tree, 'plane'); // not in this group: its first species
   assert.deepEqual(lods.map(lod => lod.visible), [true, false]);
   const materials = new Set<THREE.Material>();
-  tree.traverse(object => { if (object instanceof THREE.Mesh) materials.add(object.material as THREE.Material); });
+  for (const lod of lods) lod.traverse(object => { if (object instanceof THREE.Mesh) materials.add(object.material as THREE.Material); });
   assert.equal(materials.size, 2);
   const other = createRealStreetTree(6, ['ginkgo', 'keyaki']);
   const geometries = (group: THREE.Group) => { const list: THREE.BufferGeometry[] = []; group.traverse(o => { if (o instanceof THREE.Mesh) list.push(o.geometry); }); return list; };
@@ -61,7 +65,7 @@ test('street trees: the lamps nearest ahead light the crowns, fading in from the
   assert.equal(slots.length, NATURE_LAMPS);
   assert.equal(natureUniforms.natureWet.value, 1, 'wetness is clamped');
   // The nearest to the point 25 m ahead comes first and is at full gain.
-  assert.ok(Math.abs(slots[0]!.z - 25) <= 5 && slots[0]!.w > 6.9, `first lamp ${slots[0]!.toArray()}`);
+  assert.ok(Math.abs(slots[0]!.z - 25) <= 5 && slots[0]!.w > natureOptions.lampGain! - .01, `first lamp ${slots[0]!.toArray()}`);
   for (const slot of slots) assert.ok(slot.w >= 0);
   // A lamp at the very edge of the 90 m reach takes no light, so it enters the set from nothing.
   updateRealNature(3, camera, [new THREE.Vector3(0, 6.6, 25 + 89.9)], new THREE.Color(1, 1, 1), 1, 0);

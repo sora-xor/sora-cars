@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { cityGroundLights } from './period-city/materials';
+import { isRealPicture } from './graphics';
+import { natureMaterials, realForestTemplates } from './real/nature-trees';
 
 /**
  * Graphics round 25 (forest): the wooded roads' forest, massed. The cutscene paintings of Hakone, Nikko and Irohazaka
@@ -388,6 +390,10 @@ export class ForestMass {
   private plan: Float32Array = new Float32Array(0);
   private site: ForestSite | null = null;
   private readonly meshes: THREE.InstancedMesh[];
+  /** Round 26, the real picture: each template's bark, drawn with its crown's instances (same matrices). */
+  private readonly barks: (THREE.InstancedMesh | null)[] = [];
+  /** The real picture's broadleaf of the course's season (autumn: maples) takes the broadleaf slots. */
+  private autumn = false;
   private readonly tints: THREE.InstancedBufferAttribute[] = [];
   private readonly lamps: THREE.InstancedBufferAttribute[] = [];
   private readonly matrix = new THREE.Matrix4();
@@ -399,22 +405,33 @@ export class ForestMass {
 
   constructor() {
     this.group.name = 'Round 25 forest mass';
-    const material = forestMaterial();
+    // Round 26: the real picture plants photographed trees (real/nature-trees.ts): mizunara oak, sugi and, in autumn,
+    // maples, each three levels of bark and leaf-cluster cards, the bark drawn with its crown's instance matrices.
+    const real = isRealPicture() ? realForestTemplates() : null;
+    const material = real ? natureMaterials('mountain').foliage : forestMaterial();
     // Broadleaf near, broadleaf far, sugi near, sugi far.
     // Three levels of detail each: the close crowns' outlines stay round where a lump is a dozen art cells across.
-    const geometries = [broadleaf(2), broadleaf(1), broadleaf(0), sugi(16, 9), sugi(11, 8), sugi(6, 5)];
+    const geometries = real ? real.map(t => t.leaves) : [broadleaf(2), broadleaf(1), broadleaf(0), sugi(16, 9), sugi(11, 8), sugi(6, 5)];
     this.meshes = geometries.map((geometry, i) => {
       const tint = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3).setUsage(THREE.DynamicDrawUsage);
       const lamp = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.DynamicDrawUsage);
       geometry.setAttribute('forestTint', tint); geometry.setAttribute('forestLamp', lamp);
       this.tints.push(tint); this.lamps.push(lamp);
       const mesh = new THREE.InstancedMesh(geometry, material, CAPACITY);
-      mesh.name = `Forest mass ${['broadleaf close', 'broadleaf near', 'broadleaf far', 'sugi close', 'sugi near', 'sugi far'][i]}`;
+      mesh.name = `Forest mass ${['broadleaf close', 'broadleaf near', 'broadleaf far', 'sugi close', 'sugi near', 'sugi far', 'maple close', 'maple near', 'maple far'][i]}`;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       // Culled tree by tree along the road; no shadow of their own (the crowns' grey carries their shade).
       mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true;
       mesh.count = 0;
       this.group.add(mesh);
+      if (real) {
+        const { bark: barkMaterial, depth } = natureMaterials('mountain');
+        mesh.customDepthMaterial = depth;
+        const bark = new THREE.InstancedMesh(real[i]!.bark, barkMaterial, CAPACITY);
+        bark.instanceMatrix = mesh.instanceMatrix;
+        bark.name = `${mesh.name} bark`; bark.frustumCulled = false; bark.castShadow = false; bark.receiveShadow = true; bark.count = 0;
+        this.barks.push(bark); this.group.add(bark);
+      }
       return mesh;
     });
     this.group.visible = false;
@@ -439,8 +456,10 @@ export class ForestMass {
   setCourse(site: ForestSite | null): void {
     this.site = site;
     this.plan = site && FOREST_MASS_R25 ? planForest(site) : new Float32Array(0);
+    this.autumn = site?.season === 'autumn' && this.meshes.length > 6;
     this.lastProgress = NaN;
     for (const mesh of this.meshes) mesh.count = 0;
+    for (const bark of this.barks) if (bark) bark.count = 0;
     this.group.visible = false;
   }
 
@@ -474,7 +493,8 @@ export class ForestMass {
     picked.sort((a, b) => a.d - b.d);
     for (const mesh of this.meshes) mesh.count = 0;
     for (const { i, d } of picked) {
-      const o = i * FOREST_STRIDE, species = plan[o + 6]!, level = d < CLOSE ? 0 : d < NEAR ? 1 : 2, slot = species * 3 + level;
+      const o = i * FOREST_STRIDE, species = plan[o + 6]!, level = d < CLOSE ? 0 : d < NEAR ? 1 : 2;
+      const slot = (species === 0 && this.autumn ? 2 : species) * 3 + level;
       const mesh = this.meshes[slot]!;
       if (mesh.count >= CAPACITY) continue;
       const k = mesh.count++;
@@ -492,6 +512,8 @@ export class ForestMass {
         attribute.clearUpdateRanges(); attribute.addUpdateRange(0, mesh.count * attribute.itemSize); attribute.needsUpdate = true;
       }
       mesh.visible = mesh.count > 0;
+      const bark = this.barks[s];
+      if (bark) { bark.count = mesh.count; bark.visible = mesh.visible; }
     }
   }
 }
