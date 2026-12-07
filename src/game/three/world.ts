@@ -848,6 +848,10 @@ export class RaceWorld {
   private readonly oilFilm: THREE.MeshPhysicalMaterial;
   private readonly rails: THREE.InstancedMesh;
 
+  /** The picture family this world was built for (real or not): a change across it gets a fresh world (getRaceWorld). */
+  readonly realPicture: boolean;
+  private disposed = false;
+
   constructor(private readonly output: HTMLCanvasElement) {
     RectAreaLightUniformsLib.init();
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, alpha: false, antialias: false, powerPreference: 'high-performance' });
@@ -861,6 +865,7 @@ export class RaceWorld {
       this.renderer.dispose(); this.renderer.forceContextLoss();
       throw new Error(`No race picture can render here: framebuffer layouts ${JSON.stringify(layouts)}`);
     }
+    this.realPicture = isRealPicture();
     installSpotlightEarlyOut(this.renderer);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = RACE_TONE_MAPPING;
@@ -1268,6 +1273,20 @@ export class RaceWorld {
     this.draw(course, cars, options.playerSlot, options.camera ?? 'chase', hazards, env.rain > 0, time, null,
       options.events ? { events: options.events, props: hazards.filter(hazard => hazard.kind !== 'tree') } : null);
     return this.canvas;
+  }
+
+  /**
+   * Lets go of this world's GPU context and of the shared output canvas (getRaceWorld then builds a fresh one). Loading
+   * callbacks still in flight write their readiness to a detached canvas, never the next world's.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    (this as unknown as { output: HTMLCanvasElement }).output = document.createElement('canvas');
+    try { this.localCarReflections.dispose(); this.real.dispose(); } finally {
+      this.renderer.dispose();
+      this.renderer.forceContextLoss();
+    }
   }
 
   renderStreet(track: CompiledStreetTrack, state: StreetRenderState, options: StreetRenderOptions, time: number): HTMLCanvasElement {
@@ -2543,7 +2562,11 @@ export class RaceWorld {
 }
 
 export function getRaceWorld(canvas: HTMLCanvasElement): RaceWorld | null {
-  if (worlds.has(canvas)) return worlds.get(canvas)!;
+  const cached = worlds.get(canvas);
+  // Round 26 (Codex review #3): materials, road, city, light rig and warm-up are built for one picture family; a
+  // Settings change across real and not real gets a fresh world on the same canvas (as a fresh load would).
+  if (cached && cached.realPicture !== isRealPicture()) { cached.dispose(); worlds.delete(canvas); }
+  else if (worlds.has(canvas)) return cached!;
   let world: RaceWorld | null = null;
   try { world = new RaceWorld(canvas); }
   catch (error) { console.warn('3D renderer unavailable; using the compatibility renderer.', error); canvas.dataset.renderer = 'canvas-compatibility'; }
