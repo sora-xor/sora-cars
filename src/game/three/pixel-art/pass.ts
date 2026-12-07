@@ -148,7 +148,32 @@ export interface PixelArtPass {
   prepare(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): Promise<void>;
   /** Same contract as CinematicPass.render: physical output pixels; caller owns the camera. */
   render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): void;
-  configure(options: Partial<PixelArtOptions>): void;
+  /**
+   * `resetHistory`: a new sample count also restarts the surfaces' colour history and the accumulation (the frame
+   * governor's MSAA step: the held foliage, palette and glint decisions were made from the old coverage). Without it a
+   * sample swap keeps them, as ?pixelBench=msaa's paired swaps always did.
+   */
+  configure(options: Partial<PixelArtOptions>, resetHistory?: boolean): void;
+  /**
+   * Keep the scene targets for these sample counts (and the current one) once
+   * made, resized with the grid: `configure({ sceneSamples })` between them
+   * swaps targets and allocates only the first time (the frame governor's MSAA
+   * step). Spares for other counts are released.
+   */
+  keepSceneSamples(samples: readonly number[]): void;
+  /**
+   * After a rendered frame, give the paths a live switch would take their
+   * first draw: the whole scene (frustum culling off) into the target of each
+   * kept sample count, the current one included (the next frame clears it),
+   * and the reflect composite's handoff for the other GI setting (with GI on:
+   * graded into the wet target, or the grade stage alone, and the night
+   * radiance chain; with it off: the GI radiance chain and composite and
+   * the ungraded handoff). The frame governor's steps then allocate no target and
+   * build no pipeline mid-race. Every target written here is one the next frame
+   * rewrites before reading, and no stage runs: no history moves, so the next
+   * frame is the one it would have been.
+   */
+  warmSwitches(scene: THREE.Scene, camera: THREE.Camera): void;
   options(): PixelArtOptions;
   /** Live shared asphalt-relief strength, without allocating a settings snapshot each frame. */
   readonly roadReliefStrength: number;
@@ -173,6 +198,8 @@ export interface PixelArtPass {
   setNight(night: number): void;
   /** Round 23: the share of the screen-space ambient fill the hour allows (0 .. 1, 1 by default; world.ts GI_FILL_NIGHT). */
   setGiFill(fill: number): void;
+  /** The frame governor's GI fade (0 .. 1, 1 the configured picture): scales the bounce live, no history touched. */
+  setGiFade(fade: number): void;
   /** Round 25 (atmosphere.ts): the painted sun's direction, the sky's horizon colours toward and away from it (display sRGB) and the hour's sun glow. */
   setAtmosphere(sun: THREE.Vector3, toward: THREE.Color, away: THREE.Color, glow: number): void;
   /** Round 25 second pass (finish-light.ts): the mood's daylight (0 night, .45 dusk, 1 dawn and day) for the value framing. */
@@ -293,8 +320,12 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
   shared.paletteRamps.value = palette.ramps;
   shared.paletteLut.value = targets.lut.texture;
   shared.paletteSize.value = PIXEL_PALETTE.size;
-  // Paired MSAA benchmarks alternate targets every frame. Keep spare targets only for those runs.
-  const spareSceneTargets = searchParam('pixelBench') === 'msaa' ? new Map<number, THREE.WebGLRenderTarget>() : null;
+  // Paired MSAA benchmarks alternate targets every frame: they keep every spare. Otherwise only the
+  // sample counts the frame governor asked for stay allocated (keepSceneSamples).
+  const keepAllSpares = searchParam('pixelBench') === 'msaa';
+  const spareSceneTargets = new Map<number, THREE.WebGLRenderTarget>();
+  const keptSamples = new Set<number>();
+  const clampSamples = (samples: number) => Math.max(0, Math.min(Math.round(samples), renderer.capabilities.maxSamples));
   const bindScene = () => { shared.sceneColor.value = targets.scene.texture; shared.sceneDepth.value = targets.scene.depthTexture; };
   bindScene();
   shared.resolvedColor.value = targets.resolved.textures[0]!;
@@ -338,11 +369,57 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
   let disposed = false;
   const lastViewProjection = new THREE.Matrix4();
   let hasLast = false;
+  const unculled: THREE.Object3D[] = [];
 
   const drawingBuffer = new THREE.Vector2();
   const savedViewport = new THREE.Vector4();
   const savedScissor = new THREE.Vector4();
   const savedClearColor = new THREE.Color();
+  // The caller's renderer state, put back after the pass draws (render, warmSwitches; neither runs inside the other).
+  const caller = {
+    target: null as THREE.WebGLRenderTarget | null, cubeFace: 0, mipmapLevel: 0,
+    autoClear: true, autoClearColor: true, autoClearDepth: true, autoClearStencil: true, scissorTest: false, xr: false,
+    toneMapping: THREE.NoToneMapping as THREE.ToneMapping, outputColorSpace: THREE.SRGBColorSpace as string, clearAlpha: 1,
+  };
+  function saveRendererState() {
+    caller.target = renderer.getRenderTarget();
+    caller.cubeFace = renderer.getActiveCubeFace();
+    caller.mipmapLevel = renderer.getActiveMipmapLevel();
+    caller.autoClear = renderer.autoClear;
+    caller.autoClearColor = renderer.autoClearColor;
+    caller.autoClearDepth = renderer.autoClearDepth;
+    caller.autoClearStencil = renderer.autoClearStencil;
+    caller.scissorTest = renderer.getScissorTest();
+    caller.xr = renderer.xr.enabled;
+    caller.toneMapping = renderer.toneMapping;
+    caller.outputColorSpace = renderer.outputColorSpace;
+    caller.clearAlpha = renderer.getClearAlpha();
+    renderer.getClearColor(savedClearColor);
+    renderer.getViewport(savedViewport);
+    renderer.getScissor(savedScissor);
+    // The pass's own state: linear HDR into render targets (Three tone-maps only at the canvas; the grade stage applies the single tone map).
+    renderer.xr.enabled = false;
+    renderer.autoClear = false;
+    renderer.autoClearColor = renderer.autoClearDepth = renderer.autoClearStencil = true;
+    renderer.setScissorTest(false);
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+  }
+  function restoreRendererState() {
+    renderer.setRenderTarget(caller.target, caller.cubeFace, caller.mipmapLevel);
+    renderer.setViewport(savedViewport);
+    renderer.setScissor(savedScissor);
+    renderer.setScissorTest(caller.scissorTest);
+    renderer.setClearColor(savedClearColor, caller.clearAlpha);
+    renderer.autoClear = caller.autoClear;
+    renderer.autoClearColor = caller.autoClearColor;
+    renderer.autoClearDepth = caller.autoClearDepth;
+    renderer.autoClearStencil = caller.autoClearStencil;
+    renderer.xr.enabled = caller.xr;
+    renderer.toneMapping = caller.toneMapping;
+    renderer.outputColorSpace = caller.outputColorSpace;
+    caller.target = null;
+  }
 
   // Round 26 (layer mode): this frame's drawn cells (PixelArtLayerMode.cells) as clip-space rectangles, one draw.
   let cells: PixelArtLayerCells | null = null;
@@ -450,16 +527,16 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
     quantize.uniforms.bandFeatureCells.value = settings.bandFeatureCells;
     quantize.uniforms.bandSkyScale.value = settings.bandSkyScale;
     upscale.softness.value = settings.upscaleSoftness;
-    const samples = Math.max(0, Math.min(Math.round(settings.sceneSamples), renderer.capabilities.maxSamples));
+    const samples = clampSamples(settings.sceneSamples);
     if (samples !== targets.scene.samples) {
       const previous = targets.scene;
-      targets.scene = spareSceneTargets?.get(samples) ?? createSceneTarget(samples);
+      const spare = spareSceneTargets.get(samples);
+      spareSceneTargets.delete(samples);
+      targets.scene = spare ?? createSceneTarget(samples);
       if (grid) targets.scene.setSize(grid.sceneWidth, grid.sceneHeight);
       bindScene();
-      if (spareSceneTargets) {
-        spareSceneTargets.delete(samples);
-        spareSceneTargets.set(previous.samples, previous);
-      } else previous.dispose();
+      if (keepAllSpares || keptSamples.has(previous.samples)) spareSceneTargets.set(previous.samples, previous);
+      else previous.dispose();
     }
     linework.configure(settings);
     gi.configure(settings);
@@ -478,13 +555,16 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
   applySettings();
 
   function disposeSpareSceneTargets() {
-    if (!spareSceneTargets) return;
     for (const target of spareSceneTargets.values()) target.dispose();
     spareSceneTargets.clear();
   }
   function resize(next: PixelArtGrid) {
     grid = next;
-    disposeSpareSceneTargets();
+    // Benchmark spares are dropped; the governor's are resized (its next warmSwitches draws into them).
+    for (const [samples, target] of spareSceneTargets) {
+      if (keptSamples.has(samples)) target.setSize(next.sceneWidth, next.sceneHeight);
+      else { target.dispose(); spareSceneTargets.delete(samples); }
+    }
     targets.scene.setSize(next.sceneWidth, next.sceneHeight);
     for (const target of [targets.resolved, targets.normals, targets.graded, ...targets.images]) {
       target.setSize(next.artWidth, next.artHeight);
@@ -541,31 +621,9 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
         renderer.setDrawingBufferSize(current.outputWidth, current.outputHeight, 1);
       }
 
-      const savedTarget = renderer.getRenderTarget();
-      const savedCubeFace = renderer.getActiveCubeFace();
-      const savedMipmapLevel = renderer.getActiveMipmapLevel();
-      const savedAutoClear = renderer.autoClear;
-      const savedAutoClearColor = renderer.autoClearColor;
-      const savedAutoClearDepth = renderer.autoClearDepth;
-      const savedAutoClearStencil = renderer.autoClearStencil;
-      const savedScissorTest = renderer.getScissorTest();
-      const savedXrEnabled = renderer.xr.enabled;
-      const savedToneMapping = renderer.toneMapping;
-      const savedOutputColorSpace = renderer.outputColorSpace;
-      const savedClearAlpha = renderer.getClearAlpha();
-      renderer.getClearColor(savedClearColor);
-      renderer.getViewport(savedViewport);
-      renderer.getScissor(savedScissor);
-
+      saveRendererState();
+      const savedToneMapping = caller.toneMapping;
       try {
-        renderer.xr.enabled = false;
-        renderer.autoClear = false;
-        renderer.autoClearColor = renderer.autoClearDepth = renderer.autoClearStencil = true;
-        renderer.setScissorTest(false);
-        // Materials write linear HDR into render targets (Three tone-maps only
-        // at the canvas); the grade stage applies the single tone map.
-        renderer.toneMapping = THREE.NoToneMapping;
-        renderer.outputColorSpace = THREE.SRGBColorSpace;
         if (lutDirty) { draw(lut.material, targets.lut); lutDirty = false; }
 
         // A layer draws only its objects' cells (none while compiling): the scene pass scissored to their bounds, the
@@ -605,23 +663,12 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
         }
       } finally {
         targets.scene.scissorTest = false; cells = null;
-        renderer.setRenderTarget(savedTarget, savedCubeFace, savedMipmapLevel);
-        renderer.setViewport(savedViewport);
-        renderer.setScissor(savedScissor);
-        renderer.setScissorTest(savedScissorTest);
-        renderer.setClearColor(savedClearColor, savedClearAlpha);
-        renderer.autoClear = savedAutoClear;
-        renderer.autoClearColor = savedAutoClearColor;
-        renderer.autoClearDepth = savedAutoClearDepth;
-        renderer.autoClearStencil = savedAutoClearStencil;
-        renderer.xr.enabled = savedXrEnabled;
-        renderer.toneMapping = savedToneMapping;
-        renderer.outputColorSpace = savedOutputColorSpace;
+        restoreRendererState();
       }
     },
-    configure(options) {
+    configure(options, resetHistory = false) {
       if (disposed) return;
-      const oldBounce = settings.giBounce, oldAmbient = settings.giAmbient;
+      const oldBounce = settings.giBounce, oldAmbient = settings.giAmbient, oldSamples = targets.scene.samples;
       const oldFineWidth = resolveWetFineWidth(settings), oldGrain = settings.wetFineGrain, oldRoadGlow = settings.wetRoadGlow > 0;
       for (const key of Object.keys(options) as (keyof PixelArtOptions)[]) {
         const value = options[key];
@@ -636,10 +683,60 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
       }
       applySettings();
       const fineWidth = resolveWetFineWidth(settings);
-      if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient)
+      // A new sample count changes the material coverage the held foliage, palette and glint decisions were made from
+      // (reset when the caller asks: the governor's step, not a benchmark's paired swaps).
+      if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient) || (resetHistory && targets.scene.samples !== oldSamples)
           || fineWidth !== oldFineWidth || (fineWidth > 0 && oldGrain !== settings.wetFineGrain) || (settings.wetRoadGlow > 0) !== oldRoadGlow) {
         surfaces.resetColourHistory();
         accumulate.reset();
+      }
+    },
+    keepSceneSamples(samples) {
+      if (disposed) return;
+      keptSamples.clear();
+      keptSamples.add(targets.scene.samples);
+      for (const count of samples) keptSamples.add(clampSamples(count));
+      if (!keepAllSpares) for (const [count, target] of spareSceneTargets) {
+        if (!keptSamples.has(count)) { target.dispose(); spareSceneTargets.delete(count); }
+      }
+    },
+    warmSwitches(scene, camera) {
+      if (disposed || compiling || !grid) return;
+      const current = grid;
+      const hdr = shared.hdr.value, graded = shared.graded.value, gradeDone = grade.done.value;
+      saveRendererState();
+      try {
+        for (const samples of keptSamples) {
+          // The current count's target too (the next frame clears it before drawing): an object out of view now may
+          // come into view at the other count and be back at this one only after a step up.
+          let target = samples === targets.scene.samples ? targets.scene : spareSceneTargets.get(samples);
+          if (!target) spareSceneTargets.set(samples, target = createSceneTarget(samples));
+          target.setSize(current.sceneWidth, current.sceneHeight);
+          renderer.setRenderTarget(target);
+          renderer.autoClear = true;
+          // Everything in the scene, not only what this camera sees: an object that comes into view later meets
+          // each sample count's pipeline already built. Culling is put back at once.
+          unculled.length = 0;
+          scene.traverseVisible(object => { if (object.frustumCulled) { object.frustumCulled = false; unculled.push(object); } });
+          try { renderer.render(scene, camera); }
+          finally { for (const object of unculled) object.frustumCulled = true; unculled.length = 0; }
+          renderer.autoClear = false;
+        }
+        // The handoffs read the resolved scene, as the composite does in a frame.
+        shared.hdr.value = shared.resolvedColor.value;
+        if (gi.stage.enabled) {
+          if (!surfaces.warmOtherComposite(frame)) { grade.done.value = false; grade.stage.render(frame); }
+          // The radiance chain runs only at night: drawn now, a step back up at nightfall after a daytime resize
+          // finds its targets made. The composite reads it only at night, after the night's own chain has run.
+          gi.warmRadiance(frame);
+        } else {
+          // The disabled GI stage's preparation: its radiance chain and composite, without the handoff.
+          gi.stage.prepare?.(frame);
+          surfaces.warmOtherComposite(frame);
+        }
+      } finally {
+        shared.hdr.value = hdr; shared.graded.value = graded; grade.done.value = gradeDone;
+        restoreRendererState();
       }
     },
     options: () => ({ ...settings }),
@@ -673,6 +770,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
       updateRoadColour();
     },
     setGiFill: value => gi.setFill(value),
+    setGiFade: value => gi.setFade(value),
     setAtmosphere: (sun, toward, away, glow) => atmosphere.setSky(sun, toward, away, glow),
     setDaylight: daylight => finishLight.setDaylight(daylight),
     setNight: value => {
@@ -835,7 +933,7 @@ function registerDebugHandle(pass: PixelArtPass) {
   (window as unknown as { __soraPixelArt?: unknown }).__soraPixelArt = {
     views: PIXEL_ART_DEBUG_VIEWS,
     setDebugView: pass.setDebugView, debugView: pass.debugView,
-    configure: pass.configure, options: pass.options,
+    configure: pass.configure, options: pass.options, setGiFade: pass.setGiFade,
     stageNames: pass.stageNames, grid: pass.grid, resetHistory: pass.resetHistory, moverBounds: pass.moverBounds,
     inspectViews: pass.inspectViews, scrollStep: pass.scrollStep, benchStages: pass.benchStages,
   };

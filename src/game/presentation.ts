@@ -15,6 +15,26 @@ export function raceResultPlaces(state: RaceState): Map<number, number> {
   return places;
 }
 
+/** A local race drawn at `alpha` of the way from its previous tick to its latest (race-clock.ts): positions, sideways
+ * speed and heading (the short way round) in between, everything else as of the latest tick. Anything but the tick
+ * just before the latest (a restart, a fast-forward, another course) draws the latest as it is. Cosmetic only. */
+export function blendRace(previous: RaceState | null, latest: RaceState, alpha: number): RaceState {
+  if (!previous || alpha >= 1 || previous.tick !== latest.tick - 1 || previous.trackId !== latest.trackId
+    || previous.cars.length !== latest.cars.length) return latest;
+  const rendered = copyRace(latest), t = Math.max(0, alpha);
+  for (let slot = 0; slot < rendered.cars.length; slot++) {
+    const car = rendered.cars[slot]!, from = previous.cars[slot]!;
+    car.progress = from.progress + (car.progress - from.progress) * t;
+    car.x = from.x + (car.x - from.x) * t;
+    car.vx = from.vx + (car.vx - from.vx) * t;
+    if (car.heading !== undefined && from.heading !== undefined) {
+      const turn = car.heading - from.heading, short = turn - Math.PI * 2 * Math.round(turn / (Math.PI * 2));
+      car.heading = from.heading + short * t;
+    }
+  }
+  return rendered;
+}
+
 /** Cosmetic interpolation only. No sampled value is fed back into simulation or certificates. */
 export class RacePresentation {
   #previous: RaceState | null = null;

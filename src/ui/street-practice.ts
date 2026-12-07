@@ -21,6 +21,9 @@ import { SILENT, carRumble, strongest, type Rumble } from '../game/drive/rumble'
 import { DRIVER_SKILLS, DriveAI } from '../game/drive/ai';
 import { STREET_LANES, driverStyle, streetStoryField } from '../game/drive/drivers';
 import { drivePhysics } from '../game/drive/mode';
+import { probe } from '../game/input-probe';
+import type { InputTimeline } from '../game/input-timeline';
+import { TICK_SECONDS, tickBlend, tickDue } from '../game/race-clock';
 import { rivalCar, storyCar, type CarBuild } from '../game/car-builds';
 
 type Phase = 'loading' | 'ready' | 'countdown' | 'driving' | 'paused' | 'results' | 'error';
@@ -80,6 +83,8 @@ export class StreetPractice {
   #phase: Phase = 'loading'; #resume: 'countdown' | 'driving' = 'driving';
   #camera: Camera = 'chase'; #routeId = 'tokyo-1986'; #skin = 0;
   #open = false; #generation = 0; #accumulator = 0; #countdown = 3; #input = 0;
+  /** Set by resuming from a pause: the next frame races nothing and the keys' timeline starts there. */
+  #resumed = false;
   // Each simulation step publishes one snapshot for interpolation, sound and the HUD.
   #current: StreetRaceState | null = null;
   #rivals: { name: string; build: CarBuild }[] = [];
@@ -116,7 +121,9 @@ export class StreetPractice {
   get #names(): readonly string[] { return this.#story?.names ?? crew; }
   #completeOpen(): void { const resolve = this.#resolveOpen; this.#resolveOpen = undefined; resolve?.(); }
   #setPhase(phase: Phase): void {
-    this.#phase = phase; this.#input = 0; this.#accumulator = 0; this.render(); this.#options.onChange(); this.#syncAudio();
+    // Pausing and resuming keep the race's lead over the clock, so the picture stands still where it was drawn.
+    const keep = phase === 'paused' && this.#phase === 'driving' || phase === 'driving' && this.#phase === 'paused';
+    this.#phase = phase; this.#input = 0; if (!keep) this.#accumulator = 0; this.render(); this.#options.onChange(); this.#syncAudio();
     if (phase === 'ready' || phase === 'error') this.#completeOpen();
   }
   /** `story` races a chapter: no route picker, the chapter's names, and `onStoryResult` at the finish. */
@@ -212,28 +219,38 @@ export class StreetPractice {
       this.#setPhase(this.#playback ? 'driving' : 'countdown'); return;
     }
     if (name === 'street-pause') {
-      if (this.#phase === 'paused') { this.#resyncMusic = true; void this.#options.audio.unlock(); this.#setPhase(this.#resume); }
+      if (this.#phase === 'paused') { this.#resyncMusic = true; void this.#options.audio.unlock(); this.#resumed = true; this.#setPhase(this.#resume); }
       else if (this.#phase === 'countdown' || this.#phase === 'driving') { this.#resume = this.#phase; this.#setPhase('paused'); }
     }
   }
   seek(tick: number): void {
     if (!this.#playback || !Number.isInteger(tick) || tick < 0 || tick > this.#playback.length) return;
-    this.#current = this.#playback.seek(tick); this.#previous = undefined; this.#impact = undefined;
+    this.#current = this.#playback.seek(tick); this.#previous = undefined; this.#impact = undefined; this.#accumulator = 0;
     this.#resyncMusic = true; this.#musicAfter = 0;
     this.#resume = 'driving'; this.#setPhase(tick === this.#playback.length ? 'results' : 'paused');
   }
-  update(dt: number, input: number): void {
+  /** The player's control bits in the newest tick. */
+  get controls(): number { return this.#input; }
+  /** One animation frame: `dt` seconds have passed, the loop's clock reads `clock` (ms) and the frame runs at `sampled`;
+   * each tick takes the keys of its own time from `input` (input-timeline.ts), and the race runs up to the tick that
+   * holds the present (race-clock.ts). */
+  update(dt: number, input: InputTimeline, clock: number, sampled = clock): void {
     if (!this.#open) return;
     try {
+      let raced = dt;
+      // The race's own time (the end of its newest tick), never past the clock: keys pressed after this frame are raced.
+      const edge = Math.min(clock, clock - this.#accumulator * 1000);
+      if (this.#resumed) { this.#resumed = false; raced = 0; input.rebase(edge); }
       if (this.#phase === 'countdown') {
-        const before = Math.ceil(this.#countdown); this.#countdown -= dt;
+        const before = Math.ceil(this.#countdown); this.#countdown -= raced;
         if (Math.ceil(this.#countdown) !== before) this.#options.audio.cue(this.#countdown <= 0 ? 'go' : 'count');
         const cue = this.#options.screen.querySelector('#street-countdown'); if (cue) cue.textContent = String(Math.max(1, Math.ceil(this.#countdown)));
-        if (this.#countdown <= 0) this.#setPhase('driving');
+        // The frame that crosses GO races only the time since GO, and the keys count from GO.
+        if (this.#countdown <= 0) { this.#setPhase('driving'); raced = -this.#countdown; input.rebase(clock + this.#countdown * 1000); }
       }
       // Three seconds after the player's wreck, or two after the flag, the rest of the field races on to the flag at once.
       const drive = this.#session instanceof DriveStreetSession && !this.#playback ? this.#session : null, me = drive?.race.cars[0];
-      if (this.#phase === 'driving' && drive && me && (me.wreckTick >= 0 && drive.race.tick - me.wreckTick >= 90
+      if (this.#phase === 'driving' && raced > 0 && drive && me && (me.wreckTick >= 0 && drive.race.tick - me.wreckTick >= 90
         || me.status === DriveStatus.Finished && drive.race.tick - me.finishTime >= 60)) {
         const from = drive.race.tick;
         for (let n = 0; n < 450 && !drive.race.done; n++) {
@@ -243,14 +260,17 @@ export class StreetPractice {
         }
         // The music keeps presentation time through the fast-forward, so the coda plays out.
         this.#musicSkip += drive.race.tick - from - dt * 30;
-        this.#previous = undefined; this.#accumulator = 0;
+        this.#previous = undefined; this.#accumulator = 0; input.rebase(clock);
         if (drive.race.done) this.#finish();
       } else if (this.#phase === 'driving') {
-        this.#input = this.#playback ? 0 : input; this.#accumulator += dt;
-        while (this.#accumulator >= 1 / 30 && this.#phase === 'driving') {
-          this.#accumulator -= 1 / 30; this.#previous = this.#current!;
-          const state = this.#playback ? this.#playback.step() : this.#session!.step(this.#previous.cars.map((_, slot) => slot === 0 ? input : this.#bot(this.#previous!, slot)));
+        this.#accumulator += raced;
+        while (tickDue(this.#accumulator) && this.#phase === 'driving') {
+          this.#accumulator -= TICK_SECONDS; this.#previous = this.#current!;
+          const bits = this.#input = this.#playback ? 0 : input.tick(clock - this.#accumulator * 1000, clock, sampled);
+          const state = this.#playback ? this.#playback.step() : this.#session!.step(this.#previous.cars.map((_, slot) => slot === 0 ? bits : this.#bot(this.#previous!, slot)));
           this.#current = state;
+          if (!this.#playback) probe({ k: 't', tick: state.tick, bits, p: state.cars[0]!.progressMm, x: state.cars[0]!.lateralMm,
+            psi: state.cars[0]!.bodyYawMicroturn * Math.PI * 2 / 1e6, v: state.cars[0]!.speedMmPerTick });
           const struck = this.#objects.find((object, index) => object.kind !== 'oil' && Math.floor(state.cars[0]!.propHitMask / 2 ** index) % 2 === 1);
           if (struck) this.#impact = { tick: state.tick, kind: struck.kind === 'tree_planter' ? 'tree' : 'sign' };
           // Driving-model contacts: a heavy thud for a big hit or a planter, a clang for a knock.
@@ -267,6 +287,8 @@ export class StreetPractice {
         const slider = this.#options.screen.querySelector<HTMLInputElement>('#street-seek'); if (slider) slider.value = String(this.#current!.tick);
         const counter = this.#options.screen.querySelector('#street-time'); if (counter) counter.textContent = seconds(this.#current!.tick);
       }
+      // While the race stands still (loading, the countdown, paused, the results) the keys' timeline moves with it.
+      if (this.#phase !== 'driving' || this.#playback) input.rebase(Math.min(clock, clock - this.#accumulator * 1000));
       if (this.#phase === 'results') this.#musicAfter += dt;
       this.#syncAudio();
     } catch (error) { this.#error = String(error); this.#setPhase('error'); }
@@ -388,13 +410,15 @@ export class StreetPractice {
       this.#rivals[slot] = { name, build };
       return build;
     }) : undefined;
-    const alpha = this.#phase === 'driving' ? Math.min(1, this.#accumulator * 30) : 1;
+    // Drawn at the present between the two newest ticks (race-clock.ts).
+    const alpha = this.#phase === 'driving' || this.#phase === 'paused' ? tickBlend(this.#accumulator) : 1;
     const cars = state.cars.map((car, slot) => {
       const before = this.#previous?.cars[slot]; const mix = (a: number, b: number) => a + (b - a) * alpha;
       const yaw = (a: number, b: number) => a + (((b - a + 1500000) % 1000000) - 500000) * alpha;
       return { ...car, skin: skins[slot]!, ...(before ? { progressMm: mix(before.progressMm, car.progressMm), lateralMm: mix(before.lateralMm, car.lateralMm),
         bodyYawMicroturn: yaw(before.bodyYawMicroturn, car.bodyYawMicroturn), velocityYawMicroturn: yaw(before.velocityYawMicroturn, car.velocityYawMicroturn) } : {}) };
     });
+    if (this.#phase === 'driving' && !this.#playback) probe({ k: 'd', p: cars[playerSlot]!.progressMm, psi: cars[playerSlot]!.bodyYawMicroturn * Math.PI * 2 / 1e6 });
     try {
       this.#renderer.draw(track, { ...state, cars }, { playerSlot, builds, storySummer: this.#storySummer,
       names, controls: this.#input, paused: this.#phase !== 'driving' && this.#phase !== 'countdown', bottomInset: matchMedia('(pointer: coarse)').matches && !this.#playback ? 110 : this.#playback ? 75 : 0, hud: ['driving', 'countdown'].includes(this.#phase), camera: this.#camera,

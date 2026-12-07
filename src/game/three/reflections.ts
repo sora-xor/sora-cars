@@ -219,7 +219,14 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
         capturedPosition.copy(position); camera.position.copy(position); camera.updateMatrixWorld(true);
         lastStart = time; face = 0;
         captureLods = [];
-        scene.traverse(object => { if (object instanceof THREE.LOD) captureLods.push(object); });
+        // Not inside the cars (hidden while a face is drawn) nor the tree batch's source trees (nothing in them draws:
+        // the batch places its own instances for each face), which hold most of the scene's LODs.
+        const skipped = new Set<THREE.Object3D>(cars);
+        const gather = (object: THREE.Object3D) => {
+          if (object instanceof THREE.LOD) captureLods.push(object);
+          for (const child of object.children) if (!skipped.has(child) && !trees?.holdsOnlySources(child)) gather(child);
+        };
+        gather(scene);
       }
       // The real picture renders a face (or filters) on every `probeEvery`-th call of a capture: the probe's face render,
       // its capture state and the filter were 2.9 ms of CPU a frame while driving (output/r26/perf/pipe-cpu-h.txt).

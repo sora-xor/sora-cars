@@ -16,6 +16,8 @@ export function createGiStage(shared: PixelArtSharedUniforms,
   grade: Pick<ReturnType<typeof createGradeStage>, 'uniforms' | 'done'>,
   reflectReady: THREE.IUniform<number>) {
   const bounce = { value: GI_DEFAULTS.giBounce }, ambient = { value: GI_DEFAULTS.giAmbient };
+  // The configured bounce and the frame governor's fade of it (1: the configured picture exactly).
+  let configuredBounce = GI_DEFAULTS.giBounce, fade = 1;
   const night = { value: 0 };
   // Round 23 (dusk): how much of the ambient fill the hour allows; 1 by default and at full night (world.ts GI_FILL_NIGHT).
   const fill = { value: 1 };
@@ -67,11 +69,23 @@ void main() {
   return {
     stage, input, output: output.textures[0]!,
     setNight(value: number) { night.value = value; },
+    /** Draw the radiance chain once (pass.warmSwitches): history-free, rewritten before each night composite reads it. */
+    warmRadiance(frame: PixelArtFrame) { radiance.render(frame); },
     setFill(value: number) { fill.value = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1; },
+    /**
+     * The frame governor's GI step fades the light in and out (race-governor.ts) instead of switching it in one frame:
+     * the indirect light is linear in the bounce, so this scales all of it. No history is touched and the stage stays
+     * on; 1 restores the configured bounce exactly.
+     */
+    setFade(value: number) {
+      fade = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1;
+      bounce.value = fade === 1 ? configuredBounce : configuredBounce * fade;
+    },
     configure(options: GiOptions) {
-      bounce.value = options.giBounce;
+      configuredBounce = options.giBounce;
+      bounce.value = fade === 1 ? configuredBounce : configuredBounce * fade;
       ambient.value = options.giAmbient;
-      stage.enabled = bounce.value > 0;
+      stage.enabled = configuredBounce > 0;
     },
   };
 }
