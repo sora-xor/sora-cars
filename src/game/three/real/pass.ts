@@ -111,6 +111,18 @@ export const pipelineOptions = realOptions('pipeline', {
   /** Fine grain amplitude (display units) and vignette depth. */
   grain: 0.012,
   vignette: 0.22,
+  /**
+   * The lens's veiling glare: this share of the frame's mean light (its smallest bloom level) added evenly and without
+   * colour, which lifts and neutralises the deepest darks as a real lens does (critique 2 B2); 0 = none. Needs bloom.
+   * At .05 Tokyo's night p2 rises from 3 to 5-6 sRGB (the target's 9; more lifts the median past it), a day's by 2.6.
+   */
+  veil: 0.05,
+  /**
+   * Below this scene-linear luminance (after exposure and the grade, before the tone map) the darks lose their colour
+   * toward black, the cars excepted; 0 = none. At .05 Tokyo's darkest fifth turns from orange-brown to neutral; by day
+   * nothing is that dark.
+   */
+  chromaToe: 0.05,
 });
 
 const BLOOM_LEVELS = 6;
@@ -209,7 +221,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     hdr: { value: lit.texture }, bloomCore: { value: 0 }, bloomWide: { value: 0 }, carGlare: { value: 0 },
     worldDepth: { value: worldDepth }, worldRect: { value: worldRect }, projection: { value: projection }, depthJitter: { value: depthJitter },
     ...Object.fromEntries(bloomDown.map((target, i) => [`bloom${i}`, { value: target.texture }])),
-    exposure: { value: exposure }, contrast: { value: 1 }, saturation: { value: 1 }, tone: { value: 1 }, grain: { value: 0 }, vignette: { value: 0 }, frame: { value: 0 },
+    exposure: { value: exposure }, contrast: { value: 1 }, saturation: { value: 1 }, tone: { value: 1 }, grain: { value: 0 }, vignette: { value: 0 }, veil: { value: 0 }, chromaToe: { value: 0 }, frame: { value: 0 },
     resolution: { value: outputSize }, toneMappingExposure: { value: 1 },
   };
   const output = fullscreenMaterial('SORA real output', outputFragment(carModule.CAR_LAYER_GLSL), outputUniforms);
@@ -611,6 +623,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     output.uniforms.saturation!.value = THREE.MathUtils.clamp(pipelineOptions.saturation, 0, 2);
     output.uniforms.grain!.value = pipelineOptions.grain;
     output.uniforms.vignette!.value = pipelineOptions.vignette;
+    output.uniforms.veil!.value = Math.max(0, pipelineOptions.veil);
+    output.uniforms.chromaToe!.value = Math.max(0, pipelineOptions.chromaToe);
     output.uniforms.frame!.value = frame++ % 4096;
     renderer.setViewport(0, 0, outputWidth, outputHeight);
     fullscreen.draw(renderer, output, null);
