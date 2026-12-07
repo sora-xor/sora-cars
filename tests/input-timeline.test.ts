@@ -300,6 +300,46 @@ test('a late change from before a rebase never makes a flick after it look made 
   assert.deepEqual([2, 3].map(k => pad.tick(100 + TICK_MS * k, 200)), [l, 0]);
 });
 
+test('a countdown tap handed over behind a gamepad read is not raced after GO', () => {
+  // The last countdown frame (time 100 ms) reads the gamepad's throttle in its callback at 108; a keyboard left tap made
+  // at 101-104 ms is handed over after that and waits behind it. GO falls at 105: the tap was made before GO.
+  const input = new InputTimeline(); input.rebase(66.7);
+  input.set(CONTROL.throttle, 108); input.rebase(100);
+  input.set(CONTROL.throttle | CONTROL.left, 101); input.set(CONTROL.throttle, 104);
+  input.rebase(105);
+  assert.equal(input.tick(105 + TICK_MS, 133.3, 135), CONTROL.throttle);
+  // Left pressed in the countdown the same way and still held after GO is held from GO.
+  const held = new InputTimeline(); held.rebase(66.7);
+  held.set(CONTROL.throttle, 108); held.rebase(100);
+  held.set(CONTROL.throttle | CONTROL.left, 101);
+  held.rebase(105);
+  assert.equal(held.tick(105 + TICK_MS, 133.3, 135), CONTROL.throttle | CONTROL.left);
+});
+
+test('a press across GO whose keydown is handed over late is raced as if on time', () => {
+  // GO at 100 ms and a first tick taken at 101; left held 95-140 ms, both events handed over after that tick: on time
+  // the first tick would have raced it, so it is owed one tick.
+  const late = new InputTimeline(); late.rebase(0); late.rebase(100);
+  assert.equal(late.tick(100 + TICK_MS, 101), 0);
+  late.set(CONTROL.left, 95); late.set(0, 140);
+  assert.deepEqual([2, 3, 4].map(k => late.tick(100 + TICK_MS * k, 200) & CONTROL.left), [CONTROL.left, 0, 0]);
+  // Let go at 100.5, before the first tick took the keys: on time no tick raced it, and handed over late neither.
+  const short = new InputTimeline(); short.rebase(0); short.rebase(100);
+  assert.equal(short.tick(100 + TICK_MS, 101), 0);
+  short.set(CONTROL.left, 95); short.set(0, 100.5);
+  assert.deepEqual([2, 3].map(k => short.tick(100 + TICK_MS * k, 200)), [0, 0]);
+  // Wholly before GO (90-98 ms), handed over late: never raced.
+  const before = new InputTimeline(); before.rebase(0); before.rebase(100);
+  assert.equal(before.tick(100 + TICK_MS, 101), 0);
+  before.set(CONTROL.left, 90); before.set(0, 98);
+  assert.deepEqual([2, 3].map(k => before.tick(100 + TICK_MS * k, 200)), [0, 0]);
+  // The same across a resume: a press from before it, let go after the first tick since, is raced once.
+  const resumed = new InputTimeline(); resumed.rebase(0); resumed.rebase(1000);
+  assert.equal(resumed.tick(1000 + TICK_MS, 1001), 0);
+  resumed.set(CONTROL.right, 990); resumed.set(0, 1050);
+  assert.deepEqual([2, 3].map(k => resumed.tick(1000 + TICK_MS * k, 1100)), [CONTROL.right, 0]);
+});
+
 test('the tick holding the frame time takes the keys when the callback runs, never after its end', () => {
   // 30 fps from GO at 0, callbacks 1 ms late: a tap at 25-28 ms is raced by the tick ending at the frame at 33.3 ms,
   // so a pause straight after cannot lose it.
@@ -386,6 +426,68 @@ test('random key play at random frame rates: every press raced, nothing raced be
     const recent = kept.filter(p => p.up > last - 600).length;
     assert.ok(busy <= 2 + recent, `run ${run}: keys raced ${busy} ticks after the last release`);
   }
+});
+
+test('keyboard and gamepad together, keys handed over late across GO and a pause: no key stuck, none made up, gamepad turns raced', () => {
+  // A model of main.ts's loop: keyboard events (some handed over up to 120 ms late, in order) and a gamepad read once a
+  // frame feed one set of bits; the race stands still before GO and during a pause, rebasing each frame, and the frame
+  // that crosses GO rebases at GO. With `sparse`, the keyboard steers only around GO (late countdown keys against
+  // gamepad turns after it).
+  let seed = 4321;
+  const rnd = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+  const L = CONTROL.left, R = CONTROL.right, TH = CONTROL.throttle, KEYS = [L, R, TH];
+  let checked = 0;
+  for (const sparse of [false, true]) for (let run = 0; run < 200; run++) {
+    const period = 1000 / (10 + rnd() * 50), go = 200 + rnd() * 100;
+    const kb: { time: number; bit: number; down: boolean; at: number }[] = [];
+    for (const bit of KEYS) for (let t = rnd() * 300; t < (sparse && bit !== TH ? go + 20 : 1400); t += 20 + rnd() * 200) {
+      const up = t + 5 + rnd() * 150, lag = () => rnd() < 0.15 ? rnd() * 120 : rnd() * 5;
+      kb.push({ time: t, bit, down: true, at: t + lag() }, { time: up, bit, down: false, at: up + lag() });
+      t = up;
+    }
+    kb.sort((a, b) => a.time - b.time);
+    for (let i = 1; i < kb.length; i++) kb[i]!.at = Math.max(kb[i]!.at, kb[i - 1]!.at);
+    const pad: { time: number; bits: number }[] = [{ time: 0, bits: 0 }];
+    for (let t = rnd() * 200; t < 1400; t += 10 + rnd() * 120) pad.push({ time: t, bits: rnd() < 0.4 ? 0 : KEYS[Math.floor(rnd() * 3)]! | (rnd() < 0.2 ? KEYS[Math.floor(rnd() * 3)]! : 0) });
+    const padAt = (t: number) => pad.reduce((bits, p) => p.time <= t ? p.bits : bits, 0);
+    const keysAt = (t: number) => kb.reduce((bits, e) => e.time > t ? bits : e.down ? bits | e.bit : bits & ~e.bit, 0);
+    const pauseAt = go + 300 + rnd() * 400, resumeAt = pauseAt + (rnd() < 0.5 ? 0 : 50 + rnd() * 300);
+    const input = new InputTimeline(); input.rebase(0);
+    let keys = 0, padBits = 0, next = 0, accumulated = 0, last = 0;
+    const ticks: { bits: number; end: number; frame: number }[] = [], reads: { at: number; pad: number; keys: number }[] = [];
+    for (let clock = period; clock < 2200; clock += period * (0.7 + rnd() * 0.6)) {
+      const sampled = clock + rnd() * Math.min(8, period / 2);
+      while (next < kb.length && kb[next]!.at <= sampled) { const e = kb[next++]!; keys = e.down ? keys | e.bit : keys & ~e.bit; input.set(keys | padBits, e.time); }
+      padBits = padAt(sampled); input.set(keys | padBits, sampled);
+      reads.push({ at: sampled, pad: padBits, keys });
+      const dt = (clock - last) / 1000; last = clock;
+      if (clock < go || clock >= pauseAt && clock < resumeAt) { input.rebase(Math.min(clock, clock - accumulated * 1000)); continue; }
+      let raced = Math.min(MAX_FRAME_SECONDS, dt);
+      if (clock - dt * 1000 < go) { raced = (clock - go) / 1000; input.rebase(go); }
+      accumulated += raced;
+      while (tickDue(accumulated)) { accumulated -= TICK_SECONDS; const end = clock - accumulated * 1000; ticks.push({ bits: input.tick(end, clock, sampled), end, frame: sampled }); }
+    }
+    // Once every event is in, the race takes exactly the keys held.
+    assert.equal(ticks.at(-1)!.bits, keysAt(Infinity) | padAt(Infinity), `run ${run}: a key stuck or missing at the end`);
+    // No key is raced that no control held after GO, or that the page did not believe held.
+    for (const bit of KEYS) if (ticks.some(t => t.bits & bit)) {
+      let ever = reads.some(r => (r.pad | r.keys) & bit);
+      for (let t = go; t < 2200 && !ever; t += 0.5) if ((keysAt(t) | padAt(t)) & bit) ever = true;
+      assert.ok(ever, `run ${run}: ${bit} raced but never held after GO`);
+    }
+    // A gamepad turn read one way alone (no keyboard steering near it), after GO and with a tick raced after the read
+    // before the pause, is raced.
+    for (let i = 1; i < reads.length - 1; i++) {
+      const read = reads[i]!, steer = read.pad & (L | R);
+      if (steer !== L && steer !== R || read.at < go + 40 || !ticks.some(t => t.frame > read.at && t.frame < pauseAt)) continue;
+      let alone = [i - 1, i, i + 1].every(k => !(reads[k]!.keys & (L | R)));
+      for (let t = reads[i - 1]!.at - 150; t <= reads[i + 1]!.at && alone; t += 0.5) if (keysAt(t) & (L | R)) alone = false;
+      if (!alone) continue;
+      assert.ok(ticks.some(t => t.bits & steer && t.end >= read.at - 2 * TICK_MS && t.end <= read.at + 300), `run ${run}: gamepad ${steer} read at ${read.at.toFixed(1)} not raced`);
+      checked++;
+    }
+  }
+  assert.ok(checked > 300, `${checked} gamepad turns checked`);
 });
 
 test('float residue is not a tick: a frame lined up with the ticks does not run the next one early', () => {

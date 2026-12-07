@@ -19,8 +19,9 @@ import { CONTROL } from './rules';
  *   pressed together are raced together. A tap the other way made while a steering key was held is raced with it
  *   (both keys down, straight), or not at all if that key has been let go (even if pressed again) by then;
  * - changes a busy page hands over late count from then, as taps if they are over, still in the order made; but one
- *   from before the race last started or stood still (rebase) counts only for the keys it leaves held: never as a tap,
- *   and a key it lets go of was let go before anything pressed since (the keys come in as one set of bits, so a key
+ *   made before the race last started or stood still (rebase) counts only for the keys it leaves held: a key it presses
+ *   is held from the rebase on (raced once if let go after the first tick since then, which would have raced it), and
+ *   a key it lets go of was let go before anything pressed since (the keys come in as one set of bits, so a key
  *   pressed since then on another control is let go of as usual);
  * - time the race skips (a stall longer than MAX_FRAME_SECONDS) has no length: presses in it count as taps.
  *
@@ -40,13 +41,16 @@ const TICK_MS = 1000 / 30;
 export class InputTimeline {
   /** Held bits after the newest change. */
   #held = 0;
-  /** Changes not yet taken by a tick: when they count and the held bits after them. */
-  readonly #changes: { time: number; bits: number; quiet?: boolean }[] = [];
+  /** Changes not yet taken by a tick: when they count, when they were made (the event's own time) and the held bits
+   * after them. */
+  readonly #changes: { time: number; stamp: number; bits: number }[] = [];
   /** Held bits as of the last tick's moment, and that moment: a change handed over later counts from then. */
   #base = 0;
   #read = 0;
-  /** The last rebase: changes from before it count only for the keys they leave held. */
+  /** The last rebase: changes made before it count only for the keys they leave held. */
   #floor = -Infinity;
+  /** When the first tick since the last rebase took the keys (Infinity until one has). */
+  #first = Infinity;
   /** Where the next tick's stretch of time starts: the previous tick's end. */
   #start = 0;
   /** Held keys some tick has already taken (a key let go before that was a tap). */
@@ -66,14 +70,14 @@ export class InputTimeline {
   get held(): number { return this.#held; }
 
   /** The held bits became `bits` at `time`. Changes keep their order: one stamped before an earlier change, or before
-   * the moment the last tick took, counts from then instead; one from before the last rebase counts only for what it
-   * leaves held. */
+   * the moment the last tick took, counts from then instead; one made before the last rebase (even one waiting since
+   * before that rebase) counts only for what it leaves held. */
   set(bits: number, time: number): void {
     if (bits === this.#held) return;
     this.#held = bits;
     const after = this.#changes.length ? this.#changes[this.#changes.length - 1]!.time : this.#read;
-    const early = Number.isFinite(time) && time < this.#floor;
-    this.#changes.push({ time: Number.isFinite(time) ? Math.max(time, after) : after, bits, ...early ? { quiet: true } : {} });
+    const at = Number.isFinite(time) ? Math.max(time, after) : after;
+    this.#changes.push({ time: at, stamp: Number.isFinite(time) ? time : at, bits });
   }
 
   /** Start the ticks afresh at `time` (the start signal, the race standing still or resuming): taps and releases up
@@ -84,7 +88,7 @@ export class InputTimeline {
     this.#changes.splice(0, used);
     this.#base = this.#taken = state;
     this.#taps.length = 0; this.#pressed.fill(this.#rebased = ++this.#order); this.#opposed.fill(0);
-    this.#read = this.#start = this.#floor = time;
+    this.#read = this.#start = this.#floor = time; this.#first = Infinity;
   }
 
   /** The control bits for the next tick, which runs from the previous tick's end to `end`, in a frame whose time is
@@ -95,13 +99,15 @@ export class InputTimeline {
     // The tick's middle (after a stall the race skipped, the middle of the tick-length it did race); for the tick that
     // holds the frame's time (one ending right at it included), when the frame runs, but never after the tick's end.
     const moment = end > now - 1e-6 ? Math.min(sampled, end) : Math.max(start, end - TICK_MS) + TICK_MS / 2;
+    if (this.#first === Infinity) this.#first = moment;
     let state = this.#base, used = 0;
     for (; used < this.#changes.length && this.#changes[used]!.time <= moment; used++) {
-      const { bits, quiet } = this.#changes[used]!, down = bits & ~state, up = state & ~bits, order = ++this.#order;
-      // A change from before the rebase, handed over late, only says what has been held since then: its presses count
-      // as held from the rebase on, and the keys held since then that it lets go of were let go before any change since
-      // (no tap, and nothing pressed since was pressed against them). A key pressed since the rebase (on another
-      // control: the keys come in as one set of bits) it lets go of as any change does.
+      const { bits, stamp } = this.#changes[used]!, down = bits & ~state, up = state & ~bits, order = ++this.#order;
+      const quiet = stamp < this.#floor;
+      // A change made before the rebase, handed over late, only says what has been held since then: its presses count
+      // as held from the rebase on (no tick has taken them yet), and the keys held since then that it lets go of were
+      // let go before any change since (no tap, and nothing pressed since was pressed against them). A key pressed
+      // since the rebase (on another control: the keys come in as one set of bits) it lets go of as any change does.
       let early = 0;
       if (quiet) for (let index = 0; index < this.#pressed.length; index++) {
         if (down & 1 << index || up & 1 << index && this.#pressed[index]! <= this.#rebased) early |= 1 << index;
@@ -113,8 +119,10 @@ export class InputTimeline {
           this.#pressed[index] = early & bit ? this.#rebased : order;
           this.#opposed[index] = bit & STEER && !(early & bit) ? state & bits & STEER & ~bit : 0;
         }
-        // Let go before any tick took it: a tap, in press order.
-        if (up & bit && !(this.#taken & bit) && !(early & bit)) {
+        // Let go before any tick took it: a tap, in press order. A key held since the rebase that no tick took (its
+        // press was handed over late) only if let go after the first tick since then took the keys, as that tick would
+        // have raced it had the press come on time.
+        if (up & bit && !(this.#taken & bit) && !(early & bit) && (this.#pressed[index]! > this.#rebased || stamp > this.#first)) {
           const tap = { bit, order: this.#pressed[index]!, against: this.#opposed[index]! };
           let at = this.#taps.length;
           while (at > 0 && this.#taps[at - 1]!.order > tap.order) at--;
@@ -125,7 +133,7 @@ export class InputTimeline {
       // A press made while a steering key was held is no longer one made against it once that key is let go (a tap let
       // go in the same change was made against it all the while).
       if (up & STEER) for (let index = 0; index < this.#opposed.length; index++) this.#opposed[index]! &= ~up;
-      if (quiet) this.#taken |= down; else this.#taken &= ~down;
+      this.#taken &= ~down;
       state = bits;
     }
     this.#changes.splice(0, used);
