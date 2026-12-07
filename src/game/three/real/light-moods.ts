@@ -249,7 +249,7 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
     // samples ~(29, 38, 49) in its JPEG); it also feeds the environment, the facades' sky light.
     skyGain: 0, overcast: [0.043, 0.049, 0.062], cityGlow: [0.018, 0.021, 0.025],
     // The air brought forward: about 80%, 57%, 19% through 50, 100, 200 m of street in the rain (haze x1.5, mist x1.6).
-    fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 520, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
+    fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 420, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     windowsUpper: 0.78, windowsGround: 0.95, windowGain: 4, windowCool: 0.3, diffuser: 3.6, signs: 0.6,
     giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 1,
   },
@@ -290,7 +290,8 @@ const DUSK_KEY: MoodKey = {
 const DAY_KEY: MoodKey = {
   cloud: 0.15, rain: 0, key: 2.6, fill: 0.1, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
   skyGain: 20, overcast: [0.5, 0.52, 0.56], cityGlow: [0, 0, 0],
-  fogDensity: 0.0024, mist: 0.0015, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4, shopPool: 0, shopPoolFall: 1.5, shopPoolKerb: 0.2,
+  // A clear day's air: half the light gone over 700 m (a hazy 1986 city morning, not a fog); dawn thickens it.
+  fogDensity: 0.0013, mist: 0.0012, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4, shopPool: 0, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.35, windowsGround: 0.55, windowGain: 0.7, windowCool: 0.1, diffuser: 0.8, signs: 0,
   giFill: [0.05, 0.055, 0.07], giFillShare: 0, exposure: 1.45, kelvin: 6000, bloom: 0.25,
 };

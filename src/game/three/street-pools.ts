@@ -4,6 +4,14 @@ import { isRealPicture } from './graphics';
 // One entry per street lamp or shop. Store the indices of the pools reaching each 8 m square as
 // two exact 24-bit integers (six four-bit indices per channel, zero terminates each list).
 const POOLS = 11, GRID = 16, CELL = 8;
+/**
+ * The real picture's street-lamp distribution (round 26, LIGHT sets it from real/light.ts): a road luminaire's batwing.
+ * Little light straight down, rising as the square of a smoothstep to its peak 60-70 degrees from nadir along the road
+ * (where a wet road's long streaks are lit from), cut off toward the horizontal. x: the share straight down (0 keeps the spot's own cone), y: cos of the
+ * angle the peak is reached at, z and w: cos where the cut-off starts and where it ends. Read only by the real
+ * picture's receivers; a lamp slot carries it when x > 0 (its reach stored negative).
+ */
+export const streetLampProfile = { value: new THREE.Vector4(0, 0.423, 0.309, 0.139) };
 const TEXELS = GRID * (GRID + 3);
 type Receiver = 'diffuse' | 'steel';
 
@@ -26,15 +34,24 @@ function gather(receiver: Receiver, physical = false): string {
         if (list.x == 0u) { list.x = list.y; list.y = 0u; }
         vec4 at = texelFetch(soraStreetPools, ivec2(slot, ${GRID}), 0);
         vec3 delta = at.xyz - poolWorld;
-        float d2 = dot(delta, delta), relative = d2 * at.w;
+        float d2 = dot(delta, delta), relative = d2 * ${physical ? 'abs(at.w)' : 'at.w'};
         if (relative >= 1.) continue;
         vec3 dir = delta * inversesqrt(max(d2, 1.e-8));
         vec4 aim = texelFetch(soraStreetPools, ivec2(slot, ${GRID + 1}), 0);
         float cosine = dot(dir, aim.xyz);
-        if (cosine <= aim.w) continue;
+        ${physical ? `// A street lamp's batwing (streetLampProfile), or the spot's own cone.
+        bool soraBatwing = at.w < 0.;
+        if (cosine <= (soraBatwing ? soraLampProfile.w : aim.w)) continue;
+        vec4 source = texelFetch(soraStreetPools, ivec2(slot, ${GRID + 2}), 0);
+        float soraRise = 1. - smoothstep(soraLampProfile.y, 1., cosine);
+        float shape = soraBatwing
+          ? mix(soraLampProfile.x, 1., soraRise * soraRise) * smoothstep(soraLampProfile.w, soraLampProfile.z, cosine)
+          : smoothstep(aim.w, source.w, cosine);
+        float edge = 1. - relative * relative;
+        float energy = shape * edge * edge / max(.01, d2);` : `if (cosine <= aim.w) continue;
         vec4 source = texelFetch(soraStreetPools, ivec2(slot, ${GRID + 2}), 0);
         float edge = 1. - relative * relative;
-        float energy = smoothstep(aim.w, source.w, cosine) * edge * edge / max(.01, d2);
+        float energy = smoothstep(aim.w, source.w, cosine) * edge * edge / max(.01, d2);`}
         vec3 directionView = mat3(viewMatrix) * dir;
         ${receiver === 'diffuse' ? `poolIrradiance += source.rgb * (energy * max(dot(geometryNormal, directionView), 0.));`
           : `// Keep Three's one-sided response on the beam and posts. A wrapped albedo floor
@@ -91,10 +108,12 @@ export class StreetPoolField {
       // Three reuses the latest uniforms table when switching back to a cached variant.
       shader.uniforms.soraPoolBounds = this.bounds;
       shader.uniforms.soraStreetPools = this.sampler;
+      if (physical) shader.uniforms.soraLampProfile = streetLampProfile;
       if (!this.active) return;
       const end = '#include <lights_fragment_end>';
       if (!shader.fragmentShader.includes(end)) throw new Error('Unsupported material shader layout for street pools');
       shader.fragmentShader = 'uniform highp sampler2D soraStreetPools; uniform vec4 soraPoolBounds;\n'
+        + (physical ? 'uniform vec4 soraLampProfile;\n' : '')
         + shader.fragmentShader.replace(end, gather(receiver, physical) + '\n' + end);
     };
     material.customProgramCacheKey = () => this.active ? `${baseKey()}:sora-street-pools-${receiver}-1${physical ? '-real' : ''}` : baseKey();
@@ -114,7 +133,9 @@ export class StreetPoolField {
       if (!(radius > 0) || !light) continue;
       const p = this.position.setFromMatrixPosition(light.matrixWorld);
       const axis = this.aim.setFromMatrixPosition(light.target.matrixWorld).sub(p).normalize().negate();
-      if (this.write(slot, GRID, p.x, p.y, p.z, 1 / (radius * radius))) reindex = true;
+      // The real picture's lamps carry its batwing (streetLampProfile): their reach is stored negative.
+      const batwing = slot >= shops.length && streetLampProfile.value.x > 0 && isRealPicture();
+      if (this.write(slot, GRID, p.x, p.y, p.z, (batwing ? -1 : 1) / (radius * radius))) reindex = true;
       if (this.write(slot, GRID + 1, axis.x, axis.y, axis.z, Math.cos(light.angle))) changed = true;
       const intensity = light.intensity, colour = light.color;
       if (this.write(slot, GRID + 2, colour.r * intensity, colour.g * intensity, colour.b * intensity,

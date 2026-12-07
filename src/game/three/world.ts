@@ -2309,7 +2309,7 @@ export class RaceWorld {
     }
     this.camera.updateProjectionMatrix();
     this.periodCity.placeSkyline(this.camera.position, daylight);
-    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterCamera(this.camera, this.output.width, this.output.height, dt, reset, this.reduced.matches);
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterCamera(this.camera, this.output.width, this.output.height, dt, reset, this.reduced.matches, at.y);
     // Everything is placed for this frame: the one matrix update every render below uses.
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
