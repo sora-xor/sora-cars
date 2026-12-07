@@ -268,7 +268,9 @@ normal = rcBump(-vViewPosition, normal, vec2(dFdx(rcHeight), dFdy(rcHeight)), fa
   totalEmissiveRadiance += diffuseColor.rgb * soraGiFill * soraGiLevel.y * rcOpt3.x;
   if (vRcSpill.z > .5 && soraGiLevel.z > 0.) {
     float kind = vRcSpill.z - 1., reach = max(1. - length(vRcSpill.xy), 0.);
-    totalEmissiveRadiance += diffuseColor.rgb * cityWindowSpill(vRcSpill.w, kind) * (cityWindowLit(vRcSpill.w, kind) * reach * reach
+    // The glass's own cut (fewer upper rooms lit): a dark room lights nothing round it.
+    float upperCut = kind < 1.5 && vRcSpill.w >= cityWindows.x * rcOpt4.x ? 0. : 1.;
+    totalEmissiveRadiance += diffuseColor.rgb * cityWindowSpill(vRcSpill.w, kind) * (cityWindowLit(vRcSpill.w, kind) * upperCut * reach * reach
       * soraGiLevel.z * (kind > 1.5 && kind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * .5);
   }
 }`);
@@ -309,7 +311,7 @@ vec2 rcUx = dFdx(vRcPane), rcUy = dFdy(vRcPane);
 float rcDet = rcUx.x * rcUy.y - rcUx.y * rcUy.x;
 float rcSafe = abs(rcDet) > 1e-12 ? rcDet : 1.;
 vec3 rcT = (rcPx * rcUy.y - rcPy * rcUx.y) / rcSafe, rcB = (rcPy * rcUx.x - rcPx * rcUy.x) / rcSafe;
-vec2 rcDims = clamp(vec2(length(rcT), length(rcB)), vec2(.05), vec2(40.));
+vec2 rcDims = max(vec2(length(rcT), length(rcB)), vec2(.05));
 vec3 rcTn = rcT / rcDims.x, rcBn = rcB / rcDims.y, rcN = normalize(cross(rcTn, rcBn));
 rcN *= dot(rcN, rcP) > 0. ? 1. : -1.;
 float rcMpp = max(length(rcPx), length(rcPy));
@@ -430,6 +432,8 @@ export const REAL_MANNEQUINS = { cells: 4, width: 192, height: 512, heightM: 1.8
 /** The one boutique: the office halls' 'mannequins' tile, a deep recess with dressed mannequins at three depths, a rail of
  * clothes along its side walls, track spots on its ceiling and narrow mullions (no geometry: all of it traced in the bay). */
 const BOUTIQUE_TILE = shopTileIndex('mannequins');
+/** Tiles that photograph something shut (no room behind): drawn as an opaque surface with almost none of the light. */
+const SHUT_TILES = ['shutter', 'shed-doors', 'garage-shutter'].map(shopTileIndex);
 const RS_BOUTIQUE_GLSL = /* glsl */ `
 const float RM_ASPECT = ${(REAL_MANNEQUINS.width / REAL_MANNEQUINS.height).toFixed(4)};
 vec3 rsBoutique(sampler2D tex, vec3 room, float face, vec3 at, vec3 pos, vec3 dir, float inward, vec2 dims, float depth, vec2 cell, float side, float aa,
@@ -509,7 +513,13 @@ export function realShopShader(shader: RealShader, u: CityUniformSet, peopleText
 vec3 rsRoom;
 vec2 rsLocal = clamp(srLocal, 0., 1.);
 if (srInside) rsRoom = rsRoomColour(map, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srSide, srAa);
-else rsRoom = texture2D(map, srAtlas(srCellId, clamp(srLocal, SR_WIN.xy, SR_WIN.zw))).rgb;
+// Outside a traced room (with the trace's own gradients: srInside differs between neighbours): a flat tile (a side wall,
+// a shutter) shows its whole photograph; a room's front its window's edge, under the frame.
+else rsRoom = textureGrad(map, srKind < .5 ? vMapUv : srAtlas(srCellId, clamp(srLocal, SR_WIN.xy, SR_WIN.zw)), srLx / srScale, srLy / srScale).rgb;
+// Flat tiles are opaque surfaces, not rooms behind glass: a shutter's or a wall's paint, lit by the street (their lamps
+// and machines keep a share of the photograph's light); no glass Fresnel, no plate-glass gloss.
+float rsFlat = srKind < .5 ? 1. : 0.;
+float rsShut = srTile == ${SHUT_TILES[0]} || srTile == ${SHUT_TILES[1]} || srTile == ${SHUT_TILES[2]} ? 1. : 0.;
 if (srInside && rsShowpiece > .5) rsRoom = rsBoutique(map, rsRoom, srFace, srAt, srPos, srD, srIn, srDims, srDepthM, srCellId, srSide, srAa,
   srHash(srCellId * 1.7 + vec2(floor(vColor.r * 4099.), floor(vColor.g * 523.))), srMpp, srL0, rsMannequinsReady);
 // The customers stay pixel art (the world is real, its people are not).
@@ -534,15 +544,17 @@ float rsLattice2 = rsLattice * step(.2, srLocal.y) * (1. - smoothstep(0., rsFw.x
 float rsFrame = srKind < .5 && srDepthM <= 0. ? 0. : clamp(max(max(max(rsPost, rsLintel), max(rsKick, max(rsMid, rsMullions))), max(rsTransom, rsLattice2)), 0., 1.);
 if (rsWall > .5) rsFrame = 0.;
 vec3 rsFrameColour = rsTimber > .5 || rsLattice > .5 ? vec3(.11, .07, .045) : vec3(.5, .5, .5);
-diffuseColor.rgb = rsFrameColour * rsFrame;
+diffuseColor.rgb = rsFlat > .5 ? rsRoom * .55 : rsFrameColour * rsFrame;
 float rsDay = 1. - clamp(cityNight, 0., 1.);
 // The room's own light (the photograph's radiance), dim when the shop is shut; by day a share of its albedo.
-vec3 rsRadiance = pow(rsRoom, vec3(1.5)) * mix(.03, 1., rsLit) * rcOpt.y * max(cityWindows.y, rsDay * .35);
+vec3 rsRadiance = pow(rsRoom, vec3(1.5)) * mix(.03, 1., rsLit) * rcOpt.y * max(cityWindows.y, rsDay * .35)
+  * (rsFlat > .5 ? (rsShut > .5 ? .06 : .45) * cityWindows.y / max(cityWindows.y, rsDay * .35) : 1.);
 float rsNv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
-float rsFres = rcFresnel(.04, rsNv);
-rcGlossOut = mix(rcOpt2.x, rsTimber > .5 ? .05 : .2, rsFrame);
-diffuseColor.rgb += rsRoom * rcOpt3.z * rsDay * (1. - rsFrame) * (1. - rsFres);`)
-    .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = mix(.04, rsTimber > .5 ? .7 : .38, rsFrame); metalnessFactor = mix(0., rsTimber > .5 ? 0. : .9, rsFrame);')
+float rsFres = rsFlat > .5 ? 0. : rcFresnel(.04, rsNv);
+rcGlossOut = rsFlat > .5 ? .06 + .25 * rcWeather.x * rcOpt2.z : mix(rcOpt2.x, rsTimber > .5 ? .05 : .2, rsFrame);
+diffuseColor.rgb += rsRoom * rcOpt3.z * rsDay * (1. - rsFrame) * (1. - rsFres) * (1. - rsFlat);`)
+    .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = rsFlat > .5 ? mix(.6, .3, rcWeather.x * rcOpt2.z) : mix(.04, rsTimber > .5 ? .7 : .38, rsFrame);'
+      + ' metalnessFactor = rsFlat > .5 ? 0. : mix(0., rsTimber > .5 ? 0. : .9, rsFrame);')
     .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
 totalEmissiveRadiance += rsRadiance * (1. - rsFrame) * (1. - rsFres);`);
 }
@@ -592,7 +604,8 @@ export function realSignShader(shader: RealShader, u: CityUniformSet): void {
   vec3 along = normalize(abs(n.y) > .9 ? vec3(1., 0., 0.) : cross(vec3(0., 1., 0.), n));
   float a = dot(vRcWorld, along), y = vRcWorld.y;
   // Fluorescent tubes behind the acrylic, about 30 cm apart: brighter over each tube, a slow flicker of age in a few.
-  float tubes = .8 + .2 * pow(cos(a * 3.14159 / .3), 2.) + .06 * (rcNoise(vec2(a * 1.3, y * .7)) - .5);
+  float band = cos(a * 3.14159 / .3);
+  float tubes = .8 + .2 * band * band + .06 * (rcNoise(vec2(a * 1.3, y * .7)) - .5);
   float level = printed ? rcOpt.w : rcOpt.z * tubes;
   totalEmissiveRadiance *= level * rcSigns;
   if (printed) { roughnessFactor = .55; rcGlossOut = .1; }
@@ -620,8 +633,7 @@ export function realNeonShader(shader: RealShader): void {
     .replace('texture2D( emissiveMap, vEmissiveMapUv, -1. )', 'texture2D( emissiveMap, vEmissiveMapUv )')
     .replace('totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;', /* glsl */ `totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;
         if (vNeon.y < 3.5) {
-          vec3 tube = texture2D(emissiveMap, vEmissiveMapUv).rgb;
-          totalEmissiveRadiance *= mix(.35, rcOpt4.w, smoothstep(.5, .95, max(tube.r, max(tube.g, tube.b))));
+          totalEmissiveRadiance *= mix(.35, rcOpt4.w, smoothstep(.5, .95, max(emissiveColor.r, max(emissiveColor.g, emissiveColor.b))));
         }`);
 }
 
@@ -660,12 +672,13 @@ export function realAwningShader(shader: RealShader): void {
     .replace('void main() {', 'varying vec3 vRcWorld;\nvoid main() {')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRcWorld = (modelMatrix * vec4(transformed, 1.)).xyz;');
   shader.fragmentShader = shader.fragmentShader
-    .replace('void main() {', `${UNIFORMS_GLSL}varying vec3 vRcWorld;\n${RC_COMMON_GLSL}\nvoid main() {\n  float rcGlossOut = .05;`)
+    // The weave's footprint is taken first, before the scalloped edge's alpha test can discard a neighbour.
+    .replace('void main() {', `${UNIFORMS_GLSL}varying vec3 vRcWorld;\n${RC_COMMON_GLSL}\nvoid main() {\n  float rcGlossOut = .05; vec3 rcWeaveFw = fwidth(vRcWorld);`)
     .replace('totalEmissiveRadiance += diffuseColor.rgb * clamp(cityNight, 0., 1.) * .25;', /* glsl */ `
   {
     // The weave (fades with distance), soiling along the valance, rain soaking the cloth.
     vec2 w = vRcWorld.xz * 380. + vRcWorld.y * 380.;
-    float fine = 1. - smoothstep(.002, .006, length(fwidth(vRcWorld)));
+    float fine = 1. - smoothstep(.002, .006, length(rcWeaveFw));
     diffuseColor.rgb *= 1. + fine * .08 * (rcNoise(w) - .5) - .12 * rcNoise(vRcWorld.xz * 1.7 + vRcWorld.y * 3.);
     float wet = rcWeather.x * rcOpt2.z;
     diffuseColor.rgb *= 1. - .3 * wet;
