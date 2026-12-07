@@ -1,0 +1,25 @@
+import type * as THREE from 'three';
+
+/**
+ * Detail normals for the real picture's reflection rays, supplied by the ground's owner (ROAD), with no extra G-buffer.
+ *
+ * `glsl` must define `vec2 soraRealGroundSlope(vec3 world, float footprint)`: the world-XZ height gradient of the wet
+ * film at a world position (aggregate grain, ruts, ripples, rain rings), filtered to `footprint` metres per pixel. Its
+ * uniforms (time, rain, wetness ...) are passed by reference and bound into the reflection shader. For receivers whose
+ * depth normal points up (y > .7) the pipeline bends the ray normal to `normalize(vec3(-s.x, 1, -s.y))`.
+ *
+ * Register before the race's first frame (the reflection program compiles in `prepare`); a later registration
+ * recompiles once.
+ */
+export interface GroundSlope { glsl: string; uniforms: Record<string, THREE.IUniform> ; version: number }
+
+const FLAT = 'vec2 soraRealGroundSlope(vec3 world, float footprint) { return vec2(0.0); }';
+const slope: GroundSlope = { glsl: FLAT, uniforms: {}, version: 0 };
+
+export function setRealGroundSlope(glsl: string, uniforms: Record<string, THREE.IUniform> = {}): void {
+  if (!/vec2\s+soraRealGroundSlope\s*\(/.test(glsl)) throw new Error('setRealGroundSlope: glsl must define vec2 soraRealGroundSlope(vec3, float)');
+  slope.glsl = glsl; slope.uniforms = uniforms; slope.version++;
+}
+
+/** The registered ground slope (flat until ROAD registers). */
+export function realGroundSlope(): Readonly<GroundSlope> { return slope; }
