@@ -321,12 +321,13 @@ export class PeriodCity {
     // Round 26, the real picture: a chunk still far ahead streams in, `realCity.streamMs` of building per frame (a lot
     // or one material's geometry at a time), its warm-up the next frame, then its objects shown `streamMB` a frame. A
     // course start, a seek and a chunk near the car are built whole at once, as in the other pictures.
-    const stream = !immediate && isRealPicture() && realCity.streamMs > 0;
+    const real = isRealPicture(), stream = !immediate && real && realCity.streamMs > 0;
     if (!stream || this.pending?.layout !== layout) this.pending = null;
     const warm = this.warmNext;
     this.warmNext = null;
     if (warm) this.chunkBuilt?.(warm);
-    if (!warm || immediate || !isRealPicture()) this.reveal(distance, immediate || !isRealPicture());
+    // Only the real picture streams, so only its chunks have objects still hidden (review 3 #13: no walk in the others).
+    if (real && (!warm || immediate)) this.reveal(distance, immediate);
     let built = 0, sliced = warm !== null; // A warm-up's frame builds nothing more far ahead.
     for (const key of wanted) {
       let chunk = this.chunks.get(key);
@@ -370,7 +371,8 @@ export class PeriodCity {
   placeSkyline(camera: THREE.Vector3, daylight: number): void {
     this.skyline?.update(camera, daylight);
     this.sky?.update(camera, this.progress, this.time, cityNight.value);
-    this.placeWallLamps(camera);
+    // The slots light the real picture's walls alone (review 3 #13: the others leave them as they are).
+    if (isRealPicture()) this.placeWallLamps(camera);
   }
 
   /**
@@ -381,7 +383,7 @@ export class PeriodCity {
   private placeWallLamps(camera: THREE.Vector3): void {
     const slots = realWallLamps.value, best = this.wallLampScores;
     let used = 0;
-    if (isRealPicture() && realCity.wallLamps > 0) {
+    if (realCity.wallLamps > 0) {
       const ahead = this.progress + 12, length = this.layout?.course.length ?? 0, circuit = !!this.layout?.course.circuit;
       for (const chunk of this.chunks.values()) {
         const lamps = chunk.wallLamps; if (!lamps || !chunk.group.visible) continue;

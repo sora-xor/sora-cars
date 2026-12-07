@@ -13,7 +13,7 @@ import { countAttachments } from '../src/game/three/period-city/attachments';
 import { SIGN_REGIONS } from '../src/game/three/period-city/signs';
 import { setPicture } from '../src/game/three/graphics';
 import { configureReal } from '../src/game/three/real/options';
-import { realCity } from '../src/game/three/real/city';
+import { realCity, realWallLamps } from '../src/game/three/real/city';
 
 // Round 26 (CITY, the real picture): a period-city chunk far ahead streams in over several frames, a lot or one
 // material's geometry per slice, its warm-up on a frame of its own, then its objects shown a few per frame; a course
@@ -168,6 +168,35 @@ test('every chunk attached or detached moves the city\'s attachment count; showi
     assert.ok(periodCityAttachments.value > seen, 'built and evicted chunks count');
   } finally {
     configureReal('city', defaults);
+    setPicture('pixel');
+  }
+});
+
+test('round 26 review3 #13: the pixel and clean pictures neither walk the chunks for hidden objects nor clear the wall-lamp slots', () => {
+  const slots = realWallLamps.value;
+  try {
+    for (const picture of ['pixel', 'clean', 'real'] as const) {
+      setPicture(picture);
+      let walks = 0;
+      const c = city();
+      const spied = c as unknown as { reveal: (...args: unknown[]) => void; wallLampScores: number[] }, reveal = spied.reveal;
+      spied.wallLampScores = [];
+      spied.reveal = function (...args: unknown[]) { walks++; reveal.apply(this, args); };
+      c.update(start, true);
+      c.update(start + stride);
+      c.update(start + stride);
+      for (const slot of slots) slot.set(1, 2, 3, 7);
+      c.placeSkyline(new THREE.Vector3(), 0);
+      if (picture === 'real') {
+        assert.ok(walks > 0, 'real: the streamed chunks\' objects are shown');
+        assert.ok(slots.every(slot => slot.w !== 7), 'real: every slot placed or dark');
+      } else {
+        assert.equal(walks, 0, `${picture}: no walk for hidden objects`);
+        assert.ok(slots.every(slot => slot.w === 7), `${picture}: the real picture's wall-lamp slots untouched`);
+      }
+    }
+  } finally {
+    for (const slot of slots) slot.set(0, 0, 0, 0);
     setPicture('pixel');
   }
 });
