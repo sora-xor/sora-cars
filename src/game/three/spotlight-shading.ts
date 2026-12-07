@@ -100,7 +100,11 @@ function decorate(material: THREE.Material): void {
     }
   };
   material.customProgramCacheKey = function () {
-    return `${defaultKey ?? key.call(this)}:${LIGHT_EARLY_OUT_KEY}`;
+    // A clone keyed after a wrapped source (ArchitectureAmbient's, in a rebuilt world) carries the suffix inside its
+    // own: keep it once, at the end, so the clone shares the program of one made before its source was wrapped (they
+    // compile the same text: the edits are made once, on anchors the clone's own edits do not touch). Without this, a
+    // rebuilt world compiled 3 programs more than a fresh load (round 26, PIPELINE).
+    return `${(defaultKey ?? key.call(this)).split(`:${LIGHT_EARLY_OUT_KEY}`).join('')}:${LIGHT_EARLY_OUT_KEY}`;
   };
   material.needsUpdate = true;
 }

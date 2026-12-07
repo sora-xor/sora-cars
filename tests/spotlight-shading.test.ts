@@ -199,3 +199,49 @@ test('a clone that chains a wrapped source\'s hook (ArchitectureAmbient) is edit
   assert.ok(shader.vertexShader.startsWith('attribute float architectureVisibility;\n'));
   assert.equal(shader.uniforms.soraDirectionalShadow!.value, matrix);
 });
+
+test('a clone keyed after a wrapped source shares the key and the shader of one keyed before (no extra program)', () => {
+  // Round 26: ArchitectureAmbient keys its clone `${source key}:sora-architecture-ambient-v1`. A fresh world's clones
+  // are made before their sources are first drawn (unwrapped), a rebuilt world's after (wrapped): the stacked key
+  // `...:early-out:ambient:early-out` compiled the same shader again as another program.
+  const first = fixture(), second = fixture();
+  const ambient = (source: THREE.MeshStandardMaterial) => {
+    const clone = source.clone(), chained = source.onBeforeCompile, key = source.customProgramCacheKey();
+    clone.onBeforeCompile = function (shader, renderer) {
+      chained.call(clone, shader, renderer);
+      shader.vertexShader = 'attribute float architectureVisibility;\n' + shader.vertexShader;
+      shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>', '#include <aomap_fragment>\n// ambient');
+    };
+    clone.customProgramCacheKey = () => `${key}:sora-architecture-ambient-v1`;
+    return clone;
+  };
+  const plaster = () => {
+    const material = new THREE.MeshStandardMaterial();
+    material.customProgramCacheKey = () => 'sora-maintained-plaster-v1';
+    return material;
+  };
+  installSpotlightEarlyOut(first.renderer); installSpotlightEarlyOut(second.renderer);
+  const before = ambient(plaster());
+  first.submit(before);
+  const source = plaster();
+  first.submit(source);
+  const after = ambient(source);
+  second.submit(after);
+  assert.equal(before.customProgramCacheKey(), 'sora-maintained-plaster-v1:sora-architecture-ambient-v1:sora-spotlight-early-out-v2');
+  assert.equal(after.customProgramCacheKey(), before.customProgramCacheKey());
+  const unwrapped = ambient(new THREE.MeshStandardMaterial()), wrapped = new THREE.MeshStandardMaterial();
+  first.submit(unwrapped); first.submit(wrapped);
+  const later = ambient(wrapped);
+  second.submit(later);
+  assert.equal(later.customProgramCacheKey(), unwrapped.customProgramCacheKey());
+  const shaders = [before, after].map(material => {
+    const shader = first.shader(), matrix = new THREE.Matrix4();
+    shader.vertexShader = THREE.ShaderLib.standard.vertexShader;
+    shader.fragmentShader = THREE.ShaderLib.standard.fragmentShader;
+    shader.uniforms.directionalShadowMatrix = { value: [matrix] };
+    material.onBeforeCompile(shader, first.renderer);
+    return shader;
+  });
+  assert.equal(shaders[1]!.vertexShader, shaders[0]!.vertexShader);
+  assert.equal(shaders[1]!.fragmentShader, shaders[0]!.fragmentShader);
+});
