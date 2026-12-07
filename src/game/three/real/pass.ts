@@ -122,7 +122,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const carLayer: CarLayer = carModule.createCarLayer(renderer);
   const fullscreen = new Fullscreen();
 
-  // World: linear HDR, alpha = 1 - gloss, sampleable depth; allocated at output size, drawn in a scaled viewport.
+  // World: linear HDR, alpha = 1 - gloss, sampleable depth; allocated at the largest world the cap allows (a 4K canvas
+  // keeps a ~1080p world target, Codex review #13), drawn in a scaled viewport from its corner.
   const worldDepth = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   worldDepth.name = 'SORA real world depth';
   worldDepth.minFilter = worldDepth.magFilter = THREE.NearestFilter;
@@ -249,7 +250,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   }
   /** This frame's world scale (and quality rung): the option within the ~1080p world cap, or the controller's rung. */
   function updateScale(): number {
-    const cap = Math.min(1, Math.sqrt(Math.max(1, pipelineOptions.maxWorldPixels) / Math.max(1, outputWidth * outputHeight)));
+    const cap = worldCap(outputWidth, outputHeight);
     if (pipelineOptions.scale > 0) {
       lastFrameAt = -1; rung = QUALITY_LADDER[0]!;
       return THREE.MathUtils.clamp(Math.min(pipelineOptions.scale, cap), 0.25, 1);
@@ -270,17 +271,24 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   let carOutput: CarLayerOutput | null = null;
 
   let traceDivisor = 2, bloomDivisor = 2;
+  /** The world's largest linear share of the output: `maxWorldPixels`, never under a quarter (`updateScale`'s floor). */
+  function worldCap(width: number, height: number): number {
+    return Math.min(1, Math.sqrt(Math.max(1, pipelineOptions.maxWorldPixels) / Math.max(1, width * height)));
+  }
+  let maxScale = 1;
   function resize(width: number, height: number) {
     // The effects' divisors of the output (2..8, from the output height and the row budgets).
     const traceBy = THREE.MathUtils.clamp(Math.ceil(height / Math.max(1, pipelineOptions.ssrRows)), 2, 8);
     const bloomBy = THREE.MathUtils.clamp(Math.round(height / Math.max(1, pipelineOptions.bloomRows)), 2, 8);
-    if (width === outputWidth && height === outputHeight && traceBy === traceDivisor && bloomBy === bloomDivisor) return;
-    traceDivisor = traceBy; bloomDivisor = bloomBy;
+    const largest = THREE.MathUtils.clamp(worldCap(width, height), 0.25, 1);
+    if (width === outputWidth && height === outputHeight && traceBy === traceDivisor && bloomBy === bloomDivisor && largest === maxScale) return;
+    traceDivisor = traceBy; bloomDivisor = bloomBy; maxScale = largest;
     outputWidth = width; outputHeight = height;
-    world.setSize(width, height);
+    world.setSize(Math.max(1, Math.round(width * maxScale)), Math.max(1, Math.round(height * maxScale)));
     composed.setSize(width, height);
     lit.setSize(width, height);
-    for (const target of histories) target.setSize(width, height);
+    // The temporal histories exist at output size only while temporal anti-aliasing runs (draw sizes them).
+    for (const target of histories) if (target.width > 1) target.setSize(width, height);
     historyValid = false;
     const traceWidth = Math.max(1, Math.ceil(width / traceDivisor)), traceHeight = Math.max(1, Math.ceil(height / traceDivisor));
     trace.setSize(traceWidth, traceHeight);
@@ -417,12 +425,14 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
 
   function draw(scene: THREE.Scene, camera: THREE.Camera, time: number) {
     camera.updateMatrixWorld();
-    const sceneScale = compiling ? 1 : updateScale();
-    const worldWidth = Math.max(1, Math.round(outputWidth * sceneScale)), worldHeight = Math.max(1, Math.round(outputHeight * sceneScale));
-    worldRect.set(worldWidth / outputWidth, worldHeight / outputHeight, 1 / outputWidth, 1 / outputHeight);
+    const sceneScale = compiling ? maxScale : Math.min(maxScale, updateScale());
+    const worldWidth = Math.min(world.width, Math.max(1, Math.round(outputWidth * sceneScale)));
+    const worldHeight = Math.min(world.height, Math.max(1, Math.round(outputHeight * sceneScale)));
+    // Output uv -> world target uv, and the target's texel (the target is the largest world, not the output).
+    worldRect.set(worldWidth / world.width, worldHeight / world.height, 1 / world.width, 1 / world.height);
     world.viewport.set(0, 0, worldWidth, worldHeight);
     world.scissor.set(0, 0, worldWidth, worldHeight);
-    world.scissorTest = sceneScale < 1;
+    world.scissorTest = worldWidth < world.width || worldHeight < world.height;
     worldSize.set(worldWidth, worldHeight);
     projection.set(camera.projectionMatrix.elements[10]!, camera.projectionMatrix.elements[14]!);
     // Preparation compiles every program, whatever the options and rung.
@@ -430,7 +440,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     const temporalOn = pipelineOptions.aa >= 2 && !compiling;
     if (!temporalOn) historyValid = false;
     if (temporalOn) jitter.fromArray(haltonJitter(frame, 8, pair)); else jitter.set(0, 0);
-    depthJitter.set(jitter.x / outputWidth, jitter.y / outputHeight);
+    depthJitter.set(jitter.x / world.width, jitter.y / world.height);
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     currentToWorld.copy(viewProjection).invert();
 
@@ -467,6 +477,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
 
     // 3. World anti-aliasing and scale to output size.
     if (temporalOn) {
+      for (const target of histories) if (target.width !== outputWidth || target.height !== outputHeight) { target.setSize(outputWidth, outputHeight); historyValid = false; }
       const next = histories[historyIndex ^ 1]!;
       temporal.uniforms.history!.value = histories[historyIndex]!.texture;
       temporal.uniforms.historyValid!.value = historyValid ? 1 : 0;
