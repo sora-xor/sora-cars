@@ -2025,8 +2025,6 @@ export class RaceWorld {
     const preparation = this.spotWarmups.get(this.warmSpotLayout);
     if (preparation && preparation.state !== 'ready') return;
     const player = cars[slot]; if (!player) return;
-    // The real picture's quality ladder times the whole WebGL frame from here (sky, probe, world, cars, post).
-    if (isRealPicture()) this.real.beginFrame();
     const at = poseAt(course, player.p), ahead = poseAt(course, player.p + 20);
     const reset = !Number.isFinite(this.lastProgress) || player.p < this.lastProgress - 5 || Math.abs(player.p - this.lastProgress) > 100;
     const dt = reset ? 1 : clamp(time - this.lastTime, 0, 0.1); this.lastTime = time; this.lastProgress = player.p;
@@ -2619,6 +2617,9 @@ export class RaceWorld {
     // On the very first frame that depth-comparison texture does not exist yet:
     // drawing receivers would bind a colour placeholder to sampler2DShadow.
     // Let the first beauty pass create it, then start the probe next frame.
+    // The real picture's quality ladder times the frame's GPU work from here (probe, sky, world, cars, post), after its
+    // CPU work above (round 26 review 2 #12: begun before it, the GPU's wait for that work counted as frame time).
+    if (isRealPicture()) this.real.beginFrame();
     if (this.scene.environment && this.keyLight.shadow.map !== null) {
       const probePosition = playerPosition.clone();
       probePosition.y += 1.1;
