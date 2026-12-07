@@ -451,7 +451,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     const shadows = renderer.shadowMap, shadowAuto = shadows.autoUpdate, shadowNeeds = shadows.needsUpdate;
     if (renderShadows(scene, camera)) { shadows.autoUpdate = false; shadows.needsUpdate = false; }
     try {
-      const restoreCars = carLayer.hideForWorld();
+      const restoreCars = carLayer.hideForWorld(ssr ? 1 : 0);
       savedProjection.copy(camera.projectionMatrix); savedProjectionInverse.copy(camera.projectionMatrixInverse);
       if (temporalOn) {
         // Sub-pixel jitter of the world only: texel k then holds the scene at k + .5 - jitter (world pixels).

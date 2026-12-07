@@ -20,8 +20,11 @@ export interface CarLayer {
   setMovers(objects: readonly THREE.Object3D[]): void;
   /** Pixel-art inhabitants drawn with the cars. */
   setExtras(objects: readonly THREE.Object3D[]): void;
-  /** Hides the cars and inhabitants for the world pass; returns the restore. */
-  hideForWorld(): () => void;
+  /**
+   * Hides the cars and inhabitants for the world pass; returns the restore. `reflections`: this frame's effective
+   * reflection strength (0 when the trace does not run, e.g. on the lowest ladder rung); omitted, the configured one.
+   */
+  hideForWorld(reflections?: number): () => void;
   /** Called with the UNJITTERED camera, after the world pass (shadow maps are current and must not be re-rendered). */
   render(scene: THREE.Scene, camera: THREE.Camera, outputWidth: number, outputHeight: number, time: number): CarLayerOutput;
   prepare(scene: THREE.Scene, camera: THREE.Camera, outputWidth: number, outputHeight: number, time: number): Promise<void>;

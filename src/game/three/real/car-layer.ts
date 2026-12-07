@@ -316,9 +316,10 @@ export interface CarLayer extends CarLayerContract {
   setExtras(objects: readonly THREE.Object3D[]): void;
   /**
    * Hides the layer's objects for the world pass (the cars, and the pixel-art inhabitants: objects tagged
-   * `userData.pixelInhabitant`, found in the scene by the layer's render); returns the restore.
+   * `userData.pixelInhabitant`, found in the scene by the layer's render); returns the restore. `reflections`: this
+   * frame's effective reflection strength (the pipeline's: 0 when its trace does not run); omitted, the configured one.
    */
-  hideForWorld(): () => void;
+  hideForWorld(reflections?: number): () => void;
   /** Draws the layer for an output of width x height pixels from `camera` (unjittered). */
   render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): CarLayerOutput;
   prepare(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): Promise<void>;
@@ -557,6 +558,10 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const shadows = new CarContactShadows();
   shadows.mesh.visible = false;
   let shadowScene: THREE.Scene | null = null;
+  const attachShadows = (scene: THREE.Scene | null) => {
+    if (!scene || shadowScene === scene) return;
+    shadowScene?.remove(shadows.mesh); scene.add(shadows.mesh); shadowScene = scene;
+  };
   let movers: THREE.Object3D[] = [];
   /** The inhabitants the last plan found (tagged `userData.pixelInhabitant`), drawn in the layer while `inhabitants` is on. */
   let inhabitants: THREE.Object3D[] = [];
@@ -727,13 +732,16 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     pass,
     setMovers(objects) { movers = [...objects]; pass.setMovers(objects); plan = null; },
     setExtras(objects) { extras = [...objects]; plan = null; },
-    hideForWorld() {
+    hideForWorld(reflections) {
       // The contact shadows draw in the world pass only (never in the shadow maps, never in another picture's frame).
+      // They join the movers' scene before its first world draw, the warm-up's included (Codex review 1 #12: attached
+      // on the first live car render, after preparation, their shader compiled in a race frame).
+      attachShadows(sceneOf(movers));
       shadows.setStrength(options.shadow);
       // One owner per receiver: while the pipeline's reflections run they mirror the car itself (a pale body lit by
       // the street is brighter than the night sky it hides), so the darkening stands in for them only when they are off.
       shadows.setMirror(options.mirror * THREE.MathUtils.smoothstep(carLayerInputs.wetness, .3, .85)
-        * (1 - THREE.MathUtils.clamp(pipelineValues.ssr ?? 0, 0, 1)));
+        * (1 - THREE.MathUtils.clamp(reflections ?? pipelineValues.ssr ?? 0, 0, 1)));
       shadows.setGloss(options.shadowGloss);
       shadows.mesh.visible = shadowScene !== null && shadows.active;
       if (shadows.mesh.visible) shadows.update(movers);
@@ -743,14 +751,22 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     },
     render(scene, camera, width, height, time) {
       const w = Math.max(1, Math.round(width > 0 ? width : 1)), h = Math.max(1, Math.round(height > 0 ? height : 1));
-      if (shadowScene !== scene) { shadowScene?.remove(shadows.mesh); scene.add(shadows.mesh); shadowScene = scene; }
+      attachShadows(scene);
       draw(scene, camera, w, h, time, false);
       const grid = current!;
       return { grid, cell: grid.cell, cellsWide: grid.artWidth, cellsHigh: grid.artHeight,
         color: output.textures[0]!, radiance: output.textures[1]!, depth: output.textures[2]!, width: w, height: h };
     },
     async prepare(scene, camera, width, height, time) {
-      await draw(scene, camera, width, height, time, true);
+      // The contact shadows join the scene and compile here, with the layer's own preparation (Codex review 1 #12: the
+      // pipeline's warm-up compiles each draw's own drawables and skips the movers': attached on the first live render,
+      // their shader compiled in a race frame).
+      attachShadows(scene);
+      const shown = shadows.mesh.visible;
+      shadows.mesh.visible = true;
+      const compiled = renderer.compileAsync(shadows.mesh, camera, scene);
+      shadows.mesh.visible = shown;
+      await Promise.all([draw(scene, camera, width, height, time, true), compiled]);
       // The pipeline's warm-up also runs the ordinary render with every draw replaced by a compile, which marks the
       // pass's palette lookup written when it never was: mark it dirty again (a weight nudged and restored).
       const weight = pass.options().lightnessWeight;
@@ -763,6 +779,16 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
   if (typeof window !== 'undefined') (window as unknown as { __soraCarLayer?: unknown }).__soraCarLayer = { pass, options, layer, output, plans: () => plans, plan: () => plan };
   return layer;
+}
+
+/** The scene the first of `objects` that hangs in one belongs to. */
+function sceneOf(objects: readonly THREE.Object3D[]): THREE.Scene | null {
+  for (const object of objects) {
+    let root = object;
+    while (root.parent) root = root.parent;
+    if ((root as THREE.Scene).isScene) return root as THREE.Scene;
+  }
+  return null;
 }
 
 /** Car meshes the far-parts cut never drops: the lamps, the plate, the emblem and flags, the racing number. */

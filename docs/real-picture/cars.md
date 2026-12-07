@@ -59,13 +59,15 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 
 ## Around the cars (world pass and late layer)
 
-- **Contact shadows** (`real/car-shadows.ts`): one instanced draw per frame on the road under the cars: four tight
+- **Contact shadows** (`real/car-shadows.ts`, joined to the movers' scene before its first world draw, the
+  warm-up's included, review #12): one instanced draw per frame on the road under the cars: four tight
   tyre contacts at each model's own tyre positions (`userData.tyreContacts`) blended into a softer undertray over the
   body's footprint (measured once from its visible opaque meshes, `measureShadowShape`). It multiplies the colour, and
   the undertray's visibility takes the wet film's gloss (alpha = 1 - gloss) under the chassis (`cars.shadowGloss`):
   the mirror under a car sees its dark floor, so the pipeline's reflections no longer add the street's light back over
   the shadow. While the pipeline's reflections are off, a soaked film also darkens where its mirrored view ray meets
-  the car's body box (`wetMirrorAt`, `cars.mirror`); while they run they mirror the car itself.
+  the car's body box (`wetMirrorAt`, `cars.mirror`); while they run they mirror the car itself. "Off" is the frame's
+  effective state the pass hands over (`hideForWorld(reflections)`: the lowest ladder rung runs no trace, review #9).
 - **Lamp reflections** (`tail-streaks.ts`, real branch): each lamp a finite source at its model's own mount
   (`measureLampMounts`: the 'LampCovers' vertices inside the 'TailightFrame' box, the head lamps at the nose; the
   AE86's mounts where a model has none), on the car's own road plane (a banked road tilts it), aimed after the final
