@@ -634,3 +634,39 @@ test('a disposed car layer leaves no inspection handle behind: the last real sce
     if (had) global.window = saved; else delete global.window;
   }
 });
+
+test('the old pictures allocate and upload none of the real cars\' extra room (Codex review 3 #12)', async () => {
+  const { createPixelArtPass, LAYER_MAX_QUADS } = await import('../src/game/three/pixel-art/pass');
+  const { TailStreaks } = await import('../src/game/three/tail-streaks');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  // The layer mode's tile rectangles (two triangles of clip-space positions and uvs per rectangle), counted as the pass
+  // is built: only a car layer's pass holds them.
+  const tileLengths = new Set([LAYER_MAX_QUADS * 6 * 3, LAYER_MAX_QUADS * 6 * 2]);
+  const tileBytes = (build: () => unknown) => {
+    const original = globalThis.Float32Array;
+    let bytes = 0;
+    globalThis.Float32Array = new Proxy(original, {
+      construct(target, args: unknown[]) {
+        const array = Reflect.construct(target, args) as Float32Array;
+        if (tileLengths.has(array.length)) bytes += array.byteLength;
+        return array;
+      },
+    });
+    try { build(); } finally { globalThis.Float32Array = original; }
+    return bytes;
+  };
+  const layerMode = { grid: (w: number, h: number) => carLayerGrid(w, h), cells: () => null };
+  assert.equal(tileBytes(() => createPixelArtPass(stubRenderer()).dispose()), 0, 'the pixel picture\'s pass holds no tile buffers');
+  assert.equal(tileBytes(() => createPixelArtPass(stubRenderer(), layerMode).dispose()), LAYER_MAX_QUADS * 6 * 5 * 4, 'a car layer\'s pass does');
+  // The wet tail streaks' instance matrices, uploaded every frame: master's 16 in the old pictures (1,024 bytes), room
+  // for the head lamps' reflections too in the real picture.
+  const before = getPicture();
+  try {
+    for (const [picture, bytes] of [['pixel', 1024], ['clean', 1024], ['real', 2048]] as const) {
+      setPicture(picture);
+      const streaks = new TailStreaks(16);
+      assert.equal(streaks.mesh.instanceMatrix.array.byteLength, bytes, picture);
+      streaks.dispose();
+    }
+  } finally { setPicture(before); }
+});

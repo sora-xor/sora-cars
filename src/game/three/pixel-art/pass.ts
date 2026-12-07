@@ -423,9 +423,11 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer, layer?: PixelA
 
   // Round 26 (layer mode): this frame's drawn cells (PixelArtLayerMode.cells) as clip-space rectangles, one draw.
   let cells: PixelArtLayerCells | null = null;
+  // Only a layer draws rectangles: the pixel picture's pass holds no room for them (Codex review 3 #12).
+  const tileQuads = layer ? LAYER_MAX_QUADS : 0;
   const tileGeometry = new THREE.BufferGeometry();
-  const tilePositions = new THREE.BufferAttribute(new Float32Array(LAYER_MAX_QUADS * 6 * 3), 3).setUsage(THREE.DynamicDrawUsage);
-  const tileUvs = new THREE.BufferAttribute(new Float32Array(LAYER_MAX_QUADS * 6 * 2), 2).setUsage(THREE.DynamicDrawUsage);
+  const tilePositions = new THREE.BufferAttribute(new Float32Array(tileQuads * 6 * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const tileUvs = new THREE.BufferAttribute(new Float32Array(tileQuads * 6 * 2), 2).setUsage(THREE.DynamicDrawUsage);
   tileGeometry.setAttribute('position', tilePositions).setAttribute('uv', tileUvs);
   const tileMesh = new THREE.Mesh(tileGeometry);
   tileMesh.frustumCulled = false;
