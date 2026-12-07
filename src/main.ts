@@ -28,9 +28,10 @@ import { PRACTICE_FIELDS, applyAward, garageTune, practiceField, raceAward, read
 import { STOCK_TUNE, inWake, isStockTune, stepTunedRace, type CarTune } from './game/tuned-engine';
 import { TechGarage, garageSummary, yen } from './ui/tech-garage';
 import { RaceRenderer, formatTime, type ReplayCamera } from './game/renderer';
-import { RacePresentation, raceResultPlaces } from './game/presentation';
+import { RacePresentation, blendRace, raceResultPlaces } from './game/presentation';
 import { probe } from './game/input-probe';
-import { drawDue, nextDrawTime } from './game/race-clock';
+import { InputTimeline } from './game/input-timeline';
+import { MAX_FRAME_SECONDS, TICK_SECONDS, drawDue, nextDrawTime, tickBlend } from './game/race-clock';
 import { getPixelFinish, setPixelFinish } from './game/three/graphics';
 import { GameAudio } from './game/audio';
 import { CHAPTERS, RETRY_SCENE, migrateStoryProgress, storyObjective, storyObjectiveMet, storyProgress, storyStreetGrid, completeStoryChapter, type Dialogue } from './game/story';
@@ -124,6 +125,20 @@ let lastSoundTick = -1, lastSoundContactTick = -1;
 let networkRace: MultiplayerRaceController | null = null, predictedRace: RaceState | null = null;
 let spectator: RaceSpectator | null = null;
 const keys = new Set<string>(), touch = new Set<string>();
+/** The held keys with their event times, read tick by tick by local races (input-timeline.ts); `clock` is the race loop's
+ * time (ms): the animation frame's, or the manual clock's under window.advanceTime. */
+const input = new InputTimeline();
+let clock = 0;
+/** The local race's state one tick before currentRace: the picture is drawn between the two at the present moment. */
+let previousTick: RaceState | null = null;
+/** A key or touch event's time on the race loop's clock. Under the manual clock every event happens at its current time. */
+function eventTime(event?: Event): number {
+  if (manualClock) return clock;
+  const now = performance.now(), stamp = event?.timeStamp ?? now;
+  return Number.isFinite(stamp) && stamp > 0 && stamp <= now + 50 ? stamp : now;
+}
+/** Record the held controls after a key, touch, focus or view change. */
+function syncInput(event?: Event): void { input.set(heldControls(), eventTime(event)); }
 const drivingKeys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyX']);
 const audio = new GameAudio(); audio.musicEnabled = true; audio.setVolumes(prefs.music / 100, prefs.effects / 100); audio.setTrack(trackId);
 // OST: the course song cut for the race (GO on the downbeat, last-lap finale, a landing for the placing) and each screen's own song.
@@ -205,7 +220,7 @@ function syncStreetTools(): void {
   document.querySelector<HTMLElement>('#race-tools')!.hidden = !['countdown', 'driving', 'paused'].includes(street.phase);
   document.querySelector<HTMLElement>('#touch-controls')!.hidden = !street.activeInput;
   if (street.activeInput) return;
-  touch.clear(); document.querySelectorAll('[data-control].pressed').forEach(button => button.classList.remove('pressed'));
+  touch.clear(); syncInput(); document.querySelectorAll('[data-control].pressed').forEach(button => button.classList.remove('pressed'));
 }
 /** The street route last opened; the hash route and the practice screen follow it. */
 let streetRoute = 'tokyo-1986';
@@ -267,7 +282,7 @@ function setView(next: View, shopChapter: number | null = null): void {
   garage.setStoryChapter(next === 'shop' ? shopChapter : null);
   // Restarting the current drive must not forget keys that are still down.
   if (view !== 'race' || next !== 'race') keys.clear();
-  presentation.reset(); previousView = view; view = next; paused = false; controls = 0; touch.clear();
+  presentation.reset(); previousTick = null; previousView = view; view = next; paused = false; controls = 0; touch.clear(); syncInput();
   if (next !== 'room') live.deactivate();
   if (!['room', 'race', 'results', 'cutscene', 'pit'].includes(next)) history.replaceState(null, '', `#/${next === 'home' ? '' : next === 'shop' && shopChapter !== null ? `shop/story/${shopChapter}` : next}`);
   // Each view opens at its top: #screen scrolls on the phone home screen, and views that hide its overflow must not inherit that offset.
@@ -454,6 +469,10 @@ function rumbleFor(rumble: Rumble): void {
 }
 function playerControls(): number {
   if (view === 'street' ? !street.activeInput : view !== 'race' || paused || replay || spectator) return 0;
+  return heldControls();
+}
+/** The controls the keys, touch buttons and first gamepad hold, whatever the race is doing. */
+function heldControls(): number {
   let value = 0;
   if (keys.has('KeyW') || keys.has('ArrowUp') || touch.has('throttle')) value |= C.throttle;
   if (keys.has('KeyS') || keys.has('ArrowDown') || touch.has('brake')) value |= C.brake;
@@ -469,29 +488,39 @@ function playerControls(): number {
 function update(dt: number): void {
   elapsed += dt;
   raceMusic.frame();
-  if (view === 'street') { controls = playerControls(); street.update(dt, controls); const felt = street.takeRumble(); if (felt) rumbleFor(felt); return; }
+  // A gamepad has no events: its changes are read once a frame. Off the road no tick reads the keys.
+  if (view === 'street' || view === 'race') input.set(heldControls(), clock); else input.rebase(clock);
+  if (view === 'street') { street.update(dt, input, clock); controls = street.controls; const felt = street.takeRumble(); if (felt) rumbleFor(felt); return; }
   if (view === 'garage' || ['settings', 'history', 'results', 'story', 'cutscene', 'pit', 'shop', 'custom', 'tuning', 'proofs', 'prove', 'soundtrack'].includes(view)) return;
   if (view === 'race') {
-    if (spectator) { audio.stopDrive(); return; }
-    if (networkRace) { updateDrivingSound(playerControls()); return; }
-    if (localScenePreparing) { audio.stopDrive(); return; }
-    if (paused) { audio.stopDrive(); return; }
+    if (spectator) { input.rebase(clock); audio.stopDrive(); return; }
+    if (networkRace) { input.rebase(clock); updateDrivingSound(playerControls()); return; }
+    // The race's own time: the end of its newest tick, on the loop's clock. While the race stands still (preparing,
+    // paused, before the start) the keys' timeline moves with it, so taps made meanwhile are not raced afterwards.
+    const edge = clock - accumulated * 1000;
+    if (localScenePreparing || paused) { input.rebase(edge); audio.stopDrive(); return; }
+    let raced = dt;
     if (countdown > -0.7) {
       countdown -= dt; const cue = Math.ceil(countdown);
       if (cue !== lastCountdown && cue >= 0) { audio.cue(cue === 0 ? 'go' : 'count'); lastCountdown = cue; }
-      if (countdown > 0) return;
+      if (countdown > 0) { input.rebase(edge); return; }
+      // The frame that crosses GO races only the time since GO.
+      if (countdown + dt > 0) { raced = -countdown; input.rebase(clock + countdown * 1000); }
     }
-    accumulated += dt * (replay ? replaySpeed : 1);
+    accumulated += raced * (replay ? replaySpeed : 1);
     const frameContacts: EnvironmentContact[] = [];
     let stepped = false, felt = SILENT;
     // Once the rest of the field is being run to the flag (below), no frame steps the player's race again: the clean-run
     // bookkeeping stops where it stopped, however many frames the fast-forward takes.
-    while (accumulated >= 1 / 30 && view === 'race' && !wreckFinish) {
-      accumulated -= 1 / 30;
+    // Each frame runs the ticks up to the one that holds the present moment (its end is at or after the clock), so the
+    // picture can be drawn at the present between the last two ticks; each tick takes the keys of its own time.
+    while (accumulated > 0 && view === 'race' && !wreckFinish) {
+      accumulated -= TICK_SECONDS;
       let row: number[];
       if (replay) { if (!isGarageReplay(replay) && !isDriveReplay(replay)) applyReplayDnf(currentRace, replay); row = replay.inputs[currentRace.tick] ?? []; if (!row.length) { finishSession(); break; } }
-      else { controls = playerControls(); row = currentRace.cars.map(c => c.slot === playerSlot ? controls : aiControl(c.slot)); inputs.push(row); }
+      else { controls = input.tick(clock - accumulated * 1000, clock); row = currentRace.cars.map(c => c.slot === playerSlot ? controls : aiControl(c.slot)); inputs.push(row); }
       const energyBefore = currentRace.cars[playerSlot]!.energy;
+      previousTick = copyRace(currentRace);
       advanceRace(row);
       const shownCar = currentRace.cars[playerSlot]!;
       probe({ k: 't', tick: currentRace.tick, bits: row[playerSlot] ?? 0, p: shownCar.progress, x: shownCar.x, psi: shownCar.heading ?? 0, v: shownCar.speed });
@@ -519,8 +548,8 @@ function update(dt: number): void {
     // The menus' attract race is RaceV1; leave the last local drive race behind.
     if (driveRace) { driveRace = null; driveAI = null; driveEvents = []; currentRace = createRace(trackId, 8); }
     accumulated += dt;
-    while (accumulated >= 1 / 30) {
-      accumulated -= 1 / 30;
+    while (accumulated >= TICK_SECONDS) {
+      accumulated -= TICK_SECONDS;
       stepRace(currentRace, currentRace.cars.map(c => botControl(currentRace, c.slot)));
       if (raceFinished(currentRace)) currentRace = createRace(trackId, 8);
     }
@@ -542,7 +571,10 @@ function draw(): void {
   if (view === 'cutscene') { sceneCover.update(null); cutscene.draw(elapsed); return; }
   // The garage's car turns on its own pixel-art turntable (car-viewer.ts) over the showroom floor.
   if (view === 'garage' || view === 'custom') { sceneCover.update(null); renderer.drawShowroom(carId, elapsed, garage.appearance, false, bodyInfo(carBuild.body).mark); return; }
-  const shown = presentation.sample(networkRace && predictedRace && view === 'race' ? predictedRace : currentRace, performance.now(), manualClock || paused);
+  // A local race is drawn at the present moment between its last two ticks; live and spectated races ease toward the
+  // newest state they have received.
+  const shown = view === 'race' && !networkRace && !spectator ? blendRace(previousTick, currentRace, manualClock ? 1 : tickBlend(accumulated))
+    : presentation.sample(networkRace && predictedRace && view === 'race' ? predictedRace : currentRace, performance.now(), manualClock || paused);
   if (view === 'race') probe({ k: 'd', p: shown.cars[playerSlot]!.progress, psi: shown.cars[playerSlot]!.heading ?? 0 });
   renderer.draw(shown, { storySummer: view === 'race' && storyRun !== null, camera: replay ? replayCameras[replayCamera] : 'chase', contacts: environmentContacts(currentRace), broken: driveRace && view === 'race' ? driveBrokenObjects(driveRace, currentRace.trackId) : undefined, events: driveRace && view === 'race' ? driveEvents : undefined, feed: driveRace && raceFeed && view === 'race' ? raceFeed.feed(driveRace, driveRace.cars[playerSlot]!.wake && !raceTunes?.[playerSlot]?.draft) : undefined, playerSlot, names: raceNames, skins, appearances: networkRace ? networkRace.appearances : spectator ? spectator.appearances : replay ? replay.appearances : { [playerSlot]: garage.appearance }, builds: drawnBuilds(), course: drawnCourse(), controls: networkRace ? playerControls() : controls, attract: view !== 'race', hud: view === 'race', countdown: view === 'race' && !replay && !networkRace && !spectator ? countdown : undefined, raceMode: spectator ? '観戦 / SPECTATING' : replay ? '再生 / REPLAY' : networkRace ? '対戦 / LIVE' : storyRun !== null ? `物語 / STORY ${storyRun + 1}` : '練習 / PRACTICE' }, elapsed);
   driveEvents = [];
@@ -688,11 +720,11 @@ function exportReplay(r: LocalReplay): void {
   const a = document.createElement('a'); a.href = url; a.download = `sora-cars-${r.trackId}-${Date.parse(r.savedAt)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function togglePause(): void {
-  if (view === 'street') { touch.clear(); street.action('street-pause'); return; }
+  if (view === 'street') { touch.clear(); syncInput(); street.action('street-pause'); return; }
   if (view !== 'race' || localScenePreparing) return;
   // Pause gates the output, not physical key state. Keyup still runs while
   // paused, so resuming never needs key repeat or another press to find ↑.
-  paused = !paused; controls = 0; touch.clear();
+  paused = !paused; controls = 0; touch.clear(); syncInput();
   if (paused) { audio.stopDrive(); screen.innerHTML = `<div class="pause-panel"><p class="eyebrow">TAKE A BREATHER / 休憩</p><h1>IN THE PITS.</h1><button class="primary" data-action="pause">BACK TO THE ROAD <span>↗</span></button><button class="text-button" data-action="restart">RESTART SESSION</button><button class="text-button" data-action="home">LEAVE RACE</button></div>`; }
   else renderScreen();
   japaneseInterface(screen);
@@ -836,8 +868,8 @@ root.addEventListener('change', e => {
   if (target.id === 'lobby-track') { trackId = Number(target.value); savePrefs(); }
 });
 document.querySelectorAll<HTMLElement>('[data-control]').forEach(button => {
-  button.addEventListener('pointerdown', e => { e.preventDefault(); button.setPointerCapture(e.pointerId); touch.add(button.dataset.control!); button.classList.add('pressed'); });
-  const release = () => { touch.delete(button.dataset.control!); button.classList.remove('pressed'); };
+  button.addEventListener('pointerdown', e => { e.preventDefault(); button.setPointerCapture(e.pointerId); touch.add(button.dataset.control!); syncInput(e); button.classList.add('pressed'); });
+  const release = (e: Event) => { touch.delete(button.dataset.control!); syncInput(e); button.classList.remove('pressed'); };
   button.addEventListener('pointerup', release); button.addEventListener('pointercancel', release); button.addEventListener('lostpointercapture', release);
 });
 window.addEventListener('keydown', e => {
@@ -853,7 +885,7 @@ window.addEventListener('keydown', e => {
   }
   if ((view === 'race' || view === 'street') && drivingKeys.has(e.code)) {
     // Reserve the whole driving chord, including Shift, for the game.
-    e.preventDefault(); keys.add(e.code); return;
+    e.preventDefault(); keys.add(e.code); syncInput(e); return;
   }
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   if (!e.repeat) {
@@ -866,18 +898,18 @@ window.addEventListener('keydown', e => {
     if (e.code === 'KeyR' && ['race', 'results'].includes(view) && !networkRace && !spectator) { if (view === 'results' && storyResult !== null) startChapter(storyResult, false); else startPractice(); return; }
   }
 });
-window.addEventListener('keyup', e => keys.delete(e.code));
-window.addEventListener('blur', () => { keys.clear(); touch.clear(); if (view === 'street') street.suspend(); if (view === 'race' && !paused) togglePause(); });
+window.addEventListener('keyup', e => { keys.delete(e.code); syncInput(e); });
+window.addEventListener('blur', () => { keys.clear(); touch.clear(); syncInput(); if (view === 'street') street.suspend(); if (view === 'race' && !paused) togglePause(); });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) return;
   if (view === 'street') street.suspend();
-  keys.clear(); touch.clear();
+  keys.clear(); touch.clear(); syncInput();
   if (view === 'race' && !paused) togglePause();
 });
 function frame(time: number): void {
   probe({ k: 'f', at: time, now: performance.now() });
-  const dt = Math.min(0.1, Math.max(0, (time - lastTime) / 1000)); lastTime = time;
-  if (!manualClock) update(dt);
+  const dt = Math.min(MAX_FRAME_SECONDS, Math.max(0, (time - lastTime) / 1000)); lastTime = time;
+  if (!manualClock) { clock = time; update(dt); }
   if (drawDue(time, lastRenderTime)) { draw(); lastRenderTime = nextDrawTime(time, lastRenderTime); }
   requestAnimationFrame(frame);
 }
@@ -931,5 +963,5 @@ window.render_game_to_text = () => {
     } : {}),
   });
 };
-window.advanceTime = ms => { manualClock = true; const steps = Math.max(1, Math.ceil(ms / (1000 / 60))); for (let i = 0; i < steps; i++) update(ms / 1000 / steps); draw(); };
+window.advanceTime = ms => { manualClock = true; const steps = Math.max(1, Math.ceil(ms / (1000 / 60))); for (let i = 0; i < steps; i++) { clock += ms / steps; update(ms / 1000 / steps); } draw(); };
 window.soraCars = { startStreet: () => startStreet(), finishStreetPractice: () => street.finishPractice(), state: () => copyRace(currentRace), startPractice: () => startPractice(), setTrack: chooseTrack, finishPractice: () => { if (view !== 'race' || replay || networkRace || spectator) return; countdown = -1; while (!raceOver()) { const row = currentRace.cars.map(c => c.slot === playerSlot && !driveAI ? botControl(currentRace, c.slot) : aiControl(c.slot)); inputs.push(row); advanceRace(row); } finishSession(); } };
