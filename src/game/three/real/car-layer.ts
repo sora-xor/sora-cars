@@ -133,6 +133,13 @@ export const CARS_DEFAULTS = {
    * as the world lights them.
    */
   lift: 3, liftDay: 1,
+  /**
+   * Codex critique 3 D, a proposal kept live for A/B: the plate's background and the rear glass's dark pane take this
+   * share of the cars' own light (`lift` at night; 1 the body's, today's look; 0 none, their finished colour), the
+   * lettering, the plate's border, the glass's catches and the club strip keeping the body's; and the lit lens's red
+   * cells round the bulbs darken by `lensDeep` x the night (0 none). By day (`liftDay` 1) nothing changes.
+   */
+  plateLift: 1, paneLift: 1, lensDeep: 0,
   /** 1 draws the pavement people, cats and bikes in the layer (crisp cells), 0 leaves them to the world pass. */
   inhabitants: 1,
   /** Search reach (cells) for the body around a car's glass, which takes the body's depth. */
@@ -446,6 +453,7 @@ uniform vec4 layerCarDepth[2];   // per mover slot (8): the view depth of the ca
 uniform float layerLampReflect;  // the lamps' radiance for the reflections over the lens's finished radiance
 uniform float layerLampMirror;   // the lens cells as the trace mirrors them while the streak owns their light
 uniform float layerLift;         // the cars' own light over the world's (cars.lift at this hour): car cells but the lamps'
+uniform vec3 layerPartLift;      // x the plate background's, y the dark pane's share of layerLift (1 all); z the lens's deepening
 uniform int layerGlassReach;
 uniform float layerInhabitants;
 uniform vec4 layerBeads;         // rain beads (night rain): x share of the body's upper cells, y of the glass's; z bead (m); w bulb lift
@@ -550,7 +558,20 @@ void main() {
   // car while bloom, the reflections and the rain took the pixel for the world.
   if (id > 0 && depth <= 0.) depth = layerCarDepthOf(id);
   if (depth <= 0.) { outColour = vec4(0.); outRadiance = vec4(0.); outDepth = vec4(0.); return; }
-  if (id > 0 && artCarFeature(cell) != 1) { radiance *= layerLift; lit *= layerLift; }
+  if (id > 0 && artCarFeature(cell) != 1) {
+    float lift = layerLift;
+    if (layerPartLift.x < 1. || layerPartLift.y < 1.) {
+      // Critique 3 D (cars.plateLift, paneLift): the plate's background and the rear glass's dark pane take a share of
+      // the body's lift; the lettering, the plate's border, the glass's catches (marked) and the club strip (the
+      // glass's lighter cells) keep the body's.
+      int feature = artCarFeature(cell);
+      vec4 marked = texelFetch(marks, cell, 0);
+      bool drawn = marked.r > .5 || marked.g > .3 || marked.b > .5;
+      if (!drawn && feature == 2) lift = mix(1., layerLift, layerPartLift.x);
+      else if (!drawn && feature == 3 && dot(display, vec3(.2126, .7152, .0722)) < .25) lift = mix(1., layerLift, layerPartLift.y);
+    }
+    radiance *= lift; lit *= lift;
+  }
   if (id > 0 && artCarFeature(cell) == 1 && layerLampReflect <= 0.) lit = radiance * layerLampMirror;
   else if (id > 0 && artCarFeature(cell) == 1) {
     // A lit rear lens: the finished cell's colour decides what it is (red lens, warm bulb, dark housing, pale insert).
@@ -570,6 +591,12 @@ void main() {
     // Critique 2 D: the bulb cells (the finish's warm centre and cream core) burn hotter than the lens round them.
     float bulbCell = smoothstep(.8, .95, display.r) * smoothstep(.4, .6, display.g);
     radiance *= 1. + layerBeads.w * bulbCell;
+  }
+  if (id > 0 && artCarFeature(cell) == 1 && layerPartLift.z > 0.) {
+    // Critique 3 D (cars.lensDeep, x night): the lens's red cells round the bulbs a little deeper, the bulbs as they are.
+    float lensRed = smoothstep(.3, .75, display.r) * smoothstep(1.8, 3.2, display.r / max(max(display.g, display.b), .04));
+    float bulbCell = smoothstep(.8, .95, display.r) * smoothstep(.4, .6, display.g);
+    radiance *= 1. - layerPartLift.z * lensRed * (1. - bulbCell);
   }
   if (id > 0 && (layerBeads.x > 0. || layerBeads.y > 0.)) {
     // Critique 2 D: rain beads catching the lamps on the roof, the boot and the rear glass at night in the rain, single
@@ -678,7 +705,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const output = artTarget(THREE.HalfFloatType, 'SORA real car layer', 3);
   const exportUniforms = {
     layerExposure: { value: 1 }, layerGrade: { value: new THREE.Vector2(1, 1) }, layerTone: { value: 0 }, layerLampReflect: { value: 1 },
-    layerLift: { value: 1 }, layerLampMirror: { value: .25 },
+    layerLift: { value: 1 }, layerLampMirror: { value: .25 }, layerPartLift: { value: new THREE.Vector3(1, 1, 0) },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerCarDepth: { value: [new THREE.Vector4(), new THREE.Vector4()] },
@@ -901,6 +928,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     exportUniforms.layerLamp.value.set(lampRadiance(n, 0, options), lampRadiance(n, 1, options), Math.max(0, options.lampBulb), 1);
     exportUniforms.layerLampReflect.value = Math.max(0, options.lampReflect);
     exportUniforms.layerLift.value = carLift(n, options);
+    const share = (v: number, fallback: number) => Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, 1) : fallback;
+    exportUniforms.layerPartLift.value.set(share(options.plateLift, 1), share(options.paneLift, 1), share(options.lensDeep, 0) * n);
     exportUniforms.layerLampMirror.value = Math.max(0, options.lampMirror);
     exportUniforms.layerGlassReach.value = Math.max(1, Math.min(64, Math.round(options.glassDepthReach)));
     exportUniforms.layerInhabitants.value = options.inhabitants > 0 ? 1 : 0;

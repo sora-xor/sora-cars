@@ -30,8 +30,15 @@ test('one visibility test for every consumer of the car layer\'s depth', async (
   assert.ok(!/carZ < worldZ|min\(carZ, worldZ\)|carZ < viewDistance|\* 0\.995 - 0\.02/.test(pipeline));
 });
 
-/** One art cell of the export's inputs: the car mask (id, kind, feature), the resolve's depth and sky share, the display colour. */
-interface Cell { x: number; y: number; id: number; kind: number; feature: number; depth: number; sky: number; display: [number, number, number] }
+/**
+ * One art cell of the export's inputs: the car mask (id, kind, feature), the resolve's depth and sky share, the display
+ * colour, the finish's marks (r ink, g catches and lettering, b glows).
+ */
+interface Cell {
+  x: number; y: number; id: number; kind: number; feature: number; depth: number; sky: number; display: [number, number, number];
+  marks?: [number, number, number];
+}
+interface Composited { coverage: number; inFront: number; distance: number }
 
 /**
  * Codex review 3 #6: the layer's export stage (EXPORT_FRAGMENT after the pass's shared GLSL, as the stage compiles it)
@@ -39,8 +46,8 @@ interface Cell { x: number; y: number; id: number; kind: number; feature: number
  * carLayerAt, carLayerDistanceAt, carLayerInFront) over its three outputs with one cell per output pixel, at each world
  * depth. Returns per world depth and cell: the composite's coverage, the shared test's verdict, the car's distance.
  */
-async function exportAndComposite(cells: Cell[], width: number, height: number, carDepths: number[], worldDepths: number[]):
-  Promise<{ coverage: number; inFront: number; distance: number }[][]> {
+async function exportAndComposite(cells: Cell[], width: number, height: number, carDepths: number[], worldDepths: number[],
+  uniforms: Record<string, number[]> = {}): Promise<{ colour: number[]; composite: Composited[][] }> {
   const { EXPORT_FRAGMENT, CAR_LAYER_GLSL } = await import('../src/game/three/real/car-layer');
   const { PIXEL_ART_COMMON } = await import('../src/game/three/pixel-art/glsl');
   const { launchChromium } = await import('../scripts/lib/browser-launch.mjs');
@@ -60,9 +67,9 @@ void main() {
   const browser = await launchChromium({ headless: true });
   try {
     const page = await browser.newPage();
-    const args = { exportGlsl, compositeGlsl, cells, width, height, carDepths, worldDepths };
+    const args = { exportGlsl, compositeGlsl, cells, width, height, carDepths, worldDepths, uniforms };
     // A plain script (the test runner's keepNames helpers do not exist in the page).
-    return await page.evaluate(`((args) => { const { exportGlsl, compositeGlsl, cells, width, height, carDepths, worldDepths } = args;
+    return await page.evaluate(`((args) => { const { exportGlsl, compositeGlsl, cells, width, height, carDepths, worldDepths, uniforms } = args;
       const canvas = document.createElement('canvas');
       canvas.width = width; canvas.height = height;
       const gl = canvas.getContext('webgl2');
@@ -96,6 +103,7 @@ void main() {
         cars.set([c.id, c.kind, c.feature, 255], i * 4);
         data.set([c.depth, 1, c.depth, c.sky], i * 4);
         image.set([Math.round(c.display[0] * 255), Math.round(c.display[1] * 255), Math.round(c.display[2] * 255), 255], i * 4);
+        if (c.marks) marks.set([Math.round(c.marks[0] * 255), Math.round(c.marks[1] * 255), Math.round(c.marks[2] * 255), 255], i * 4);
         lit.set([.2, .2, .2, 1], i * 4);
       }
       const inputs = {
@@ -131,7 +139,17 @@ void main() {
       gl.uniform1f(at(exporter, 'layerBeadLevel'), .6);
       const carDepth = at(exporter, 'layerCarDepth');
       if (carDepth) gl.uniform4fv(carDepth, new Float32Array(carDepths));
+      const partLift = at(exporter, 'layerPartLift');
+      if (partLift) gl.uniform3f(partLift, 1, 1, 0);
+      for (const name of Object.keys(uniforms)) {
+        const v = uniforms[name], u = at(exporter, name);
+        if (!u) throw new Error('no uniform ' + name);
+        if (v.length === 1) gl.uniform1f(u, v[0]); else if (v.length === 3) gl.uniform3fv(u, v); else gl.uniform4fv(u, v);
+      }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      const colour = new Float32Array(n * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, colour);
       // The composite at output resolution, one output pixel per cell (no lift).
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       const result = texture(gl.RGBA32F, gl.RGBA, gl.FLOAT, null);
@@ -145,7 +163,7 @@ void main() {
         gl.uniform1i(at(composite, name), i);
       });
       gl.uniform4f(at(composite, 'carLayerGrid'), 1, 0, width, height);
-      return worldDepths.map(function (world) {
+      const composited = worldDepths.map(function (world) {
         gl.uniform1f(at(composite, 'worldDepth'), world);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         const pixels = new Float32Array(n * 4);
@@ -154,7 +172,8 @@ void main() {
           return { coverage: pixels[i * 4], inFront: pixels[i * 4 + 1], distance: pixels[i * 4 + 2] };
         });
       });
-    })(${JSON.stringify(args)})`) as { coverage: number; inFront: number; distance: number }[][];
+      return { colour: Array.from(colour), composite: composited };
+    })(${JSON.stringify(args)})`) as { colour: number[]; composite: Composited[][] };
   } finally { await browser.close(); }
 }
 
@@ -174,8 +193,8 @@ test('a glass cell with no opaque cell of its car in reach takes the car\'s dept
   // The car's own depth per mover slot (its box's centre along the view); slot 2 unknown.
   const carDepths = [10.4, 0, 0, 0, 0, 0, 0, 0];
   const rail = 3, beyond = 60;
-  const [front, back] = await exportAndComposite(cells, width, height, carDepths, [rail, beyond]);
-  const at = (rows: { coverage: number; inFront: number; distance: number }[], x: number, y: number) => rows[y * width + x]!;
+  const [front, back] = (await exportAndComposite(cells, width, height, carDepths, [rail, beyond])).composite;
+  const at = (rows: Composited[], x: number, y: number) => rows[y * width + x]!;
   // Every pixel: what the composite draws is what bloom, the trace and the late layer take for the car (one test).
   for (const [name, rows, world] of [['rail in front', front!, rail], ['world beyond', back!, beyond]] as const) {
     for (let i = 0; i < rows.length; i++) {
@@ -194,4 +213,34 @@ test('a glass cell with no opaque cell of its car in reach takes the car\'s dept
   // No depth at all: the cell stays empty rather than drawing over everything.
   assert.equal(at(front!, 13, 6).coverage, 0);
   assert.equal(at(back!, 13, 6).coverage, 0);
+});
+
+test('the plate\'s background, the glass\'s dark pane and the lens\'s red take their own share of the night (critique 3 D)', { timeout: 120_000 }, async () => {
+  const { CARS_DEFAULTS } = await import('../src/game/three/real/car-layer');
+  const width = 12, height = 2;
+  const cell = (x: number, feature: number, display: [number, number, number], marks?: [number, number, number]): Cell =>
+    ({ x, y: 0, id: 1, kind: 1, feature, depth: 10, sky: 0, display, marks });
+  const parts = {
+    body: cell(0, 0, [.5, .45, .4]),
+    plate: cell(1, 2, [.82, .82, .8]),
+    lettering: cell(2, 2, [.3, .5, .4], [0, .6, 0]),
+    border: cell(3, 2, [.2, .2, .2], [1, 0, 0]),
+    pane: cell(4, 3, [.12, .12, .16]),
+    strip: cell(5, 3, [.6, .6, .62]),
+    catch: cell(6, 3, [.15, .15, .2], [0, .6, 0]),
+    lens: cell(7, 1, [.9, .15, .12]),
+    bulb: cell(8, 1, [.95, .6, .3]),
+  };
+  const cells = Object.values(parts), depths = [10, 0, 0, 0, 0, 0, 0, 0];
+  const night = { layerLift: [3], layerBeads: [0, 0, .03, 0] };
+  const today = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerPartLift: [1, 1, 0] })).colour;
+  const proposal = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerPartLift: [0, 0, .2] })).colour;
+  const ratio = (part: Cell) => proposal[part.x * 4]! / today[part.x * 4]!;
+  // Today's look is the default: every part at the body's lift, the lens as finished.
+  assert.deepEqual([CARS_DEFAULTS.plateLift, CARS_DEFAULTS.paneLift, CARS_DEFAULTS.lensDeep], [1, 1, 0]);
+  const near = (a: number, b: number, name: string) => assert.ok(Math.abs(a - b) < 1e-3, `${name}: ${a} against ${b}`);
+  near(ratio(parts.plate), 1 / 3, 'the plate\'s background at its finished colour');
+  near(ratio(parts.pane), 1 / 3, 'the dark pane at its finished colour');
+  near(ratio(parts.lens), .8, 'the lens\'s red a fifth deeper');
+  for (const name of ['body', 'lettering', 'border', 'strip', 'catch', 'bulb'] as const) near(ratio(parts[name]), 1, `${name} keeps its light`);
 });
