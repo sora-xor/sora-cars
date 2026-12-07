@@ -67,6 +67,8 @@ export class RaceRenderer {
   #cameraTurn = 0;
   #cameraTime: number | null = null;
   readonly #tintedBackdrops = new Map<number, HTMLCanvasElement>();
+  /** The backing-pixel cap (three/real/canvas.ts, the picture's) the canvas was last sized for. */
+  #maxPixels = 0;
   constructor(canvas: HTMLCanvasElement) {
     // A GPU canvas: each frame's 3D image is copied in on the GPU. willReadFrequently made it a CPU canvas, which read
     // the whole WebGL frame back every frame and made the CPU wait for the GPU before drawing the HUD.
@@ -79,7 +81,8 @@ export class RaceRenderer {
     this.height = 540; this.width = Math.max(180, Math.round(540 * rect.width / Math.max(1, rect.height)));
     // Keep projection and HUD coordinates stable while rasterizing at display
     // resolution. Bound fill cost on Retina/ultrawide screens to about 2 MP.
-    const ratio = Math.min(Math.max(1, rect.height / this.height * Math.min(window.devicePixelRatio || 1, 2)), Math.sqrt(raceCanvasMaxPixels() / (this.width * this.height)));
+    this.#maxPixels = raceCanvasMaxPixels();
+    const ratio = Math.min(Math.max(1, rect.height / this.height * Math.min(window.devicePixelRatio || 1, 2)), Math.sqrt(this.#maxPixels / (this.width * this.height)));
     this.canvas.width = Math.round(this.width * ratio); this.canvas.height = Math.round(this.height * ratio);
     this.canvas.style.imageRendering = 'auto';
     this.#prepareCanvas();
@@ -92,6 +95,9 @@ export class RaceRenderer {
     this.#prepareCanvas();
     this.#time = time;
     const world = getRaceWorld(this.canvas);
+    // The picture's cap moved (Settings -> Picture, or the GPU probe drew another picture than the one asked for): the
+    // backing store is sized for it now, not at the next resize (review 3 #9).
+    if (raceCanvasMaxPixels() !== this.#maxPixels) this.resize();
     if (world) {
       const environment = options.environment ?? arcadeEnvironmentAt(state.trackId, state.tick);
       const player = state.cars[options.playerSlot]!;

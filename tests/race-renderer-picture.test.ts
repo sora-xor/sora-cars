@@ -69,3 +69,27 @@ test('round 26 review3 #11: over a real-picture 3D world the 2D rain stays off (
     assert.ok(strokes.length > 0, 'the pixel and clean worlds keep their 2D rain');
   } finally { setPicture('pixel'); setDrawablePictures(null); stub.__raceWorldStub = undefined; }
 });
+
+test('round 26 review3 #9: the race canvas is sized again for the picture\'s pixel cap when it changes', () => {
+  try {
+    stub.__raceWorldStub = { renderArcade: () => ({}) };
+    const draw = (renderer: InstanceType<typeof RaceRenderer>) =>
+      renderer.draw(createRace(0, 4), { playerSlot: 0, names: [], skins: [], storySummer: true, hud: false }, 1);
+    // Settings -> Picture: real to pixel and clean, and back.
+    setPicture('real'); setDrawablePictures(['pixel', 'clean', 'real']);
+    const element = canvas(), renderer = new RaceRenderer(element);
+    assert.deepEqual([element.width, element.height], [3840, 2160], 'the real picture presents at the display\'s size');
+    setPicture('pixel'); draw(renderer);
+    assert.deepEqual([element.width, element.height], [1920, 1080], 'pixel: about 1080p again at its next frame');
+    setPicture('clean'); draw(renderer);
+    assert.deepEqual([element.width, element.height], [1920, 1080]);
+    setPicture('real'); draw(renderer);
+    assert.deepEqual([element.width, element.height], [3840, 2160]);
+    // Real asked for, sized before the GPU probe; the probe finds the GPU cannot draw it and the race draws pixel.
+    setDrawablePictures(null);
+    const probed = canvas(), first = new RaceRenderer(probed);
+    assert.deepEqual([probed.width, probed.height], [3840, 2160]);
+    setDrawablePictures(['pixel', 'clean']); draw(first);
+    assert.deepEqual([probed.width, probed.height], [1920, 1080], 'after the probe: the picture actually drawn');
+  } finally { setPicture('pixel'); setDrawablePictures(null); stub.__raceWorldStub = undefined; }
+});
