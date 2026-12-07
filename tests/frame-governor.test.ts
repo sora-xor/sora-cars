@@ -37,17 +37,21 @@ test('steps down while each step helps, holding between steps, and settles', () 
 });
 
 test('when no step helps (a 50 Hz display) the picture goes back at once and the cadence is learned', () => {
-  const { state, levels, reasons } = simulate(initialGovernorState(), () => 20, 60, 2);
+  const { state, levels, reasons } = simulate(initialGovernorState(), () => 20, 300, 2);
   // Each step is judged over two windows; a failed one takes the next at once.
   assert.deepEqual(levels.slice(0, 7), [0, 1, 1, 2, 2, 0, 0]);
-  assert.equal(levels.filter(level => level > 0).length, 4, 'four seconds of the reduced picture, once');
+  assert.equal(levels.slice(0, 35).filter(level => level > 0).length, 4, 'four seconds of the reduced picture');
+  // The steps are tried again after 30 s, then after 60, 120 and 160 s while they keep failing: rarer and rarer.
+  const retries = levels.filter((level, i) => level === 1 && levels[i - 1] === 0).length;
+  assert.equal(retries, 4);
+  assert.ok(levels.filter(level => level > 0).length <= 16, 'at most sixteen reduced seconds in five minutes');
   assert.ok(reasons.includes('steps did not help'));
   assert.equal(state.level, 0);
   assert.equal(state.capMs, 20);
   // One window back at 60 is not enough to drop the learned cadence; two in a row are.
-  let after = simulate(state, () => BUDGET, 1, 2, 60000);
+  let after = simulate(state, () => BUDGET, 1, 2, 300000);
   assert.equal(after.state.capMs, 20);
-  after = simulate(after.state, () => BUDGET, 1, 2, 61000);
+  after = simulate(after.state, () => BUDGET, 1, 2, 301000);
   assert.equal(after.state.capMs, 0);
 });
 
@@ -55,7 +59,8 @@ test('a learned cadence survives single quick windows: no cycle of steps down an
   const { state } = simulate(initialGovernorState(), () => 20, 8, 2);
   assert.equal(state.capMs, 20);
   const means = [20, 20, BUDGET, 20, 20, 20, BUDGET, 20, 20, 20];
-  const later = simulate(state, (_, i) => means[i % means.length]!, 60, 2, 8000);
+  // Until the retry wait (30 s after the failed steps at 6 s) is over.
+  const later = simulate(state, (_, i) => means[i % means.length]!, 27, 2, 8000);
   assert.ok(later.levels.every(level => level === 0));
   assert.equal(later.state.capMs, 20);
 });
@@ -64,7 +69,8 @@ test('jitter around the threshold cannot strand a useless step (18.5, 18.5, 18.3
   const means = [18.5, 18.5, 18.3];
   const { state, levels } = simulate(initialGovernorState(), (_, i) => means[i] ?? 18.5, 120, 2);
   assert.equal(state.level, 0);
-  assert.equal(levels.filter(level => level > 0).length, 4);
+  assert.equal(levels.slice(0, 35).filter(level => level > 0).length, 4);
+  assert.ok(levels.filter(level => level > 0).length <= 12, 'two retries in the next minute and a half, 30 s then 60 s apart');
 });
 
 test('a step that saves too little to show does not stop the descent: the next one is judged with it', () => {
@@ -83,7 +89,37 @@ test('a step that helps is kept, and a later one that costs nothing in this ligh
   assert.equal(state.capMs, 19);
   // Trials of full quality are rare and short: one 10 s after settling, the next 20 s after that.
   assert.ok(levels.slice(8).filter(level => level === 0).length <= 6);
-  assert.ok(levels.slice(8).every(level => level <= 1));
+  assert.ok(levels.slice(8, 36).every(level => level <= 1), 'no GI step again before the retry wait is over');
+});
+
+test('one spoilt probation window does not rule out 60 fps for good', () => {
+  // Levels 0 and 1 run at 30 fps, level 2 at 60, but a passing load spoils the second window of its probation.
+  const { state, levels } = simulate(initialGovernorState(), (level, i) => (level < 2 || i === 5 ? 1000 / 30 : BUDGET), 60, 2);
+  assert.deepEqual(levels.slice(0, 7), [0, 1, 1, 2, 2, 0, 0]);
+  assert.equal(levels.at(-1), 2, 'tried again after the wait, and kept');
+  assert.equal(state.capMs, 0);
+});
+
+test('frames paced by something else, over and under budget in turn, do not keep the picture cycling', () => {
+  const steps = [0, 1].map((i): GovernorStep => ({ id: `s${i}`, change: `s${i}`, apply() {} }));
+  const governor = createFrameGovernor(steps);
+  // Six seconds at 50 fps, two at 60, whatever the level.
+  for (let now = 0; now < 300000;) governor.frame(now += now % 8000 < 6000 ? 20 : BUDGET);
+  assert.ok(governor.state().changes <= 8, `${governor.state().changes} changes in five minutes`);
+});
+
+test('very slow frames cannot outlast a trial: two slow windows roll it back however long they are', () => {
+  const { governor, run } = harness(level => (level === 0 ? 150 : 18), 1);
+  const reasons: string[] = [];
+  let atFull = 0;
+  for (let second = 0; second < 180; second++) {
+    run(1000);
+    if (governor.level === 0) atFull++;
+    reasons.push(governor.state().reason);
+  }
+  assert.ok(reasons.includes('trial rolled back'));
+  assert.ok(!reasons.includes('trial kept'));
+  assert.ok(atFull <= 20, `${atFull} s at 7 fps in three minutes`);
 });
 
 test('steps up only after sustained time without a slow window, and rolls a failed trial back with a longer wait', () => {
@@ -104,7 +140,7 @@ test('steps up only after sustained time without a slow window, and rolls a fail
 });
 
 test('a trial is judged on consecutive slow windows within its time only', () => {
-  const trial = { ...initialGovernorState(), level: 0, changedAt: 0, trial: { from: 1, at: 0, slow: 0 } };
+  const trial = { ...initialGovernorState(), level: 0, changedAt: 0, trial: { from: 1, at: 0, slow: 0, windows: 0 } };
   // Slow, good, slow inside the trial: not two in a row, so it stands.
   let result = simulate(trial, (_, i) => [22, BUDGET, 22][i]!, 3, 1);
   assert.equal(result.state.level, 0);

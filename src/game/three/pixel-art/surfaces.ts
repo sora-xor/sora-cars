@@ -3994,7 +3994,8 @@ export function createSurfaces(shared: PixelArtSharedUniforms, palette: PixelPal
     lampHeads: ground.heads,
     resetColourHistory() { historyReset = true; },
     warmOtherComposite(frame) {
-      if (!deps.grade || !reflect.enabled) return false;
+      // As the reflect stage itself: no composite without this frame's surface fields.
+      if (!deps.grade || !reflect.enabled || shared.artSurfaceReady.value < 0.5) return false;
       const graded = compositeUniforms.compositeGrade.value;
       compositeUniforms.compositeGrade.value = graded > 0 ? 0 : 1;
       try { frame.draw(compositeMaterial, graded > 0 ? ungradedWetTarget : wetTarget); }

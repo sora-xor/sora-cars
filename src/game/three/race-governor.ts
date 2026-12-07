@@ -67,10 +67,10 @@ export function governorSteps(pass: PixelArtPass): Record<(typeof GOVERNOR_LADDE
 export interface RaceGovernor extends FrameGovernor {
   /**
    * Each drawn frame, before it renders. `course`: the course drawn (a new one starts the governor afresh at full
-   * quality); `prepared`: the first frame after a scene preparation (new materials: the levels are warmed again);
-   * `idle`: not a frame of a race being driven (the menus' attract race, a paused race), which is not timed.
+   * quality); `preparation`: changes with each scene preparation, in either finish (new materials: the levels are
+   * warmed again); `idle`: not a frame of a race being driven (the menus' attract race, a paused race), not timed.
    */
-  begin(now: number, course: object | null, prepared: boolean, idle?: boolean): void;
+  begin(now: number, course: object | null, preparation: number, idle?: boolean): void;
   /** Just after the frame rendered: if the levels are cold (a preparation, a new picture size, just switched on), warm them. */
   warm(scene: THREE.Scene, camera: THREE.Camera): void;
 }
@@ -82,7 +82,7 @@ export function createRaceGovernor(pass: PixelArtPass): RaceGovernor {
   const governor = createFrameGovernor(steps, { enabled: getFrameGovernorEnabled() });
   /** The picture size the levels were last warmed at; null: cold. */
   let warmGrid: PixelArtGrid | null = null;
-  let course: object | null = null;
+  let course: object | null = null, preparation = NaN;
   // While on, the pass keeps a scene target for both sample counts: a step swaps targets and allocates nothing.
   const keepTargets = () => {
     const full = candidates.msaa.saved()?.sceneSamples ?? pass.options().sceneSamples;
@@ -101,9 +101,9 @@ export function createRaceGovernor(pass: PixelArtPass): RaceGovernor {
     force: level => governor.force(level),
     restart: () => governor.restart(),
     state: () => governor.state(),
-    begin(now, next, prepared, idle = false) {
+    begin(now, next, scene, idle = false) {
       if (next !== course) { course = next; governor.restart(); warmGrid = null; }
-      else if (prepared) warmGrid = null;
+      if (scene !== preparation) { preparation = scene; warmGrid = null; }
       // An untimed frame leaves a gap in the timed ones: the clock cuts it out.
       if (!idle) governor.frame(now);
     },

@@ -67,6 +67,8 @@ void main() {
   return {
     stage, input, output: output.textures[0]!,
     setNight(value: number) { night.value = value; },
+    /** Draw the radiance chain once (pass.warmSwitches): history-free, rewritten before each night composite reads it. */
+    warmRadiance(frame: PixelArtFrame) { radiance.render(frame); },
     setFill(value: number) { fill.value = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1; },
     configure(options: GiOptions) {
       bounce.value = options.giBounce;

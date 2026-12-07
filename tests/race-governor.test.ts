@@ -27,9 +27,9 @@ function fakePass() {
 }
 
 /** Drawn frames for `seconds` through begin, as the world calls it: 25 ms apart at full quality, 60 fps below. */
-function frames(race: ReturnType<typeof createRaceGovernor>, course: object, from: number, seconds: number) {
+function frames(race: ReturnType<typeof createRaceGovernor>, course: object, from: number, seconds: number, preparation = 0) {
   let now = from;
-  for (const end = from + seconds * 1000; now < end; now += race.level === 0 ? 25 : 1000 / 60) race.begin(now, course, false);
+  for (const end = from + seconds * 1000; now < end; now += race.level === 0 ? 25 : 1000 / 60) race.begin(now, course, preparation);
   return now;
 }
 
@@ -37,7 +37,7 @@ test('the switches are warmed once per picture size and preparation, at the curr
   const { pass, options, warmed, resize } = fakePass();
   const race = createRaceGovernor(pass);
   const kanda = {}, hakone = {};
-  race.begin(0, kanda, true);
+  race.begin(0, kanda, 0);
   race.warm(scene, camera);
   assert.deepEqual(warmed, ['4/1 keeps 4,0'], 'drawn after the full-quality frame; both sample counts kept');
   race.warm(scene, camera);
@@ -48,12 +48,12 @@ test('the switches are warmed once per picture size and preparation, at the curr
   // Slow frames step the picture down; a preparation (new car bodies) warms again without starting afresh.
   let now = frames(race, kanda, 16, 6);
   assert.equal(race.level, 1);
-  race.begin(now, kanda, true);
+  race.begin(now, kanda, 1);
   race.warm(scene, camera);
   assert.equal(race.level, 1, 'a preparation keeps the level');
   assert.equal(warmed.at(-1), '0/1 keeps 4,0', 'the 4x target stays kept while the picture runs without MSAA');
-  now = frames(race, kanda, now + 16, 1);
-  race.begin(now, hakone, false);
+  now = frames(race, kanda, now + 16, 1, 1);
+  race.begin(now, hakone, 1);
   assert.equal(race.level, 0, 'a new course starts at full quality');
   assert.deepEqual(options, { sceneSamples: 4, giBounce: 1 });
   race.warm(scene, camera);
@@ -64,13 +64,13 @@ test('frames of a race not being driven (the attract race, a pause) are not time
   const { pass, warmed } = fakePass();
   const race = createRaceGovernor(pass);
   const kanda = {}, hakone = {};
-  for (let now = 0; now < 8000; now += 25) race.begin(now, kanda, now === 0, true);
+  for (let now = 0; now < 8000; now += 25) race.begin(now, kanda, 0, true);
   assert.equal(race.level, 0, 'slow attract frames step nothing down');
   race.warm(scene, camera);
   assert.equal(warmed.length, 1, 'the first frame after the preparation still warms');
   let now = frames(race, kanda, 8000, 6);
   assert.equal(race.level, 1);
-  race.begin(now += 25, hakone, false, true);
+  race.begin(now += 25, hakone, 0, true);
   assert.equal(race.level, 0, 'the menus show a new course: full quality');
 });
 

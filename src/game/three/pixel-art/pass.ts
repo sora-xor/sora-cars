@@ -158,10 +158,11 @@ export interface PixelArtPass {
   keepSceneSamples(samples: readonly number[]): void;
   /**
    * After a rendered frame, give the paths a live switch would take their
-   * first draw: the scene into each kept spare sample count, and the reflect
-   * composite's handoff for the other GI setting (with GI on: graded into the
-   * wet target, or the grade stage alone; with it off: the GI composite and the
-   * ungraded handoff). The frame governor's steps then allocate no target and
+   * first draw: the whole scene (frustum culling off) into each kept spare
+   * sample count, and the reflect composite's handoff for the other GI setting
+   * (with GI on: graded into the wet target, or the grade stage alone, and the
+   * night radiance chain; with it off: the GI radiance chain and composite and
+   * the ungraded handoff). The frame governor's steps then allocate no target and
    * build no pipeline mid-race. Every target written here is one the next frame
    * rewrites before reading, and no stage runs: no history moves, so the next
    * frame is the one it would have been.
@@ -334,6 +335,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
   let disposed = false;
   const lastViewProjection = new THREE.Matrix4();
   let hasLast = false;
+  const unculled: THREE.Object3D[] = [];
 
   const drawingBuffer = new THREE.Vector2();
   const savedViewport = new THREE.Vector4();
@@ -626,13 +628,21 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
           spare.setSize(current.sceneWidth, current.sceneHeight);
           renderer.setRenderTarget(spare);
           renderer.autoClear = true;
-          renderer.render(scene, camera);
+          // Everything in the scene, not only what this camera sees: an object that comes into view later meets
+          // the other sample count's pipeline already built. Culling is put back at once.
+          unculled.length = 0;
+          scene.traverseVisible(object => { if (object.frustumCulled) { object.frustumCulled = false; unculled.push(object); } });
+          try { renderer.render(scene, camera); }
+          finally { for (const object of unculled) object.frustumCulled = true; unculled.length = 0; }
           renderer.autoClear = false;
         }
         // The handoffs read the resolved scene, as the composite does in a frame.
         shared.hdr.value = shared.resolvedColor.value;
         if (gi.stage.enabled) {
           if (!surfaces.warmOtherComposite(frame)) { grade.done.value = false; grade.stage.render(frame); }
+          // The radiance chain runs only at night: drawn now, a step back up at nightfall after a daytime resize
+          // finds its targets made. The composite reads it only at night, after the night's own chain has run.
+          gi.warmRadiance(frame);
         } else {
           // The disabled GI stage's preparation: its radiance chain and composite, without the handoff.
           gi.stage.prepare?.(frame);
