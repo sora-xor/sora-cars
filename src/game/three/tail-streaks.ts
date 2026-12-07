@@ -113,8 +113,8 @@ export class TailStreaks {
   private readonly rear = new THREE.Vector3();
   private readonly toCamera = new THREE.Vector3();
   private readonly lens = new THREE.Vector3();
-  /** Round 26: the real picture's smooth streaks (fixed for the life of the race world). */
-  private readonly real: boolean;
+  /** Round 26: the real picture's smooth streaks (follows the picture: a race world outlives a switch of picture). */
+  private real: boolean;
 
   constructor(capacity = 16) {
     // Flat on the road, running back from the lamp (uv.y 0 at the lamp, 1 at the far end).
@@ -122,11 +122,10 @@ export class TailStreaks {
     this.material = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, .035, .03), transparent: true, opacity: 0, depthWrite: false,
       blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.material.name = 'Wet-road tail lamp streaks';
-    // Round 26 (the real picture, constant for a race world): a light mirrored in wet asphalt as a photograph shows it,
+    // Round 26 (the real picture; update() follows a switch of picture): a light mirrored in wet asphalt as a photograph shows it,
     // smooth HDR radiance added to the world pass without touching its alpha (the real picture's gloss channel).
     this.real = isRealPicture();
-    if (this.real) Object.assign(this.material, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-      blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+    this.applyPicture();
     this.material.onBeforeCompile = shader => {
       shader.uniforms.tailArtCell = this.artCell;
       shader.uniforms.tailPaint = this.paint;
@@ -248,11 +247,12 @@ void main() {`)
           diffuseColor.a *= body * (1. - vStreak.y) * 1.3;
         }`);
     };
-    if (this.real) {
-      // Round 26: the streak's axis on the road, for road-fixed ripple bands.
+    {
+      // Round 26: the streak's axis on the road, for road-fixed ripple bands (the real picture's program only).
       const base = this.material.onBeforeCompile;
       this.material.onBeforeCompile = (shader, renderer) => {
         base.call(this.material, shader, renderer);
+        if (!this.real) return;
         shader.vertexShader = shader.vertexShader.replace('void main() {', `varying vec2 vStreakAxis;
 void main() {
   vStreakAxis = normalize((modelMatrix * instanceMatrix * vec4(0., 0., -1., 0.)).xz);`);
@@ -264,6 +264,16 @@ void main() {
     this.mesh.name = 'Wet-road tail lamp streaks';
     this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.renderOrder = 1;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  }
+
+  /**
+   * Round 26: the real picture adds the smooth HDR streak without touching the world's gloss alpha; the other pictures
+   * keep their additive streak and their programs exactly (a separate program cache key).
+   */
+  private applyPicture(): void {
+    if (this.real) Object.assign(this.material, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+    else this.material.blending = THREE.AdditiveBlending;
   }
 
   /** Scene pixels per art cell while the pixel-art renderer draws, 0 otherwise. */
@@ -296,6 +306,8 @@ void main() {
 
   /** Follow the visible cars; `wetness` (0-1) is the road's; each streak points from its lamp toward `camera`. */
   update(cars: readonly CarModel[], wetness: number, camera: THREE.Vector3): void {
+    const real = isRealPicture();
+    if (real !== this.real) { this.real = real; this.applyPicture(); this.material.needsUpdate = true; }
     this.material.opacity = THREE.MathUtils.clamp((wetness - .3) / .55, 0, 1) * (this.real ? 1 : .85);
     let n = 0;
     if (this.material.opacity > 0) for (const car of cars) {
