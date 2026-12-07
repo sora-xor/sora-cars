@@ -67,8 +67,11 @@ export const lightOptions = realOptions('light', {
    * is put back on release. 0 keeps world.ts's.
    */
   headLamps: HEAD_LAMP_CD,
-  /** Rain streaks: on (1) / off (0), their brightness, the wind across the course (m/s). */
-  rainDraw: 1, rainGain: 1, wind: 2.2,
+  /**
+   * Rain streaks: on (1) / off (0), their brightness, the wind across the course (m/s): a still night's 0.7, so the
+   * streaks stand near vertical as the target's (2.2 leaned them like sleet).
+   */
+  rainDraw: 1, rainGain: 1, wind: 0.7,
   /** Stars and moon on clear nights (multiplier; 0 off). */
   stars: 1,
   /** Ground mist (real/light-fog.ts) multiplier; 0 none (the haze alone), -1 three's own exp2 fog (A/B). */

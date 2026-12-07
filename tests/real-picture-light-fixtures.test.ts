@@ -90,3 +90,16 @@ test('rain: every drawn drop stands for its box\'s volume at one density, capped
   assert.equal(far, RAIN_REPRESENTATION_CAP);
   assert.deepEqual(rainRepresentation(0), [0, 0, 0, 0]);
 });
+
+test('rain at a night photograph\'s 1/40 s: a near drop draws a long thin line, near vertical at speed', async () => {
+  const { RAIN_SHUTTER, RAIN_CAMERA_SHARE, RAIN_PEAK } = await import('../src/game/three/real/rain');
+  // A drop falling at 8.2 m/s seen 6 m away through a 1080-row, 50-degree lens: tens of pixels long.
+  const pixelsPerMetre = 540 / Math.tan(25 * Math.PI / 180) / 6;
+  const length = 8.2 * RAIN_SHUTTER * pixelsPerMetre;
+  assert.ok(length > 20 && length < 60, `streak ${length.toFixed(1)} px`);
+  // At 63 km/h the camera's own motion leans a streak at the frame's edge less than 20 degrees off vertical.
+  const lean = Math.atan(17.5 * RAIN_CAMERA_SHARE / (8.2 * 2.14)) * 180 / Math.PI;
+  assert.ok(lean < 20, `lean ${lean.toFixed(1)} degrees`);
+  // No line outshines a lamp's halo: its peak stays under the halo's tight shell (scene-linear .8 at the lens's edge).
+  assert.ok(RAIN_PEAK > 0 && RAIN_PEAK < 0.8);
+});

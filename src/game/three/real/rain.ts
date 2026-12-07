@@ -21,7 +21,7 @@ import { ADD_LIGHT_KEEP_ALPHA } from './light-halos';
  * Cost: one draw, up to RAIN_DROPS instances (8 vertices of work each incl. the light loop over RAIN_LIGHTS), fragment
  * work only on the streaks' few pixels.
  */
-export const RAIN_DROPS = 8000;
+export const RAIN_DROPS = 24000;
 export const RAIN_LIGHTS = 16;
 /**
  * The boxes (m): near streaks, the street's middle distance, the far rain in front of the towers, and the boxes round
@@ -35,17 +35,28 @@ export const LIGHT_BOXES = 12;
  * The rain's density in drawn-drop terms (1.5 mm drops per cubic metre), and the most drops one drawn streak may stand
  * for (the far band reaches it; beyond it the rain is the haze's; at 60 the middle band, the rain across the frame, drew
  * a sixth of its drops' light). A 25 mm/h downpour (Marshall-Palmer) takes
- * about 2e-3 of a beam per metre, some 500 of these drops' cross-sections; 50 is a steady rain's tenth of that, the rest
- * left to the haze, so the near streaks and the drizzle in the lights read as the photograph's bright strokes (5 drew
- * them a tenth as bright, all but invisible away from the lamps).
+ * about 2e-3 of a beam per metre, some 500 of these drops' cross-sections; 75 is a steady rain's seventh of that, the
+ * rest left to the haze, so the streaks read across the dark as the target's and brightest in the lamps (5 drew them a
+ * tenth as bright, all but invisible away from the lamps; 50, at 1/40 s, a little fainter than the target's).
  */
-export const RAIN_DENSITY = 50, RAIN_REPRESENTATION_CAP = 400;
+export const RAIN_DENSITY = 75, RAIN_REPRESENTATION_CAP = 400;
 /**
- * The exposure the streaks are drawn with (s). A press photographer's 1/250 s freezes heavy rain into many short bright
- * strokes (the target); 1/90 s drew few long thin lines. The drop's light is the same either way (coverage): shorter
- * streaks are brighter per pixel.
+ * The exposure the streaks are drawn with (s). A night photograph's 1/40 s draws each drop as a long, thin, faint line:
+ * the target's rain, dense and near vertical, bright only where a lamp stands behind it. The drop's light is the same
+ * at any shutter (coverage), spread along a longer line. (1/250 s drew sparse short bright strokes that read as snow or
+ * sparks.)
  */
-export const RAIN_SHUTTER = 1 / 250;
+export const RAIN_SHUTTER = 1 / 40;
+/**
+ * The share of the camera's own motion the streaks record: the target holds its rain near vertical at speed (the full
+ * share at 1/40 s drew a radial zoom of long lines out of the vanishing point).
+ */
+export const RAIN_CAMERA_SHARE = 0.3;
+/**
+ * The brightest a streak's line is drawn (scene-linear luminance, before exposure): a drop in front of a lamp's lens
+ * would otherwise outshine the halo it crosses (a spark), however few the drops it stands for.
+ */
+export const RAIN_PEAK = 0.12;
 
 /** How many drops of the rain's density one drawn drop of each box stands for (its volume over its drawn drops). */
 export function rainRepresentation(density = RAIN_DENSITY, drops = RAIN_DROPS): [number, number, number, number] {
@@ -81,6 +92,8 @@ export class RealRain {
     rainFall: { value: new THREE.Vector3(0, -8.5, 0) },
     rainCameraVelocity: { value: new THREE.Vector3() },
     rainShutter: { value: RAIN_SHUTTER },
+    rainCameraShare: { value: RAIN_CAMERA_SHARE },
+    rainPeak: { value: RAIN_PEAK },
     rainBox: { value: new THREE.Vector4(...BANDS) },
     rainAmount: { value: 0 },
     rainViewport: { value: new THREE.Vector2(1920, 1080) },
@@ -128,7 +141,7 @@ export class RealRain {
         uniform vec3 rainCentre, rainForward, rainFall, rainCameraVelocity;
         uniform vec4 rainBox, rainRepresentation;
         uniform int rainBoxCount;
-        uniform float rainTime, rainShutter, rainAmount, rainFog, rainGain, rainWidth;
+        uniform float rainTime, rainShutter, rainCameraShare, rainPeak, rainAmount, rainFog, rainGain, rainWidth;
         uniform vec2 rainViewport;
         uniform vec4 rainLights[${RAIN_LIGHTS}];
         uniform vec3 rainLightColours[${RAIN_LIGHTS}];
@@ -161,8 +174,8 @@ export class RealRain {
           vec3 fall = vec3(rainFall.x, rainFall.y * speed, rainFall.z);
           vec3 seeded = rainSeed.xyz * box + vec3(0., rainFall.y * speed * rainTime, 0.) + rainWind;
           vec3 world = centre + mod(seeded - centre, box) - .5 * box;
-          // The streak: where the drop is and where it was, relative to the camera, during the exposure.
-          vec3 relative = fall - rainCameraVelocity;
+          // The streak: where the drop is and where it was, relative to the camera (its share), during the exposure.
+          vec3 relative = fall - rainCameraVelocity * rainCameraShare;
           vec4 head = projectionMatrix * viewMatrix * vec4(world, 1.);
           vec4 tail = projectionMatrix * viewMatrix * vec4(world - relative * rainShutter, 1.);
           float distance = -(viewMatrix * vec4(world, 1.)).z;
@@ -207,6 +220,8 @@ export class RealRain {
           float air = exp(-pow(rainFog * distance, 2.));
           float near = smoothstep(1., 2.5, distance);
           vLight = (light + rainAmbient) * rainGain * represents * coverage * air * near;
+          // No line brighter than the halo it crosses.
+          vLight *= min(1., rainPeak / max(dot(vLight, vec3(.2126, .7152, .0722)), 1e-6));
         }`,
       fragmentShader: /* glsl */ `
         varying vec3 vLight;
