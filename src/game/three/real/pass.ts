@@ -102,6 +102,8 @@ export const pipelineOptions = realOptions('pipeline', {
   shadowCasters: 1,
   /** A light that gives no light keeps its last shadow map (1) or has it drawn every frame (0; A/B only). */
   skipUnlit: 1,
+  /** The late layer draws from a scene of its own objects (1) or walks the whole world on that layer (0; A/B only). */
+  lateScene: 1,
   /** Red radiance above which (and 4x its green and blue) a traced car cell counts as a lit lens for lamp ownership. */
   lampRadiance: 0.6,
   /** A traced car cell's light (largest channel, hue kept) eases off above `lensKnee` toward `lensCeiling`. */
@@ -495,20 +497,56 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     return { traverse: (callback: (object: THREE.Object3D) => void) => drawn.forEach(callback), traverseVisible: () => {} } as unknown as THREE.Object3D;
   }
 
-  function drawLate(scene: THREE.Scene, camera: THREE.Camera) {
-    if (frame % 120 === 0 || compiling) {
-      const bit = 1 << REAL_LATE_LAYER;
-      lateObjects = false;
-      scene.traverse(object => { if (object.layers.mask & bit) lateObjects = true; });
+  /**
+   * The late layer's own scene (critique 2 F2, as the car layer's `ownScene`): the outermost objects on the layer, held
+   * without re-parenting at the world pass's matrices, so a draw walks a handful of objects, not the whole city. It
+   * has no lights: a render on the late layer alone never found any (no light is on that layer), and fog and the
+   * environment are the scene's, so every program and draw is the one the whole scene's render made.
+   */
+  const lateScene = new THREE.Scene();
+  lateScene.matrixWorldAutoUpdate = false;
+  const lateRoots: THREE.Object3D[] = [];
+  let lateOf: THREE.Scene | null = null, lateChildren = -1;
+  function findLate(scene: THREE.Scene) {
+    const bit = 1 << REAL_LATE_LAYER;
+    lateRoots.length = 0; lateOf = scene; lateChildren = scene.children.length;
+    const visit = (object: THREE.Object3D) => {
+      for (const child of object.children) if (child.layers.mask & bit) lateRoots.push(child); else visit(child);
+    };
+    if (scene.layers.mask & bit) lateRoots.push(scene); else visit(scene);
+    lateObjects = lateRoots.length > 0;
+  }
+  /** True when `object` hangs in `scene` with itself and every ancestor visible (three's own walk would reach it). */
+  function shownIn(object: THREE.Object3D, scene: THREE.Scene): boolean {
+    for (let o: THREE.Object3D | null = object; o; o = o.parent) {
+      if (!o.visible) return false;
+      if (o === scene) return true;
     }
+    return false;
+  }
+  function drawLate(scene: THREE.Scene, camera: THREE.Camera) {
+    // Found again every two seconds, and at once when the scene gains or loses a child (every late object hangs there).
+    if (frame % 120 === 0 || compiling || lateOf !== scene || lateChildren !== scene.children.length) findLate(scene);
     if (!lateObjects) return;
+    // Preparation renders the whole scene, as before (its warm-up compiles what the frame draws).
+    const own = !compiling && pipelineOptions.lateScene > 0 && !lateRoots.includes(scene);
+    if (own) {
+      for (const object of lateRoots) if (shownIn(object, scene)) lateScene.children.push(object);
+      if (lateScene.children.length === 0) return;
+      lateScene.fog = scene.fog; lateScene.environment = scene.environment;
+      lateScene.environmentIntensity = scene.environmentIntensity; lateScene.environmentRotation.copy(scene.environmentRotation);
+    }
+    const target = own ? lateScene : scene;
     const mask = camera.layers.mask, background = scene.background;
     camera.layers.set(REAL_LATE_LAYER);
     scene.background = null;
     try {
       renderer.setRenderTarget(lit);
-      renderer.render(scene, camera);
-    } finally { camera.layers.mask = mask; scene.background = background; }
+      renderer.render(target, camera);
+    } finally {
+      camera.layers.mask = mask; scene.background = background;
+      lateScene.children.length = 0; lateScene.fog = null; lateScene.environment = null;
+    }
   }
 
   function draw(scene: THREE.Scene, camera: THREE.Camera, time: number) {
