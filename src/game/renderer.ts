@@ -97,7 +97,9 @@ export class RaceRenderer {
       const player = state.cars[options.playerSlot]!;
       this.#wind = environment.wind;
       this.ctx.drawImage(world.renderArcade(state, options, time), 0, 0, this.width, this.height);
-      if (environment.rain > 0) this.#weather(state, time, environment);
+      // The real picture's rain falls in the world (three/real/rain.ts), lit by the lamps behind it. Only here, where the
+      // world draws: the 2D compatibility renderer below keeps its rain whatever picture was asked for (review 3 #11).
+      if (environment.rain > 0) { if (!isRealPicture()) this.#weather(state, time, environment); }
       // Hakone's winter night snows; Nikko's Sakura Pass blows with petals.
       else if (!options.storySummer && state.trackId !== 1) drawAtmosphere(this.ctx, this.canvas, this.width, this.height, state.trackId === 0 ? 'snow' : 'blossom',
         this.#reducedMotion.matches ? 0 : time, environment.wind);
@@ -504,8 +506,6 @@ export class RaceRenderer {
   }
   #weather(state: RaceState, time: number, weather: Readonly<TrackEnvironment>): void {
     const ctx = this.ctx, w = this.width, h = this.height, rain = weather.rain > 0;
-    // The real picture's rain falls in the world (three/real/rain.ts), lit by the lamps behind it.
-    if (rain && isRealPicture()) return;
     // Atmospheric particles are presentation only; track traction and wind forces
     // are supplied by the native generated simulator, never this render clock.
     // Over a pixel-art frame the same particles become whole art cells in
