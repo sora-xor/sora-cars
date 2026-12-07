@@ -200,3 +200,12 @@ test('an instant change ends a fade the level did not cross; frame() alone advan
   assert.equal(second.options.giBounce, 0, 'the fade ended and the stage is off');
   assert.ok(other.state().lastWindow!.at > 15000, 'windows are still judged');
 });
+
+test('the MSAA step asks the pass to restart its history with the new sample count; nothing else does', () => {
+  const base = fakePass(), calls: [object, boolean | undefined][] = [];
+  const pass = { ...(base.pass as unknown as Record<string, unknown>), configure: (next: object, reset?: boolean) => { calls.push([next, reset]); } };
+  const race = createRaceGovernor(pass as unknown as PixelArtPass);
+  race.force(1);
+  race.force(null);
+  assert.deepEqual(calls, [[{ sceneSamples: 0 }, true], [{ sceneSamples: 4 }, true]]);
+});

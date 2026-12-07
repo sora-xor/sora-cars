@@ -148,7 +148,12 @@ export interface PixelArtPass {
   prepare(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): Promise<void>;
   /** Same contract as CinematicPass.render: physical output pixels; caller owns the camera. */
   render(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number): void;
-  configure(options: Partial<PixelArtOptions>): void;
+  /**
+   * `resetHistory`: a new sample count also restarts the surfaces' colour history and the accumulation (the frame
+   * governor's MSAA step: the held foliage, palette and glint decisions were made from the old coverage). Without it a
+   * sample swap keeps them, as ?pixelBench=msaa's paired swaps always did.
+   */
+  configure(options: Partial<PixelArtOptions>, resetHistory?: boolean): void;
   /**
    * Keep the scene targets for these sample counts (and the current one) once
    * made, resized with the grid: `configure({ sceneSamples })` between them
@@ -585,7 +590,7 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
         restoreRendererState();
       }
     },
-    configure(options) {
+    configure(options, resetHistory = false) {
       if (disposed) return;
       const oldBounce = settings.giBounce, oldAmbient = settings.giAmbient, oldSamples = targets.scene.samples;
       const oldFineWidth = resolveWetFineWidth(settings), oldGrain = settings.wetFineGrain, oldRoadGlow = settings.wetRoadGlow > 0;
@@ -602,8 +607,9 @@ export function createPixelArtPass(renderer: THREE.WebGLRenderer): PixelArtPass 
       }
       applySettings();
       const fineWidth = resolveWetFineWidth(settings);
-      // A new sample count changes the material coverage the held foliage, palette and glint decisions were made from.
-      if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient) || targets.scene.samples !== oldSamples
+      // A new sample count changes the material coverage the held foliage, palette and glint decisions were made from
+      // (reset when the caller asks: the governor's step, not a benchmark's paired swaps).
+      if (settings.giBounce !== oldBounce || (settings.giBounce > 0 && settings.giAmbient !== oldAmbient) || (resetHistory && targets.scene.samples !== oldSamples)
           || fineWidth !== oldFineWidth || (fineWidth > 0 && oldGrain !== settings.wetFineGrain) || (settings.wetRoadGlow > 0) !== oldRoadGlow) {
         surfaces.resetColourHistory();
         accumulate.reset();

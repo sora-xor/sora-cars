@@ -46,9 +46,9 @@ function optionStep(pass: PixelArtPass, id: string, change: string, reduced: Par
       if (on && !saved) {
         const now = pass.options();
         saved = Object.fromEntries(Object.keys(reduced).map(key => [key, now[key as keyof PixelArtOptions]])) as Partial<PixelArtOptions>;
-        pass.configure(reduced);
+        pass.configure(reduced, true);
       } else if (!on && saved) {
-        pass.configure(saved);
+        pass.configure(saved, true);
         saved = null;
       }
     },
