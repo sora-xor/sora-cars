@@ -214,19 +214,40 @@ test('source trees that draw nothing leave the scene walks between hideSources a
   assert.equal(batch.holdsOnlySources(plain.group), true);
   assert.equal(batch.holdsOnlySources(lit.group), false);
   batch.hideSources();
-  assert.deepEqual([plain.group.visible, lit.group.visible, hidden.group.visible], [false, true, false]);
+  // What a tree holds leaves the walks; the tree's own visibility stays scenery placement's.
+  assert.deepEqual([plain.mesh.visible, lit.mesh.visible, hidden.mesh.visible], [false, true, true]);
+  assert.deepEqual([plain.group.visible, lit.group.visible, hidden.group.visible], [true, true, false]);
   batch.hideSources();
   batch.showSources();
-  assert.deepEqual([plain.group.visible, lit.group.visible, hidden.group.visible], [true, true, false],
+  assert.deepEqual([plain.mesh.visible, lit.mesh.visible, hidden.mesh.visible], [true, true, true],
     'restores only what it hid, once, however often it was asked');
   batch.hideSources();
   f.update(batch);
-  assert.equal(plain.group.visible, true, 'the next update restores them first');
+  assert.equal(plain.mesh.visible, true, 'the next update restores them first');
   batch.hideSources();
   batch.setEnabled(false);
-  assert.equal(plain.group.visible, true, 'switching the batch off restores them');
+  assert.equal(plain.mesh.visible, true, 'switching the batch off restores them');
   assert.equal(batch.holdsOnlySources(plain.group), false, 'and their meshes draw again');
   batch.hideSources();
-  assert.equal(plain.group.visible, true);
+  assert.equal(plain.mesh.visible, true);
+  batch.dispose();
+});
+
+test('a frame lost between hideSources and showSources leaves scenery placement in charge of every tree', () => {
+  // Review of dec 8: the probe update threw after hideSources, so nothing restored the trees; the next frame's
+  // placeScenery hid tree a on purpose and re-evaluated b from its visibility, then update() showed both again.
+  const f = fixture(), a = f.tree(-2, -10), b = f.tree(2, -10);
+  const batch = new TreeBatch([a.group, b.group]); f.scene.add(batch.group);
+  f.update(batch);
+  assert.equal(count(batch), 2);
+  batch.hideSources();
+  // The frame is lost: no showSources. The next frame places the scenery before the batch updates.
+  a.group.visible = false;
+  b.group.visible = b.group.visible && true;
+  f.update(batch);
+  assert.equal(a.group.visible, false, 'placement hid a');
+  assert.equal(b.group.visible, true, 'placement kept b');
+  assert.equal(count(batch), 1, 'one tree drawn');
+  assert.equal(count(batch, true), 1, 'one tree in the shadow map');
   batch.dispose();
 });
