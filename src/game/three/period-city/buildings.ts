@@ -7,6 +7,8 @@ import { boxIndex, COMMON_VERTICAL_SIGNS, fasciaTitle, lanternIndex, NEON_COUNTS
 import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-signs';
 import { poolBays, poolKerb, poolRuns, shopPool, shopPools, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
+import { isRealPicture } from '../graphics';
+import { REAL_VENDING_FRONTS, realTilePrint } from '../real/city';
 import { suiteRuns, suiteSeed, windowSuites } from './window-suites';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
@@ -545,6 +547,13 @@ function boxSign(x: Context, px: number, y: number, word?: string): void {
 function vending(x: Context, px: number, facing = -1): void {
   const { b, random } = x;
   b.colour.copy(colour(random, BODY)); b.box('metal', px - .5, px + .5, 0, 1.83, -.75 * -facing - .02, -.02, 'b');
+  if (isRealPicture()) {
+    // Round 26, the real picture: the machine's front is a photographed 1986 drink machine (real/city.ts), lit as a side wall.
+    const front = REAL_VENDING_FRONTS[(hashInts(x.lot.seed, Math.round(px * 10), 26) >>> 0) % REAL_VENDING_FRONTS.length]!;
+    b.print = realTilePrint('vending-row', ...front); b.colour.setRGB(2, 1, 0);
+    b.front('shop', px - .49, px + .49, .02, 1.81, -.78);
+    return;
+  }
   b.colour.set('#e9f1ff'); b.front('lamp', px - .42, px + .42, .95, 1.7, -.78);
   b.colour.set('#ff9a6a'); b.front('lamp', px - .42, px + .42, .78, .88, -.78);
 }
