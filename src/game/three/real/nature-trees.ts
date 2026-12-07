@@ -561,6 +561,75 @@ ${WORLD_GLSL}
   return materials;
 }
 
+/**
+ * The period city's flora in the real picture (`period-city/flora.ts`: the old capitals' maples, sugi, pines, willows,
+ * susuki and grass tufts): the mountain atlas's photographs in place of the painted cells (flora.ts remaps each card to
+ * its photographed cell). A maple takes the photographed colour its instance tint names (crimson, scarlet, orange, gold;
+ * a green one the oak's leaves), at the tint's brightness, so the photograph's own colour is never tinted twice; grass
+ * and susuki keep the tint (the autumn routes' straw).
+ */
+const FLORA_CELL_GLSL = /* glsl */ `
+  {
+    #ifdef USE_BATCHING_COLOR
+      vec3 natureTint = getBatchingColor( getIndirectIndex( gl_DrawID ) ).rgb;
+    #else
+      vec3 natureTint = vec3(1.);
+    #endif
+    float natureTop = max(max(natureTint.r, natureTint.g), max(natureTint.b, 1e-3));
+    if (vMapUv.y > .5 && vMapUv.y < .75) {
+      float natureU = fract(vMapUv.x * 4.), natureRatio = natureTint.g / max(natureTint.r, 1e-3);
+      if (natureTint.g > natureTint.r) vMapUv = vec2((2. + step(.5, fract(vMapUv.x * 2.)) + natureU) * .25, vMapUv.y - .25);
+      else vMapUv.x = ((natureRatio < .1 ? 0. : natureRatio < .22 ? 1. : natureRatio < .4 ? 2. : 3.) + natureU) * .25;
+    }
+    natureFloraTint = vMapUv.y < .25 ? natureTint / natureTop : vec3(1.);
+    natureFloraTint *= clamp(natureTop / .9, .45, 1.1);
+  }`;
+let floraShared: { foliage: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial } | null = null;
+/** The flora's photographed foliage and its shadow material (real picture). */
+export function realFloraMaterials(): { foliage: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial } {
+  if (floraShared) return floraShared;
+  const { foliage: crowns } = natureMaterials('mountain');
+  const map = crowns.map!, normalMap = crowns.normalMap!;
+  const foliage = new THREE.MeshStandardMaterial({ map, normalMap, normalScale: new THREE.Vector2(.7, .7), vertexColors: true, alphaTest: .5,
+    side: THREE.DoubleSide, roughness: .66, metalness: 0 });
+  foliage.name = 'r26-flora-crown';
+  foliage.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, natureUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <color_vertex>', `vec3 natureFloraTint;\n${FLORA_CELL_GLSL}\n#include <color_vertex>
+  #ifdef USE_BATCHING_COLOR
+    vColor.rgb = color * natureFloraTint;
+  #endif`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <alphatest_fragment>', alphaGlsl('mountain'))
+      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1. - .25 * natureWet;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);');
+  };
+  foliage.customProgramCacheKey = () => 'r26-flora-crown-v1';
+  decorateRealGloss(foliage, '.12 * natureWet * natureWetSheen');
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: .5, side: THREE.DoubleSide });
+  depth.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, natureUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <uv_vertex>', `#include <uv_vertex>\nvec3 natureFloraTint;\n${FLORA_CELL_GLSL}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}`)
+      .replace('#include <alphatest_fragment>', alphaGlsl('mountain'));
+  };
+  depth.customProgramCacheKey = () => 'r26-flora-crown-depth-v1';
+  return floraShared = { foliage, depth };
+}
+
+/** The mountain atlas's cell (row, column) with a 2-texel inset (no bleeding; corners classify unambiguously). */
+export function realFloraCell(row: number, column: number): readonly [number, number, number, number] {
+  const [u0, v0, u1, v1] = atlasCell(row, column), e = 2 / 2048;
+  return [u0 + e, v0 + e, u1 - e, v1 - e];
+}
+
 /** The bark every tree shares: the generated bark tile, tinted per species by vertex colour. */
 function barkMaterials(barkMap: THREE.Texture, barkNormal: THREE.Texture) {
   const bark = new THREE.MeshStandardMaterial({ map: barkMap, normalMap: barkNormal, normalScale: new THREE.Vector2(1.2, 1.2), vertexColors: true,
