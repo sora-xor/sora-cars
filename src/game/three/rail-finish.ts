@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { REAL_GROUND_GLSL, shareRealGroundUniforms } from './real/road-glsl';
+import { decorateRealGloss } from './real/gloss';
 
 /**
  * The guard rail's W-beam by daylight (finish pass, round twenty-two). As dark, mostly metallic steel the beam took
@@ -69,7 +70,7 @@ export function decorateRealRail(material: THREE.MeshStandardMaterial): void {
       #endif
       soraRailWorld = (modelMatrix * soraRailAt).xyz;
       soraRailLocal = transformed;`);
-    shader.fragmentShader = REAL_GROUND_GLSL + 'varying vec3 soraRailWorld;\nvarying vec3 soraRailLocal;\nfloat soraRealGloss = 0.;\n'
+    shader.fragmentShader = REAL_GROUND_GLSL + 'varying vec3 soraRailWorld;\nvarying vec3 soraRailLocal;\nfloat soraRailGloss = 0.;\n'
       + shader.fragmentShader.replace('#include <lights_physical_fragment>', /* glsl */ `
       {
         vec3 rW = soraRailWorld;
@@ -85,11 +86,11 @@ export function decorateRealRail(material: THREE.MeshStandardMaterial): void {
         float rDry = mix(.36 + .12 * rSpangle, .78, rRust);
         // A film on the faces that look up, beads (still glossy, broken) on the rest.
         roughnessFactor = mix(rDry, mix(.32, .14, rUp), smoothstep(.3, .8, rWet));
-        soraRealGloss = .45 * (1. - roughnessFactor) * rUp;
+        soraRailGloss = .45 * (1. - roughnessFactor) * rUp;
       }
-      #include <lights_physical_fragment>`)
-      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.a = 1. - clamp(soraRealGloss, 0., 1.);');
+      #include <lights_physical_fragment>`);
   };
   material.customProgramCacheKey = () => `${baseKey()}:sora-real-rail-v1`;
   material.needsUpdate = true;
+  decorateRealGloss(material, 'soraRailGloss');
 }

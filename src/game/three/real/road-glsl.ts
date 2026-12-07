@@ -23,12 +23,6 @@ export const realGroundUniforms = {
   soraRealWet: { value: 0 },
   soraRealRippleGain: { value: 1 },
   soraRealPuddleGain: { value: 1 },
-  /**
-   * Rule F2 (one resolve of reflected energy): 1 (the default) while PIPELINE resolves the wet film's reflection (SSR
-   * blended with its fallback by confidence), so the ground drops its own probe reflection in proportion to its gloss;
-   * 0 gives the material its own probe reflection back (a pipeline without reflections, A/B captures).
-   */
-  soraRealSsrOn: { value: 1 },
 };
 
 /** Shares the ground uniforms with a program (call from its onBeforeCompile). */
@@ -42,7 +36,6 @@ uniform float soraRealRain;
 uniform float soraRealWet;
 uniform float soraRealRippleGain;
 uniform float soraRealPuddleGain;
-uniform float soraRealSsrOn;
 
 float soraRGHash(vec2 p) {
   vec3 h = fract(vec3(p.xyx) * .1031);
@@ -110,10 +103,31 @@ vec2 soraRealUndulationSlope(vec2 xz, float footprint) {
   return g;
 }
 
+/** The world-anchored basin field (0-1, low ground high) that standing water fills; metres-scale, stationary. */
+float soraRealBasin(vec2 xz) {
+  return .55 * soraRGNoise(xz / 5.5) + .3 * soraRGNoise(xz / 1.9 + 7.3) + .15 * soraRGNoise(xz / .6 - 4.1);
+}
+
+/** The water level the basin field is filled to (lower: more standing water), from wetness, rain and the option. */
+float soraRealWaterLevel() {
+  return mix(1.2, .66, smoothstep(.45, 1., soraRealWet)) - .04 * soraRealRain + .45 * (1. - soraRealPuddleGain);
+}
+
 /** World-XZ slope a reflection ray should take on wet ground; gloss is the HDR alpha's 1 - a. */
 vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) {
   float pooled = smoothstep(.86, .93, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
   vec3 rings = soraRealRipples(world.xz, footprint);
   return rings.xy * (pooled + .2 * film) + soraRealUndulationSlope(world.xz, footprint) * film;
+}
+
+/**
+ * PIPELINE's two-argument form (real/ground-detail.ts): a reflection ray has no road coordinates or gloss, so the
+ * standing water is estimated from the world-anchored basin field alone (the material adds wheel tracks and gutter).
+ */
+vec2 soraRealGroundSlope(vec3 world, float footprint) {
+  float level = soraRealWaterLevel();
+  float pooled = smoothstep(level, level + .035, .62 * soraRealBasin(world.xz) + .12);
+  float film = smoothstep(.28, .7, soraRealWet);
+  return soraRealGroundSlope(world, footprint, mix(mix(.2, .8, film), .95, pooled));
 }
 `;

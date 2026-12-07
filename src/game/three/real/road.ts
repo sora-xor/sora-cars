@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { ManagedTextureLoader } from '../asset-texture-loader';
 import { realOptions } from './options';
 import { REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from './road-glsl';
+import { decorateRealGloss, realSsrOn } from './gloss';
+import { setRealGroundSlope } from './ground-detail';
 
 /**
  * The real picture's ground (round 26, ROAD): wet asphalt that reads as a photograph, physically based so PIPELINE's
@@ -29,8 +31,12 @@ export const REAL_ROAD_DEFAULTS = {
   wetBias: 0,
   /** 1 draws the ground's gloss (the HDR alpha's 1 - a) as a false colour (red: gloss², green: gloss), for checking the water mask. */
   debugGloss: 0,
-  /** Rule F2: 1 while PIPELINE resolves the film's reflection (the ground adds no probe reflection of its own); 0 for A/B. */
-  ssrOn: 1,
+  /**
+   * This branch's preview of rule F2 while the stub pass draws: 1 sets PIPELINE's `realSsrOn` each frame (the ground
+   * drops its probe reflection by its gloss, as with PIPELINE's reflections running); 0 leaves it to the pass.
+   * PIPELINE's pass sets `realSsrOn` itself during render, after this, so the option never overrides it.
+   */
+  ssrPreview: 1,
 };
 export type RealRoadOptions = typeof REAL_ROAD_DEFAULTS;
 
@@ -58,6 +64,7 @@ function roadDecals() {
 let options: RealRoadOptions | null = null;
 /** The road area's live options (registered once per page, on first use). */
 export function realRoadOptions(): RealRoadOptions {
+  if (!options) setRealGroundSlope(REAL_GROUND_GLSL, realGroundUniforms);
   return options ??= realOptions('road', { ...REAL_ROAD_DEFAULTS }, values => {
     realGroundUniforms.soraRealPuddleGain.value = values.puddles;
     realGroundUniforms.soraRealRippleGain.value = values.ripples;
@@ -65,7 +72,7 @@ export function realRoadOptions(): RealRoadOptions {
     asphaltUniforms.soraRealAlbedo.value = values.albedo;
     asphaltUniforms.soraRealFilmF0.value = values.filmF0;
     debugUniform.soraRealDebugGloss.value = values.debugGloss;
-    realGroundUniforms.soraRealSsrOn.value = values.ssrOn;
+
   });
 }
 
@@ -100,6 +107,7 @@ export function updateRealGround(wetness: number, rain: number, time: number): v
   realGroundUniforms.soraRealRain.value = clamp(rain);
   // Wrapped well before float precision suffers; ring cells re-seed per period, so the wrap is invisible.
   realGroundUniforms.soraRealTime.value = Number.isFinite(time) ? time % 4096 : 0;
+  if (o.ssrPreview > 0) realSsrOn.value = 1;
 }
 
 /** Chains a decorator onto a material's existing hooks and cache key. */
@@ -121,9 +129,8 @@ function replace(source: string, anchor: string, text: string, where: 'before' |
   return source.replace(anchor, where === 'before' ? `${text}\n${anchor}` : `${anchor}\n${text}`);
 }
 
-/** The HDR alpha: 1 - gloss (PIPELINE's contract). Written last, after every other decorator's alpha. */
-const GLOSS_OUT = 'gl_FragColor.a = 1. - clamp(soraRealGloss, 0., 1.);\n'
-  + 'if (soraRealDebugGloss > .5) gl_FragColor.rgb = vec3(.25 * soraRealGloss * soraRealGloss, .25 * soraRealGloss, 0.);';
+/** The gloss as a false colour (option debugGloss). PIPELINE's decorateRealGloss writes the HDR alpha itself. */
+const GLOSS_DEBUG = 'if (soraRealDebugGloss > .5) gl_FragColor.rgb = vec3(.25 * soraRealGroundGloss * soraRealGroundGloss, .25 * soraRealGroundGloss, 0.);';
 
 const ASPHALT_FRAGMENT = /* glsl */ `
 uniform highp sampler2D soraRealCrossings;
@@ -146,7 +153,7 @@ uniform float soraRealFilm;
 uniform float soraRealAlbedo;
 uniform float soraRealFilmF0;
 uniform float soraRealDebugGloss;
-float soraRealGloss = 0.;
+float soraRealGroundGloss = 0.;
 float soraRealWetCover = 0.;
 `;
 
@@ -216,9 +223,9 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
 
       // Water: a film where wet, standing water where the ground is low (basins, wheel tracks, the gutter).
       float sWet = soraRealWet * soraRealFilm;
-      float sBasin = .55 * soraRGNoise(sW.xz / 5.5) + .3 * soraRGNoise(sW.xz / 1.9 + 7.3) + .15 * soraRGNoise(sW.xz / .6 - 4.1);
+      float sBasin = soraRealBasin(sW.xz);
       float sLow = .62 * sBasin + .26 * sRut + .42 * sGutter - .1 * (1. - sAcross / max(sHalf, 1.)) + .08 * (.75 - sScanRough);
-      float sLevel = mix(1.2, .66, smoothstep(.45, 1., sWet)) - .04 * soraRealRain + .45 * (1. - soraRealPuddleGain);
+      float sLevel = soraRealWaterLevel() + .54 * (smoothstep(.45, 1., soraRealWet) - smoothstep(.45, 1., sWet));
       float sPool = smoothstep(sLevel, sLevel + .035, sLow) * step(.01, sWet);
       float sDamp = soraRGNoise(sW.xz / 3.1 + 9.2);
       float sFilm = smoothstep(.28, .7, sWet + .3 * (sDamp - .5));
@@ -339,7 +346,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
 
       roughnessFactor = sRough;
       metalnessFactor = sMetal;
-      soraRealGloss = (1. - sRough) * (1. - .6 * sMetal);
+      soraRealGroundGloss = (1. - sRough) * (1. - .6 * sMetal);
       diffuseColor.rgb = sAlbedo;
 
       // Normal: the scan's aggregate, flattened under water, plus the film's undulations and the rings.
@@ -354,12 +361,12 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
     fragment = replace(fragment, '#include <lights_fragment_begin>', /* glsl */ `
       material.specularColor = vec3(mix(.04, soraRealFilmF0, soraRealWetCover));
       material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);`, 'before', 'real asphalt');
-    // Rule F2: where PIPELINE resolves the film's reflection, the material does not add its own probe reflection.
-    fragment = replace(fragment, '#include <lights_fragment_end>',
-      'reflectedLight.indirectSpecular *= 1. - soraRealSsrOn * clamp(soraRealGloss, 0., 1.);', 'after', 'real asphalt');
-    fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_OUT, 'after', 'real asphalt');
+    fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_DEBUG, 'after', 'real asphalt');
     shader.vertexShader = vertex; shader.fragmentShader = fragment;
   });
+  // PIPELINE's helper (last): the HDR alpha's 1 - gloss, and rule F2 (the probe reflection steps aside by the gloss
+  // while its reflections run).
+  decorateRealGloss(material, 'soraRealGroundGloss');
 }
 
 /** How a non-asphalt ground surface takes the water (its own roughness and porosity). */
@@ -395,7 +402,7 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
         soraRealCoverPosition = instanceMatrix * soraRealCoverPosition;
       #endif
       soraRealCoverWorld = (modelMatrix * soraRealCoverPosition).xyz;`, 'after', 'real cover');
-    fragment = REAL_GROUND_GLSL + 'varying vec3 soraRealCoverWorld;\nuniform float soraRealDebugGloss;\nfloat soraRealGloss = 0.;\nfloat soraRealWetCover = 0.;\n' + fragment;
+    fragment = REAL_GROUND_GLSL + 'varying vec3 soraRealCoverWorld;\nuniform float soraRealDebugGloss;\nfloat soraRealGroundGloss = 0.;\nfloat soraRealWetCover = 0.;\n' + fragment;
     fragment = replace(fragment, '#include <lights_physical_fragment>', /* glsl */ `
     {
       vec3 cW = soraRealCoverWorld;
@@ -408,7 +415,7 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
       // Risers and vertical faces darken a little in rain (splash), never mirror.
       diffuseColor.rgb *= ${(cover.albedo ?? 1).toFixed(3)} * mix(1., ${cover.darken.toFixed(3)}, cFilm) * (1. - .12 * soraRealWet * (1. - cUp));
       roughnessFactor = mix(${cover.dry.toFixed(3)}, ${cover.wet.toFixed(3)}, cFilm);
-      soraRealGloss = (1. - roughnessFactor) * cUp;
+      soraRealGroundGloss = (1. - roughnessFactor) * cUp;
       vec2 cSlope = soraRealUndulationSlope(cW.xz, cFoot) * .6 * cFilm + soraRealRipples(cW.xz, cFoot).xy * .15 * cFilm;
       vec3 cN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
       cN = normalize(mix(cN, cGeo, .5 * cFilm));
@@ -419,11 +426,10 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
     fragment = replace(fragment, '#include <lights_fragment_begin>', /* glsl */ `
       material.specularColor = vec3(mix(.04, .02, soraRealWetCover));
       material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);`, 'before', 'real cover');
-    fragment = replace(fragment, '#include <lights_fragment_end>',
-      'reflectedLight.indirectSpecular *= 1. - soraRealSsrOn * clamp(soraRealGloss, 0., 1.);', 'after', 'real cover');
-    fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_OUT, 'after', 'real cover');
+    fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_DEBUG, 'after', 'real cover');
     shader.vertexShader = vertex; shader.fragmentShader = fragment;
   });
+  decorateRealGloss(material, 'soraRealGroundGloss');
 }
 
 /** The road's covers by kind (concrete gutter, granite kerb and concrete flags). */

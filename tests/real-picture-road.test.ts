@@ -5,6 +5,8 @@ import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, REAL_ROAD_DEFAULTS
 import { REAL_GROUND_GLSL, realGroundUniforms, shareRealGroundUniforms } from '../src/game/three/real/road-glsl';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 import { StreetPoolField } from '../src/game/three/street-pools';
+import { realGlossFragment } from '../src/game/three/real/gloss';
+import { realGroundSlope } from '../src/game/three/real/ground-detail';
 import { decorateRoadFinish } from '../src/game/three/road-finish';
 
 const renderer = {} as THREE.WebGLRenderer;
@@ -14,7 +16,7 @@ function program() {
 }
 const count = (source: string, text: string) => source.split(text).length - 1;
 
-test('the real asphalt composes after the road finish and writes 1 - gloss last', () => {
+test('the real asphalt composes after the road finish and hands its gloss to PIPELINE\'s helper', () => {
   const arm = new THREE.Texture();
   const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture(), normalMap: new THREE.Texture(), roughnessMap: arm, aoMap: arm, metalnessMap: arm });
   const finish = decorateRoadFinish(material);
@@ -27,15 +29,17 @@ test('the real asphalt composes after the road finish and writes 1 - gloss last'
   const f = shader.fragmentShader, v = shader.vertexShader;
   for (const chunk of ['map_fragment', 'normal_fragment_maps', 'roughnessmap_fragment', 'lights_physical_fragment', 'lights_fragment_begin',
     'lights_fragment_end', 'opaque_fragment', 'dithering_fragment']) assert.equal(count(f, `#include <${chunk}>`), 1, chunk);
-  // The road finish's metadata alpha comes first; the real picture's gloss overrides it at the very end.
-  const finishAlpha = f.indexOf('gl_FragColor.a = .875;'), gloss = f.indexOf('gl_FragColor.a = 1. - clamp(soraRealGloss, 0., 1.);');
+  // decorateRealGloss is a no-op outside the real picture (as here); applied to this source it writes the gloss after
+  // the road finish's metadata alpha, and the variable names do not collide.
+  const composed = realGlossFragment(f, 'soraRealGroundGloss');
+  const finishAlpha = composed.indexOf('gl_FragColor.a = .875;'), gloss = composed.indexOf('gl_FragColor.a = 1.0 - soraRealGloss;');
   assert.ok(finishAlpha > 0 && gloss > finishAlpha, 'gloss alpha is written after every other alpha');
-  assert.ok(gloss > f.indexOf('#include <dithering_fragment>'));
+  assert.equal(count(composed, 'float soraRealGloss'), 1);
+  assert.equal(count(composed, 'uniform float soraRealSsrOn'), 1);
+  assert.equal(count(f, 'gl_FragColor.a = 1.'), 0, 'the asphalt itself leaves the alpha to the helper');
   // The ground state is set before the physical material reads it.
   assert.ok(f.indexOf('roughnessFactor = sRough;') < f.indexOf('#include <lights_physical_fragment>'));
   assert.ok(f.indexOf('material.specularColor = vec3(mix(.04, soraRealFilmF0') < f.indexOf('#include <lights_fragment_begin>'));
-  // Rule F2: the probe reflection steps aside where PIPELINE resolves the film's reflection.
-  assert.ok(f.includes('reflectedLight.indirectSpecular *= 1. - soraRealSsrOn'));
   // Road space and the scan at its authored 3 m.
   assert.ok(v.includes('attribute float roadWidth;') && v.includes('soraRealRoad = vec3(uv * 6.'));
   assert.ok(v.includes('uv.y * 2.'), 'the 3 m scan along a 6 m ribbon UV');
@@ -50,7 +54,7 @@ test('ground covers wet only what faces up and keep their own film roughness', (
   const shader = program(); material.onBeforeCompile(shader, renderer);
   assert.ok(shader.fragmentShader.includes('float cUp = smoothstep(.55, .85, cGeo.y);'));
   assert.ok(shader.fragmentShader.includes(`roughnessFactor = mix(${REAL_COVERS.kerb.dry.toFixed(3)}, ${REAL_COVERS.kerb.wet.toFixed(3)}, cFilm);`));
-  assert.ok(shader.fragmentShader.includes('soraRealGloss = (1. - roughnessFactor) * cUp;'));
+  assert.ok(shader.fragmentShader.includes('soraRealGroundGloss = (1. - roughnessFactor) * cUp;'));
   assert.ok(material.customProgramCacheKey().includes('sora-real-cover-kerb'));
   for (const cover of Object.values(REAL_COVERS)) {
     assert.ok(cover.wet < cover.dry, `${cover.key}: a film is smoother than the dry surface`);
@@ -89,7 +93,12 @@ test('the shared reflection GLSL exposes the slope PIPELINE bends its rays by', 
   assert.deepEqual(uniforms.sort(), Object.keys(realGroundUniforms).sort());
   const shader = { uniforms: {} as Record<string, THREE.IUniform> };
   shareRealGroundUniforms(shader);
-  assert.equal(shader.uniforms.soraRealSsrOn, realGroundUniforms.soraRealSsrOn);
+  assert.equal(shader.uniforms.soraRealWet, realGroundUniforms.soraRealWet);
+  // Registered with PIPELINE's reflection pass (two-argument form) when the road's options are first used.
+  realRoadOptions();
+  assert.equal(realGroundSlope().glsl, REAL_GROUND_GLSL);
+  assert.ok(/vec2 soraRealGroundSlope\(vec3 world, float footprint\) \{/.test(REAL_GROUND_GLSL));
+  assert.equal(realGroundSlope().uniforms, realGroundUniforms);
 });
 
 test('street pools keep their pixel and clean programs outside the real picture', () => {
