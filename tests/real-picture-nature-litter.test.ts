@@ -45,16 +45,18 @@ test('real picture: fallen leaves lie dull, curled at the rim, wet and glossy in
   setPicture('pixel');
 });
 
-test('real picture: blossom petals take more of a lamp among them and the street\'s bounce light; bark takes a wet sheen', async () => {
+test('real picture: blossom petals are nearly white, glow beside a lamp and take the street\'s bounce light; bark takes a wet sheen', async () => {
   setPicture('real');
   const { natureMaterials } = await import('../src/game/three/real/nature-trees');
   const blossom = compile(natureMaterials('blossom').foliage), street = compile(natureMaterials('street').foliage);
   // The petals' define switches the lamp lobe's facing and density (vertex) and their sky light (fragment).
-  assert.ok((natureMaterials('blossom').foliage.customProgramCacheKey()).includes('sora-world-gi-r26-blossom'));
-  assert.ok(!(natureMaterials('street').foliage.customProgramCacheKey()).includes('world-gi'));
+  assert.ok(blossom.uniforms.soraGiFill && blossom.uniforms.natureBlossomLamp, 'the petals read the world\'s fill and their own gains');
+  assert.ok(!street.uniforms.soraGiFill);
+  assert.match(blossom.fragmentShader, /vNatureLamp \* natureBlossomLamp/);
+  assert.match(blossom.fragmentShader, /natureBlossomAlbedo/);
   for (const s of [blossom, street]) assert.match(s.vertexShader, /exp\(-1\.4 \* path\)/);
   assert.match(blossom.fragmentShader, /soraGiFill/);
-  assert.doesNotMatch(street.fragmentShader, /soraGiFill/);
+  // (the street crowns carry the petals' code only inside #ifdef NATURE_PETALS, and bind no fill)
   // By day the outer leaves glow against the sun.
   assert.match(street.fragmentShader, /directionalLights\[0\]\.direction/);
   const bark = compile(natureMaterials('street').bark);
