@@ -264,7 +264,7 @@ void main() {
 `;
 }
 
-/** One level of the vertical-only blur pyramid: half the rows, a 4-row tent down and a narrow 3-column tent across. */
+/** One level of the vertical-only blur pyramid (level k: H / 2^k rows, a blur of about 2^k trace rows): half the rows, a 4-row tent down and a narrow 3-column tent across. */
 export const STRETCH_FRAGMENT = /* glsl */ `
 uniform sampler2D source;
 uniform vec2 sourceTexel;
@@ -289,16 +289,14 @@ void main() {
  * The reflections onto the wet receivers at output size (level picked from the film roughness and distance), plus the
  * combined world/car depth for the late layer's depth test.
  */
-export function reflectComposeFragment(carLayerGlsl: string): string {
+export function reflectComposeFragment(carLayerGlsl: string, levels: number): string {
+  const samplers = Array.from({ length: levels }, (_, i) => `uniform sampler2D level${i + 1};`).join('\n');
+  const picks = Array.from({ length: levels - 1 }, (_, i) => `  if (i == ${i + 1}) return textureLod(level${i + 1}, uv, 0.0);`).join('\n');
   return COMMON + carLayerGlsl + /* glsl */ `
 uniform sampler2D composed;
 uniform sampler2D worldDepth;
 uniform sampler2D level0;
-uniform sampler2D level1;
-uniform sampler2D level2;
-uniform sampler2D level3;
-uniform sampler2D level4;
-uniform sampler2D level5;
+${samplers}
 uniform vec4 worldRect;
 uniform vec2 projection;
 uniform vec2 traceSize;
@@ -307,11 +305,8 @@ uniform float reflections;
 uniform float stretch;
 out vec4 fragColor;
 vec4 levelAt(int i, vec2 uv) {
-  if (i == 1) return textureLod(level1, uv, 0.0);
-  if (i == 2) return textureLod(level2, uv, 0.0);
-  if (i == 3) return textureLod(level3, uv, 0.0);
-  if (i == 4) return textureLod(level4, uv, 0.0);
-  return textureLod(level5, uv, 0.0);
+${picks}
+  return textureLod(level${levels}, uv, 0.0);
 }
 void main() {
   vec4 base = textureLod(composed, vUv, 0.0);
@@ -328,8 +323,8 @@ void main() {
     // the receiver to what it mirrors (own.a), relative to the eye's distance; the pyramid only stretches it down
     // the screen (grazing wet road), widening it a little across.
     float r = mix(0.40, 0.08, gloss);
-    float major = clamp(stretch * 2.0 * r * r * focalPx * own.a / (worldZ + own.a), 1.0, 32.0);
-    float level = clamp(log2(major), 0.0, 4.999);
+    float major = clamp(stretch * 2.0 * r * r * focalPx * own.a / (worldZ + own.a), 1.0, ${2 ** levels}.0);
+    float level = clamp(log2(major), 0.0, ${levels - 1}.999);
     int lo = int(floor(level));
     vec4 a = lo == 0 ? vec4(own.rgb, 1.0) : levelAt(lo, vUv);
     vec4 b = levelAt(lo + 1, vUv);

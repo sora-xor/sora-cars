@@ -66,7 +66,8 @@ export const pipelineOptions = realOptions('pipeline', {
 });
 
 const BLOOM_LEVELS = 6;
-const STRETCH_LEVELS = 5;
+/** Vertical reflection blur pyramid: H/2 .. H/128 of the ½-res trace, streaks up to ~128 trace rows (a wet road's lamp columns). */
+const STRETCH_LEVELS = 7;
 const SKY_DISTANCE_SHARE = 0.98;
 
 function halfFloatRenderable(renderer: THREE.WebGLRenderer): boolean {
@@ -160,7 +161,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     level0: { value: reflected.texture },
     ...Object.fromEntries(stretched.map((target, i) => [`level${i + 1}`, { value: target.texture }])),
   };
-  const reflectCompose = fullscreenMaterial('SORA real reflection composite', reflectComposeFragment(carModule.CAR_LAYER_GLSL), reflectComposeUniforms);
+  const reflectCompose = fullscreenMaterial('SORA real reflection composite', reflectComposeFragment(carModule.CAR_LAYER_GLSL, STRETCH_LEVELS), reflectComposeUniforms);
   // Writes the combined world/car depth for the late layer's depth test (GL writes depth only with the test on).
   reflectCompose.depthTest = true; reflectCompose.depthWrite = true; reflectCompose.depthFunc = THREE.AlwaysDepth;
   const bloomDownMaterial = fullscreenMaterial('SORA real bloom down', BLOOM_DOWN_FRAGMENT, {
