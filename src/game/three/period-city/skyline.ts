@@ -4,7 +4,7 @@ import { CityMeshBuilder } from './geometry';
 import { ARCADE_ROADS, arcadeFramePoint } from '../../arcade-geography';
 import { hashInts, seeded } from './layout';
 import { isRealPicture } from '../graphics';
-import { realSkyline } from '../real/city';
+import { realSkyline, realSkylineAir } from '../real/city';
 
 /**
  * Real 1986 towers seen over the city: Tokyo Tower with its decks and the
@@ -298,6 +298,7 @@ export class PeriodSkyline {
   constructor(origin: { readonly lat: number; readonly lon: number } | null, distant: readonly PeriodDistant[] = []) {
     this.group.name = 'SORA period skyline (1986 landmarks)';
     this.silhouette.name = 'period-skyline-silhouettes'; this.lights.name = 'period-skyline-lights';
+    realSkylineAir(this.silhouette, isRealPicture()); // Compiled fogged from the course's warm-up on.
     const east = origin ? 111320 * Math.cos(origin.lat * Math.PI / 180) : 0;
     const items: PeriodDistant[] = [...(origin ? LANDMARKS.map(landmark => ({ build: landmark.build,
       x: -(landmark.lon - origin.lon) * east, z: (landmark.lat - origin.lat) * METRES_PER_DEGREE_NORTH })) : []), ...distant];
@@ -330,6 +331,7 @@ export class PeriodSkyline {
     this.lights.color.setScalar(THREE.MathUtils.lerp(1, .12, THREE.MathUtils.smoothstep(daylight, .45, 1))
       * THREE.MathUtils.lerp(1, skylineWindowGain.value, THREE.MathUtils.smoothstep(daylight, .1, .3)));
     if (isRealPicture()) realSkyline(this.silhouette.color, this.lights.color, daylight);
+    realSkylineAir(this.silhouette, isRealPicture());
     this.land?.update(daylight);
     for (const tower of this.towers) {
       const dx = tower.x - camera.x, dz = tower.z - camera.z, distance = Math.hypot(dx, dz);
