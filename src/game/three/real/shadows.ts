@@ -61,19 +61,27 @@ function shown(object: THREE.Object3D, scene: THREE.Object3D): boolean {
 }
 
 /**
- * What the static map holds, as one number: the static casters shown and casting (an instanced mesh by its count). It
- * changes when one is added, removed, shown, hidden, turned to cast or not, or an instanced batch is refilled to a new
- * count (exported for tests).
+ * What the static map holds, as one number: the static casters shown and casting, an instanced batch by its count and
+ * its instance matrices' version, every caster by its place (to 1/64 m). It changes when one is added, removed, shown,
+ * hidden, turned to cast or not, moved, or an instanced batch is refilled, to another count or the same one (exported
+ * for tests). Review 2 #7: the former sum of counts missed a refill to the same count and two changes that cancelled
+ * (LIGHT: at Tokyo about 7 of 600 frames left the static map stale until the light's next step). A hash, not a sum;
+ * `hash * 31` stays under 2^36 after the modulus, so every step is exact in doubles. It only stays still between the
+ * key's steps because LIGHT's trees hold their shadow instances between them (07c96c66): a batch rewritten every frame
+ * would redraw the map every frame.
  */
 export function staticCasterSignature(casters: readonly THREE.Object3D[], scene: THREE.Object3D): number {
-  let sum = casters.length * 7919;
+  let hash = casters.length * 7919;
   for (let i = 0; i < casters.length; i++) {
     const object = casters[i]!;
     if (!object.castShadow || !shown(object, scene)) continue;
-    const count = (object as THREE.InstancedMesh).isInstancedMesh ? (object as THREE.InstancedMesh).count : 0;
-    sum += (i + 1) * (count + 1);
+    const instanced = (object as THREE.InstancedMesh).isInstancedMesh ? object as THREE.InstancedMesh : null;
+    const count = instanced ? instanced.count : 0, version = instanced ? instanced.instanceMatrix.version : 0;
+    const e = object.matrixWorld.elements;
+    hash = (hash * 31 + (i + 1) * (count + 1) + version * 7 + Math.round(e[12]! * 64) * 11 + Math.round(e[13]! * 64) * 13
+      + Math.round(e[14]! * 64) * 17) % 2147483647;
   }
-  return sum;
+  return hash;
 }
 
 /**
@@ -118,6 +126,12 @@ export function createStaticShadowCache(renderer: THREE.WebGLRenderer) {
   quad.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
   quad.frustumCulled = false; quad.matrixAutoUpdate = false;
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  // A restored WebGL context gives the caches new, empty textures (round 26 review 2 #1: read as depth 0, merged, they
+  // put the whole scene in the key's shadow until the light's frame moved): forgotten, each static light is due again.
+  // Only dropped: their GL objects went with the lost context (deleting them on the new one is an invalid operation).
+  const forget = () => targets.clear();
+  const canvas = renderer.domElement as HTMLCanvasElement | undefined;
+  canvas?.addEventListener?.('webglcontextrestored', forget);
 
   function target(light: THREE.Light): THREE.WebGLRenderTarget {
     const shadow = (light as CastingLight).shadow!, extents = shadow.getFrameExtents();
@@ -173,6 +187,7 @@ export function createStaticShadowCache(renderer: THREE.WebGLRenderer) {
       } finally { renderer.autoClear = autoClear; renderer.setRenderTarget(previous); }
     },
     dispose(): void {
+      canvas?.removeEventListener?.('webglcontextrestored', forget);
       for (const cache of targets.values()) { cache.depthTexture?.dispose(); cache.dispose(); }
       targets.clear(); quad.geometry.dispose(); merge.dispose();
     },

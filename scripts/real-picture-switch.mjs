@@ -16,15 +16,25 @@
 //
 // --mode proof [--chains 'real=pixel,real,clean,real;pixel=real,pixel;clean=real,clean'] [--expect real=-1,...]: per
 //   chain a fresh page load of its start picture, a rebuilt world of it, then each switch followed by a rebuilt world
-//   of the destination; every page draws the first page's frozen race state. Fails (exit code 1) unless the switched
-//   and rebuilt worlds have the draw calls and triangles of the fresh load of their picture and its program count
-//   plus the --expect difference, and each switched world's frame equals the rebuilt one after it at threshold 12
-//   (0.00% of pixels changed by more than 12 of 255; two rebuilt worlds already differ below it). Pixels against the
-//   fresh load are reported, not asserted: a fresh page's world carries the live race's history (the pixel picture's
-//   known floor: 8.67% of pixels by more than 12). The default --expect, one program fewer than a fresh load for every
-//   picture: a fresh page compiles the painted plaster's source program once before ArchitectureAmbient's bake
-//   (fetched and checked on the first load) puts its clone in place; later worlds find the bake loaded and never use
-//   the source (the frozen frames' draws are equal).
+//   of the destination; every page draws the first page's frozen race state. A picture may carry a mood,
+//   picture@chapter (the scene's chapter scale, 0 = the story's start, 1 = its end): the switch also moves the story
+//   there, e.g. --scene tokyo:0:0.25 --chains 'pixel@0=real,pixel@1;pixel@1=' (Tokyo's moat, night -> real -> dawn,
+//   against a page that only ever drew pixel at dawn). Fails (exit code 1) unless:
+//   - the switched and rebuilt worlds have the draw calls and triangles of the fresh load of their picture and mood,
+//     and its program count plus the --expect difference;
+//   - every program they link compiles a shader text the fresh load compiles (hashed; the lines that differ and both
+//     texts are written to <scene>-sources/): a world built after another family's must not inherit its shader edits;
+//   - each switched world's frame equals the rebuilt one after it, and every world's frame equals the rebuilt world of
+//     a page that started in its picture and mood (its "own page"), at threshold 12 (0.00% of pixels changed by more
+//     than 12 of 255; two newly built worlds already differ below it);
+//   - every material of a world binds the uniform values (those its program reads) its twin binds in that own page's
+//     world: state a switch carries over that the frame does not show (review 2 #2's moat water) fails here.
+//   Pixels against the fresh load are reported, not asserted: a fresh page's world carries the live race's history
+//   (the pixel picture's known floor: 8.67% of pixels by more than 12). The default --expect, one program fewer than a
+//   fresh load for every picture: a fresh page compiles the painted plaster's source program once before
+//   ArchitectureAmbient's bake (fetched and checked on the first load) puts its clone in place; later worlds find the
+//   bake loaded and never use the source (the frozen frames' draws are equal). Where the live drive passes more of the
+//   city than the frozen frame shows, the fresh page keeps more programs (tokyo:0:0.25: 3, --expect pixel=-3,clean=-3).
 //
 // In every mode but mask, each capture also fails the run on a shader compile or link error logged since the previous
 // capture, an unlinked program in the renderer, a draw with an unlinked program, or an undrawn mesh (shown, on the
@@ -63,6 +73,19 @@ async function openRace(browser, picture, mask) {
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   await page.addInitScript(() => performance.setResourceTimingBufferSize(100000));
+  // The shader text of every program, for the proof's program-source check (three deletes a program's shaders once it
+  // is linked, so their source cannot be read back afterwards).
+  if (cfg.mode === 'proof') await page.addInitScript(() => {
+    const sources = new WeakMap(), attached = new WeakMap();
+    const proto = WebGL2RenderingContext.prototype, shaderSource = proto.shaderSource, attachShader = proto.attachShader;
+    proto.shaderSource = function (shader, source) { sources.set(shader, source); return shaderSource.call(this, shader, source); };
+    proto.attachShader = function (program, shader) {
+      if (!attached.has(program)) attached.set(program, []);
+      attached.get(program).push(shader);
+      return attachShader.call(this, program, shader);
+    };
+    window.__programSource = program => (attached.get(program) ?? []).map(shader => sources.get(shader) ?? '').join('\n// ---- next shader ----\n');
+  });
   if (mask.length) await page.addInitScript(hidden => {
     const hide = new Set(hidden);
     for (const proto of [WebGL2RenderingContext.prototype, WebGLRenderingContext.prototype]) {
@@ -114,17 +137,19 @@ async function freeze(page, given = null) {
     const track = bundle.track, own = structuredClone(text.street.fullStreetState);
     const shift = Math.round(scene.lap * track.lengthMm) - own.cars[text.playerSlot].progressMm;
     for (const car of own.cars) car.progressMm += shift;
-    let tick = 0;
-    while (tick < 20000 && streetPresentation(track, tick).dawn < scene.chapter) tick += 3;
-    own.tick = tick;
+    // The race moment of a share of the route's story (scene.chapter, 0 = its first chapter's start): its mood.
+    const tickOf = chapter => { let tick = 0; while (tick < 20000 && streetPresentation(track, tick).dawn < chapter) tick += 3; return tick; };
+    own.tick = tickOf(scene.chapter);
     const state = given ? structuredClone(given) : own;
     const options = { playerSlot: text.playerSlot, names: text.names, controls: 1, hud: false, objects: bundle.objects, rain: 0 };
-    const time = state.tick / 30;
+    let time = state.tick / 30;
     const ready = () => ['sceneryAsset', 'carAsset', 'understoryAsset', 'lightingAsset', 'groundAsset', 'shaderAsset'].every(key => canvas.dataset[key] === 'detailed');
     // Each draw asks for the canvas's world: after a picture change across real / not real that is a fresh one.
     const draw = () => getRaceWorld(canvas).renderStreet(track, state, options, time);
     window.__switch = {
-      async capture(picture) {
+      async capture(picture, chapter = null) {
+        // A mood change (proof chains' picture@chapter): the same moment of the race, another time of the story.
+        if (chapter !== null) { state.tick = tickOf(chapter); time = state.tick / 30; }
         // 'rebuild': a fresh world of the same picture (the null for a switch: a new world's own start-up history).
         if (picture === 'rebuild') { const current = getRaceWorld(canvas); current.realPicture = !current.realPicture; }
         else if (picture) graphics.setPicture(picture);
@@ -218,6 +243,16 @@ async function freeze(page, given = null) {
         // Every material's program key and live uniform values (a digest per material, for diffing a switched world
         // against a fresh load of the same picture: shared state left behind shows up here).
         const hash = text => { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return (h >>> 0).toString(36); };
+        // Every program's linked shader text (proof mode), hashed: a world built after another family's visit must
+        // compile the text a fresh load compiles. The texts stay in the page (window.__switchSources) for the report.
+        window.__switchSources ??= new Map();
+        const sourceHashes = window.__programSource ? (info.programs ?? []).map(program => {
+          const text = window.__programSource(program.program), key = `${hash(text)}-${text.length.toString(36)}`;
+          window.__switchSources.set(key, text);
+          // Its program key too: three's key is made of the material's parameters, not the text, so a global chunk edit
+          // keeps the key and changes the text (the fresh load's program of the same key is the one to compare with).
+          return [program.name || '(unnamed)', key, hash(program.cacheKey ?? '')];
+        }).sort((a, b) => a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : null;
         const valueText = value => {
           if (value === null || value === undefined) return String(value);
           if (typeof value === 'number') return value.toFixed(5);
@@ -245,8 +280,12 @@ async function freeze(page, given = null) {
             const own = ['color', 'emissive', 'roughness', 'metalness', 'envMapIntensity', 'opacity', 'alphaTest', 'transparent', 'visible', 'side']
               .map(name => `${name}=${valueText(material[name])}`);
             const raw = window.__switchRaw && window.__switchRaw.test(material.name) ? parts : undefined;
+            // The uniforms its program reads (a value the program never reads, as a fog uniform with no fog, draws nothing).
+            const active = props.currentProgram?.getUniforms ? Object.keys(props.currentProgram.getUniforms().map ?? {}) : null;
+            const live = active ? parts.filter(part => active.includes(part.slice(0, part.indexOf('=')))) : null;
             digests.set(material, { name: `${material.type} ${material.name || '(unnamed)'}`, key: hash(key), keyText: raw ? key : undefined, uniforms: hash(parts.join(';')), raw,
-              own: hash(own.join(';')), parts: Object.fromEntries(parts.map(part => [part.slice(0, part.indexOf('=')), hash(part)])) });
+              own: hash(own.join(';')), parts: Object.fromEntries(parts.map(part => [part.slice(0, part.indexOf('=')), hash(part)])),
+              live: live ? Object.fromEntries(live.map(part => [part.slice(0, part.indexOf('=')), hash(part)])) : null });
           }
         });
         // The pixel-art pass's intermediate views of this frame (--views <names>), art resolution, for locating a difference.
@@ -260,7 +299,7 @@ async function freeze(page, given = null) {
           realDecorated: [...decorated].map(([name, marks]) => `${name}: ${marks}`).sort(),
           programs: info.programs?.length ?? null, calls, triangles,
           programNames: (info.programs ?? []).map(program => program.name).sort(),
-          programKeys: (info.programs ?? []).map(program => [program.name, program.cacheKey]),
+          programKeys: (info.programs ?? []).map(program => [program.name, program.cacheKey]), sourceHashes,
           perDraw: Object.fromEntries([...perDraw].sort()),
           check: { unlinkedPrograms, drawnBroken: [...broken].map(([name, n]) => `${name} ×${n}`), undrawn: [...undrawn].map(([name, n]) => `${name} ×${n}`),
             drawnObjects: drawn.size, inView, undrawnCandidates: candidates },
@@ -302,6 +341,45 @@ function pixelDiff(a, b) {
   }
   const n = a.data.length / 4;
   return { changedPct: +(100 * changed / n).toFixed(2), over12Pct: +(100 * over12 / n).toFixed(2), max, mean: +(sum / n).toFixed(3) };
+}
+
+/** Programs ([name, source key]) of `a` whose source no program of `b` has (a multiset difference both ways, by source). */
+function sourceDiff(a, b) {
+  const count = new Map();
+  for (const [, key] of a) count.set(key, (count.get(key) ?? 0) + 1);
+  for (const [, key] of b) count.set(key, (count.get(key) ?? 0) - 1);
+  const take = (list, sign) => { const left = new Map(count); return list.filter(([, key]) => { const n = left.get(key) * sign; if (n > 0) { left.set(key, left.get(key) - sign); return true; } return false; }); };
+  return { extra: take(a, 1), missing: take(b, -1) };
+}
+
+/**
+ * Materials of world `a` whose read uniforms hold other values than their twin's in world `b` (twins: same name and
+ * program key, paired by equal values first). Materials in one world only are left to the draw and program counts.
+ */
+function uniformDiff(a = [], b = []) {
+  const group = list => { const m = new Map(); for (const d of list) { if (!d.live) continue; const k = `${d.name}|${d.key}`; if (!m.has(k)) m.set(k, []); m.get(k).push(d); } return m; };
+  const A = group(a), B = group(b), out = [];
+  const text = d => JSON.stringify(Object.entries(d.live).sort());
+  for (const [k, list] of A) {
+    const left = [...(B.get(k) ?? [])];
+    if (!left.length) continue;
+    const unpaired = [];
+    for (const d of list) { const i = left.findIndex(e => text(e) === text(d)); if (i >= 0) left.splice(i, 1); else unpaired.push(d); }
+    for (const d of unpaired) {
+      if (!left.length) break;
+      const differs = e => Object.keys({ ...d.live, ...e.live }).filter(name => d.live[name] !== e.live[name]);
+      const twin = left.reduce((best, e) => differs(e).length < differs(best).length ? e : best);
+      out.push({ material: d.name, uniforms: differs(twin) });
+      left.splice(left.indexOf(twin), 1);
+    }
+  }
+  return out;
+}
+
+/** The first lines of one shader text that the other lacks (for locating a source difference). */
+function linesOnly(a = '', b = '') {
+  const other = new Set((b ?? '').split('\n'));
+  return (a ?? '').split('\n').filter(line => line.trim() && !other.has(line)).slice(0, 6).map(line => line.slice(0, 160));
 }
 
 /** Program names present in one list and not the other (a multiset difference both ways). */
@@ -379,84 +457,131 @@ try {
     } finally { await page.close(); }
   } else if (cfg.mode === 'proof') {
     // Per chain "<start>=<to>,...": a fresh page load of <start> (step 0, also every picture's fresh reference), then a
-    // rebuilt world of it, then each switch followed by a rebuilt world of its destination in the same page.
+    // rebuilt world of it, then each switch followed by a rebuilt world of its destination in the same page. A picture
+    // may carry a mood, picture@chapter (scene.chapter's scale): the switch also moves the story to that chapter.
+    const point = text => { const [picture, chapter] = text.split('@'); return { picture, chapter: chapter === undefined ? +scene.chapter : +chapter }; };
+    const named = (picture, chapter) => chapter === +scene.chapter ? picture : `${picture}@${chapter}`;
     const chains = cfg.chains.split(';').filter(Boolean).map(entry => {
       const [start, to = ''] = entry.split('=');
-      return { start, to: to.split(',').filter(Boolean) };
+      return { start: point(start), to: to.split(',').filter(Boolean).map(point) };
     });
     const expect = Object.fromEntries(cfg.expect.split(',').filter(Boolean).map(entry => entry.split('=')).map(([picture, delta]) => [picture, +delta]));
-    const records = [];
+    const records = [], sourceTexts = new Map();
     // The live drive before the freeze need not leave every page's race at the same moment (the cars' places and
     // lamps): the first page's frozen state is drawn in every page.
     let frozen = null;
     for (const chain of chains) {
-      const { page, errors, status } = await openRace(browser, chain.start, []);
+      const name = named(chain.start.picture, chain.start.chapter);
+      const { page, errors, status } = await openRace(browser, chain.start.picture, []);
       try {
-        if (status.status !== 'ready') { violations.push(`${chain.start} page: scene failed: ${status.message}`); continue; }
+        if (status.status !== 'ready') { violations.push(`${name} page: scene failed: ${status.message}`); continue; }
         await drive(page);
         const own = await freeze(page, frozen);
-        if (frozen) console.log(JSON.stringify({ chain: chain.start, ownFrozenStateEqualsFirst: JSON.stringify(own) === JSON.stringify(frozen) }));
+        if (frozen) console.log(JSON.stringify({ chain: name, ownFrozenStateEqualsFirst: JSON.stringify(own) === JSON.stringify(frozen) }));
         frozen ??= own;
-        let seen = 0, current = chain.start;
-        for (const [i, step] of [null, 'rebuild', ...chain.to.flatMap(picture => [picture, 'rebuild'])].entries()) {
-          const shot = await page.evaluate(picture => window.__switch.capture(picture), step);
-          const kind = step === null ? 'fresh' : step === 'rebuild' ? 'rebuild' : 'switch', from = current;
-          if (kind === 'switch') current = step;
-          const label = kind === 'fresh' ? `startup ${current}` : kind === 'rebuild' ? `rebuild ${current}` : `${from} → ${current}`;
-          const file = `${tag}-${chain.start}-${i}-${kind}-${current}.png`;
+        let seen = 0, current = chain.start.picture, chapter = chain.start.chapter;
+        const steps = [{ picture: null, chapter }, { picture: 'rebuild', chapter: null }, ...chain.to.flatMap(to => [to, { picture: 'rebuild', chapter: null }])];
+        for (const [i, step] of steps.entries()) {
+          const shot = await page.evaluate(([picture, chapter]) => window.__switch.capture(picture, chapter), [step.picture, step.chapter]);
+          const kind = step.picture === null ? 'fresh' : step.picture === 'rebuild' ? 'rebuild' : 'switch', from = named(current, chapter);
+          if (kind === 'switch') { current = step.picture; chapter = step.chapter; }
+          const at = named(current, chapter);
+          const label = kind === 'fresh' ? `startup ${at}` : kind === 'rebuild' ? `rebuild ${at}` : `${from} → ${at}`;
+          const file = `${tag}-${name.replace('@', '_at_')}-${i}-${kind}-${at.replace('@', '_at_')}.png`;
           const bytes = Buffer.from(shot.url.split(',')[1], 'base64');
           await writeFile(`${out}/${file}`, bytes);
           await writeFile(`${out}/${file.replace(/\.png$/, '.materials.json')}`, JSON.stringify({ materials: shot.materials, pixelOptions: shot.pixelOptions,
-            realOptions: shot.realOptions, programKeys: shot.programKeys, perDraw: shot.perDraw }));
-          const where = `${chain.start} page, step ${i} (${label})`;
+            realOptions: shot.realOptions, programKeys: shot.programKeys, sourceHashes: shot.sourceHashes, perDraw: shot.perDraw }));
+          // The shader texts not seen before (for the report of a program-source difference).
+          const unseen = [...new Set((shot.sourceHashes ?? []).map(([, key]) => key).filter(key => !sourceTexts.has(key)))];
+          if (unseen.length) (await page.evaluate(keys => keys.map(key => window.__switchSources.get(key)), unseen)).forEach((text, k) => sourceTexts.set(unseen[k], text));
+          const where = `${name} page, step ${i} (${label})`;
           const check = checkStep(where, shot, errors.slice(seen));
           seen = errors.length;
           // The race must draw the picture it was switched to (a picture it cannot draw falls back silently).
           if (shot.picture !== current) violations.push(`${where}: draws ${shot.picture}, not ${current}`);
-          const record = { chain: chain.start, step: i, kind, from, picture: current, label, file, style: shot.style, drawn: shot.picture,
-            calls: shot.calls, triangles: shot.triangles, programs: shot.programs, programNames: shot.programNames, png: PNG.sync.read(bytes), check,
+          const record = { chain: name, step: i, kind, from, picture: current, chapter, at, label, file, style: shot.style, drawn: shot.picture,
+            calls: shot.calls, triangles: shot.triangles, programs: shot.programs, programNames: shot.programNames, sourceHashes: shot.sourceHashes, materials: shot.materials,
+            png: PNG.sync.read(bytes), check,
             waits: shot.waits, settled: shot.settled, draws: shot.draws, settleMs: shot.settleMs, realDecorated: shot.realDecorated, errors: errors.slice(seen - check.shaderErrors - check.otherErrors, seen).map(text => text.slice(0, 300)) };
           records.push(record);
-          console.log(JSON.stringify({ ...record, png: undefined, programNames: undefined }));
+          console.log(JSON.stringify({ ...record, png: undefined, programNames: undefined, sourceHashes: undefined, materials: undefined }));
         }
       } finally { await page.close(); }
     }
-    // Against a fresh page load of the destination (step 0 of its own chain): equal draw calls and triangles for the
-    // frozen frame and equal programs (or the stated --expect difference); the pixels against the fresh load
-    // and against the rebuilt world that follows in the same page.
+    // Against a fresh page load of the destination (step 0 of its own chain, same picture and mood): equal draw calls
+    // and triangles for the frozen frame and equal programs (or the stated --expect difference). Pixels: against the
+    // fresh load (reported), against the rebuilt world that follows in the same page, and against the rebuilt world of
+    // the destination's own page (a page that never drew another family: state a switch carries over shows there).
     const table = [];
     for (const [n, record] of records.entries()) {
-      const fresh = records.find(other => other.kind === 'fresh' && other.picture === record.picture);
+      const fresh = records.find(other => other.kind === 'fresh' && other.at === record.at);
+      const home = records.find(other => other.kind === 'rebuild' && other.step === 1 && other.at === record.at);
       const rebuilt = record.kind === 'switch' ? records[n + 1] : null;
-      const row = { label: record.label, chain: record.chain, step: record.step, picture: record.picture, ...record.check,
+      const row = { label: record.label, chain: record.chain, step: record.step, picture: record.picture, at: record.at, ...record.check,
         calls: record.calls, triangles: record.triangles, programs: record.programs };
       if (fresh && fresh !== record) {
         const programDelta = record.programs - fresh.programs, allowed = expect[record.picture] ?? 0;
         Object.assign(row, { freshCalls: fresh.calls, freshTriangles: fresh.triangles, freshPrograms: fresh.programs, programDelta,
           programNamesVsFresh: nameDiff(record.programNames, fresh.programNames), pixelsVsFresh: pixelDiff(record.png, fresh.png) });
-        const where = `${record.chain} page, step ${record.step} (${record.label}) against a fresh ${record.picture} load`;
+        const where = `${record.chain} page, step ${record.step} (${record.label}) against a fresh ${record.at} load`;
         if (record.calls !== fresh.calls) violations.push(`${where}: ${record.calls} draw calls, fresh ${fresh.calls}`);
         if (record.triangles !== fresh.triangles) violations.push(`${where}: ${record.triangles} triangles, fresh ${fresh.triangles}`);
         if (programDelta !== allowed) violations.push(`${where}: ${record.programs} programs, fresh ${fresh.programs} (expected difference ${allowed}): ${JSON.stringify(row.programNamesVsFresh)}`);
+        // Program sources: every program of this world must compile a shader text the fresh load compiles (a global
+        // shader chunk or library edit left behind by another family's world shows up as programs of new text).
+        if (record.sourceHashes && fresh.sourceHashes) {
+          const diff = sourceDiff(record.sourceHashes, fresh.sourceHashes);
+          row.sourcesVsFresh = { extra: diff.extra.length, missing: diff.missing.length, programs: [...new Set(diff.extra.map(([name]) => name))] };
+          if (diff.extra.length) {
+            await mkdir(`${out}/${tag}-sources`, { recursive: true });
+            row.sourcesVsFresh.examples = [];
+            for (const [name, key] of diff.extra) {
+              const programKey = record.sourceHashes.find(([, k]) => k === key)?.[2];
+              const twin = fresh.sourceHashes.find(([, , other]) => other === programKey) ?? diff.missing.find(([other]) => other === name);
+              for (const k of [key, twin?.[1]].filter(Boolean)) await writeFile(`${out}/${tag}-sources/${k}.glsl`, sourceTexts.get(k) ?? '');
+              if (row.sourcesVsFresh.examples.length < 6) row.sourcesVsFresh.examples.push({ program: name, switched: key, fresh: twin?.[1] ?? null,
+                sameProgramKey: !!twin && twin[2] === programKey,
+                onlySwitched: linesOnly(sourceTexts.get(key), sourceTexts.get(twin?.[1])), onlyFresh: linesOnly(sourceTexts.get(twin?.[1]), sourceTexts.get(key)) });
+            }
+            violations.push(`${where}: ${diff.extra.length} programs compile a shader text no fresh load compiles (${row.sourcesVsFresh.programs.slice(0, 8).join(', ')}); first: ${JSON.stringify(row.sourcesVsFresh.examples[0]).slice(0, 400)}`);
+          }
+        }
       }
-      if (rebuilt && rebuilt.kind === 'rebuild' && rebuilt.picture === record.picture) {
-        Object.assign(row, { pixelsVsRebuilt: pixelDiff(record.png, rebuilt.png), callsVsRebuilt: record.calls - rebuilt.calls,
+      // Two newly built worlds of one picture already differ by a few levels in scattered pixels (clean: about 5% by
+      // at most 1 to 2 levels, and a handful by more than 12), so a newly built world is judged at threshold 12: 0.00%.
+      const judge = (other, what) => {
+        const diff = pixelDiff(record.png, other.png);
+        if (!diff || diff.over12Pct !== 0) violations.push(`${record.chain} page, step ${record.step} (${record.label}) against ${what}: ${diff?.over12Pct}% of pixels differ by more than 12`);
+        return diff;
+      };
+      if (rebuilt && rebuilt.kind === 'rebuild' && rebuilt.at === record.at) {
+        Object.assign(row, { pixelsVsRebuilt: judge(rebuilt, 'the rebuilt world after it'), callsVsRebuilt: record.calls - rebuilt.calls,
           trianglesVsRebuilt: record.triangles - rebuilt.triangles, programsVsRebuilt: record.programs - rebuilt.programs });
-        const where = `${record.chain} page, step ${record.step} (${record.label}) against the rebuilt world after it`;
-        // Two newly built worlds of one picture already differ by a few levels in scattered pixels (clean: about 5%
-        // by at most 1 to 2 levels, and a handful by more than 12), so the switch is judged at threshold 12: 0.00%.
-        if (!row.pixelsVsRebuilt || row.pixelsVsRebuilt.over12Pct !== 0) violations.push(`${where}: ${row.pixelsVsRebuilt?.over12Pct}% of pixels differ by more than 12`);
-        if (row.callsVsRebuilt || row.trianglesVsRebuilt) violations.push(`${where}: draw calls ${row.callsVsRebuilt}, triangles ${row.trianglesVsRebuilt}`);
+        if (row.callsVsRebuilt || row.trianglesVsRebuilt) violations.push(`${record.chain} page, step ${record.step} (${record.label}) against the rebuilt world after it: draw calls ${row.callsVsRebuilt}, triangles ${row.trianglesVsRebuilt}`);
+      }
+      if (home && home !== record && record.kind !== 'fresh') {
+        row.pixelsVsHome = judge(home, `the rebuilt ${record.at} world of a ${record.at} page`);
+        // Uniform values: every material of this world binds the values its twin binds in the home world (the uniforms
+        // its program reads). State a switch carries over that the frozen frame does not show (review 2 #2: the moat
+        // water kept the first world's road ceilings) shows here.
+        const differ = uniformDiff(record.materials, home.materials);
+        row.uniformsVsHome = { materials: differ.length, names: differ.map(entry => `${entry.material}: ${entry.uniforms.join(' ')}`) };
+        if (differ.length) violations.push(`${record.chain} page, step ${record.step} (${record.label}) against the rebuilt ${record.at} world of a ${record.at} page: `
+          + `${differ.length} materials bind other uniform values: ${row.uniformsVsHome.names.slice(0, 6).join('; ').slice(0, 500)}`);
       }
       table.push(row);
     }
     await writeFile(`${out}/${tag}-proof.json`, JSON.stringify({ chains: cfg.chains, expectPrograms: expect, table, violations }, null, 1));
-    console.log('step | shader errors | unlinked | broken draws | undrawn (of shown in view) | calls (fresh) | triangles (fresh) | programs (fresh) | pixels vs fresh | pixels vs rebuilt');
+    console.log('step | shader errors | unlinked | broken draws | undrawn (of shown in view) | calls (fresh) | triangles (fresh) | programs (fresh) | program sources not in the fresh load (fresh ones not here) | pixels vs fresh | pixels vs rebuilt | pixels vs its own page\'s rebuilt | materials with other uniform values than there');
     for (const row of table) {
       console.log([`${row.chain}#${row.step} ${row.label}`, row.shaderErrors, row.unlinkedPrograms, row.drawnBroken, `${row.undrawn} (${row.inView})`,
         `${row.calls} (${row.freshCalls ?? '-'})`, `${row.triangles} (${row.freshTriangles ?? '-'})`, `${row.programs} (${row.freshPrograms ?? '-'})`,
+        row.sourcesVsFresh ? `${row.sourcesVsFresh.extra} (${row.sourcesVsFresh.missing})` : '-',
         row.pixelsVsFresh ? `${row.pixelsVsFresh.changedPct}% (>12: ${row.pixelsVsFresh.over12Pct}%) max ${row.pixelsVsFresh.max}` : '-',
-        row.pixelsVsRebuilt ? `${row.pixelsVsRebuilt.changedPct}% (>12: ${row.pixelsVsRebuilt.over12Pct}%) max ${row.pixelsVsRebuilt.max}` : '-'].join(' | '));
+        row.pixelsVsRebuilt ? `${row.pixelsVsRebuilt.changedPct}% (>12: ${row.pixelsVsRebuilt.over12Pct}%) max ${row.pixelsVsRebuilt.max}` : '-',
+        row.pixelsVsHome ? `${row.pixelsVsHome.changedPct}% (>12: ${row.pixelsVsHome.over12Pct}%) max ${row.pixelsVsHome.max}` : '-',
+        row.uniformsVsHome ? `${row.uniformsVsHome.materials}${row.uniformsVsHome.materials ? ` (${[...new Set(row.uniformsVsHome.names)].slice(0, 3).join('; ').slice(0, 160)})` : ''}` : '-'].join(' | '));
     }
   } else {
     for (const mask of cfg.masks.split(',')) {

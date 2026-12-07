@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
+import { runnerImport } from 'vite';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
 import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, reprojectUv, shadowUnlit } from '../src/game/three/real/pass-math';
 import { realGroundSlope, setRealGroundSlope } from '../src/game/three/real/ground-detail';
 import { REAL_GRADE_GLSL, reflectFragment } from '../src/game/three/real/pipeline-glsl';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost } from '../src/game/three/real/scale';
+import { createFrameTimer } from '../src/game/three/real/frame-timer';
 
 const physical = THREE.ShaderLib.physical.fragmentShader;
 const basic = THREE.ShaderLib.basic.fragmentShader;
@@ -223,4 +226,85 @@ test('grain: the tile is clumped (2-3 px), unit variance per channel, the channe
   let seam = 0, inner = 0;
   for (let y = 0; y < size; y++) { seam += r[y * size + size - 1]! * r[y * size]!; inner += r[y * size + 10]! * r[y * size + 11]!; }
   assert.ok(Math.abs(seam / size - inner / size) < 0.2, `seam ${seam / size} inner ${inner / size}`);
+});
+
+test('a race world that failed to build is built again when the picture family changes (review 2 #5)', async t => {
+  // world.ts loads through Vite (its asset URLs); in node every build fails (no document), as a failed rebuild does in a
+  // browser. Switching from a failed picture family back to one that may build must try again, not keep the null.
+  const { module: { getRaceWorld, setPicture } } = await runnerImport<typeof import('./helpers/race-world-entry')>(
+    fileURLToPath(new URL('./helpers/race-world-entry.ts', import.meta.url)));
+  const warn = t.mock.method(console, 'warn', () => {});
+  const attempts = () => warn.mock.calls.filter(call => String(call.arguments[0]).startsWith('3D renderer unavailable')).length;
+  const canvas = { dataset: {} } as unknown as HTMLCanvasElement;
+  setPicture('real');
+  assert.equal(getRaceWorld(canvas), null);
+  assert.equal(attempts(), 1);
+  assert.equal(canvas.dataset.renderer, 'canvas-compatibility');
+  getRaceWorld(canvas);
+  assert.equal(attempts(), 1, 'the same family: the failure stands (no new build every frame)');
+  setPicture('pixel');
+  getRaceWorld(canvas);
+  assert.equal(attempts(), 2, 'another family: built again');
+  setPicture('clean');
+  getRaceWorld(canvas);
+  assert.equal(attempts(), 2, 'clean is pixel\'s family');
+  setPicture('real');
+  getRaceWorld(canvas);
+  assert.equal(attempts(), 3, 'back to the real picture: built again');
+});
+
+/**
+ * A WebGL2 context's timer queries as a browser keeps them: a query finishes a frame after it ends; a lost context
+ * takes its queries and enabled extensions with it (a dead query never reports a result, the extension's enums are
+ * refused until it is fetched again).
+ */
+function timerContext() {
+  const TIME_ELAPSED_EXT = 0x88bf, GPU_DISJOINT_EXT = 0x8fbb;
+  const state = { generation: 0, enabled: false, frame: 0, active: null as null | { generation: number } };
+  const ended = new Map<object, number>();
+  const gl = {
+    QUERY_RESULT_AVAILABLE: 0x8867, QUERY_RESULT: 0x8866, CURRENT_QUERY: 0x8865,
+    createQuery: () => ({ generation: state.generation }),
+    beginQuery(target: number, query: { generation: number }) { if (target === TIME_ELAPSED_EXT && state.enabled && query.generation === state.generation) state.active = query; },
+    endQuery(target: number) { if (target === TIME_ELAPSED_EXT && state.enabled && state.active) { ended.set(state.active, state.frame); state.active = null; } },
+    getQuery: (target: number) => target === TIME_ELAPSED_EXT && state.enabled ? state.active : null,
+    getQueryParameter(query: { generation: number }, name: number) {
+      if (query.generation !== state.generation || !ended.has(query)) return name === gl.QUERY_RESULT_AVAILABLE ? (query.generation === state.generation ? false : null) : null;
+      return name === gl.QUERY_RESULT_AVAILABLE ? state.frame > ended.get(query)! : 5e6; // 5 ms
+    },
+    getParameter: (name: number) => name === GPU_DISJOINT_EXT && state.enabled ? false : null,
+    deleteQuery(query: object) { ended.delete(query); },
+  };
+  const extension = { TIME_ELAPSED_EXT, GPU_DISJOINT_EXT };
+  const canvas = new EventTarget();
+  const renderer = { getContext: () => gl, domElement: canvas,
+    extensions: { has: (name: string) => name === 'EXT_disjoint_timer_query_webgl2', get: () => { state.enabled = true; return extension; } } };
+  return {
+    renderer: renderer as unknown as THREE.WebGLRenderer, state,
+    lose() { state.generation++; state.enabled = false; state.active = null; canvas.dispatchEvent(new Event('webglcontextlost')); },
+    // Three makes a new extensions object on a restore; the timer's extension is enabled once fetched from it.
+    restore() { renderer.extensions = { ...renderer.extensions }; canvas.dispatchEvent(new Event('webglcontextrestored')); },
+  };
+}
+
+test('GPU frame timer: measures again after a lost and restored context, on frame intervals meanwhile (review 2 #6)', () => {
+  const context = timerContext(), timer = createFrameTimer(context.renderer);
+  const frames = (count: number) => {
+    const times: (number | null)[] = [];
+    for (let i = 0; i < count; i++) { times.push(timer.poll()); timer.begin(); context.state.frame++; timer.end(); }
+    return times;
+  };
+  assert.ok(timer.available);
+  assert.deepEqual(frames(4), [null, null, 5, 5], 'a frame\'s time arrives once its query has finished');
+  // Lost in the middle of a frame, with queries waiting; restored. Its dead queries must not hold the timer up.
+  timer.begin(); context.lose(); timer.end(); context.restore();
+  const after = frames(12);
+  assert.ok(after.slice(2).every(time => time === 5), `measured again after the restore: ${JSON.stringify(after)}`);
+  // While the context is lost there is no timer: the ladder runs on frame intervals.
+  context.lose();
+  assert.equal(timer.available, false);
+  assert.equal(timer.poll(), null);
+  context.restore();
+  assert.ok(timer.available, 'the timer is fetched again from the restored context');
+  timer.dispose();
 });
