@@ -15,11 +15,13 @@
  *   when it is within budget × 1.04. Two slow windows in a row step down one
  *   level; at least `holdMs` passes between two steps down.
  * - Each step down is on probation: the mean of the next two windows must be at
- *   least `minGain` below the mean that caused it. If it is not, the cadence is
- *   set by something the step cannot change (a 50 Hz display, the browser's
- *   battery saver, a busy main thread, or a step that costs nothing in this
- *   light): the step is undone and that cadence becomes the budget until frames
- *   come back within the game's own.
+ *   least `minGain` below the mean that caused it. If it is not, the next step
+ *   is taken at once and judged against the same mean (a step can cost nothing
+ *   in this light: GI by day). If no step helps, the cadence is set by
+ *   something they cannot change (a 50 Hz display, the browser's battery saver,
+ *   a busy main thread): the picture goes back to the last level that helped,
+ *   and that cadence becomes the budget until frames come back within the
+ *   game's own.
  * - After `upAfterMs` of good windows it tries the level above. Two slow
  *   windows in a row before `trialMs` is up roll the trial back, and the wait
  *   before the next trial doubles (up to `backoffMaxMs`); a long pause (a menu,
@@ -87,8 +89,8 @@ export interface GovernorState {
   readonly changedAt: number;
   /** A step up on trial: the level to return to, when it began, and its consecutive slow windows. */
   readonly trial: { readonly from: number; readonly at: number; readonly slow: number } | null;
-  /** The last step down while on probation: the mean interval that caused it and the windows seen since. */
-  readonly probe: { readonly before: number; readonly windows: number; readonly sum: number } | null;
+  /** Steps down on probation: the mean interval that caused the first, the level before it, and the windows seen since the last. */
+  readonly probe: { readonly before: number; readonly from: number; readonly windows: number; readonly sum: number } | null;
   readonly backoff: number;
   readonly nextTrialAt: number;
   /** A learned cadence the levels cannot beat (0: none). */
@@ -130,11 +132,14 @@ export function governWindow(state: GovernorState, window: GovernorWindow, level
   }
 
   if (current.probe) {
+    const { before, from } = current.probe;
     const windows = current.probe.windows + 1, sum = current.probe.sum + window.mean;
     if (windows < tuning.downWindows) return { ...current, probe: { ...current.probe, windows, sum } };
-    if (sum / windows > current.probe.before * (1 - tuning.minGain)) {
-      // The step bought nothing: undo it, and take the cadence that caused it as the budget.
-      return change(current.level - 1, 'step did not help', { capMs: current.probe.before });
+    if (sum / windows > before * (1 - tuning.minGain)) {
+      // No gain yet: a later step may still help (no GI saving by day, a small MSAA saving at night), so take it, judged
+      // against the same mean. With none left, go back to the last level that helped and take that cadence as the budget.
+      if (current.level < levels) return change(current.level + 1, 'trying the next step', { probe: { before, from, windows: 0, sum: 0 } });
+      return change(from, 'steps did not help', { capMs: before });
     }
     current = { ...current, probe: null, reason: 'step helped' };
   }
@@ -142,7 +147,7 @@ export function governWindow(state: GovernorState, window: GovernorWindow, level
   if (slow) {
     const run = current.slow + 1, sum = current.slowSum + window.mean;
     if (run >= tuning.downWindows && at - current.changedAt >= tuning.holdMs && current.level < levels)
-      return change(current.level + 1, 'slow', { probe: { before: sum / run, windows: 0, sum: 0 } });
+      return change(current.level + 1, 'slow', { probe: { before: sum / run, from: current.level, windows: 0, sum: 0 } });
     return { ...current, slow: run, slowSum: sum, goodSince: null };
   }
   const next: GovernorState = { ...current, slow: 0, slowSum: 0 };

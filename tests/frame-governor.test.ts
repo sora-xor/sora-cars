@@ -36,10 +36,12 @@ test('steps down while each step helps, holding between steps, and settles', () 
   assert.ok(reasons.includes('step helped'));
 });
 
-test('a step that does not help is undone at once and its cadence learned (a 50 Hz display)', () => {
-  const { state, levels } = simulate(initialGovernorState(), () => 20, 60, 2);
-  assert.deepEqual(levels.slice(0, 5), [0, 1, 1, 0, 0]);
-  assert.equal(levels.filter(level => level > 0).length, 2, 'two seconds of the reduced picture, once');
+test('when no step helps (a 50 Hz display) the picture goes back at once and the cadence is learned', () => {
+  const { state, levels, reasons } = simulate(initialGovernorState(), () => 20, 60, 2);
+  // Each step is judged over two windows; a failed one takes the next at once.
+  assert.deepEqual(levels.slice(0, 7), [0, 1, 1, 2, 2, 0, 0]);
+  assert.equal(levels.filter(level => level > 0).length, 4, 'four seconds of the reduced picture, once');
+  assert.ok(reasons.includes('steps did not help'));
   assert.equal(state.level, 0);
   assert.equal(state.capMs, 20);
   // When frames come back to 60, the learned cadence is dropped.
@@ -51,14 +53,22 @@ test('jitter around the threshold cannot strand a useless step (18.5, 18.5, 18.3
   const means = [18.5, 18.5, 18.3];
   const { state, levels } = simulate(initialGovernorState(), (_, i) => means[i] ?? 18.5, 120, 2);
   assert.equal(state.level, 0);
-  assert.equal(levels.filter(level => level > 0).length, 2);
+  assert.equal(levels.filter(level => level > 0).length, 4);
+});
+
+test('a step that saves too little to show does not stop the descent: the next one is judged with it', () => {
+  // At night MSAA alone may not show in the intervals while GI does: both stay.
+  const { state, levels } = simulate(initialGovernorState(), byLevel([22, 21.5, 16.7]), 30, 2);
+  assert.deepEqual(levels.slice(0, 6), [0, 1, 1, 2, 2, 2]);
+  assert.equal(state.capMs, 0);
+  assert.ok(levels.slice(4, 14).every(level => level === 2), 'kept while it is needed');
 });
 
 test('a step that helps is kept, and a later one that costs nothing in this light is undone', () => {
   // Level 1 (no MSAA) helps; level 2 (no GI) saves nothing by day.
   const { state, levels, reasons } = simulate(initialGovernorState(), byLevel([22, 19, 19]), 60, 2);
   assert.deepEqual(levels.slice(0, 8), [0, 1, 1, 1, 2, 2, 1, 1]);
-  assert.ok(reasons.includes('step did not help'));
+  assert.ok(reasons.includes('steps did not help'));
   assert.equal(state.capMs, 19);
   // Trials of full quality are rare and short: one 10 s after settling, the next 20 s after that.
   assert.ok(levels.slice(8).filter(level => level === 0).length <= 6);
