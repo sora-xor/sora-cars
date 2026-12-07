@@ -5,6 +5,8 @@ import { shareWorldGiUniforms, worldGi, WORLD_GI_GLSL } from '../world-gi';
 import { SHOP_ROOM_DECLARATIONS, SHOP_ROOM_TRACE, SHOP_ROOM_KINDS } from '../period-city/shop-rooms';
 import { SHOP_TILE_GRID, SHOP_TILES, shopTileIndex } from '../period-city/shop-tiles';
 import type { CityMaterialKey } from '../period-city/geometry';
+import { decorateRealGloss } from './gloss';
+import { realLight } from './light-state';
 import { realOptions } from './options';
 import { RC_COMMON_GLSL, RC_FACADE_GLSL, RC_ROOM_GLSL } from './city-glsl';
 
@@ -58,11 +60,13 @@ export const realCity = realOptions('city', {
   glossOut: 1,
 });
 
-/** Wetness of the facades and rain falling (world.ts, every frame of the real picture). */
-const weather = { value: new THREE.Vector2(0, 0) };
-export function setRealCityWeather(wetness: number, rain: number): void {
-  weather.value.set(THREE.MathUtils.clamp(wetness, 0, 1), THREE.MathUtils.clamp(rain, 0, 1));
-}
+/** Wetness of the facades and rain falling in the picture: LIGHT's frame (real/light-state.ts), read at every upload. */
+const weatherValue = new THREE.Vector2();
+const weather = {
+  get value(): THREE.Vector2 {
+    return weatherValue.set(THREE.MathUtils.clamp(realLight.wet, 0, 1), THREE.MathUtils.clamp(realLight.rain, 0, 1));
+  },
+};
 
 /** The uniforms the period city shares with its materials (materials.ts hands them over). */
 export interface CityUniformSet {
@@ -105,8 +109,8 @@ function syncOptions(): void {
 syncOptions();
 realOptions('city', {}, syncOptions);
 
-const GLOSS_OUT = /* glsl */ `#include <opaque_fragment>
-  if (rcOpt3.w > .5) gl_FragColor.a = 1. - clamp(rcGlossOut, 0., 1.);`;
+/** Each real city material's gloss for the pipeline (PIPELINE's decorateRealGloss; `rcGlossOut` set in its main). */
+export const REAL_CITY_GLOSS = 'rcOpt3.w > .5 ? rcGlossOut : 0.';
 
 const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec2 rcWeather;\n';
 function shareOptions(shader: RealShader): void {
@@ -245,8 +249,7 @@ normal = rcBump(-vViewPosition, normal, vec2(dFdx(rcHeight), dFdy(rcHeight)), fa
     totalEmissiveRadiance += diffuseColor.rgb * cityWindowSpill(vRcSpill.w, kind) * (cityWindowLit(vRcSpill.w, kind) * reach * reach
       * soraGiLevel.z * (kind > 1.5 && kind < 2.5 ? cityWallGi.z : cityWallGi.y) * cityWindows.y * .5);
   }
-}`)
-    .replace('#include <opaque_fragment>', GLOSS_OUT);
+}`);
 }
 
 function realWall(u: CityUniformSet): THREE.MeshStandardMaterial {
@@ -355,8 +358,7 @@ level *= .7 + .5 * fract(rcSeed * 1371.3 + .41);
   metalnessFactor = mix(0., .9, sash);
   roughnessFactor = mix(roughnessFactor, .45, sash);
   rcGlossOut = mix(rcOpt2.x, .15, sash);
-}`)
-    .replace('#include <opaque_fragment>', GLOSS_OUT);
+}`);
 }
 
 function realGlass(u: CityUniformSet, rooms: { texture: THREE.Texture; ready: { value: number } }): THREE.MeshStandardMaterial {
@@ -448,8 +450,7 @@ rcGlossOut = mix(rcOpt2.x, rsTimber > .5 ? .05 : .2, rsFrame);
 diffuseColor.rgb += rsRoom * rcOpt3.z * rsDay * (1. - rsFrame) * (1. - rsFres);`)
     .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = mix(.04, rsTimber > .5 ? .7 : .38, rsFrame); metalnessFactor = mix(0., rsTimber > .5 ? 0. : .9, rsFrame);')
     .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
-totalEmissiveRadiance += rsRadiance * (1. - rsFrame) * (1. - rsFres);`)
-    .replace('#include <opaque_fragment>', GLOSS_OUT);
+totalEmissiveRadiance += rsRadiance * (1. - rsFrame) * (1. - rsFres);`);
 }
 
 function realShop(u: CityUniformSet, url: string, peopleUrl: string | undefined): THREE.MeshStandardMaterial {
@@ -498,8 +499,7 @@ export function realSignShader(shader: RealShader, u: CityUniformSet): void {
   float level = printed ? rcOpt.w : rcOpt.z * tubes;
   totalEmissiveRadiance *= level * rcSigns;
   if (printed) { roughnessFactor = .55; rcGlossOut = .1; }
-}`)
-    .replace('#include <opaque_fragment>', GLOSS_OUT);
+}`);
 }
 
 function realSign(u: CityUniformSet, base: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
@@ -516,8 +516,7 @@ export function realMetalShader(shader: RealShader): void {
   shareOptions(shader);
   shader.fragmentShader = shader.fragmentShader
     .replace('void main() {', `${UNIFORMS_GLSL}\nvoid main() {\n  float rcGlossOut = .12 + .3 * rcWeather.x * rcOpt2.z;`)
-    .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = mix(.45, .18, rcWeather.x * rcOpt2.z);')
-    .replace('#include <opaque_fragment>', GLOSS_OUT);
+    .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = mix(.45, .18, rcWeather.x * rcOpt2.z);');
 }
 
 function realMetal(): THREE.MeshStandardMaterial {
@@ -559,16 +558,14 @@ export function realAwningShader(shader: RealShader): void {
     // Lit from the shop below and behind: the underside and the cloth's lower edge glow, the top less.
     float under = gl_FrontFacing ? .35 : 1.;
     totalEmissiveRadiance += diffuseColor.rgb * clamp(cityNight, 0., 1.) * .3 * under;
-  }`)
-    .replace('#include <opaque_fragment>', GLOSS_OUT);
+  }`);
 }
 
 /** Roof tiles and stone: wet in the rain (gloss into the alpha), otherwise as they were. */
 export function realWetShader(shader: RealShader, dry: number, wet: number): void {
   shareOptions(shader);
   shader.fragmentShader = shader.fragmentShader
-    .replace('void main() {', `${UNIFORMS_GLSL}\nvoid main() {\n  float rcGlossOut = ${dry.toFixed(3)} + ${wet.toFixed(3)} * rcWeather.x * rcOpt2.z;`)
-    .replace('#include <opaque_fragment>', GLOSS_OUT);
+    .replace('void main() {', `${UNIFORMS_GLSL}\nvoid main() {\n  float rcGlossOut = ${dry.toFixed(3)} + ${wet.toFixed(3)} * rcWeather.x * rcOpt2.z;`);
 }
 
 function roomsTexture(url: string): { texture: THREE.Texture; ready: { value: number } } {
@@ -589,11 +586,14 @@ export function realCityMaterials(base: Readonly<Record<CityMaterialKey, THREE.M
   decorate(base.awning, 'real-awning-v1', realAwningShader);
   decorate(base.roof, 'real-wet-v1', shader => realWetShader(shader, .04, .35));
   decorate(base.stone, 'real-wet-v1', shader => realWetShader(shader, .02, .25));
-  return {
+  const real = {
     wall: realWall(u),
     glass: realGlass(u, rooms),
     shop: realShop(u, `${root}${REAL_CITY_ASSETS.shops}`, shopPeopleUrl),
     sign: realSign(u, base.sign as THREE.MeshStandardMaterial),
     metal: realMetal(),
   };
+  // Last, after every other decorator: the pipeline's reflections read each material's gloss from the alpha.
+  for (const material of [...Object.values(real), base.awning, base.roof, base.stone]) decorateRealGloss(material, REAL_CITY_GLOSS);
+  return real;
 }

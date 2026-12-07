@@ -4,9 +4,10 @@ import * as THREE from 'three';
 import { SHOP_TILES, SHOP_TILE_GRID } from '../src/game/three/period-city/shop-tiles';
 import { SHOP_ROOM_KINDS } from '../src/game/three/period-city/shop-rooms';
 import {
-  REAL_CITY_ASSETS, REAL_SHOP_KINDS, realCity, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
+  REAL_CITY_ASSETS, REAL_CITY_GLOSS, REAL_SHOP_KINDS, realAwningShader, realCity, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
   type CityUniformSet, type RealShader,
 } from '../src/game/three/real/city';
+import { realGlossFragment } from '../src/game/three/real/gloss';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 
 const physical = (): RealShader => ({ uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader });
@@ -24,13 +25,17 @@ test('every real material edit lands in three\'s physical program (no silent mis
     ['shop', s => realShopShader(s, uniforms(), null, { value: 0 }), ['RS_KIND[srTile]', 'rsRadiance', 'roughnessFactor = mix(.04']],
     ['sign', s => realSignShader(s, uniforms()), ['tubes = .8', 'vRcWorld = (modelMatrix']],
     ['metal', s => realMetalShader(s), ['roughnessFactor = mix(.45']],
+    ['awning', s => realAwningShader(s), ['rcGlossOut = .05']],
   ];
   for (const [name, edit, markers] of cases) {
     const shader = physical();
     edit(shader);
     for (const marker of markers) assert.ok((shader.vertexShader + shader.fragmentShader).includes(marker), `${name}: ${marker}`);
-    // Every material writes its gloss for the pipeline's reflections.
-    assert.ok(shader.fragmentShader.includes('gl_FragColor.a = 1. - clamp(rcGlossOut, 0., 1.)'), `${name}: gloss out`);
+    // Every material declares its gloss in main, where PIPELINE's decorator reads it after the lights.
+    const main = shader.fragmentShader.indexOf('void main() {'), declared = shader.fragmentShader.indexOf('float rcGlossOut', main);
+    assert.ok(main >= 0 && declared > main && declared < shader.fragmentShader.indexOf('#include <lights_fragment_end>'), `${name}: gloss declared`);
+    const out = realGlossFragment(shader.fragmentShader, REAL_CITY_GLOSS);
+    assert.ok(out.includes(`soraRealGloss = clamp(float(${REAL_CITY_GLOSS})`) && out.includes('gl_FragColor.a = 1.0 - soraRealGloss;'), `${name}: gloss out`);
   }
 });
 
