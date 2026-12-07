@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { createLocalCarReflections } from '../src/game/three/reflections';
 import { setDrawablePictures, setPicture, type Picture } from '../src/game/three/graphics';
 import { realOptions } from '../src/game/three/real/options';
+import { createScaleController } from '../src/game/three/real/scale';
 
 const source = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
 
@@ -83,4 +84,41 @@ test('review 3 #3: the capture schedule is unchanged for the pixel and clean pic
       for (const capture of captures) assert.match(capture, /(\.c){6}\.f$/, `real ${kmh} km/h 60 fps: ${schedule}`);
     }
   } finally { setPicture('pixel'); }
+});
+
+// ---- #7: the frame-interval ladder after successful recoveries ----
+
+test('review 3 #7: a successful probe back to full quality does not lengthen the next recovery', () => {
+  const c = createScaleController();
+  const frame = (interval: number) => c.update(interval, null);
+  const waits: number[] = [];
+  for (let slowdown = 0; slowdown < 6; slowdown++) {
+    // An independent slowdown: dropped frames until the ladder steps down one rung.
+    let frames = 0;
+    while (c.index === 0) { frame(33.3); assert.ok(++frames < 100, 'steps down under dropped frames'); }
+    // Then frames on budget: the ladder probes back to full quality, and the probe holds for 600 frames.
+    frames = 0;
+    while (c.index !== 0) { frame(16.7); assert.ok(++frames < 10_000, 'recovers'); }
+    waits.push(frames);
+    for (let good = 0; good < 600; good++) frame(16.7);
+    assert.equal(c.index, 0);
+  }
+  // The cool-down (12 frames) and the probe wait (120): the same for every recovery, as for the first.
+  assert.deepEqual(waits, Array(6).fill(132), `frames on budget before each recovery: ${waits.join(', ')}`);
+});
+
+test('review 3 #7: a failed probe still doubles the wait; one that holds at full quality keeps it from doubling again', () => {
+  const c = createScaleController({ downFrames: 4, upFrames: 10 });
+  const feed = (frames: number, interval: number) => { for (let i = 0; i < frames; i++) c.update(interval, null); };
+  feed(4, 33.3); assert.equal(c.index, 1);
+  feed(4 + 10, 16.7); assert.equal(c.index, 0, 'probes up after the cool-down and the wait');
+  feed(4 + 4, 33.3); assert.equal(c.index, 1, 'the probe dropped frames: back down');
+  feed(4 + 19, 16.7); assert.equal(c.index, 1, 'the next probe waits twice as long');
+  feed(1, 16.7); assert.equal(c.index, 0);
+  // This probe holds (downFrames x 4 frames on budget at rung zero): a later slowdown starts from the doubled wait
+  // the failure earned, not from a wait doubled again.
+  feed(4 + 16, 16.7);
+  feed(4, 33.3); assert.equal(c.index, 1);
+  feed(4 + 19, 16.7); assert.equal(c.index, 1);
+  feed(1, 16.7); assert.equal(c.index, 0, 'the same wait as before the successful probe');
 });
