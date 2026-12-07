@@ -88,6 +88,16 @@ export async function createDetailedDriver(): Promise<DetailedDriver> {
     bones.set(object.name, object);
     rest.set(object, object.quaternion.clone());
   });
+  // The renderer's scene walks (beauty pass, shadow map, reflection faces) visit every visible object looking for
+  // something to draw. A bone draws nothing, and the skin reads only its world matrix, which updateMatrixWorld keeps
+  // whatever its visibility: hidden, the 163 bones of each driver drop out of those walks (dec 8: 0.35-0.55 ms of draw
+  // CPU a frame with the field's drivers). A skeleton that carries anything other than bones stays visible.
+  group.traverse(object => {
+    if (!(object instanceof THREE.Bone) || object.parent instanceof THREE.Bone) return;
+    let onlyBones = true;
+    object.traverse(child => { if (!(child instanceof THREE.Bone)) onlyBones = false; });
+    if (onlyBones) object.visible = false;
+  });
   group.userData.source = 'MakeHuman Community CC0; generic authored seated adult';
   group.userData.prototype = true;
   return { group, bones, resetPose: () => { for (const [bone, rotation] of rest) bone.quaternion.copy(rotation); } };
