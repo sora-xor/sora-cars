@@ -257,7 +257,8 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
   },
   harbor: {
     cloud: 0.8, rain: 0, key: 0.01, fill: 0.016, fillSky: [0.55, 0.65, 0.9], fillGround: [0.36, 0.34, 0.33],
-    skyGain: 1, overcast: [0.0075, 0.0095, 0.014], cityGlow: [0.017, 0.015, 0.015],
+    // Yokohama's deck: like Tokyo's, a little thinner and warmer-lit from the port's sodium below.
+    skyGain: 1, overcast: [0.03, 0.035, 0.046], cityGlow: [0.018, 0.017, 0.017],
     fogDensity: 0.0032, mist: 0.003, lamp: 'sodium', lampIntensity: 480, halo: 0.85, shop: 1.15, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     windowsUpper: 0.65, windowsGround: 0.9, windowGain: 3, windowCool: 0.3, diffuser: 3.4, signs: 0.6,
     giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 0.9,
