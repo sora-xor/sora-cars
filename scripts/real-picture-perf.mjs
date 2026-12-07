@@ -13,6 +13,9 @@
 //   node scripts/real-picture-perf.mjs --url http://127.0.0.1:5201 --scene tokyo:0:0.95 --toggles null,ssr,bloom
 //     [--frames 160] [--out dir] [--tag name] [--step 0.25] [--span 12] [--size 1920x1080] [--file my-toggles.mjs]
 //     [--query picture=real] [--rain 0..1 (street scenes' rain; the hero is night rain: --rain 1)]
+//     [--drive <to lap>:<km/h>] (after the toggles: a moving replay from the scene's lap to <to lap> at that speed, one
+//     drawn frame per animation frame, every frame timed; reports median and p95 of GPU time and of the frame interval,
+//     the share over 16.7 ms, per third of the drive; e.g. --scene tokyo:0:0.25 --drive 0.95:100 --toggles '')
 //
 // Built-in toggles (see TOGGLES below; --file adds or overrides): null (a = b: the noise floor), clean (real -> the
 // clean picture's cinematic pass), pixel (real -> the pixel picture), post (every pipeline stage after the world off), ssr, bloom, aa, cars, scale90,
@@ -28,7 +31,7 @@ import { launchChromium } from './lib/browser-launch.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cfg = { url: 'http://127.0.0.1:5201', out: resolve(here, '../output/r26/perf'), scene: 'tokyo:0:0.95', size: '1920x1080', toggles: 'null',
-  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0' };
+  frames: '160', step: '0.25', span: '12', query: 'picture=real', file: '', tag: '', warm: '8', census: '0', pre: '', profile: '0', uploads: '0', rain: '0', drive: '' };
 const P = values => `T.real('pipeline', ${JSON.stringify(values)});`;
 // Every frame first returns EVERY area's options to the values they had when the toggle started (the registered
 // defaults, or what --pre set), then runs its state's code; so BASE needs no values of its own, and a variant's change
@@ -205,11 +208,37 @@ try {
         // A variant that needs new programs: wait out the world's (and three's) compilation without recording.
         if (!frame.ready) { let n = 0; while (!ready() && n++ < 2000) { draw(T.frame); await new Promise(r => setTimeout(r, 50)); } }
       }
-      T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null; restore(); a(world, T);
+      T.pre.length = 0; T.everyRender.length = 0; T.skipRender = null; restore();
       for (let n = 0; n < 240 && pending.length; n++) { await raf(); poll(); }
       return records;
     };
     window.__perfRun = run;
+    // The moving replay: the field drives from the scene's lap to `toLap` at `metresPerFrame` (60 Hz frames).
+    window.__perfDrive = async (toLap, metresPerFrame, maxFrames) => {
+      if (!track) throw new Error('--drive needs a street scene');
+      const distance = (toLap - scene.lap) * track.lengthMm / 1000, frames = Math.min(maxFrames, Math.max(1, Math.round(Math.abs(distance) / metresPerFrame)));
+      const records = [];
+      let last = performance.now();
+      for (let i = 0; i < frames; i++) {
+        const shift = Math.sign(distance) * i * metresPerFrame * 1000;
+        for (let c = 0; c < state.cars.length; c++) moved.cars[c][progress] = state.cars[c][progress] + shift;
+        poll();
+        const q = ext ? gl.createQuery() : null;
+        if (q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+        const t0 = performance.now();
+        const source = world.renderStreet(track, moved, options, time + i / 60);
+        out2d.drawImage(source, 0, 0, canvas.width, canvas.height);
+        const cpu = performance.now() - t0;
+        if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
+        const frame = { i, lap: scene.lap + (toLap - scene.lap) * i / frames, cpu, gpu: null, interval: 0, scale: canvas.dataset.realScale ?? null };
+        if (q) pending.push({ q, frame });
+        records.push(frame);
+        await raf();
+        const now = performance.now(); frame.interval = now - last; last = now;
+      }
+      for (let n = 0; n < 240 && pending.length; n++) { await raf(); poll(); }
+      return records;
+    };
     const census = world.scene.children.map(o => { let meshes = 0, tris = 0; o.traverse(m => { if (!m.isMesh && !m.isPoints) return; meshes++; const g = m.geometry; const n = g?.index ? g.index.count : g?.attributes?.position?.count ?? 0; tris += Math.floor(n / 3) * (m.isInstancedMesh ? m.count : m.isBatchedMesh ? 1 : 1); }); return { name: o.name || o.type, type: o.type, visible: o.visible, meshes, tris }; });
     return { art: window.__soraPixelArt?.grid?.() ?? null, timer: !!ext, period, census, real: window.__soraReal?.options?.() ?? null,
       gpu: (() => { const d = gl.getExtension('WEBGL_debug_renderer_info'); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : 'unknown'; })(),
@@ -250,6 +279,25 @@ try {
       + `${(100 * gpu.median / baseGpu).toFixed(1).padStart(6)}%  ${String(gpu.n).padStart(7)}   ${cpu.median.toFixed(2).padStart(6)} [${cpu.lo?.toFixed(2)}, ${cpu.hi?.toFixed(2)}]`.padEnd(48)
       + `  ${of('a', 'calls')}/${of('b', 'calls')}  ${(of('a', 'tris') / 1e6).toFixed(2)}M/${(of('b', 'tris') / 1e6).toFixed(2)}M`);
     await writeFile(`${out}/${tag}-${name}-frames.json`, JSON.stringify(frames));
+  }
+  if (cfg.drive) {
+    const [toLap, kmh] = cfg.drive.split(':').map(Number);
+    if (pre) await page.evaluate(code => new Function('world', 'T', code)(window.__perfT.world, window.__perfT), pre);
+    const frames = await page.evaluate(([to, mpf]) => window.__perfDrive(to, mpf, 20000), [toLap, kmh / 3.6 / 60]);
+    const pct = (v, q) => { const s = v.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : NaN; };
+    const line = (label, list) => {
+      const gpu = list.map(f => f.gpu), interval = list.slice(1).map(f => f.interval), cpu = list.map(f => f.cpu);
+      const over = gpu.filter(g => g > 1000 / 60).length / Math.max(1, gpu.filter(Number.isFinite).length);
+      say(`${label.padEnd(26)} frames ${String(list.length).padStart(5)}  GPU median ${pct(gpu, .5).toFixed(2)} p95 ${pct(gpu, .95).toFixed(2)} max ${pct(gpu, 1).toFixed(2)} ms`
+        + ` (${(100 * over).toFixed(1)}% over 16.7)  interval median ${pct(interval, .5).toFixed(1)} p95 ${pct(interval, .95).toFixed(1)} ms  CPU median ${pct(cpu, .5).toFixed(2)} p95 ${pct(cpu, .95).toFixed(2)} ms`);
+    };
+    say(`# moving replay ${scene.lap} -> ${toLap} at ${kmh} km/h (${frames.length} frames at 60 Hz steps)`);
+    line('whole drive', frames);
+    for (let k = 0; k < 3; k++) {
+      const part = frames.slice(Math.floor(k * frames.length / 3), Math.floor((k + 1) * frames.length / 3));
+      if (part.length) line(`lap ${part[0].lap.toFixed(2)}-${part.at(-1).lap.toFixed(2)}`, part);
+    }
+    await writeFile(`${out}/${tag}-drive-frames.json`, JSON.stringify(frames));
   }
   if (cfg.uploads !== '0') {
     // Buffer and texture uploads per frame, by the object being drawn when they happen (plain frames, the condition above).

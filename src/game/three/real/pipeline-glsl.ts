@@ -181,7 +181,6 @@ uniform vec2 projection;
 uniform vec2 outputSize;
 uniform vec2 traceSize;
 uniform float carRadianceOn;
-uniform int carSpan;
 out vec4 fragColor;
 void main() {
   // Trace texel centres are the march's convention (uv = fragment / trace size; odd output sizes included).
@@ -190,14 +189,16 @@ void main() {
   float worldZ = viewDistance(textureLod(worldDepth, depthUv(uv, worldRect, depthJitter), 0.0).r, projection);
   // The nearest car cell among the output pixels this texel covers (carSpan x carSpan, the trace's divisor), so
   // one-cell lamps and rails stay hittable.
+  // Output pixel centres inside this texel: [ceil(start - .5), ceil(end - .5)) per axis (odd sizes included).
   float carZ = 0.0;
-  vec2 corner = (gl_FragCoord.xy - 0.5) * outputSize / traceSize;
-  vec2 carPx = corner + 0.5;
-  for (int y = 0; y < 4; y++) {
-    if (y >= carSpan) break;
-    for (int x = 0; x < 4; x++) {
-      if (x >= carSpan) break;
-      vec2 px = floor(corner) + vec2(float(x), float(y)) + 0.5;
+  vec2 ratio = outputSize / traceSize;
+  ivec2 first = ivec2(ceil((gl_FragCoord.xy - 0.5) * ratio - 0.5)), last = ivec2(ceil((gl_FragCoord.xy + 0.5) * ratio - 0.5)) - 1;
+  vec2 carPx = gl_FragCoord.xy * ratio;
+  for (int y = 0; y < 9; y++) {
+    if (first.y + y > last.y) break;
+    for (int x = 0; x < 9; x++) {
+      if (first.x + x > last.x) break;
+      vec2 px = vec2(first + ivec2(x, y)) + 0.5;
       float z = carLayerDistanceAt(px);
       if (z > 0.0 && (carZ == 0.0 || z < carZ)) { carZ = z; carPx = px; }
     }
@@ -362,7 +363,8 @@ void main() {
         if (abs(hitRay - hitScene) > thickness) { previousT = t; previousZ = rayZ; continue; }
         vec2 hitUv = hitAt / traceSize;
         // What it hit is a car where the trace's surface is nearer than the world's.
-        carHit = hitScene < viewDistance(textureLod(worldDepth, depthUv(hitUv, worldRect, depthJitter), 0.0).r, projection) * 0.995 - 0.02;
+        vec2 hitTexelUv = (floor(min(hitAt, traceSize - 1.0)) + 0.5) / traceSize;
+        carHit = hitScene < viewDistance(textureLod(worldDepth, depthUv(hitTexelUv, worldRect, depthJitter), 0.0).r, projection) * 0.995 - 0.02;
         hit = textureLod(traceBuffer, hitUv, 0.0).rgb;
         // b is linear in screen space; the ray's own parameter follows 1/w (perspective): u = b k1 / mix(k0, k1, b).
         hitDistance = rayLength * b * k1 / mix(k0, k1, b);
@@ -391,8 +393,16 @@ uniform vec2 sourceTexel;
 uniform float across;
 uniform float firstLevel;
 out vec4 fragColor;
-// The unblurred reflections carry the (signed) hit distance in alpha: as a source they count as a receiver mask (0/1).
-vec4 tap(vec2 uv) { vec4 s = textureLod(source, uv, 0.0); return firstLevel > 0.5 ? vec4(s.rgb, min(abs(s.a) * 1e4, 1.0)) : s; }
+// The unblurred reflections carry the (signed) hit distance in alpha: as a source they count as a receiver mask (0/1),
+// decoded per texel before the two rows are blended (a filtered signed distance could cancel).
+vec4 decoded(ivec2 p) { vec4 s = texelFetch(source, clamp(p, ivec2(0), textureSize(source, 0) - 1), 0); return vec4(s.rgb, s.a != 0.0 ? 1.0 : 0.0); }
+vec4 tap(vec2 uv) {
+  if (firstLevel < 0.5) return textureLod(source, uv, 0.0);
+  vec2 p = uv * vec2(textureSize(source, 0)) - 0.5;
+  ivec2 i = ivec2(floor(p));
+  float f = p.y - floor(p.y);
+  return mix(decoded(i), decoded(i + ivec2(0, 1)), f);
+}
 void main() {
   // Eight source rows under this row (a tent 1 3 5 7 7 5 3 1), three columns (1 2 1) across.
   vec4 sum = vec4(0.0);
@@ -450,6 +460,7 @@ void main() {
   vec4 ownSum = vec4(0.0);
   float distanceSum = 0.0, carSum = 0.0;
   for (int k = 0; k < 4; k++) {
+    if (reflections <= 0.0 || (gloss <= 0.02 && debugView != 3)) break;
     ivec2 offset = ivec2(k & 1, k >> 1);
     vec4 s = texelFetch(level0, clamp(corner + offset, ivec2(0), ivec2(traceSize) - 1), 0);
     float w = (offset.x == 1 ? f.x : 1.0 - f.x) * (offset.y == 1 ? f.y : 1.0 - f.y) * (s.a != 0.0 ? 1.0 : 0.0);
