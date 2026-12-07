@@ -2417,6 +2417,9 @@ export class RaceWorld {
     // On the very first frame that depth-comparison texture does not exist yet:
     // drawing receivers would bind a colour placeholder to sampler2DShadow.
     // Let the first beauty pass create it, then start the probe next frame.
+    // The batch's source trees draw nothing in any pass: out of the probe's, the shadow map's and the beauty pass's
+    // scene walks until the frame is drawn (TreeBatch.hideSources).
+    this.treeBatch?.hideSources();
     if (this.scene.environment && this.keyLight.shadow.map !== null) {
       const probePosition = playerPosition.clone();
       probePosition.y += 1.1;
@@ -2434,7 +2437,7 @@ export class RaceWorld {
         .render(this.scene, this.camera, this.output.width, this.output.height, time);
       // The governor's levels get their first draw after this frame (a preparation's first frame; after a resize).
       if (this.pixelArtActive) this.frameGovernor?.warm(this.scene, this.camera);
-    } finally { if (skyCells) this.paintedSky.endArtCells(); }
+    } finally { if (skyCells) this.paintedSky.endArtCells(); this.treeBatch?.showSources(); }
     // A successful real first frame, after compilation and texture upload, is
     // the readiness boundary. Finishing the compile promise alone is not enough.
     this.output.dataset.shaderAsset = 'detailed';
