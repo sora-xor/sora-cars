@@ -1636,8 +1636,10 @@ export class RaceWorld {
     // The period city builds its own lot edges; its Arcade forests and the
     // classic city keep their boundary walls.
     const districts = this.periodDistrictAt;
+    // The hillside's ground, for the real picture's boundary wall: only the spans it holds up (critique 3's E2).
     const infrastructure = createRoadsideInfrastructure(course.poses, course.style === 3, !this.periodCity.active
-      || (course.style !== 3 && !!districts && ((p: number, side: number) => districts(p, side < 0 ? -1 : 1) === 'forest')));
+      || (course.style !== 3 && !!districts && ((p: number, side: number) => districts(p, side < 0 ? -1 : 1) === 'forest')),
+      this.slope?.heightAt);
     // Kerbs and sidewalks too: under the low sunrise their rough concrete
     // otherwise scatters one smooth cream glare band along the shoulder,
     // where sunrise-wide's roadside stays diffuse (faint warm speckle).
