@@ -63,7 +63,9 @@ const SHADOWLESS: ReadonlySet<CityMaterialKey> = new Set(['glass', 'lamp', 'sign
  */
 export class PeriodCity {
   readonly group = new THREE.Group();
-  private readonly materials: Record<CityMaterialKey, THREE.Material>;
+  private materials: Record<CityMaterialKey, THREE.Material>;
+  /** What the city's material sets are made from (periodCityMaterials' arguments). */
+  private readonly materialUrls: Parameters<typeof periodCityMaterials>;
   private layout: PeriodCityLayout | null = null;
   private readonly chunks = new Map<number, Chunk>();
   private readonly fixtureDistances: number[] = [];
@@ -97,7 +99,8 @@ export class PeriodCity {
     this.group.name = 'SORA period city (Tokyo 1986)';
     // Round 26: every chunk attached or detached counts (attachments.ts; the car layer's hide plan compares it).
     countAttachments(this.group);
-    this.materials = periodCityMaterials(emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl);
+    this.materialUrls = [emblemUrl, interiorsUrl, shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl];
+    this.materials = periodCityMaterials(...this.materialUrls);
     this.people = new PeriodPeople(spritesUrl, spriteLadderUrl, spriteLadder2Urls);
     if (!shopfrontsUrl) shopArt.value = 0;
   }
@@ -238,6 +241,7 @@ export class PeriodCity {
   rebuild(): void {
     for (const chunk of this.chunks.values()) this.dispose(chunk);
     this.chunks.clear(); this.pending = null; this.warmNext = null;
+    this.pictureMaterials();
     this.update(this.progress, true);
   }
 
@@ -256,12 +260,13 @@ export class PeriodCity {
   /** The zebra crossings' progress (m), for the real picture's road paint (real/road.ts). */
   zebraCrossings(): readonly number[] { return this.layout ? streetCrossings(this.layout) : []; }
   /** The moat water, so the race can give it the road's specular ceilings. */
-  get water(): THREE.MeshStandardMaterial { return this.materials.water as THREE.MeshStandardMaterial; }
+  get water(): THREE.MeshStandardMaterial { this.pictureMaterials(); return this.materials.water as THREE.MeshStandardMaterial; }
 
   /** `origin` (the course's real latitude and longitude) adds the distant 1986 skyline; `distant` adds far mountains. */
   setCourse(course: PeriodCityCourse, options: PeriodCityOptions & { readonly origin?: { readonly lat: number; readonly lon: number };
     readonly distant?: readonly PeriodDistant[]; readonly snow?: number; readonly signs?: SignPools | null }): void {
     this.clear();
+    this.pictureMaterials();
     this.layout = createPeriodCityLayout(course, options);
     setAutumnFoliage(this.layout.street.autumn ? 1 : 0);
     this.snow = options.snow ?? 0; this.signs = options.signs ?? null;
@@ -489,6 +494,14 @@ export class PeriodCity {
     group.updateMatrixWorld(true);
     return { group, fixtures, triangles: builder.triangles, used: this.frame };
   }
+
+  /**
+   * Round 26 (Codex review #3): the material set of the picture the page draws now (materials.ts keeps one per picture
+   * family), asked for whenever the whole city is about to be built again, so a course entered after Settings -> Picture
+   * never mixes the old picture's materials with the new one's geometry. (A city made without its constructor, as the
+   * tests make one, keeps the materials it was given.)
+   */
+  private pictureMaterials(): void { if (this.materialUrls) this.materials = periodCityMaterials(...this.materialUrls); }
 
   private dispose(chunk: Chunk): void {
     chunk.group.traverse(object => {
