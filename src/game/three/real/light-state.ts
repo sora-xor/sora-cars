@@ -1,0 +1,28 @@
+import * as THREE from 'three';
+
+/**
+ * The real picture's light for this frame, published by LIGHT (`real/light.ts`, written by `RaceWorld.draw` before the
+ * real pass renders) and read by the other areas. Read-only for everyone else.
+ *
+ * - PIPELINE: `exposure` (linear multiplier on the scene-linear HDR before the one tone map), `white` (per-channel white
+ *   balance, luminance-neutral), `bloom` (the mood's glare share: wet air and rain scatter more of each lamp).
+ * - ROAD / NATURE / CARS: `rain` is the rain falling IN THE PICTURE (the race's weather, or the mood's own rainy night),
+ *   `wet` the road's wetness, `night` 0 day .. 1 night, `cloud` 0 clear .. 1 overcast.
+ * - Everyone: `lamps` the street-lamp fixture LIGHT calibrated this frame (colour at unit luminance and intensity in cd),
+ *   `fog` the haze colour (linear radiance) and its exp2 density.
+ */
+export const realLight = {
+  exposure: 1.3,
+  white: new THREE.Vector3(1, 1, 1),
+  bloom: 1,
+  rain: 0,
+  wet: 0,
+  night: 1,
+  cloud: 1,
+  fog: new THREE.Color(0, 0, 0),
+  fogDensity: 0,
+  lamps: { colour: new THREE.Color(1, 0.56, 0.2), intensity: 900, halo: 1 },
+  /** Increments every frame the real picture's light is applied (consumers can tell a stale snapshot). */
+  frame: 0,
+};
+export type RealLight = typeof realLight;
