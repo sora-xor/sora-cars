@@ -130,7 +130,7 @@ function replace(source: string, anchor: string, text: string, where: 'before' |
 }
 
 /** The gloss as a false colour (option debugGloss). PIPELINE's decorateRealGloss writes the HDR alpha itself. */
-const GLOSS_DEBUG = 'if (soraRealDebugGloss > .5) gl_FragColor.rgb = vec3(.25 * soraRealGroundGloss * soraRealGroundGloss, .25 * soraRealGroundGloss, 0.);';
+const GLOSS_DEBUG = 'if (soraRealDebugGloss > .5) gl_FragColor.rgb = .04 * vec3(pow(soraRealGroundGloss, 6.), soraRealGroundGloss, .15);';
 
 const ASPHALT_FRAGMENT = /* glsl */ `
 uniform highp sampler2D soraRealCrossings;
@@ -263,7 +263,8 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // Roughness (perceptual): dry .6-.92 by the scan, polished wheel tracks; damp .2-.4; standing water .05.
       float sDry = .6 + .32 * sScanRough - .1 * sRut;
       // A damp road's film is patchy and rough (.25-.45); a soaked one is water over the aggregate (.07-.17).
-      float sFilmRough = mix(.25 + .2 * sScanRough, .07 + .1 * sScanRough, smoothstep(.6, .95, sWet));
+      float sSoaked = smoothstep(.6, .95, sWet);
+      float sFilmRough = mix(.25 + .2 * sScanRough, .06 + .08 * sScanRough, sSoaked);
       float sPoolRough = .05 + .08 * sRings.z;
 
       // Albedo: the scan near-black when wet (porous asphalt), oil drip lines in the lanes, lighter tyre tracks.
@@ -305,6 +306,8 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       float sMetal = 0.;
 
       // Set into the road: a manhole cover in some 23 m stretches, a drain grate at the kerb every 15 m or so.
+      // Their texture gradients are taken here, outside the branches (implicit ones are undefined in divergent flow).
+      vec2 sRoadDx = dFdx(vec2(soraRealRoad.x, sAlong)), sRoadDy = dFdy(vec2(soraRealRoad.x, sAlong));
       float sCell = floor(sAlong / 23.);
       if (soraRGHash(vec2(sCell, 3.1)) < .42) {
         float sPick = soraRGHash(vec2(sCell, 1.3));
@@ -314,7 +317,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         vec2 sD = vec2(soraRealRoad.x, sAlong) - sAt;
         float sR = length(sD);
         if (sR < .36) {
-          vec3 sTex = texture2D(soraRealManhole, sD / .653 + .5).rgb;
+          vec3 sTex = textureGrad(soraRealManhole, sD / .653 + .5, sRoadDx / .653, sRoadDy / .653).rgb;
           float sIn = 1. - smoothstep(.318 - .5 * sFx, .318 + .5 * sFx, sR);
           float sLum = dot(sTex, vec3(.3, .55, .15));
           // Studs and rim polished by tyres; water stands only in the recesses.
@@ -333,7 +336,8 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         vec2 sG = vec2((sAlong - (sGrateCell * 15. + 2.5 + 10. * fract(sGrateHash * 7.3))) / .92 + .5,
           (sAcross - (sHalf - .5)) / .46);
         if (all(greaterThan(sG, vec2(0.))) && all(lessThan(sG, vec2(1.)))) {
-          vec3 sTex = texture2D(soraRealGrate, vec2(sG.x, 1. - sG.y)).rgb;
+          vec2 sGDx = vec2(sRoadDx.y / .92, -sign(soraRealRoad.x) * sRoadDx.x / .46), sGDy = vec2(sRoadDy.y / .92, -sign(soraRealRoad.x) * sRoadDy.x / .46);
+          vec3 sTex = textureGrad(soraRealGrate, vec2(sG.x, 1. - sG.y), sGDx, sGDy).rgb;
           float sBar = smoothstep(.07, .2, dot(sTex, vec3(.3, .55, .15)));
           float sIn = soraRealBand(sG.x, 0., 1., sFy / .92) * soraRealBand(sG.y, 0., 1., sFx / .46);
           sAlbedo = mix(sAlbedo, sTex * mix(1., .75, sCover), sIn);
@@ -352,7 +356,8 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // Normal: the scan's aggregate, flattened under water, plus the film's undulations and the rings.
       vec3 sGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
       vec3 sN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
-      sN = normalize(mix(sN, sGeo, max(max(sPool, .7 * sCover), .6 * sMarked)));
+      // A soaked film fills the voids: only the aggregate's tops still tilt it (the rest is roughness).
+      sN = normalize(mix(sN, sGeo, max(max(sPool, mix(.7, .94, sSoaked) * sCover), .6 * sMarked)));
       vec3 sTilt = vec3(sSlope.x, 0., sSlope.y) * (1. - .7 * sMarked);
       sN = normalize(sN - (sTilt - sN * dot(sTilt, sN)));
       normal = normalize((viewMatrix * vec4(sN, 0.)).xyz);
@@ -379,6 +384,8 @@ export interface RealCover {
   albedo?: number;
   /** Cache key suffix. */
   key: string;
+  /** The kerb (paving-joints.ts decorateKerb's varyings): 1986 warning blocks on the walkway at crossings. */
+  tactile?: boolean;
 }
 
 /**
@@ -402,7 +409,9 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
         soraRealCoverPosition = instanceMatrix * soraRealCoverPosition;
       #endif
       soraRealCoverWorld = (modelMatrix * soraRealCoverPosition).xyz;`, 'after', 'real cover');
-    fragment = REAL_GROUND_GLSL + 'varying vec3 soraRealCoverWorld;\nuniform float soraRealDebugGloss;\nfloat soraRealGroundGloss = 0.;\nfloat soraRealWetCover = 0.;\n' + fragment;
+    fragment = REAL_GROUND_GLSL + 'varying vec3 soraRealCoverWorld;\nuniform float soraRealDebugGloss;\nfloat soraRealGroundGloss = 0.;\nfloat soraRealWetCover = 0.;\n'
+      + (cover.tactile ? 'uniform highp sampler2D soraRealCrossings;\nuniform float soraRealCrossingBuckets;\n' : '') + fragment;
+    if (cover.tactile) Object.assign(shader.uniforms, crossingUniforms);
     fragment = replace(fragment, '#include <lights_physical_fragment>', /* glsl */ `
     {
       vec3 cW = soraRealCoverWorld;
@@ -415,6 +424,7 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
       // Risers and vertical faces darken a little in rain (splash), never mirror.
       diffuseColor.rgb *= ${(cover.albedo ?? 1).toFixed(3)} * mix(1., ${cover.darken.toFixed(3)}, cFilm) * (1. - .12 * soraRealWet * (1. - cUp));
       roughnessFactor = mix(${cover.dry.toFixed(3)}, ${cover.wet.toFixed(3)}, cFilm);
+      ${cover.tactile ? TACTILE_GLSL : ''}
       soraRealGroundGloss = (1. - roughnessFactor) * cUp;
       vec2 cSlope = soraRealUndulationSlope(cW.xz, cFoot) * .6 * cFilm + soraRealRipples(cW.xz, cFoot).xy * .15 * cFilm;
       vec3 cN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
@@ -432,9 +442,37 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
   decorateRealGloss(material, 'soraRealGroundGloss');
 }
 
+/**
+ * Yellow warning blocks (点状ブロック, Japan's own invention, laid at crossings by the 1980s): two rows of 30 cm blocks
+ * of 5 x 5 domes on the walkway, 0.55-1.15 m beyond the road edge, across a crossing's 4 m. Box-filtered domes fade
+ * where a block spans few pixels. Needs decorateKerb's soraKerbEdge / soraKerbAlong.
+ */
+const TACTILE_GLSL = /* glsl */ `
+      // Derivatives before any branch (they are undefined in divergent control flow).
+      float tAlongStep = max(fwidth(soraKerbAlong), 1e-4), tEdgeStep = max(fwidth(soraKerbEdge), 1e-4);
+      if (soraKerbEdge > .5 && soraKerbEdge < 1.2) {
+        int tBucket = int(floor(soraKerbAlong / 16.));
+        if (tBucket >= 0 && float(tBucket) < soraRealCrossingBuckets) {
+          float tRel = soraKerbAlong - texelFetch(soraRealCrossings, ivec2(tBucket, 0), 0).r;
+          float tIn = clamp((min(tRel + .5 * tAlongStep, 4.) - max(tRel - .5 * tAlongStep, 0.)) / tAlongStep, 0., 1.)
+            * clamp((min(soraKerbEdge + .5 * tEdgeStep, 1.15) - max(soraKerbEdge - .5 * tEdgeStep, .55)) / tEdgeStep, 0., 1.);
+          if (tIn > 0.) {
+            vec2 tQ = vec2(tRel, soraKerbEdge - .55) / .3;
+            vec2 tDome = fract(tQ * 5.) - .5;
+            float tDetail = 1. - smoothstep(.04, .09, max(tAlongStep, tEdgeStep));
+            float tRaised = (1. - smoothstep(.2, .32, length(tDome))) * tDetail;
+            float tJoint = max(1. - smoothstep(.0, .04, min(fract(tQ.x), 1. - fract(tQ.x))), 1. - smoothstep(.0, .04, min(fract(tQ.y), 1. - fract(tQ.y)))) * tDetail;
+            vec3 tYellow = vec3(.58, .38, .035) * (1. + .18 * tRaised) * (1. - .35 * tJoint);
+            diffuseColor.rgb = mix(diffuseColor.rgb, tYellow * mix(1., .8, cFilm), tIn);
+            // Plastic-hard concrete blocks: the domes shed water, the flat between keeps a film.
+            roughnessFactor = mix(roughnessFactor, mix(mix(.7, .45, cFilm), .65, tRaised), tIn);
+          }
+        }
+      }`;
+
 /** The road's covers by kind (concrete gutter, granite kerb and concrete flags). */
 export const REAL_COVERS = {
   gutter: { dry: .85, wet: .4, darken: .55, albedo: .8, key: 'gutter' },
-  kerb: { dry: .82, wet: .5, darken: .58, albedo: .78, key: 'kerb' },
+  kerb: { dry: .82, wet: .5, darken: .58, albedo: .78, key: 'kerb', tactile: true },
   paving: { dry: .9, wet: .52, darken: .55, key: 'paving' },
 } as const satisfies Record<string, RealCover>;
