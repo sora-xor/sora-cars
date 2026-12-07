@@ -232,7 +232,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // Water: a film where wet, standing water where the ground is low (basins, wheel tracks, the gutter).
       float sWet = soraRealWet * soraRealFilm;
       float sLevel = soraRealWaterLevel() + .54 * (smoothstep(.45, 1., soraRealWet) - smoothstep(.45, 1., sWet));
-      float sLowRest = .26 * sRut + .42 * sGutter - .1 * (1. - sAcross / max(sHalf, 1.)) + .08 * (.75 - sScanRough);
+      float sLowRest = .14 * sRut + .42 * sGutter - .1 * (1. - sAcross / max(sHalf, 1.)) + .08 * (.75 - sScanRough);
       float sPool = 0.;
       // The basin field only where water can stand at this level (its score reaches .62 at most).
       if (sWet >= .01 && sLowRest + .62 > sLevel) {
@@ -324,7 +324,8 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
           sTar = max(sTar, soraRealBand(sX, -sHalfW, sHalfW, sSnakeF) * soraRealBand(sAlong, sFrom, sFrom + sLen, sFy));
         }
       }
-      sAlbedo *= mix(1., .72, sPatch);
+      // Most patches are fresh and darker; some old ones have weathered paler than the road round them.
+      sAlbedo *= mix(1., fract(sPatchH * 17.) < .7 ? .66 : 1.2, sPatch);
       sDry = mix(sDry, .7 + .15 * sScanRough, sPatch);
       sAlbedo = mix(sAlbedo, vec3(.03, .03, .032), sTar);
       sDry = mix(sDry, .38, sTar);

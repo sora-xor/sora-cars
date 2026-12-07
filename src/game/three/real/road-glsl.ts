@@ -112,7 +112,9 @@ float soraRealBasin(vec2 xz) {
 
 /** The water level the basin field is filled to (lower: more standing water), from wetness, rain and the option. */
 float soraRealWaterLevel() {
-  return mix(1.2, .66, smoothstep(.45, 1., soraRealWet)) - .04 * soraRealRain + .45 * (1. - soraRealPuddleGain);
+  // A soaked road in rain stands in water over about a quarter of its low ground (wheel tracks, basins, the gutter);
+  // a damp one (wetness under about .6) nowhere.
+  return mix(1.2, .46, smoothstep(.45, 1., soraRealWet)) - .06 * soraRealRain + .45 * (1. - soraRealPuddleGain);
 }
 
 /** World-XZ slope a reflection ray should take on wet ground; gloss is the HDR alpha's 1 - a. */
