@@ -21,7 +21,7 @@ function raceFrames(frames: readonly number[], changes: readonly { time: number;
     const seen = clock + lag(i);
     while (next < changes.length && changes[next]!.time <= seen) { input.set(changes[next]!.bits, changes[next]!.time); next++; }
     accumulated += Math.min(MAX_FRAME_SECONDS, (clock - last) / 1000); last = clock;
-    while (tickDue(accumulated)) { accumulated -= TICK_SECONDS; const end = clock - accumulated * 1000; ticks.push({ bits: input.tick(end, seen), frame: clock, end, seen }); }
+    while (tickDue(accumulated)) { accumulated -= TICK_SECONDS; const end = clock - accumulated * 1000; ticks.push({ bits: input.tick(end, clock, seen), frame: clock, end, seen }); }
   });
   return ticks;
 }
@@ -100,7 +100,7 @@ test('a key handed over after the frame time but before its callback runs is in 
   const input = new InputTimeline(); input.rebase(0);
   assert.equal(input.tick(TICK_MS * 3, 100), 0);
   input.set(CONTROL.left, 103);
-  assert.equal(input.tick(TICK_MS * 4, 108), CONTROL.left);
+  assert.equal(input.tick(TICK_MS * 4, 100, 108), CONTROL.left);
   // Not a change stamped after the tick's end: that belongs to the next tick.
   const late = new InputTimeline(); late.rebase(0);
   late.set(CONTROL.right, TICK_MS + 5);
@@ -276,6 +276,43 @@ test('a late change stamped before a rebase is never a tap, even with later chan
   const resumed = new InputTimeline(); resumed.rebase(1000);
   resumed.set(CONTROL.left, 1000); resumed.set(0, 1010);
   assert.equal(resumed.tick(1030 + TICK_MS, 1040), CONTROL.left);
+});
+
+test('a late change from before a rebase never makes a flick after it look made against a key long let go', () => {
+  const l = CONTROL.left, r = CONTROL.right;
+  // GO at 100 ms, keyboard left held from the countdown and let go at 95; that keyup is handed over after the gamepad
+  // flicked right at 109-117 ms. Frames at 101, 134 and 168: left, then the flick, then nothing.
+  const late = new InputTimeline(); late.rebase(0); late.set(l, 50); late.rebase(100);
+  assert.equal(late.tick(100 + TICK_MS, 101), l);
+  late.set(l | r, 109); late.set(l, 117); late.set(0, 95);
+  assert.deepEqual([2, 3].map(k => late.tick(100 + TICK_MS * k, [134, 168][k - 2]!)), [r, 0]);
+  // Keyboard left pressed at 95 in the countdown, handed over after two right flicks: left was held all along, so each
+  // flick is raced with it (straight) and left steers on.
+  const held = new InputTimeline(); held.rebase(100);
+  assert.equal(held.tick(100 + TICK_MS, 101), 0);
+  held.set(r, 105); held.set(0, 110); held.set(r, 115); held.set(0, 120); held.set(l, 95);
+  assert.deepEqual([2, 3, 4].map(k => held.tick(100 + TICK_MS * k, 200)), [l | r, l | r, l]);
+  // A gamepad flick left at 109-117 ms while keyboard left, pressed at 90 and let go at 95, is handed over around it:
+  // the flick is raced.
+  const pad = new InputTimeline(); pad.rebase(100);
+  assert.equal(pad.tick(100 + TICK_MS, 101), 0);
+  pad.set(l, 109); pad.set(l, 90); pad.set(l, 117); pad.set(0, 95);
+  assert.deepEqual([2, 3].map(k => pad.tick(100 + TICK_MS * k, 200)), [l, 0]);
+});
+
+test('the tick holding the frame time takes the keys when the callback runs, never after its end', () => {
+  // 30 fps from GO at 0, callbacks 1 ms late: a tap at 25-28 ms is raced by the tick ending at the frame at 33.3 ms,
+  // so a pause straight after cannot lose it.
+  const tap = new InputTimeline(); tap.rebase(0);
+  tap.set(CONTROL.left, 25); tap.set(0, 28);
+  assert.equal(tap.tick(TICK_MS, TICK_MS, TICK_MS + 1), CONTROL.left);
+  // A press after the tick's end, read by a callback running after it (a gamepad read at 35 ms in a frame stamped
+  // 30 ms), belongs to the next tick.
+  const pad = new InputTimeline(); pad.rebase(0);
+  assert.equal(pad.tick(TICK_MS - 30, 1, 2), 0);
+  pad.set(CONTROL.left, 35);
+  assert.equal(pad.tick(TICK_MS, 30, 35), 0);
+  assert.equal(pad.tick(TICK_MS * 2, 60, 61), CONTROL.left);
 });
 
 test('after a rebase at the frame that resumes a race, taps made from then on are raced', () => {

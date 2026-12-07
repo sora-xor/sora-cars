@@ -266,7 +266,7 @@ export class StreetPractice {
         this.#accumulator += raced;
         while (tickDue(this.#accumulator) && this.#phase === 'driving') {
           this.#accumulator -= TICK_SECONDS; this.#previous = this.#current!;
-          const bits = this.#input = this.#playback ? 0 : input.tick(clock - this.#accumulator * 1000, sampled);
+          const bits = this.#input = this.#playback ? 0 : input.tick(clock - this.#accumulator * 1000, clock, sampled);
           const state = this.#playback ? this.#playback.step() : this.#session!.step(this.#previous.cars.map((_, slot) => slot === 0 ? bits : this.#bot(this.#previous!, slot)));
           this.#current = state;
           if (!this.#playback) probe({ k: 't', tick: state.tick, bits, p: state.cars[0]!.progressMm, x: state.cars[0]!.lateralMm,

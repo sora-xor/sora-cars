@@ -499,12 +499,15 @@ function padControls(): number {
 }
 function update(dt: number): void {
   elapsed += dt;
-  // When this frame runs: the newest tick takes the keys held then (a frame's callback runs some milliseconds after
-  // its time, and keys handed over meanwhile belong to it, as they did when the loop read the live keys).
-  const sampled = manualClock ? clock : Math.max(clock, performance.now());
   raceMusic.frame();
-  // A gamepad has no events: its changes are read once a frame, when the frame runs. Off the road no tick reads the keys.
-  if (view === 'street' || view === 'race' && !spectator) { padBits = padControls(); input.set(keyControls() | padBits, sampled); }
+  // When this frame runs, after the gamepad is read: the newest tick takes the keys held then, up to its end (a frame's
+  // callback runs some milliseconds after its time, and keys handed over meanwhile belong to it, as they did when the
+  // loop read the live keys). A gamepad has no events: its changes count from that read. Off the road no tick reads the
+  // keys.
+  const driving = view === 'street' || view === 'race' && !spectator;
+  if (driving) padBits = padControls();
+  const sampled = manualClock ? clock : Math.max(clock, performance.now());
+  if (driving) input.set(keyControls() | padBits, sampled);
   else input.rebase(clock);
   if (view === 'street') { street.update(dt, input, clock, sampled); controls = street.controls; const felt = street.takeRumble(); if (felt) rumbleFor(felt); return; }
   if (view === 'garage' || ['settings', 'history', 'results', 'story', 'cutscene', 'pit', 'shop', 'custom', 'tuning', 'proofs', 'prove', 'soundtrack'].includes(view)) return;
@@ -537,7 +540,7 @@ function update(dt: number): void {
       accumulated -= TICK_SECONDS;
       let row: number[];
       if (replay) { if (!isGarageReplay(replay) && !isDriveReplay(replay)) applyReplayDnf(currentRace, replay); row = replay.inputs[currentRace.tick] ?? []; if (!row.length) { finishSession(); break; } }
-      else { controls = input.tick(clock - accumulated * 1000, sampled); row = currentRace.cars.map(c => c.slot === playerSlot ? controls : aiControl(c.slot)); inputs.push(row); }
+      else { controls = input.tick(clock - accumulated * 1000, clock, sampled); row = currentRace.cars.map(c => c.slot === playerSlot ? controls : aiControl(c.slot)); inputs.push(row); }
       const energyBefore = currentRace.cars[playerSlot]!.energy;
       previousTick = copyRace(currentRace);
       advanceRace(row);
