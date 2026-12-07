@@ -6,8 +6,9 @@ import { artTarget, stageMaterial, type PixelArtFrame, type PixelArtStage } from
 import type { CarLayer as CarLayerContract, CarLayerModule, CarLayerOutput as CarLayerOutputContract } from './car-contract';
 import { CarContactShadows } from './car-shadows';
 import { realLight } from './frame';
-import { realSsrOn } from './gloss';
+import { DETAIL_VIEW } from '../detail-levels';
 import { realOptions } from './options';
+import { REAL_GRADE_GLSL } from './pipeline-glsl';
 
 /**
  * The real picture's car layer (round 26, CARS): in a world drawn as a photograph the cars, and the people, cats and
@@ -39,32 +40,52 @@ export const CARS_DEFAULTS = {
    * serial and the roof emblem fall below legibility (output/r26/cars/notes.md, the grid sheet).
    */
   gridRows: 470,
-  /** Scene samples per cell along each axis (with 4x MSAA on the cars-only render). */
-  supersample: 2,
+  /** Scene samples per cell along each axis, and the cars-only render's MSAA samples. */
+  supersample: 2, msaa: 4,
+  /**
+   * How far (art cells) a car mesh's level of detail may deviate from the full mesh in the layer's render
+   * (detail-levels.ts DETAIL_VIEW): a cell is several centimetres wide, the full coupe's millimetres are lost in it.
+   * 0 chooses for the render's samples, as the world pass does.
+   */
+  lodCells: .5,
   /** 1 holds the player's car on a fixed sub-cell phase: it moves across the screen in whole cells, never crawls. */
   snap: 1,
-  /** Lamp radiance (scene-linear, before exposure) of a lit tail lens at night, under braking, and the share by day. */
-  lampTail: 1.3,
-  lampBrake: 4.2,
-  lampBulb: 5,
+  /**
+   * Lamp radiance (scene-linear, before exposure) of a lit tail lens at night, under braking, and the share by day: the
+   * planned levels (PIPELINE's finding after m1b: at 1.3 / 4.2 a lamp mirrored at about .1 sank below the street's own
+   * light). The warm bulb cells' radiance over the lens's (Codex m1b: x5 turned the lamps salmon; saturated red
+   * housings with one or two hot cells).
+   */
+  lampTail: 6,
+  lampBrake: 25,
+  lampBulb: 1.6,
   lampDay: .45,
   /**
-   * The lamps' radiance as the reflections see it (the layer's radiance output), over the lens's finished radiance. 0
-   * (default): one owner per receiver, the analytic streak (tail-streaks.ts) owns a lamp's return from the wet road and
-   * the pipeline's trace sees the lens's finished colour, so the lamp is never mirrored twice ("four red stripes under a
-   * car"); above 0 the trace sees the lamp as the light it is, that many times the finished lens.
+   * The lamps' radiance as the reflections see it (the layer's radiance output, over lampRadiance; the cells keep
+   * their finished colour). 0: the trace mirrors the lens's finished colour and the streak owns the lamp's light on the
+   * film (streakAlpha 0); with PIPELINE's rule (streakAlpha 1) about streakReflect / .08 of Fresnel, so the trace and
+   * the streak hand over at one level (where the trace lands on the car the streak fades by the frame's alpha). One
+   * owner of the lamp's light per receiver either way.
    */
   lampReflect: 0,
   /**
    * The tail lamps' red glow in the rain around each lit lens (tail-streaks.ts, late layer), as a share of its radiance:
-   * a halo round the lamp, little over the lens cells themselves (output/r26/cars/shots/v4/under.png: .14 washed the
-   * bumper's cells red).
+   * a halo round the lamp, little over the lens cells themselves (output/r26/cars/shots/v4/under.png: .14 of the old
+   * 1.3 tail washed the bumper's cells red; .015 of 6 is half that halo).
    */
-  lampGlow: .07,
+  lampGlow: .015,
   /** A head lamp's radiance over a tail lamp's (its white reflections on the wet road when a car faces the camera). */
   lampHead: 4,
   /** Exposure the cells are finished under; 0 follows renderer.toneMappingExposure. */
   exposure: 0,
+  /**
+   * The cars' own light over the world's, at night and by day: every car cell but the rear lamps' leaves the layer
+   * x this (night-weighted), its reflections' radiance too. The frame's exposure left the cream car's trunk #594536
+   * at tokyo:0:0.95 where the pixel picture finishes it #d5966b and the target's is #f7ba87 (m2a: "dim grey-beige");
+   * the lamp clusters keep the frame's colour (saturated red, their radiance their own). The pavement people stay
+   * as the world lights them.
+   */
+  lift: 3, liftDay: 1,
   /** 1 draws the pavement people, cats and bikes in the layer (crisp cells), 0 leaves them to the world pass. */
   inhabitants: 1,
   /** Search reach (cells) for the body around a car's glass, which takes the body's depth. */
@@ -80,23 +101,22 @@ export const CARS_DEFAULTS = {
    */
   mirror: .5,
   /**
-   * Tail-lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, the road's reflectance toward a low
-   * camera, and how far to trust the pipeline's screen-space reflections to carry a lamp they can see (ssrLampCarry).
-   * 0 (default) keeps the analytic streak for every lamp: on the merged frame the screen-space reflections mirror a lamp
-   * only as a faint unstretched spot at its mirror point (output/r26/cars/shots/v3/sheet-ssr.png), so the streak owns
-   * the lamps' return (lampReflect 0) and the trace carries the body's mirror image: never both at full strength.
+   * Lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, and the lamp's light the film returns toward
+   * the camera at its mirror point (about PIPELINE's Fresnel there x lampReflect, so the streak and the trace hand over
+   * at one level; at .08 the target's bright broken tracks sank to dull red at the frame's foot, cars/shots/v7).
    */
-  streaks: 1, streakReflect: .3, streakSsr: 0,
+  streaks: 1, streakReflect: .2, streakAlpha: 0,
   /**
    * The streak's lobe (tail-streaks.ts REAL_STREAK): its width in normal tilt (tan) along the view and across it (a wet
-   * film stretches a light down the screen, about the lens wide), the gain on ROAD's ground slope that breaks it
+   * film stretches a light down the screen, about the lens wide; along .16 lit only the foot of the frame, 1.1 m behind
+   * the bumper from the chase camera, where the target's tracks run from the bumper down: .35 reaches .3 m behind it), the gain on ROAD's ground slope that breaks it
    * (soraRealGroundSlope, the field PIPELINE bends its rays by; the rain-roughened film of the target breaks harder than
    * the undulations alone), and the lamp's short soft spill on the road behind it (a share of the return's peak).
    */
-  streakAlong: .16, streakAcross: .045, streakFilm: 4, streakSpill: .12,
+  streakAlong: .35, streakAcross: .045, streakFilm: 4, streakSpill: .12,
   /** Soft real spray from the rear tyres on wet roads (driving-effects.ts), its light at night and by day, and the tail
    * lamps' red glow on it near the car (a share of the lamp radiance). */
-  spray: 1, sprayNight: .05, sprayDay: .55, sprayTail: .06,
+  spray: 1, sprayNight: .05, sprayDay: .55, sprayTail: .013,
 };
 export type CarsOptions = typeof CARS_DEFAULTS;
 export const carsOptions: CarsOptions = realOptions('cars', { ...CARS_DEFAULTS });
@@ -105,22 +125,18 @@ export const carsOptions: CarsOptions = realOptions('cars', { ...CARS_DEFAULTS }
  * the pipeline's own tone map (`tone`: 0 Neutral, 1 ACES, 2 AgX) and exposure (LIGHT's exposure x `exposure`), and
  * inverts exactly that on export, so the frame's one tone map lands every car cell on its finished colour.
  */
-const pipelineValues = realOptions('pipeline', {}) as Partial<Record<'tone' | 'exposure' | 'ssr', number>>;
-
-/** The pipeline's screen-space reflection strength this frame (0 off or no pipeline; gloss.ts's switch x its option). */
-export function realSsrStrength(): number {
-  return realSsrOn.value > 0 ? THREE.MathUtils.clamp(pipelineValues.ssr ?? 1, 0, 1) : 0;
-}
+const pipelineValues = realOptions('pipeline', {}) as Partial<Record<'tone' | 'exposure' | 'ssr' | 'contrast' | 'saturation', number>>;
 
 /**
- * How much of a lamp's mirror image on the wet road the pipeline's screen-space reflections already carry (0..1):
- * they see the lamp only while it is on screen (with the trace's 5% edge fade) and big enough for the half-resolution
- * march to land on it (`lampPixels`, the lens's height in output pixels: none under ~3, all from ~10). Pure.
+ * The pipeline's grade (REAL_GRADE_GLSL: contrast about mid grey, saturation about luminance, before the tone map), as
+ * its output clamps them; 1, 1 without a pipeline. The export inverts it so the palette survives the frame's finish.
  */
-export function ssrLampCarry(lampPixels: number, ndcX: number, ndcY: number, ssr: number): number {
-  if (!(ssr > 0) || !Number.isFinite(lampPixels) || !Number.isFinite(ndcX) || !Number.isFinite(ndcY)) return 0;
-  const edge = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(ndcX), Math.abs(ndcY)), .9, 1);
-  return Math.min(1, ssr) * THREE.MathUtils.smoothstep(lampPixels, 3, 10) * edge;
+export function layerGrade(pipeline: Partial<Record<'contrast' | 'saturation', number>> = pipelineValues): { contrast: number; saturation: number } {
+  const contrast = pipeline.contrast, saturation = pipeline.saturation;
+  return {
+    contrast: Number.isFinite(contrast) ? THREE.MathUtils.clamp(contrast!, .5, 2) : 1,
+    saturation: Number.isFinite(saturation) ? THREE.MathUtils.clamp(saturation!, 0, 2) : 1,
+  };
 }
 
 /**
@@ -198,6 +214,14 @@ export function lampRadiance(night: number, braking: number, options: Pick<CarsO
   return THREE.MathUtils.lerp(tail, Math.max(tail, Math.max(0, options.lampBrake) * THREE.MathUtils.lerp(.6, 1, n)), b);
 }
 
+/** The cars' own light over the world's at this hour (`lift` at night, `liftDay` by day); pure. */
+export function carLift(night: number, options: Pick<CarsOptions, 'lift' | 'liftDay'> = CARS_DEFAULTS): number {
+  const n = THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
+  const day = Number.isFinite(options.liftDay) ? Math.max(0, options.liftDay) : 1;
+  const lit = Number.isFinite(options.lift) ? Math.max(0, options.lift) : 1;
+  return THREE.MathUtils.lerp(day, lit, n);
+}
+
 /** The real spray's light (linear rgb on the mist) for the hour, into `out`; pure. */
 export function realSprayLight(night: number, out: THREE.Color, options: Pick<CarsOptions, 'sprayNight' | 'sprayDay'> = carsOptions): THREE.Color {
   const n = THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
@@ -215,7 +239,7 @@ export const carLayerInputs = {
   daylight: 0,
   /** The player's mover slot (the car the chase camera follows), -1 none. */
   player: 0,
-  /** The output height (px) the layer last drew for (a lamp's size on screen for ssrLampCarry). */
+  /** The output height (px) the layer last drew for. */
   outputHeight: 0,
   /** Per mover slot: livery colour (sRGB hex) and braking 0/1. */
   colours: [] as string[],
@@ -272,12 +296,14 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
 };
 
 /** GLSL for the export stage: the finished cell back to scene-linear HDR, lamps given real radiance. */
-const EXPORT_FRAGMENT = /* glsl */ `
+const EXPORT_FRAGMENT = REAL_GRADE_GLSL + /* glsl */ `
 uniform float layerExposure;
+uniform vec2 layerGrade;         // the pipeline's grade before its tone map: contrast, saturation (1, 1 none)
 uniform int layerTone;           // the tone map the cells were finished under: 0 Neutral, 1 ACES, 2 AgX (three's curves)
 uniform vec4 layerLamp;          // x tail radiance, y brake radiance (both at this hour, lampRadiance), z bulb gain, w gain
 uniform vec4 layerBraking[2];    // per mover slot (8): braking 0/1
 uniform float layerLampReflect;  // the lamps' radiance for the reflections over the lens's finished radiance
+uniform float layerLift;         // the cars' own light over the world's (cars.lift at this hour): car cells but the lamps'
 uniform int layerGlassReach;
 uniform float layerInhabitants;
 layout(location = 0) out vec4 outColour;
@@ -328,11 +354,11 @@ vec3 agxInverse(vec3 color) {
   vec3 ev = (lo + hi) * .5 * (4.026069 + 12.47393) - 12.47393;
   return inverse(srgbToRec2020) * (inverse(inset) * exp2(ev));
 }
-/** A finished cell's display colour back to scene-linear radiance at the layer's exposure. */
+/** A finished cell's display colour back to scene-linear radiance: the tone map, then the pipeline's grade, undone. */
 vec3 layerRadiance(vec3 display) {
   vec3 color = layerLinear(clamp(display, 0., 1.));
   color = layerTone == 1 ? acesInverse(color) : layerTone == 2 ? agxInverse(color) : neutralInverse(color);
-  return color / layerExposure;
+  return realGradeInverse(color, layerGrade.x, layerGrade.y) / layerExposure;
 }
 float layerBrake(int id) {
   int slot = clamp(id - 1, 0, 7);
@@ -368,6 +394,7 @@ void main() {
   float depth = data.w < .5 ? data.x : 0.;
   int kind = id > 0 ? artCarKind(cell) : 0;
   if (id > 0 && depth <= 0.) depth = glassDepth(cell, id);
+  if (id > 0 && artCarFeature(cell) != 1) { radiance *= layerLift; lit *= layerLift; }
   if (id > 0 && artCarFeature(cell) == 1) {
     // A lit rear lens: the finished cell's colour decides what it is (red lens, warm bulb, dark housing, pale insert).
     // The cell keeps the colour the finish drew (deep red under the frame's tone map; a hotter lens turns salmon), lifted
@@ -427,10 +454,12 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     },
   });
   pass.configure({ ...LAYER_PIXEL_OPTIONS, toneMapping: 'neutral' });
+  let msaa = LAYER_PIXEL_OPTIONS.sceneSamples!;
 
   const output = artTarget(THREE.HalfFloatType, 'SORA real car layer', 3);
   const exportUniforms = {
-    layerExposure: { value: 1 }, layerTone: { value: 0 }, layerLampReflect: { value: 1 },
+    layerExposure: { value: 1 }, layerGrade: { value: new THREE.Vector2(1, 1) }, layerTone: { value: 0 }, layerLampReflect: { value: 1 },
+    layerLift: { value: 1 },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerGlassReach: { value: 40 },
@@ -508,6 +537,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     // The same levels the streaks and spray read (lampRadiance): tail and brake at this hour.
     exportUniforms.layerLamp.value.set(lampRadiance(n, 0, options), lampRadiance(n, 1, options), Math.max(0, options.lampBulb), 1);
     exportUniforms.layerLampReflect.value = Math.max(0, options.lampReflect);
+    exportUniforms.layerLift.value = carLift(n, options);
     exportUniforms.layerGlassReach.value = Math.max(1, Math.min(64, Math.round(options.glassDepthReach)));
     exportUniforms.layerInhabitants.value = options.inhabitants > 0 ? 1 : 0;
   }
@@ -527,18 +557,24 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     }
     const finish = layerToneAndExposure(renderer.toneMappingExposure);
     exportUniforms.layerExposure.value = finish.frame;
+    const grade = layerGrade();
+    exportUniforms.layerGrade.value.set(grade.contrast, grade.saturation);
     if (finish.tone !== exportUniforms.layerTone.value) {
       exportUniforms.layerTone.value = finish.tone;
       pass.configure({ toneMapping: TONE_NAMES[finish.tone] });
     }
+    const samples = Math.max(0, Math.round(Number.isFinite(options.msaa) ? options.msaa : 4));
+    if (samples !== msaa) { msaa = samples; pass.configure({ sceneSamples: samples }); }
     const hidden: THREE.Object3D[] = [];
     const background = scene.background;
     const autoShadows = renderer.shadowMap.autoUpdate, shadowsNeeded = renderer.shadowMap.needsUpdate;
     const clearAlpha = renderer.getClearAlpha();
     renderer.getClearColor(savedClear);
-    const savedExposure = renderer.toneMappingExposure;
+    const savedExposure = renderer.toneMappingExposure, savedDetail = DETAIL_VIEW.heightScale;
     let pending: Promise<void> | null = null;
     try {
+      // Levels of detail for the art cells (MAX_PIXEL_ERROR .5 sample = .5 / S cells): lodCells cells instead.
+      if (options.lodCells > 0) DETAIL_VIEW.heightScale = .5 / (options.lodCells * current.supersample);
       for (const object of plan) if (object.visible) { object.visible = false; hidden.push(object); }
       scene.background = null;
       renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = false;
@@ -547,6 +583,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       if (compile) pending = pass.prepare(scene, layerCamera, width, height, time);
       else pass.render(scene, layerCamera, width, height, time);
     } finally {
+      DETAIL_VIEW.heightScale = savedDetail;
       renderer.toneMappingExposure = savedExposure;
       scene.background = background;
       renderer.shadowMap.autoUpdate = autoShadows; renderer.shadowMap.needsUpdate = shadowsNeeded;

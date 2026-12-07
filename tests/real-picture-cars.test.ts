@@ -83,30 +83,35 @@ test('lamp radiance: brighter under braking and at night, a red lens by day, nev
   assert.equal(lampRadiance(1, 1, { lampTail: 6, lampBrake: 2, lampDay: .5 }), 6, 'a brake level below the tail level keeps the tail');
 });
 
-test('tail-lamp reflections: the lamp\'s radiance times the road\'s reflectance, less what the reflections carry', async () => {
+test('tail-lamp reflections: the lamp\'s radiance times the film\'s reflectance', async () => {
   const { realStreakGain } = await import('../src/game/three/tail-streaks');
-  const base = { lampTail: 6, lampBrake: 22, lampDay: .45, streaks: 1, streakReflect: .3, streakSsr: 1 };
-  assert.ok(Math.abs(realStreakGain(1, false, false, base) - 6 * .3) < 1e-9, 'no reflections: the analytic streak is whole');
-  assert.ok(Math.abs(realStreakGain(1, true, false, base) - 22 * .3) < 1e-9);
+  const base = { lampTail: 6, lampBrake: 25, lampDay: .45, streaks: 1, streakReflect: .08 };
+  assert.ok(Math.abs(realStreakGain(1, false, false, base) - 6 * .08) < 1e-9);
+  assert.ok(Math.abs(realStreakGain(1, true, false, base) - 25 * .08) < 1e-9, 'brighter under braking');
   assert.ok(realStreakGain(1, false, true, base) < realStreakGain(1, false, false, base), 'a smoked lens is dimmer');
-  // Never both at full strength: with the screen-space reflections carrying it all, the analytic streak is off.
-  assert.equal(realStreakGain(1, true, false, base, 1), 0);
-  assert.ok(Math.abs(realStreakGain(1, false, false, base, .5) - 6 * .3 * .5) < 1e-9);
-  assert.ok(Math.abs(realStreakGain(1, false, false, { ...base, streakSsr: 0 }, 1) - 6 * .3) < 1e-9, 'streakSsr 0 ignores the carry');
-  assert.ok(Math.abs(realStreakGain(1, false, false, base, NaN) - 6 * .3) < 1e-9);
+  assert.ok(realStreakGain(0, false, false, base) < realStreakGain(1, false, false, base), 'a tail lamp by day is barely a light');
   assert.equal(realStreakGain(1, false, false, { ...base, streaks: 0 }), 0);
 });
 
-test('reflection carry: only on-screen lamps big enough for the half-resolution trace', async () => {
-  const { ssrLampCarry } = await import('../src/game/three/real/car-layer');
-  assert.equal(ssrLampCarry(30, 0, -.3, 1), 1, 'the player\'s lamps from the chase camera');
-  assert.equal(ssrLampCarry(2, 0, 0, 1), 0, 'a far rival\'s lamp is under a trace texel');
-  assert.ok(ssrLampCarry(6, 0, 0, 1) > 0 && ssrLampCarry(6, 0, 0, 1) < 1);
-  assert.equal(ssrLampCarry(30, 1.2, 0, 1), 0, 'off screen');
-  assert.ok(ssrLampCarry(30, .95, 0, 1) < 1 && ssrLampCarry(30, .95, 0, 1) > 0, 'the trace fades at the edge');
-  assert.equal(ssrLampCarry(30, 0, 0, 0), 0, 'reflections off');
-  assert.equal(ssrLampCarry(30, 0, 0, .5), .5);
-  assert.equal(ssrLampCarry(NaN, 0, 0, 1), 0);
+test('the streak and the trace mirror the lamp at one level; the cars\' own light lifts them at night', async () => {
+  const { CARS_DEFAULTS, carLift } = await import('../src/game/three/real/car-layer');
+  // One owner of the lamp's light: the streak (added; the trace mirrors the lens's finished colour only), or with
+  // PIPELINE's alpha rule the trace at lampReflect x about .08 of Fresnel where it sees the car.
+  if (CARS_DEFAULTS.streakAlpha > 0) assert.ok(Math.abs(CARS_DEFAULTS.lampReflect * .08 - CARS_DEFAULTS.streakReflect) < .02, 'one level');
+  else assert.equal(CARS_DEFAULTS.lampReflect, 0, 'the streak owns the lamp\'s light');
+  assert.equal(carLift(1, { lift: 3, liftDay: 1 }), 3);
+  assert.equal(carLift(0, { lift: 3, liftDay: 1 }), 1);
+  assert.equal(carLift(.5, { lift: 3, liftDay: 1 }), 2);
+  assert.equal(carLift(NaN, { lift: NaN, liftDay: NaN }), 1);
+  assert.ok(carLift(1) >= 1, 'never darker than the world at night');
+});
+
+test('the layer inverts the pipeline\'s grade as its output clamps it', async () => {
+  const { layerGrade } = await import('../src/game/three/real/car-layer');
+  assert.deepEqual(layerGrade({}), { contrast: 1, saturation: 1 }, 'no pipeline: no grade');
+  assert.deepEqual(layerGrade({ contrast: 1.2, saturation: 1.1 }), { contrast: 1.2, saturation: 1.1 });
+  assert.deepEqual(layerGrade({ contrast: 9, saturation: -1 }), { contrast: 2, saturation: 0 });
+  assert.deepEqual(layerGrade({ contrast: NaN }), { contrast: 1, saturation: 1 });
 });
 
 test('contact shadow: four tight tyre contacts in a softer undertray, nothing beyond the car', async () => {
