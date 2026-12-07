@@ -7,6 +7,7 @@ import { streetPresentation, type StreetPresentation } from './presentation';
 import { streetRouteStyle } from './routes';
 import { drawHarborShore, drawIllustratedShop, drawIllustratedTree } from '../illustrated-scenery';
 import { getRaceWorld } from '../three/world';
+import { raceCanvasMaxPixels } from '../three/real/canvas';
 import { isRealPicture } from '../three/graphics';
 import { PIXEL_OVERLAY_COLOURS, dashedCellLine, drawAtmosphere, pixelOverlayGrid, rainColumn } from '../three/pixel-art/overlay';
 import type { CarBuild } from '../car-builds';
@@ -219,7 +220,7 @@ export class StreetRaceRenderer {
     // All projection, input and HUD dimensions remain in the original 540-unit space.
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const requestedScale = Math.max(1, rect.height * dpr / this.#height);
-    const scale = Math.min(requestedScale, Math.sqrt(1920 * 1080 / (this.#width * this.#height)));
+    const scale = Math.min(requestedScale, Math.sqrt(raceCanvasMaxPixels() / (this.#width * this.#height)));
     this.#canvas.width = Math.round(this.#width * scale);
     this.#canvas.height = Math.round(this.#height * scale);
     this.#ctx.imageSmoothingEnabled = true;

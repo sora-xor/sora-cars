@@ -20,10 +20,10 @@ test('the layer grid has square whole-pixel cells near the requested rows', () =
     assert.equal(grid.sceneWidth, grid.artWidth * grid.supersample);
     assert.equal(grid.sceneHeight, grid.artHeight * grid.supersample);
   }
-  assert.equal(carLayerGrid(1672, 941).cell, 3, 'the default is the target\'s ~1/345 of the frame height');
+  assert.equal(carLayerGrid(1672, 941).cell, 2, 'the default is Codex\'s measure of the target\'s car, ~1/470 of the frame height');
   assert.equal(carLayerGrid(NaN, Infinity).cell, 1, 'non-finite sizes fall back to one pixel');
   assert.equal(carLayerGrid(1920, 1080, 345, 9).supersample, 4, 'the supersample is capped');
-  assert.equal(CARS_DEFAULTS.gridRows, 345);
+  assert.equal(CARS_DEFAULTS.gridRows, 470);
 });
 
 test('a snapped point lands on its cell centre, never more than half a cell away', () => {
@@ -81,4 +81,58 @@ test('lamp radiance: brighter under braking and at night, a red lens by day, nev
   }
   assert.equal(lampRadiance(NaN, NaN), lampRadiance(0, 0));
   assert.equal(lampRadiance(1, 1, { lampTail: 6, lampBrake: 2, lampDay: .5 }), 6, 'a brake level below the tail level keeps the tail');
+});
+
+test('tail-lamp reflections: the lamp\'s radiance times the road\'s reflectance, less what the reflections carry', async () => {
+  const { realStreakGain } = await import('../src/game/three/tail-streaks');
+  const base = { lampTail: 6, lampBrake: 22, lampDay: .45, streaks: 1, streakReflect: .3, streakSsr: 1 };
+  assert.ok(Math.abs(realStreakGain(1, false, false, base) - 6 * .3) < 1e-9, 'no reflections: the analytic streak is whole');
+  assert.ok(Math.abs(realStreakGain(1, true, false, base) - 22 * .3) < 1e-9);
+  assert.ok(realStreakGain(1, false, true, base) < realStreakGain(1, false, false, base), 'a smoked lens is dimmer');
+  // Never both at full strength: with the screen-space reflections carrying it all, the analytic streak is off.
+  assert.equal(realStreakGain(1, true, false, base, 1), 0);
+  assert.ok(Math.abs(realStreakGain(1, false, false, base, .5) - 6 * .3 * .5) < 1e-9);
+  assert.ok(Math.abs(realStreakGain(1, false, false, { ...base, streakSsr: 0 }, 1) - 6 * .3) < 1e-9, 'streakSsr 0 ignores the carry');
+  assert.ok(Math.abs(realStreakGain(1, false, false, base, NaN) - 6 * .3) < 1e-9);
+  assert.equal(realStreakGain(1, false, false, { ...base, streaks: 0 }), 0);
+});
+
+test('reflection carry: only on-screen lamps big enough for the half-resolution trace', async () => {
+  const { ssrLampCarry } = await import('../src/game/three/real/car-layer');
+  assert.equal(ssrLampCarry(30, 0, -.3, 1), 1, 'the player\'s lamps from the chase camera');
+  assert.equal(ssrLampCarry(2, 0, 0, 1), 0, 'a far rival\'s lamp is under a trace texel');
+  assert.ok(ssrLampCarry(6, 0, 0, 1) > 0 && ssrLampCarry(6, 0, 0, 1) < 1);
+  assert.equal(ssrLampCarry(30, 1.2, 0, 1), 0, 'off screen');
+  assert.ok(ssrLampCarry(30, .95, 0, 1) < 1 && ssrLampCarry(30, .95, 0, 1) > 0, 'the trace fades at the edge');
+  assert.equal(ssrLampCarry(30, 0, 0, 0), 0, 'reflections off');
+  assert.equal(ssrLampCarry(30, 0, 0, .5), .5);
+  assert.equal(ssrLampCarry(NaN, 0, 0, 1), 0);
+});
+
+test('contact shadow: darkest under the car, soft at its edge, nothing beyond', async () => {
+  const { contactShadowAt, CONTACT_SHADOW } = await import('../src/game/three/real/car-shadows');
+  const centre = contactShadowAt(0, 0, .7);
+  assert.ok(centre <= .7 && centre > .7 * .97, 'the strength is the darkest point');
+  assert.ok(contactShadowAt(0, 1.5, .7) > contactShadowAt(0, CONTACT_SHADOW.halfLength, .7));
+  assert.ok(contactShadowAt(CONTACT_SHADOW.halfWidth * .9, 0, .7) > 0);
+  assert.equal(contactShadowAt(CONTACT_SHADOW.halfWidth, 0, .7), 0);
+  assert.equal(contactShadowAt(0, CONTACT_SHADOW.halfLength, .7), 0);
+  for (let x = 0; x < 2; x += .1) assert.ok(contactShadowAt(x, 0) >= contactShadowAt(x + .1, 0) - 1e-12, 'monotone toward the edge');
+});
+
+test('real spray: dim at night, brighter by day', async () => {
+  const { realSprayLight, CARS_DEFAULTS: defaults } = await import('../src/game/three/real/car-layer');
+  const night = realSprayLight(1, new THREE.Color(), defaults), day = realSprayLight(0, new THREE.Color(), defaults);
+  assert.ok(Math.abs(night.g - defaults.sprayNight) < 1e-9 && Math.abs(day.g - defaults.sprayDay) < 1e-9);
+  assert.ok(day.g > 5 * night.g);
+  assert.ok(night.b > night.r, 'the mist is a little cool');
+});
+
+test('the layer finishes under the pipeline\'s tone map and exposure, or the renderer\'s without a pipeline', async () => {
+  const { layerToneAndExposure } = await import('../src/game/three/real/car-layer');
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, {}, 2), { tone: 0, exposure: 1.4 }, 'stub: Neutral at the renderer exposure');
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, { tone: 1, exposure: 1.3 }, 2), { tone: 1, exposure: 2.6 });
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 0 }, { tone: 7 }, .5), { tone: 2, exposure: .5 }, 'tone clamps to AgX');
+  assert.deepEqual(layerToneAndExposure(1.4, { exposure: 3 }, { tone: 1, exposure: 1.3 }, 2), { tone: 1, exposure: 3 }, 'an explicit exposure wins');
+  assert.equal(layerToneAndExposure(NaN, { exposure: 0 }, {}, 1).exposure, 1);
 });

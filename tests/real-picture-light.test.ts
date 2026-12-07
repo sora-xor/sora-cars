@@ -53,10 +53,11 @@ test('Tokyo night in the real picture is a rainy overcast night lit by its lamps
   const night = realLightFrame(at(0));
   assert.equal(night.rain, 1); assert.equal(night.cloud, 1); assert.equal(night.night, 1);
   assert.equal(night.keyIntensity, 0, 'no moon through the rain deck');
-  // The lamps are the light: the irradiance a lamp puts on the road at its foot dwarfs the sky's.
+  // The lamps are the light: the irradiance a lamp puts on the road at its foot dwarfs the sky's (a big city's cloud
+  // deck, lit from below, gives a few tenths of a lux against ten or more under a lamp).
   const lampFoot = pointIrradiance(night.lampIntensity, 6.6);
   const ambient = night.fillIntensity + Math.PI * luminance(night.overcast);
-  assert.ok(lampFoot > 100 * ambient, `lamp ${lampFoot} vs ambient ${ambient}`);
+  assert.ok(lampFoot > 40 * ambient, `lamp ${lampFoot} vs ambient ${ambient}`);
   // The rain stops by dusk unless the race's weather keeps it.
   assert.equal(realLightFrame(at(0.45)).rain, 0);
   assert.equal(realLightFrame(at(0.45, 'city', { weather: 1 })).rain, 1);
