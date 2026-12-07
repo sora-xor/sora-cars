@@ -91,6 +91,24 @@ test('rain: every drawn drop stands for its box\'s volume at one density, capped
   assert.deepEqual(rainRepresentation(0), [0, 0, 0, 0]);
 });
 
+test('Tokyo\'s rainy night: a blue-grey deck lifting into lit haze at the horizon, and a fill that keeps unlit walls off black', () => {
+  const f = realLightFrame({ daylight: 0, sunElevation: 0.35, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 } as RealLightInput);
+  assert.equal(f.cloud, 1);
+  // Blue-grey: blue over green over red, the deck's zenith at the target's sampled level (about .03-.05 red through the
+  // pipeline between and on the banks).
+  const [r, g, b] = f.overcast;
+  assert.ok(b > g && g > r && r > 0.03 && r < 0.06, `deck ${f.overcast}`);
+  // The horizon (the haze the far blocks sink into: the deck a third, the city's glow doubled under it) outshines the
+  // deck's mean where the camera looks (some 15 degrees up: the CIE deck at half its zenith, the glow at .68).
+  const horizon = f.overcast.map((c, i) => c / 3 * 1.1 + f.cityGlow[i]! * 2);
+  const up15 = f.overcast.map((c, i) => c * 0.506 + f.cityGlow[i]! * 0.68);
+  for (let i = 0; i < 3; i++) assert.ok(horizon[i]! > 1.2 * up15[i]!, `channel ${i}: ${horizon[i]} vs ${up15[i]}`);
+  // The night's bounce on every wall and crown away from the lamps: dark, not black (a quarter-albedo tile under it
+  // and the deck's own light lands near the target's unlit walls, sRGB 30-45).
+  const fill = f.giFill.map(c => c * f.giFillShare);
+  assert.ok(fill.every(c => c > 0.06 && c < 0.15), `fill ${fill}`);
+});
+
 test('rain at a night photograph\'s 1/40 s: a near drop draws a long thin line, near vertical at speed', async () => {
   const { RAIN_SHUTTER, RAIN_CAMERA_SHARE, RAIN_PEAK } = await import('../src/game/three/real/rain');
   // A drop falling at 8.2 m/s seen 6 m away through a 1080-row, 50-degree lens: tens of pixels long.

@@ -43,6 +43,12 @@ float skyNoise(vec3 x) {
   return mix(mix(mix(skyHash(i), skyHash(i + vec3(1, 0, 0)), f.x), mix(skyHash(i + vec3(0, 1, 0)), skyHash(i + vec3(1, 1, 0)), f.x), f.y),
     mix(mix(skyHash(i + vec3(0, 0, 1)), skyHash(i + vec3(1, 0, 1)), f.x), mix(skyHash(i + vec3(0, 1, 1)), skyHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
+// The deck's banks: four octaves of value noise over the cloud base (rotated between octaves, no grid), 0..1.
+float skyBanks(vec2 p) {
+  float s = 0., a = .5;
+  for (int i = 0; i < 4; i++) { s += a * skyNoise(vec3(p, float(i) * 7.13)); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= .5; }
+  return s / .9375;
+}
 vec3 realSky(vec3 dir) {
   float e = asin(clamp(dir.y, -1., 1.)), eh = max(e, 0.);
   vec2 a = normalize(dir.xz + vec2(1e-6, 0.)), l = normalize(skyLight.xz + vec2(1e-6, 0.));
@@ -51,13 +57,16 @@ vec3 realSky(vec3 dir) {
   vec2 uv = vec2(az / SKY_PI * ${(SKY_LUT.width - 1).toFixed(1)} / ${SKY_LUT.width.toFixed(1)} + ${(0.5 / SKY_LUT.width).toFixed(6)},
     v * ${(SKY_LUT.height - 1).toFixed(1)} / ${SKY_LUT.height.toFixed(1)} + ${(0.5 / SKY_LUT.height).toFixed(6)});
   vec3 clear = texture2D(skyLut, uv).rgb * skyGain;
-  // CIE standard overcast: the zenith three times the horizon. A low, soft mottle (the deck's thickness), no shapes.
+  // CIE standard overcast: the zenith three times the horizon. The deck's underside in soft lighter and darker banks
+  // (thicker, lower cloud takes more of the light: the day's from above, the city's from below at night), about 1.9 to 1
+  // as the target's rainy night samples, its mean the deck's own; the banks melt into an even haze toward the horizon.
   float cie = (1. + 2. * sin(eh)) / 3.;
-  vec3 deck = dir / max(dir.y + .12, .12);
-  float mottle = skyNoise(deck * .9) * .6 + skyNoise(deck * 2.3) * .3 + skyNoise(deck * 5.1) * .1;
-  vec3 over = skyOvercast * cie * (.84 + .32 * mottle);
-  // The city's light: a dome low over the horizon on a clear night, the whole deck's underside under cloud.
-  vec3 glow = skyCityGlow * (exp(-eh / .1) + skyCloud * (.22 + .12 * mottle) * (1. - .5 * smoothstep(0., 1.2, eh)));
+  vec2 deck = dir.xz / max(dir.y + .12, .12);
+  float body = mix(1., .7 + .6 * smoothstep(.3, .75, skyBanks(deck * .8)), smoothstep(.02, .25, eh));
+  vec3 over = skyOvercast * cie * body;
+  // The city's light: a dome low over the horizon on a clear night; under cloud the whole deck's underside, rising into
+  // the lit haze over the far blocks (about five times the zenith's at the horizon).
+  vec3 glow = skyCityGlow * (exp(-eh / .1) * (1. - skyCloud) + skyCloud * (.4 + 1.6 * exp(-eh / .15)) * body);
   vec3 sky = mix(clear, over, skyCloud) + glow;
   // The sun's disc (0.53 degrees across: its edge from 0.24 to 0.29 degrees off centre) with a little limb darkening.
   float c = dot(dir, skyLight);
@@ -144,7 +153,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     n[0] = light.x * shown; n[1] = light.y * shown; n[2] = light.z * shown; n[3] = clear;
     for (let c = 0; c < 3; c++) {
       n[4 + c] = frame.overcast[c]! * frame.cloud;
-      n[7 + c] = frame.cityGlow[c]! * (1 + frame.cloud * .22);
+      n[7 + c] = frame.cityGlow[c]! * (1 + frame.cloud);
     }
     n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap;
     let step = force || !this.environmentTarget || this.drawn[11] !== n[11] ? Infinity : 0;
@@ -188,7 +197,8 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
    */
   horizon(frame: RealLightFrame): Rgb {
     const { width } = SKY_LUT, i = (width - 1) * 4, up = (HAZE_ROW * width + width - 1) * 4, d = this.lutData;
-    const clear = Number.isFinite(this.lutElevation) ? 1 - frame.cloud : 0, glow = 1 + frame.cloud * .22;
+    // The glow at the horizon: the clear night's dome (1) or the lit haze under the deck (2), as the sky draws it.
+    const clear = Number.isFinite(this.lutElevation) ? 1 - frame.cloud : 0, glow = 1 + frame.cloud;
     return [0, 1, 2].map(c => (d[i + c]! + d[up + c]!) * .5 * frame.skyGain * clear + frame.overcast[c]! * frame.cloud / 3 * 1.1
       + frame.cityGlow[c]! * glow) as unknown as Rgb;
   }
