@@ -5,13 +5,13 @@ import * as THREE from 'three';
 import { runnerImport } from 'vite';
 
 /**
- * The race world's lifecycle (round 26 review 3: #1, #2, #4, #5, #10), built for real in node: a stand-in WebGL 2
+ * The race world's lifecycle (round 26 review 3: #1, #2, #4, #5, #10, #20), built for real in node: a stand-in WebGL 2
  * context (every call accepted; `checkFramebufferStatus` answers as `layouts` says, as the GPU probe reads it), a 2D
- * canvas that draws nothing, and the network held by the test (`fetches`): each request waits until the test answers it.
+ * canvas that draws nothing, and the network held by the test (`fetches`): each request waits until the test answers it,
+ * so a frame runs its CPU half and stops where the loading assets stop it, before any rendering.
  */
 const fetches: { url: string; resolve: (response: unknown) => void; reject: (error: unknown) => void }[] = [];
 const harness = { layouts: (_call: number) => true };
-const images: string[] = [];
 
 function fakeGl(canvas: object) {
   const constants = new Map<string, number>();
@@ -57,9 +57,9 @@ g.document = {
     canvas.getContext = (kind: string) => kind === '2d' ? fake2d() : kind === 'webgl2' ? fakeGl(canvas) : null;
     return canvas;
   },
-  createElementNS: () => ({ ...listeners, set src(url: string) { images.push(url); } }),
+  createElementNS: () => ({ ...listeners, set src(_url: string) {} }),
 };
-g.Image = class { decoding = ''; addEventListener() {} removeEventListener() {} set src(url: string) { images.push(url); } decode() { return Promise.resolve(); } };
+g.Image = class { decoding = ''; addEventListener() {} removeEventListener() {} set src(_url: string) {} decode() { return Promise.resolve(); } };
 g.Request = class { constructor(readonly url: string) {} };
 g.fetch = (request: string | { url: string }) => new Promise((resolve, reject) =>
   fetches.push({ url: typeof request === 'string' ? request : request.url, resolve, reject }));
