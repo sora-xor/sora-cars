@@ -9,7 +9,7 @@ import { REAL_LATE_LAYER } from './late';
 import { createStaticShadowCache, isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticCasterSignature, staticShadowFrames } from './shadows';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
-import { cubeUvSize, jitterTerms } from './pass-math';
+import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, shadowUnlit } from './pass-math';
 import {
   BLOOM_DOWN_FRAGMENT, composeFragment, outputFragment, reflectComposeFragment, reflectFragment,
   STRETCH_FRAGMENT, TEMPORAL_FRAGMENT, traceBufferFragment,
@@ -100,6 +100,10 @@ export const pipelineOptions = realOptions('pipeline', {
   /** Shadow maps from the cached shadow-casting lights in an empty render (1), or the old walk of the world for a
    * camera that sees nothing (0; for A/B only). */
   shadowCasters: 1,
+  /** A light that gives no light keeps its last shadow map (1) or has it drawn every frame (0; A/B only). */
+  skipUnlit: 1,
+  /** The late layer draws from a scene of its own objects (1) or walks the whole world on that layer (0; A/B only). */
+  lateScene: 1,
   /** Red radiance above which (and 4x its green and blue) a traced car cell counts as a lit lens for lamp ownership. */
   lampRadiance: 0.6,
   /** A traced car cell's light (largest channel, hue kept) eases off above `lensKnee` toward `lensCeiling`. */
@@ -110,7 +114,22 @@ export const pipelineOptions = realOptions('pipeline', {
   debug: 0,
   /** Fine grain amplitude (display units) and vignette depth. */
   grain: 0.012,
+  /** 1: film grain in clumps about 2-3 px across, strongest in the low mid-tones (critique 2 B9); 0: the old per-pixel
+   * white noise (A/B). */
+  grainClump: 1,
   vignette: 0.22,
+  /**
+   * The lens's veiling glare: this share of the frame's mean light (its smallest bloom level) added evenly and without
+   * colour, which lifts and neutralises the deepest darks as a real lens does (critique 2 B2); 0 = none. Needs bloom.
+   * At .05 Tokyo's night p2 rises from 3 to 5-6 sRGB (the target's 9; more lifts the median past it), a day's by 2.6.
+   */
+  veil: 0.05,
+  /**
+   * Below this scene-linear luminance (after exposure and the grade, before the tone map) the darks lose their colour
+   * toward black, the cars excepted; 0 = none. At .05 Tokyo's darkest fifth turns from orange-brown to neutral; by day
+   * nothing is that dark.
+   */
+  chromaToe: 0.05,
 });
 
 const BLOOM_LEVELS = 6;
@@ -205,11 +224,18 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     source: { value: null }, sourceTexel: { value: new THREE.Vector2() }, karis: { value: 1 }, knee: { value: 0 },
   });
   const exposure = new THREE.Vector3(1, 1, 1);
+  // Film grain's tile (pass-math grainTile), fetched texel for texel at a new offset each frame.
+  const GRAIN_TILE = 256;
+  const grainTexture = new THREE.DataTexture(grainTile(GRAIN_TILE, 0.8), GRAIN_TILE, GRAIN_TILE, THREE.RGBAFormat, THREE.UnsignedByteType);
+  grainTexture.magFilter = grainTexture.minFilter = THREE.NearestFilter;
+  grainTexture.generateMipmaps = false;
+  grainTexture.needsUpdate = true;
+  const grainOffset = new THREE.Vector2();
   const outputUniforms: Record<string, THREE.IUniform> = {
     hdr: { value: lit.texture }, bloomCore: { value: 0 }, bloomWide: { value: 0 }, carGlare: { value: 0 },
     worldDepth: { value: worldDepth }, worldRect: { value: worldRect }, projection: { value: projection }, depthJitter: { value: depthJitter },
     ...Object.fromEntries(bloomDown.map((target, i) => [`bloom${i}`, { value: target.texture }])),
-    exposure: { value: exposure }, contrast: { value: 1 }, saturation: { value: 1 }, tone: { value: 1 }, grain: { value: 0 }, vignette: { value: 0 }, frame: { value: 0 },
+    exposure: { value: exposure }, contrast: { value: 1 }, saturation: { value: 1 }, tone: { value: 1 }, grain: { value: 0 }, grainClump: { value: 0 }, grainTexture: { value: grainTexture }, grainOffset: { value: grainOffset }, grainUnit: { value: 255 / GRAIN_BYTES_PER_UNIT }, vignette: { value: 0 }, veil: { value: 0 }, chromaToe: { value: 0 }, frame: { value: 0 },
     resolution: { value: outputSize }, toneMappingExposure: { value: 1 },
   };
   const output = fullscreenMaterial('SORA real output', outputFragment(carModule.CAR_LAYER_GLSL), outputUniforms);
@@ -346,6 +372,9 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     casters.length = 0;
     for (const light of allCasters) {
       if (!light.castShadow || (light.layers.mask & mask) === 0) continue;
+      // A light that gives no light (Tokyo's overcast night key) shades nothing: its map is left as it is (critique 2
+      // F1; castShadow stays, so no program changes). Once it exists: a receiver must never sample a missing map.
+      if (pipelineOptions.skipUnlit > 0 && shadowUnlit(light)) continue;
       let shown: THREE.Object3D | null = light;
       while (shown && shown !== scene && shown.visible) shown = shown.parent;
       if (shown === scene && scene.visible) casters.push(light);
@@ -370,6 +399,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
         for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
         renderer.render(scene, shadowCamera); return true;
       }
+      if (lights.length === 0) return true;
       if (staticLights.length > 0) {
         const signature = staticCasterSignature(staticCasters, scene);
         for (const light of staticLights) if (staticFrames.due(light, signature, staticCache.has(light))) staticDue.push(light);
@@ -477,20 +507,56 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     return { traverse: (callback: (object: THREE.Object3D) => void) => drawn.forEach(callback), traverseVisible: () => {} } as unknown as THREE.Object3D;
   }
 
-  function drawLate(scene: THREE.Scene, camera: THREE.Camera) {
-    if (frame % 120 === 0 || compiling) {
-      const bit = 1 << REAL_LATE_LAYER;
-      lateObjects = false;
-      scene.traverse(object => { if (object.layers.mask & bit) lateObjects = true; });
+  /**
+   * The late layer's own scene (critique 2 F2, as the car layer's `ownScene`): the outermost objects on the layer, held
+   * without re-parenting at the world pass's matrices, so a draw walks a handful of objects, not the whole city. It
+   * has no lights: a render on the late layer alone never found any (no light is on that layer), and fog and the
+   * environment are the scene's, so every program and draw is the one the whole scene's render made.
+   */
+  const lateScene = new THREE.Scene();
+  lateScene.matrixWorldAutoUpdate = false;
+  const lateRoots: THREE.Object3D[] = [];
+  let lateOf: THREE.Scene | null = null, lateChildren = -1;
+  function findLate(scene: THREE.Scene) {
+    const bit = 1 << REAL_LATE_LAYER;
+    lateRoots.length = 0; lateOf = scene; lateChildren = scene.children.length;
+    const visit = (object: THREE.Object3D) => {
+      for (const child of object.children) if (child.layers.mask & bit) lateRoots.push(child); else visit(child);
+    };
+    if (scene.layers.mask & bit) lateRoots.push(scene); else visit(scene);
+    lateObjects = lateRoots.length > 0;
+  }
+  /** True when `object` hangs in `scene` with itself and every ancestor visible (three's own walk would reach it). */
+  function shownIn(object: THREE.Object3D, scene: THREE.Scene): boolean {
+    for (let o: THREE.Object3D | null = object; o; o = o.parent) {
+      if (!o.visible) return false;
+      if (o === scene) return true;
     }
+    return false;
+  }
+  function drawLate(scene: THREE.Scene, camera: THREE.Camera) {
+    // Found again every two seconds, and at once when the scene gains or loses a child (every late object hangs there).
+    if (frame % 120 === 0 || compiling || lateOf !== scene || lateChildren !== scene.children.length) findLate(scene);
     if (!lateObjects) return;
+    // Preparation renders the whole scene, as before (its warm-up compiles what the frame draws).
+    const own = !compiling && pipelineOptions.lateScene > 0 && !lateRoots.includes(scene);
+    if (own) {
+      for (const object of lateRoots) if (shownIn(object, scene)) lateScene.children.push(object);
+      if (lateScene.children.length === 0) return;
+      lateScene.fog = scene.fog; lateScene.environment = scene.environment;
+      lateScene.environmentIntensity = scene.environmentIntensity; lateScene.environmentRotation.copy(scene.environmentRotation);
+    }
+    const target = own ? lateScene : scene;
     const mask = camera.layers.mask, background = scene.background;
     camera.layers.set(REAL_LATE_LAYER);
     scene.background = null;
     try {
       renderer.setRenderTarget(lit);
-      renderer.render(scene, camera);
-    } finally { camera.layers.mask = mask; scene.background = background; }
+      renderer.render(target, camera);
+    } finally {
+      camera.layers.mask = mask; scene.background = background;
+      lateScene.children.length = 0; lateScene.fog = null; lateScene.environment = null;
+    }
   }
 
   function draw(scene: THREE.Scene, camera: THREE.Camera, time: number) {
@@ -610,7 +676,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     output.uniforms.contrast!.value = THREE.MathUtils.clamp(pipelineOptions.contrast, 0.5, 2);
     output.uniforms.saturation!.value = THREE.MathUtils.clamp(pipelineOptions.saturation, 0, 2);
     output.uniforms.grain!.value = pipelineOptions.grain;
+    output.uniforms.grainClump!.value = pipelineOptions.grainClump > 0 ? 1 : 0;
+    grainOffset.set((frame * 97) % GRAIN_TILE, (frame * 173) % GRAIN_TILE);
     output.uniforms.vignette!.value = pipelineOptions.vignette;
+    output.uniforms.veil!.value = Math.max(0, pipelineOptions.veil);
+    output.uniforms.chromaToe!.value = Math.max(0, pipelineOptions.chromaToe);
     output.uniforms.frame!.value = frame++ % 4096;
     renderer.setViewport(0, 0, outputWidth, outputHeight);
     fullscreen.draw(renderer, output, null);
@@ -682,6 +752,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       disposed = true;
       carLayer.dispose();
       staticCache.dispose();
+      grainTexture.dispose();
       for (const material of materials) material.dispose();
       fullscreen.dispose();
       for (const query of queries) gl.deleteQuery(query);

@@ -81,19 +81,25 @@ void main() {
 /** Exposure, white balance, the one tone map, sRGB output, grain and vignette, to the canvas. */
 /**
  * The pipeline's grade, applied after exposure and before its one tone map (pipeline options `contrast`, `saturation`):
- * contrast about mid grey in scene-linear, then saturation about Rec. 709 luminance. `realGradeInverse` undoes it, for
- * layers that must land on finished colours (the pixel-art cars invert tone map, grade and exposure on export).
+ * contrast about mid grey on Rec. 709 luminance alone (colour ratios kept: a per-channel power raised every ratio to
+ * the contrast, a hidden saturation that grew in the darks and turned them orange-brown, critique 2 B2), then
+ * saturation about luminance. `realGradeInverse` undoes it exactly, for layers that must land on finished colours (the
+ * pixel-art cars invert tone map, grade and exposure on export).
  */
 export const REAL_GRADE_GLSL = /* glsl */ `
+float realGradeLuma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 realGrade(vec3 c, float contrast, float saturation) {
-  c = 0.18 * pow(max(c, 0.0) / 0.18, vec3(contrast));
-  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  return max(mix(vec3(l), c, saturation), 0.0);
+  c = max(c, 0.0);
+  float l = realGradeLuma(c);
+  float graded = 0.18 * pow(max(l, 1e-10) / 0.18, contrast);
+  c *= graded / max(l, 1e-10);
+  return max(mix(vec3(graded), c, saturation), 0.0);
 }
 vec3 realGradeInverse(vec3 c, float contrast, float saturation) {
-  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float l = realGradeLuma(c);
   c = max(vec3(l) + (c - vec3(l)) / max(saturation, 1e-3), 0.0);
-  return 0.18 * pow(c / 0.18, vec3(1.0 / max(contrast, 1e-3)));
+  float ungraded = 0.18 * pow(max(l, 1e-10) / 0.18, 1.0 / max(contrast, 1e-3));
+  return c * (ungraded / max(l, 1e-10));
 }
 `;
 
@@ -123,7 +129,13 @@ uniform float contrast;
 uniform float saturation;
 uniform int tone;
 uniform float grain;
+uniform float grainClump;
+uniform sampler2D grainTexture;
+uniform vec2 grainOffset;
+uniform float grainUnit;
 uniform float vignette;
+uniform float veil;
+uniform float chromaToe;
 uniform float frame;
 uniform vec2 resolution;
 out vec4 fragColor;
@@ -141,26 +153,51 @@ vec3 bicubic(sampler2D t, vec2 uv) {
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main() {
   vec3 glare = vec3(0.0);
-  if (bloomCore > 0.0 || bloomWide > 0.0) {
+  float flare = 0.0;
+  bool glows = bloomCore > 0.0 || bloomWide > 0.0;
+  // Where a pixel car shows: the glare narrows there, and the veil and the chroma toe leave its finished colours alone.
+  float carZ = (glows && (carGlare < 1.0 || veil > 0.0)) || chromaToe > 0.0 ? carLayerDistanceAt(gl_FragCoord.xy) : 0.0;
+  float onCar = carLayerInFront(carZ, viewDistance(textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r, projection)) ? 1.0 : 0.0;
+  if (glows) {
     glare = bloomCore * textureLod(bloom0, vUv, 0.0).rgb;
-    float carZ = carGlare < 1.0 ? carLayerDistanceAt(gl_FragCoord.xy) : 0.0;
-    float onCar = carLayerInFront(carZ, viewDistance(textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r, projection)) ? 1.0 : 0.0;
     float spread = mix(1.0, carGlare, onCar);
     if (spread > 0.0) glare += spread * (bloomCore * (bicubic(bloom1, vUv) + bicubic(bloom2, vUv))
       + bloomWide * (bicubic(bloom3, vUv) + bicubic(bloom4, vUv) + bicubic(bloom5, vUv)));
+    // The lens's veiling glare: the frame's light (its smallest bloom level, nine taps for its mean), scattered evenly
+    // and without colour; the pixel cars keep their finished colours.
+    if (veil > 0.0) {
+      vec3 sum = vec3(0.0);
+      for (int i = 0; i < 9; i++) sum += textureLod(bloom5, vec2(float(i - (i / 3) * 3) + 0.5, float(i / 3) + 0.5) / 3.0, 0.0).rgb;
+      flare = veil * realGradeLuma(sum / 9.0) * (1.0 - onCar);
+    }
   }
-  vec3 colour = (textureLod(hdr, vUv, 0.0).rgb + glare) * exposure;
+  vec3 colour = (textureLod(hdr, vUv, 0.0).rgb + glare + flare) * exposure;
   vec2 centred = (vUv - 0.5) * vec2(resolution.x / resolution.y, 1.0);
   colour *= 1.0 - vignette * smoothstep(0.35, 1.25, length(centred));
-  // The grade before the curve: contrast about mid grey in scene-linear (deeper blacks, brighter practicals) and
+  // The grade before the curve: contrast about mid grey on luminance (deeper blacks, brighter practicals) and
   // saturation about luminance.
   colour = realGrade(colour, contrast, saturation);
+  // The chroma toe: the deepest darks lose their colour toward black, as film's and the eye's do (not the cars).
+  if (chromaToe > 0.0) {
+    float l = realGradeLuma(colour);
+    colour = mix(colour, vec3(l), (1.0 - smoothstep(0.0, chromaToe, l)) * (1.0 - onCar));
+  }
   colour = tone == 0 ? NeutralToneMapping(colour) : tone == 1 ? ACESFilmicToneMapping(colour) : AgXToneMapping(colour);
   colour = srgbOetf(clamp(colour, 0.0, 1.0));
-  // Fine luminance grain, strongest in the mid tones, new each frame.
-  float noise = hash(gl_FragCoord.xy + vec2(frame * 37.0, frame * 17.0)) + hash(gl_FragCoord.xy * 1.37 + frame) - 1.0;
-  float mid = 4.0 * lumaOf(colour) * (1.0 - lumaOf(colour));
-  colour += noise * grain * (0.25 + 0.75 * mid);
+  if (grainClump > 0.0) {
+    // Film grain (critique 2 B9): clumps about 2-3 px across from the grain tile at a new offset each frame, very
+    // slightly coloured, strongest in the low mid-tones and nearly absent in black and in the highlights. Unit
+    // variance x .41 matches the white noise's spread at its peak.
+    ivec2 at = ivec2(mod(gl_FragCoord.xy + grainOffset, vec2(textureSize(grainTexture, 0))));
+    vec3 clump = texelFetch(grainTexture, at, 0).rgb * grainUnit - 128.0 / 255.0 * grainUnit;
+    float l = lumaOf(colour);
+    colour += clump * (0.41 * grain * smoothstep(0.0, 0.2, l) * (1.0 - smoothstep(0.4, 0.95, l)));
+  } else {
+    // Fine luminance grain, strongest in the mid tones, new each frame (per-pixel white noise).
+    float noise = hash(gl_FragCoord.xy + vec2(frame * 37.0, frame * 17.0)) + hash(gl_FragCoord.xy * 1.37 + frame) - 1.0;
+    float mid = 4.0 * lumaOf(colour) * (1.0 - lumaOf(colour));
+    colour += noise * grain * (0.25 + 0.75 * mid);
+  }
   fragColor = vec4(colour, 1.0);
 }
 `;

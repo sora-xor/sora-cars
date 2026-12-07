@@ -303,3 +303,15 @@ test('the tail-lamp glow joins the scene only in a real world: the old pictures 
     real.dispose();
   } finally { setPicture(before); }
 });
+
+test('the dry glow behind a lamp follows the night and the brake: none by day unless braking, then faint (critique 2 E)', async () => {
+  const { realStreakGlowShare, BRAKE_DAY_GLOW } = await import('../src/game/three/tail-streaks');
+  assert.equal(realStreakGlowShare(0, false), 0, 'a tail lamp by day lays no glow on sunlit asphalt');
+  assert.equal(realStreakGlowShare(1, false), 1);
+  assert.equal(realStreakGlowShare(1, true), 1);
+  assert.equal(realStreakGlowShare(0, true), BRAKE_DAY_GLOW);
+  assert.ok(BRAKE_DAY_GLOW > 0 && BRAKE_DAY_GLOW <= .25, 'faint');
+  assert.ok(realStreakGlowShare(.5, false) < realStreakGlowShare(.5, true));
+  assert.equal(realStreakGlowShare(NaN, false), 0);
+  assert.equal(realStreakGlowShare(7, false), 1);
+});

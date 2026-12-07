@@ -74,7 +74,8 @@ export class PeriodCity {
   private readonly wallLampScores: number[] = [];
   private readonly people: PeriodPeople;
   private skyline: PeriodSkyline | null = null;
-  private skylineFrom: { readonly origin: { readonly lat: number; readonly lon: number } | null; readonly distant?: readonly PeriodDistant[] } | null = null;
+  private skylineFrom: { readonly origin: { readonly lat: number; readonly lon: number } | null; readonly distant?: readonly PeriodDistant[];
+    readonly late: readonly [number, number] | null } | null = null;
   private sky: PeriodSky | null = null;
   private progress = 0;
   private time = 0;
@@ -185,7 +186,7 @@ export class PeriodCity {
     snowLineCut.value = next;
     if (!this.skyline || !this.skylineFrom) return;
     this.group.remove(this.skyline.group); this.skyline.dispose();
-    this.skyline = new PeriodSkyline(this.skylineFrom.origin, this.skylineFrom.distant); this.group.add(this.skyline.group);
+    this.skyline = new PeriodSkyline(this.skylineFrom.origin, this.skylineFrom.distant, this.skylineFrom.late); this.group.add(this.skyline.group);
   }
   /** The pools' light, live (shop-light.ts shopPoolLight): x at the facade, y its fall to the kerb, z the ends' fade, w the kerb face's share. */
   get shopPoolLight(): THREE.Vector4 { return shopPoolLight.value; }
@@ -276,8 +277,8 @@ export class PeriodCity {
     this.group.add(this.people.mesh, this.people.shadows);
     this.sky = new PeriodSky(this.layout, this.emblemUrl); this.group.add(this.sky.group);
     if (options.origin || options.distant?.length) {
-      this.skylineFrom = { origin: options.origin ?? null, distant: options.distant };
-      this.skyline = new PeriodSkyline(options.origin ?? null, options.distant); this.group.add(this.skyline.group);
+      this.skylineFrom = { origin: options.origin ?? null, distant: options.distant, late: isRealPicture() ? this.layout.street.lateRooms ?? null : null };
+      this.skyline = new PeriodSkyline(options.origin ?? null, options.distant, this.skylineFrom.late); this.group.add(this.skyline.group);
     }
     this.group.userData.periodCityStats = { lots: this.layout.lots.length, ...this.layout.stats };
   }
@@ -499,6 +500,7 @@ export class PeriodCity {
     const origin = lots[0] ?? { x: 0, z: 0 };
     const builder = new CityMeshBuilder(origin.x, origin.z, this.buildWithWorldGi), fixtures: CityFixture[] = [];
     builder.snow = this.snow; builder.signs = this.signs; builder.spillBelow = isRealPicture() && realCity.sillStreaks > 0;
+    builder.lateRooms = isRealPicture() ? layout.street.lateRooms ?? null : null;
     for (const lot of lots) { buildLot(builder, lot, fixtures, layout.course); yield; }
     buildOpenGround(builder, layout, key * layout.chunkLength, (key + 1) * layout.chunkLength, this.snow);
     yield;

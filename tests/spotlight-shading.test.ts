@@ -156,3 +156,24 @@ test('distinct original default hooks retain distinct keys and custom keys remai
   dynamic.userData.shaderVariant = 'wet';
   assert.equal(dynamic.customProgramCacheKey(), 'wet-road:wet:sora-spotlight-early-out-v2');
 });
+
+test('a material shared by two worlds\' renderers is wrapped once: one key suffix, the guard for each installed renderer', () => {
+  // Round 26: a Settings change across real and not real builds a fresh world (its own renderer) while module-level
+  // materials are shared; a wrapper per renderer chained another layer and suffix onto them at every switch.
+  const first = fixture(), second = fixture(), outsider = fixture(), material = new THREE.MeshStandardMaterial();
+  material.customProgramCacheKey = () => 'shared-city-material';
+  installSpotlightEarlyOut(first.renderer); first.submit(material);
+  const compile = material.onBeforeCompile, version = material.version;
+  installSpotlightEarlyOut(second.renderer); second.submit(material);
+  assert.equal(material.onBeforeCompile, compile);
+  assert.equal(material.version, version);
+  assert.equal(material.customProgramCacheKey(), 'shared-city-material:sora-spotlight-early-out-v2');
+  for (const renderer of [first.renderer, second.renderer]) {
+    const shader = first.shader();
+    material.onBeforeCompile(shader, renderer);
+    assert.equal(shader.fragmentShader.split(guard).length, 2);
+  }
+  const elsewhere = outsider.shader();
+  material.onBeforeCompile(elsewhere, outsider.renderer);
+  assert.ok(!elsewhere.fragmentShader.includes(guard));
+});
