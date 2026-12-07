@@ -40,6 +40,8 @@ export const realCity = realOptions('city', {
   /** The share of the environment's diffuse light the facades keep at full night (the stand-in dusk sky lit them grey;
    * LIGHT's real night environment may want 1). */
   nightIndirect: .3,
+  /** The boutique's recess (m): the 'mannequins' hall, its mannequins standing at three depths in it. */
+  boutiqueDepth: 3.2,
   /** How far a printed or enamel board keeps a glow of its own (0: none, lit by the street only). */
   printGlow: 0,
   /** Glass gloss written for the pipeline's reflections (0-1). */
@@ -89,8 +91,9 @@ export interface CityUniformSet {
 
 /** Asset paths of the real picture's city (new files only; the pixel picture's are never changed). */
 export const REAL_CITY_ASSETS = {
-  shops: 'assets/r26/city/shops-v1.webp',
+  shops: 'assets/r26/city/shops-v2.webp',
   rooms: 'assets/r26/city/rooms-v1.webp',
+  mannequins: 'assets/r26/city/mannequins-v1.webp',
 } as const;
 
 /** The part of three's program a material's onBeforeCompile edits. */
@@ -104,7 +107,7 @@ function syncOptions(): void {
   options.value.set(realCity.roomGain, realCity.shopGain, realCity.signGain, realCity.printGlow);
   options2.value.set(realCity.glassGloss, realCity.tileGloss, realCity.wallWet, realCity.lampWash);
   options3.value.set(realCity.wallFill, realCity.wallEmitters, realCity.roomDay, realCity.glossOut);
-  options4.value.set(realCity.litShare, realCity.nightIndirect, 0, 0);
+  options4.value.set(realCity.litShare, realCity.nightIndirect, realCity.boutiqueDepth, 0);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -403,25 +406,93 @@ vec3 rsRoomColour(sampler2D tex, float face, vec3 at, vec2 back, vec2 backDx, ve
   return c * (face < 1.5 ? mix(.6, .95, s) : face < 2.5 ? mix(.7, 1., s) : mix(.45, .8, s));
 }`;
 
+/** The boutique's mannequins (scripts/build-r26-city.ts MANNEQUINS): cells in one row, each figure's height on its base (m). */
+export const REAL_MANNEQUINS = { cells: 4, width: 192, height: 512, heightM: 1.86 } as const;
+/** The one boutique: the office halls' 'mannequins' tile, a deep recess with dressed mannequins at three depths, a rail of
+ * clothes along its side walls, track spots on its ceiling and narrow mullions (no geometry: all of it traced in the bay). */
+const BOUTIQUE_TILE = shopTileIndex('mannequins');
+const RS_BOUTIQUE_GLSL = /* glsl */ `
+const float RM_ASPECT = ${(REAL_MANNEQUINS.width / REAL_MANNEQUINS.height).toFixed(4)};
+vec3 rsBoutique(sampler2D tex, vec3 room, float face, vec3 at, vec3 pos, vec3 dir, float inward, vec2 dims, float depth, vec2 cell, float side, float aa,
+    float seed, float mpp, float l0, float ready) {
+  vec2 lo = SR_WIN.xy * dims, hi = SR_WIN.zw * dims;
+  // The photograph's own mannequins stand about .6 of its window high: the room keeps the photograph's scale (a tall
+  // hall's back wall would dwarf true-size figures in front of it), so the cut-outs and the floor's squares take it too.
+  float scale = clamp(.6 * (hi.y - lo.y) / ${REAL_MANNEQUINS.heightM.toFixed(2)}, 1., 1.6);
+  vec2 figureM = vec2(RM_ASPECT, 1.) * ${REAL_MANNEQUINS.heightM.toFixed(2)} * scale;
+  float z = -at.z, y = (at.y - lo.y) / scale, detail = 1. - smoothstep(.02, .05, aa);
+  vec2 track = vec2(mix(lo.x, hi.x, .3), mix(lo.x, hi.x, .7));
+  if (face > .5 && face < 1.5) {
+    // A rail of clothes along the side wall: garments 7.5 cm apart in the season's colours, hems at their own lengths.
+    float run = step(.45, z) * step(z, depth - .25), slot = floor(z / .075), inSlot = fract(z / .075);
+    float h = srHash(vec2(slot, cell.x * 7. + side)), h2 = srHash(vec2(slot * 1.3 + 4., cell.y + side));
+    vec3 cloth = h < .2 ? vec3(.5, .07, .05) : h < .38 ? vec3(.7, .6, .43) : h < .55 ? vec3(.07, .08, .17) : h < .7 ? vec3(.33, .32, .31)
+      : h < .85 ? vec3(.82, .79, .72) : vec3(.04);
+    float hem = .72 + .42 * h2;
+    float hang = run * step(hem, y) * step(y, 1.56);
+    float folds = mix(.8, (.5 + .5 * sin(inSlot * 3.14159)) * smoothstep(0., .1, inSlot) * (1. - smoothstep(.9, 1., inSlot)) + .15, detail);
+    room = mix(room, mix(vec3(.38, .32, .27), cloth, detail) * folds * (.75 + .35 * smoothstep(hem, 1.5, y)), hang);
+    room = mix(room, vec3(.95, .92, .88), run * (1. - smoothstep(.012, .012 + aa, abs(y - 1.6))));
+  } else if (face > 1.5 && face < 2.5) {
+    // Two tracks of spots down the ceiling, a head every 90 cm.
+    float tx = min(abs(at.x - track.x), abs(at.x - track.y)), along = (fract(z / .9) - .5) * .9;
+    room = mix(room, vec3(.1), (1. - smoothstep(.015, .015 + aa, tx)) * step(.3, z));
+    room = mix(room, vec3(2.4, 2.05, 1.6), (1. - smoothstep(.05, .05 + aa, length(vec2(tx, along)))) * step(.3, z));
+  } else if (face > 2.5) {
+    // Polished stone in 60 cm squares (the photograph's floor colour), pools of light under the spots.
+    float tx = min(abs(at.x - track.x), abs(at.x - track.y)), along = (fract(z / .9) - .5) * .9;
+    vec3 stone = textureLod(tex, srAtlas(cell, vec2(.5, SR_WIN.y + .04)), 6.).rgb * .75;
+    vec2 g = abs(fract(vec2(at.x, z) / (.6 * scale)) - .5) * .6;
+    float joint = (1. - smoothstep(.004, .004 + aa, min(.3 - g.x, .3 - g.y))) * detail;
+    room = stone * mix(1., .72, joint) * (.8 + .7 * (1. - smoothstep(.12, .55, length(vec2(tx, along)))));
+  }
+  if (ready < .5) return room;
+  // Three dressed mannequins at three depths, far to near (each hides what stands behind it); the far wall's own stand behind.
+  float flip = step(.5, seed), tRoom = length(at - pos);
+  for (int k = 2; k >= 0; k--) {
+    float fk = float(k), tc = depth * (.22 + .22 * fk) / inward;
+    if (tc >= tRoom) continue;
+    vec3 q = pos + dir * tc;
+    float fx = k == 0 ? .16 : k == 1 ? .82 : .5;
+    float cx = mix(lo.x + .45 * scale, hi.x - .45 * scale, mix(fx, 1. - fx, flip));
+    vec2 inCell = vec2((q.x - cx) / figureM.x + .5, (q.y - lo.y) / figureM.y);
+    if (any(lessThan(inCell, vec2(0.))) || any(greaterThan(inCell, vec2(1.)))) continue;
+    float figure = mod(floor(seed * 4.) + fk, ${REAL_MANNEQUINS.cells}.);
+    float lod = log2(max(mpp * (l0 + tc) / l0 * ${REAL_MANNEQUINS.height}. / figureM.y, 1.));
+    vec4 texel = textureLod(rsMannequins, vec2((figure + inCell.x) / ${REAL_MANNEQUINS.cells}., inCell.y), lod);
+    room = mix(room, texel.rgb * (.7 + .42 * inCell.y), smoothstep(.3, .7, texel.a));
+  }
+  return room;
+}`;
+
 const kinds = `const float RS_KIND[${REAL_SHOP_KINDS.length}] = float[${REAL_SHOP_KINDS.length}](${REAL_SHOP_KINDS.map(k => `${k}.`).join(', ')});`;
 
 /** The shop fronts: photographic interiors traced as rooms behind plate glass. */
 /** realShop's program edits (pure: tests run them on three's own shader source). */
-export function realShopShader(shader: RealShader, u: CityUniformSet, peopleTexture: THREE.Texture | null, peopleReady: { value: number }): void {
+export function realShopShader(shader: RealShader, u: CityUniformSet, peopleTexture: THREE.Texture | null, peopleReady: { value: number },
+  mannequins: { texture: THREE.Texture | null; ready: { value: number } } = { texture: null, ready: { value: 0 } }): void {
   shareOptions(shader);
   shader.uniforms.cityShopRoom = u.shopRoom; shader.uniforms.cityShopRoomFit = u.shopRoomFit; shader.uniforms.cityShopRoomDay = u.shopRoomDay;
   shader.uniforms.cityShopPeople = { value: peopleTexture }; shader.uniforms.cityShopPeopleReady = peopleReady;
   shader.uniforms.cityWindows = u.windows; shader.uniforms.cityNight = u.cityNight; shader.uniforms.cityShopLight = u.shopLight;
   // The trace reads the room kinds from the real atlas's table: lattice fronts are rooms here (3, drawn behind a lattice).
-  const trace = SHOP_ROOM_TRACE.replace('float srKind = SHOP_ROOM_KIND[srTile];', 'float srKind = RS_KIND[srTile]; float rsLattice = step(2.5, srKind); srKind = min(srKind, 2.);');
+  shader.uniforms.rsMannequins = { value: mannequins.texture }; shader.uniforms.rsMannequinsReady = mannequins.ready;
+  const trace = SHOP_ROOM_TRACE
+    .replace('float srKind = SHOP_ROOM_KIND[srTile];', `float srKind = RS_KIND[srTile]; float rsLattice = step(2.5, srKind); srKind = min(srKind, 2.); float rsShowpiece = srTile == ${BOUTIQUE_TILE} ? 1. : 0.;`)
+    // The boutique is deeper than a hall, and keeps more of its depth at a slant.
+    .replace('srKind > 1.5 ? cityShopRoom.y :', 'srKind > 1.5 ? (rsShowpiece > .5 ? rcOpt4.z : cityShopRoom.y) :')
+    .replace('(srKind > 1.5 ? cityShopRoomFit.y : cityShopRoomFit.x)', '(rsShowpiece > .5 ? .6 : srKind > 1.5 ? cityShopRoomFit.y : cityShopRoomFit.x)');
+  if (!trace.includes('rsShowpiece > .5 ? rcOpt4.z') || !trace.includes('rsShowpiece > .5 ? .6')) throw new Error('realShopShader: the room trace changed');
   shader.fragmentShader = shader.fragmentShader
-    .replace('void main() {', `${UNIFORMS_GLSL}uniform vec4 cityWindows; uniform float cityNight; uniform vec4 cityShopLight;\n${SHOP_ROOM_DECLARATIONS}\n${kinds}\n${RC_COMMON_GLSL}\n${RS_ROOM_GLSL}\nvoid main() {\n  float rcGlossOut = 0.;`)
+    .replace('void main() {', `${UNIFORMS_GLSL}uniform vec4 cityWindows; uniform float cityNight; uniform vec4 cityShopLight;\n${SHOP_ROOM_DECLARATIONS}\nuniform sampler2D rsMannequins; uniform float rsMannequinsReady;\n${kinds}\n${RC_COMMON_GLSL}\n${RS_ROOM_GLSL}\n${RS_BOUTIQUE_GLSL}\nvoid main() {\n  float rcGlossOut = 0.;`)
     .replace('#include <map_fragment>', '')
     .replace('#include <color_fragment>', /* glsl */ `${trace}
 vec3 rsRoom;
 vec2 rsLocal = clamp(srLocal, 0., 1.);
 if (srInside) rsRoom = rsRoomColour(map, srFace, srAt, srBackUv, srBackDx, srBackDy, srCellId, srDims, srDepthM, srSide, srAa);
 else rsRoom = texture2D(map, srAtlas(srCellId, clamp(srLocal, SR_WIN.xy, SR_WIN.zw))).rgb;
+if (srInside && rsShowpiece > .5) rsRoom = rsBoutique(map, rsRoom, srFace, srAt, srPos, srD, srIn, srDims, srDepthM, srCellId, srSide, srAa,
+  srHash(srCellId * 1.7 + vec2(floor(vColor.r * 4099.), floor(vColor.g * 523.))), srMpp, srL0, rsMannequinsReady);
 // The customers stay pixel art (the world is real, its people are not).
 if (srPerson.a > 0.) rsRoom = srPerson.rgb * min(1., .5 / max(dot(srPerson.rgb, vec3(.2126, .7152, .0722)), 1e-3));
 float rsWall = step(1.5, vColor.r);
@@ -431,13 +502,17 @@ float rsLit = cityWindows.y > 0. && vColor.r - 2. * rsWall < cityWindows.w ? 1. 
 vec2 rsFw = max(fwidth(srLocal) * srDims, vec2(1e-4));
 vec2 rsM = srLocal * srDims;
 float rsTimber = srTile >= 12 && srTile < 24 || srTile >= 36 && srTile < 48 ? 1. : 0.;
-float rsPost = max(1. - smoothstep(0., rsFw.x, rsM.x - .06), 1. - smoothstep(0., rsFw.x, srDims.x - rsM.x - .06));
-float rsLintel = 1. - smoothstep(0., rsFw.y, srDims.y - rsM.y - .14);
-float rsKick = 1. - smoothstep(0., rsFw.y, rsM.y - .2);
+// Never narrower than the photograph's own margin round its window (a stretched edge texel would show there).
+vec2 rsEdge0 = SR_WIN.xy * srDims, rsEdge1 = (1. - SR_WIN.zw) * srDims;
+float rsPost = max(1. - smoothstep(0., rsFw.x, rsM.x - max(.06, rsEdge0.x)), 1. - smoothstep(0., rsFw.x, srDims.x - rsM.x - max(.06, rsEdge1.x)));
+float rsLintel = 1. - smoothstep(0., rsFw.y, srDims.y - rsM.y - max(.14, rsEdge1.y));
+float rsKick = 1. - smoothstep(0., rsFw.y, rsM.y - max(.2, rsEdge0.y));
 float rsMid = (1. - smoothstep(0., rsFw.x, abs(rsM.x - srDims.x * .5) - .025)) * step(3.2, srDims.x);
 float rsTransom = (1. - smoothstep(0., rsFw.y, abs(rsM.y - 2.05) - .02)) * step(2.4, srDims.y) * (1. - rsTimber);
+// The boutique's plate glass between narrow mullions, 1.2 m apart.
+float rsMullions = rsShowpiece * (1. - smoothstep(0., rsFw.x, abs(fract(rsM.x / 1.2) - .5) * 1.2 - .016));
 float rsLattice2 = rsLattice * step(.2, srLocal.y) * (1. - smoothstep(0., rsFw.x, abs(fract(rsM.x / .07) - .5) * .07 - .014));
-float rsFrame = srKind < .5 && srDepthM <= 0. ? 0. : clamp(max(max(max(rsPost, rsLintel), max(rsKick, rsMid)), max(rsTransom, rsLattice2)), 0., 1.);
+float rsFrame = srKind < .5 && srDepthM <= 0. ? 0. : clamp(max(max(max(rsPost, rsLintel), max(rsKick, max(rsMid, rsMullions))), max(rsTransom, rsLattice2)), 0., 1.);
 if (rsWall > .5) rsFrame = 0.;
 vec3 rsFrameColour = rsTimber > .5 || rsLattice > .5 ? vec3(.11, .07, .045) : vec3(.5, .5, .5);
 diffuseColor.rgb = rsFrameColour * rsFrame;
@@ -453,7 +528,7 @@ diffuseColor.rgb += rsRoom * rcOpt3.z * rsDay * (1. - rsFrame) * (1. - rsFres);`
 totalEmissiveRadiance += rsRadiance * (1. - rsFrame) * (1. - rsFres);`);
 }
 
-function realShop(u: CityUniformSet, url: string, peopleUrl: string | undefined): THREE.MeshStandardMaterial {
+function realShop(u: CityUniformSet, url: string, peopleUrl: string | undefined, mannequinsUrl: string): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .05, metalness: 0 });
   material.name = 'real-city-shop-fronts'; material.visible = false;
   let settle!: () => void;
@@ -471,9 +546,12 @@ function realShop(u: CityUniformSet, url: string, peopleUrl: string | undefined)
     peopleTexture = new THREE.TextureLoader().load(peopleUrl, () => { peopleReady.value = 1; }, undefined, () => undefined);
     peopleTexture.colorSpace = THREE.SRGBColorSpace; peopleTexture.name = 'SORA shop customers';
   }
-  material.userData.warmTextures = peopleTexture ? [peopleTexture] : [];
-  material.onBeforeCompile = shader => realShopShader(shader, u, peopleTexture, peopleReady);
-  material.customProgramCacheKey = () => 'real-city-shop-v1';
+  // The boutique's mannequins (photographic cut-outs: they are goods on display, not the street's people).
+  const mannequins = { texture: new ManagedTextureLoader().load(mannequinsUrl, () => { mannequins.ready.value = 1; }, undefined, () => undefined), ready: { value: 0 } };
+  mannequins.texture.colorSpace = THREE.SRGBColorSpace; mannequins.texture.name = 'SORA real boutique mannequins';
+  material.userData.warmTextures = [mannequins.texture, ...(peopleTexture ? [peopleTexture] : [])];
+  material.onBeforeCompile = shader => realShopShader(shader, u, peopleTexture, peopleReady, mannequins);
+  material.customProgramCacheKey = () => 'real-city-shop-v2';
   return material;
 }
 
@@ -589,7 +667,7 @@ export function realCityMaterials(base: Readonly<Record<CityMaterialKey, THREE.M
   const real = {
     wall: realWall(u),
     glass: realGlass(u, rooms),
-    shop: realShop(u, `${root}${REAL_CITY_ASSETS.shops}`, shopPeopleUrl),
+    shop: realShop(u, `${root}${REAL_CITY_ASSETS.shops}`, shopPeopleUrl, `${root}${REAL_CITY_ASSETS.mannequins}`),
     sign: realSign(u, base.sign as THREE.MeshStandardMaterial),
     metal: realMetal(),
   };
