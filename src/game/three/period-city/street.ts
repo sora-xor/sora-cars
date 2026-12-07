@@ -6,6 +6,7 @@ import { IROHA, neonPrint, NEON_COUNTS, printSlice, signPrint, SORA_BOARDS, SORA
 import { FLORA_KIND } from './flora';
 import { buildRoadStructures } from './road-structures';
 import { isRealPicture } from '../graphics';
+import { realLitterAcross } from '../real/nature-litter';
 
 /**
  * The street itself, as 1980s Japan furnished it: zebra crossings under
@@ -492,9 +493,13 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
   const ranges = layout.street.litter, cedars = layout.street.cedars, afternoon = layout.street.afternoonLeaves;
   if (!ranges?.length) return;
   const within = (list: readonly (readonly [number, number])[] | undefined, k: number) => !!list?.some(([start, end]) => k >= start && k < end);
+  // Round 26, the real picture only: the leaves on the carriageway rest clear of the lane paint and the wheel paths (the
+  // kerb drifts in the gutter, the blown ones on a lane's crown; real/nature-litter.ts). The others lay them as before.
+  const real = isRealPicture();
   for (let k = Math.ceil(from); k < to; k++) {
     if (!inCourse(layout, k) || !within(ranges, k)) continue;
     const random = seeded(hashInts(k, 1031)), at = stations.pose(k), w = at.width, roadY = at.y, sugi = within(cedars, k);
+    const rest = (x: number, drift: boolean) => real ? realLitterAcross(x, w, drift) : x;
     b.frame(at.x, at.y, at.z, at.heading);
     const late = !afternoon || k >= (afternoon.until ?? Infinity), gold = late ? 0 : afternoon.gold, extra = late ? 0 : afternoon.drifts;
     for (const side of [-1, 1] as PeriodSide[]) {
@@ -502,9 +507,9 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
       const bank = open ? stations.bank(k, side) : null;
       const reach = open ? Math.min(periodCityReach(layout, k, side, 58), wooded ? 58 : CURBED_VERGE) : 0, wall = wallExtent(bank);
       // Drifts piled against the kerb, thinning out into the lane; on the afternoon routes thicker, from their own stream.
-      for (let n = 0; n < 10; n++) leaf(b, random, side * (w - .2 - random() * random() * 1.6 + random() * .5), .02, random() - .5, gold);
+      for (let n = 0; n < 10; n++) leaf(b, random, rest(side * (w - .2 - random() * random() * 1.6 + random() * .5), true), .02, random() - .5, gold);
       const drift = seeded(hashInts(k, side, 1986, 47));
-      for (let n = 0; n < extra; n++) leaf(b, drift, side * (w - .15 - drift() * drift() * 1.3 + drift() * .4), .021, drift() - .5, gold);
+      for (let n = 0; n < extra; n++) leaf(b, drift, rest(side * (w - .15 - drift() * drift() * 1.3 + drift() * .4), true), .021, drift() - .5, gold);
       // On the kerb's walkway (finish pass, November 11): it stands 18 cm above the road from 0.31 to 1.6 m beyond the
       // edge (infrastructure.ts), so leaves strewn there at the road's level lay hidden inside it and no pavement carried
       // a leaf, where every autumn repaint strews them. Their own stream, so the rest lies where it did.
@@ -576,7 +581,7 @@ function leafLitter(b: CityMeshBuilder, layout: PeriodCityLayout, from: number, 
     }
     for (let n = 5 + Math.floor(random() * 3); n > 0; n--) {
       const across = random() * 2 - 1, edgeward = Math.sign(across) * Math.sqrt(Math.abs(across));
-      leaf(b, random, edgeward * (w - .6), .02, random() - .5, gold);
+      leaf(b, random, rest(edgeward * (w - .6), false), .02, random() - .5, gold);
     }
   }
 }

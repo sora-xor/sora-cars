@@ -73,9 +73,18 @@ through the crown has passed other petals and takes their colour again (`blossom
 lamp's light by how much of it came through the crown, the fill everywhere (a cluster's petals light each other), at
 its brightness on the crown's shell and darker inside it, and less on the crown's top, which faces the dark sky. So the
 lamp side is pale warm pink and the far side and the inside fall to dusky rose, not the grey-mauve of the cool fill on
-pale pink (LIGHT, output/r26/light/blossom/sheet-blossom.png). Maples carry
-620 small cards (.34-.52 m), each its own depth of crimson to scarlet, on a slender grey trunk (radius .18 of the
-template's; beech .26, oak .3).
+pale pink (LIGHT, output/r26/light/blossom/sheet-blossom.png).
+
+**Maples** (critique 2 C6: Nara's crowns read as confetti by day, large flat cards in saturated primaries) carry 1400
+small leaf-cluster cards (.19-.29 m) at the nearest level, a fifth of them at 2.2 times the size at the middle level
+and one in eighteen at 4.1 times at the far level (`coarse`), on a slender grey trunk (radius .18 of the template's;
+beech .26, oak .3). A tree is mostly one colour: three template variants, a crimson, a scarlet and an orange tree, so a
+row varies tree to tree. Within a tree a card's cell follows the sun it gets (its place in the crown, outer and higher
+cards the more exposed, with a slow noise so the colour changes by branch): the tree's own colour on the sunlit shell,
+one step toward gold inside, as shaded inner leaves colour less (never two: a crimson tree's gold inside, darkened by
+the crown's shade, read olive grey through its red). The cards share one warm tint (`leaves`
+1 / .9 / .8, so the crimson is not rose) and their own brightness (.74-1.1); the crown's inside falls to a deep shade
+(occlusion floor .16 for the other species' .3), so the outer shell reads against it.
 
 Wet bark by a lamp (LIGHT, critique 2's B8): water fills the furrows, so wet bark is darker and greyer (albedo times .4
 and half its colour at full wetness: near .04), and its film shines only toward grazing (water's Fresnel on a rough .5
@@ -92,12 +101,25 @@ rows) use the same trees. In the real picture the old capitals' momiji hills (Na
 forest mass too, past their own roadside maples (no verge band, `verge: false`) and at half the density
 (`density: .5`), so the hill behind the maples reads as a wooded slope; the pixel and clean pictures plant as before.
 
+A sugi's crown (critique 2 C5: see-through, card-edged conifers at tokyo:1:0.9 and on Nara's hill) has an opaque core
+inside its sprays: a closed spindle (8, 5 and 4 rings of 9, 6 and 5 sides at the three levels) from a fifth of the way
+up the crown (its lowest whorls stay open) to the spire's foot, a third of the whorls' reach across and drawn to a point
+at both ends, from an opaque window of the sugi photograph, in the crown's inner shade (.36 at its foot to .48 up the
+spindle), its vertices' radius, height, normal and shade jittered so it lights as a broken mass of needles. The sky
+shows through the crown's ragged edge and not its middle. (A first core at half the reach, from the crown's foot, showed
+below the lowest sprays as a smooth green lampshade and through the far levels' gaps as a solid spindle.) The core is
+last in the leaf geometry's index (`userData.coreFrom`), behind the sprays in front of it. The mountain atlas's tree
+cards fade out in the outer band of their cell (past 62% of the way to its border, along a line ragged by the
+photograph's own texel colour, the same texel in the colour and shadow passes; `cardEdge`), so a spray or cluster cut by
+its card's straight edge ends in a soft, broken silhouette.
+
 ## Flora of the period city (`period-city/flora.ts`)
 
 The old capitals' pines, willows, susuki, bushes and grass tufts show the mountain atlas's photographs, card for
 painted card. The painted atlas is never drawn in the real picture. Its maples and cedars are the photographed trees
 instead (`floraTreeMeshes`: iroha-momiji, a mizunara oak where the painted tint is green, sugi), at the painted
-plant's height, each tinted a little apart (crimson redder, gold yellower). Each grass and sward card splits into two
+plant's height (a maple's crown tops out at 6-6.6 m), each maple a crimson, scarlet or orange tree by its seed and
+tinted a little apart (crimson redder, gold yellower). Each grass and sward card splits into two
 70% tufts standing on the ground (`realSplitCards`), so close to the camera there is ground cover with depth instead
 of flat blades; a tuft darkens toward its foot. Leaves keep `leafColour` of the photographs' colour. The street
 lamps light the plants directly as LIGHT's pools light the road beside them (`floraLamps`: per vertex, the 16 lamp
@@ -121,8 +143,27 @@ in the drifts' hearts and under the canopy, with stones showing through.
 
 The period city's fallen maple leaves on roads and walkways (`period-city/materials.ts`) lie as fallen leaves do:
 darker and duller than fresh ones (`litterTone` .62, `litterColour` .8), a dark curled rim while the rim spans a
-pixel, and in the rain darker, smoother and glossy (gloss .55 of the wetness). The rim's screen span is taken before
-the leaf outline's discard (screen derivatives after a discard are undefined at the cut edge; Codex review1 #21).
+pixel, and in the rain darker, smoother and glossy (gloss .55 of the wetness).
+
+**True size** (critique 2 E1): the period city lays each leaf as one square 25-47 cm across (`street.ts` `leaf()`, sized
+for the pixel picture's art cells; a maple leaf is 4-9 cm). In the real picture each square is a small drift of
+5-10 cm leaves: two staggered grids of 4 x 4 cells across it, most of the cells near its middle holding a leaf turned,
+placed and sized by its cell, each its own turn of the square's colour (browned, more orange, lighter or darker),
+thinning toward a ragged round edge. So there are about fifteen leaves where there was one, and the drifts along the kerbs
+and under the crowns keep their cover. A leaf keeps its lobes down to about seven pixels across and fills out to a
+diamond below four. The city's own leaf cut is disarmed for the drift (`#define`) and re-armed after it; every screen
+derivative is taken before the first discard (Codex review1 #21).
+
+**Where they rest** (`realLitterAcross`, called from `street.ts`'s `leafLitter` in the real picture only; the pixel
+picture's positions and random draws are unchanged): the kerb drifts lie in the gutter past the edge line, against the
+kerb, and a leaf blown across the road rests on the crown of a lane, between the wheel paths and clear of ROAD's
+centre, lane and edge lines (at least 25 cm from any paint; the ruts' 30 cm bands are kept clear on roads 3 m or more
+from the centre to the edge). The map is monotonic in x and keeps each leaf's side of the road.
+
+On the autumn routes' banks (`terrain.ts`'s `AUTUMN_LITTER` carpet, swapped by `realLeafCarpet`, which throws if the
+carpet's source changes) the carpet's leaves are 7-8.5 cm in 8.5 cm cells at one size (the painted carpet's cells are
+42 cm, leaves about 34 cm, and two and four times that further off), drawn while a leaf spans about seven pixels or more
+and melting into the litter's colour beyond.
 
 ## The palace moat (`period-city/open-ground.ts`)
 
@@ -151,7 +192,7 @@ flora templates and materials) are kept per picture.
 `window.__soraReal.configure('nature', { ... })`: `lampLeaves`, `lampGain`, `translucency`, `crownDark`, `spotShare`,
 `ambient`, `wind`, `wetSheen`, `leafCutoff`, `treeScale` (build time), `water`, `waterWind`, `waterBody`, `rock`,
 `floor`, `litterTone`, `litterColour`, `blossomLamp`, `blossomFill`, `blossomAlbedo`, `blossomSpill`, `blossomRose`, `spill`, `spillInside`,
-`floraLamps`, `leafColour`, `crownShade`.
+`floraLamps`, `leafColour`, `crownShade`, `cardEdge`.
 
 ## Cost
 
@@ -171,6 +212,20 @@ by hiding the part, 95% bootstrap interval):
 | Nara | the flora's photographed maples and cedars alone | -0.13 [-0.39, 0.09] (none measurable) |
 
 The null toggle (hide nothing) read -0.05 and -0.16 ms on the same runs: differences inside about 0.3 ms are noise.
+
+Critique 2 (true-size litter, the maples' small clusters, the sugi core and the card edge) at `nara-1986:0:0.5`, two
+runs each side (`output/r26/nature/perf/real-nara-1986_0_0.5-c2-*.txt`):
+
+| Part | Before | After |
+|---|---|---|
+| trees (`strees`) | 0.25 [0.02, 0.69], 0.44 [0.25, 0.84] | 0.28 [0.11, 0.62], 0.35 [0.09, 0.55] |
+| forest mass (`sforest`) | 0.20 [-0.26, 0.43], 0.46 [0.21, 0.69] | 0.44 [0.24, 0.66], 0.51 [0.23, 0.73] |
+| the sugi core alone (`score`, by draw range) | — | -0.03 [-0.19, 0.18] |
+| the card edge alone (`sedge`, `cardEdge` 1 against 0) | — | 0.00 [-0.15, 0.13] |
+
+By the means, the trees moved -0.03 ms and the forest +0.15 ms. The forest's templates one at a time: maple close
+0.08, near 0.05, far 0.11, sugi (all levels) 0.16, each inside the noise. A maple's nearest level has 1400 cards
+(5600 vertices; 620 before) at 70% of the card area; its coarser levels keep the old card counts at about 75% of the area.
 
 Triangles per street tree (bark + leaves): near 2-4k, mid 0.6-1k, far 150-250 (the authored broadleaf was ~71k at its
 nearest level).
