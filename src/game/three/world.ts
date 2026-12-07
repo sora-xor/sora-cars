@@ -13,6 +13,7 @@ import { createBuilding, createApartment, createTree, createStreetLamp, createSi
 import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } from './cinematic';
 import { createPixelArtPass } from './pixel-art/pass';
 import { createRealPass } from './real/pass';
+import { lightOptions, RealLighting, realSpotLevel } from './real/light';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
 import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -618,6 +619,8 @@ export class RaceWorld {
   readonly pixelArt;
   /** The real picture's pass: a photorealistic world with pixel-art cars (src/game/three/real/). */
   readonly real;
+  /** The real picture's light rig (real/light.ts): applied after the mood machinery while the real picture draws. */
+  private readonly realLighting: RealLighting;
   /** Round 23: the coupes' screen-space detail levels (asset-car.ts CAR_DETAIL): `.value = 0` draws every triangle. */
   readonly carDetail = CAR_DETAIL;
   /**
@@ -839,6 +842,7 @@ export class RaceWorld {
     this.pass = createCinematicPass(this.renderer);
     this.pixelArt = createPixelArtPass(this.renderer);
     this.real = createRealPass(this.renderer);
+    this.realLighting = new RealLighting(this.renderer, this.scene);
     this.localCarReflections = createLocalCarReflections(this.renderer);
     this.groupedVisuals = this.regionRoute && getPixelFinish();
     this.pass.setPaintedPixelGroups(this.groupedVisuals);
@@ -1842,13 +1846,21 @@ export class RaceWorld {
     clearGiEmitters(slot, GI_EMITTERS);
   }
 
+  /** The real picture's lamp lenses this frame (nearest first; reused). */
+  private readonly realLenses: THREE.Vector3[] = [];
+  private realLampHeads(lamps: readonly StreetLamp[]): THREE.Vector3[] {
+    this.realLenses.length = lamps.length;
+    for (let i = 0; i < lamps.length; i++) this.realLenses[i] = lamps[i]!.lens;
+    return this.realLenses;
+  }
+
   private draw(course: Course, cars: VisualCar[], slot: number, view: 'chase' | 'bumper' | 'aerial', hazards: Hazard[], wet: boolean, time: number,
     light: { readonly mood: RaceMood; readonly daylight: number } | null = null, crashes: { events: readonly DriveEvent[]; props: readonly Hazard[] } | null = null): void {
     this.setCourse(course);
     const pixelFinish = getPixelFinish();
     const useStreetGi = pixelFinish && !this.regionRoute && this.renderingMode !== 'cinematic'
       && this.periodCity.active && Number.isFinite(this.giWorld) && this.giWorld > 0;
-    const spotLevel = giSpotLevel(this.giSpots, useStreetGi);
+    const spotLevel = (isRealPicture() ? realSpotLevel() : null) ?? giSpotLevel(this.giSpots, useStreetGi);
     if (spotLevel !== this.warmSpotLayout) {
       this.applyGiSpotLayout(spotLevel);
       this.selectGiSpotLayout(spotLevel);
@@ -2147,6 +2159,12 @@ export class RaceWorld {
     this.paintedSky.racingHorizon(this.hazeToward, this.hazeAway);
     this.pixelArt.setAtmosphere(this.paintedSun, this.hazeToward, this.hazeAway, THREE.MathUtils.smoothstep(daylight, .3, .9));
     this.pixelArt.setDaylight(daylight);
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.apply({ daylight, sunElevation: trueElevation, night: mood.night ?? 'city',
+      weather: this.weather, golden, dawn, lampsOn, keyDirection: this.keyDirection, wet: roadWetness, time, height: this.output.height }, {
+      scene: this.scene, camera: this.camera, keyLight: this.keyLight, fill: this.fill, fog: this.fog, lampPools: this.lightPools,
+      lampPoolsLit: i => !!closestLamps[i], shopLights: this.shopLights, lampHeads: this.realLampHeads(closestLamps), paintedSky: this.paintedSky,
+      headLights: this.headlights });
+    else this.realLighting.release(this.scene, this.lightingTarget?.texture ?? null, this.paintedSky);
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.invalidateShaderWarmup();
@@ -2258,6 +2276,7 @@ export class RaceWorld {
     }
     this.camera.updateProjectionMatrix();
     this.periodCity.placeSkyline(this.camera.position, daylight);
+    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterCamera(this.camera, this.output.width, this.output.height, dt, reset, this.reduced.matches);
     // Everything is placed for this frame: the one matrix update every render below uses.
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
