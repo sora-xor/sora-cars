@@ -45,6 +45,8 @@ export const realCity = realOptions('city', {
   /** Bare neon tubes against the board's painted glow (emission hierarchy: printed ink 0 < lit panel < bare tube): the
    * print's tube cores times this, its painted halo dimmed (the pipeline's bloom draws the glow). */
   neonGain: 3.5,
+  /** The far towers' lit floors and aviation lights through the haze (times their pixel-picture level). */
+  skylineLights: .55,
   /** How far a printed or enamel board keeps a glow of its own (0: none, lit by the street only). */
   printGlow: 0,
   /** Glass gloss written for the pipeline's reflections (0-1). */
@@ -72,6 +74,20 @@ const weather = {
     return weatherValue.set(THREE.MathUtils.clamp(realLight.wet, 0, 1), THREE.MathUtils.clamp(realLight.rain, 0, 1));
   },
 };
+
+/**
+ * The far towers in the real picture (period-city/skyline.ts calls it each frame after its own colours): a few kilometres
+ * of wet night air between them and the street, so their walls take the haze's colour (LIGHT's `realLight.haze`) a
+ * little darker than the sky behind, not the cutscenes' violet; their lit floors and aviation lights through it at
+ * `skylineLights` of their pixel-picture level (the lamps they are drawn with stay steady: no bloom-sized dots).
+ */
+export function realSkyline(walls: THREE.Color, lights: THREE.Color, daylight: number): void {
+  const night = 1 - THREE.MathUtils.smoothstep(daylight, .2, .9);
+  const haze = realLight.haze;
+  walls.setRGB(THREE.MathUtils.lerp(walls.r, haze.r * .8 + .004, night), THREE.MathUtils.lerp(walls.g, haze.g * .8 + .005, night),
+    THREE.MathUtils.lerp(walls.b, haze.b * .8 + .007, night));
+  lights.multiplyScalar(realCity.skylineLights);
+}
 
 /** The uniforms the period city shares with its materials (materials.ts hands them over). */
 export interface CityUniformSet {
