@@ -109,15 +109,61 @@ test('reflection carry: only on-screen lamps big enough for the half-resolution 
   assert.equal(ssrLampCarry(NaN, 0, 0, 1), 0);
 });
 
-test('contact shadow: darkest under the car, soft at its edge, nothing beyond', async () => {
-  const { contactShadowAt, CONTACT_SHADOW } = await import('../src/game/three/real/car-shadows');
-  const centre = contactShadowAt(0, 0, .7);
-  assert.ok(centre <= .7 && centre > .7 * .97, 'the strength is the darkest point');
-  assert.ok(contactShadowAt(0, 1.5, .7) > contactShadowAt(0, CONTACT_SHADOW.halfLength, .7));
-  assert.ok(contactShadowAt(CONTACT_SHADOW.halfWidth * .9, 0, .7) > 0);
-  assert.equal(contactShadowAt(CONTACT_SHADOW.halfWidth, 0, .7), 0);
-  assert.equal(contactShadowAt(0, CONTACT_SHADOW.halfLength, .7), 0);
-  for (let x = 0; x < 2; x += .1) assert.ok(contactShadowAt(x, 0) >= contactShadowAt(x + .1, 0) - 1e-12, 'monotone toward the edge');
+test('contact shadow: four tight tyre contacts in a softer undertray, nothing beyond the car', async () => {
+  const { contactShadowAt, contactGlossAt, DEFAULT_SHADOW_SHAPE: shape } = await import('../src/game/three/real/car-shadows');
+  const tyre = contactShadowAt(shape.rearX, shape.rearZ, .7), middle = contactShadowAt(0, 0, .7);
+  assert.ok(tyre <= .7 && tyre > .7 * .99, `the strength is the darkest point, at a tyre (${tyre})`);
+  assert.ok(middle < tyre && middle > .3, `the undertray is softer (${middle})`);
+  for (const [x, z] of [[shape.frontX, shape.frontZ], [-shape.frontX, shape.frontZ], [-shape.rearX, shape.rearZ]]) {
+    assert.ok(Math.abs(contactShadowAt(x!, z!, .7) - tyre) < 1e-9, 'all four tyres alike');
+  }
+  assert.ok(contactShadowAt(shape.rearX + .25, shape.rearZ, .7) < tyre, 'tight: the contact falls off beside the tyre');
+  assert.equal(contactShadowAt(shape.halfWidth + .3, 0, .7), 0, 'nothing beside the car');
+  assert.equal(contactShadowAt(0, shape.rear - .3, .7), 0, 'nothing behind it');
+  for (let x = shape.rearX + .2; x < 2; x += .1) assert.ok(contactShadowAt(x, 0) >= contactShadowAt(x + .1, 0) - 1e-12, 'monotone toward the edge');
+  // The gloss the car hides: under the floor and the tyres, none on the road behind the bumper (it mirrors the body there).
+  assert.ok(contactGlossAt(0, 0, .9) > .89);
+  assert.equal(contactGlossAt(0, shape.rear - .3, .9), 0);
+  assert.equal(contactGlossAt(shape.halfWidth + .3, 0, .9), 0);
+});
+
+test('lamp mounts: each model\'s rear red lens and head lamp from its own meshes', async () => {
+  const THREE = await import('three');
+  const { measureLampMounts, TAIL_MOUNT, HEAD_MOUNT } = await import('../src/game/three/tail-streaks');
+  const group = new THREE.Group();
+  const add = (name: string, size: [number, number, number], at: [number, number, number]) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), new THREE.MeshStandardMaterial({ name }));
+    mesh.position.set(...at); group.add(mesh);
+  };
+  add('TailightFrame', [1.5, .2, .03], [0, .8, -2.3]);
+  for (const side of [-1, 1]) {
+    add('LampCovers', [.3, .12, .01], [side * .55, .8, -2.31]); // rear red lens, .4 .. .7 out
+    add('LampCovers', [.2, .1, .02], [side * .62, .66, 2.25]); // head lamp
+  }
+  add('Primary', [1.7, 1, 4.6], [0, .7, 0]);
+  group.position.set(-4, 1, 3); group.rotation.set(.1, 2, 0); group.updateMatrixWorld(true);
+  const { tail, head } = measureLampMounts(group);
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-5;
+  assert.ok(near(tail.x, .55) && near(tail.halfWidth, .15) && near(tail.y, .8) && near(tail.z, -2.315), JSON.stringify(tail));
+  assert.ok(near(head.x, .62) && near(head.halfWidth, .1) && near(head.y, .66) && near(head.z, 2.26), JSON.stringify(head));
+  const bare = measureLampMounts(new THREE.Group());
+  assert.deepEqual(bare, { tail: TAIL_MOUNT, head: HEAD_MOUNT }, 'a model without lamps keeps the AE86 mounts');
+});
+
+test('shadow shape: tyres and footprint measured from the model', async () => {
+  const THREE = await import('three');
+  const { measureShadowShape, DEFAULT_SHADOW_SHAPE } = await import('../src/game/three/real/car-shadows');
+  const group = new THREE.Group();
+  group.userData.tyreContacts = [[.75, 0, 1.3], [-.75, 0, 1.3], [.72, 0, -1.25], [-.72, 0, -1.25]];
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.2, 4.6), new THREE.MeshStandardMaterial());
+  body.position.set(0, .7, .1); group.add(body);
+  const flame = new THREE.Mesh(new THREE.BoxGeometry(.2, .2, 3), new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending }));
+  flame.position.z = -3; group.add(flame);
+  group.position.set(10, 0, 5); group.rotation.y = 1; group.updateMatrixWorld(true);
+  const shape = measureShadowShape(group);
+  assert.ok(Math.abs(shape.frontX - .75) < 1e-9 && Math.abs(shape.rearZ + 1.25) < 1e-9);
+  assert.ok(Math.abs(shape.halfWidth - .85) < 1e-6 && Math.abs(shape.rear + 2.2) < 1e-6 && Math.abs(shape.front - 2.4) < 1e-6, JSON.stringify(shape));
+  assert.deepEqual(measureShadowShape(new THREE.Group()), DEFAULT_SHADOW_SHAPE);
 });
 
 test('wet mirror: the road darkens where its mirrored view ray meets the car, between the car and the camera', async () => {

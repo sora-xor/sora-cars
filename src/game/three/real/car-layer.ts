@@ -49,12 +49,18 @@ export const CARS_DEFAULTS = {
   lampBulb: 5,
   lampDay: .45,
   /**
-   * The lamps' radiance as the reflections see it (the layer's radiance output), over the lens's finished radiance: a
-   * real lamp is far brighter than the red its lens cell can show under the tone map, and the wet road mirrors that.
+   * The lamps' radiance as the reflections see it (the layer's radiance output), over the lens's finished radiance. 0
+   * (default): one owner per receiver, the analytic streak (tail-streaks.ts) owns a lamp's return from the wet road and
+   * the pipeline's trace sees the lens's finished colour, so the lamp is never mirrored twice ("four red stripes under a
+   * car"); above 0 the trace sees the lamp as the light it is, that many times the finished lens.
    */
-  lampReflect: 1.5,
-  /** The tail lamps' red glow in the rain around each lit lens (tail-streaks.ts, late layer), as a share of its radiance. */
-  lampGlow: .14,
+  lampReflect: 0,
+  /**
+   * The tail lamps' red glow in the rain around each lit lens (tail-streaks.ts, late layer), as a share of its radiance:
+   * a halo round the lamp, little over the lens cells themselves (output/r26/cars/shots/v4/under.png: .14 washed the
+   * bumper's cells red).
+   */
+  lampGlow: .07,
   /** A head lamp's radiance over a tail lamp's (its white reflections on the wet road when a car faces the camera). */
   lampHead: 4,
   /** Exposure the cells are finished under; 0 follows renderer.toneMappingExposure. */
@@ -63,19 +69,31 @@ export const CARS_DEFAULTS = {
   inhabitants: 1,
   /** Search reach (cells) for the body around a car's glass, which takes the body's depth. */
   glassDepthReach: 40,
-  /** Darkest occlusion of the soft contact shadow under each car (car-shadows.ts), 0 off. */
-  shadow: .7,
-  /** The car's dark mirror image in a soaked road film (car-shadows.ts wetMirrorAt), scaled by the road's wetness. */
+  /**
+   * Darkest occlusion of the contact shadow under each car (car-shadows.ts: four tyre contacts in a softer undertray),
+   * 0 off, and how much of the wet film's gloss the undertray hides (the pipeline's reflections under the chassis).
+   */
+  shadow: .7, shadowGloss: .9,
+  /**
+   * The car's dark mirror image in a soaked road film (car-shadows.ts wetMirrorAt), scaled by the road's wetness, while
+   * the pipeline's reflections are off (on, they mirror the body themselves: output/r26/cars/shots/v5/sheet-bottom.png).
+   */
   mirror: .5,
   /**
    * Tail-lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, the road's reflectance toward a low
    * camera, and how far to trust the pipeline's screen-space reflections to carry a lamp they can see (ssrLampCarry).
    * 0 (default) keeps the analytic streak for every lamp: on the merged frame the screen-space reflections mirror a lamp
-   * only as a faint unstretched spot at its mirror point, far below the bumper (output/r26/cars/shots/v3/sheet-ssr.png),
-   * so they carry the body's mirror image and the lamps' faint core (lampReflect) and the streak carries the long broken
-   * reflection: never both at full strength.
+   * only as a faint unstretched spot at its mirror point (output/r26/cars/shots/v3/sheet-ssr.png), so the streak owns
+   * the lamps' return (lampReflect 0) and the trace carries the body's mirror image: never both at full strength.
    */
   streaks: 1, streakReflect: .3, streakSsr: 0,
+  /**
+   * The streak's lobe (tail-streaks.ts REAL_STREAK): its width in normal tilt (tan) along the view and across it (a wet
+   * film stretches a light down the screen, about the lens wide), the gain on ROAD's ground slope that breaks it
+   * (soraRealGroundSlope, the field PIPELINE bends its rays by; the rain-roughened film of the target breaks harder than
+   * the undulations alone), and the lamp's short soft spill on the road behind it (a share of the return's peak).
+   */
+  streakAlong: .16, streakAcross: .045, streakFilm: 4, streakSpill: .12,
   /** Soft real spray from the rear tyres on wet roads (driving-effects.ts), its light at night and by day, and the tail
    * lamps' red glow on it near the car (a share of the lamp radiance). */
   spray: 1, sprayNight: .05, sprayDay: .55, sprayTail: .06,
@@ -545,7 +563,11 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     hideForWorld() {
       // The contact shadows draw in the world pass only (never in the shadow maps, never in another picture's frame).
       shadows.setStrength(options.shadow);
-      shadows.setMirror(options.mirror * THREE.MathUtils.smoothstep(carLayerInputs.wetness, .3, .85));
+      // One owner per receiver: while the pipeline's reflections run they mirror the car itself (a pale body lit by
+      // the street is brighter than the night sky it hides), so the darkening stands in for them only when they are off.
+      shadows.setMirror(options.mirror * THREE.MathUtils.smoothstep(carLayerInputs.wetness, .3, .85)
+        * (1 - THREE.MathUtils.clamp(pipelineValues.ssr ?? 0, 0, 1)));
+      shadows.setGloss(options.shadowGloss);
       shadows.mesh.visible = shadowScene !== null && shadows.active;
       if (shadows.mesh.visible) shadows.update(movers);
       const hidden: THREE.Object3D[] = [];
