@@ -29,6 +29,7 @@ import { STOCK_TUNE, inWake, isStockTune, stepTunedRace, type CarTune } from './
 import { TechGarage, garageSummary, yen } from './ui/tech-garage';
 import { RaceRenderer, formatTime, type ReplayCamera } from './game/renderer';
 import { RacePresentation, raceResultPlaces } from './game/presentation';
+import { probe } from './game/input-probe';
 import { getPixelFinish, setPixelFinish } from './game/three/graphics';
 import { GameAudio } from './game/audio';
 import { CHAPTERS, RETRY_SCENE, migrateStoryProgress, storyObjective, storyObjectiveMet, storyProgress, storyStreetGrid, completeStoryChapter, type Dialogue } from './game/story';
@@ -491,6 +492,8 @@ function update(dt: number): void {
       else { controls = playerControls(); row = currentRace.cars.map(c => c.slot === playerSlot ? controls : aiControl(c.slot)); inputs.push(row); }
       const energyBefore = currentRace.cars[playerSlot]!.energy;
       advanceRace(row);
+      const shownCar = currentRace.cars[playerSlot]!;
+      probe({ k: 't', tick: currentRace.tick, bits: row[playerSlot] ?? 0, p: shownCar.progress, x: shownCar.x, psi: shownCar.heading ?? 0, v: shownCar.speed });
       if (!replay) trackPlayer(energyBefore);
       if (driveRace && !replay) felt = strongest(felt, carRumble(driveRace, playerSlot));
       stepped = true; frameContacts.push(...environmentContacts(currentRace));
@@ -538,7 +541,9 @@ function draw(): void {
   if (view === 'cutscene') { sceneCover.update(null); cutscene.draw(elapsed); return; }
   // The garage's car turns on its own pixel-art turntable (car-viewer.ts) over the showroom floor.
   if (view === 'garage' || view === 'custom') { sceneCover.update(null); renderer.drawShowroom(carId, elapsed, garage.appearance, false, bodyInfo(carBuild.body).mark); return; }
-  else renderer.draw(presentation.sample(networkRace && predictedRace && view === 'race' ? predictedRace : currentRace, performance.now(), manualClock || paused), { storySummer: view === 'race' && storyRun !== null, camera: replay ? replayCameras[replayCamera] : 'chase', contacts: environmentContacts(currentRace), broken: driveRace && view === 'race' ? driveBrokenObjects(driveRace, currentRace.trackId) : undefined, events: driveRace && view === 'race' ? driveEvents : undefined, feed: driveRace && raceFeed && view === 'race' ? raceFeed.feed(driveRace, driveRace.cars[playerSlot]!.wake && !raceTunes?.[playerSlot]?.draft) : undefined, playerSlot, names: raceNames, skins, appearances: networkRace ? networkRace.appearances : spectator ? spectator.appearances : replay ? replay.appearances : { [playerSlot]: garage.appearance }, builds: drawnBuilds(), course: drawnCourse(), controls: networkRace ? playerControls() : controls, attract: view !== 'race', hud: view === 'race', countdown: view === 'race' && !replay && !networkRace && !spectator ? countdown : undefined, raceMode: spectator ? '観戦 / SPECTATING' : replay ? '再生 / REPLAY' : networkRace ? '対戦 / LIVE' : storyRun !== null ? `物語 / STORY ${storyRun + 1}` : '練習 / PRACTICE' }, elapsed);
+  const shown = presentation.sample(networkRace && predictedRace && view === 'race' ? predictedRace : currentRace, performance.now(), manualClock || paused);
+  if (view === 'race') probe({ k: 'd', p: shown.cars[playerSlot]!.progress, psi: shown.cars[playerSlot]!.heading ?? 0 });
+  renderer.draw(shown, { storySummer: view === 'race' && storyRun !== null, camera: replay ? replayCameras[replayCamera] : 'chase', contacts: environmentContacts(currentRace), broken: driveRace && view === 'race' ? driveBrokenObjects(driveRace, currentRace.trackId) : undefined, events: driveRace && view === 'race' ? driveEvents : undefined, feed: driveRace && raceFeed && view === 'race' ? raceFeed.feed(driveRace, driveRace.cars[playerSlot]!.wake && !raceTunes?.[playerSlot]?.draft) : undefined, playerSlot, names: raceNames, skins, appearances: networkRace ? networkRace.appearances : spectator ? spectator.appearances : replay ? replay.appearances : { [playerSlot]: garage.appearance }, builds: drawnBuilds(), course: drawnCourse(), controls: networkRace ? playerControls() : controls, attract: view !== 'race', hud: view === 'race', countdown: view === 'race' && !replay && !networkRace && !spectator ? countdown : undefined, raceMode: spectator ? '観戦 / SPECTATING' : replay ? '再生 / REPLAY' : networkRace ? '対戦 / LIVE' : storyRun !== null ? `物語 / STORY ${storyRun + 1}` : '練習 / PRACTICE' }, elapsed);
   driveEvents = [];
   const state = readSceneReadiness(canvas);
   // Asset preparation is presentation-only; an authoritative live race or
@@ -869,6 +874,7 @@ document.addEventListener('visibilitychange', () => {
   if (view === 'race' && !paused) togglePause();
 });
 function frame(time: number): void {
+  probe({ k: 'f', at: time, now: performance.now() });
   const dt = Math.min(0.1, Math.max(0, (time - lastTime) / 1000)); lastTime = time;
   if (!manualClock) update(dt);
   if (time - lastRenderTime >= 1000 / 60 - 0.0001) { draw(); lastRenderTime += Math.max(1, Math.floor((time - lastRenderTime + 0.0001) / (1000 / 60))) * (1000 / 60); }

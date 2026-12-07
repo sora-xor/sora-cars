@@ -21,6 +21,7 @@ import { SILENT, carRumble, strongest, type Rumble } from '../game/drive/rumble'
 import { DRIVER_SKILLS, DriveAI } from '../game/drive/ai';
 import { STREET_LANES, driverStyle, streetStoryField } from '../game/drive/drivers';
 import { drivePhysics } from '../game/drive/mode';
+import { probe } from '../game/input-probe';
 import { rivalCar, storyCar, type CarBuild } from '../game/car-builds';
 
 type Phase = 'loading' | 'ready' | 'countdown' | 'driving' | 'paused' | 'results' | 'error';
@@ -251,6 +252,8 @@ export class StreetPractice {
           this.#accumulator -= 1 / 30; this.#previous = this.#current!;
           const state = this.#playback ? this.#playback.step() : this.#session!.step(this.#previous.cars.map((_, slot) => slot === 0 ? input : this.#bot(this.#previous!, slot)));
           this.#current = state;
+          if (!this.#playback) probe({ k: 't', tick: state.tick, bits: input, p: state.cars[0]!.progressMm, x: state.cars[0]!.lateralMm,
+            psi: state.cars[0]!.bodyYawMicroturn * Math.PI * 2 / 1e6, v: state.cars[0]!.speedMmPerTick });
           const struck = this.#objects.find((object, index) => object.kind !== 'oil' && Math.floor(state.cars[0]!.propHitMask / 2 ** index) % 2 === 1);
           if (struck) this.#impact = { tick: state.tick, kind: struck.kind === 'tree_planter' ? 'tree' : 'sign' };
           // Driving-model contacts: a heavy thud for a big hit or a planter, a clang for a knock.
@@ -395,6 +398,7 @@ export class StreetPractice {
       return { ...car, skin: skins[slot]!, ...(before ? { progressMm: mix(before.progressMm, car.progressMm), lateralMm: mix(before.lateralMm, car.lateralMm),
         bodyYawMicroturn: yaw(before.bodyYawMicroturn, car.bodyYawMicroturn), velocityYawMicroturn: yaw(before.velocityYawMicroturn, car.velocityYawMicroturn) } : {}) };
     });
+    if (this.#phase === 'driving' && !this.#playback) probe({ k: 'd', p: cars[playerSlot]!.progressMm, psi: cars[playerSlot]!.bodyYawMicroturn * Math.PI * 2 / 1e6 });
     try {
       this.#renderer.draw(track, { ...state, cars }, { playerSlot, builds, storySummer: this.#storySummer,
       names, controls: this.#input, paused: this.#phase !== 'driving' && this.#phase !== 'countdown', bottomInset: matchMedia('(pointer: coarse)').matches && !this.#playback ? 110 : this.#playback ? 75 : 0, hud: ['driving', 'countdown'].includes(this.#phase), camera: this.#camera,
