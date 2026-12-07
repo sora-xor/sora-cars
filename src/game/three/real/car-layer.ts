@@ -48,6 +48,13 @@ export const CARS_DEFAULTS = {
   lampBrake: 4.2,
   lampBulb: 5,
   lampDay: .45,
+  /**
+   * The lamps' radiance as the reflections see it (the layer's radiance output), over the lens's finished radiance: a
+   * real lamp is far brighter than the red its lens cell can show under the tone map, and the wet road mirrors that.
+   */
+  lampReflect: 1.5,
+  /** The tail lamps' red glow in the rain around each lit lens (tail-streaks.ts, late layer), as a share of its radiance. */
+  lampGlow: .14,
   /** Exposure the cells are finished under; 0 follows renderer.toneMappingExposure. */
   exposure: 0,
   /** 1 draws the pavement people, cats and bikes in the layer (crisp cells), 0 leaves them to the world pass. */
@@ -56,10 +63,17 @@ export const CARS_DEFAULTS = {
   glassDepthReach: 40,
   /** Darkest occlusion of the soft contact shadow under each car (car-shadows.ts), 0 off. */
   shadow: .7,
-  /** Tail-lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, the road's reflectance toward a low
-   * camera, and how far to trust the pipeline's screen-space reflections to carry a lamp they can see (ssrLampCarry):
-   * 1 hands them every on-screen lamp big enough to trace, 0 keeps the analytic streak everywhere. */
-  streaks: 1, streakReflect: .3, streakSsr: 1,
+  /** The car's dark mirror image in a soaked road film (car-shadows.ts wetMirrorAt), scaled by the road's wetness. */
+  mirror: .5,
+  /**
+   * Tail-lamp reflections on the wet road (tail-streaks.ts realStreakGain): gain, the road's reflectance toward a low
+   * camera, and how far to trust the pipeline's screen-space reflections to carry a lamp they can see (ssrLampCarry).
+   * 0 (default) keeps the analytic streak for every lamp: on the merged frame the screen-space reflections mirror a lamp
+   * only as a faint unstretched spot at its mirror point, far below the bumper (output/r26/cars/shots/v3/sheet-ssr.png),
+   * so they carry the body's mirror image and the lamps' faint core (lampReflect) and the streak carries the long broken
+   * reflection: never both at full strength.
+   */
+  streaks: 1, streakReflect: .3, streakSsr: 0,
   /** Soft real spray from the rear tyres on wet roads (driving-effects.ts), its light at night and by day, and the tail
    * lamps' red glow on it near the car (a share of the lamp radiance). */
   spray: 1, sprayNight: .05, sprayDay: .55, sprayTail: .06,
@@ -243,6 +257,7 @@ uniform float layerExposure;
 uniform int layerTone;           // the tone map the cells were finished under: 0 Neutral, 1 ACES, 2 AgX (three's curves)
 uniform vec4 layerLamp;          // x tail radiance, y brake radiance (both at this hour, lampRadiance), z bulb gain, w gain
 uniform vec4 layerBraking[2];    // per mover slot (8): braking 0/1
+uniform float layerLampReflect;  // the lamps' radiance for the reflections over the lens's finished radiance
 uniform int layerGlassReach;
 uniform float layerInhabitants;
 layout(location = 0) out vec4 outColour;
@@ -335,16 +350,17 @@ void main() {
   if (id > 0 && depth <= 0.) depth = glassDepth(cell, id);
   if (id > 0 && artCarFeature(cell) == 1) {
     // A lit rear lens: the finished cell's colour decides what it is (red lens, warm bulb, dark housing, pale insert).
-    // The lens glows as bright as the finish drew it (lit tone #ec2427 full, the shade tone #a9141b about a third).
+    // The cell keeps the colour the finish drew (deep red under the frame's tone map; a hotter lens turns salmon), lifted
+    // a little under braking; the reflections see the lamp as the light it is, as bright as the finish drew the lens
+    // (lit tone #ec2427 full, the shade tone #a9141b about a third), bulbs hotter.
     float red = smoothstep(.3, .75, display.r) * smoothstep(1.8, 3.2, display.r / max(max(display.g, display.b), .04));
     float bulb = smoothstep(.8, .95, display.r) * smoothstep(.4, .6, display.g);
     float braking = layerBrake(id);
     float level = mix(layerLamp.x, max(layerLamp.x, layerLamp.y), braking) * layerLamp.w;
+    radiance *= 1. + .5 * braking * max(red, bulb);
     vec3 lens = vec3(1., .045, .03) * level * pow(clamp(display.r / .925, 0., 1.2), 3.);
     vec3 hot = vec3(1., .42, .2) * level * layerLamp.z;
-    radiance = mix(radiance, max(radiance, lens), red);
-    radiance = mix(radiance, max(radiance, hot), bulb);
-    lit = max(lit, radiance);
+    lit = max(max(lit, radiance), max(lens * red, hot * bulb) * layerLampReflect);
   }
   outColour = vec4(radiance, 1.);
   outRadiance = vec4(lit, 1.);
@@ -394,7 +410,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
 
   const output = artTarget(THREE.HalfFloatType, 'SORA real car layer', 3);
   const exportUniforms = {
-    layerExposure: { value: 1 }, layerTone: { value: 0 },
+    layerExposure: { value: 1 }, layerTone: { value: 0 }, layerLampReflect: { value: 1 },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerGlassReach: { value: 40 },
@@ -471,6 +487,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     const n = THREE.MathUtils.clamp(inputs.night, 0, 1);
     // The same levels the streaks and spray read (lampRadiance): tail and brake at this hour.
     exportUniforms.layerLamp.value.set(lampRadiance(n, 0, options), lampRadiance(n, 1, options), Math.max(0, options.lampBulb), 1);
+    exportUniforms.layerLampReflect.value = Math.max(0, options.lampReflect);
     exportUniforms.layerGlassReach.value = Math.max(1, Math.min(64, Math.round(options.glassDepthReach)));
     exportUniforms.layerInhabitants.value = options.inhabitants > 0 ? 1 : 0;
   }
@@ -526,7 +543,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     hideForWorld() {
       // The contact shadows draw in the world pass only (never in the shadow maps, never in another picture's frame).
       shadows.setStrength(options.shadow);
-      shadows.mesh.visible = shadowScene !== null && options.shadow > 0;
+      shadows.setMirror(options.mirror * THREE.MathUtils.smoothstep(carLayerInputs.wetness, .3, .85));
+      shadows.mesh.visible = shadowScene !== null && shadows.active;
       if (shadows.mesh.visible) shadows.update(movers);
       const hidden: THREE.Object3D[] = [];
       for (const object of layerObjects()) if (object.visible) { object.visible = false; hidden.push(object); }
