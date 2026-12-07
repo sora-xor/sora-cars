@@ -9,7 +9,7 @@ import { REAL_LATE_LAYER } from './late';
 import { createStaticShadowCache, isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticCasterSignature, staticShadowFrames } from './shadows';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
-import { cubeUvSize, jitterTerms, shadowUnlit } from './pass-math';
+import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, shadowUnlit } from './pass-math';
 import {
   BLOOM_DOWN_FRAGMENT, composeFragment, outputFragment, reflectComposeFragment, reflectFragment,
   STRETCH_FRAGMENT, TEMPORAL_FRAGMENT, traceBufferFragment,
@@ -114,6 +114,9 @@ export const pipelineOptions = realOptions('pipeline', {
   debug: 0,
   /** Fine grain amplitude (display units) and vignette depth. */
   grain: 0.012,
+  /** 1: film grain in clumps about 2-3 px across, strongest in the low mid-tones (critique 2 B9); 0: the old per-pixel
+   * white noise (A/B). */
+  grainClump: 1,
   vignette: 0.22,
   /**
    * The lens's veiling glare: this share of the frame's mean light (its smallest bloom level) added evenly and without
@@ -221,11 +224,18 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     source: { value: null }, sourceTexel: { value: new THREE.Vector2() }, karis: { value: 1 }, knee: { value: 0 },
   });
   const exposure = new THREE.Vector3(1, 1, 1);
+  // Film grain's tile (pass-math grainTile), fetched texel for texel at a new offset each frame.
+  const GRAIN_TILE = 256;
+  const grainTexture = new THREE.DataTexture(grainTile(GRAIN_TILE, 0.8), GRAIN_TILE, GRAIN_TILE, THREE.RGBAFormat, THREE.UnsignedByteType);
+  grainTexture.magFilter = grainTexture.minFilter = THREE.NearestFilter;
+  grainTexture.generateMipmaps = false;
+  grainTexture.needsUpdate = true;
+  const grainOffset = new THREE.Vector2();
   const outputUniforms: Record<string, THREE.IUniform> = {
     hdr: { value: lit.texture }, bloomCore: { value: 0 }, bloomWide: { value: 0 }, carGlare: { value: 0 },
     worldDepth: { value: worldDepth }, worldRect: { value: worldRect }, projection: { value: projection }, depthJitter: { value: depthJitter },
     ...Object.fromEntries(bloomDown.map((target, i) => [`bloom${i}`, { value: target.texture }])),
-    exposure: { value: exposure }, contrast: { value: 1 }, saturation: { value: 1 }, tone: { value: 1 }, grain: { value: 0 }, vignette: { value: 0 }, veil: { value: 0 }, chromaToe: { value: 0 }, frame: { value: 0 },
+    exposure: { value: exposure }, contrast: { value: 1 }, saturation: { value: 1 }, tone: { value: 1 }, grain: { value: 0 }, grainClump: { value: 0 }, grainTexture: { value: grainTexture }, grainOffset: { value: grainOffset }, grainUnit: { value: 255 / GRAIN_BYTES_PER_UNIT }, vignette: { value: 0 }, veil: { value: 0 }, chromaToe: { value: 0 }, frame: { value: 0 },
     resolution: { value: outputSize }, toneMappingExposure: { value: 1 },
   };
   const output = fullscreenMaterial('SORA real output', outputFragment(carModule.CAR_LAYER_GLSL), outputUniforms);
@@ -666,6 +676,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     output.uniforms.contrast!.value = THREE.MathUtils.clamp(pipelineOptions.contrast, 0.5, 2);
     output.uniforms.saturation!.value = THREE.MathUtils.clamp(pipelineOptions.saturation, 0, 2);
     output.uniforms.grain!.value = pipelineOptions.grain;
+    output.uniforms.grainClump!.value = pipelineOptions.grainClump > 0 ? 1 : 0;
+    grainOffset.set((frame * 97) % GRAIN_TILE, (frame * 173) % GRAIN_TILE);
     output.uniforms.vignette!.value = pipelineOptions.vignette;
     output.uniforms.veil!.value = Math.max(0, pipelineOptions.veil);
     output.uniforms.chromaToe!.value = Math.max(0, pipelineOptions.chromaToe);
@@ -740,6 +752,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       disposed = true;
       carLayer.dispose();
       staticCache.dispose();
+      grainTexture.dispose();
       for (const material of materials) material.dispose();
       fullscreen.dispose();
       for (const query of queries) gl.deleteQuery(query);

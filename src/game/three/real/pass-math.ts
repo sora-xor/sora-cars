@@ -1,6 +1,59 @@
 import * as THREE from 'three';
 /** Pure helpers of the real pass (tested without a GPU). */
 
+/** Bytes per unit of the grain tile's field (about +-4 standard deviations around 128). */
+export const GRAIN_BYTES_PER_UNIT = 32;
+
+/**
+ * Film grain's field (critique 2 B9): a `size` x `size` tile of white Gaussian noise blurred (wrapping, so it tiles)
+ * by a Gaussian of `sigma` px, which makes clumps about 2-3 px across at sigma .8, as ISO 400 35 mm grain is at 1080p,
+ * instead of per-pixel white noise. Each channel has unit variance; they share 90% of it (very slightly coloured
+ * grain). RGBA bytes: 128 + `GRAIN_BYTES_PER_UNIT` per unit. Deterministic (seeded).
+ */
+export function grainTile(size: number, sigma: number, seed = 0x5a0c4a75): Uint8Array {
+  let state = seed >>> 0;
+  const random = () => { // mulberry32
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+  const n = size * size, radius = Math.ceil(3 * sigma);
+  const kernel = Array.from({ length: 2 * radius + 1 }, (_, i) => Math.exp(-((i - radius) ** 2) / (2 * sigma * sigma)));
+  const blur = (field: Float32Array) => {
+    const pass = (from: Float32Array, to: Float32Array, dx: number, dy: number) => {
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        let sum = 0;
+        for (let k = -radius; k <= radius; k++) {
+          const sx = (x + k * dx + size) % size, sy = (y + k * dy + size) % size;
+          sum += kernel[k + radius]! * from[sy * size + sx]!;
+        }
+        to[y * size + x] = sum;
+      }
+    };
+    const temp = new Float32Array(n);
+    pass(field, temp, 1, 0); pass(temp, field, 0, 1);
+    let mean = 0, square = 0;
+    for (const v of field) { mean += v; square += v * v; }
+    mean /= n; const deviation = Math.sqrt(Math.max(square / n - mean * mean, 1e-12));
+    for (let i = 0; i < n; i++) field[i] = (field[i]! - mean) / deviation;
+    return field;
+  };
+  const shared = blur(Float32Array.from({ length: n }, gauss));
+  const bytes = new Uint8Array(n * 4);
+  for (let c = 0; c < 3; c++) {
+    const own = blur(Float32Array.from({ length: n }, gauss));
+    for (let i = 0; i < n; i++) {
+      const value = Math.sqrt(0.9) * shared[i]! + Math.sqrt(0.1) * own[i]!;
+      bytes[i * 4 + c] = Math.max(0, Math.min(255, Math.round(128 + GRAIN_BYTES_PER_UNIT * value)));
+    }
+  }
+  for (let i = 0; i < n; i++) bytes[i * 4 + 3] = 255;
+  return bytes;
+}
+
 /**
  * True for a shadow-casting light whose map would shade nothing this frame: its intensity or colour is 0 (every
  * receiver multiplies the shadow by the light's colour), and its map exists (a receiver must never sample a missing

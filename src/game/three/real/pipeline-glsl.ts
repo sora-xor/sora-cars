@@ -129,6 +129,10 @@ uniform float contrast;
 uniform float saturation;
 uniform int tone;
 uniform float grain;
+uniform float grainClump;
+uniform sampler2D grainTexture;
+uniform vec2 grainOffset;
+uniform float grainUnit;
 uniform float vignette;
 uniform float veil;
 uniform float chromaToe;
@@ -180,10 +184,20 @@ void main() {
   }
   colour = tone == 0 ? NeutralToneMapping(colour) : tone == 1 ? ACESFilmicToneMapping(colour) : AgXToneMapping(colour);
   colour = srgbOetf(clamp(colour, 0.0, 1.0));
-  // Fine luminance grain, strongest in the mid tones, new each frame.
-  float noise = hash(gl_FragCoord.xy + vec2(frame * 37.0, frame * 17.0)) + hash(gl_FragCoord.xy * 1.37 + frame) - 1.0;
-  float mid = 4.0 * lumaOf(colour) * (1.0 - lumaOf(colour));
-  colour += noise * grain * (0.25 + 0.75 * mid);
+  if (grainClump > 0.0) {
+    // Film grain (critique 2 B9): clumps about 2-3 px across from the grain tile at a new offset each frame, very
+    // slightly coloured, strongest in the low mid-tones and nearly absent in black and in the highlights. Unit
+    // variance x .41 matches the white noise's spread at its peak.
+    ivec2 at = ivec2(mod(gl_FragCoord.xy + grainOffset, vec2(textureSize(grainTexture, 0))));
+    vec3 clump = texelFetch(grainTexture, at, 0).rgb * grainUnit - 128.0 / 255.0 * grainUnit;
+    float l = lumaOf(colour);
+    colour += clump * (0.41 * grain * smoothstep(0.0, 0.2, l) * (1.0 - smoothstep(0.4, 0.95, l)));
+  } else {
+    // Fine luminance grain, strongest in the mid tones, new each frame (per-pixel white noise).
+    float noise = hash(gl_FragCoord.xy + vec2(frame * 37.0, frame * 17.0)) + hash(gl_FragCoord.xy * 1.37 + frame) - 1.0;
+    float mid = 4.0 * lumaOf(colour) * (1.0 - lumaOf(colour));
+    colour += noise * grain * (0.25 + 0.75 * mid);
+  }
   fragColor = vec4(colour, 1.0);
 }
 `;

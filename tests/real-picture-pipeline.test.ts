@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { carGrid, gridClipRemap } from '../src/game/three/real/car-fallback';
 import { realGlossFragment, realGlossKey } from '../src/game/three/real/gloss';
-import { cubeUvSize, jitterTerms, reprojectUv, shadowUnlit } from '../src/game/three/real/pass-math';
+import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, reprojectUv, shadowUnlit } from '../src/game/three/real/pass-math';
 import { realGroundSlope, setRealGroundSlope } from '../src/game/three/real/ground-detail';
 import { REAL_GRADE_GLSL, reflectFragment } from '../src/game/three/real/pipeline-glsl';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost } from '../src/game/three/real/scale';
@@ -203,4 +203,24 @@ test('shadows: a light that gives no light keeps its map undrawn, never before i
   // Program-defining state is never touched.
   assert.equal(key.castShadow, true);
   key.shadow.map.dispose();
+});
+
+test('grain: the tile is clumped (2-3 px), unit variance per channel, the channels 90% shared, and it tiles (critique 2 B9)', () => {
+  const size = 128, bytes = grainTile(size, 0.8);
+  assert.deepEqual(grainTile(size, 0.8), bytes, 'deterministic');
+  const field = (c: number) => Float64Array.from({ length: size * size }, (_, i) => (bytes[i * 4 + c]! - 128) / GRAIN_BYTES_PER_UNIT);
+  const [r, g, b] = [0, 1, 2].map(field) as [Float64Array, Float64Array, Float64Array];
+  const mean = (f: Float64Array) => f.reduce((a, v) => a + v, 0) / f.length;
+  const covariance = (f: Float64Array, h: Float64Array) => { const mf = mean(f), mh = mean(h); let s = 0; for (let i = 0; i < f.length; i++) s += (f[i]! - mf) * (h[i]! - mh); return s / f.length; };
+  for (const f of [r, g, b]) assert.ok(Math.abs(covariance(f, f) - 1) < 0.03, `variance ${covariance(f, f)}`);
+  const correlation = covariance(r, b) / Math.sqrt(covariance(r, r) * covariance(b, b));
+  assert.ok(correlation > 0.85 && correlation < 0.95, `channels ${correlation}`);
+  // Autocorrelation along x (wrapping): high at 1 px, gone by 4 px (white noise: 0 at 1 px).
+  const lag = (d: number) => { const shifted = Float64Array.from(r, (_, i) => r[Math.floor(i / size) * size + (i % size + d) % size]!); return covariance(r, shifted) / covariance(r, r); };
+  assert.ok(lag(1) > 0.55 && lag(1) < 0.8, `lag 1 ${lag(1)}`);
+  assert.ok(Math.abs(lag(4)) < 0.1, `lag 4 ${lag(4)}`);
+  // It tiles: the wrap seam correlates as an inner pair does.
+  let seam = 0, inner = 0;
+  for (let y = 0; y < size; y++) { seam += r[y * size + size - 1]! * r[y * size]!; inner += r[y * size + 10]! * r[y * size + 11]!; }
+  assert.ok(Math.abs(seam / size - inner / size) < 0.2, `seam ${seam / size} inner ${inner / size}`);
 });
