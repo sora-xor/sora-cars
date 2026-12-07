@@ -178,7 +178,7 @@ test('a material shared by two worlds\' renderers is wrapped once: one key suffi
   installSpotlightEarlyOut(second.renderer); second.submit(material);
   assert.equal(material.onBeforeCompile, compile);
   assert.equal(material.version, version);
-  assert.equal(material.customProgramCacheKey(), 'shared-city-material:sora-spotlight-early-out-v2');
+  assert.equal(material.customProgramCacheKey(), 'shared-city-material:sora-spotlight-early-out-v3');
   for (const renderer of [first.renderer, second.renderer]) {
     const shader = first.shader();
     material.onBeforeCompile(shader, renderer);
@@ -238,7 +238,7 @@ test('a clone keyed after a wrapped source shares the key and the shader of one 
   first.submit(source);
   const after = ambient(source);
   second.submit(after);
-  assert.equal(before.customProgramCacheKey(), 'sora-maintained-plaster-v1:sora-architecture-ambient-v1:sora-spotlight-early-out-v2');
+  assert.equal(before.customProgramCacheKey(), 'sora-maintained-plaster-v1:sora-architecture-ambient-v1:sora-spotlight-early-out-v3');
   assert.equal(after.customProgramCacheKey(), before.customProgramCacheKey());
   const unwrapped = ambient(new THREE.MeshStandardMaterial()), wrapped = new THREE.MeshStandardMaterial();
   first.submit(unwrapped); first.submit(wrapped);
