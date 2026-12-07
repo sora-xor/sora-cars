@@ -70,6 +70,8 @@ export const pipelineOptions = realOptions('pipeline', {
   /** Scene-linear contrast about mid grey before the tone map (1 = none) and saturation about luminance. */
   contrast: 1,
   saturation: 1,
+  /** The trace mirrors the car layer's smooth radiance where it offers one (1) or its finished pixel colour (0). */
+  carRadiance: 1,
   /** Debug view: 0 the picture, 1 gloss (HDR alpha), 2 the reflections alone, 3 ray results (green hit, red miss). */
   debug: 0,
   /** Fine grain amplitude (display units) and vignette depth. */
@@ -146,6 +148,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const traceUniforms: Record<string, THREE.IUniform> = {
     composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
     projection: { value: projection }, outputSize: { value: outputSize }, traceSize: { value: traceSize }, depthJitter: { value: depthJitter },
+    carRadianceOn: { value: 1 },
   };
   const traceBuild = fullscreenMaterial('SORA real trace buffer', traceBufferFragment(carModule.CAR_LAYER_GLSL), traceUniforms);
 
@@ -426,6 +429,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     if (carOutput) carModule.bindCarLayer(reflectComposeUniforms, carOutput);
     if (ssr) {
       if (carOutput) carModule.bindCarLayer(traceUniforms, carOutput);
+      traceUniforms.carRadianceOn!.value = pipelineOptions.carRadiance > 0 ? 1 : 0;
       fullscreen.draw(renderer, traceBuild, trace);
       updateReflectProgram(scene);
       const perspective = camera as THREE.PerspectiveCamera;
