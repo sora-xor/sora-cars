@@ -113,10 +113,17 @@ void main() {
   vec2 uv = outputPx / outputSize;
   vec3 radiance = textureLod(composed, uv, 0.0).rgb;
   float worldZ = viewDistance(textureLod(worldDepth, worldUv(uv, worldRect), 0.0).r, projection);
-  float carZ = carLayerDistanceAt(outputPx - 0.5);
+  // The nearest car cell among this texel's 2 x 2 output pixels, so one-cell lamps and rails stay hittable.
+  float carZ = 0.0;
+  vec2 carPx = outputPx - 0.5;
+  for (int k = 0; k < 4; k++) {
+    vec2 px = outputPx + vec2(float(k & 1), float(k >> 1)) - 0.5;
+    float z = carLayerDistanceAt(px);
+    if (z > 0.0 && (carZ == 0.0 || z < carZ)) { carZ = z; carPx = px; }
+  }
 #ifdef CAR_LAYER_RADIANCE
   // CARS: the road mirrors the cars' pre-quantization radiance (smooth body light, the lamps' real HDR red).
-  vec4 carRadiance = carLayerRadianceAt(outputPx - 0.5, worldZ);
+  vec4 carRadiance = carLayerRadianceAt(carPx, worldZ);
   if (carRadiance.a > 0.0) radiance = carRadiance.rgb;
 #endif
   fragColor = vec4(radiance, carZ > 0.0 ? min(carZ, worldZ) : worldZ);
@@ -234,7 +241,11 @@ void main() {
           float mRay = -mix(q0, q1, m) / mix(k0, k1, m);
           if (mRay > mScene) b = m; else a = m;
         }
-        vec2 hitUv = (s0 + delta * b) / traceSize;
+        // Recheck the refined point: a ray that slipped behind a thin object is a miss, not a smear of it.
+        vec2 hitAt = s0 + delta * b;
+        float hitRay = -mix(q0, q1, b) / mix(k0, k1, b);
+        if (abs(hitRay - texelFetch(traceBuffer, ivec2(hitAt), 0).a) > thickness) { previousT = t; previousZ = rayZ; continue; }
+        vec2 hitUv = hitAt / traceSize;
         hit = textureLod(traceBuffer, hitUv, 0.0).rgb;
         hitDistance = b * rayLength;
         vec2 edge = min(hitUv, 1.0 - hitUv);
