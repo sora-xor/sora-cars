@@ -202,7 +202,7 @@ export interface RealLightFrame {
   readonly diffuser: number; readonly signs: number;
   /** The world bounce fill's colour and its share of the old pixel-art fill. */
   readonly giFill: Rgb; readonly giFillShare: number;
-  /** The camera: exposure bias (linear) and white balance (per-channel, luminance-neutral). */
+  /** The camera: exposure bias (linear, times the pipeline's base 1.3) and white balance (per-channel, luminance-neutral). */
   readonly exposure: number; readonly white: Rgb;
   /** The pipeline's glare share (wet air and rain scatter more of each lamp into its halo). */
   readonly bloom: number;
@@ -232,21 +232,21 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
     skyGain: 0, overcast: [0.008, 0.0105, 0.0155], cityGlow: [0.019, 0.018, 0.019],
     fogDensity: 0.0042, lamp: 'sodium', lampIntensity: 520, halo: 1, shop: 1.1,
     windowsUpper: 0.78, windowsGround: 0.95, windowGain: 4, windowCool: 0.3, diffuser: 3.6, signs: 0.6,
-    giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1.3, kelvin: 4300, bloom: 1,
+    giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 1,
   },
   mountain: {
     cloud: 0.15, rain: 0, key: 0.05, fill: 0.012, fillSky: [0.55, 0.65, 0.95], fillGround: [0.3, 0.3, 0.3],
     skyGain: 2, overcast: [0.006, 0.007, 0.01], cityGlow: [0.004, 0.0035, 0.0035],
     fogDensity: 0.0016, lamp: 'mercury', lampIntensity: 480, halo: 0.6, shop: 1,
     windowsUpper: 0.55, windowsGround: 0.85, windowGain: 2.6, windowCool: 0.2, diffuser: 3, signs: 0.5,
-    giFill: [0.025, 0.03, 0.05], giFillShare: 0.3, exposure: 1.35, kelvin: 4800, bloom: 0.7,
+    giFill: [0.025, 0.03, 0.05], giFillShare: 0.3, exposure: 1.05, kelvin: 4800, bloom: 0.7,
   },
   harbor: {
     cloud: 0.8, rain: 0, key: 0.01, fill: 0.016, fillSky: [0.55, 0.65, 0.9], fillGround: [0.36, 0.34, 0.33],
     skyGain: 1, overcast: [0.0075, 0.0095, 0.014], cityGlow: [0.017, 0.015, 0.015],
     fogDensity: 0.0032, lamp: 'sodium', lampIntensity: 480, halo: 0.85, shop: 1.15,
     windowsUpper: 0.65, windowsGround: 0.9, windowGain: 3, windowCool: 0.3, diffuser: 3.4, signs: 0.6,
-    giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1.3, kelvin: 4300, bloom: 0.9,
+    giFill: [0.03, 0.034, 0.05], giFillShare: 0.35, exposure: 1, kelvin: 4300, bloom: 0.9,
   },
 };
 
@@ -256,7 +256,7 @@ const DUSK_KEY: MoodKey = {
   skyGain: 200, overcast: [0.08, 0.075, 0.085], cityGlow: [0.02, 0.014, 0.01],
   fogDensity: 0.0022, lamp: 'sodium', lampIntensity: 400, halo: 0.45, shop: 0.9,
   windowsUpper: 0.45, windowsGround: 0.7, windowGain: 1.6, windowCool: 0.25, diffuser: 2, signs: 0.35,
-  giFill: [0.05, 0.055, 0.08], giFillShare: 0.25, exposure: 1.2, kelvin: 5200, bloom: 0.5,
+  giFill: [0.05, 0.055, 0.08], giFillShare: 0.25, exposure: 0.95, kelvin: 5200, bloom: 0.5,
 };
 
 /** Sunrise / day (daylight 1): a low warm sun, long shadows, a physically lit sky, morning mist, lamps nearly out. */
@@ -265,7 +265,7 @@ const DAY_KEY: MoodKey = {
   skyGain: 200, overcast: [0.5, 0.52, 0.56], cityGlow: [0, 0, 0],
   fogDensity: 0.0024, lamp: 'sodium', lampIntensity: 110, halo: 0.1, shop: 0.4,
   windowsUpper: 0.35, windowsGround: 0.55, windowGain: 0.7, windowCool: 0.1, diffuser: 0.8, signs: 0,
-  giFill: [0.05, 0.055, 0.07], giFillShare: 0, exposure: 1.05, kelvin: 5600, bloom: 0.25,
+  giFill: [0.05, 0.055, 0.07], giFillShare: 0, exposure: 0.85, kelvin: 5600, bloom: 0.25,
 };
 
 /** Rain on any mood: overcast, wetter air, more glare, a little more fill from the bright cloud deck by day. */

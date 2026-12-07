@@ -4,6 +4,8 @@ import { realLight } from './light-state';
 import { realLightFrame, whiteBalance, type RealLightFrame, type RealLightInput, type Rgb } from './light-moods';
 import { RealSky } from './light-sky';
 import { RealHalos } from './light-halos';
+import { RealRain, type RainLight } from './rain';
+import { RealStars } from './light-stars';
 import { worldGi } from '../world-gi';
 import { setSignGlow, setWindowLights } from '../scenery';
 import { setShopfrontGlow } from '../shopfronts';
@@ -33,7 +35,21 @@ export const lightOptions = realOptions('light', {
   halos: 1,
   /** 0 neutral white balance (WYSIWYG through any tone map), 1 the mood's photographic white balance. */
   whiteBalance: 0,
+  /** 1: every lamp pool and shop spill drawn by the analytic street-pools field; 0: as three.js spot lights (A/B, cost). */
+  analyticLamps: 1,
+  /** Rain streaks: on (1) / off (0), their brightness, the wind across the course (m/s). */
+  rainDraw: 1, rainGain: 1, wind: 2.2,
+  /** Stars and moon on clear nights (multiplier; 0 off). */
+  stars: 1,
 });
+/** The rain's brightness per unit lamp light (tuned against the target: streaks in front of lamps and lit shops). */
+const RAIN_GAIN = 0.02;
+/** A drop's share of the sky's light (the horizon radiance), so the nearest drops still read against the dark. */
+const RAIN_AMBIENT = 0.6;
+/** Lights a drop can take: the nearest lamp lenses, then the shop fronts and the head lamps. */
+const RAIN_LAMPS = 9;
+/** The brightest stars' radiance on a clear night exposed for the lamps, and the moon's disc (blown to white). */
+const STARS = 0.6, MOON = 30;
 
 /** What `apply` changes, handed over by `RaceWorld` (its own objects; nothing is created here but the sky and halos). */
 export interface RealLightTargets {
@@ -52,6 +68,8 @@ export interface RealLightTargets {
   readonly lampHeads: readonly THREE.Vector3[];
   /** The painted sky's switch (off while the real sky draws). */
   readonly paintedSky: { setEnabled(enabled: boolean): void };
+  /** The player's head lamps (they catch the rain). */
+  readonly headLights: readonly THREE.SpotLight[];
 }
 
 export interface RealLightApply extends RealLightInput {
@@ -70,11 +88,19 @@ interface Saved { giFill: THREE.Vector3; paintedSky: boolean }
 
 /** The analytic light layout (world-gi.ts giSpotLevel) the real picture uses: every lamp pool and shop spill drawn by the
  * world-space street-pools field, none as a three.js spot light; null leaves world.ts's own choice. */
-export function realSpotLevel(): 2 | null { return lightOptions.rig > 0 ? 2 : null; }
+export function realSpotLevel(): 0 | 2 | null { return lightOptions.rig > 0 ? lightOptions.analyticLamps > 0 ? 2 : 0 : null; }
 
 export class RealLighting {
   readonly sky: RealSky;
   readonly halos = new RealHalos();
+  readonly rain = new RealRain();
+  readonly stars = new RealStars();
+  private readonly rainLights: RainLight[] = Array.from({ length: 16 }, () => ({ position: new THREE.Vector3(), colour: new THREE.Color(), intensity: 0 }));
+  private rainLightCount = 0;
+  private readonly rainAmbient = new THREE.Color();
+  private readonly wind = new THREE.Vector3();
+  private rainTime = 0;
+  private readonly moonDirection = new THREE.Vector3(0, 1, 0);
   /** This frame's mood (inspection, tests in the page). */
   frame: RealLightFrame | null = null;
   private saved: Saved | null = null;
@@ -83,12 +109,15 @@ export class RealLighting {
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
     this.sky = new RealSky(renderer);
-    scene.add(this.halos.mesh);
+    scene.add(this.halos.mesh, this.rain.mesh, this.stars.mesh);
+    // With the visible sky (layer 1: the race camera's, not the reflection probe's).
+    this.stars.mesh.layers.set(1);
   }
 
   apply(input: RealLightApply, targets: RealLightTargets): void {
     const o = lightOptions;
     this.halos.mesh.visible = false;
+    this.rainLightCount = 0;
     if (!(o.rig > 0)) return;
     const { scene, keyLight, fill, fog } = targets;
     if (!this.saved) this.saved = { giFill: worldGi.fill.value.clone(), paintedSky: false };
@@ -108,6 +137,7 @@ export class RealLighting {
       this.skyDirection.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
       this.sky.update(frame, this.skyDirection, sunVisible);
+      this.moonDirection.copy(this.skyDirection);
       if (!this.saved.paintedSky) { targets.paintedSky.setEnabled(false); this.saved.paintedSky = true; }
       scene.background = this.sky.image.texture;
       scene.backgroundIntensity = 1;
@@ -147,11 +177,27 @@ export class RealLighting {
     if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lampIntensity,
       frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon);
 
+    // The lights the rain catches: the nearest lamp lenses, the shop fronts, the head lamps.
+    const rl = this.rainLights;
+    let n = 0;
+    if (lampIntensity > 0) for (let i = 0; i < targets.lampHeads.length && n < RAIN_LAMPS; i++, n++) {
+      rl[n]!.position.copy(targets.lampHeads[i]!); set(rl[n]!.colour, frame.lampColour); rl[n]!.intensity = lampIntensity;
+    }
+    for (const light of [...targets.shopLights, ...targets.headLights]) {
+      if (n >= rl.length || !(light.intensity > 0) || !light.visible) continue;
+      rl[n]!.position.copy(light.position); rl[n]!.colour.copy(light.color); rl[n]!.intensity = light.intensity; n++;
+    }
+    this.rainLightCount = n;
+    set(this.rainAmbient, horizon, RAIN_AMBIENT);
+    this.rainTime = input.time;
+    // The wind blows across the course's north (world X) with a slow gusting swing.
+    this.wind.set(o.wind * (0.8 + 0.2 * Math.sin(input.time * 0.37)), 0, o.wind * 0.35);
+
     // Publish.
     const white = o.whiteBalance > 0 ? frame.white : whiteBalance(6500);
     realLight.exposure = frame.exposure * o.exposure;
     realLight.white.set(white[0], white[1], white[2]).lerp(new THREE.Vector3(1, 1, 1), 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
-    realLight.bloom = frame.bloom;
+    realLight.bloom = Math.min(1, frame.bloom);
     realLight.rain = frame.rain; realLight.wet = input.wet; realLight.night = frame.night; realLight.cloud = frame.cloud;
     realLight.fog.copy(fog.color); realLight.fogDensity = fog.density;
     set(realLight.lamps.colour, frame.lampColour); realLight.lamps.intensity = lampIntensity; realLight.lamps.halo = frame.lampHalo * o.halos;
@@ -159,11 +205,25 @@ export class RealLighting {
   }
 
   /**
+   * After the camera is placed for the frame (world.ts): the rain round it, the stars and the moon. `still` freezes the
+   * fall (reduced motion).
+   */
+  afterCamera(camera: THREE.PerspectiveCamera, width: number, height: number, dt: number, reset: boolean, still: boolean): void {
+    const frame = this.frame, o = lightOptions;
+    const clear = frame && o.sky > 0 ? (1 - frame.cloud) * frame.night : 0;
+    this.stars.update(camera, width, height, clear * clear * STARS * o.stars, this.moonDirection, frame?.moon ? clear * MOON * o.stars : 0,
+      (frame?.fogDensity ?? 0) * 60);
+    const amount = frame && o.rig > 0 && o.rainDraw > 0 ? frame.rain : 0;
+    this.rain.update(camera, width, height, this.rainTime, dt, amount, this.wind, this.rainLights.slice(0, this.rainLightCount),
+      this.rainAmbient, frame?.fogDensity ?? 0, RAIN_GAIN * o.rainGain, still, reset);
+  }
+
+  /**
    * Puts back the shared values we changed (the picture switched away from real, or the rig is off): the bounce fill,
    * the painted sky and the dusk HDRI as background and environment (`hdr`; world.ts's colour until it has loaded).
    */
   release(scene: THREE.Scene, hdr: THREE.Texture | null, paintedSky: { setEnabled(enabled: boolean): void }): void {
-    this.halos.mesh.visible = false;
+    this.halos.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false; this.frame = null;
     if (!this.saved) return;
     worldGi.fill.value.copy(this.saved.giFill);
     if (this.saved.paintedSky) paintedSky.setEnabled(true);
@@ -172,5 +232,5 @@ export class RealLighting {
     this.saved = null;
   }
 
-  dispose(): void { this.sky.dispose(); this.halos.dispose(); }
+  dispose(): void { this.sky.dispose(); this.halos.dispose(); this.rain.dispose(); this.stars.dispose(); }
 }
