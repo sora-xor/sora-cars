@@ -53,6 +53,13 @@ export interface ForestSite {
   /** The street-lamp heads (world), sorted by x (world-gi.ts courseGiLampHeads). */
   readonly lamps: readonly { readonly x: number; readonly y: number; readonly z: number }[];
   readonly season: ForestSeason;
+  /**
+   * Whether the verge band is planted (default true). The real picture's momiji routes plant the forest past their own
+   * roadside maples (world.ts's flowering rows hold the verge), so the hill behind them reads as wooded (round 26).
+   */
+  readonly verge?: boolean;
+  /** The share of each band's trees planted (default 1; a hash keeps the same ones every time). */
+  readonly density?: number;
 }
 
 /** Round 25 forest: the build's default (false draws the scene before the round; the world can also switch it live). */
@@ -131,11 +138,13 @@ export function planForest(site: ForestSite): Float32Array {
   const out: number[] = [], tint = new THREE.Color(), tints = TINTS[site.season];
   const span = site.circuit ? site.length : site.to - site.from, start = site.circuit ? 0 : site.from;
   FOREST_BANDS.forEach((band, b) => {
+    if (band.name === 'verge' && site.verge === false) return;
     const laneWidth = (band.to - band.from) / band.lanes;
     for (let lane = 0; lane < band.lanes; lane++) {
       const count = Math.floor(span / band.spacing);
       for (const side of [-1, 1] as const) for (let i = 0; i < count; i++) {
         const r1 = hash(b * 16 + lane, i, side + 7), r2 = hash(i, b * 16 + lane, side + 11), r3 = hash(side + 13, i, b * 16 + lane);
+        if (site.density !== undefined && hash(side + 29, b * 16 + lane, i) >= site.density) continue;
         let p = start + (i + (lane % 2) * .5 + (r1 - .5) * .7) * band.spacing;
         if (site.circuit) p = ((p % site.length) + site.length) % site.length;
         else if (p < site.from || p > site.to) continue;

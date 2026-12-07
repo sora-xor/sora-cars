@@ -1075,10 +1075,14 @@ reflectedLight.indirectDiffuse *= 1. - clamp(cityNight, 0., 1.) * .7;`);
 }
 
 let shared: Record<CityMaterialKey, THREE.Material> | undefined;
+/** The picture `shared` was built for (round 26: the real picture decorates and replaces materials, so a switch across
+ * it between races builds a fresh set instead of drawing one picture's materials in the other). */
+let sharedReal = false;
 /** One set of materials for every chunk; `interiorsUrl` gives the lit windows their rooms, `shopfrontsUrl` the painted shop fronts and
  * `shopfrontsDayUrl` the same fronts painted in daylight. */
 export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, shopfrontsUrl?: string, shopfrontsDayUrl?: string, shopPeopleUrl?: string): Record<CityMaterialKey, THREE.Material> {
-  if (shared) return shared;
+  if (shared && sharedReal === isRealPicture()) return shared;
+  sharedReal = isRealPicture();
   const wall = pigmented(new THREE.MeshStandardMaterial({ vertexColors: true, ...scannedSurface('beige_wall_001'),
     normalScale: new THREE.Vector2(.8, .8), roughness: .96, metalness: 0 }), [0.339758, 0.262138, 0.188094], 'period-city-wall');
   const stone = new THREE.MeshStandardMaterial({ vertexColors: true, ...scannedSurface('japanese_stone_wall'),

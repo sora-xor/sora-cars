@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { buildStreetTree, createRealStreetTree, natureOptions, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, updateRealNature } from '../src/game/three/real/nature-trees';
@@ -41,6 +42,12 @@ test('street trees: a group shows one species, each a three-level LOD sharing on
   setStreetSpecies(tree, 'keyaki', 1.2);
   assert.ok(planter.visible && planter.rotation.y === 1.2, 'the planter lies square to the kerb');
   for (const lod of lods) assert.deepEqual(lod.levels.map(level => level.distance), [...STREET_TREE_LOD]);
+  // Every level casts the crown's own shadow, through the leaf cards' alpha-tested depth material (crown-shaped, dappled).
+  for (const lod of lods) for (const level of lod.levels) for (const mesh of level.object.children as THREE.Mesh[]) {
+    assert.ok(mesh.castShadow && mesh.customDepthMaterial, `${mesh.name} casts its own shadow`);
+    const depth = mesh.customDepthMaterial as THREE.MeshDepthMaterial;
+    if (/crown/.test(mesh.name)) assert.ok(depth.map && depth.alphaTest > 0, `${mesh.name}: the cut-out leaves shape the shadow`);
+  }
   setStreetSpecies(tree, 'keyaki');
   assert.deepEqual(lods.map(lod => lod.visible), [false, true]);
   setStreetSpecies(tree, 'plane'); // not in this group: its first species
@@ -124,4 +131,12 @@ test('trees: the lamps fade out toward the first lamp left out of the set (none 
   const slots = natureUniforms.natureLamps.value;
   assert.ok(slots[NATURE_LAMPS - 1]!.w < .05, `the last member ${slots[NATURE_LAMPS - 1]!.w}`);
   assert.ok(slots[0]!.w < natureOptions.lampGain! * .5, 'all close to the omitted one: all faded');
+});
+
+test('trees: a settings switch into or out of the real picture builds a fresh world and city materials (review2)', async () => {
+  const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.match(world, /readonly builtReal = isRealPicture\(\);/);
+  assert.match(world, /if \(built && built\.builtReal !== isRealPicture\(\)\) \{ built\.renderer\.dispose\(\); built\.renderer\.forceContextLoss\(\); worlds\.delete\(canvas\); \}/);
+  const materials = await readFile(new URL('../src/game/three/period-city/materials.ts', import.meta.url), 'utf8');
+  assert.match(materials, /if \(shared && sharedReal === isRealPicture\(\)\) return shared;\s+sharedReal = isRealPicture\(\);/);
 });

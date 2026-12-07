@@ -23,3 +23,113 @@ test('real picture: the period city\'s flora shows the photographed mountain atl
     assert.ok(Math.max(...us) - Math.min(...us) > .24 && Math.max(...vs) - Math.min(...vs) > .24, `card ${q / 4} spans its cell`);
   }
 });
+
+test('picture switch between races: the flora draws each picture\'s own plants, never the other\'s', async () => {
+  const { floraMeshes, FLORA_KIND, FLORA_STRIDE } = await import('../src/game/three/period-city/flora');
+  const row = new Array(FLORA_STRIDE).fill(0); row[0] = FLORA_KIND.bush; row[5] = 1; row[6] = .95; row[7] = .15; row[8] = .03;
+  const leavesOf = () => floraMeshes(row).find(mesh => mesh.name === 'Period flora leaves')!;
+  setPicture('real');
+  const real = leavesOf();
+  setPicture('pixel');
+  const pixel = leavesOf();
+  setPicture('clean');
+  const clean = leavesOf();
+  setPicture('real');
+  const again = leavesOf();
+  assert.equal((real.material as THREE.Material).name, 'r26-flora-crown');
+  assert.equal((pixel.material as THREE.Material).name, 'period-flora-leaves');
+  assert.equal(clean.material, pixel.material, 'pixel and clean share the painted plants');
+  assert.equal(again.material, real.material);
+  // The painted cards keep the painted atlas's coordinates (the real remap never reaches them).
+  assert.notDeepEqual(Array.from(pixel.geometry.getAttribute('uv').array), Array.from(real.geometry.getAttribute('uv').array));
+  // A real bush carries three smaller leaf clusters for each painted pad; the painted bush is as it was.
+  assert.equal(real.geometry.getAttribute('position').count, pixel.geometry.getAttribute('position').count * 3);
+  setPicture('pixel');
+});
+
+test('real picture: the period city\'s maples and cedars are the photographed trees, at the painted height, tinted per tree', async () => {
+  const { floraMeshes, floraTreeMeshes, FLORA_KIND, FLORA_STRIDE } = await import('../src/game/three/period-city/flora');
+  const rows: number[] = [];
+  const plant = (kind: number, x: number, tint: readonly number[]) => { const row = new Array(FLORA_STRIDE).fill(0);
+    row[0] = kind; row[1] = x; row[5] = 1; row[6] = tint[0]; row[7] = tint[1]; row[8] = tint[2]; row[9] = x; rows.push(...row); };
+  plant(FLORA_KIND.maple, 0, [.95, .052, .04]); plant(FLORA_KIND.maple, 8, [.88, .47, .09]); plant(FLORA_KIND.maple, 16, [.26, .36, .12]);
+  plant(FLORA_KIND.cedar, 24, [.05, .1, .06]); plant(FLORA_KIND.bush, 32, [.9, .3, .05]);
+  setPicture('pixel');
+  assert.deepEqual(floraTreeMeshes(rows), [], 'the painted pictures keep their painted plants');
+  assert.equal(floraMeshes(rows)[0]!.instanceCount, 5);
+  setPicture('real');
+  assert.equal(floraMeshes(rows)[0]!.instanceCount, 1, 'only the bush stays a painted-card plant');
+  const trees = floraTreeMeshes(rows);
+  const names = trees.map(mesh => mesh.name).sort();
+  assert.ok(names.includes('Period flora r26 maple crown') && names.includes('Period flora r26 oak crown') && names.includes('Period flora r26 sugi bark'), names.join());
+  for (const mesh of trees) {
+    assert.ok(mesh.castShadow && mesh.customDepthMaterial && mesh.userData.sharedGeometry);
+    mesh.computeBoundingBox();
+    const height = mesh.boundingBox!.max.y - mesh.boundingBox!.min.y;
+    if (/maple crown/.test(mesh.name)) assert.ok(height > 4 && height < 7.5, `maple ${height}`);
+    if (/sugi crown/.test(mesh.name)) assert.ok(height > 18 && height < 26, `sugi ${height}`);
+  }
+  // A crimson maple turns its photographs redder than a gold one (instance colour on the crown).
+  const maples = trees.filter(mesh => mesh.name === 'Period flora r26 maple crown');
+  const colours = maples.flatMap(mesh => Array.from({ length: mesh.count }, (_, n) => { const c = new THREE.Color(); mesh.getColorAt(n, c); return c; }));
+  assert.equal(colours.length, 2);
+  const [crimson, gold] = colours.sort((a, b) => a.g - b.g) as [THREE.Color, THREE.Color];
+  assert.ok(crimson.g / crimson.r < gold.g / gold.r);
+  setPicture('pixel');
+});
+
+test('real picture: a painted card splits into smaller cards inside it (realSplitCards)', async () => {
+  const { realSplitCards } = await import('../src/game/three/real/nature-trees');
+  const g = new THREE.BufferGeometry();
+  // One card 2 m across (flora.ts card(): c - a - b, c + a - b, c + a + b, c - a + b), with a spray value.
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([.1, .2, .3, .2, .3, .4, .1, .4], 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(12).fill(1), 3));
+  g.setAttribute('leafCentre', new THREE.Float32BufferAttribute(new Array(16).fill(.25), 4));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  const split = realSplitCards(g, 3, .5, 1);
+  assert.equal(split.getAttribute('position').count, 12);
+  assert.equal(split.index!.count, 18);
+  const p = split.getAttribute('position'), uv = split.getAttribute('uv');
+  for (let q = 0; q < 3; q++) {
+    const xs = [0, 1, 2, 3].map(k => p.getX(q * 4 + k)), zs = [0, 1, 2, 3].map(k => p.getZ(q * 4 + k));
+    assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 1) < 1e-6 && Math.abs(Math.max(...zs) - Math.min(...zs) - 1) < 1e-6, 'half the size');
+    assert.ok(Math.min(...xs) >= -1 - 1e-6 && Math.max(...xs) <= 1 + 1e-6, 'inside the painted card');
+    assert.deepEqual([0, 1, 2, 3].map(k => [uv.getX(q * 4 + k), uv.getY(q * 4 + k)].map(v => +v.toFixed(4))), [[.1, .2], [.3, .2], [.3, .4], [.1, .4]]);
+  }
+  assert.equal(split.getAttribute('leafCentre').getW(5), .25);
+});
+
+test('real picture: the period city\'s plants take the lamps\' direct light and the street\'s spill as the ground does, and cut out after the normal map', async () => {
+  setPicture('real');
+  const { realFloraMaterials } = await import('../src/game/three/real/nature-trees');
+  const { foliage } = realFloraMaterials();
+  const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader, defines: {} };
+  foliage.onBeforeCompile(shader as never, undefined as never);
+  // The ground's world bounce (world-gi.ts): its lamp heads and shop fronts, a wider wrap for leaves.
+  assert.ok(shader.uniforms.soraGiEmitters && shader.uniforms.soraGiLevel);
+  assert.match(shader.fragmentShader, /soraGiLamps\(soraGiWorld, soraGiNormal, 0\.6000\) \* 1\.0000/);
+  assert.match(shader.fragmentShader, /soraGiShops\(/);
+  assert.doesNotMatch(shader.fragmentShader, /vNatureLamp\b/);
+  // The lamps' direct light, as LIGHT's pools light the road: candela over the distance squared, the lamp profile (a
+  // batwing, or the pool's cone over a skirt), the pool's 30 m reach, through the leaf's Lambert reflectance.
+  assert.ok(shader.uniforms.natureFloraLamp && shader.uniforms.natureLampProfile && shader.uniforms.natureLampCone);
+  assert.match(shader.vertexShader, /vNatureFloraLamp = natureFloraLampLight\(/);
+  assert.match(shader.vertexShader, /relative = d2 \/ 900\.0/);
+  assert.match(shader.vertexShader, /shape \* edge \* edge \/ max\(\.01, d2\)/);
+  assert.match(shader.fragmentShader, /outgoingLight \+= vNatureFloraLamp \* BRDF_Lambert\(diffuseColor\.rgb\)/);
+  assert.match(foliage.customProgramCacheKey(), /r26-flora-crown-v8.*r26-flora-v1/);
+  // At the lamps' tuned level the plants take its 520 cd; by day none.
+  const { updateRealNature, natureUniforms } = await import('../src/game/three/real/nature-trees');
+  const camera = new THREE.PerspectiveCamera();
+  updateRealNature(0, camera, [], new THREE.Color(1, .6, .3), 1, 0);
+  assert.equal(natureUniforms.natureFloraLamp.value.x, 520);
+  updateRealNature(0, camera, [], new THREE.Color(1, .6, .3), 0, 0);
+  assert.equal(natureUniforms.natureFloraLamp.value.x, 0);
+  const decide = shader.fragmentShader.indexOf('natureDrop = diffuseColor.a < natureCut;');
+  const normal = shader.fragmentShader.indexOf('#include <normal_fragment_maps>'), drop = shader.fragmentShader.indexOf('if (natureDrop) discard;');
+  assert.ok(decide > 0 && normal > decide && drop > normal, 'decide, then the normal map, then discard');
+  setPicture('pixel');
+});

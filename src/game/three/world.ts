@@ -618,6 +618,9 @@ const SKY_CELLS_DEFAULT = 2;
 export class RaceWorld {
   readonly canvas = document.createElement('canvas');
   readonly renderer: THREE.WebGLRenderer;
+  /** Round 26: whether the world was made for the real picture, which chooses its trees, flora, water and passes as
+   * the world is made; `getRaceWorld` makes a fresh world when a settings switch crosses it. */
+  readonly builtReal = isRealPicture();
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(58, 1, 0.12, 600);
   readonly pass;
@@ -1483,11 +1486,14 @@ export class RaceWorld {
     const slope = this.slope, wooded = districts;
     // The Arcade passes only: the street routes plant their own verges (period-city flora), which low-poly crowns crowded,
     // and Nikkō's cherry avenue (style 2) keeps its open dawn views, which a forest behind the cherries closed and darkened.
-    this.forestMass.setCourse(this.periodCity.active && course.style !== 2 && course.style !== 3 && !sceneFor(course) && slope && wooded ? { length: course.length, circuit: course.circuit,
+    // Round 26, the real picture only: the old capitals' momiji hills too (Nara's forest slopes: photographed trees),
+    // past their own roadside maples.
+    const realMomiji = isRealPicture() && course.style === 3 && sceneFor(course)?.trees?.kind === 'momiji';
+    this.forestMass.setCourse(this.periodCity.active && (course.style !== 2 && course.style !== 3 && !sceneFor(course) || realMomiji) && slope && wooded ? { length: course.length, circuit: course.circuit,
       from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), groundAt: slope.heightAt,
       clear: (x, z, radius, p, road) => slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),
       wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,
-      season: this.momiji && !course.storySummer ? 'autumn' : 'summer' } : null);
+      season: this.momiji && !course.storySummer ? 'autumn' : 'summer', ...(realMomiji ? { verge: false, density: .5 } : {}) } : null);
   }
 
   private prepareCityBlocks(): void {
@@ -2521,6 +2527,10 @@ export class RaceWorld {
 }
 
 export function getRaceWorld(canvas: HTMLCanvasElement): RaceWorld | null {
+  // Round 26: a switch into or out of the real picture (the settings screen) draws the next frame in a fresh world, its
+  // predecessor's GPU context freed; a switch between the pixel and clean pictures keeps the world.
+  const built = worlds.get(canvas);
+  if (built && built.builtReal !== isRealPicture()) { built.renderer.dispose(); built.renderer.forceContextLoss(); worlds.delete(canvas); }
   if (worlds.has(canvas)) return worlds.get(canvas)!;
   let world: RaceWorld | null = null;
   try { world = new RaceWorld(canvas); }
