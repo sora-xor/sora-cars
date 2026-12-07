@@ -76,16 +76,17 @@ export function decorateRealRail(material: THREE.MeshStandardMaterial): void {
         vec3 rW = soraRailWorld;
         // Spangle (cm crystals) and white-rust patches (dm) on the zinc; grime on the lower half.
         float rSpangle = soraRGNoise(rW.xz * 31. + rW.y * 17.);
-        float rRust = smoothstep(.55, .85, soraRGNoise(vec2(rW.x + rW.z, rW.y * 3.) * 2.3));
+        float rRust = smoothstep(.62, .9, soraRGNoise(vec2(rW.x + rW.z, rW.y * 3.) * 2.3));
         float rLow = 1. - smoothstep(-.12, .12, soraRailLocal.y);
         vec3 rGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
         float rUp = smoothstep(.2, .7, rGeo.y);
         float rWet = soraRealWet;
-        diffuseColor.rgb = vec3(.62, .645, .66) * (.88 + .16 * rSpangle) * mix(1., 1.12, rRust) * (1. - .22 * rLow);
-        metalnessFactor = mix(.82, .35, rRust) * (1. - .25 * rLow);
-        float rDry = mix(.36 + .12 * rSpangle, .78, rRust);
-        // A film on the faces that look up, beads (still glossy, broken) on the rest.
-        roughnessFactor = mix(rDry, mix(.32, .14, rUp), smoothstep(.3, .8, rWet));
+        // Weathered zinc: a darker grey than new (reflectance about .5), the white rust paler and matte.
+        diffuseColor.rgb = vec3(.5, .52, .54) * (.88 + .16 * rSpangle) * mix(1., 1.25, rRust) * (1. - .25 * rLow);
+        metalnessFactor = mix(.75, .3, rRust) * (1. - .25 * rLow);
+        float rDry = mix(.3 + .1 * rSpangle, .72, rRust);
+        // Wet: a film on the faces that look up, beads on the rest; both tighten the lamps' highlights.
+        roughnessFactor = mix(rDry, mix(mix(.2, .45, rRust), mix(.09, .3, rRust), rUp), smoothstep(.3, .8, rWet));
         soraRailGloss = .45 * (1. - roughnessFactor) * rUp;
       }
       #include <lights_physical_fragment>`);
