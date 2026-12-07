@@ -141,6 +141,8 @@ void main() {
       if (carDepth) gl.uniform4fv(carDepth, new Float32Array(carDepths));
       const partLift = at(exporter, 'layerPartLift');
       if (partLift) gl.uniform3f(partLift, 1, 1, 0);
+      const body = at(exporter, 'layerBody');
+      if (body) gl.uniform4f(body, 1, 1, 1, 1);
       for (const name of Object.keys(uniforms)) {
         const v = uniforms[name], u = at(exporter, name);
         if (!u) throw new Error('no uniform ' + name);
@@ -215,7 +217,7 @@ test('a glass cell with no opaque cell of its car in reach takes the car\'s dept
   assert.equal(at(back!, 13, 6).coverage, 0);
 });
 
-test('the plate\'s background, the glass\'s dark pane and the lens\'s red take their own share of the night (critique 3 D)', { timeout: 120_000 }, async () => {
+test('the painted body, the plate\'s background, the glass\'s dark pane and the lens\'s red take their own share of the night (critique 3 D)', { timeout: 120_000 }, async () => {
   const { CARS_DEFAULTS } = await import('../src/game/three/real/car-layer');
   const width = 12, height = 2;
   const cell = (x: number, feature: number, display: [number, number, number], marks?: [number, number, number]): Cell =>
@@ -230,17 +232,57 @@ test('the plate\'s background, the glass\'s dark pane and the lens\'s red take t
     catch: cell(6, 3, [.15, .15, .2], [0, .6, 0]),
     lens: cell(7, 1, [.9, .15, .12]),
     bulb: cell(8, 1, [.95, .6, .3]),
+    emblem: cell(9, 0, [.7, .12, .14], [0, .6, 0]),
   };
   const cells = Object.values(parts), depths = [10, 0, 0, 0, 0, 0, 0, 0];
-  const night = { layerLift: [3], layerBeads: [0, 0, .03, 0] };
+  const night = { layerLift: [3], layerBeads: [0, 0, .03, 0], layerPale: [1, 0, 0, 0, 0, 0, 0, 0] };
   const today = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerPartLift: [1, 1, 0] })).colour;
-  const proposal = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerPartLift: [0, 0, .2] })).colour;
-  const ratio = (part: Cell) => proposal[part.x * 4]! / today[part.x * 4]!;
-  // Today's look is the default: every part at the body's lift, the lens as finished.
-  assert.deepEqual([CARS_DEFAULTS.plateLift, CARS_DEFAULTS.paneLift, CARS_DEFAULTS.lensDeep], [1, 1, 0]);
+  const proposal = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerPartLift: [1 / 3, 1 / 3, .2], layerBody: [1.5, 1.1, 1, .75] })).colour;
+  const ratio = (part: Cell, channel = 0) => proposal[part.x * 4 + channel]! / today[part.x * 4 + channel]!;
+  // The defaults (round 26's body experiment): a pale body brighter and warmer at full night, the plate's background
+  // just under it, the dark pane at the body's old lift and the lens as finished.
+  assert.deepEqual([CARS_DEFAULTS.bodyLift, CARS_DEFAULTS.bodyWarm, CARS_DEFAULTS.plateLift, CARS_DEFAULTS.paneLift, CARS_DEFAULTS.lensDeep],
+    [2.15, 2, .21, 1, 0]);
   const near = (a: number, b: number, name: string) => assert.ok(Math.abs(a - b) < 1e-3, `${name}: ${a} against ${b}`);
   near(ratio(parts.plate), 1 / 3, 'the plate\'s background at its finished colour');
   near(ratio(parts.pane), 1 / 3, 'the dark pane at its finished colour');
   near(ratio(parts.lens), .8, 'the lens\'s red a fifth deeper');
-  for (const name of ['body', 'lettering', 'border', 'strip', 'catch', 'bulb'] as const) near(ratio(parts[name]), 1, `${name} keeps its light`);
+  near(ratio(parts.body), 1.65, 'the painted body\'s own light, warmer');
+  near(ratio(parts.body, 2), 1.125, 'and less blue');
+  // A deep paint keeps today's body.
+  const deep = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerPale: [0, 0, 0, 0, 0, 0, 0, 0],
+    layerPartLift: [1, 1, 0], layerBody: [1.5, 1.1, 1, .75] })).colour;
+  near(deep[parts.body.x * 4]! / today[parts.body.x * 4]!, 1, 'a deep livery\'s body');
+  for (const name of ['lettering', 'border', 'strip', 'catch', 'bulb', 'emblem'] as const) near(ratio(parts[name]), 1, `${name} keeps its light`);
+});
+
+test('the car\'s night tones fade in over the night\'s last half: dusk, dawn and day never change', async () => {
+  const { layerBodyTone } = await import('../src/game/three/real/car-layer');
+  const options = { bodyLift: 2, bodyWarm: 1, plateLift: .3, paneLift: .5, lensDeep: .2 };
+  for (const night of [0, .3, .5, NaN]) {
+    const tone = layerBodyTone(night, options);
+    assert.deepEqual([tone.body, tone.plate, tone.pane], [1, 1, 1], `night ${night}`);
+    assert.deepEqual(tone.tint, [1, 1, 1], `night ${night}: no tint`);
+  }
+  const full = layerBodyTone(1, options);
+  assert.deepEqual([full.body, full.plate, full.pane, full.lens], [2, .3, .5, .2]);
+  const [r, g, b] = full.tint;
+  assert.ok(Math.abs(.2126 * r + .7152 * g + .0722 * b - 1) < 1e-12 && r > g && b < g, 'warmer at the same luminance');
+  const half = layerBodyTone(.75, options);
+  assert.ok(half.body > 1 && half.body < 2 && half.plate < 1 && half.plate > .3);
+  for (const night of [0, .5]) {
+    const tone = layerBodyTone(night);
+    assert.deepEqual([tone.body, tone.plate, tone.pane, tone.lens, ...tone.tint], [1, 1, 1, 0, 1, 1, 1], `the defaults at night ${night}: unchanged`);
+  }
+  const fullNight = layerBodyTone(1), [tr, tg, tb] = fullNight.tint;
+  assert.deepEqual([fullNight.body, fullNight.plate, fullNight.pane, fullNight.lens], [2.15, .21, 1, 0], 'the defaults at full night');
+  assert.ok(tr > tg && tb < tg, 'the defaults\' pale body: warmer');
+});
+
+test('a pale livery takes the body\'s night tone, a deep one keeps today\'s', async () => {
+  const { paleLivery } = await import('../src/game/three/real/car-layer');
+  for (const hex of ['#efe8de', '#a9e0cd']) assert.equal(paleLivery(hex), 1, `${hex}: pearl and mint, all of it`);
+  for (const hex of ['#e04a30', '#d8402c', '#71202e', '#1d1d24', '#22305a']) assert.equal(paleLivery(hex), 0, `${hex}: the reds, wine, black, blue keep today's`);
+  for (const hex of ['#b6babf', '#cfba94', '#ee9cb6']) assert.ok(paleLivery(hex) > .5 && paleLivery(hex) < 1, `${hex}: silver, beige, pink most of it`);
+  assert.equal(paleLivery('not a colour'), 0);
 });
