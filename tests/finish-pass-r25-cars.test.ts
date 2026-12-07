@@ -161,7 +161,11 @@ test('round twenty-five (cars): the world aims the tail reflections after placin
   assert.ok(world.includes('return this.pixelArtActive && this.pixelArt.wetPaintActive ? this.pixelArt.carTailReflect : 0;'));
   // The look is set before the car loop's streaks, so carTailReflect 0 lays them exactly as round 24 (no frame of
   // the faded matrices after a switch), and re-laid after the camera whenever it is on or has just changed.
-  assert.match(world, /this\.tailStreaks\.setLook\(this\.tailLook\(\)\);\s*this\.tailStreaks\.update\(this\.cars, roadWetness, this\.camera\.position\);/);
+  // Round 26 (the real picture's one presentation weather, bb8d8c70): the streaks take realWetness, which outside the
+  // real picture IS the race's road wetness (pinned below), so the pixel and clean pictures lay them exactly as before.
+  assert.match(world, /this\.tailStreaks\.setLook\(this\.tailLook\(\)\);\s*this\.tailStreaks\.update\(this\.cars, realWetness, this\.camera\.position\);/);
+  assert.ok(world.includes('const realRain = isRealPicture() && lightOptions.rig > 0 ? realLightState.rain : this.weather;'));
+  assert.ok(world.includes('const realWetness = isRealPicture() ? Math.max(roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;'));
   assert.match(world, /const tailLook = this\.tailStreaks\.look;\s*this\.tailStreaks\.setLook\(this\.tailLook\(\)\);\s*if \(this\.tailStreaks\.look > 0 \|\| tailLook !== this\.tailStreaks\.look\) this\.tailStreaks\.update\(this\.cars, this\.lastRoadWetness, this\.camera\.position\);/);
   assert.ok(pass.includes('get carTailReflect() { return settings.carTailReflect; },'));
 });
@@ -370,7 +374,12 @@ test('round twenty-five (cars): sparks taper and engine smoke is painted only wi
 test('round twenty-five (cars): the world passes wetness to the effects and the finish to every car', async () => {
   const world = await source('game/three/world.ts');
   assert.ok(world.includes('this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);'));
-  assert.ok(world.includes('}), time, wet, this.reduced.matches, Math.max(roadWetness, this.weather), this.camera.position);'));
+  // Round 26 (bb8d8c70): the effects take max(realWetness, realRain), which outside the real picture are the race's
+  // road wetness and weather (realRain = this.weather, realWetness = roadWetness there), so the pixel and clean
+  // pictures' spray and effects are exactly as before.
+  assert.ok(world.includes('}), time, wet, this.reduced.matches, Math.max(realWetness, realRain), this.camera.position);'));
+  assert.ok(world.includes('const realRain = isRealPicture() && lightOptions.rig > 0 ? realLightState.rain : this.weather;'));
+  assert.ok(world.includes('const realWetness = isRealPicture() ? Math.max(roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;'));
   assert.ok(world.includes('this.crash.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
   assert.ok(world.includes('model.setFinish?.(!this.pixelArtActive || this.pixelArt.carWheelFinish > 0, this.pixelArtActive && this.pixelArt.carFxPaint > 0);'));
   assert.equal(CAR_DEFAULTS.carWheelFinish, 1); assert.equal(CAR_DEFAULTS.carFxPaint, 1);
