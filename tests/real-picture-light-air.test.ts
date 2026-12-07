@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { airTransmittance, installRealFog, MIST_HEIGHT, RealFog, realFogInstalled } from '../src/game/three/real/light-fog';
+import { realLightFrame, type RealLightInput } from '../src/game/three/real/light-moods';
+
+const night: RealLightInput = { daylight: 0, sunElevation: 0.6, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 };
+
+test('the air: haze alone without mist, the mist thins with height and fills the hollows without blowing up', () => {
+  // No mist: three's own exp2 fog exactly.
+  for (const d of [10, 100, 400]) assert.ok(Math.abs(airTransmittance(0.004, 0, d, 0) - Math.exp(-((0.004 * d) ** 2))) < 1e-12);
+  // Along the road (no rise) the mist takes more than the haze alone; a tower's top 60 m up keeps more than its foot.
+  const foot = airTransmittance(0.004, 0.002, 300, 0), top = airTransmittance(0.004, 0.002, 300, 60);
+  assert.ok(foot < airTransmittance(0.004, 0, 300, 0));
+  assert.ok(top > foot * 1.3, `top ${top} foot ${foot}`);
+  // Looking down into a valley the mist is thicker; a deep one is clamped (finite, never below 0).
+  const valley = airTransmittance(0, 0.004, 200, -2 * MIST_HEIGHT), abyss = airTransmittance(0, 0.004, 200, -400);
+  assert.ok(valley < airTransmittance(0, 0.004, 200, 0));
+  assert.ok(Number.isFinite(abyss) && abyss > 0 && abyss <= valley);
+  // Continuous where the level-ray series takes over (|rise| = a thousandth of the scale height).
+  const edge = MIST_HEIGHT * 1e-3;
+  for (const s of [1, -1]) assert.ok(Math.abs(airTransmittance(0, 0.003, 150, s * edge * 0.999999) - airTransmittance(0, 0.003, 150, s * edge * 1.000001)) < 1e-7);
+});
+
+test('the air: the fog chunks gain one branch, chosen by a sentinel no stock fog uses', () => {
+  const chunk = THREE.ShaderChunk as unknown as Record<string, string>;
+  const exp2 = chunk.fog_fragment!.match(/#ifdef FOG_EXP2[\s\S]*?#else/)![0];
+  installRealFog();
+  installRealFog();
+  assert.ok(realFogInstalled());
+  assert.equal(chunk.fog_fragment!.split('fogFar < 0.0').length, 2, 'patched once');
+  assert.ok(chunk.fog_fragment!.includes(exp2), 'the exp2 branch is untouched');
+  assert.ok(chunk.fog_fragment!.includes('smoothstep( fogNear, fogFar, vFogDepth )'), 'the linear branch is kept');
+  assert.ok(chunk.fog_vertex!.includes('vSoraFogHeight') && chunk.fog_pars_vertex!.includes('vSoraFogHeight')
+    && chunk.fog_pars_fragment!.includes('vSoraFogHeight'));
+  const fog = new RealFog();
+  fog.haze = 0.005; fog.mist = 0;
+  assert.ok(fog.far < 0, 'the sentinel holds with no mist');
+  fog.mist = 0.002;
+  assert.equal(fog.mist, 0.002); assert.equal(fog.near, 0.005);
+});
+
+test('the air per mood: Tokyo rain lays a little spray mist, dawn the most, every value finite', () => {
+  const rain = realLightFrame(night), dawn = realLightFrame({ ...night, daylight: 1, dawn: 1, night: 'mountain' });
+  const day = realLightFrame({ ...night, daylight: 1 });
+  assert.ok(rain.mist > 0 && rain.mist < 0.005);
+  assert.ok(dawn.mist > day.mist * 2);
+  for (const frame of [rain, dawn, day]) assert.ok(Number.isFinite(frame.mist) && frame.mist >= 0);
+});

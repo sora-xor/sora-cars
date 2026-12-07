@@ -86,9 +86,9 @@ const REAL_STREAK = /* glsl */ `{
           float across = exp(-x * x * 7.);
           float core = exp(-x * x * 40.) * (1. - smoothstep(0., .35, y));
           float gap = smoothstep(0., .22, fract(phase)) * (1. - smoothstep(.72, 1., fract(phase)));
-          float patch = mix(1., mix(.08, 1., h1 * h1) * mix(.35, 1., gap), broken);
+          float bandLevel = mix(1., mix(.08, 1., h1 * h1) * mix(.35, 1., gap), broken);
           float fall = pow(max(1. - y / .94, 0.), 1.5) * smoothstep(0., .06, y);
-          float level = vStreakGain * fall * across * patch;
+          float level = vStreakGain * fall * across * bandLevel;
           vec3 tint = mix(vec3(1., .05, .035), vec3(1., .3, .1), core + .35 * (1. - broken) * across);
           gl_FragColor = vec4(tint * level, opacity);
           return;
@@ -164,8 +164,8 @@ void main() {`)
         // pixel pass breaks every other reflection: bands two or three art rows deep whose stretches (5-12 cells) shift
         // sideways, step in level, crack along their first row or, a share of them, drop to dark road. Art cells on
         // screen, so it holds still under a still car.
-        .replace('#include <alphamap_fragment>', /* glsl */ `#include <alphamap_fragment>
-        ${this.real ? REAL_STREAK : ''}
+        .replace('#include <alphamap_fragment>', /* glsl */ `#include <alphamap_fragment>${this.real ? `
+        ${REAL_STREAK}` : ''}
         if (tailLook > .5 && tailPaint > .5 && tailArtCell > 0.) {
           // Round 25 (cars): the lens's own width. Ripple bands on the art grid's screen rows (2-3 rows deep, their
           // stretches 4-10 cells long shifting a cell sideways or dropping to the asphalt), as round 21's; a hot core

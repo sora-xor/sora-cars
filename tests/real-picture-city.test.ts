@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { SHOP_TILES, SHOP_TILE_GRID } from '../src/game/three/period-city/shop-tiles';
 import { SHOP_ROOM_KINDS } from '../src/game/three/period-city/shop-rooms';
 import {
-  REAL_CITY_ASSETS, REAL_SHOP_KINDS, realCity, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
+  REAL_CITY_ASSETS, REAL_CITY_GLOSS, REAL_SHOP_KINDS, realAwningShader, realCity, realNeonShader, realSkyline, realGlassShader, realMetalShader, realShopShader, realSignShader, realWallShader,
   type CityUniformSet, type RealShader,
 } from '../src/game/three/real/city';
+import { realGlossFragment } from '../src/game/three/real/gloss';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
+import { realLight } from '../src/game/three/real/light-state';
 
 const physical = (): RealShader => ({ uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader });
 const uniforms = (): CityUniformSet => ({
@@ -17,20 +20,35 @@ const uniforms = (): CityUniformSet => ({
   shopRoom: { value: new THREE.Vector4(1.3, 2.4, 1, 1) }, shopRoomFit: { value: new THREE.Vector3(.4, .3, .45) }, shopRoomDay: { value: .8 }, signs: { value: 1 },
 });
 
+/** The pixel picture's neon program as materials.ts leaves it (sharpPrints' mip and the tube modes' last line), for the real edit to land on. */
+function neonSource(shader: RealShader): void {
+  const source = readFileSync(new URL('../src/game/three/period-city/materials.ts', import.meta.url), 'utf8');
+  const line = 'totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;';
+  assert.ok(source.includes(line) && source.includes("'texture2D( emissiveMap, vEmissiveMapUv, -1. )'"), 'the neon material changed');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <emissivemap_fragment>', `${THREE.ShaderChunk.emissivemap_fragment.replace('texture2D( emissiveMap, vEmissiveMapUv )', 'texture2D( emissiveMap, vEmissiveMapUv, -1. )')}\n{ ${line} }`);
+}
+
 test('every real material edit lands in three\'s physical program (no silent miss)', () => {
   const cases: [string, (shader: RealShader) => void, string[]][] = [
     ['wall', s => realWallShader(s, uniforms(), null), ['rcFinish(rcM', 'rcBump(-vViewPosition', 'rcEmitters(vRcWorld', 'roughnessFactor = rcRough', 'vRcPattern = cityPattern']],
     ['glass', s => realGlassShader(s, uniforms(), { texture: null, ready: { value: 0 } }), ['rcRoom(o, dir', 'vRcWindow = cityWindow', 'normal = normalize(normal + (rcTn']],
-    ['shop', s => realShopShader(s, uniforms(), null, { value: 0 }), ['RS_KIND[srTile]', 'rsRadiance', 'roughnessFactor = mix(.04']],
+    ['shop', s => realShopShader(s, uniforms(), null, { value: 0 }), ['RS_KIND[srTile]', 'rsRadiance', 'roughnessFactor = mix(.04', 'rsRoom = rsBoutique(map',
+      `rsShowpiece = srTile == ${SHOP_TILES.findIndex(t => t.id === 'mannequins')} ? 1. : 0.`, 'rsShowpiece > .5 ? rcOpt4.z : cityShopRoom.y', 'max(rsMid, rsMullions)']],
     ['sign', s => realSignShader(s, uniforms()), ['tubes = .8', 'vRcWorld = (modelMatrix']],
     ['metal', s => realMetalShader(s), ['roughnessFactor = mix(.45']],
+    ['awning', s => realAwningShader(s), ['rcGlossOut = .05']],
+    ['neon', s => { neonSource(s); realNeonShader(s); }, ['rcOpt4.w, smoothstep(.5, .95', 'vec3 tube = texture2D(emissiveMap, vEmissiveMapUv).rgb']],
   ];
   for (const [name, edit, markers] of cases) {
     const shader = physical();
     edit(shader);
     for (const marker of markers) assert.ok((shader.vertexShader + shader.fragmentShader).includes(marker), `${name}: ${marker}`);
-    // Every material writes its gloss for the pipeline's reflections.
-    assert.ok(shader.fragmentShader.includes('gl_FragColor.a = 1. - clamp(rcGlossOut, 0., 1.)'), `${name}: gloss out`);
+    // Every material declares its gloss in main, where PIPELINE's decorator reads it after the lights.
+    const main = shader.fragmentShader.indexOf('void main() {'), declared = shader.fragmentShader.indexOf('float rcGlossOut', main);
+    assert.ok(main >= 0 && declared > main && declared < shader.fragmentShader.indexOf('#include <lights_fragment_end>'), `${name}: gloss declared`);
+    const out = realGlossFragment(shader.fragmentShader, REAL_CITY_GLOSS);
+    assert.ok(out.includes(`soraRealGloss = clamp(float(${REAL_CITY_GLOSS})`) && out.includes('gl_FragColor.a = 1.0 - soraRealGloss;'), `${name}: gloss out`);
   }
 });
 
@@ -66,4 +84,16 @@ test('city options register with defaults and reject unknown keys', () => {
 
 test('assets are new files under public/assets/r26/city', () => {
   for (const path of Object.values(REAL_CITY_ASSETS)) assert.match(path, /^assets\/r26\/city\/[a-z0-9-]+\.webp$/);
+});
+
+test('the far towers take the night haze, and their lights dim through it; by day they keep their own colour', () => {
+  realLight.haze.setRGB(.05, .04, .03);
+  const walls = new THREE.Color(.3, .2, .4), lights = new THREE.Color(1, 1, 1);
+  realSkyline(walls, lights, 0);
+  assert.ok(Math.abs(walls.r - (.05 * .8 + .004)) < 1e-6 && Math.abs(walls.b - (.03 * .8 + .007)) < 1e-6);
+  assert.equal(lights.r, realCity.skylineLights);
+  const day = new THREE.Color(.3, .2, .4);
+  realSkyline(day, new THREE.Color(1, 1, 1), 1);
+  assert.deepEqual(day.toArray(), [.3, .2, .4]);
+  realLight.haze.setRGB(0, 0, 0);
 });

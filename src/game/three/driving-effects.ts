@@ -69,6 +69,23 @@ export function sprayInterval(wetness: number, speed: number): number {
 }
 
 /** World-space tyre evidence. These meshes only observe the native driving state. */
+/** Round 26 (the real picture only; the other pictures' programs are unchanged): the real mist's uniforms and branch. */
+const REAL_SPRAY_UNIFORMS = `
+      uniform float realSpray;
+      uniform vec4 sprayLight; // rgb the hour's light on the mist (linear), a the tail lamps' red glow near the car`;
+const REAL_SPRAY_FRAGMENT = `        if (realSpray > 0.5 && painted < 0.5 && seed < 0.0) {
+          // Round 26: real mist, a soft lumpy fan thinning as it spreads, linear HDR (the pipeline tone-maps once).
+          float age01 = clamp(age / ${SPRAY.life.toFixed(3)}, 0.0, 1.0);
+          float body = max(0.0, 1.0 - dot(p * vec2(1.0, 1.25), p * vec2(1.0, 1.25)));
+          float lumps = 0.75 + 0.25 * sin(p.x * 6.0 + seed * 3.1) * sin(p.y * 7.0 - seed * 1.7 + age * 4.0);
+          float alpha = body * body * lumps * smoothstep(0.0, 0.05, age) * pow(1.0 - age01, 1.6) * 0.34;
+          if (alpha < 0.004) discard;
+          vec3 colour = sprayTint * sprayLight.rgb + vec3(1.0, 0.06, 0.04) * sprayLight.a * exp(-age * 7.0);
+          gl_FragColor = vec4(colour, alpha);
+          return;
+        }
+`;
+
 export function createDrivingEffects(scene: THREE.Scene) {
   const capacity = 2400, vertices = capacity * 6;
   const positions = new Float32Array(vertices * 3), births = new Float32Array(vertices).fill(-100);
@@ -115,8 +132,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
       attribute vec4 motion;
       attribute float particleBirth;
       uniform float time;
-      uniform float painted;
-      uniform float realSpray;
+      uniform float painted;${real ? '\n      uniform float realSpray;' : ''}
       varying vec2 vUv;
       varying float age;
       varying float seed;
@@ -124,7 +140,7 @@ export function createDrivingEffects(scene: THREE.Scene) {
         age = time - particleBirth; seed = motion.w;
         vUv = uv;
         vec3 world = origin + motion.xyz * max(age, 0.0);
-        if ((painted > 0.5 || realSpray > 0.5) && seed < 0.0) {
+        if (${real ? '(painted > 0.5 || realSpray > 0.5)' : 'painted > 0.5'} && seed < 0.0) {
           // Round 25: spray (a negative seed) is thrown low and falls back, a wide flat fan.
           world.y += max(age, 0.0) * 1.1 - age * age * 2.6;
           vec4 view = viewMatrix * vec4(world, 1.0);
@@ -145,27 +161,14 @@ export function createDrivingEffects(scene: THREE.Scene) {
     fragmentShader: /* glsl */ `
       uniform vec3 tint;
       uniform vec3 sprayTint;
-      uniform float painted;
-      uniform float realSpray;
-      uniform vec4 sprayLight; // rgb the hour's light on the mist (linear), a the tail lamps' red glow near the car
+      uniform float painted;${real ? REAL_SPRAY_UNIFORMS : ''}
       varying vec2 vUv;
       varying float age;
       varying float seed;
       ${PAINTED_PUFF_GLSL}
       void main() {
         vec2 p = vUv * 2.0 - 1.0;
-        if (realSpray > 0.5 && painted < 0.5 && seed < 0.0) {
-          // Round 26: real mist, a soft lumpy fan thinning as it spreads, linear HDR (the pipeline tone-maps once).
-          float age01 = clamp(age / ${SPRAY.life.toFixed(3)}, 0.0, 1.0);
-          float body = max(0.0, 1.0 - dot(p * vec2(1.0, 1.25), p * vec2(1.0, 1.25)));
-          float lumps = 0.75 + 0.25 * sin(p.x * 6.0 + seed * 3.1) * sin(p.y * 7.0 - seed * 1.7 + age * 4.0);
-          float alpha = body * body * lumps * smoothstep(0.0, 0.05, age) * pow(1.0 - age01, 1.6) * 0.34;
-          if (alpha < 0.004) discard;
-          vec3 colour = sprayTint * sprayLight.rgb + vec3(1.0, 0.06, 0.04) * sprayLight.a * exp(-age * 7.0);
-          gl_FragColor = vec4(colour, alpha);
-          return;
-        }
-        if (painted > 0.5) {
+${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
           // Round 25: painted puffs (dry smoke) and spray, in hard-cut stepped tones.
           bool spray = seed < 0.0;
           float tone, age01 = clamp(age / (spray ? ${SPRAY.life.toFixed(3)} : 1.45), 0.0, 1.0);
