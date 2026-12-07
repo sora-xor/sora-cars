@@ -12,6 +12,7 @@ import { createCarModel, type CarModel } from './car';
 import { createBuilding, createApartment, createTree, createStreetLamp, createSign, setFloweringCrown, setSignGlow, setWindowLights } from './scenery';
 import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } from './cinematic';
 import { createPixelArtPass } from './pixel-art/pass';
+import { publishRealFrame } from './real/frame';
 import { createRealPass } from './real/pass';
 import { lightOptions, RealLighting, realSpotLevel } from './real/light';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
@@ -2294,7 +2295,8 @@ export class RaceWorld {
     // the pixel-art renderer draws the frame.
     this.pixelArtActive = pixelFinish && !this.regionRoute && this.renderingMode !== 'cinematic';
     this.realActive = isRealPicture();
-    if (this.realActive && (reset || view !== this.realView)) this.real.resetHistory();
+    const realCut = reset || view !== this.realView;
+    if (this.realActive && realCut) this.real.resetHistory();
     this.realView = view;
     this.roadFinish.setSpotSpecularLimit(this.pixelArtActive ? PIXEL_ROAD_SPOT_SPECULAR : 0);
     this.roadFinish.setRelief(this.pixelArtActive ? this.pixelArt.roadReliefStrength : 1);
@@ -2450,6 +2452,9 @@ export class RaceWorld {
     const skyCells = this.pixelArtActive && view !== 'aerial' && this.skyCells.value > 0
       && this.paintedSky.beginArtCells(this.renderer, this.camera, this.artGridCellsWide, this.artGridCellsHigh, this.artGridSupersample,
         this.skyCells.value >= 2);
+    // Round 26 (pipeline): the real picture's one read-only frame snapshot, after everything is placed (real/frame.ts).
+    if (this.realActive) publishRealFrame({ camera: this.camera, view, time, cars: this.cars.map(model => model.group), playerSlot: slot, rain: this.weather,
+      wetness: roadWetness, night: 1 - dusk, reset: realCut }, closestLamps, mood.lamp, lampIntensity);
     try {
       (this.pixelArtActive ? this.pixelArt : this.realActive ? this.real : this.pass)
         .render(this.scene, this.camera, this.output.width, this.output.height, time);

@@ -1,0 +1,446 @@
+import * as THREE from 'three';
+
+/**
+ * Fragment shaders of the real picture's pipeline (GLSL 3, see `fullscreen.ts` for the header). Conventions:
+ * - `worldRect` = (uv scale x, uv scale y, texel x, texel y) of the dynamically scaled world viewport inside its
+ *   max-size target: a 0..1 output uv maps to `uv * worldRect.xy` in the world target.
+ * - `projection` = (P[10], P[14]) of the camera projection: view distance = P14 / (ndc + P10).
+ */
+
+const COMMON = /* glsl */ `
+float viewDistance(float depth, vec2 projection) { return projection.y / ((depth * 2.0 - 1.0) + projection.x); }
+vec2 worldUv(vec2 uv, vec4 rect) { return clamp(uv * rect.xy, rect.zw * 0.5, rect.xy - rect.zw * 0.5); }
+float maxOf(vec3 c) { return max(c.r, max(c.g, c.b)); }
+// Karis' tone-mapped weighting: filters bright HDR edges as their displayed values (no fat lamp edges, no fireflies).
+vec3 compressHdr(vec3 c) { return c / (1.0 + maxOf(c)); }
+vec3 expandHdr(vec3 c) { return c / max(1.0 - maxOf(c), 1.0 / 65504.0); }
+float lumaOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+`;
+
+/** World colour (scaled viewport) to output size, with an optional FXAA-class edge filter on display-referred luma. */
+export const RESOLVE_FRAGMENT = COMMON + /* glsl */ `
+uniform sampler2D worldColor;
+uniform vec4 worldRect;
+uniform float edgeFilter;
+out vec4 fragColor;
+vec3 fetchWorld(vec2 uv) {
+  return compressHdr(textureLod(worldColor, clamp(uv, worldRect.zw * 0.5, worldRect.xy - worldRect.zw * 0.5), 0.0).rgb);
+}
+void main() {
+  vec2 uv = worldUv(vUv, worldRect);
+  vec4 centre = textureLod(worldColor, uv, 0.0);
+  if (edgeFilter < 0.5) { fragColor = centre; return; }
+  vec2 texel = worldRect.zw;
+  vec3 rgbM = compressHdr(centre.rgb);
+  vec3 rgbNW = fetchWorld(uv + vec2(-1.0, -1.0) * texel), rgbNE = fetchWorld(uv + vec2(1.0, -1.0) * texel);
+  vec3 rgbSW = fetchWorld(uv + vec2(-1.0, 1.0) * texel), rgbSE = fetchWorld(uv + vec2(1.0, 1.0) * texel);
+  float lumaNW = lumaOf(rgbNW), lumaNE = lumaOf(rgbNE), lumaSW = lumaOf(rgbSW), lumaSE = lumaOf(rgbSE), lumaM = lumaOf(rgbM);
+  float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+  float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+  if (lumaMax - lumaMin < max(0.02, lumaMax * 0.125)) { fragColor = centre; return; }
+  vec2 dir = vec2(-((lumaNW + lumaNE) - (lumaSW + lumaSE)), (lumaNW + lumaSW) - (lumaNE + lumaSE));
+  float reduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * (0.25 / 8.0), 1.0 / 128.0);
+  float rcpMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+  dir = clamp(dir * rcpMin, vec2(-8.0), vec2(8.0)) * texel;
+  vec3 rgbA = 0.5 * (fetchWorld(uv + dir * (1.0 / 3.0 - 0.5)) + fetchWorld(uv + dir * (2.0 / 3.0 - 0.5)));
+  vec3 rgbB = rgbA * 0.5 + 0.25 * (fetchWorld(uv - dir * 0.5) + fetchWorld(uv + dir * 0.5));
+  float lumaB = lumaOf(rgbB);
+  vec3 filtered = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
+  fragColor = vec4(expandHdr(filtered), centre.a);
+}
+`;
+
+/** The pixel-art cars over the resolved world at output size (the car layer's own GLSL decides each output pixel). */
+export function composeFragment(carLayerGlsl: string): string {
+  return COMMON + carLayerGlsl + /* glsl */ `
+uniform sampler2D resolved;
+uniform sampler2D worldDepth;
+uniform vec4 worldRect;
+uniform vec2 projection;
+out vec4 fragColor;
+void main() {
+  vec4 world = textureLod(resolved, vUv, 0.0);
+  float worldZ = viewDistance(textureLod(worldDepth, worldUv(vUv, worldRect), 0.0).r, projection);
+  vec4 car = carLayerAt(gl_FragCoord.xy, worldZ);
+  // Alpha stays 1 - gloss of the world; a car cell is matte.
+  fragColor = vec4(car.rgb + world.rgb * (1.0 - car.a), mix(world.a, 1.0, car.a));
+}
+`;
+}
+
+/** Exposure, white balance, the one tone map, sRGB output, grain and vignette, to the canvas. */
+export const OUTPUT_FRAGMENT = COMMON + THREE.ShaderChunk.tonemapping_pars_fragment + /* glsl */ `
+uniform sampler2D hdr;
+uniform sampler2D bloom;
+uniform float bloomStrength;
+uniform vec3 exposure;
+uniform int tone;
+uniform float grain;
+uniform float vignette;
+uniform float frame;
+uniform vec2 resolution;
+out vec4 fragColor;
+vec3 srgbOetf(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+void main() {
+  vec3 colour = (textureLod(hdr, vUv, 0.0).rgb + bloomStrength * textureLod(bloom, vUv, 0.0).rgb) * exposure;
+  vec2 centred = (vUv - 0.5) * vec2(resolution.x / resolution.y, 1.0);
+  colour *= 1.0 - vignette * smoothstep(0.35, 1.25, length(centred));
+  colour = tone == 0 ? NeutralToneMapping(colour) : tone == 1 ? ACESFilmicToneMapping(colour) : AgXToneMapping(colour);
+  colour = srgbOetf(clamp(colour, 0.0, 1.0));
+  // Fine luminance grain, strongest in the mid tones, new each frame.
+  float noise = hash(gl_FragCoord.xy + vec2(frame * 37.0, frame * 17.0)) + hash(gl_FragCoord.xy * 1.37 + frame) - 1.0;
+  float mid = 4.0 * lumaOf(colour) * (1.0 - lumaOf(colour));
+  colour += noise * grain * (0.25 + 0.75 * mid);
+  fragColor = vec4(colour, 1.0);
+}
+`;
+
+/**
+ * The reflection trace buffer at ½ x ½ output: rgb = pre-reflection HDR radiance (world after AA with the cars),
+ * a = view distance in metres of the nearer of world and car.
+ */
+export function traceBufferFragment(carLayerGlsl: string): string {
+  return COMMON + carLayerGlsl + /* glsl */ `
+uniform sampler2D composed;
+uniform sampler2D worldDepth;
+uniform vec4 worldRect;
+uniform vec2 projection;
+uniform vec2 outputSize;
+out vec4 fragColor;
+void main() {
+  vec2 outputPx = gl_FragCoord.xy * 2.0;
+  vec2 uv = outputPx / outputSize;
+  vec3 radiance = textureLod(composed, uv, 0.0).rgb;
+  float worldZ = viewDistance(textureLod(worldDepth, worldUv(uv, worldRect), 0.0).r, projection);
+  float carZ = carLayerDistanceAt(outputPx - 0.5);
+  fragColor = vec4(radiance, carZ > 0.0 ? min(carZ, worldZ) : worldZ);
+}
+`;
+}
+
+/** Screen-space reflections of the wet receivers at ½ x ½ output, with Fresnel and the environment fallback. */
+export function reflectFragment(groundSlopeGlsl: string): string {
+  return COMMON + `
+#define ENVMAP_TYPE_CUBE_UV
+#define texture2D texture
+#define texture2DGradEXT textureGrad
+` + THREE.ShaderChunk.cube_uv_reflection_fragment + groundSlopeGlsl + /* glsl */ `
+uniform sampler2D traceBuffer;
+uniform sampler2D composed;
+uniform sampler2D envMap;
+uniform vec2 traceSize;
+uniform mat4 rayProjection;
+uniform mat4 rayInverseProjection;
+uniform mat4 rayCameraWorld;
+uniform mat3 envRotation;
+uniform float envIntensity;
+uniform float hasEnv;
+uniform vec3 skyFallback;
+uniform float maxDistance;
+uniform float steps;
+uniform float skyDistance;
+out vec4 fragColor;
+
+vec3 viewPositionAt(vec2 uv, float distance) {
+  vec4 far = rayInverseProjection * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+  vec3 direction = far.xyz / far.w;
+  return direction * (distance / -direction.z);
+}
+float interleavedNoise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+vec3 environment(vec3 worldDirection, float roughness) {
+  return hasEnv > 0.5 ? textureCubeUV(envMap, envRotation * worldDirection, roughness).rgb * envIntensity : skyFallback;
+}
+
+void main() {
+  ivec2 pixel = ivec2(gl_FragCoord.xy);
+  vec2 uv = gl_FragCoord.xy / traceSize;
+  float gloss = 1.0 - textureLod(composed, uv, 0.0).a;
+  vec4 here = texelFetch(traceBuffer, pixel, 0);
+  if (gloss < 0.02 || here.a >= skyDistance) { fragColor = vec4(0.0); return; }
+  vec3 position = viewPositionAt(uv, here.a);
+  // Depth normal from the closer neighbour on each axis (no bleeding across silhouettes).
+  ivec2 size = ivec2(traceSize) - 1;
+  float l = texelFetch(traceBuffer, clamp(pixel - ivec2(1, 0), ivec2(0), size), 0).a;
+  float r = texelFetch(traceBuffer, clamp(pixel + ivec2(1, 0), ivec2(0), size), 0).a;
+  float d = texelFetch(traceBuffer, clamp(pixel - ivec2(0, 1), ivec2(0), size), 0).a;
+  float u = texelFetch(traceBuffer, clamp(pixel + ivec2(0, 1), ivec2(0), size), 0).a;
+  vec2 texel = 1.0 / traceSize;
+  vec3 dx = abs(r - here.a) < abs(l - here.a) ? viewPositionAt(uv + vec2(texel.x, 0.0), r) - position
+                                             : position - viewPositionAt(uv - vec2(texel.x, 0.0), l);
+  vec3 dy = abs(u - here.a) < abs(d - here.a) ? viewPositionAt(uv + vec2(0.0, texel.y), u) - position
+                                             : position - viewPositionAt(uv - vec2(0.0, texel.y), d);
+  vec3 normal = normalize(cross(dx, dy));
+  vec3 view = normalize(position);
+  if (dot(normal, view) > 0.0) normal = -normal;
+  mat3 toWorld = mat3(rayCameraWorld);
+  vec3 worldNormal = toWorld * normal;
+  if (worldNormal.y > 0.7) {
+    // Upward receivers: the ground's own slope (asphalt grain, ripples) bends the mirror, as in its shading.
+    vec3 worldPosition = (rayCameraWorld * vec4(position, 1.0)).xyz;
+    float footprint = here.a * 2.0 / (rayProjection[1][1] * traceSize.y);
+    vec2 slope = soraRealGroundSlope(worldPosition, footprint);
+    worldNormal = normalize(vec3(-slope.x, 1.0, -slope.y));
+    normal = worldNormal * toWorld;
+  }
+  vec3 ray = reflect(view, normal);
+  float cosine = clamp(dot(normal, -view), 0.0, 1.0);
+  float fresnel = 0.02 + 0.98 * pow(1.0 - cosine, 5.0);
+  float roughness = 1.0 - gloss;
+  vec3 fallback = environment(toWorld * ray, roughness);
+
+  // March the ray in screen space (perspective-correct depth), clipped to the near plane and to the screen.
+  float near = rayProjection[3][2] / (rayProjection[2][2] - 1.0);
+  float rayLength = maxDistance;
+  if (ray.z > 0.0) rayLength = min(rayLength, (-near * 1.5 - position.z) / ray.z);
+  vec4 h0 = rayProjection * vec4(position, 1.0), h1 = rayProjection * vec4(position + ray * rayLength, 1.0);
+  float k0 = 1.0 / h0.w, k1 = 1.0 / h1.w;
+  vec2 s0 = (h0.xy * k0 * 0.5 + 0.5) * traceSize, s1 = (h1.xy * k1 * 0.5 + 0.5) * traceSize;
+  float q0 = position.z * k0, q1 = (position.z + ray.z * rayLength) * k1;
+  vec2 delta = s1 - s0;
+  // Shorten to the screen rectangle.
+  float tMax = 1.0;
+  if (delta.x > 0.0) tMax = min(tMax, (traceSize.x - s0.x) / delta.x); else if (delta.x < 0.0) tMax = min(tMax, -s0.x / delta.x);
+  if (delta.y > 0.0) tMax = min(tMax, (traceSize.y - s0.y) / delta.y); else if (delta.y < 0.0) tMax = min(tMax, -s0.y / delta.y);
+  float pixels = length(delta) * tMax;
+  vec3 hit = vec3(0.0);
+  float confidence = 0.0, hitDistance = maxDistance;
+  if (pixels > 1.0) {
+    float jitter = interleavedNoise(gl_FragCoord.xy);
+    float startT = 1.0 / length(delta);
+    float previousT = startT, previousZ = here.a;
+    vec3 lastSky = vec3(-1.0);
+    for (float i = 0.0; i < 64.0; i++) {
+      if (i >= steps) break;
+      float f = (i + jitter) / steps;
+      float t = startT + (tMax - startT) * f * f;
+      vec2 at = s0 + delta * t;
+      vec4 scene = texelFetch(traceBuffer, ivec2(at), 0);
+      float rayZ = -mix(q0, q1, t) / mix(k0, k1, t);
+      float thickness = max(0.2 + 0.04 * scene.a, (rayZ - previousZ) * 1.5);
+      if (scene.a >= skyDistance) lastSky = scene.rgb;
+      else if (rayZ > scene.a && rayZ - scene.a < thickness) {
+        // Bisect between the last miss and this hit.
+        float a = previousT, b = t;
+        for (int j = 0; j < 4; j++) {
+          float m = 0.5 * (a + b);
+          vec2 mAt = s0 + delta * m;
+          float mScene = texelFetch(traceBuffer, ivec2(mAt), 0).a;
+          float mRay = -mix(q0, q1, m) / mix(k0, k1, m);
+          if (mRay > mScene) b = m; else a = m;
+        }
+        vec2 hitUv = (s0 + delta * b) / traceSize;
+        hit = textureLod(traceBuffer, hitUv, 0.0).rgb;
+        hitDistance = b * rayLength;
+        vec2 edge = min(hitUv, 1.0 - hitUv);
+        confidence = smoothstep(0.0, 0.05, min(edge.x, edge.y)) * (1.0 - smoothstep(0.75, 1.0, b * rayLength / maxDistance));
+        break;
+      }
+      previousT = t; previousZ = rayZ;
+    }
+    // A ray that leaves over open sky reflects the sky it saw last.
+    if (confidence == 0.0 && lastSky.r >= 0.0) { hit = lastSky; confidence = 1.0; }
+  }
+  confidence *= 1.0 - smoothstep(0.1, 0.5, ray.z);
+  // Alpha: the receiver-to-hit distance (metres, > 0 marks a receiver), which sets the stretch of its reflection.
+  fragColor = vec4(fresnel * mix(fallback, hit, confidence), max(hitDistance, 0.01));
+}
+`;
+}
+
+/** One level of the vertical-only blur pyramid: half the rows, a 4-row tent down and a narrow 3-column tent across. */
+export const STRETCH_FRAGMENT = /* glsl */ `
+uniform sampler2D source;
+uniform vec2 sourceTexel;
+uniform float across;
+uniform float firstLevel;
+out vec4 fragColor;
+// The unblurred reflections carry the hit distance in alpha: as a source they count as a receiver mask (0/1).
+vec4 tap(vec2 uv) { vec4 s = textureLod(source, uv, 0.0); return firstLevel > 0.5 ? vec4(s.rgb, min(s.a * 1e4, 1.0)) : s; }
+void main() {
+  vec4 sum = vec4(0.0);
+  for (int y = 0; y < 4; y++) {
+    float dy = (float(y) - 1.5) * sourceTexel.y;
+    float wy = (y == 0 || y == 3) ? 1.0 / 8.0 : 3.0 / 8.0;
+    sum += wy * (0.5 * tap(vUv + vec2(0.0, dy)) + 0.25 * tap(vUv + vec2(-across * sourceTexel.x, dy))
+      + 0.25 * tap(vUv + vec2(across * sourceTexel.x, dy)));
+  }
+  fragColor = sum;
+}
+`;
+
+/**
+ * The reflections onto the wet receivers at output size (level picked from the film roughness and distance), plus the
+ * combined world/car depth for the late layer's depth test.
+ */
+export function reflectComposeFragment(carLayerGlsl: string): string {
+  return COMMON + carLayerGlsl + /* glsl */ `
+uniform sampler2D composed;
+uniform sampler2D worldDepth;
+uniform sampler2D level0;
+uniform sampler2D level1;
+uniform sampler2D level2;
+uniform sampler2D level3;
+uniform sampler2D level4;
+uniform sampler2D level5;
+uniform vec4 worldRect;
+uniform vec2 projection;
+uniform vec2 traceSize;
+uniform float focalPx;
+uniform float reflections;
+uniform float stretch;
+out vec4 fragColor;
+vec4 levelAt(int i, vec2 uv) {
+  if (i == 1) return textureLod(level1, uv, 0.0);
+  if (i == 2) return textureLod(level2, uv, 0.0);
+  if (i == 3) return textureLod(level3, uv, 0.0);
+  if (i == 4) return textureLod(level4, uv, 0.0);
+  return textureLod(level5, uv, 0.0);
+}
+void main() {
+  vec4 base = textureLod(composed, vUv, 0.0);
+  float rawDepth = textureLod(worldDepth, worldUv(vUv, worldRect), 0.0).r;
+  float worldZ = viewDistance(rawDepth, projection);
+  float carZ = carLayerDistanceAt(gl_FragCoord.xy);
+  float depth = carZ > 0.0 && carZ < worldZ ? 0.5 * (projection.y / carZ - projection.x) + 0.5 : rawDepth;
+  gl_FragDepth = depth;
+  float gloss = 1.0 - base.a;
+  vec3 colour = base.rgb;
+  vec4 own = texelFetch(level0, ivec2(min(vUv * traceSize, traceSize - 1.0)), 0);
+  if (gloss > 0.02 && reflections > 0.0 && own.a > 0.0) {
+    // Image-space gathering: the reflection's footprint grows with the film's roughness and with the distance from
+    // the receiver to what it mirrors (own.a), relative to the eye's distance; the pyramid only stretches it down
+    // the screen (grazing wet road), widening it a little across.
+    float r = mix(0.40, 0.08, gloss);
+    float major = clamp(stretch * 2.0 * r * r * focalPx * own.a / (worldZ + own.a), 1.0, 32.0);
+    float level = clamp(log2(major), 0.0, 4.999);
+    int lo = int(floor(level));
+    vec4 a = lo == 0 ? vec4(own.rgb, 1.0) : levelAt(lo, vUv);
+    vec4 b = levelAt(lo + 1, vUv);
+    vec3 ra = a.rgb / max(a.a, 1e-3), rb = b.rgb / max(b.a, 1e-3);
+    colour += reflections * gloss * mix(ra, rb, fract(level));
+  }
+  fragColor = vec4(colour, 1.0);
+}
+`;
+}
+
+/** Bloom: the first downsample (13 taps, Karis partial averages against fireflies). */
+export const BLOOM_DOWN_FRAGMENT = COMMON + /* glsl */ `
+uniform sampler2D source;
+uniform vec2 sourceTexel;
+uniform float karis;
+out vec4 fragColor;
+vec3 tap(vec2 o) { return textureLod(source, vUv + o * sourceTexel, 0.0).rgb; }
+vec3 group(vec3 a, vec3 b, vec3 c, vec3 d) {
+  vec4 sum = vec4(0.0);
+  vec3 s[4] = vec3[4](a, b, c, d);
+  for (int i = 0; i < 4; i++) { float w = karis > 0.5 ? 1.0 / (1.0 + lumaOf(s[i])) : 1.0; sum += vec4(s[i] * w, w); }
+  return sum.rgb / sum.a;
+}
+void main() {
+  vec3 a = tap(vec2(-2.0, 2.0)), b = tap(vec2(0.0, 2.0)), c = tap(vec2(2.0, 2.0));
+  vec3 d = tap(vec2(-2.0, 0.0)), e = tap(vec2(0.0, 0.0)), f = tap(vec2(2.0, 0.0));
+  vec3 g = tap(vec2(-2.0, -2.0)), h = tap(vec2(0.0, -2.0)), i = tap(vec2(2.0, -2.0));
+  vec3 j = tap(vec2(-1.0, 1.0)), k = tap(vec2(1.0, 1.0)), l = tap(vec2(-1.0, -1.0)), m = tap(vec2(1.0, -1.0));
+  vec3 colour = group(j, k, l, m) * 0.5 + (group(a, b, d, e) + group(b, c, e, f) + group(d, e, g, h) + group(e, f, h, i)) * 0.125;
+  fragColor = vec4(min(colour, vec3(64000.0)), 1.0);
+}
+`;
+
+/** Bloom: tent upsample of the smaller level added to this level's downsample. */
+export const BLOOM_UP_FRAGMENT = /* glsl */ `
+uniform sampler2D smaller;
+uniform sampler2D current;
+uniform vec2 smallerTexel;
+uniform float weight;
+out vec4 fragColor;
+void main() {
+  vec3 up = vec3(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0) / 16.0;
+    up += w * textureLod(smaller, vUv + vec2(float(x), float(y)) * smallerTexel, 0.0).rgb;
+  }
+  fragColor = vec4(up + weight * textureLod(current, vUv, 0.0).rgb, 1.0);
+}
+`;
+
+/**
+ * Temporal anti-aliasing with upscaling (option `pipeline.aa` = 2): the world is drawn with a Halton sub-pixel jitter
+ * at a dynamic scale; each output pixel gathers the 3 x 3 jittered world samples around it (Blackman-Harris weights by
+ * their distance in unjittered world pixels), reprojects last frame's output from the nearest depth (camera-only
+ * motion: the world pass has no cars), clips it to the neighbourhood's YCoCg variance box and blends.
+ */
+export const TEMPORAL_FRAGMENT = COMMON + /* glsl */ `
+uniform sampler2D worldColor;
+uniform sampler2D worldDepth;
+uniform sampler2D history;
+uniform vec4 worldRect;
+uniform vec2 worldSize;
+uniform vec2 outputSize;
+uniform vec2 jitter;
+uniform mat4 currentToWorld;
+uniform mat4 previousViewProjection;
+uniform float historyValid;
+uniform float feedback;
+out vec4 fragColor;
+vec3 toYCoCg(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 fromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+vec3 historyAt(vec2 uv) {
+  // Catmull-Rom in 5 bilinear taps.
+  vec2 position = uv * outputSize, centre = floor(position - 0.5) + 0.5, f = position - centre;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2, tc12 = (centre + w2 / w12) / outputSize, tc0 = (centre - 1.0) / outputSize, tc3 = (centre + 2.0) / outputSize;
+  vec3 result = textureLod(history, vec2(tc12.x, tc0.y), 0.0).rgb * (w12.x * w0.y)
+    + textureLod(history, vec2(tc0.x, tc12.y), 0.0).rgb * (w0.x * w12.y)
+    + textureLod(history, tc12, 0.0).rgb * (w12.x * w12.y)
+    + textureLod(history, vec2(tc3.x, tc12.y), 0.0).rgb * (w3.x * w12.y)
+    + textureLod(history, vec2(tc12.x, tc3.y), 0.0).rgb * (w12.x * w3.y);
+  float weight = (w12.x * w0.y) + (w0.x * w12.y) + (w12.x * w12.y) + (w3.x * w12.y) + (w12.x * w3.y);
+  return max(result / weight, vec3(0.0));
+}
+void main() {
+  // This output pixel's centre in (unjittered) world pixels; world texel k holds the scene at k + .5 - jitter.
+  vec2 at = vUv * worldSize;
+  ivec2 base = ivec2(floor(at + jitter));
+  ivec2 limit = ivec2(worldSize) - 1;
+  vec3 sum = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0);
+  float weights = 0.0, closest = 1.0, glossAlpha = 1.0, nearestDistance = 1e9;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec2 texel = clamp(base + ivec2(x, y), ivec2(0), limit);
+    vec4 sampleColour = texelFetch(worldColor, texel, 0);
+    vec2 offset = vec2(texel) + 0.5 - jitter - at;
+    float d2 = dot(offset, offset);
+    float w = exp(-2.29 * d2);
+    vec3 c = toYCoCg(compressHdr(sampleColour.rgb));
+    sum += c * w; weights += w; m1 += c; m2 += c * c;
+    closest = min(closest, texelFetch(worldDepth, texel, 0).r);
+    if (d2 < nearestDistance) { nearestDistance = d2; glossAlpha = sampleColour.a; }
+  }
+  vec3 current = sum / max(weights, 1e-4);
+  vec3 mean = m1 / 9.0, sigma = sqrt(max(m2 / 9.0 - mean * mean, 0.0));
+  vec3 lo = mean - 1.25 * sigma, hi = mean + 1.25 * sigma;
+  // Reproject the output pixel with the nearest depth around it (camera motion only).
+  vec4 worldPosition = currentToWorld * vec4(vUv * 2.0 - 1.0, closest * 2.0 - 1.0, 1.0);
+  worldPosition /= worldPosition.w;
+  // (The sky reprojects as its far-plane point: 1 m of travel moves it by a fraction of a pixel.)
+  vec4 previous = previousViewProjection * worldPosition;
+  vec2 previousUv = previous.xy / previous.w * 0.5 + 0.5;
+  bool inside = all(greaterThan(previousUv, vec2(0.0))) && all(lessThan(previousUv, vec2(1.0)));
+  vec3 result = current;
+  if (historyValid > 0.5 && inside && previous.w > 0.0) {
+    vec3 past = toYCoCg(compressHdr(historyAt(previousUv)));
+    // Clip toward the neighbourhood mean (not a plain clamp: keeps hue).
+    vec3 centre = 0.5 * (hi + lo), extent = 0.5 * (hi - lo) + 1e-4, v = past - centre;
+    vec3 units = abs(v / extent);
+    float scale = max(units.x, max(units.y, units.z));
+    if (scale > 1.0) past = centre + v / scale;
+    float motion = length((vUv - previousUv) * outputSize);
+    float alpha = clamp(feedback + motion * 0.02, feedback, 0.5);
+    // Upscaling: where no current sample lies near this pixel, lean on history a little more.
+    alpha *= clamp(weights / 1.2, 0.35, 1.0);
+    result = mix(past, current, alpha);
+  }
+  fragColor = vec4(expandHdr(fromYCoCg(result)), glossAlpha);
+}
+`;
