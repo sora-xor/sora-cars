@@ -9,7 +9,7 @@ import { realGlossFragment, realSsrOn } from '../src/game/three/real/gloss';
 import { realGroundSlope } from '../src/game/three/real/ground-detail';
 import { useRealLight } from '../src/game/three/real/frame';
 import { decorateRoadFinish } from '../src/game/three/road-finish';
-import { decorateKerb } from '../src/game/three/paving-joints';
+import { decorateKerb, pavingUniforms } from '../src/game/three/paving-joints';
 import { guardrailGeometry } from '../src/game/three/infrastructure';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -121,7 +121,7 @@ test('the shared reflection GLSL exposes the slope PIPELINE bends its rays by', 
     'vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss)',
     'vec2 soraRealUndulationSlope(vec2 xz, float footprint)']) assert.ok(REAL_GROUND_GLSL.includes(fn), fn);
   // No uniform shares a name with a function (GLSL would reject the program).
-  const uniforms = [...REAL_GROUND_GLSL.matchAll(/uniform (?:float|sampler2D) (\w+);/g)].map(m => m[1]!);
+  const uniforms = [...REAL_GROUND_GLSL.matchAll(/uniform (?:float|vec2|sampler2D) (\w+);/g)].map(m => m[1]!);
   const functions = [...REAL_GROUND_GLSL.matchAll(/^\w+ (\w+)\(/gm)].map(m => m[1]!);
   assert.equal(uniforms.filter(u => functions.includes(u)).length, 0);
   assert.deepEqual(uniforms.sort(), Object.keys(realGroundUniforms).sort());
@@ -270,7 +270,8 @@ test('the wet asphalt sparkles and its film breaks into dashes at the pixel\'s o
   assert.ok(undulation.includes('float fineLod = log2(max(footprint * 3., .04) / .04)'));
   assert.ok(undulation.includes('.016 * soraRealFineGain'));
   // Nothing fixed between the grain (2.5 cm) and the slow wander (0.7 m): no 10-20 cm cells to fold a reflection.
-  const fixed = [...undulation.matchAll(/soraRGNoiseTex\(xz \/ ([\d.]+) /g)].map(m => Number(m[1]));
+  const fixed = [...undulation.matchAll(/soraRGNoise(?:Tex|Moving)\(xz \/ ([\d.]+) /g)].map(m => Number(m[1]));
+  assert.ok(fixed.length >= 3, 'the bands are found');
   assert.deepEqual(fixed.filter(l => l > .03 && l < .6), []);
   realRoadOptions();
   configureReal('road', { fine: .5, sparkle: 3 });
@@ -335,4 +336,43 @@ test('a damp road keeps a few wet patches, not a mirror; a soaked one films ever
   assert.ok(share(.6) > .05 && share(.6) < .25, `damp .6: ${share(.6)}`);
   assert.ok(share(.75) > .8, `.75: ${share(.75)}`);
   assert.equal(share(.85), 1, 'Tokyo\'s damp default films everywhere');
+});
+
+test('in motion every ground band is averaged along the frame\'s travel; standing, nothing changes', () => {
+  // The travel is the paving joints' own uniform (world.ts sets it each tick's worth): one object, no copy to forget.
+  assert.equal(realGroundUniforms.soraRealTravel, pavingUniforms.soraPavingTravel);
+  assert.ok(REAL_GROUND_GLSL.includes('vec2 soraRGTravel() { return soraRealTravel * (.5 * soraRealMotion); }'), 'a 60 Hz frame of a 30 Hz tick');
+  // The moving read falls back to the standing one wherever the travel is under the footprint (always, standing).
+  const moving = REAL_GROUND_GLSL.slice(REAL_GROUND_GLSL.indexOf('vec4 soraRGNoiseMoving('), REAL_GROUND_GLSL.indexOf('/**', REAL_GROUND_GLSL.indexOf('vec4 soraRGNoiseMoving(')));
+  assert.ok(moving.includes('if (t <= footprint) return soraRGNoiseTex(p, footprint);'));
+  assert.ok(/textureGrad\(soraRealNoise, p \* [\d.]+, along, across\)/.test(moving));
+  assert.equal(createRealNoiseTexture().anisotropy, 16, 'anisotropic taps along the travel');
+  // Every band of the film's slope reads through it, its travel scaled exactly as its position.
+  const undulation = REAL_GROUND_GLSL.slice(REAL_GROUND_GLSL.indexOf('vec2 soraRealUndulationSlope('), REAL_GROUND_GLSL.indexOf('float soraRealBasin('));
+  assert.ok(!undulation.includes('soraRGNoiseTex('), 'no band reads the noise standing only');
+  const reads = [...undulation.matchAll(/soraRGNoiseMoving\(([^;]+?)\)\.yz/g)].map(m => m[1]!);
+  assert.equal(reads.length, 6, 'fine x2, grain, grit, mid, broad');
+  for (const read of reads) {
+    const scale = /xz \/ ([\w.]+)/.exec(read)?.[1];
+    assert.ok(scale && read.includes(`footprint / ${scale}`) && read.includes(`travel / ${scale}`), read);
+  }
+  // Rings: world-anchored too, faded once a frame's travel nears their size (their slope becomes roughness).
+  assert.ok(REAL_GROUND_GLSL.includes('float moving = max(footprint, length(soraRGTravel()));'));
+  assert.ok(REAL_GROUND_GLSL.includes('float nearKeep = soraRGKeep(moving, .04), farKeep = soraRGKeep(moving, .07);'));
+  // The stones' sparkle and the gutter's flow on the asphalt alike; standing, the implicit read as before.
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = program(); material.onBeforeCompile(shader, renderer);
+  const f = shader.fragmentShader;
+  assert.ok(f.includes('if (travel == vec2(0.)) return texture(soraRealFacets, uv).r;'));
+  assert.ok(/sStones = soraRealFacetShare\(sTurn \* sW\.xz \* [\d.]+, sTurn \* sTravel\)/.test(f));
+  assert.ok(f.includes('soraRGNoiseMoving(sFlowAt, sFoot * 9., vec2(0., length(soraRGTravel()) * 3.5))'));
+  assert.equal(shader.uniforms.soraRealTravel, pavingUniforms.soraPavingTravel);
+  realRoadOptions();
+  configureReal('road', { motion: 3 });
+  assert.equal(realGroundUniforms.soraRealMotion.value, 1, 'clamped to 0-1');
+  configureReal('road', { motion: 0 });
+  assert.equal(realGroundUniforms.soraRealMotion.value, 0);
+  configureReal('road', { motion: 1 });
 });
