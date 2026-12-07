@@ -9,6 +9,7 @@ import { setDrawablePictures, setPicture, type Picture } from '../src/game/three
 import { realOptions } from '../src/game/three/real/options';
 import { createScaleController } from '../src/game/three/real/scale';
 import { createFrameTimer } from '../src/game/three/real/frame-timer';
+import { markStaticCaster, markStaticShadowLight, REAL_STATIC_CASTER_LAYER } from '../src/game/three/real/shadows';
 
 const source = (file: string) => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8');
 
@@ -332,4 +333,56 @@ test('review 3 #16: a disjoint drops the query open across it as well as the que
     assert.deepEqual(after, [null, 5, 5]);
     assert.equal(timer.open, false);
   } finally { timer.dispose(); }
+});
+
+// ---- #15: a caster that leaves the static layer ----
+
+test('review 3 #15: a plant taken off the static layer keeps casting in the moving shadow draw at once', async () => {
+  const { createRealPass } = await loadPass();
+  const { renderer } = passRenderer();
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  const light = new THREE.DirectionalLight(0xffffff, 2);
+  light.castShadow = true; scene.add(light, light.target);
+  markStaticShadowLight(light);
+  const plant = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  plant.castShadow = true; markStaticCaster(plant); scene.add(plant);
+  scene.updateMatrixWorld(true);
+  // three's renderer hands every render to its shadow map, which draws only while it may update.
+  type Draw = { view: THREE.Camera; lights: THREE.Light[]; plantCasts: boolean };
+  const draws: Draw[] = [];
+  const shadowMap = { enabled: true, autoUpdate: true, needsUpdate: false,
+    render(lights: THREE.Light[], _scene: THREE.Scene, view: THREE.Camera) {
+      if (this.autoUpdate || this.needsUpdate) draws.push({ view, lights: [...lights], plantCasts: plant.castShadow });
+    } };
+  const base = renderer.render.bind(renderer);
+  Object.assign(renderer, { shadowMap, render(object: THREE.Object3D, view: THREE.Camera) {
+    if ((object as THREE.Scene).isScene) renderer.shadowMap.render([], object as THREE.Scene, view); base(object, view);
+  } });
+  const pass = createRealPass(renderer);
+  const staticBit = 1 << REAL_STATIC_CASTER_LAYER;
+  /** The plant's casting in the static lights' moving draw of one frame (the draw whose view sees more than the static layer). */
+  const frame = () => {
+    draws.length = 0;
+    pass.beginFrame(); pass.render(scene, camera, 1280, 720, 0);
+    const moving = draws.filter(draw => draw.lights.includes(light) && draw.view.layers.mask !== staticBit);
+    assert.equal(moving.length, 1, 'one moving draw of the static light a frame');
+    assert.equal(plant.castShadow, true, 'put back after the draw');
+    return moving[0]!.plantCasts;
+  };
+  try {
+    // A few frames in (the first ones find the casters again as the static light appears).
+    for (let i = 0; i < 3; i++) assert.equal(frame(), false, 'a static plant is held out of the moving draw (its depth comes from the cache)');
+    // light.stillPlants off: LIGHT takes the plant off the static layer and has the cache redrawn without it.
+    plant.layers.disable(REAL_STATIC_CASTER_LAYER); light.shadow.needsUpdate = true;
+    const after = Array.from({ length: 5 }, frame);
+    assert.deepEqual(after, [true, true, true, true, true], 'no longer static: it casts in the moving draw from the next frame');
+    // The list is found again without it within two seconds; it keeps casting.
+    for (let i = 0; i < 121; i++) assert.equal(frame(), true);
+    // Marked static again: in both maps until the list is found again (the same depth twice, merged LessEqual: the map
+    // is what it would be), then held out of the moving draw.
+    markStaticCaster(plant); light.shadow.needsUpdate = true;
+    assert.equal(frame(), true);
+    for (let i = 0; i < 120; i++) frame();
+    assert.equal(frame(), false, 'found again within two seconds');
+  } finally { pass.dispose(); plant.geometry.dispose(); plant.material.dispose(); }
 });
