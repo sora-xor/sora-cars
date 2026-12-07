@@ -71,6 +71,8 @@ import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, 
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
+import { createRaceGovernor } from './race-governor';
+import type { FrameGovernor } from './frame-governor';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
 // coordinates are right-positive. Convert once at the boundary: west = +X,
@@ -633,6 +635,8 @@ export class RaceWorld {
   private readonly regionRoute = this.renderingMode === 'regions' || this.renderingMode === 'grouped';
   private groupedVisuals = false;
   private pixelArtActive = false;
+  /** Dec 7: steps the pixel-art picture down while drawn frames run late (race-governor.ts). */
+  private frameGovernor: FrameGovernor | null = null;
   /** Camera view of the last pixel-art frame; a change is a cut that resets its temporal history. */
   private pixelArtView: string | null = null;
   private readonly groupedLighting = this.renderingMode === 'grouped' ? createClusteredLighting() : null;
@@ -2398,6 +2402,8 @@ export class RaceWorld {
         });
       return;
     }
+    // The frame governor times this drawn frame and may step the picture down before it renders.
+    if (this.pixelArtActive) (this.frameGovernor ??= createRaceGovernor(this.pixelArt)).frame(performance.now());
     // Build a nearby radiance probe from the actual road, shops and sky. One
     // cube face is captured per frame, then roughness-filtered for all nearby
     // car paint and glass before the display-resolution pixel regions form.
