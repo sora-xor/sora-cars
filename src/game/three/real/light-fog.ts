@@ -10,8 +10,8 @@ import * as THREE from 'three';
  *
  * so the mist lies in the hollows and along the road, and the far towers' tops stand clearer than their feet.
  *
- * Three's fog chunks are patched once, and only in a page that draws the real picture (`installRealFog`): the pixel and
- * clean pictures compile the stock chunks. The patch keeps three's exp2 and linear branches as they are and adds one
+ * Three's fog chunks are patched once, while a real world lives (`installRealFog`, put back by `uninstallRealFog` when the
+ * last real world is disposed: real/light.ts counts them): the pixel and clean pictures compile the stock chunks. The patch keeps three's exp2 and linear branches as they are and adds one
  * more, chosen by a sentinel no stock fog uses: a linear `THREE.Fog` whose `far` is negative (`RealFog`). Its `near`
  * carries the haze density (exp2, per metre) and `-far` the mist's density at the camera's height (per metre: the
  * ground's times e^(-hc/H), set on the CPU per frame). Every other fog draws exactly as before. Cost: one varying and a few ALU per fogged fragment.
@@ -23,6 +23,9 @@ export const CAMERA_HEIGHT = 2.5;
 const HOLLOW = 3;
 
 let installed = false;
+/** The fog chunks as three ships them and as patched, while installed (uninstallRealFog puts the stock ones back). */
+const FOG_CHUNKS = ['fog_pars_vertex', 'fog_pars_fragment', 'fog_vertex', 'fog_fragment'] as const;
+let saved: { readonly stock: Record<string, string>; readonly patched: Record<string, string> } | null = null;
 
 /** One value shared by every program (three clones a built-in material's uniforms: this one clones to itself). */
 function shared<T extends { clone(): unknown }>(value: T): T { (value as { clone: () => T }).clone = () => value; return value; }
@@ -49,6 +52,7 @@ export function installRealFog(): void {
     return;
   }
   installed = true;
+  const stockChunks = Object.fromEntries(FOG_CHUNKS.map(name => [name, chunk[name]!]));
   const varying = 'varying float vFogDepth;';
   chunk.fog_pars_vertex = chunk.fog_pars_vertex!.replace(varying, `${varying}\n\tvarying float vSoraFogHeight;\n\tvarying vec3 vSoraFogRay;`);
   chunk.fog_pars_fragment = chunk.fog_pars_fragment!.replace(varying,
@@ -80,6 +84,25 @@ export function installRealFog(): void {
   // Built-in materials, and shader materials that merge three's fog uniforms after this.
   for (const lib of Object.values(THREE.ShaderLib)) if ('fogColor' in lib.uniforms) Object.assign(lib.uniforms, realFogUniforms);
   Object.assign(THREE.UniformsLib.fog, realFogUniforms);
+  saved = { stock: stockChunks, patched: Object.fromEntries(FOG_CHUNKS.map(name => [name, chunk[name]!])) };
+}
+
+/**
+ * Puts three's fog chunks and fog uniforms back as shipped (review 2 #4: a pixel or clean world built after a real one
+ * compiles the stock programs, as on a fresh load). A chunk someone patched again since is left as it is, with a warning.
+ */
+export function uninstallRealFog(): void {
+  if (!installed || !saved) return;
+  const chunk = THREE.ShaderChunk as unknown as Record<string, string>;
+  for (const name of FOG_CHUNKS) {
+    if (chunk[name] === saved.patched[name]) chunk[name] = saved.stock[name]!;
+    else console.warn(`real picture: ${name} was patched again after the real fog; left as it is`);
+  }
+  const keys = Object.keys(realFogUniforms) as (keyof typeof realFogUniforms)[];
+  for (const uniforms of [...Object.values(THREE.ShaderLib).map(lib => lib.uniforms), THREE.UniformsLib.fog as Record<string, THREE.IUniform>]) {
+    for (const key of keys) if (uniforms[key] === realFogUniforms[key]) delete uniforms[key];
+  }
+  installed = false; saved = null;
 }
 
 /** Whether the patch is in (the real fog's sentinel would draw as no fog at all without it). */
