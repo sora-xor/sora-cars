@@ -367,7 +367,7 @@ export class RealLighting {
     // The mist lies on the ground under the camera: the chase view's 2.5 m, the bumper's, the aerial view's 42.
     this.air.cameraHeight = camera.position.y - roadHeight;
     const clear = frame && o.sky > 0 ? (1 - frame.cloud) * frame.night : 0;
-    this.stars.update(camera, width, height, clear * clear * STARS * o.stars, this.moonDirection, frame?.moon ? clear * MOON * o.stars : 0,
+    this.stars.update(camera, clear * clear * STARS * o.stars, this.moonDirection, frame?.moon ? clear * MOON * o.stars : 0,
       (frame?.fogDensity ?? 0) * 60);
     const amount = frame && o.rig > 0 && o.rainDraw > 0 ? frame.rain : 0;
     this.rain.update(camera, width, height, this.rainTime, dt, amount, this.wind, this.rainLights.slice(0, this.rainLightCount),
