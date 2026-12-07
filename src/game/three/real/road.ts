@@ -338,9 +338,10 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         sPool = smoothstep(sLevel, sLevel + .035, sLow);
       }
       // A damp road dries in patches: each place is either filmed or bare aggregate (two looks, not one averaged
-      // roughness), the filmed share rising with the wetness; the patch edges are filtered to the pixel.
+      // roughness), the filmed share rising with the wetness (none to .45, a sixth at .6, three quarters at .7, all from
+      // .85: a damp night road keeps a few wet patches, not a mirror); the patch edges are filtered to the pixel.
       // (A soaked road films everywhere whatever the noise, 0-1: no fetch then.)
-      float sEdge = .04 + .5 * sFoot / 3.1, sLift = 1.4 * smoothstep(.25, .95, sWet) - 1.15;
+      float sEdge = .04 + .5 * sFoot / 3.1, sLift = 1.4 * smoothstep(.4, .95, sWet) - 1.15;
       float sFilm = (sLift >= sEdge ? 1. : smoothstep(-sEdge, sEdge, soraRGNoiseTex(sW.xz / 3.1 + 9.2, sFoot / 3.1).w + sLift)) * step(.01, sWet);
       // Aggregate tops break through a thin film; a soaked road covers them.
       float sPeak = smoothstep(.62, .95, sScanRough);
@@ -630,7 +631,7 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
       vec3 cGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
       float cUp = smoothstep(.55, .85, cGeo.y);
       // Like the asphalt, a drying pavement is filmed in patches (filtered to the pixel), not one averaged sheen.
-      float cEdge = .04 + .5 * cFoot / 2.7, cLift = 1.4 * smoothstep(.25, .95, soraRealWet) - 1.15;
+      float cEdge = .04 + .5 * cFoot / 2.7, cLift = 1.4 * smoothstep(.4, .95, soraRealWet) - 1.15;
       float cFilm = (cLift >= cEdge ? 1. : smoothstep(-cEdge, cEdge, soraRGNoiseTex(cW.xz / 2.7 + 4.4, cFoot / 2.7).w + cLift))
         * step(.01, soraRealWet) * cUp;
       soraRealWetCover = cFilm;
