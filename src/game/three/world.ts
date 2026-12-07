@@ -2332,7 +2332,7 @@ export class RaceWorld {
     const realCut = reset || view !== this.realView;
     if (this.realActive && realCut) this.real.resetHistory();
     if (this.realActive) Object.assign(carLayerInputs, { night: 1 - dusk, wetness: roadWetness, rain: this.weather, daylight, player: slot });
-    this.realView = view;
+    this.realView = this.realActive ? view : null; // re-entering the real picture restarts its history
     this.roadFinish.setSpotSpecularLimit(this.pixelArtActive ? PIXEL_ROAD_SPOT_SPECULAR : 0);
     this.roadFinish.setRelief(this.pixelArtActive ? this.pixelArt.roadReliefStrength : 1);
     if (this.pixelArtActive) {
