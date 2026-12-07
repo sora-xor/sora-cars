@@ -42,17 +42,22 @@ test('every tap reaches the race at any frame rate, however short', () => {
 });
 
 test('a hold is raced for its length on average at every frame rate, nearly always to the tick below or above', () => {
-  for (const held of [42, 60, 80, 100, 140, 240, 500]) {
-    const exact = held / TICK_MS;
-    for (const period of RATES) {
+  // Also frame rates that do not divide into 30 Hz (24, 40, 43 fps). A press just over a tick can average up to a fifth
+  // of a tick long there: one that falls between two samples is owed a tick, so that no tap is lost.
+  for (const held of [34, 42, 60, 80, 100, 140, 240, 500]) {
+    const exact = held / TICK_MS, whole = Math.abs(exact - Math.round(exact)) < 1e-6;
+    const low = whole ? Math.round(exact) : Math.floor(exact), high = whole ? Math.round(exact) : Math.ceil(exact);
+    for (const period of [...RATES, 1000 / 24, 25, 1000 / 43]) {
       const counts: number[] = [];
       for (let i = 0; i < 120; i++) counts.push(count(race(period, press(400 + i * 1.7, held), 1500, phaseOf(i, period)), CONTROL.left));
       const mean = counts.reduce((a, b) => a + b, 0) / counts.length;
-      const near = counts.filter(n => n >= Math.floor(exact) && n <= Math.ceil(exact)).length;
+      const near = counts.filter(n => n >= low && n <= high).length;
       assert.ok(counts.every(n => Math.abs(n - exact) < 2), `${held} ms, ${period.toFixed(1)} ms frames: ${Math.min(...counts)}-${Math.max(...counts)} ticks`);
-      assert.ok(Math.abs(mean - exact) <= 0.15, `${held} ms, ${period.toFixed(1)} ms frames: ${mean.toFixed(2)} ticks on average for ${exact.toFixed(2)}`);
-      // Exact multiples of a tick have one nearest count; others two.
-      assert.ok(near >= counts.length * (Number.isInteger(exact) ? 0.7 : 0.85), `${held} ms, ${period.toFixed(1)} ms frames: ${near} of ${counts.length} to the tick below or above`);
+      assert.ok(Math.abs(mean - exact) <= (held < 2 * TICK_MS ? 0.25 : 0.1), `${held} ms, ${period.toFixed(1)} ms frames: ${mean.toFixed(2)} ticks on average for ${exact.toFixed(2)}`);
+      // Exact multiples of a tick have one nearest count (at 24 fps a third of them are a tick more or less); others two.
+      // At 30 and 60 fps always the nearest.
+      const always = RATES.slice(0, 2).includes(period) && !whole;
+      assert.ok(near >= counts.length * (always ? 1 : whole ? 0.6 : 0.85), `${held} ms, ${period.toFixed(1)} ms frames: ${near} of ${counts.length} to the tick below or above`);
     }
   }
 });
@@ -161,6 +166,53 @@ test('a tap the other way while a key is held is raced with it, or not at all on
   const held = new InputTimeline(); held.rebase(0);
   held.set(CONTROL.right, 0); held.set(CONTROL.right | CONTROL.left, 20); held.set(CONTROL.right, 24);
   assert.deepEqual([1, 2, 3].map(k => held.tick(TICK_MS * k, 100)), [CONTROL.right, CONTROL.right | CONTROL.left, CONTROL.right]);
+});
+
+test('a gamepad flick one way then the other, read once a frame, is raced as it was made', () => {
+  // Left held; frames at 1, 17.7 and 34.4 ms read left, right and nothing. The middle frame runs no tick.
+  const steer = (ticks: readonly { bits: number }[]) => ticks.map(tick => tick.bits & (CONTROL.left | CONTROL.right)).filter(bits => bits);
+  const frames = [1, 17.7, 34.4, 51.1, 67.8, 84.5, 101.2];
+  for (const [held, flick] of [[CONTROL.left, CONTROL.right], [CONTROL.right, CONTROL.left]]) {
+    const ticks = raceFrames(frames, [{ time: 1, bits: held }, { time: 17.7, bits: flick }, { time: 34.4, bits: 0 }]);
+    assert.deepEqual(steer(ticks), [held, flick], 'the flick the other way is raced');
+  }
+  // Left, then both, then nothing: right was only ever down together with left, so it never steers alone.
+  const both = raceFrames(frames, [{ time: 1, bits: CONTROL.left }, { time: 17.7, bits: CONTROL.left | CONTROL.right }, { time: 34.4, bits: 0 }]);
+  assert.ok(!both.some(tick => (tick.bits & (CONTROL.left | CONTROL.right)) === CONTROL.right), steer(both).join(' '));
+});
+
+test('a tap made against a steering key is dropped once that key is let go, even if it is pressed again', () => {
+  // Left held from GO, right tapped at 20-24 ms, left let go at 25 and pressed again at 27; one frame at 100 ms.
+  const again = new InputTimeline(); again.rebase(0);
+  again.set(CONTROL.left, 0); again.set(CONTROL.left | CONTROL.right, 20); again.set(CONTROL.left, 24); again.set(0, 25); again.set(CONTROL.left, 27);
+  assert.deepEqual([1, 2, 3].map(k => again.tick(TICK_MS * k, 100)), [CONTROL.left, CONTROL.left, CONTROL.left]);
+  // Right tapped at 20-22 ms under left, left let go at 24, right held 26-51: the hold is raced, once.
+  const hold = new InputTimeline(); hold.rebase(0);
+  hold.set(CONTROL.left, 0); hold.set(CONTROL.left | CONTROL.right, 20); hold.set(CONTROL.left, 22); hold.set(0, 24); hold.set(CONTROL.right, 26); hold.set(0, 51);
+  assert.deepEqual([1, 2, 3].map(k => hold.tick(TICK_MS * k, 100)), [CONTROL.left, CONTROL.right, 0]);
+});
+
+test('changes handed over late in one batch keep their order', () => {
+  // After the tick that read 16.7 ms, a left tap stamped 1-5 ms and right pressed at 10 ms arrive together.
+  const input = new InputTimeline(); input.rebase(0);
+  assert.equal(input.tick(TICK_MS, TICK_MS / 2), 0);
+  input.set(CONTROL.left, 1); input.set(0, 5); input.set(CONTROL.right, 10);
+  assert.deepEqual([2, 3].map(k => input.tick(TICK_MS * k, 50 + k)), [CONTROL.left, CONTROL.right], 'the tap first, then the press after it');
+  // Throttle pressed, two left taps, throttle let go, all in one late batch: throttle with the first tap.
+  const batch = new InputTimeline(); batch.rebase(0);
+  assert.equal(batch.tick(TICK_MS, TICK_MS / 2), 0);
+  const t = CONTROL.throttle, l = CONTROL.left;
+  batch.set(t, 2); batch.set(t | l, 3); batch.set(t, 4); batch.set(t | l, 5); batch.set(t, 6); batch.set(0, 7);
+  assert.deepEqual([2, 3, 4].map(k => batch.tick(TICK_MS * k, TICK_MS * k)), [t | l, l, 0]);
+});
+
+test('after a rebase at the frame that resumes a race, taps made from then on are raced', () => {
+  // The race stood 30 ms ahead of the clock when it was paused; the resuming frame at 1000 ms rebases at the clock
+  // (not at the race's own time, 1030 ms), so a tap at 1005-1015 ms reaches the first tick after it.
+  const input = new InputTimeline(); input.rebase(500);
+  input.rebase(1000);
+  input.set(CONTROL.left, 1005); input.set(0, 1015);
+  assert.equal(input.tick(1030 + TICK_MS, 1033), CONTROL.left);
 });
 
 test('a key held through a stall the race skips does not steer afterwards for the time skipped', () => {

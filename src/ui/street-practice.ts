@@ -237,7 +237,9 @@ export class StreetPractice {
     if (!this.#open) return;
     try {
       let raced = dt;
-      if (this.#resumed) { this.#resumed = false; raced = 0; input.rebase(clock - this.#accumulator * 1000); }
+      // The race's own time (the end of its newest tick), never past the clock: keys pressed after this frame are raced.
+      const edge = Math.min(clock, clock - this.#accumulator * 1000);
+      if (this.#resumed) { this.#resumed = false; raced = 0; input.rebase(edge); }
       if (this.#phase === 'countdown') {
         const before = Math.ceil(this.#countdown); this.#countdown -= raced;
         if (Math.ceil(this.#countdown) !== before) this.#options.audio.cue(this.#countdown <= 0 ? 'go' : 'count');
@@ -285,7 +287,7 @@ export class StreetPractice {
         const counter = this.#options.screen.querySelector('#street-time'); if (counter) counter.textContent = seconds(this.#current!.tick);
       }
       // While the race stands still (loading, the countdown, paused, the results) the keys' timeline moves with it.
-      if (this.#phase !== 'driving' || this.#playback) input.rebase(clock - this.#accumulator * 1000);
+      if (this.#phase !== 'driving' || this.#playback) input.rebase(Math.min(clock, clock - this.#accumulator * 1000));
       if (this.#phase === 'results') this.#musicAfter += dt;
       this.#syncAudio();
     } catch (error) { this.#error = String(error); this.#setPhase('error'); }

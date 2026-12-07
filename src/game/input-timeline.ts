@@ -15,16 +15,18 @@ import { CONTROL } from './rules';
  *   and two taps are two ticks;
  * - taps are raced in the order pressed, one steering way per tick: a tap one way and then the other are raced one
  *   after the other, not both at once (straight). A tap the other way made while a steering key was held is raced
- *   with it (both keys down, straight), or not at all if that key has been let go by the time it is raced;
+ *   with it (both keys down, straight), or not at all if that key has been let go (even if pressed again) by then;
  * - changes from before the race last started or stood still (rebase) count only for the keys they leave held, and
- *   changes a busy page hands over late count from then, as taps if they are over;
+ *   changes a busy page hands over late count from then, as taps if they are over, still in the order made;
  * - time the race skips (a stall longer than MAX_FRAME_SECONDS) has no length: presses in it count as taps.
  *
  * Every tick but the one that holds the present is a function of the key events alone; that one samples the keys at
- * the frame. So a press is raced for its length on average at any frame rate, nearly always to the tick below or
- * above it (always at 30 and 60 fps; frame rates that do not divide into 30 Hz sometimes give a tick more or less).
- * Sampling every tick at its start instead would make every frame rate exactly alike, but would leave a press made
- * after the newest tick began for the next frame: half a tick (17 ms) later on average.
+ * the frame. So a press is raced for its length on average at any frame rate (from two ticks long within a tenth of a
+ * tick; a press just over a tick up to a fifth of a tick long, as one that falls between two samples is owed a tick),
+ * nearly always to the tick below or above it (always at 30 and 60 fps; frame rates that do not divide into 30 Hz
+ * give a tick more or less a few times in a hundred, at 24 fps one in ten). Sampling the newest tick at its middle
+ * when that has passed would halve those (and the bias), but would leave a press made after it for the next frame;
+ * sampling every tick at its start would make every frame rate exactly alike, but costs half a tick (17 ms) on average.
  * Times are milliseconds on the page clock (event timeStamp, requestAnimationFrame time). Pure: no DOM, no race. */
 const STEER = CONTROL.left | CONTROL.right;
 const TICK_MS = 1000 / 30;
@@ -42,12 +44,14 @@ export class InputTimeline {
   #start = 0;
   /** Held keys some tick has already taken (a key let go before that was a tap). */
   #taken = 0;
-  /** When each key was last pressed, and the other steering way if that has been held ever since. */
+  /** Changes taken so far, counted: the order of presses (changes handed over late can share a time). */
+  #order = 0;
+  /** Which change last pressed each key, and the other steering way if that has been held ever since. */
   readonly #pressed = new Array<number>(6).fill(0);
   readonly #opposed = new Array<number>(6).fill(0);
-  /** Taps owed a tick each, in the order pressed: the key, when it was pressed, and the other steering way if that
+  /** Taps owed a tick each, in the order pressed: the key, which change pressed it, and the other steering way if that
    * was held from its press to its release. */
-  readonly #taps: { bit: number; time: number; against: number }[] = [];
+  readonly #taps: { bit: number; order: number; against: number }[] = [];
 
   /** The control bits held now. */
   get held(): number { return this.#held; }
@@ -73,7 +77,7 @@ export class InputTimeline {
     for (; used < this.#changes.length && this.#changes[used]!.time <= time; used++) state = this.#changes[used]!.bits;
     this.#changes.splice(0, used);
     this.#base = this.#taken = state;
-    this.#taps.length = 0; this.#pressed.fill(time); this.#opposed.fill(0);
+    this.#taps.length = 0; this.#pressed.fill(++this.#order); this.#opposed.fill(0);
     this.#read = this.#start = this.#floor = time;
   }
 
@@ -86,38 +90,39 @@ export class InputTimeline {
     const moment = end > now + 1e-6 ? now : Math.max(start, end - TICK_MS) + TICK_MS / 2;
     let state = this.#base, used = 0;
     for (; used < this.#changes.length && this.#changes[used]!.time <= moment; used++) {
-      const { time, bits } = this.#changes[used]!, down = bits & ~state, up = state & ~bits;
+      const { bits } = this.#changes[used]!, down = bits & ~state, up = state & ~bits, order = ++this.#order;
       for (let index = 0; index < this.#pressed.length; index++) {
         const bit = 1 << index;
-        if (down & bit) { this.#pressed[index] = time; this.#opposed[index] = bit & STEER ? state & STEER & ~bit : 0; }
-        if (!(up & bit)) continue;
-        // Let go before any tick took it: a tap, in press order. Against the other steering way if that was held all
-        // the while.
-        if (!(this.#taken & bit)) {
-          const tap = { bit, time: this.#pressed[index]!, against: this.#opposed[index]! };
+        // Against the other steering way if that is held before and after this press.
+        if (down & bit) { this.#pressed[index] = order; this.#opposed[index] = bit & STEER ? state & bits & STEER & ~bit : 0; }
+        // Let go before any tick took it: a tap, in press order.
+        if (up & bit && !(this.#taken & bit)) {
+          const tap = { bit, order: this.#pressed[index]!, against: this.#opposed[index]! };
           let at = this.#taps.length;
-          while (at > 0 && this.#taps[at - 1]!.time > tap.time) at--;
+          while (at > 0 && this.#taps[at - 1]!.order > tap.order) at--;
           this.#taps.splice(at, 0, tap);
         }
-        // A press made while this key was held is no longer one made against it.
-        if (bit & STEER) for (let other = 0; other < this.#opposed.length; other++) this.#opposed[other]! &= ~bit;
       }
+      // A press made while a steering key was held is no longer one made against it once that key is let go (a tap let
+      // go in the same change was made against it all the while).
+      if (up & STEER) for (let index = 0; index < this.#opposed.length; index++) this.#opposed[index]! &= ~up;
       this.#taken &= ~down;
       state = bits;
     }
     this.#changes.splice(0, used);
     this.#base = state; this.#read = Math.max(this.#read, moment);
-    // Owed taps in order: each adds its key for this tick. A second tap of a key, or a tap the other way after one
-    // this tick, waits for the next tick. A key pressed again after its tap (held now) races the tap first and its own
-    // press from the next tick; a steering key pressed after a tap the other way waits a tick too.
+    // Owed taps in order: each adds its key for this tick. A tap made against a steering key that has since been let
+    // go (or let go and pressed again) is dropped. A second tap of a key, or a tap the other way after one this tick,
+    // waits for the next tick. A key pressed again after its tap (held now) races the tap first and its own press from
+    // the next tick; a steering key pressed after a tap the other way waits a tick too.
     let bits = state, tapped = 0, again = 0;
     while (this.#taps.length) {
-      const { bit, time, against } = this.#taps[0]!;
+      const { bit, order, against } = this.#taps[0]!;
+      if (against && (!(state & against) || this.#pressed[31 - Math.clz32(against)]! > order)) { this.#taps.shift(); continue; }
       if (tapped & bit || bit & STEER && tapped & STEER) break;
       if (state & bit) { tapped |= bit; again |= bit; this.#taps.shift(); continue; }
-      if (against && !(state & against)) { this.#taps.shift(); continue; }
       const other = bit & STEER ? STEER & ~bit & state : 0;
-      if (other && this.#pressed[31 - Math.clz32(other)]! > time) bits &= ~other;
+      if (other && this.#pressed[31 - Math.clz32(other)]! > order) bits &= ~other;
       bits |= bit; tapped |= bit; this.#taps.shift();
     }
     this.#taken |= bits & state & ~again;

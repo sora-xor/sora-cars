@@ -511,8 +511,9 @@ function update(dt: number): void {
     // A replay races its recorded keys; the player's are not kept for later.
     if (replay) input.rebase(clock);
     // The race's own time: the end of its newest tick, on the loop's clock. While the race stands still (preparing,
-    // paused, before the start) the keys' timeline moves with it, so taps made meanwhile are not raced afterwards.
-    const edge = clock - accumulated * 1000;
+    // paused, before the start) the keys' timeline moves with it, so taps made meanwhile are not raced afterwards; never
+    // past the clock, so keys pressed after this frame (the race may stand up to a tick ahead) are raced.
+    const edge = Math.min(clock, clock - accumulated * 1000);
     if (localScenePreparing || paused || resumed) { resumed = false; input.rebase(edge); audio.stopDrive(); return; }
     let raced = dt;
     if (countdown > -0.7) {
