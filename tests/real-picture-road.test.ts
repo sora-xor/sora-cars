@@ -196,3 +196,14 @@ test('road paint returns the lights toward the eye (glass beads) and keeps a sky
   assert.equal(shader.uniforms.soraRealPaintRetro.value, REAL_ROAD_DEFAULTS.paintRetro);
   assert.equal(shader.uniforms.soraRealPaintGlow.value, REAL_ROAD_DEFAULTS.paintGlow);
 });
+
+test('a real course makes no lane-ribbon materials, so none stays registered with the street pools', () => {
+  // The teardown finds a course's materials through the road; paint and yellow exist only with their ribbons.
+  const world = readFileSync('src/game/three/world.ts', 'utf8');
+  const legacy = world.indexOf("if (!isRealPicture()) {\n      const paint = new THREE.MeshStandardMaterial({ color: '#d7cebe', roughness: 0.89 });");
+  assert.ok(legacy > 0, 'paint made inside the legacy-ribbon branch');
+  assert.equal(count(world, "new THREE.MeshStandardMaterial({ color: '#d7cebe'"), 1);
+  assert.equal(count(world, "new THREE.MeshStandardMaterial({ color: '#c2a368'"), 1);
+  assert.ok(world.indexOf("for (const material of [paint, yellow]) { this.vehicleAmbient.decorate(material); this.streetPools.decorate(material); }") > legacy);
+  assert.ok(!world.includes('[ground, shoulder, paint, yellow]'));
+});
