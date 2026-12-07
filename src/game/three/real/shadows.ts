@@ -118,6 +118,12 @@ export function createStaticShadowCache(renderer: THREE.WebGLRenderer) {
   quad.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
   quad.frustumCulled = false; quad.matrixAutoUpdate = false;
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  // A restored WebGL context gives the caches new, empty textures (round 26 review 2 #1: read as depth 0, merged, they
+  // put the whole scene in the key's shadow until the light's frame moved): forgotten, each static light is due again.
+  // Only dropped: their GL objects went with the lost context (deleting them on the new one is an invalid operation).
+  const forget = () => targets.clear();
+  const canvas = renderer.domElement as HTMLCanvasElement | undefined;
+  canvas?.addEventListener?.('webglcontextrestored', forget);
 
   function target(light: THREE.Light): THREE.WebGLRenderTarget {
     const shadow = (light as CastingLight).shadow!, extents = shadow.getFrameExtents();
@@ -173,6 +179,7 @@ export function createStaticShadowCache(renderer: THREE.WebGLRenderer) {
       } finally { renderer.autoClear = autoClear; renderer.setRenderTarget(previous); }
     },
     dispose(): void {
+      canvas?.removeEventListener?.('webglcontextrestored', forget);
       for (const cache of targets.values()) { cache.depthTexture?.dispose(); cache.dispose(); }
       targets.clear(); quad.geometry.dispose(); merge.dispose();
     },

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { readFile } from 'node:fs/promises';
-import { isStaticCaster, isStaticShadowLight, markStaticCaster, markStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticCasterSignature,
-  staticShadowFrames } from '../src/game/three/real/shadows';
+import { createStaticShadowCache, isStaticCaster, isStaticShadowLight, markStaticCaster, markStaticShadowLight, REAL_STATIC_CASTER_LAYER,
+  staticCasterSignature, staticShadowFrames } from '../src/game/three/real/shadows';
 import { REAL_LATE_LAYER } from '../src/game/three/real/late';
 
 // Round 26 (PIPELINE): a static sun-shadow light's static casters are drawn into a cached map only when its snapped frame
@@ -49,6 +49,29 @@ test('a static light is drawn when its snapped frame moves, when its owner asks,
   assert.ok(frames.due(light, 0, false), 'no cached map of its size yet');
   assert.ok(frames.due(light, 1), 'the static casters shown changed');
   assert.equal(frames.due(light, 1), false);
+});
+
+test('a restored WebGL context drops the cached static maps, so each static light is drawn again (review 2 #1)', () => {
+  // The cache's targets come back from a context restore as new, empty textures: merged, they read as depth 0 (the
+  // whole scene in the key's shadow) until the light's frame moved. After the restore the light must be due at once.
+  const light = sun(); markStaticShadowLight(light); place(light, 0, 8);
+  const canvas = new EventTarget();
+  const cache = createStaticShadowCache({ domElement: canvas } as unknown as THREE.WebGLRenderer);
+  const frames = staticShadowFrames();
+  assert.ok(frames.due(light, 0, cache.has(light)), 'the first frame draws it');
+  cache.drawStatic([light], () => {});
+  light.shadow.needsUpdate = false;
+  assert.ok(cache.has(light));
+  assert.equal(frames.due(light, 0, cache.has(light)), false, 'cached: not drawn again while nothing moves');
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  canvas.dispatchEvent(new Event('webglcontextrestored'));
+  assert.equal(cache.has(light), false, 'the restored context holds no cached map');
+  assert.ok(frames.due(light, 0, cache.has(light)), 'so the light is drawn again at once');
+  cache.drawStatic([light], () => {});
+  assert.ok(cache.has(light));
+  cache.dispose();
+  canvas.dispatchEvent(new Event('webglcontextrestored')); // no listener left behind to act on a disposed cache
+  assert.equal(cache.has(light), false);
 });
 
 test('static casters keep their own layers; their signature follows what is shown and cast', () => {
