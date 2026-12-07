@@ -216,7 +216,10 @@ try {
     // The moving replay: the field drives from the scene's lap to `toLap` at `metresPerFrame` (60 Hz frames).
     window.__perfDrive = async (toLap, metresPerFrame, maxFrames) => {
       if (!track) throw new Error('--drive needs a street scene');
-      const distance = (toLap - scene.lap) * track.lengthMm / 1000, frames = Math.min(maxFrames, Math.max(1, Math.round(Math.abs(distance) / metresPerFrame)));
+      const distance = (toLap - scene.lap) * track.lengthMm / 1000;
+      // At most maxFrames: a longer drive goes faster (reported).
+      metresPerFrame = Math.max(metresPerFrame, Math.abs(distance) / maxFrames);
+      const frames = Math.max(1, Math.round(Math.abs(distance) / metresPerFrame));
       const records = [];
       let last = performance.now();
       for (let i = 0; i < frames; i++) {
@@ -237,7 +240,7 @@ try {
         const now = performance.now(); frame.interval = now - last; last = now;
       }
       for (let n = 0; n < 240 && pending.length; n++) { await raf(); poll(); }
-      return records;
+      return { records, kmh: metresPerFrame * 60 * 3.6, metres: Math.abs(distance) };
     };
     const census = world.scene.children.map(o => { let meshes = 0, tris = 0; o.traverse(m => { if (!m.isMesh && !m.isPoints) return; meshes++; const g = m.geometry; const n = g?.index ? g.index.count : g?.attributes?.position?.count ?? 0; tris += Math.floor(n / 3) * (m.isInstancedMesh ? m.count : m.isBatchedMesh ? 1 : 1); }); return { name: o.name || o.type, type: o.type, visible: o.visible, meshes, tris }; });
     return { art: window.__soraPixelArt?.grid?.() ?? null, timer: !!ext, period, census, real: window.__soraReal?.options?.() ?? null,
@@ -283,7 +286,8 @@ try {
   if (cfg.drive) {
     const [toLap, kmh] = cfg.drive.split(':').map(Number);
     if (pre) await page.evaluate(code => new Function('world', 'T', code)(window.__perfT.world, window.__perfT), pre);
-    const frames = await page.evaluate(([to, mpf]) => window.__perfDrive(to, mpf, 20000), [toLap, kmh / 3.6 / 60]);
+    const drive = await page.evaluate(([to, mpf]) => window.__perfDrive(to, mpf, 1500), [toLap, kmh / 3.6 / 60]);
+    const frames = drive.records;
     const pct = (v, q) => { const s = v.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : NaN; };
     const line = (label, list) => {
       const gpu = list.map(f => f.gpu), interval = list.slice(1).map(f => f.interval), cpu = list.map(f => f.cpu);
@@ -291,7 +295,7 @@ try {
       say(`${label.padEnd(26)} frames ${String(list.length).padStart(5)}  GPU median ${pct(gpu, .5).toFixed(2)} p95 ${pct(gpu, .95).toFixed(2)} max ${pct(gpu, 1).toFixed(2)} ms`
         + ` (${(100 * over).toFixed(1)}% over 16.7)  interval median ${pct(interval, .5).toFixed(1)} p95 ${pct(interval, .95).toFixed(1)} ms  CPU median ${pct(cpu, .5).toFixed(2)} p95 ${pct(cpu, .95).toFixed(2)} ms`);
     };
-    say(`# moving replay ${scene.lap} -> ${toLap} at ${kmh} km/h (${frames.length} frames at 60 Hz steps)`);
+    say(`# moving replay ${scene.lap} -> ${toLap}: ${drive.metres.toFixed(0)} m at ${drive.kmh.toFixed(0)} km/h (${frames.length} frames at 60 Hz steps; at most 1500)`);
     line('whole drive', frames);
     for (let k = 0; k < 3; k++) {
       const part = frames.slice(Math.floor(k * frames.length / 3), Math.floor((k + 1) * frames.length / 3));
