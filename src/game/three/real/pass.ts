@@ -835,6 +835,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       if (disposed) return;
       disposed = true;
       releaseAo();
+      census.release();
       carLayer.dispose();
       staticCache.dispose();
       grainTexture.dispose();
