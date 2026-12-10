@@ -124,3 +124,46 @@ of the road and outside the loop, pool hues).
 Tools: captures with `scripts/real-picture-shots.mjs`, costs with
 `scripts/real-picture-perf.mjs` (toggles `furnish`, `crowd`, `windowGlow` via `T.real('city', ...)`, the far towers via
 `T.hide(o => o.name === 'real-city-towers')`).
+
+### Round 27, second pass: daylight
+
+Every switch lives in `realCity` (real/city.ts); build-time ones rebuild with the city.
+
+- **Day glass** (glass shader, live `dayGlassGloss` 0.2): by day the pane leaves only a fifth of its reflection to the
+  pipeline's trace, the rest to its own environment (LIGHT's sky and the canyon's frontage, fresnel, both faces). The
+  trace's fallback for rays leaving the screen upward is darker than the sky, so by day every upper window was a dark
+  stamp. At night as before.
+- **Rooms and shops by day** (live `dayRooms` 1, `dayShops` 1.6): a room takes the daylight falling in from its window,
+  brighter for the first metres (the traced hit's depth) and fading to the back; blinds and curtains at the glass take
+  half the facade's light; most flats keep a lace curtain by day; 82 % of offices and lobbies have their fittings on; an
+  open shop's lamps light its goods. The fittings and shop lamps go in as indirect diffuse light times the scene's own
+  `irradiance + iblIrradiance`, so they follow LIGHT's sky (golden hour, cloud), not fixed numbers. The office floors'
+  after-hours zoning applies toward night only (city-glsl.ts `evening`).
+- **The openings' depth** (build-time marks, live drawing: `reveals` 1, `revealDepth` 0.14 m): panes built flush (a back
+  row's windows, a flank's grid, the shell's stray flank windows) carry `REAL_FLUSH_PANE` in their kind (geometry.ts;
+  real builds only) and the glass draws their soffit, jambs and sill as rendered plaster faces by parallax. Every pane
+  then takes its opening's shade: the sun only past the lintel and jambs (`rcSunIn`), the sky only where its reflected
+  ray leaves the opening, the soffit's shade where it does not (`rcSkyIn`). The frontage's and second row's flank windows
+  get sills (`flankSill`).
+- **The wall kit** (build time `wallKit` 1): air conditioners under two in five flats' upper windows and one in six
+  offices', on the second row as on the frontage (round 26: one in five, one in twelve, the frontage only). +2.8 % of the
+  city's built triangles over Tokyo.
+- **The wall's foot** (live `wallFoot` 1): the last 30 cm of a wall darker where it meets the pavement.
+- **Warm office floors** (live `warmFloors` 1): a late block's offices (the start's, Tokyo's towers) in the target's
+  colours: 62 % deep warm white behind amber-tinted slats, 20 % pale warm, the rest neutral or cool.
+- **Paper screens** (build-time marks `REAL_SHOJI_PANE`, live drawing, `shoji` 1): an inn's upper rooms (front and
+  flanks) and a town house's lattice or glazed upper windows show sliding paper panels on a 28 x 22 cm lattice inside
+  the glass, glowing with the room's lamp, one panel in four slid aside, four rooms in five lit toward night; pale paper
+  by day.
+- **Far towers by day** (live `skylineDay` 0.2): their lit floors at a fifth of the twilight level by day.
+- **Cost** (live `furnishPx` 12): an office's furniture only behind panes 12 px or more on their shorter side.
+- **Shop light colour** (buildings.ts `CityFixture.hue`, shop-light.ts `tradeLightColour`): every shop fixture carries
+  its trade's hue (`tradeHue`, the pools' colours); `tradeLightColour(hue, base, out)` tints a light's colour at the same
+  luminance. world.ts does not read it yet (LIGHT's file): the shop spots are listed from `nearestFixtures` and coloured
+  in real/light.ts from `frame.shopColour`.
+
+Paired GPU costs (M1 Ultra, 1080p, shared GPU): every live part at once (`all2`, with the furniture saving) -0.13 ms
+[-0.38, 0.29] at the night hero (tokyo:0:0.95, rain), +0.14 [-0.06, 0.35] by day (nara-1986:0:0.05), +0.14 [-0.06, 0.34]
+at Kyoto's dusk; `furnishPx` saves 0.06-0.19 ms at the hero; `shoji` -0.05 [-0.38, 0.27].
+
+Tests: the second-pass block of `tests/real-picture-city-r27.test.ts`.
