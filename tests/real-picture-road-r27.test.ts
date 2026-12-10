@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
  * Each case is a row of 512 samples 4 mm apart across the road (x) at a near pixel's footprint; the fragment writes the
  * slope's x and z as bytes (slope * 4 + .5).
  */
-type Case = { gloss: number; travel: [number, number]; along: number; footprint?: number; pockets?: number; motion?: number; time?: number };
+type Case = { gloss: number; travel: [number, number]; along: number; footprint?: number; pockets?: number; motion?: number; time?: number; tail?: number };
 
 async function slopes(cases: readonly Case[], expression = 'soraRealWaterSlope(vec3(0.), xz, caseFootprint, caseGloss)', rain = 0, dense = 1): Promise<Array<{ x: number[]; z: number[] }>> {
   const { REAL_GROUND_GLSL, realGroundNoise, realGroundUniforms } = await import('../src/game/three/real/road-glsl');
@@ -63,6 +63,7 @@ void main() {
         gl.uniform1f(gl.getUniformLocation(program, 'caseAlong'), c.along);
         gl.uniform1f(gl.getUniformLocation(program, 'caseFootprint'), c.footprint === undefined ? .02 : c.footprint);
         gl.uniform1f(gl.getUniformLocation(program, 'soraRealPocketGain'), c.pockets === undefined ? 1 : c.pockets);
+        if (c.tail !== undefined) gl.uniform1f(gl.getUniformLocation(program, 'soraRealPocketTail'), c.tail);
         gl.uniform1f(gl.getUniformLocation(program, 'soraRealMotion'), c.motion === undefined ? 1 : c.motion);
         gl.uniform2f(gl.getUniformLocation(program, 'soraRealTravel'), c.travel[0], c.travel[1]);
         gl.uniform1f(gl.getUniformLocation(program, 'soraRealTime'), c.time === undefined ? 0 : c.time);
@@ -252,7 +253,7 @@ test('on a soaked road a lamp goes through the lamp-wide lobe alone: GGX is not 
   const f = await asphaltFragment();
   const wrapper = f.slice(f.indexOf('void soraRealPaintDirect('), f.indexOf('void main() {'));
   // Where the pixel is all film the wrapper skips RE_Direct and adds three's diffuse (with its Fresnel share) itself.
-  assert.ok(wrapper.includes('bool filmOnly = soraRealFilmLobe >= 1.;'));
+  assert.ok(wrapper.includes('bool filmOnly = filmLobe >= 1.;'));
   assert.ok(wrapper.includes('if (!filmOnly) RE_Direct('));
   assert.ok(wrapper.includes('if (filmOnly) reflectedLight.directDiffuse += filmNL * directLight.color * BRDF_Lambert(material.diffuseContribution)'));
   // The lobe is short-tailed (Beckmann), softly capped at the lamp's mirror brightness, and has an A/B switch.
@@ -260,4 +261,69 @@ test('on a soaked road a lamp goes through the lamp-wide lobe alone: GGX is not 
   assert.ok(wrapper.includes('filmSpecular *= soraRealLampMirror * (1. - exp(-filmPeak / soraRealLampMirror)) / filmPeak;'));
   assert.ok(f.includes('soraRealFilmLobe = soraRealFilmLobeGain * max(sCover * sSoaked * (1. - sTops), sPool) * (1. - sMarked);'));
   assert.equal(REAL_ROAD_DEFAULTS.filmLobe, 1);
+});
+
+test('second pass: a tail of the pockets tilts far, so a light up the street lands on pockets all the way down the road', { timeout: 90_000 }, async () => {
+  const still: [number, number] = [0, 0];
+  const rows = (tail: number) => Array.from({ length: 8 }, (_, i) => ({ gloss: .93, travel: still, along: i * .31, tail }));
+  const steep = async (tail: number) => {
+    const out = await slopes(rows(tail));
+    const all = out.flatMap(row => row.x.map((x, i) => Math.hypot(x, row.z[i]!)));
+    return { share: all.filter(v => v > .12).length / all.length, median: all.sort((a, b) => a - b)[all.length >> 1]! };
+  };
+  const even = await steep(0), tailed = await steep(4);
+  // The first pass's even tilts stay under about .1 (tilt and dish together); the tail sends some cells
+  // well past it, the stone tops' wet faces, while most pockets keep within a few degrees of level.
+  assert.ok(even.share < .01, `even tilts: ${even.share} over .12`);
+  assert.ok(tailed.share > .03, `tailed tilts: ${tailed.share} over .12`);
+  assert.ok(Math.abs(tailed.median - even.median) < .015, `most pockets stay near level: median ${tailed.median} against ${even.median}`);
+});
+
+test('second pass: the sun keeps its long glare on the wet road; only lamps take the lamp-wide lobe', async () => {
+  const f = await asphaltFragment();
+  const wrapper = f.slice(f.indexOf('void soraRealPaintDirect('), f.indexOf('#define RE_Direct soraRealPaintDirect'));
+  // A directional light reaches RE_Direct with its own uniform's direction: compared exactly, it is told from a lamp.
+  assert.ok(f.includes('for (int i = 0; i < NUM_DIR_LIGHTS; i++) if (directionalLights[i].direction == direction) return true;'));
+  assert.ok(wrapper.includes('float filmLobe = soraRealSkyLight(directLight.direction) ? 0. : soraRealFilmLobe;'));
+  assert.ok(wrapper.includes('bool filmOnly = filmLobe >= 1.;'));
+  assert.ok(!wrapper.includes('mix(specularAdded, filmSpecular, soraRealFilmLobe)'), 'the lobe share is the per-light one');
+});
+
+test('second pass: the soaked road carries a sheen of the street through its rough share, with water\'s Fresnel', async () => {
+  const { realRoadOptions } = await import('../src/game/three/real/road');
+  const f = await asphaltFragment();
+  const at = f.indexOf('getIBLRadiance(geometryViewDir, geometryNormal, soraRealSheenRough)');
+  assert.ok(at > 0, 'the sheen reads the environment at the rough share\'s roughness');
+  // After the pipeline's gloss rule took the mirror's share of the environment away, so the sheen is not removed with it.
+  assert.ok(f.indexOf('reflectedLight.indirectSpecular *= 1.0 - soraRealGloss * soraRealSsrOn;') < at);
+  assert.ok(f.includes('soraRealSheenShare = max(sCover * sSoaked, sPool);'));
+  assert.ok(realRoadOptions().sheen > 0 && realRoadOptions().sheenRough > .1);
+});
+
+test('second pass: soaked pavements go dark and glossy, just under the pockets\' band (no pocket cost there)', async () => {
+  const { REAL_COVERS } = await import('../src/game/three/real/road');
+  for (const cover of [REAL_COVERS.kerb, REAL_COVERS.paving, REAL_COVERS.gutter]) {
+    const gloss = 1 - cover.wet;
+    // soraRealWaterSlope's soaked band (pockets) starts at .895: the flags' film stays a hair under it, and glossy.
+    assert.ok(gloss > .85 && gloss < .895, `${cover.key}: soaked gloss ${gloss}`);
+    assert.ok(cover.darken < .5, `${cover.key}: soaked flags keep ${cover.darken} of their albedo`);
+  }
+});
+
+test('second pass: the quality ladder drops the pockets next after the occlusion, at full scale, for shading and rays alike', async () => {
+  const { QUALITY_LADDER, rungCost } = await import('../src/game/three/real/scale');
+  const { setRealGroundSlope, setRealGroundRung } = await import('../src/game/three/real/ground-detail');
+  const { REAL_GROUND_GLSL, realGroundUniforms } = await import('../src/game/three/real/road-glsl');
+  const first = QUALITY_LADDER.findIndex(rung => rung.pockets === false);
+  assert.equal(first, 2);
+  assert.equal(QUALITY_LADDER[first]!.scale, 1);
+  assert.ok(QUALITY_LADDER.slice(first).every(rung => rung.pockets === false), 'no later rung brings them back');
+  assert.ok(rungCost(QUALITY_LADDER[first]!) < rungCost(QUALITY_LADDER[first - 1]!));
+  // The pipeline reports each rung; the ground's shared uniform (materials and reflection rays) follows.
+  setRealGroundSlope(REAL_GROUND_GLSL, realGroundUniforms);
+  setRealGroundRung(QUALITY_LADDER[first]!);
+  assert.equal(realGroundUniforms.soraRealPocketRung.value, 0);
+  setRealGroundRung(QUALITY_LADDER[0]!);
+  assert.equal(realGroundUniforms.soraRealPocketRung.value, 1);
+  assert.ok(REAL_GROUND_GLSL.includes('soraRealPocketGain * soraRealPocketRung'));
 });
