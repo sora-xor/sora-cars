@@ -136,6 +136,9 @@ RcFinish rcFinish(vec2 m, vec2 fw, float pattern, bool sheet, vec3 world, float 
  * level (0: unlit). Returns the radiance seen; `albedo` gets the lit albedo, which shows by day.
  */
 export const RC_ROOM_GLSL = /* glsl */ `
+// Round 27 (CITY): the last traced hit's depth behind the glass (m) and its lamp (a ceiling fitting's share), for the day's
+// light falling in from the window (realGlassShader).
+float rcHitZ = 0., rcHitLamp = 0.;
 vec4 rcRoomAtlas(vec2 cell, vec2 at, float lod) {
   // A back-wall cell of the 4 x 4 atlas, inside a small margin (the gutters are cut away by the build).
   // Rows counted from the atlas's top; the texture's v runs up (flipY), as \`at\` does (floor 0, ceiling 1).
@@ -347,7 +350,9 @@ vec3 rcRoom(vec3 o, vec3 d, vec2 dims, float seed, float kind, vec3 light, float
     }
   }
   if (office && rcOpt7.w > 0.) {
-    rcFurnish(o, d, dims, seed, x0, x1, y0, y1, D, aa, t, p, alb, fall, lamp);
+    // (Round 27, second pass, rcOpt11.z: realCity.furnishPx: the furniture only where the pane's shorter side spans that many pixels
+    // or more; under it the room reads as its walls, ceiling and fittings alone.)
+    if (min(dims.x, dims.y) > rcOpt11.z * mpp) rcFurnish(o, d, dims, seed, x0, x1, y0, y1, D, aa, t, p, alb, fall, lamp);
     // A night office reads by its fittings: its walls and furniture a little under round 26's, so the photographs and the
     // furniture show instead of a pale wash (the tubes as bright as before). After hours most floors keep only the
     // fittings over the desks still in use on: a lit stretch of the floor (2.5-7.5 m) and the rest in its shade, the
@@ -356,9 +361,12 @@ vec3 rcRoom(vec3 o, vec3 d, vec2 dims, float seed, float kind, vec3 light, float
     float fx = (floor((p.x + 10.) / 1.85) + .5) * 1.85 - 10.;
     float zone = h2 < .34 ? 1. : 1. - smoothstep(zoneW, zoneW + 2.5, abs(p.x - zoneC));
     float fittingOn = h2 < .34 ? 1. : step(abs(fx - zoneC), zoneW + .9);
-    if (t == ty && d.y > 0.) lamp *= fittingOn;
-    fall *= .72 * mix(.16, 1., zone);
+    // (Round 27, second pass: after hours only; by day the whole floor works, its fittings on.)
+    float evening = rcOpt9.y > 0. ? clamp(cityNight, 0., 1.) : 1.;
+    if (t == ty && d.y > 0.) lamp *= mix(1., fittingOn, evening);
+    fall *= mix(1., .72 * mix(.16, 1., zone), evening);
   }
+  rcHitZ = p.z; rcHitLamp = lamp;
   albedoOut = alb * fall;
   return alb * light * fall + light * lamp;
 }
