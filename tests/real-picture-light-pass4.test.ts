@@ -140,3 +140,19 @@ test('round 27 light pass 4: Aizu\'s real sky sets its sun ahead of the dusk str
   assert.equal(realSunAzimuth('kyoto-1986', world, -.006), world);
   assert.equal(realSunAzimuth(undefined, world, -.006), world);
 });
+
+test('round 27 light pass 4: the rainy city night\'s sky is a blue deck, its sodium glow kept low and out of the haze', () => {
+  const calls: string[] = [];
+  const sky = new RealSky({ domElement: {} } as unknown as THREE.WebGLRenderer);
+  recordingSky(sky, calls);
+  try {
+    const night = realLightFrame({ daylight: 0, sunElevation: -.3, night: 'city', weather: 1, golden: 0, dawn: 0, lampsOn: 1 });
+    sky.update(night, light, 1, false, 0);
+    // The deck blue (the owner's photograph: (28, 36, 45) at the zenith), the glow sodium.
+    assert.ok(night.overcast[2] > 3 * night.overcast[0], `deck ${night.overcast}`);
+    assert.ok(night.cityGlow[0] > 3 * night.cityGlow[2], `glow ${night.cityGlow}`);
+    // The haze the far street dissolves into: no redder than it is blue (pass 3's carried a lilac, R 1.4 times B).
+    const haze = sky.horizon(night);
+    assert.ok(haze[0] <= 1.1 * haze[2], `haze ${haze}`);
+  } finally { sky.dispose(); }
+});

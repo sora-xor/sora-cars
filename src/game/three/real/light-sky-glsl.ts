@@ -156,9 +156,9 @@ vec3 realSky(vec3 dir) {
   float wetDay = skyLayers.z * (1. - night);
   float body = mix(mix(1. + mix(.28, .7, wetDay) * (1. - 2. * bank), .5 + bank, night), 1., 1. - smoothstep(.02, mix(.25, .1, wetDay), eh));
   vec3 over = skyOvercast * cie * body;
-  // The city's light: a dome low over the horizon on a clear night; under cloud the whole deck's underside, rising into
-  // the lit haze over the far blocks (about five times the zenith's at the horizon).
-  vec3 glow = skyCityGlow * (exp(-eh / .1) * (1. - skyCloud) + skyCloud * (.4 + 1.6 * exp(-eh / .15)) * body);
+  // The city's light: a dome low over the horizon on a clear night; under cloud the deck's underside, rising into the lit
+  // haze over the far blocks (five times the zenith's at the horizon; at night 17 times: pass 4, the glow kept low).
+  vec3 glow = skyCityGlow * (exp(-eh / .1) * (1. - skyCloud) + skyCloud * (mix(.4, .1, night) + 1.6 * exp(-eh / .15)) * body);
   // Cloud cover up to about half is broken cloud over the clear sky (below); from there the deck closes over it.
   float deckShare = mix(skyCloud, smoothstep(.5, .95, skyCloud), skyBroken);
   vec3 sky = mix(clear, over, deckShare) + glow;
@@ -254,7 +254,9 @@ vec3 realSky(vec3 dir) {
       vec2 p = dir.xz * layer.x + skyDrift.xy * 1.8;
       float n = skyFbm(vec2(p.x * .55, p.y * .9), skyTexel(layer) * .9, 51.);
       float density = smoothstep(.56, .8, n) * scud * mix(.7, 1., wetDay) * smoothstep(0., mix(.12, .05, wetDay), eh);
-      vec3 colour = mix(over * .62, over * .8 + skyCityGlow * 2.2, night);
+      // At night lit by the city's glow near the horizon only (round 27 pass 4: lit by it to the zenith, the scud laid an
+      // orange-brown sheet over the deck).
+      vec3 colour = mix(over * .62, over * .9 + skyCityGlow * mix(2.2, .6, smoothstep(.02, .12, eh)), night);
       sky = mix(sky, colour, density);
     }
   }

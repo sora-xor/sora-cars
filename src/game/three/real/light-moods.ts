@@ -353,7 +353,11 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
     // a violet-blue deck lit from below in an orange-pink glow from the streets, bright enough to silhouette the roofs,
     // towers and wires (the mock-ups' rainy nights; the grey deck read as a black sky on the sheets). Pass 2: about
     // twice pass 1's (.04, .05, .092) and (.032, .022, .03); the sky band at 0:0.3 sRGB (51, 45, 53) to (80, 63, 73).
-    skyGain: 0, overcast: [0.055, 0.06, 0.12], cityGlow: [0.075, 0.042, 0.04],
+    // Pass 4: that read as a lilac sheet from horizon to zenith, its haze lifting the blacks. A blue deck (the owner's
+    // photograph's sky (28, 36, 45) at the zenith) and a sodium glow kept low (light-sky-glsl.ts: little of it over the
+    // deck's height at night; the scud lit by it only near the horizon; the haze half of it): the zenith at 0:0.3
+    // (69, 53, 69) to (26, 28, 43), the low sky over the far blocks (127, 95, 89) to (90, 70, 63).
+    skyGain: 0, overcast: [0.035, 0.06, 0.15], cityGlow: [0.05, 0.028, 0.01],
     // The air brought forward: about 80%, 57%, 19% through 50, 100, 200 m of street in the rain (haze x1.5, mist x1.6).
     fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 420, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     // The street is lit by its rooms, fronts and signs, the lamps its accents (m1b): more upper rooms lit (CITY's real

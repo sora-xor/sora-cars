@@ -579,7 +579,8 @@ void main() {
   horizon(frame: RealLightFrame, toward = false): Rgb {
     const { width } = SKY_LUT, column = toward ? 0 : width - 1, i = column * 4, up = (HAZE_ROW * width + column) * 4, d = this.lutData;
     // The glow at the horizon: the clear night's dome (1) or the lit haze under the deck (2), as the sky draws it.
-    const clear = Number.isFinite(this.lutElevation) ? 1 - frame.cloud : 0, glow = 1 + frame.cloud;
+    // (At night the haze takes half the deck's glow: round 27 pass 4, the whole of it carried a lilac over the far street.)
+    const clear = Number.isFinite(this.lutElevation) ? 1 - frame.cloud : 0, glow = (1 + frame.cloud) * (1 - .5 * frame.night);
     // Toward the set sun the haze takes the held band's orange (HOLD_BAND_TINT), as the sky behind it.
     const band = toward ? THREE.MathUtils.clamp(frame.skyHold / SKY_HOLD, 0, 1) : 0;
     return [0, 1, 2].map(c => ((d[i + c]! + d[up + c]!) * .5 * frame.skyGain * clear + frame.overcast[c]! * frame.cloud / 3 * 1.1
