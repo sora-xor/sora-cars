@@ -293,7 +293,7 @@ test('the real picture hangs the period\'s wall kit on more of the city (air con
   const base = layout(true).lots.find(lot => lot.row === 1 && !lot.style)!;
   const count = (picture: Picture, lot: PeriodLot) => buildIn(picture, lot).get('metal')?.getAttribute('position').count ?? 0;
   let more = 0;
-  for (const typology of ['office', 'zakkyo', 'mansion'] as const) for (const row of [1, 2]) {
+  for (const typology of ['office', 'zakkyo', 'mansion'] as const) for (const row of [1, 2] as const) {
     const lot = placed(base, { typology, row, storeys: 5 });
     const pixel = count('pixel', lot), real = count('real', lot);
     configureReal('city', { wallKit: 0 });
