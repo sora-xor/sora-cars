@@ -81,6 +81,7 @@ import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light'
 import { createRaceGovernor, type RaceGovernor } from './race-governor';
 import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realNatureTexturesLoading, setStreetSpecies, updateRealNature } from './real/nature-trees';
 import { GROUND_FROM, GroundCover } from './real/nature-ground';
+import { decorateRealFarAutumn } from './real/nature-farland';
 import { decorateRealWater } from './real/nature-water';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
@@ -1682,6 +1683,7 @@ export class RaceWorld {
       groundAt: (x, z) => { const h = slope?.heightAt(x, z); return h !== undefined && Number.isFinite(h) ? h : this.cityGround?.(x, z) ?? null; },
       clear: (x, z, radius, p) => this.periodCity.plantingClear(x, z, radius) && (!slope || slope.clearOfOtherLegs(x, z, p, GROUND_FROM)),
       cover: (p, side) => { const d = districts(p, side); return d === 'forest' ? 'wood' : ['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'].includes(d) ? 'open' : null; } } : null);
+    if (isRealPicture()) decorateRealFarAutumn(this.scene, this.momiji && !course.storySummer ? 1 : 0);
   }
 
   private prepareCityBlocks(): void {

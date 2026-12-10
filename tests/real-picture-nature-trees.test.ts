@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { buildStreetTree, CONIFER, createRealStreetTree, natureAtlasOf, natureMaterials, natureOptions, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, treeVariants, updateRealNature } from '../src/game/three/real/nature-trees';
+import { buildStreetTree, CONIFER, createRealStreetTree, forestTintShift, natureAtlasOf, natureForestFoliage, natureMaterials, natureOptions, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, realForestTemplates, treeVariants, updateRealNature } from '../src/game/three/real/nature-trees';
 import { setPicture } from '../src/game/three/graphics';
 import { realLeafCarpet } from '../src/game/three/real/nature-terrain';
 
@@ -161,9 +161,9 @@ function mapleCards(leaves: THREE.BufferGeometry): { column: number; shade: numb
 }
 
 test('trees: a maple is mostly its own colour, its variants differ, darker inside, in hand-sized clusters (critique 2 C6)', () => {
-  assert.equal(treeVariants('maple'), 3); assert.equal(treeVariants('keyaki'), 2);
+  assert.equal(treeVariants('maple'), 4); assert.equal(treeVariants('keyaki'), 2);
   const dominant: number[] = [];
-  for (const variant of [0, 1, 2]) {
+  for (const variant of [0, 1, 2, 3]) {
     const cards = mapleCards(buildStreetTree('maple', 6155 + variant * 37, 0, variant).leaves);
     assert.ok(cards.length >= 1300, `${cards.length} clusters`);
     assert.ok(cards.every(card => card.size < .3), 'clusters at most .58 m across');
@@ -179,9 +179,10 @@ test('trees: a maple is mostly its own colour, its variants differ, darker insid
     const bright = cards.filter(card => card.shade >= shades[cards.length - quartile]!), dark = cards.filter(card => card.shade <= shades[quartile]!);
     assert.ok(shades[0]! < .3 && shades[quartile]! < .6, `a dark inside (${shades[0]!.toFixed(2)}, ${shades[quartile]!.toFixed(2)})`);
     const share = (list: typeof cards) => list.filter(card => card.column === top).length / list.length;
-    assert.ok(share(bright) > share(dark), `variant ${variant}: shell ${share(bright).toFixed(2)} against inside ${share(dark).toFixed(2)}`);
+    // (A gold tree has no step further toward gold: all its cards are gold, its inside only darker.)
+    if (top < 3) assert.ok(share(bright) > share(dark), `variant ${variant}: shell ${share(bright).toFixed(2)} against inside ${share(dark).toFixed(2)}`);
   }
-  assert.deepEqual(dominant, [0, 1, 2], 'crimson, scarlet and orange trees');
+  assert.deepEqual(dominant, [0, 1, 2, 3], 'crimson, scarlet, orange and gold trees');
 });
 
 test('trees: a sugi is a full cone of drooping tufts round a dense core, solid against the sky at every level (round 27)', () => {
@@ -308,4 +309,19 @@ test('terrain: the real picture draws the banks\' leaf carpet at true size, the 
   // Each swap must find its line once in the whole terrain shader.
   assert.throws(() => realLeafCarpet(litter + litter), /carpet changed/);
   assert.throws(() => realLeafCarpet('float size = 1.;'), /carpet changed/);
+});
+
+test('trees: a hillside of forest maples is red, orange and gold tree by tree, not one crimson (round 27)', async () => {
+  // forest-mass.ts's autumn broadleaf tints, as it sets them (linear).
+  const source = await readFile(new URL('../src/game/three/forest-mass.ts', import.meta.url), 'utf8');
+  const autumn = /autumn: \{ broad: \[([^\]]+)\]/.exec(source)![1]!.match(/#[0-9a-f]{6}/g)!;
+  const shifts = autumn.map(hex => { const c = new THREE.Color(hex); return forestTintShift(c.r, c.g); });
+  assert.deepEqual([...new Set(shifts)].sort(), [0, 1, 2, 3], `${shifts.join(',')}: crimson, scarlet, orange and gold trees`);
+  // The forest's broadleaf templates take the tinted crown material; the sugi keep their own.
+  for (const [i, t] of realForestTemplates().entries()) {
+    const sugi = i >= 3 && i < 6;
+    assert.equal(t.materials.foliage === natureForestFoliage('mountain'), !sugi);
+    if (!sugi) assert.match(t.materials.foliage.customProgramCacheKey(), /-forest/);
+  }
+  assert.notEqual(natureForestFoliage('mountain'), natureMaterials('mountain').foliage, 'the street maples keep the plain one');
 });

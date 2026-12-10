@@ -8,6 +8,7 @@ import { updateRealWater } from './nature-water';
 import { updateRealTerrain } from './nature-terrain';
 import { decorateWorldGi, GI_EMITTERS, GI_SHOPS, shareWorldGiUniforms, WORLD_GI_GLSL, worldGi } from '../world-gi';
 import { updateRealLitter } from './nature-litter';
+import { updateRealFarAutumn } from './nature-farland';
 import { streetLampProfile } from '../street-pools';
 
 /**
@@ -386,11 +387,11 @@ function noise3(x: number, y: number, z: number, salt: number): number {
 }
 
 /**
- * The maple variants' own colours (the mountain atlas's maple cells: crimson, scarlet, orange, gold): a crimson, a scarlet
- * and an orange tree, so a row of maples varies tree to tree (each a step toward gold inside).
+ * The maple variants' own colours (the mountain atlas's maple cells: crimson, scarlet, orange, gold): a crimson, a scarlet,
+ * an orange and (round 27) a gold tree, so a row of maples varies tree to tree (each a step toward gold inside).
  */
-const MAPLE_BASE = [0, 1, 2] as const;
-/** The number of template variants of a species (maples have three colours; the others two shapes). */
+const MAPLE_BASE = [0, 1, 2, 3] as const;
+/** The number of template variants of a species (maples have four colours; the others two shapes). */
 export function treeVariants(species: TreeKind): number { return species === 'maple' ? MAPLE_BASE.length : 2; }
 
 /**
@@ -1045,6 +1046,51 @@ void natureSpotInfo( const in SpotLight spot, const in vec3 position, out Incide
 
 type NatureMaterials = { foliage: THREE.MeshStandardMaterial; bark: THREE.MeshStandardMaterial; depth: THREE.MeshDepthMaterial; barkDepth: THREE.MeshDepthMaterial };
 const shared = new Map<NatureAtlas, NatureMaterials>();
+const forestShared = new Map<NatureAtlas, THREE.MeshStandardMaterial>();
+
+/** The crown material of forest-mass.ts's instanced trees: the atlas's own, taking each tree's tint (FOREST_TINT_GLSL). */
+export function natureForestFoliage(atlas: NatureAtlas): THREE.MeshStandardMaterial {
+  natureMaterials(atlas);
+  return forestShared.get(atlas)!;
+}
+
+/**
+ * Round 27: forest-mass.ts gives each tree a tint (linear), from its season's list: for autumn crimson, vermilion,
+ * orange, gold, a russet brown and a late olive. The real picture's forest maples are one template (variant 0, a
+ * crimson tree with a scarlet inside), so each tree's cards move along the mountain atlas's maple row by its tint's
+ * green over red: crimson stays, vermilion and russet a step (scarlet), orange two, gold and olive to the gold cell,
+ * the inside a step further where it can go; the russet and olive are darker. A hillside of maples is then red, orange
+ * and gold tree by tree, among its dark sugi, instead of one crimson. Other rows (the oak's leaves) are untouched.
+ */
+export const FOREST_TINT_STEPS = [.11, .2, .35] as const;
+/** The maple cells a forest tint (linear red and green) moves by: 0 (crimson) to 3 (gold). */
+export function forestTintShift(red: number, green: number): number {
+  const ratio = green / Math.max(red, 1e-3);
+  return FOREST_TINT_STEPS.filter(step => ratio >= step).length;
+}
+const FOREST_TINT_PARS_GLSL = /* glsl */ `
+#ifdef NATURE_FOREST_TINT
+  attribute vec3 forestTint;
+#endif`;
+const FOREST_TINT_GLSL = /* glsl */ `
+#ifdef NATURE_FOREST_TINT
+  {
+    float natureRatio = forestTint.g / max(forestTint.r, 1e-3);
+    float natureShift = step(${FOREST_TINT_STEPS[0]}, natureRatio) + step(${FOREST_TINT_STEPS[1]}, natureRatio) + step(${FOREST_TINT_STEPS[2]}, natureRatio);
+    // A card's corners all lie in its cell (the row is .5-.75 in v; a cell a quarter across): its column from its middle.
+    if (uv.y > .5 && uv.y < .75 && natureShift > 0.) {
+      float natureColumn = floor(clamp(uv.x * 4., 0., 3.999));
+      float natureMove = (min(natureColumn + natureShift, 3.) - natureColumn) * .25;
+      #ifdef USE_MAP
+        vMapUv.x += natureMove;
+      #endif
+      #ifdef USE_NORMALMAP
+        vNormalMapUv.x += natureMove;
+      #endif
+      vColor.rgb *= mix(.62, 1., smoothstep(.08, .25, max(forestTint.r, forestTint.g)));
+    }
+  }
+#endif`;
 let barkShared: { bark: THREE.MeshStandardMaterial; barkDepth: THREE.MeshDepthMaterial } | null = null;
 
 /** Atlas images still downloading (round 27: the world waits for them before it warms its shaders and captures the
@@ -1098,7 +1144,8 @@ export function natureMaterials(atlas: NatureAtlas = 'street'): NatureMaterials 
     shader.fragmentShader = shader.fragmentShader.replace('void main() {', `${WORLD_GI_GLSL}\nvoid main() {`);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nattribute vec4 natureCrown;\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;\nvarying float vNatureDeep;`)
-      .replace('void main() {', `${WORLD_GI_GLSL}\n${SPILL_GLSL}\nvoid main() {`)
+      .replace('void main() {', `${WORLD_GI_GLSL}\n${SPILL_GLSL}\n${FOREST_TINT_PARS_GLSL}\nvoid main() {`)
+      .replace('#include <color_vertex>', `#include <color_vertex>\n${FOREST_TINT_GLSL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WIND_GLSL}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
   {
@@ -1233,8 +1280,18 @@ ${WORLD_GLSL}
 #include <opaque_fragment>`);
   };
   foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v14`;
+  // Round 27: forest-mass.ts's crowns, each tree its own tint (FOREST_TINT_GLSL): the same material with the tint on.
+  const forestFoliage = foliage.clone(), leafCompile = foliage.onBeforeCompile;
+  forestFoliage.name = `${foliage.name}-forest`;
+  forestFoliage.onBeforeCompile = function (shader, renderer) {
+    leafCompile.call(this, shader, renderer);
+    shader.defines = { ...shader.defines, NATURE_FOREST_TINT: '' };
+  };
+  forestFoliage.customProgramCacheKey = () => `r26-${atlas}-crown-v14-forest`;
+  forestShared.set(atlas, forestFoliage);
   // The real picture's gloss channel (PIPELINE's helper): wet leaves are a little glossy, never a mirror.
   decorateRealGloss(foliage, '.12 * natureWet * natureWetSheen');
+  decorateRealGloss(forestFoliage, '.12 * natureWet * natureWetSheen');
 
   if (!barkShared) barkShared = barkMaterials(loadTexture('bark-street-color.webp', true, true), loadTexture('bark-street-normal.webp', false, true));
   // Shadows: the same wind and the same coverage-preserving cutoff as the colour pass.
@@ -1564,6 +1621,8 @@ export function createRealForestTree(seed: number): THREE.Group {
 export function createRealFloweringTree(seed: number): THREE.Group {
   const group = createRealStreetTree(seed, ['sakura', 'maple', 'cherry'], .78, false);
   for (const child of group.children) if (child.userData.streetSpecies === 'cherry') child.scale.setScalar(.62);
+  // Round 27: the maples a size up (with their wider crowns, the near ones reach over the road as in the repaints).
+  for (const child of group.children) if (child.userData.streetSpecies === 'maple') child.scale.setScalar(.78 * 1.12);
   return group;
 }
 
@@ -1588,7 +1647,8 @@ export function realForestTemplates(): { bark: THREE.BufferGeometry; leaves: THR
   return (['oak', 'sugi', 'maple'] as const).flatMap(kind => ([0, 1, 2] as const).map(level => {
     const t = template(kind, 0, level);
     // Each kind's own atlas (round 27: the sugi's tufts are on the conifer atlas).
-    return { bark: t.bark.clone(), leaves: t.leaves.clone(), materials: natureMaterials(ATLAS_OF[kind]) };
+    const materials = natureMaterials(ATLAS_OF[kind]);
+    return { bark: t.bark.clone(), leaves: t.leaves.clone(), materials: kind === 'sugi' ? materials : { ...materials, foliage: natureForestFoliage(ATLAS_OF[kind]) } };
   }));
 }
 
@@ -1722,7 +1782,7 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   const live = realLight.frame > 0 && realLight.frame !== lightSeen;
   lightSeen = realLight.frame;
   if (live) { colour = realLight.lamps.colour; level = realLight.lamps.intensity / NATURE_LAMP_CD; wet = Math.max(realLight.wet, realLight.rain); }
-  updateRealWater(); updateRealTerrain(); updateRealLitter();
+  updateRealWater(); updateRealTerrain(); updateRealLitter(); updateRealFarAutumn();
   u.natureTime.value = time; u.natureWind.value = o.wind!; u.natureWet.value = THREE.MathUtils.clamp(wet, 0, 1);
   u.natureTranslucency.value = o.translucency!; u.natureCrownDark.value = o.crownDark!; u.natureWetSheen.value = o.wetSheen!;
   u.natureCutoff.value = o.leafCutoff!; u.natureCardEdge.value = THREE.MathUtils.clamp(o.cardEdge!, 0, 1); u.natureSpotShare.value = o.spotShare!; u.natureAmbient.value = o.ambient!;
