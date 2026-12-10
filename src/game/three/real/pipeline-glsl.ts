@@ -386,7 +386,7 @@ void main() {
   float cosine = clamp(dot(normal, -view), 0.0, 1.0);
   float fresnel = 0.02 + 0.98 * pow(1.0 - cosine, 5.0);
   float roughness = 1.0 - gloss;
-  vec3 fallback = environment(worldPosition, toWorld * ray, roughness);
+  vec3 fallback = environment(worldPosition, toWorld * ray, max(roughness, soraRealGroundMissRoughness(gloss)));
 
   // March the ray in screen space (perspective-correct depth), clipped to the near plane and to the screen.
   float near = rayProjection[3][2] / (rayProjection[2][2] - 1.0);
@@ -525,6 +525,7 @@ uniform float focalPx;
 uniform vec2 gatherRoughness;
 uniform float reflections;
 uniform float stretch;
+uniform vec2 soakedTail;    // ROAD (ground-detail.ts realSoakedTail): the soaked film's long columns, gain and ceiling
 uniform float maxDistance;
 uniform int debugView;
 uniform sampler2D aoDebug;      // debug 5: the world's ambient occlusion (r), x aoDebugScale (1 / the frame's exposure)
@@ -576,6 +577,15 @@ void main() {
     vec4 b = levelAt(lo + 1, vUv);
     vec3 ra = a.rgb / max(a.a, 1e-3), rb = b.rgb / max(b.a, 1e-3);
     if (debugView == 0 || debugView == 2) colour += reflections * gloss * mix(ra, rb, fract(level));
+    // ROAD: a soaked film (gloss .9-.97) also draws every light's reflection down the road through the longest level, a
+    // column under each window and sign; softly capped, so the lamps and lenses (their columns are the road's and the
+    // cars' own, analytic) add only a faint glow to theirs.
+    float soaked = soakedTail.x * smoothstep(0.895, 0.905, gloss) * (1.0 - smoothstep(0.97, 0.975, gloss));
+    if (soaked > 0.0 && (debugView == 0 || debugView == 2)) {
+      vec4 t = levelAt(${levels}, vUv);
+      vec3 rt = t.rgb / max(t.a, 1e-3);
+      colour += reflections * gloss * soaked * rt / (1.0 + dot(rt, vec3(0.2126, 0.7152, 0.0722)) / soakedTail.y);
+    }
   }
   // Debug 4: ownership: red = the trace's lamp share (streaks blended by DST_ALPHA give way), green = gloss.
   if (debugView == 4) colour = vec3(carShare, gloss, 0.0) * 0.5;

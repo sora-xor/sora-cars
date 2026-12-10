@@ -172,6 +172,19 @@ Sheets (BEFORE | AFTER | TARGET) under `output/r27/road/` (`item1/`, `item3/`, `
   - Quality ladder: `scale.ts` rung 2 (full scale, after the occlusion) and every later rung set `pockets: false`;
     pass.ts reports each rung to `setRealGroundRung` (ground-detail.ts), which sets `soraRealPocketRung` for the
     materials and the reflection rays at once.
+- **Third pass** (sheets under `output/r27/road/p3/`):
+  - Long columns: PIPELINE's reflection composite adds, on soaked receivers only (gloss .9-.97), the stretch
+    pyramid's longest level (about 64 trace rows), softly capped in luminance (`soakedTailCap` .5) so lamps and car
+    lenses, whose columns are analytic (the road's lobe, CARS's streaks), add only a faint glow; the ownership alpha is
+    untouched. Gain `soakedTail` 2, through `realSoakedTail` (ground-detail.ts), bound in pass.ts.
+  - A soaked receiver's missed ray reads the environment at least `missRough` (.15) rough
+    (`soraRealGroundMissRoughness`, part of the ground-detail contract; the flat default returns 0).
+  - Lines touched in PIPELINE's files: pipeline-glsl.ts (the reflection fallback line, the `soakedTail` uniform, the
+    composite's soaked block after its reflection line); pass.ts (the ground-detail import, `soakedTail: realSoakedTail`
+    in the composite's uniforms).
+  - Pocket cost: the reflection rays take one octave (`soraRealPocketsRay`, the nearest), the material cross-fades
+    over a fifth of each doubling.
+  - `oneWay` (1): the Second Irohazaka's one-way paint as a live option.
 - Debug: `debugGloss` 2 the water bands (red pockets, green standing water, blue tops), 3 lamps' specular, 4 environment
   specular, 5 lamps' diffuse, 6 the slope.
 - Tests: `tests/real-picture-road-r27.test.ts` (GPU runs of the pockets and the rings through REAL_GROUND_GLSL in
@@ -202,7 +215,8 @@ as a false colour), `paintRetro` (3) and
 of a 60 Hz frame; 0 ignores the travel, the A/B's before); `wetAlbedo` (.21), `dense` (1, 0-1), `glints` (1: the tops' and the ridges', 0
 skips the second facet fetch) and `ridges` (3: a ring's ridge against a glinting top; 1 barely showed, 6 read as
 glitter). Round 27: `pockets` (1), `pocketTail` (4), `lampMirror` (6), `filmLobe` (1, 0-1), `sheen` (2), `sheenRough`
-(.3), `sheenCap` (.05); `debugGloss` 2-6 (above).
+(.3), `sheenCap` (.05), `soakedTail` (2), `soakedTailCap` (.5), `missRough` (.15), `oneWay` (1); `debugGloss` 2-6
+(above).
 
 ## Contracts
 

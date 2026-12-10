@@ -90,6 +90,8 @@ export const realGroundUniforms = {
   soraRealPocketTail: { value: 4 },
   /** The quality ladder's say (ground-detail.ts setRealGroundRung): 0 on the rungs that drop the pockets. */
   soraRealPocketRung: { value: 1 },
+  /** A soaked film's missed reflection rays read the environment at least this rough (option missRough). */
+  soraRealMissRough: { value: .15 },
   /** The camera's travel over the ground per 30 Hz simulation tick (m, world XZ): the very uniform world.ts sets. */
   soraRealTravel: pavingUniforms.soraPavingTravel,
   soraRealMotion: { value: 1 },
@@ -118,6 +120,7 @@ uniform float soraRealDenseGain;
 uniform float soraRealPocketGain;
 uniform float soraRealPocketTail;
 uniform float soraRealPocketRung;
+uniform float soraRealMissRough;
 uniform vec2 soraRealTravel;
 uniform float soraRealMotion;
 
@@ -373,7 +376,7 @@ vec3 soraRealPockets(vec2 xz, float footprint, vec2 travel, out float lost) {
   vec2 axis = moving > 0. ? travel / moving : vec2(1., 0.);
   float stretchA = min(1. + 2. * moving / c0, 32.), stretchB = min(1. + moving / c0, 32.);
   // The two octaves cross-fade over the middle third of each doubling only (w): elsewhere one is computed, not both.
-  float w = smoothstep(.33, .67, t);
+  float w = smoothstep(.4, .6, t);
   vec3 a = w < 1. ? soraRGPocketOctave(xz, c0, k * 7.13, axis, stretchA) : vec3(0., 0., 1.);
   vec3 b = w > 0. ? soraRGPocketOctave(xz, 2. * c0, (k + 1.) * 7.13, axis, stretchB) : vec3(0.);
   float keepA = 1. - smoothstep(.5, 1., moving / (c0 * stretchA)), keepB = 1. - smoothstep(.5, 1., moving / (2. * c0 * stretchB));
@@ -388,6 +391,21 @@ vec3 soraRealPockets(vec2 xz, float footprint, vec2 travel, out float lost) {
 }
 
 vec3 soraRealPockets(vec2 xz, float footprint, vec2 travel) { float lost; return soraRealPockets(xz, footprint, travel, lost); }
+
+/**
+ * The reflection rays' pockets: the octave nearest the pixel's own (no cross-fade: one cell search, not up to two), the
+ * same cells, tilts and travel stretch as the material's (soraRealPockets), so a ray bends as the shading tilts.
+ */
+vec2 soraRealPocketsRay(vec2 xz, float footprint, vec2 travel) {
+  float lod = log2(max(footprint * 3., ${POCKET_CELL}) / ${POCKET_CELL}), k = floor(lod + .5);
+  float gain = (1. - smoothstep(5., 6., lod)) * soraRealPocketGain * soraRealPocketRung;
+  if (gain <= 0.) return vec2(0.);
+  float c = ${POCKET_CELL} * exp2(k), moving = length(travel);
+  vec2 axis = moving > 0. ? travel / moving : vec2(1., 0.);
+  float stretch = min(1. + 2. * moving / c, 32.);
+  float keep = 1. - smoothstep(.5, 1., moving / (c * stretch));
+  return soraRGPocketOctave(xz, c, k * 7.13, axis, stretch).xy * keep * gain;
+}
 
 /**
  * The slope a wet surface gives its reflections (world XZ), from its rings (soraRealRipples at the same place and
@@ -405,7 +423,16 @@ vec2 soraRealWaterSlope(vec3 rings, vec3 pockets, vec2 xz, float footprint, floa
 }
 
 vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss) {
-  return soraRealWaterSlope(rings, gloss > .895 && gloss < .975 ? soraRealPockets(xz, footprint, soraRGTravel()) : vec3(0.), xz, footprint, gloss);
+  return soraRealWaterSlope(rings, gloss > .895 && gloss < .975 ? vec3(soraRealPocketsRay(xz, footprint, soraRGTravel()), 0.) : vec3(0.), xz, footprint, gloss);
+}
+
+/**
+ * PIPELINE's miss rule (ground-detail.ts): a soaked film's ray that finds nothing on screen takes the lit street's
+ * environment blurred to this roughness (its lamps, lit floors and the sky's glow over the frame), not the one dark
+ * texel its mirror direction lands on; standing water and thinner films keep their own roughness.
+ */
+float soraRealGroundMissRoughness(float gloss) {
+  return soraRealMissRough * smoothstep(.895, .905, gloss) * (1. - smoothstep(.97, .975, gloss));
 }
 
 /** PIPELINE's form: the slope at a world position, its footprint (metres per pixel) and the gloss read back. */

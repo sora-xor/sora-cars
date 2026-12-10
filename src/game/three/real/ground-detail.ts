@@ -1,4 +1,4 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 
 /**
  * Detail normals for the real picture's reflection rays, supplied by the ground's owner (ROAD), with no extra G-buffer.
@@ -14,7 +14,7 @@ import type * as THREE from 'three';
  */
 export interface GroundSlope { glsl: string; uniforms: Record<string, THREE.IUniform> ; version: number }
 
-const FLAT = 'vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) { return vec2(0.0); }';
+const FLAT = 'vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) { return vec2(0.0); }\nfloat soraRealGroundMissRoughness(float gloss) { return 0.0; }';
 const slope: GroundSlope = { glsl: FLAT, uniforms: {}, version: 0 };
 
 export function setRealGroundSlope(glsl: string, uniforms: Record<string, THREE.IUniform> = {}): void {
@@ -32,6 +32,13 @@ export function setRealGroundRung(rung: { readonly pockets?: false }): void {
   const uniform = slope.uniforms.soraRealPocketRung;
   if (uniform) uniform.value = rung.pockets === false ? 0 : 1;
 }
+
+/**
+ * The soaked film's long columns in the reflection composite (x gain, y soft ceiling in scene-linear luminance), set by
+ * ROAD's options; 0 gain draws none. Its GLSL must also define `float soraRealGroundMissRoughness(float gloss)`: the
+ * least roughness a missed ray's environment lookup takes for a receiver of this gloss (the lit street, blurred).
+ */
+export const realSoakedTail: THREE.IUniform<THREE.Vector2> = { value: new THREE.Vector2(2, .5) };
 
 /** The registered ground slope (flat until ROAD registers). */
 export function realGroundSlope(): Readonly<GroundSlope> { return slope; }
