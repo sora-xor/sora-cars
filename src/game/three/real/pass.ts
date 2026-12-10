@@ -13,7 +13,7 @@ import { createFrameTimer } from './frame-timer';
 import { createBoxedSignature, createStaticShadowCache, holdBackStaticCasters, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, restoreStaticCasters, staticShadowFrames } from './shadows';
 import { realThinWire } from './thin-wires';
 import { realOptions } from './options';
-import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
+import { createScaleController, haltonJitter, QUALITY_LADDER, realQualityRung, rungCost, type QualityRung } from './scale';
 import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, shadowUnlit } from './pass-math';
 import {
   BLOOM_DOWN_FRAGMENT, composeFragment, outputFragment, reflectComposeFragment, reflectFragment,
@@ -315,7 +315,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   function updateScale(): number {
     const cap = worldCap(outputWidth, outputHeight);
     if (pipelineOptions.scale > 0) {
-      lastFrameAt = -1; rung = QUALITY_LADDER[0]!; setRealGroundRung(rung); setParkedRung(rung);
+      lastFrameAt = -1; rung = QUALITY_LADDER[0]!; setRealGroundRung(rung); setParkedRung(rung); realQualityRung.current = rung;
       return THREE.MathUtils.clamp(Math.min(pipelineOptions.scale, cap), 0.25, 1);
     }
     const now = performance.now();
@@ -324,7 +324,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     // interval.
     if (timed ? fresh !== null : lastFrameAt >= 0) {
       controller.update(lastFrameAt >= 0 ? now - lastFrameAt : 0, timed ? fresh : null);
-      rung = QUALITY_LADDER[controller.index]!; setRealGroundRung(rung); setParkedRung(rung);
+      rung = QUALITY_LADDER[controller.index]!; setRealGroundRung(rung); setParkedRung(rung); realQualityRung.current = rung;
     }
     lastFrameAt = now;
     return THREE.MathUtils.clamp(rung.scale * cap, 0.25, 1);
@@ -336,7 +336,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
    * world prepares once per course and fleet, and `resize` returns early at the same size. A cut keeps the rung.
    */
   function restartScale() {
-    controller.reset(); rung = QUALITY_LADDER[0]!; setRealGroundRung(rung); setParkedRung(rung); lastFrameAt = -1; frameTimer.discard();
+    controller.reset(); rung = QUALITY_LADDER[0]!; setRealGroundRung(rung); setParkedRung(rung); realQualityRung.current = rung;
+    lastFrameAt = -1; frameTimer.discard();
   }
 
   let outputWidth = 0, outputHeight = 0, frame = 0, disposed = false, compiling = false;

@@ -73,7 +73,8 @@ test('scale controller (GPU timer): steps down under sustained load at once, up 
   assert.equal(c.scale, 0.9, '13.5 ms at .9 predicts ~16 ms at 1.0: over the headroom, stay');
   feed(30, 9);
   assert.equal(c.scale, 1, 'plenty of headroom: back up');
-  feed(400, 40);
+  // A GPU at 40 ms at full scale whose time follows the scale (the default costs: three quarters with the pixels).
+  for (let i = 0; i < 400; i++) { const gpu = 40 * (0.25 + 0.75 * c.scale ** 2); c.update(Math.max(16.7, gpu), gpu); }
   assert.equal(c.scale, 0.5, 'never below the last step');
   c.reset();
   assert.equal(c.scale, 1);
@@ -115,6 +116,35 @@ test('fifth pass: a GPU time longer than its frame\'s interval is not the GPU\'s
   assert.equal(d.index, 1);
 });
 
+test('sixth pass: a step that does not lower the measured cost by half its predicted saving goes back up and holds', () => {
+  // Round 27 sixth pass, Irohazaka 0:0.3 on the M1 Ultra: frames bound by the CPU at 20 ms walked the ladder down to
+  // half the world's resolution and stayed at 20.7 ms p50: no rung lowered the cost. Now a step whose saving is under
+  // half its prediction goes back up and holds there, then tries again after a wait that doubles each time.
+  const costs = QUALITY_LADDER.map(rung => rungCost(rung));
+  const options = { steps: QUALITY_LADDER.map(rung => rung.scale), costs, downFrames: 4, upFrames: 10 };
+  const c = createScaleController(options);
+  let lowest = 0, tries = 0;
+  for (let i = 0; i < 3000; i++) {
+    const before = c.index;
+    c.update(20, null);
+    lowest = Math.max(lowest, c.index);
+    if (c.index === 2 && before !== 2) tries++;
+  }
+  assert.ok(lowest <= 2, `the world's scale never drops for nothing (lowest rung ${lowest})`);
+  assert.equal(c.index, 1, 'back on the rung before the step that saved nothing');
+  assert.ok(tries >= 2 && tries <= 4, `it tries again, less and less often (${tries} tries in 3000 frames)`);
+  // A small step (rung 1: the parked cars and half the leaves, a CPU saving a GPU timer cannot see) is never judged.
+  assert.ok(QUALITY_LADDER[1]!.scale === 1 && QUALITY_LADDER[1]!.parked === false);
+  // Steps that save what they predict go on until the frame fits.
+  const d = createScaleController(options);
+  for (let i = 0; i < 400; i++) d.update(20 * costs[d.index]! / costs[0]!, null);
+  assert.equal(d.index, 3, 'down to the first rung that fits the budget, and no further');
+  // With a GPU timer as well.
+  const g = createScaleController(options);
+  for (let i = 0; i < 3000; i++) g.update(20, 19.5);
+  assert.equal(g.index, 1);
+});
+
 test('reflection shader: three\'s cube-UV chunk and the ground slope stay separate lines; the slope takes the gloss', () => {
   const source = reflectFragment(realGroundSlope().glsl);
   for (const line of source.split('\n')) assert.ok(!/#\s*(endif|else)[^\s/]/.test(line), `directive glued to code: ${line}`);
@@ -124,21 +154,24 @@ test('reflection shader: three\'s cube-UV chunk and the ground slope stay separa
 
 test('quality ladder: full frame first, cost falls on every rung, reflections off last; the controller walks it both ways', () => {
   assert.deepEqual(QUALITY_LADDER[0], { scale: 1, ssrSteps: 28, ao: true });
-  // Round 27: the ambient occlusion is the first thing the ladder drops, at full world scale; no later rung has it.
-  assert.deepEqual(QUALITY_LADDER[1], { scale: 1, ssrSteps: 28, ao: false, parked: false });
-  assert.ok(QUALITY_LADDER.slice(1).every(rung => !rung.ao));
+  // Round 27 sixth pass: the CPU losses first (the parked cars, half the leaves), then the occlusion and the pockets at
+  // full world scale; no later rung brings any back.
+  assert.deepEqual(QUALITY_LADDER[1], { scale: 1, ssrSteps: 28, ao: true, parked: false, leaves: false });
+  assert.deepEqual(QUALITY_LADDER[2], { scale: 1, ssrSteps: 28, ao: false, pockets: false, parked: false, leaves: false });
+  assert.ok(QUALITY_LADDER.slice(2).every(rung => !rung.ao && rung.pockets === false && rung.parked === false && rung.leaves === false));
   assert.equal(rungCost(QUALITY_LADDER[0]!), 1);
   const costs = QUALITY_LADDER.map(rung => rungCost(rung));
   for (let i = 1; i < costs.length; i++) assert.ok(costs[i]! < costs[i - 1]!, `rung ${i} is cheaper than rung ${i - 1}`);
   assert.equal(QUALITY_LADDER.at(-1)!.ssrSteps, 0);
   const c = createScaleController({ steps: QUALITY_LADDER.map(rung => rung.scale), costs, downFrames: 4, upFrames: 10 });
-  for (let i = 0; i < 400; i++) c.update(60, 60);
+  // A GPU far over budget whose time follows the rungs (each step saves what it predicts).
+  for (let i = 0; i < 400; i++) c.update(60 * costs[c.index]!, 60 * costs[c.index]!);
   assert.equal(c.index, QUALITY_LADDER.length - 1, 'a GPU far over budget ends with the reflections off');
   // At the last rung the scale does not change going up one rung; the costs still predict the reflections' price.
   const last = costs.at(-1)!, previous = costs.at(-2)!;
-  for (let i = 0; i < 30; i++) c.update(16.7, 0.8 * 16.67 * 0.82 * last / previous);
+  for (let i = 0; i < 30 && c.index === QUALITY_LADDER.length - 1; i++) c.update(16.7, 0.8 * 16.67 * 0.82 * last / previous);
   assert.equal(c.index, QUALITY_LADDER.length - 2, 'headroom for the reflections: they come back');
-  for (let i = 0; i < 30; i++) c.update(16.7, 16.67 * 0.82 * (costs.at(-2)! / costs.at(-3)!) * 1.05);
+  for (let i = 0; i < 60; i++) c.update(16.7, 16.67 * 0.82 * (costs.at(-2)! / costs.at(-3)!) * 1.05);
   assert.equal(c.index, QUALITY_LADDER.length - 2, 'not enough headroom for the next rung: stay');
 });
 

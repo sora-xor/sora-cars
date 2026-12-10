@@ -136,29 +136,38 @@ context drops the timer until the restored one, frame intervals meanwhile, revie
 (Safari). The ladder's job is holding a 60 Hz frame: 8 ms is the
 full-quality design target on the M4 Max, not a downshift threshold, so the thresholds below stay. Automated browsers (`navigator.webdriver`: captures, the perf harness) keep `scale: 1`.
 
-| Rung | World scale (linear, within the 1080p cap) | Reflection steps | Ambient occlusion | Soaked film's pockets (ROAD) | Modelled cost |
-|---|---|---|---|---|---|
-| 1 | 1.0 | 28 | on | on | 1.00 |
-| 2 | 1.0 | 28 | off | on | 0.96 |
-| 3 | 1.0 | 28 | off | off | 0.93 |
-| 4 | 0.9 | 28 | off | off | 0.82 |
-| 5 | 0.8 | 24 | off | off | 0.71 |
-| 6 | 0.7 | 20 | off | off | 0.61 |
-| 7 | 0.6 | 16 | off | off | 0.52 |
-| 8 | 0.5 | 12 | off | off | 0.45 |
-| 9 | 0.5 | reflections off | off | off | 0.36 |
+| Rung (`controller.index`) | World scale (linear, within the 1080p cap) | Reflection steps | Parked cars (CARS), half the leaves (NATURE) | Ambient occlusion | Soaked film's pockets (ROAD) | Modelled cost |
+|---|---|---|---|---|---|---|
+| 0 | 1.0 | 28 | on | on | on | 1.00 |
+| 1 | 1.0 | 28 | off | on | on | 0.95 |
+| 2 | 1.0 | 28 | off | off | off | 0.88 |
+| 3 | 0.9 | 28 | off | off | off | 0.77 |
+| 4 | 0.8 | 24 | off | off | off | 0.66 |
+| 5 | 0.7 | 20 | off | off | off | 0.56 |
+| 6 | 0.6 | 16 | off | off | off | 0.47 |
+| 7 | 0.5 | 12 | off | off | off | 0.40 |
+| 8 | 0.5 | reflections off | off | off | off | 0.31 |
 
-- What drops first (round 27): the ambient occlusion; then ROAD's soaked-film pockets (road-glsl.ts, ground-detail.ts
-  setRealGroundRung; 3% of the frame in the model), still at full scale. Then the world's resolution (the world pass, its anti-aliasing input and its depth), 10% linear per
-  rung; from rung 3 also the reflection march's steps; last the reflections themselves (the materials then keep their
-  environment specular). The car layer, the reflection trace, bloom and the output stay at their output-anchored sizes:
-  the pixel cars and the HUD never change resolution.
+- What drops first (round 27 sixth pass): the CPU losses, since the frames on the M1 Ultra are bound by the CPU: the
+  parked cars (`parked: false`, parked-spots.ts setParkedRung) and half the leaves (`leaves: false`; NATURE reads
+  `realQualityRung.current`, scale.ts, which the pass sets each frame; until it moves them they halve with the pockets on
+  rung 2). Then the two small GPU effects at full scale: the ambient occlusion and ROAD's soaked-film pockets (road-glsl.ts,
+  ground-detail.ts setRealGroundRung). Then the world's resolution (the world pass, its anti-aliasing input and its
+  depth), 10% linear per rung; from rung 4 also the reflection march's steps; last the reflections themselves (the
+  materials then keep their environment specular). The car layer, the reflection trace, bloom and the output stay at
+  their output-anchored sizes: the pixel cars and the HUD never change resolution. scale.ts says what each rung drops.
 - Down: after 12 frames whose smoothed GPU time (or frame interval) exceeds 16.7 ms, one rung at once; then it waits 12
   frames (the old rung's queued work) before judging again.
+- An ineffective step goes back (sixth pass): when the controller would step down again, it first judges its last step.
+  If the mean cost of the frames over budget fell by less than half what the rungs' modelled costs predicted, the step
+  is undone and the rung above held for 600 frames, then tried again, the hold doubling each time up to 3600. Steps
+  predicted to save under 6% (rung 1: CPU savings that a GPU timer cannot see) are never judged. A frame bound by the CPU
+  stops on rung 1 instead of walking to half resolution (Irohazaka 0.3, below).
 - Up (GPU timer): after 120 consecutive frames whose cost predicted one rung up (measured cost x the rungs' modelled
   ratio) stays under 82% of the budget (13.7 ms). Up (frame intervals): after 120 frames on budget it probes one rung
   up; a probe that drops frames goes back and doubles the wait before the next.
-- The model (`rungCost`: 60% of the frame scales with world pixels, 15% with reflection steps, the occlusion 4%, the pockets 3%) is a little optimistic:
+- The model (`rungCost`: 60% of the frame scales with world pixels, 15% with reflection steps, the occlusion 4%, the
+  pockets 3%, the parked cars 3% and half the leaves 2%) is a little optimistic:
   on the merged tree at 1080p world 75% saved 1.83 ms of 8.7 ms (about 48% of the frame scales with world pixels), so a
   frame far over budget may take two steps where one was predicted.
 - On an M4 Max the 1080p frame is about 8.2-10.5 ms GPU at night in the rain (tokyo:0:0.95, the null floor's medians on
