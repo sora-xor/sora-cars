@@ -131,3 +131,16 @@ test('round 27 light pass 5: Kyoto\'s and Aizu\'s dusks are a deep blue hour, th
   assert.equal(day.skyGrade, 0);
   assert.equal(realLightFrame({ ...kyoto, weather: 1 }).skyGrade, 0, 'no grade under the rain\'s deck');
 });
+
+test('round 27 light pass 5: a golden hour\'s shade is lit by the low sun\'s whole sky and the warm ground\'s bounce', () => {
+  const golden: RealLightInput = { daylight: 1, sunElevation: .5, night: 'mountain', weather: 0, golden: 1, dawn: 0, lampsOn: 0 };
+  const low = realLightFrame(golden), dawn = realLightFrame({ ...golden, golden: 0, dawn: 1, night: 'city' });
+  const lum = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  // The sky's term (all an up-facing road gets from the fill): still cool, no longer the zenith's blue (pass 3: blue
+  // twice the red, the road in shade blue-grey without ROAD's bounce).
+  assert.ok(low.fillSky[2] > low.fillSky[0] && low.fillSky[2] / low.fillSky[0] < 1.6, `sky ${low.fillSky}`);
+  // The ground's term (walls, trunks, car sides): the key's colour at more than three quarters of its luminance.
+  assert.ok(lum(low.fillGround) > 0.75 * lum(low.keyColour) && low.fillGround[0] > low.fillGround[2], `ground ${low.fillGround}`);
+  // The sunrise's own bounce unchanged.
+  assert.ok(Math.abs(lum(dawn.fillGround) - 0.55 * lum(dawn.keyColour)) < 1e-9, `dawn ground ${dawn.fillGround}`);
+});

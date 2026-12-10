@@ -441,9 +441,14 @@ const GOLDEN_CLEAR_AIR = 0.45;
  * texture, not black. The key's colour is normalised and its strength the table's, so a 2-degree sun stands some ten
  * times too strong against its own sky (the air passes .08 of its light at 2 degrees, .76 at 30), the sun's shade
  * crushed six stops under its light (pass 2: 9-14% of Irohazaka's pixels under 2%): the fill is the sky light a real
- * sunset's shade has, about a fifth of the sun's on a wall turned away (2.6 / 4.6, the sky's own .1 of it).
+ * sunset's shade has, about a fifth of the sun's on a wall turned away (2.6 / 4.6, the sky's own .1 of it). Pass 5: a
+ * low sun's whole sky as an up-facing surface sees it (its warm band toward the sun with the blue overhead), not the
+ * zenith's blue alone: the road in shade read blue-grey (Irohazaka 0:0.3 blue/red 1.15-1.21 without ROAD's `bounce`, .99
+ * now), and the ground's bounce GOLDEN_GROUND of the key's luminance on the walls, trunks and car sides (the ground term
+ * reaches only faces turned from the sky; the dawn's stays GOLDEN_BOUNCE). With ROAD's `bounce` at .04 the shaded road
+ * reads a touch warm (.91, Nara .84); at its .08 brown (.85, .81).
  */
-const GOLDEN_FILL = 1.4, GOLDEN_FILL_SKY: Rgb = [0.5, 0.66, 1], GOLDEN_BOUNCE = 0.55;
+const GOLDEN_FILL = 1.4, GOLDEN_FILL_SKY: Rgb = [0.62, 0.68, 0.92], GOLDEN_BOUNCE = 0.55, GOLDEN_GROUND = 0.85;
 /**
  * The camera opened up for the golden hours' low sun, metered for the sky and the sunlit faces (their highlights kept;
  * the shade falls): a third of a stop more than the day's (pass 1's full stop washed the sky white).
@@ -690,7 +695,8 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     alto: lerp(lerp(lerp(key.alto, LOW_SUN_ALTO, lowSun), DAWN_ALTO, dawn), DUSK_ALTO, clearing), cirrus: lerp(key.cirrus, LOW_SUN_CIRRUS, lowSun),
     keyColour, keyIntensity: keyIntensity * (1 + 0.25 * golden),
     fillSky: lerp3(lerp3Into(lerp3Into(key.fillSky, DUSK_FILL_SKY, blueHour, scratchDusk), GOLDEN_FILL_SKY, golden, scratchFill), DAWN_FILL_SKY, sunrise),
-    fillGround: lerp3(key.fillGround, scale3(keyColour, GOLDEN_BOUNCE, scratchBounce), Math.max(golden, sunrise)),
+    fillGround: lerp3(key.fillGround, scale3(keyColour, golden + sunrise > 0 ? (GOLDEN_GROUND * golden + GOLDEN_BOUNCE * sunrise) / (golden + sunrise) : GOLDEN_BOUNCE, scratchBounce),
+      Math.max(golden, sunrise)),
     // An overcast deck lights everything evenly: the fill rises as the key falls under it (by day).
     fillIntensity: lerp(lerp(key.fill * (1 + 1.2 * cloud * (1 - night)), GOLDEN_FILL, golden), DAWN_FILL, sunrise)
       * (1 + DUSK_FILL * blueHour * lerp(DUSK_SHALLOW_FILL, 1, deep)),
