@@ -4,6 +4,7 @@ import { fallbackCarLayer } from './car-fallback';
 import { realLight, realLocalProbe } from './frame';
 import { aoReprojection, holdRealAo, realAoMap, realAoUniforms } from './ao';
 import { colourTarget, Fullscreen, fullscreenMaterial } from './fullscreen';
+import { SceneCensus } from './scene-census';
 import { realSsrOn } from './gloss';
 import { realGroundSlope } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
@@ -334,8 +335,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const releaseAo = holdRealAo();
   const aoUniform = realAoUniforms.soraRealAo.value, aoReproject = realAoUniforms.soraRealAoReproject.value;
   /** The GL texture behind a render target's texture (three's own handle; null before its first use). */
-  const glTexture = (texture: THREE.Texture) => (renderer.properties.get(texture) as { __webglTexture?: WebGLTexture }).__webglTexture ?? null;
-  let lateObjects = true;
+  const glTexture = (texture: THREE.Texture) => (renderer.properties?.get(texture) as { __webglTexture?: WebGLTexture } | undefined)?.__webglTexture ?? null;
   let carOutput: CarLayerOutput | null = null;
 
   let traceDivisor = 2, bloomDivisor = 2;
@@ -384,8 +384,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   shadowCamera.matrixWorldAutoUpdate = false;
   const shadowScene = new THREE.Scene();
   shadowScene.matrixWorldAutoUpdate = false;
-  let castersOf: THREE.Scene | null = null, castersAge = 0;
-  const allCasters: THREE.Light[] = [], casters: THREE.Light[] = [];
+  // The casting lights, static casters and late objects, found a share of the scene at a time (scene-census.ts; review
+  // 2 #11: no whole-scene walk on a timer). `censusNow`: walk it whole on the next frame.
+  const census = new SceneCensus(1 << REAL_LATE_LAYER);
+  let censusNow = false;
+  const casters: THREE.Light[] = [];
   // Static lights (shadows.ts): their static casters (REAL_STATIC_CASTER_LAYER) are drawn into a cached map only when
   // their shadow frame or the static casters shown change (or their owner asks); every frame their own map takes the
   // moving casters (the static ones held back) and the cached depth is merged into it. Other lights: everything.
@@ -394,22 +397,13 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   staticView.layers.set(REAL_STATIC_CASTER_LAYER);
   const staticFrames = staticShadowFrames(), staticCache = createStaticShadowCache(renderer);
   const staticLights: THREE.Light[] = [], staticDue: THREE.Light[] = [], moving: THREE.Light[] = [];
-  const staticCasters: THREE.Object3D[] = [], staticCasting: boolean[] = [];
+  const staticCasting: boolean[] = [];
   let staticLightsSeen = 0;
   function shadowLights(scene: THREE.Scene, mask: number): THREE.Light[] {
-    // A light (or static caster) added later is found within two seconds (the world adds no light after it loads: the
-    // key light alone casts).
-    if (castersOf !== scene || ++castersAge > 120) {
-      allCasters.length = 0; staticCasters.length = 0;
-      scene.traverse(object => {
-        if ((object as THREE.Light).isLight && object.castShadow) allCasters.push(object as THREE.Light);
-        else if (isStaticCaster(object) && ((object as THREE.Mesh).isMesh || (object as THREE.Line).isLine || (object as THREE.Points).isPoints))
-          staticCasters.push(object);
-      });
-      castersOf = scene; castersAge = 0;
-    }
+    // A light (or static caster) added later is found within about a second and a half by the census (the world adds no
+    // light after it loads: the key light alone casts).
     casters.length = 0;
-    for (const light of allCasters) {
+    for (const light of census.lights) {
       if (!light.castShadow || (light.layers.mask & mask) === 0) continue;
       // A light that gives no light (Tokyo's overcast night key) shades nothing: its map is left as it is (critique 2
       // F1; castShadow stays, so no program changes). Once it exists: a receiver must never sample a missing map.
@@ -419,6 +413,32 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       if (shown === scene && scene.visible) casters.push(light);
     }
     return casters;
+  }
+  // Three's own shadow-map draw while the pass's replacement runs, and the scene it draws (set around one render).
+  let shadowDraw: THREE.WebGLShadowMap['render'] | null = null, shadowDrawScene: THREE.Scene | null = null, shadowWanted = false;
+  const drawStaticDue = (due: THREE.Light[]) => { renderer.shadowMap.needsUpdate = shadowWanted; shadowDraw!.call(renderer.shadowMap, due, shadowDrawScene!, staticView); };
+  /** Replaces three's shadow-map draw inside the shadow render: cached static maps, moving casters, static lights' own maps. */
+  function drawShadowMaps(this: THREE.WebGLShadowMap, _lights: THREE.Light[], _scene: THREE.Object3D, shadowView: THREE.Camera) {
+    const draw = shadowDraw!, scene = shadowDrawScene!;
+    shadowWanted = this.needsUpdate;
+    staticCache.drawStatic(staticDue, drawStaticDue);
+    this.needsUpdate = shadowWanted;
+    if (moving.length > 0) draw.call(this, moving, scene, shadowView);
+    if (staticLights.length === 0) return;
+    // The static lights' own maps: the moving casters alone (the static ones held back), every frame. Only what is
+    // still on the static layer is held back: the census finds the list again within a walk, and a caster taken off the
+    // layer (LIGHT's stillPlants off) has already left the cached map (review 3 #15: its shadow vanished meanwhile).
+    const staticCasters = census.staticCasters;
+    for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
+    for (let i = 0; i < staticCasters.length; i++) {
+      const caster = staticCasters[i]!;
+      staticCasting[i] = caster.castShadow;
+      if (isStaticCaster(caster)) caster.castShadow = false;
+    }
+    this.needsUpdate = shadowWanted;
+    try { draw.call(this, staticLights, scene, shadowView); } finally {
+      for (let i = 0; i < staticCasters.length; i++) staticCasters[i]!.castShadow = staticCasting[i]!;
+    }
   }
   function renderShadows(scene: THREE.Scene, camera: THREE.Camera): boolean {
     const shadows = renderer.shadowMap;
@@ -431,8 +451,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       const lights = shadowLights(scene, camera.layers.mask);
       staticLights.length = 0; staticDue.length = 0; moving.length = 0;
       for (const light of lights) (isStaticShadowLight(light) ? staticLights : moving).push(light);
-      // A light newly marked static: find the static casters on the next frame, not within two seconds.
-      if (staticLights.length > staticLightsSeen) { staticLightsSeen = staticLights.length; castersAge = Infinity; }
+      // A light newly marked static: find the static casters on the next frame, not within a walk.
+      if (staticLights.length > staticLightsSeen) { staticLightsSeen = staticLights.length; censusNow = true; }
       if (pipelineOptions.shadowCasters <= 0) {
         // The A/B walk: three draws every light whole (a static light too, uncached).
         for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
@@ -440,33 +460,14 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       }
       if (lights.length === 0) return true;
       if (staticLights.length > 0) {
-        const signature = staticCasterSignature(staticCasters, scene);
+        const signature = staticCasterSignature(census.staticCasters, scene);
         for (const light of staticLights) if (staticFrames.due(light, signature, staticCache.has(light))) staticDue.push(light);
       }
       staticView.matrixWorld.copy(camera.matrixWorld);
       staticView.matrixWorldInverse.copy(camera.matrixWorldInverse);
-      const draw = shadows.render;
-      shadows.render = function (_lights, _scene, shadowView) {
-        const wanted = this.needsUpdate;
-        staticCache.drawStatic(staticDue, due => { this.needsUpdate = wanted; draw.call(this, due, scene, staticView); });
-        this.needsUpdate = wanted;
-        if (moving.length > 0) draw.call(this, moving, scene, shadowView);
-        if (staticLights.length === 0) return;
-        // The static lights' own maps: the moving casters alone (the static ones held back), every frame. Only what is
-        // still on the static layer is held back: the list is found again every two seconds, and a caster taken off the
-        // layer (LIGHT's stillPlants off) has already left the cached map (review 3 #15: its shadow vanished meanwhile).
-        for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
-        for (let i = 0; i < staticCasters.length; i++) {
-          const caster = staticCasters[i]!;
-          staticCasting[i] = caster.castShadow;
-          if (isStaticCaster(caster)) caster.castShadow = false;
-        }
-        this.needsUpdate = wanted;
-        try { draw.call(this, staticLights, scene, shadowView); } finally {
-          for (let i = 0; i < staticCasters.length; i++) staticCasters[i]!.castShadow = staticCasting[i]!;
-        }
-      };
-      try { renderer.render(shadowScene, shadowCamera); } finally { shadows.render = draw; }
+      shadowDraw = shadows.render; shadowDrawScene = scene;
+      shadows.render = drawShadowMaps;
+      try { renderer.render(shadowScene, shadowCamera); } finally { shadows.render = shadowDraw; shadowDraw = null; shadowDrawScene = null; }
       // Then their cached static depth, merged where it is nearer.
       if (staticLights.length > 0) staticCache.merge(staticLights);
     }
@@ -519,7 +520,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
    */
   function drawBloom(strength: number) {
     let source: THREE.WebGLRenderTarget = lit;
-    bloomDown.forEach((target, i) => {
+    for (let i = 0; i < bloomDown.length; i++) {
+      const target = bloomDown[i]!;
       bloomDownMaterial.uniforms.source!.value = source.texture;
       // The first level may skip more than one octave (bloomRows): its taps spread to cover the whole footprint.
       const spread = i === 0 ? bloomDivisor / 2 : 1;
@@ -528,7 +530,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       bloomDownMaterial.uniforms.knee!.value = Math.max(0, pipelineOptions.bloomKnee);
       fullscreen.draw(renderer, bloomDownMaterial, target);
       source = target;
-    });
+    }
     const wide = Math.max(0, pipelineOptions.bloomWide), sum = 3 + 3 * wide;
     output.uniforms.bloomCore!.value = strength / sum;
     output.uniforms.bloomWide!.value = strength * wide / sum;
@@ -560,17 +562,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
    */
   const lateScene = new THREE.Scene();
   lateScene.matrixWorldAutoUpdate = false;
-  const lateRoots: THREE.Object3D[] = [];
-  let lateOf: THREE.Scene | null = null, lateChildren = -1;
-  function findLate(scene: THREE.Scene) {
-    const bit = 1 << REAL_LATE_LAYER;
-    lateRoots.length = 0; lateOf = scene; lateChildren = scene.children.length;
-    const visit = (object: THREE.Object3D) => {
-      for (const child of object.children) if (child.layers.mask & bit) lateRoots.push(child); else visit(child);
-    };
-    if (scene.layers.mask & bit) lateRoots.push(scene); else visit(scene);
-    lateObjects = lateRoots.length > 0;
-  }
+  let lateChildren = -1;
   /** True when `object` hangs in `scene` with itself and every ancestor visible (three's own walk would reach it). */
   function shownIn(object: THREE.Object3D, scene: THREE.Scene): boolean {
     for (let o: THREE.Object3D | null = object; o; o = o.parent) {
@@ -580,9 +572,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     return false;
   }
   function drawLate(scene: THREE.Scene, camera: THREE.Camera) {
-    // Found again every two seconds, and at once when the scene gains or loses a child (every late object hangs there).
-    if (frame % 120 === 0 || compiling || lateOf !== scene || lateChildren !== scene.children.length) findLate(scene);
-    if (!lateObjects) return;
+    // The census's (found again within a walk), and the whole scene walked at once when it gains or loses a child (every
+    // late object hangs there).
+    if (lateChildren !== scene.children.length) { lateChildren = scene.children.length; census.full(scene); }
+    const lateRoots = census.lateRoots;
+    if (lateRoots.length === 0) return;
     // Preparation renders the whole scene, as before (its warm-up compiles what the frame draws).
     const own = !compiling && pipelineOptions.lateScene > 0 && !lateRoots.includes(scene);
     if (own) {
@@ -606,6 +600,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
 
   function draw(scene: THREE.Scene, camera: THREE.Camera, time: number) {
     camera.updateMatrixWorld();
+    if (compiling || censusNow) { census.full(scene); censusNow = false; } else census.step(scene);
     const sceneScale = compiling ? maxScale : Math.min(maxScale, updateScale());
     const worldWidth = Math.min(world.width, Math.max(1, Math.round(outputWidth * sceneScale)));
     const worldHeight = Math.min(world.height, Math.max(1, Math.round(outputHeight * sceneScale)));
