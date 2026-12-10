@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { setPicture, type Picture } from '../src/game/three/graphics';
-import { buildLot, realPaint, type CityFixture } from '../src/game/three/period-city/buildings';
+import { buildLot, realPaint, realShojiMood, type CityFixture } from '../src/game/three/period-city/buildings';
 import { CityMeshBuilder, REAL_CLOTH_PATTERN, REAL_FLUSH_PANE, REAL_HOUSE_MOOD, REAL_SHOJI_PANE, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { createPeriodCityLayout, TOKYO_1986_STREET, type PeriodLot, type PeriodStreetPlan } from '../src/game/three/period-city/layout';
 import { REAL_CROWD_SHARE, realCrowdShare, thinCrowd } from '../src/game/three/period-city/people';
@@ -12,7 +12,8 @@ import { realCityTowers } from '../src/game/three/period-city/skyline';
 import { POOL_HUES, REAL_POOL_WET, shopPool, shopPoolMaterial, tradeHue, tradeLightColour } from '../src/game/three/period-city/shop-light';
 import { realGroundUniforms } from '../src/game/three/real/road-glsl';
 import { ladderRow } from '../src/game/three/period-city/street-sprites';
-import { realCity, realGlassShader, realShopShader, realSkyline, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
+import { REAL_PINK_SIGN, realCity, realGlassShader, realNeonOn, realNeonShader, realShopShader, realSignShader, realSkyline, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
+import { realLight } from '../src/game/three/real/light-state';
 import { RC_ROOM_GLSL } from '../src/game/three/real/city-glsl';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 
@@ -591,26 +592,170 @@ test('Tokyo\'s dawn frontage: the real picture builds shop-houses and tenant bui
 
 test('at dusk the paper screens glow amber over the dusk frame\'s exposure, house by house (dark, lit, a figure), and more rooms are lit before the sky is dark', () => {
   const defaults = realOptionDefaults().city!;
-  assert.equal(defaults.duskPaper, .75); assert.equal(defaults.duskRooms, 1.4);
+  assert.equal(defaults.duskPaper, 1.2); assert.equal(defaults.duskRooms, 1.4);
   const glass = physical();
   realGlassShader(glass, glassUniforms(), { texture: null, ready: { value: 0 } });
   const fs = glass.fragmentShader;
   assert.ok(fs.includes('float rcMood = floor(vRcWindow.y / 32.), rcKindMood = vRcWindow.y - 32. * rcMood;'), 'the mood under the kind');
-  assert.ok(fs.includes('glow *= mix(vec3(1.), vec3(1.1, .8, .5) * rcOpt13.x / max(rcOpt13.z, 1.), rcDusk);'), 'over the exposure, deeper amber');
+  assert.ok(fs.includes('glow *= mix(vec3(1.), (rcOpt14.y > 0. ? vec3(1.2, .7, .34) : vec3(1.1, .8, .5)) * rcOpt13.x / max(rcOpt13.z, 1.), rcDusk);'), 'over the exposure, deeper amber');
   assert.ok(fs.includes('float rcDusk = clamp(cityNight, 0., 1.) * (1. - clamp(rcSky.w, 0., 1.));'), 'only before LIGHT\'s night');
   assert.ok(fs.includes('* (kind > .5 ? rcOpt6.y : rcOpt6.x) * dusk ? 1. : 0.;'), 'the dusk share of lit rooms');
   assert.ok(fs.includes('rcGlossOut *= 1. - .7 * rcDusk;'), 'the glass over paper dull at dusk');
-  assert.equal(vec4(glass, 'rcOpt13')[0], .75); assert.equal(vec4(glass, 'rcOpt13')[1], 1.4);
+  assert.equal(vec4(glass, 'rcOpt13')[0], 1.2); assert.equal(vec4(glass, 'rcOpt13')[1], 1.4);
   configureReal('city', { duskPaper: 0, duskRooms: 1 });
-  try { assert.deepEqual(vec4(glass, 'rcOpt13').slice(0, 2), [0, 1], 'live switches'); } finally { configureReal('city', { duskPaper: .75, duskRooms: 1.4 }); }
+  try { assert.deepEqual(vec4(glass, 'rcOpt13').slice(0, 2), [0, 1], 'live switches'); } finally { configureReal('city', { duskPaper: 1.2, duskRooms: 1.4 }); }
   // The moods ride on the screens' panes in the real build only, by each house's own hash; the pane kinds under them as before.
   const moods = new Set<number>();
-  for (const lot of streetLots('ryokan', 24)) {
+  for (const lot of [...streetLots('ryokan', 12), ...streetLots('machiya', 24)]) {
     const real = kinds(buildIn('real', lot)), pixel = kinds(buildIn('pixel', lot));
-    assert.deepEqual(real.map(k => k % REAL_FLUSH_PANE), pixel, 'the same panes and kinds');
+    if (lot.typology === 'ryokan') assert.deepEqual(real.map(k => k % REAL_FLUSH_PANE), pixel, 'the same panes and kinds');
     const marks = new Set(real.filter(k => k >= REAL_SHOJI_PANE).map(k => Math.floor(k / REAL_HOUSE_MOOD)));
     assert.ok(marks.size <= 1, 'one mood a house');
     for (const mood of marks) moods.add(mood);
   }
   assert.deepEqual([...moods].sort(), [0, 1, 2], 'lit, dark and figured houses');
+});
+
+// Round 27 (CITY, fifth pass).
+
+test('the real picture\'s phone booth is a booth: a frame, open glass, the phone on its shelf; its back pane and tube its only lamp faces, no lit side walls', () => {
+  const booth = new THREE.Color('#cfe6da');
+  const near = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number, c: THREE.Color) => Math.abs(a.getX(i) - c.r) + Math.abs(a.getY(i) - c.g) + Math.abs(a.getZ(i) - c.b) < .02;
+  const sideLit = (geometries: Map<CityMaterialKey, THREE.BufferGeometry>) => {
+    const lamp = geometries.get('lamp');
+    if (!lamp) return 0;
+    const colour = lamp.getAttribute('color'), normal = lamp.getAttribute('normal');
+    let count = 0;
+    for (let i = 0; i < colour.count; i++) if (near(colour, i, booth) && Math.abs(normal.getX(i)) > .9) count++;
+    return count;
+  };
+  let booths = 0;
+  for (const lot of streetLots('shophouse', 160, { clearance: 4 })) {
+    if (sideLit(buildIn('pixel', lot)) === 0) continue;
+    booths++;
+    const real = buildIn('real', lot);
+    assert.equal(sideLit(real), 0, `${lot.id}: the booth's sides are glass, not lamps`);
+    const colour = real.get('lamp')!.getAttribute('color');
+    for (let i = 0; i < colour.count; i++) assert.ok(!near(colour, i, booth), `${lot.id}: no glowing booth panel`);
+    const metal = real.get('metal')!.getAttribute('color'), phone = new THREE.Color('#3c7e4c');
+    assert.ok(Array.from({ length: metal.count }, (_, i) => i).some(i => near(metal, i, phone)), `${lot.id}: the green phone`);
+  }
+  assert.ok(booths >= 3, `${booths} booths`);
+});
+
+test('the real picture\'s drink machines have a lid and their contact shadow; the photographed front stays their only lit face', () => {
+  const block = placed(layout(true).lots.find(lot => lot.style === 'glass-shops')!);
+  const metal = buildIn('real', block).get('metal')!, position = metal.getAttribute('position'), colour = metal.getAttribute('color');
+  const shadow = new THREE.Color('#242220'), ys: number[] = [];
+  for (let i = 0; i < position.count; i++)
+    if (Math.abs(colour.getX(i) - shadow.r) + Math.abs(colour.getY(i) - shadow.g) + Math.abs(colour.getZ(i) - shadow.b) < .005) ys.push(position.getY(i));
+  // (buildLot stands a lot 10 cm over its base.)
+  assert.ok(ys.length >= 8 && ys.every(y => Math.abs(y - (block.base + block.rise + .1 + .008)) < 1e-5), `${ys.length} contact-shadow corners 8 mm over the pavement`);
+});
+
+test('the real picture keeps dark houses to dwellings: an inn is never dark, an eatery or a teahouse lit over its front, a townhouse may be', () => {
+  const ryokan = streetLots('ryokan', 200), machiya = streetLots('machiya', 200);
+  setPicture('real');
+  try {
+    assert.ok(ryokan.every(lot => realShojiMood(lot) !== 1), 'no dark inn');
+    assert.ok(ryokan.some(lot => realShojiMood(lot) === 2), 'a figure on an inn\'s screen');
+    assert.ok(machiya.filter(lot => realShojiMood(lot) === 1).length > 20, 'dark townhouses by the hash');
+  } finally { setPicture('pixel'); }
+  const built: number[] = [];
+  for (const lot of machiya.slice(0, 120)) {
+    setPicture('real');
+    const hash = realShojiMood(lot);
+    setPicture('pixel');
+    if (hash !== 1) continue;
+    const marks = new Set(kinds(buildIn('real', lot)).filter(k => k >= REAL_SHOJI_PANE).map(k => Math.floor(k / REAL_HOUSE_MOOD)));
+    for (const mood of marks) { assert.ok(mood === 0 || mood === 1, 'never darker than its hash'); built.push(mood); }
+  }
+  assert.ok(built.includes(0) && built.includes(1), `eateries lit, dwellings dark: ${built.join('')}`);
+});
+
+test('at dusk nearly every paper screen and more of the homes\' rooms burn, amber and room by room; at full night as before', () => {
+  const defaults = realOptionDefaults().city!;
+  assert.equal(defaults.duskInns, .94); assert.equal(defaults.duskGlow, 1.5); assert.equal(defaults.neonDay, 1);
+  const glass = physical();
+  realGlassShader(glass, glassUniforms(), { texture: null, ready: { value: 0 } });
+  const fs = glass.fragmentShader;
+  assert.ok(fs.includes('float rcInnShare = mix(.8, rcOpt14.x > 0. ? rcOpt14.x : .8, rcDusk);'), 'the inns\' dusk share');
+  assert.ok(fs.indexOf('float rcDusk = ') < fs.indexOf('float rcInnShare'), 'dusk weighed before it is used');
+  assert.ok(fs.includes('light *= mix(vec3(1.), vec3(1.1, .8, .52) * rcOpt14.y, rcDusk * step(cityWindows.z * .5, tv));'), 'warmer, brighter homes at dusk, a television blue');
+  assert.ok(fs.includes('.55 + .8 * fract(rcSeed * 1371.3 + .41), rcOpt14.y > 0. ? rcDusk : 0.)'), 'screens room by room at dusk');
+  assert.deepEqual(vec4(glass, 'rcOpt14').slice(0, 3), [.94, 1.5, 1]);
+  configureReal('city', { duskInns: 0, duskGlow: 0, neonDay: 0 });
+  try { assert.deepEqual(vec4(glass, 'rcOpt14').slice(0, 3), [0, 0, 0], 'live switches'); } finally { configureReal('city', { duskInns: .94, duskGlow: 1.5, neonDay: 1 }); }
+});
+
+test('neon is off by day in the real picture, grey glass on its box, and comes on with LIGHT\'s street lamps; lanterns at the night\'s level once lit', () => {
+  assert.equal(realNeonOn(0), 0); assert.equal(realNeonOn(96), 0); assert.equal(realNeonOn(200), .5); assert.equal(realNeonOn(300), 1); assert.equal(realNeonOn(420), 1);
+  const neon = physical();
+  neon.fragmentShader = neon.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit; }');
+  realNeonShader(neon);
+  const fs = neon.fragmentShader;
+  assert.ok(fs.includes('totalEmissiveRadiance *= rcOpt14.w;'), 'on with the lamps');
+  assert.ok(fs.includes('diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.05, .05, .055), rcGlass, rcTube), 1. - rcOpt14.w);'), 'grey glass on a dark box by day');
+  assert.ok(fs.includes('totalEmissiveRadiance *= 1. + .45 * rcOpt14.w * (1. - clamp(rcSky.w, 0., 1.));'), 'lanterns at the night\'s level at dusk');
+  const lens = realLight.lamps.lens;
+  try {
+    realLight.lamps.lens = 0; assert.equal(vec4(neon, 'rcOpt14')[3], 0, 'by day');
+    realLight.lamps.lens = 420; assert.equal(vec4(neon, 'rcOpt14')[3], 1, 'at night');
+  } finally { realLight.lamps.lens = lens; }
+});
+
+test('the start\'s glass blocks hang a sleeve on every pier from 3.5 m to 9 m and a lit fascia over each boutique bay; steady neon; all short of the kerb', () => {
+  for (const style of ['glass-boutique', 'glass-shops'] as const) {
+    const block = placed(layout(true).lots.find(lot => lot.style === style)!), w = block.width, bays = Math.max(3, Math.round(w / 4.8));
+    const { geometries, points } = kitBuild(block);
+    const piers = Array.from({ length: bays + 1 }, (_, i) => i === 0 ? -w / 2 + .45 : i === bays ? w / 2 - .45 : -w / 2 + w * i / bays);
+    const hung = piers.filter(px => points.some(([key, x, y, z]) => (key === 'sign' || key === 'neon') && Math.abs(x - px) < .3 && y >= 3.4 && y <= 4.3 && z < -.3));
+    assert.ok(hung.length >= bays - 1, `${style}: sleeves on ${hung.length} of ${bays + 1} piers`);
+    for (const [key, , y, z] of points) {
+      assert.ok(z > -(block.clearance - .4), `${style} ${key} reaches ${(-z).toFixed(2)} m`);
+      if ((key === 'sign' || key === 'neon') && z < -.3 && y < 9.5) assert.ok(y <= 9.1, `${style}: the sleeves end by 9 m (${y.toFixed(2)})`);
+    }
+    // Every sleeve's tube burns steady (mode 0 in the neon colour's green; 4 a lit box); the roof's neon as it was.
+    const neon = geometries.get('neon'), colour = neon?.getAttribute('color'), at = neon?.getAttribute('position');
+    if (colour && at) for (let i = 0; i < colour.count; i++) if (at.getY(i) < 10) assert.ok(colour.getY(i) === 0 || colour.getY(i) === 4, `${style}: steady (${colour.getY(i)})`);
+    if (style === 'glass-boutique') {
+      const fascias = new Set(points.filter(([key, , y, z]) => key === 'sign' && Math.abs(z + .07) < 1e-6 && y > 4.3 && y < 5.4).map(([, x]) => Math.round(x)));
+      assert.ok(fascias.size >= bays, `${fascias.size} lit fascia boards over ${bays} bays`);
+    }
+  }
+});
+
+test('a planned street hangs its own signs in the real picture only: the target\'s pink hotel sign and a rooftop board ringed with chasing bulbs', () => {
+  const blocks = plan.realBlocks!;
+  const zakkyo = layout(true).lots.find(lot => lot.row === 1 && lot.side === 1 && !lot.style && lot.typology === 'zakkyo' && lot.p > 500)!;
+  assert.ok(zakkyo, 'a zakkyo on the frontage');
+  const signed: PeriodStreetPlan = { ...plan, realSigns: [{ at: (blocks[1]!.from + blocks[1]!.to) / 2, side: -1, sign: 'hotel' }, { at: zakkyo.p, side: 1, sign: 'roof-board' }] };
+  const real = layout(true, signed), pixel = layout(false, signed);
+  assert.ok(pixel.lots.every(lot => !lot.realSign), 'the other pictures never read it');
+  assert.deepEqual(real.lots.map(key), layout(true).lots.map(key), 'every lot stands as before');
+  const hotel = real.lots.find(lot => lot.realSign === 'hotel')!, board = real.lots.find(lot => lot.realSign === 'roof-board')!;
+  assert.equal(hotel.style, 'glass-shops'); assert.equal(board.id, zakkyo.id);
+  const pink = (lot: PeriodLot) => {
+    const colour = kitBuild(placed(lot)).geometries.get('sign')!.getAttribute('color');
+    return Array.from({ length: colour.count }, (_, i) => i).filter(i => colour.getX(i) === REAL_PINK_SIGN[0] && Math.abs(colour.getY(i) - REAL_PINK_SIGN[1]) < 1e-6 && colour.getZ(i) === REAL_PINK_SIGN[2]).length;
+  };
+  assert.equal(pink(hotel), 8, 'two printed faces of the magenta lightbox');
+  assert.equal(pink(layout(true).lots.find(lot => lot.style === 'glass-shops')!), 0, 'none without the plan');
+  const lamps = (lot: PeriodLot) => kitBuild(placed(lot)).geometries.get('lamp')?.getAttribute('position').count ?? 0;
+  assert.ok(lamps(board) > lamps(zakkyo) + 40 * 20, 'the board\'s bulbs');
+  const over = kitBuild(placed(board)).points.filter(([key, , y]) => key === 'sign' && y > 4 + 3.35 * (Math.max(3, board.storeys) - 1));
+  assert.ok(over.length >= 4, 'the board over the roof');
+  // Tokyo's plan: the hotel sign on the start's right-hand block, the board down the straight on the left.
+  const tokyo = TOKYO_1986_STREET.realSigns ?? [], right = TOKYO_1986_STREET.realBlocks!.find(block => block.side === -1)!;
+  const at = tokyo.find(item => item.sign === 'hotel')!, roofBoard = tokyo.find(item => item.sign === 'roof-board')!;
+  assert.ok(at.side === -1 && at.at > right.from && at.at < right.to, 'on the glass-shops block');
+  assert.ok(roofBoard.side === 1 && roofBoard.at > 6700 && roofBoard.at < 6800, 'in view down the straight');
+});
+
+test('a magenta lightbox recolours its print (the hotel sign); every other sign as before', () => {
+  const shader = physical();
+  realSignShader(shader, glassUniforms());
+  const fs = shader.fragmentShader;
+  assert.ok(fs.includes(`bool pink = vColor.b > .99 && vColor.r < .01 && abs(vColor.g - ${REAL_PINK_SIGN[1]}) < .02;`));
+  assert.ok(fs.includes('vec3 acrylic = mix(vec3(.82, .05, .36), vec3(1., .86, .94), ink);'));
 });

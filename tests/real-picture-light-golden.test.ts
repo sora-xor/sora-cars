@@ -17,10 +17,12 @@ test('a golden hour lights the photograph from a low warm sun, the camera opened
   assert.ok(warmth(low.keyColour) > 3, `low key r/b ${warmth(low.keyColour)}`);
   assert.ok(warmth(low.keyColour) > 2 * warmth(noon.keyColour));
   // A little more exposure, metered for the sky and the sunlit faces (a stop washed the sky white: pass 2), its air
-  // clearer and its shade lit blue by more of the sky's fill; dawn keeps its own exposure.
+  // clearer and its shade lit blue by more of the sky's fill; dawn keeps its own exposure (round 27 pass 5: but for the
+  // little its grad's hold opens the camera, a twentieth of a stop).
   assert.ok(low.exposure / noon.exposure > 1.2 && low.exposure / noon.exposure < 1.5);
   assert.ok(low.fogDensity < 0.7 * noon.fogDensity && low.fillIntensity > 2 * noon.fillIntensity);
-  assert.equal(realLightFrame({ ...golden, golden: 0, dawn: 1 }).exposure, noon.exposure);
+  const dawn = realLightFrame({ ...golden, golden: 0, dawn: 1 });
+  assert.ok(dawn.exposure >= noon.exposure && dawn.exposure < 1.1 * noon.exposure, `dawn ${dawn.exposure} noon ${noon.exposure}`);
 });
 
 test('a golden hour\'s lamps glow at the lens and throw no light; its shade takes the sky\'s blue and the ground\'s warm bounce', () => {
@@ -65,12 +67,13 @@ test('the real key is aimed at the golden sun (no lower than 10 degrees) on worl
 
 test('the blue hour opens the camera as the set sun sinks; rain by day darkens it and switches the lamps on', () => {
   const city: RealLightInput = { daylight: 1, sunElevation: 30 * deg, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 };
-  // Just after sunset (the sky toward the sun still bright cream) half a stop under the grad; four and a half degrees
-  // down a stop and a half more.
+  // Just after sunset the dusk key's own camera (round 27 pass 5: pass 2-4 opened it a stop and a half there, the street
+  // lit like late afternoon); four and a half degrees down twice that and more, its lamps' pools held (below).
   const sunset = realLightFrame({ ...city, daylight: 0.6 }), deep = realLightFrame({ ...city, daylight: 0.32 });
-  assert.ok(deep.skyElevation < -4.5 * deg && sunset.skyElevation > -1 * deg);
-  assert.ok(deep.exposure > 2.2, `deep blue hour ${deep.exposure}`);
-  assert.ok(sunset.exposure > 1.6 && sunset.exposure < 2, `just after sunset ${sunset.exposure}`);
+  assert.ok(deep.skyElevation < -4.5 * deg && sunset.skyElevation < -1 * deg && sunset.skyElevation > -2.5 * deg);
+  assert.ok(deep.exposure > 1.8 * sunset.exposure, `deep blue hour ${deep.exposure}`);
+  assert.ok(sunset.exposure > 1 && sunset.exposure < 1.4, `just after sunset ${sunset.exposure}`);
+  assert.ok(deep.lampIntensity * deep.exposure <= 1.6 * realLightFrame({ ...city, daylight: 0 }).lampIntensity + 1e-6);
   const day = realLightFrame(city), wet = realLightFrame({ ...city, weather: 1 });
   assert.ok(wet.exposure < 0.7 * day.exposure);
   assert.equal(day.lampIntensity, 0);
@@ -82,8 +85,11 @@ test('the blue hour opens the camera as the set sun sinks; rain by day darkens i
 test('dusk and twilight hold the sky back under a grad and thin its altocumulus over the horizon; never by day or night', () => {
   const city: RealLightInput = { daylight: 1, sunElevation: 30 * deg, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 };
   const dusk = realLightFrame({ ...city, daylight: 0.45 }), sunset = realLightFrame({ ...city, daylight: 0.6 });
-  assert.ok(Math.abs(dusk.skyHold - SKY_HOLD) < 1e-9 && SKY_HOLD >= 1 && SKY_HOLD <= 1.5, `dusk hold ${dusk.skyHold}`);
-  assert.ok(sunset.skyHold > 1.2, 'from the sun half a degree down');
+  const deep = realLightFrame({ ...city, daylight: 0.32 });
+  // Round 27 pass 5: half of SKY_HOLD just after sunset, all of it from 4.5 degrees down (as night falls, less).
+  assert.ok(deep.skyHold > 0.75 * SKY_HOLD && SKY_HOLD >= 1 && SKY_HOLD <= 1.5, `deep hold ${deep.skyHold}`);
+  assert.ok(Math.abs(sunset.skyHold - SKY_HOLD / 2) < 1e-6, `sunset hold ${sunset.skyHold}`);
+  assert.ok(dusk.skyHold > sunset.skyHold && dusk.skyHold < deep.skyHold, `dusk hold ${dusk.skyHold}`);
   assert.ok(dusk.altoHorizon < 0.5 && sunset.altoHorizon < 0.5, 'the horizon band shows under the altocumulus');
   for (const frame of [realLightFrame(city), realLightFrame(golden), realLightFrame({ ...city, daylight: 0, sunElevation: -0.5 })]) {
     assert.equal(frame.skyHold, 0); assert.equal(frame.altoHorizon, 1);

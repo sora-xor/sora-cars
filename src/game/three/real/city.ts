@@ -209,9 +209,19 @@ export const realCity = realOptions('city', {
    * lamplight is drawn at this x the night's over the exposure the dusk frame takes (it reads amber, not the cream of a
    * screen blown past white), deeper in hue, the glass over it dull; each house its mood (dark, lit, a figure). 0 as before.
    * Live (the moods build time). */
-  duskPaper: .75,
+  duskPaper: 1.2,
   /** Round 27 (fourth pass): the share of homes' and offices' rooms lit at dusk, x LIGHT's (1 as before); full night as before. Live. */
   duskRooms: 1.4,
+  /** Round 27 (fifth pass): the share of an inn's and a townhouse's paper-screened rooms lit at dusk (the mock-ups' upper
+   * floors, nearly every screen amber; .8 at full night as before). 0: .8 at dusk too. Live. */
+  duskInns: .94,
+  /** Round 27 (fifth pass): at dusk a home's rooms (and an inn's behind its screens) burn this much brighter and warmer
+   * (amber lamps against a sky not yet dark; a television's blue stays). 1 or 0: as before. Live. */
+  duskGlow: 1.5,
+  /** Round 27 (fifth pass): neon tubes are off by day, grey-white glass on their dark boxes, and come on with LIGHT's street
+   * lamps (their glow at the lens, realLight.lamps.lens, across REAL_NEON_ON_CD); lanterns and box signs burn at the night's
+   * level once the lamps are on. 0 as before (the tubes' painted colour by day). Live. */
+  neonDay: 1,
   /** Round 27 (third pass): toward night the lamps under the eaves, the lanterns and the lit rooms wash a timber front
    * warm (brightest at the street floor), in proportion to LIGHT's street lights: grain and lattice read where the boards
    * stood black. 0 off. Live. */
@@ -318,6 +328,19 @@ const options12 = { value: new THREE.Vector4() };
 /** (Round 27, fourth pass: duskPaper, duskRooms, and in z LIGHT's exposure read at upload.) */
 const options13Value = new THREE.Vector4();
 const options13 = { get value(): THREE.Vector4 { options13Value.z = Math.max(realLight.exposure, 1e-3); return options13Value; } };
+/**
+ * The lamps' glow at the lens (cd) over which the neon comes on, off at the first and full at the second (round 27 fifth
+ * pass: LIGHT gives 0 by day, about 100 through a golden afternoon, 365 at the old towns' dusk and 410 to 420 at night).
+ */
+export const REAL_NEON_ON_CD = [100, 300] as const;
+/** The street lamps' state for the neon, 0 off .. 1 on, from LIGHT's lens glow (cd). */
+export function realNeonOn(lens: number): number {
+  const t = THREE.MathUtils.clamp((lens - REAL_NEON_ON_CD[0]) / (REAL_NEON_ON_CD[1] - REAL_NEON_ON_CD[0]), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+/** (Round 27, fifth pass: duskInns, duskGlow, neonDay, and in w the street lamps' state from LIGHT's lens glow, read at upload.) */
+const options14Value = new THREE.Vector4();
+const options14 = { get value(): THREE.Vector4 { options14Value.w = realNeonOn(realLight.lamps.lens); return options14Value; } };
 /** What wet glaze mirrors above the rooflines at night: LIGHT's haze (the lit cloud deck and the air) and, in w, how far
  * into the night it is (LIGHT's night, 0 day .. 1 night); read at upload. */
 const skyValue = new THREE.Vector4();
@@ -338,6 +361,7 @@ function syncOptions(): void {
   options11.value.set(realCity.wallFoot, realCity.warmFloors, realCity.furnishPx, realCity.shoji);
   options12.value.set(realCity.eaveWash, realCity.shopsOpen, realCity.dayCurtains, realCity.latticeGlow);
   options13Value.set(realCity.duskPaper, realCity.duskRooms, Math.max(realLight.exposure, 1e-3), 0);
+  options14Value.set(realCity.duskInns, realCity.duskGlow, realCity.neonDay, realNeonOn(realLight.lamps.lens));
   REAL_POOL_WET.value = realCity.poolWet;
 }
 syncOptions();
@@ -346,9 +370,9 @@ realOptions('city', {}, syncOptions);
 /** Each real city material's gloss for the pipeline (PIPELINE's decorateRealGloss; `rcGlossOut` set in its main). */
 export const REAL_CITY_GLOSS = 'rcOpt3.w > .5 ? rcGlossOut : 0.';
 
-const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec4 rcOpt5; uniform vec4 rcOpt6; uniform vec4 rcOpt7; uniform vec4 rcOpt8; uniform vec4 rcOpt9; uniform vec4 rcOpt10; uniform vec4 rcOpt11; uniform vec4 rcOpt12; uniform vec4 rcOpt13; uniform vec2 rcWeather; uniform vec4 rcSky;\n';
+const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec4 rcOpt5; uniform vec4 rcOpt6; uniform vec4 rcOpt7; uniform vec4 rcOpt8; uniform vec4 rcOpt9; uniform vec4 rcOpt10; uniform vec4 rcOpt11; uniform vec4 rcOpt12; uniform vec4 rcOpt13; uniform vec4 rcOpt14; uniform vec2 rcWeather; uniform vec4 rcSky;\n';
 function shareOptions(shader: RealShader): void {
-  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcOpt5 = options5; shader.uniforms.rcOpt6 = options6; shader.uniforms.rcOpt7 = options7; shader.uniforms.rcOpt8 = options8; shader.uniforms.rcOpt9 = options9; shader.uniforms.rcOpt10 = options10; shader.uniforms.rcOpt11 = options11; shader.uniforms.rcOpt12 = options12; shader.uniforms.rcOpt13 = options13; shader.uniforms.rcWeather = weather;
+  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcOpt5 = options5; shader.uniforms.rcOpt6 = options6; shader.uniforms.rcOpt7 = options7; shader.uniforms.rcOpt8 = options8; shader.uniforms.rcOpt9 = options9; shader.uniforms.rcOpt10 = options10; shader.uniforms.rcOpt11 = options11; shader.uniforms.rcOpt12 = options12; shader.uniforms.rcOpt13 = options13; shader.uniforms.rcOpt14 = options14; shader.uniforms.rcWeather = weather;
   shader.uniforms.rcSky = sky;
 }
 
@@ -741,10 +765,12 @@ reflectedLight.indirectDiffuse += rcDayLamp * (irradiance + iblIrradiance) * REC
   // The room's light: lit by suite (cityWindowLit, window-suites.ts), at the ladder's level, in a real lamp colour.
   // The real picture's share of upper rooms (suites stay whole: the seed decides), the same decision as their spill.
   float lit = dark > .5 ? 0. : rcRoomLit(vRcWindow.x, rcKind);
-  // (Round 27, second pass, realCity.shoji: an inn's guests are in by dusk: four rooms in five lit toward night.)
-  if (rcShoji > .5 && rcOpt11.w > 0.) lit = max(lit, step(fract(rcSeed * 71.3 + .19), .8 * clamp(cityNight * 1.5, 0., 1.)));
-  // (Round 27, fourth pass, rcOpt13.x: realCity.duskPaper: a dark house keeps a lamp in one room in six.)
   float rcDusk = clamp(cityNight, 0., 1.) * (1. - clamp(rcSky.w, 0., 1.));
+  // (Round 27, second pass, realCity.shoji: an inn's guests are in by dusk: four rooms in five lit toward night; fifth
+  // pass, rcOpt14.x: realCity.duskInns: nearly every screen at dusk, the mock-ups' upper floors.)
+  float rcInnShare = mix(.8, rcOpt14.x > 0. ? rcOpt14.x : .8, rcDusk);
+  if (rcShoji > .5 && rcOpt11.w > 0.) lit = max(lit, step(fract(rcSeed * 71.3 + .19), rcInnShare * clamp(cityNight * 1.5, 0., 1.)));
+  // (Round 27, fourth pass, rcOpt13.x: realCity.duskPaper: a dark house keeps a lamp in one room in six.)
   if (rcShoji > .5 && rcOpt11.w > 0. && rcOpt13.x > 0. && rcMood > .5 && rcMood < 1.5) lit = step(fract(rcSeed * 53.1 + .7), .17) * step(.5, lit);
   float level = 1.;
   float h = fract(rcSeed * 911.71 + .57), tv = fract(rcSeed * 13.71 + .11);
@@ -766,8 +792,13 @@ reflectedLight.indirectDiffuse += rcDayLamp * (irradiance + iblIrradiance) * REC
   // A late block's rooms burn evenly (realCity.lateRooms): none at the ladder's dim rung, a narrower spread.
   level = rcLate > .5 ? max(level, .75) * (.9 + .4 * fract(rcSeed * 1371.3 + .41)) : level * (.35 + fract(rcSeed * 1371.3 + .41));
   // (realCity.shoji: an inn's rooms lit alike, a lamp behind each screen.)
-  if (rcShoji > .5 && rcOpt11.w > 0.) level = .85 + .3 * fract(rcSeed * 1371.3 + .41);
+  // (Round 27, fifth pass, realCity.duskGlow: at dusk room by room, some lamps low, some bright.)
+  if (rcShoji > .5 && rcOpt11.w > 0.) level = mix(.85 + .3 * fract(rcSeed * 1371.3 + .41), .55 + .8 * fract(rcSeed * 1371.3 + .41), rcOpt14.y > 0. ? rcDusk : 0.);
   vec3 light = colour * level * lit * cityWindows.y * rcOpt.x * (lobby < .5 && rcKind < 1.5 ? cityUpperGain : 1.);
+  // Round 27 (fifth pass, rcOpt14.y: realCity.duskGlow): at dusk a home's lamps burn brighter and warmer against the sky not
+  // yet dark (the mock-ups' amber upper floors); a television's blue stays, and an inn's screens take it through duskPaper.
+  if (rcOpt14.y > 0. && rcKind < .5 && rcShoji < .5)
+    light *= mix(vec3(1.), vec3(1.1, .8, .52) * rcOpt14.y, rcDusk * step(cityWindows.z * .5, tv));
   // A room under a few pixels (its pane's shorter side) is a flat glow with its ceiling lamp's gradient, the traced room's
   // mean; a dark room at night shows nothing of itself either way. Between 5 and 9 pixels the two cross-fade.
   float near = rcOpt5.z > .5 ? smoothstep(5., 9., min(rcDims.x, rcDims.y) / max(rcMpp, 1e-5)) : 1.;
@@ -841,7 +872,7 @@ reflectedLight.indirectDiffuse += rcDayLamp * (irradiance + iblIrradiance) * REC
       // Round 27 (fourth pass, rcOpt13.x: realCity.duskPaper): before the sky is dark the lamplight on the paper is drawn
       // over the dusk frame's exposure (rcOpt13.z) as the night draws it, a deeper amber; and a house of mood 2 shows a
       // seated figure's shadow (head and shoulders) on a screen in three.
-      glow *= mix(vec3(1.), vec3(1.1, .8, .5) * rcOpt13.x / max(rcOpt13.z, 1.), rcDusk);
+      glow *= mix(vec3(1.), (rcOpt14.y > 0. ? vec3(1.2, .7, .34) : vec3(1.1, .8, .5)) * rcOpt13.x / max(rcOpt13.z, 1.), rcDusk);
       if (rcMood > 1.5 && fract(rcSeed * 29.7 + .3) < .34) {
         vec2 m = pane * rcDims, fig = vec2(rcDims.x * (.3 + .4 * fract(rcSeed * 7.1)), 0.);
         float head = length((m - fig - vec2(0., .78)) / vec2(.1, .12)), body = length((m - fig - vec2(0., .28)) / vec2(.26, .42));
@@ -1142,6 +1173,8 @@ function realShop(u: CityUniformSet, url: string, peopleUrl: string | undefined,
  * over the board's top edge, `realFloodlights`); enamel and painted boards are (0, 0, 1), lightboxes white.
  */
 export const REAL_FLOODLIT_SIGN = [0, .5, 1] as const;
+/** Round 27 (fifth pass): the colour code (sign material) of a magenta acrylic lightbox (realSignShader recolours its print). */
+export const REAL_PINK_SIGN = [0, .62, 1] as const;
 /** The lamps over a flood-lit board: two per board height of width, each .3 board heights out and .12 above its top edge. */
 export const REAL_FLOODLIGHTS = { perHeight: 2, out: .3, lift: .12, aim: .35 } as const;
 // A board's own coordinates from the sign atlas: the board cells' columns and rows (uv), the fascias' (both fascia sets
@@ -1189,6 +1222,14 @@ export function realSignShader(shader: RealShader, u: CityUniformSet): void {
 {
   bool printed = vColor.b > .99 && vColor.r + vColor.g < .01;
   bool flood = vColor.b > .99 && vColor.r < .01 && abs(vColor.g - ${REAL_FLOODLIT_SIGN[1]}) < .02;
+  // Round 27 (fifth pass, REAL_PINK_SIGN): a magenta acrylic lightbox (the owner's target's hotel sign): the
+  // board's dark ground magenta, its lettering white-pink, by day and lit.
+  bool pink = vColor.b > .99 && vColor.r < .01 && abs(vColor.g - ${REAL_PINK_SIGN[1]}) < .02;
+  if (pink) {
+    float ink = smoothstep(.12, .5, emissiveColor.g);
+    vec3 acrylic = mix(vec3(.82, .05, .36), vec3(1., .86, .94), ink);
+    diffuseColor.rgb = acrylic * .8; totalEmissiveRadiance = emissive * acrylic;
+  }
   vec3 n = normalize(vRcWorldNormal);
   vec3 along = normalize(abs(n.y) > .9 ? vec3(1., 0., 0.) : cross(vec3(0., 1., 0.), n));
   float a = dot(vRcWorld, along), y = vRcWorld.y;
@@ -1210,7 +1251,7 @@ function realSign(u: CityUniformSet, base: THREE.MeshStandardMaterial): THREE.Me
   const material = new THREE.MeshStandardMaterial({ map: base.map, emissiveMap: base.map, emissive: '#ffffff', emissiveIntensity: 1, roughness: .18, metalness: 0, vertexColors: true });
   material.name = 'real-city-signs';
   material.onBeforeCompile = shader => realSignShader(shader, u);
-  material.customProgramCacheKey = () => 'real-city-signs-v1';
+  material.customProgramCacheKey = () => 'real-city-signs-v2';
   return material;
 }
 
@@ -1228,6 +1269,19 @@ export function realNeonShader(shader: RealShader): void {
     .replace('totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;', /* glsl */ `totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;
         if (vNeon.y < 3.5) {
           totalEmissiveRadiance *= mix(.35, rcOpt4.w, smoothstep(.5, .95, max(emissiveColor.r, max(emissiveColor.g, emissiveColor.b))));
+          // Round 27 (fifth pass, rcOpt14.z: realCity.neonDay): the tubes come on with the street lamps (rcOpt14.w); off,
+          // they are glass, grey-white with a breath of their gas's colour, on their dark painted box, and catch the sky.
+          if (rcOpt14.z > 0.) {
+            // (The print's white cores are the tubes, its coloured halo the glass's edge: a grey-white stroke shading off.)
+            float rcTube = smoothstep(.4, .95, max(emissiveColor.r, max(emissiveColor.g, emissiveColor.b)));
+            vec3 rcGlass = mix(vec3(.62, .63, .62), emissiveColor.rgb, .12) * (.72 + .28 * smoothstep(.55, .95, min(emissiveColor.r, min(emissiveColor.g, emissiveColor.b))));
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.05, .05, .055), rcGlass, rcTube), 1. - rcOpt14.w);
+            totalEmissiveRadiance *= rcOpt14.w;
+            rcGlossOut = mix(.15, mix(.08, .45, rcTube), 1. - rcOpt14.w);
+          }
+        } else if (rcOpt14.z > 0.) {
+          // Lanterns and box signs at the night's level once the lamps are on (cityNight is short of it through dusk).
+          totalEmissiveRadiance *= 1. + .45 * rcOpt14.w * (1. - clamp(rcSky.w, 0., 1.));
         }
         if (rcOpt5.x > .5) { totalEmissiveRadiance = vec3(1.) * (vNeon.y < 3.5 ? 1. : .5); diffuseColor.rgb = vec3(0.); }`);
 }
@@ -1309,7 +1363,7 @@ export function realCityMaterials(base: Readonly<Record<CityMaterialKey, THREE.M
   decorate(base.awning, 'real-awning-v1', realAwningShader);
   decorate(base.roof, 'real-wet-v1', shader => realWetShader(shader, .04, .35));
   decorate(base.stone, 'real-wet-v1', shader => realWetShader(shader, .02, .25));
-  decorate(base.neon, 'real-neon-v1', realNeonShader);
+  decorate(base.neon, 'real-neon-v2', realNeonShader);
   const real = {
     wall: realWall(u),
     glass: realGlass(u, rooms),

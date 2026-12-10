@@ -324,6 +324,24 @@ function uploadInstances(attribute: THREE.InstancedBufferAttribute, first: numbe
   attribute.needsUpdate = true;
 }
 
+/** Round 27 (CARS, third pass): the share of a level's span (log2) over which a figure's size blends into the next level's. */
+export const WHOLE_BLEND = .15;
+/**
+ * Round 27: a crisp figure's height in art cells in the real picture (the people shader's whole-texel branch, mirrored for
+ * tests): `cells` its true height in cells, `bias` the level choice's offset (log2), `mode` 2 its level's size, 3 blended
+ * near a change of level.
+ */
+export function wholeFigureCells(levels: readonly number[], cells: number, bias: number, mode: number): number {
+  const misses = levels.map(size => Math.abs(Math.log2(size / Math.max(cells, .001)) - bias));
+  let level = 0;
+  for (let k = 1; k < levels.length; k++) if (misses[k]! < misses[level]!) level = k;
+  if (mode < 2.5) return levels[level]!;
+  let other = -1;
+  for (let k = 0; k < levels.length; k++) if (k !== level && (other < 0 || misses[k]! < misses[other]!)) other = k;
+  const t = THREE.MathUtils.smoothstep(misses[other]! - misses[level]!, 0, WHOLE_BLEND);
+  return THREE.MathUtils.lerp(.5 * (levels[level]! + levels[other]!), levels[level]!, t);
+}
+
 /** The sprite crowd for a course; `update` re-places it around the player each frame. */
 export class PeriodPeople {
   readonly mesh: THREE.InstancedMesh;
@@ -496,7 +514,21 @@ void main() {`)
           }
           vec4 at = spriteLevels[level]; vec3 blocks = spriteBlocks[level];${whole ? `
           // Round 27: whole texels (the real picture's car layer): the figure at its level's size, a texel to a cell.
-          if (spriteWhole > 1.5 && spriteLook.x > .5 && spriteArt.x > 0. && cells > 0.) transformed *= at.w / cells;` : ''}
+          // Third pass (spriteWhole 3): near the change to the next level the size blends between the two levels' sizes
+          // (WHOLE_BLEND of a level's span), so an approaching figure never grows by a level in one frame.
+          if (spriteWhole > 1.5 && spriteLook.x > .5 && spriteArt.x > 0. && cells > 0.) {
+            float wholeSize = at.w;
+            if (spriteWhole > 2.5) {
+              float other = 1e9, otherSize = at.w;
+              for (int k = 0; k < ${LEVELS}; k++) {
+                if (k == level) continue;
+                float miss = abs(log2(spriteLevels[k].w / max(cells, .001)) - spriteLook.y);
+                if (miss < other) { other = miss; otherSize = spriteLevels[k].w; }
+              }
+              wholeSize = mix(.5 * (at.w + otherSize), at.w, smoothstep(0., ${WHOLE_BLEND}, other - least));
+            }
+            transformed *= wholeSize / cells;
+          }` : ''}
           float block = floor((spriteA.x + .5) / blocks.x);
           vSpriteCell = vec4(at.x + block * blocks.y + column * at.z, at.y + (spriteA.x - block * blocks.x) * at.w, at.z * wide, at.w);
           vSpriteTexture = blocks.z;
@@ -724,8 +756,12 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
 
   /** Scene pixels to an art cell while the pixel-art pass draws the race (0 otherwise): sprites then sample by art cell. */
   setArtCell(pixels: number): void { this.art.value.x = Math.max(0, pixels); }
-  /** Round 27 (CARS): whole texels in the real picture (`whole`); false leaves the figures as round 26 drew them. */
-  wholeTexels = 2;
+  /**
+   * Round 27 (CARS): whole texels in the real picture (2: each figure at its ladder level's size, a texel to a cell; 3, the
+   * third pass: blended between two levels' sizes near a change of level, wholeFigureCells); 0 leaves the figures as
+   * round 26 drew them.
+   */
+  wholeTexels = 3;
 
   /** The row to draw `row` from: its repainted row with the ladder; a row the image in use does not hold falls back to `plain`. */
   private rowFor(row: number, plain: number): number {

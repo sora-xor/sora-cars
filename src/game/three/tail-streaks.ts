@@ -63,13 +63,15 @@ export function tailFacingFade(facing: number): number {
 /**
  * Round 27: a head lamp's track length over the tail's for a car `distance` metres from the camera (along the road):
  * (distance / cars.headGrow) squared, so a far car's track keeps about its near length on screen (a ground length at d
- * metres spans 1 / d^2 of the view), never reaching within HEAD_CLEAR metres of the camera; 1 at headGrow 0.
+ * metres spans 1 / d^2 of the view), never reaching within HEAD_CLEAR metres of the camera and never past HEAD_SPAN_MAX
+ * (the track is one flat quad in its car's ground plane: longer, it floated over a hill's crest and ran off a hairpin's
+ * road); 1 at headGrow 0.
  */
-export const HEAD_CLEAR = 4;
+export const HEAD_CLEAR = 4, HEAD_SPAN_MAX = 3.5;
 export function realHeadSpan(distance: number, options: Partial<Pick<typeof carsOptions, 'headGrow'>> = carsOptions): number {
   const grow = Number.isFinite(options.headGrow) ? options.headGrow! : 0;
   if (!(distance > 0) || !(grow > 0)) return 1;
-  return THREE.MathUtils.clamp((distance / grow) ** 2, 1, Math.max(1, (distance - HEAD_CLEAR) / LENGTH));
+  return THREE.MathUtils.clamp((distance / grow) ** 2, 1, Math.max(1, Math.min(HEAD_SPAN_MAX, (distance - HEAD_CLEAR) / LENGTH)));
 }
 export function realStreakGain(night: number, braking: boolean, smoked: boolean,
   options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakPeak'>

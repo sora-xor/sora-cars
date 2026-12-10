@@ -339,21 +339,32 @@ test('the plate\'s background and the dark pane take their own night tint; their
 });
 
 test('the cabin seen through the rear screen (dark body cells between the glass) takes the glass\'s tone, not the body\'s (round 27)', { timeout: 120_000 }, async () => {
-  const width = 12, height = 2;
-  const pane: [number, number, number] = [.12, .12, .16], seat: [number, number, number] = [.08, .08, .09];
-  const cell = (x: number, kind: number, feature: number, display: [number, number, number]): Cell =>
-    ({ x, y: 0, id: 1, kind, feature, depth: 10, sky: 0, display });
+  const width = 16, height = 3;
+  const pane: [number, number, number] = [.12, .12, .16], seat: [number, number, number] = [.08, .08, .09], roof: [number, number, number] = [.5, .5, .5];
+  const cell = (x: number, y: number, kind: number, feature: number, display: [number, number, number]): Cell =>
+    ({ x, y, id: 1, kind, feature, depth: 10, sky: 0, display });
+  const glass = (x: number, y: number) => cell(x, y, 2, 3, pane), dark = (x: number) => cell(x, 0, 1, 0, seat);
   const cells = [
-    cell(0, 2, 3, pane), cell(1, 2, 3, pane), cell(2, 1, 0, seat), cell(3, 1, 0, seat), cell(4, 2, 3, pane),
-    // A dark trim with glass on one side only (a pillar beside the screen) stays the body's.
-    cell(6, 1, 0, seat), cell(7, 1, 0, seat), cell(8, 2, 3, pane),
+    // The seats seen through the screen: glass left, right and above.
+    glass(0, 0), glass(1, 0), dark(2), dark(3), glass(4, 0), ...[0, 1, 2, 3, 4].map(x => glass(x, 1)),
+    // A dark trim with glass on one side only (beside the screen) stays the body's.
+    dark(6), dark(7), glass(8, 0), ...[6, 7, 8].map(x => glass(x, 1)),
+    // Review 4: a pillar between the side glass and the screen has the roof above it, not glass: it stays the body's.
+    glass(10, 0), dark(11), dark(12), glass(13, 0), ...[10, 11, 12, 13].map(x => cell(x, 1, 1, 0, roof)),
   ];
   const night = { layerLift: [3], layerBeads: [0, 0, .03, 0] };
-  const plain = (await exportAndComposite(cells, width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], { ...night, layerPartLift: [1, 1, 0] })).colour;
-  const pane5 = (await exportAndComposite(cells, width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], { ...night, layerPartLift: [1, .5, 0] })).colour;
-  const ratio = (x: number) => pane5[x * 4]! / plain[x * 4]!;
+  const run = async (cabin: number) => {
+    const plain = (await exportAndComposite(cells, width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], { ...night, layerPartLift: [1, 1, 0], layerCabinGlass: [cabin] })).colour;
+    const pane5 = (await exportAndComposite(cells, width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], { ...night, layerPartLift: [1, .5, 0], layerCabinGlass: [cabin] })).colour;
+    return (x: number) => pane5[x * 4]! / plain[x * 4]!;
+  };
+  const ratio = await run(1);
   for (const x of [2, 3]) assert.ok(Math.abs(ratio(x) - .5) < 1e-3, `the seat at ${x} takes the pane's share: ${ratio(x)}`);
   for (const x of [6, 7]) assert.ok(Math.abs(ratio(x) - 1) < 1e-3, `the trim at ${x} keeps the body's: ${ratio(x)}`);
+  for (const x of [11, 12]) assert.ok(Math.abs(ratio(x) - 1) < 1e-3, `the pillar at ${x} keeps the body's: ${ratio(x)}`);
+  // A parked car (layerCabinGlass 0): a van's dark side panel between its windows stays the body's.
+  const parked = await run(0);
+  for (const x of [2, 3]) assert.ok(Math.abs(parked(x) - 1) < 1e-3, `parked: the cell at ${x} keeps the body's: ${parked(x)}`);
 });
 
 test('a deep coloured paint\'s darker body cells take its own lift; its ink and its bright cells keep theirs (round 27)', { timeout: 120_000 }, async () => {

@@ -8,7 +8,7 @@ import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-s
 import { poolBays, poolKerb, poolRuns, shopPool, shopPools, tradeHue, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { isRealPicture } from '../graphics';
-import { REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_VENDING_FRONTS, realCity, realTilePrint } from '../real/city';
+import { REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_PINK_SIGN, REAL_VENDING_FRONTS, realCity, realTilePrint } from '../real/city';
 import { LATE_FLOOR, lateFloorKey, lateRoomRank, lateRoomSeed, lateShare, suiteRuns, suiteSeed, windowSuites } from './window-suites';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
@@ -249,12 +249,15 @@ const realFlush = () => isRealPicture() && realCity.reveals > 0;
 /** Round 27 (second pass), the real picture: an inn's rooms behind paper screens (realCity.shoji; build time). */
 const realShoji = () => isRealPicture() && realCity.shoji > 0;
 /** Round 27 (fourth pass), the real picture: a paper-screened house's mood at dusk (REAL_HOUSE_MOOD), by its own hash:
- * most lit, a quarter dark, one in seven with a figure on a screen. */
-function realShojiMood(lot: PeriodLot): number {
+ * most lit, a quarter dark, one in seven with a figure on a screen. (Fifth pass: a dark house is a dwelling's: an inn's
+ * guests are in, its rooms lit; machiya() lights an eatery's or a teahouse's too, EVENING_TILES.) */
+export function realShojiMood(lot: PeriodLot): number {
   if (!realShoji()) return 0;
   const roll = (hashInts(lot.seed, 27, 421) >>> 0) % 100;
-  return roll < 24 ? 1 : roll < 38 ? 2 : 0;
+  return roll < 24 ? (lot.typology === 'ryokan' ? 0 : 1) : roll < 38 ? 2 : 0;
 }
+/** The painted townhouse fronts whose trade keeps the evening (eateries, inns, teahouses): never a dark house above. */
+export const EVENING_TILES: ReadonlySet<string> = new Set(['yakitori', 'ramen', 'kissaten', 'sake', 'soba', 'ryotei', 'inn', 'tonkatsu', 'sushi', 'chinese', 'snack', 'ochaya', 'tea']);
 /** Round 27 (second pass), the real picture: more of the period's wall kit (air conditioners; realCity.wallKit; build time). */
 const realWallKit = () => isRealPicture() && realCity.wallKit > 0;
 /** Round 27 (third pass), the real picture: the street's kit on more of the city: fire stairs, roof kit, laundry and
@@ -431,15 +434,16 @@ function realBulbRing(b: CityMeshBuilder, x0: number, x1: number, y0: number, y1
  * A neon sleeve sign standing out from the facade on its brackets, lit both sides: a tall vertical neon spelling a trade
  * (`height` > 0, nightlife.ts verticalNeon's print) or a neon blade (`height` 0: nightlife.ts neonBlade's), most burning
  * steady (the nightlife kit's spell themselves out and go dark more often than not: a still frame caught them dark).
+ * (Fifth pass: none spelled out, a still caught one dark at the start; one in ten blinks, none where `steady`.)
  */
-function realNeonSleeve(b: CityMeshBuilder, own: Random, px: number, y0: number, height: number, out: number, district: PeriodDistrict): void {
+function realNeonSleeve(b: CityMeshBuilder, own: Random, px: number, y0: number, height: number, out: number, district: PeriodDistrict, steady = false): void {
   const tall = height > 0, size = tall ? height : out / 2, reach = tall ? height / 4 : out, z0 = -.3, z1 = z0 - reach;
   b.colour.set('#1a161c');
   b.box('metal', px - .09, px + .09, y0 - .07, y0 + size + .07, z1 - .05, z0, 'b');
   for (const y of tall ? [y0 + .3, y0 + size / 2, y0 + size - .3] : [y0 + .12, y0 + size - .12]) b.box('metal', px - .03, px + .03, y - .03, y + .03, z0, 0, 'b');
   b.print = tall ? neonPrint('vneon', vneonFor(district, own)) : neonPrint('neon', neonFor(district, own));
   const roll = own();
-  b.colour.setRGB(own(), roll < .12 ? 1 : roll < .2 ? (tall ? 3 : 2) : 0, 0);
+  b.colour.setRGB(own(), !steady && roll < .1 ? 1 : 0, 0);
   b.side('neon', px - .1, z1, z0, y0, y0 + size, -1);
   b.side('neon', px + .1, z1, z0, y0, y0 + size, 1);
 }
@@ -479,6 +483,78 @@ function realSugidama(b: CityMeshBuilder, own: Random, px: number, y: number, z:
     b.cylinder('ground', px, y - lift - t, z, r, t, 8);
 }
 
+/**
+ * Round 27 (fifth pass), the real picture: the start's glass blocks' signs where the grid's camera sees them. A sleeve on
+ * every pier and at both corners, from 3.5 m to about 9 m (down among the street trees, not over their crowns), a lightbox
+ * stacked with tenants' names or a tall vertical neon burning steady, so they recede in a row down both sides as the
+ * mock-up's street; and a lit fascia board over each of the boutique's bays (the shops' bays have their name boards).
+ */
+function realHeroSigns(x: Context, own: Random, h: number, reach: number): void {
+  const { b, lot, toward } = x, w = lot.width, bays = Math.max(3, Math.round(w / 4.8)), top = Math.min(9, h - .7);
+  // The target's hotel sign on the third pier from the far end, over that pier's sleeve: high on the right of the grid's
+  // view (the camera stands about the block's near end), over the street trees' crowns.
+  if (lot.realSign === 'hotel') realHotelSign(x, h, -w / 2 + w * (toward > 0 ? 3 : bays - 3) / bays, 9.6);
+  for (let i = 0; i <= bays; i++) {
+    const px = i === 0 ? -w / 2 + .45 : i === bays ? w / 2 - .45 : -w / 2 + w * i / bays;
+    const y0 = 3.5 + own() * .6, y1 = top - own() * 1.2, length = y1 - y0;
+    if (length < 2.5) continue;
+    if (own() < .55) verticalSign({ ...x, random: own }, px, y0, y1, Math.min(.95, reach / 1.35), Math.min(4, Math.max(2, Math.floor(length / 1.4))));
+    else realNeonSleeve(b, own, px, y0, Math.min(length, 4 * (reach - .3)), Math.min(1.5, reach - .3), lot.district, true);
+  }
+  if (lot.style === 'glass-boutique' && x.detail === 2) {
+    // (glassOffice's boutique: a 5.4 m street floor under a 1.1 m fascia.)
+    const ground = 5.4, fascia = ground - 1.1;
+    for (let i = 0; i < bays; i++) {
+      const g0 = -w / 2 + w * i / bays + .35, g1 = -w / 2 + w * (i + 1) / bays - .35;
+      b.print = signPrint('fascia', pickSign(b.signs, 'fascia', own)); b.colour.set('#ffffff');
+      b.front('sign', g0, g1, fascia + .1, ground - .1, -.07);
+    }
+  }
+}
+/**
+ * Round 27 (fifth pass), the real picture: the owner's target's pink hotel sign (PeriodLot.realSign 'hotel'): a projecting
+ * magenta lightbox high on the frontage (at px, from `lowest` up; the corner toward the start, 8 m up, unless given), both
+ * faces printed ホテル 湯の花, ♨ 天然温泉, on its steel box and brackets, as far out as the pavement allows short of the kerb.
+ */
+function realHotelSign(x: Context, h: number, px = x.toward * (x.lot.width / 2 - .5), lowest = 8): void {
+  const { b, lot } = x, out = Math.max(1.6, Math.min(3.2, lot.clearance - .6)), tall = out / 2;
+  const y0 = Math.min(h - tall - .8, lowest), z0 = -.25, z1 = z0 - out;
+  if (y0 < 4.5) return;
+  b.colour.set('#1c1a1e');
+  b.box('metal', px - .14, px + .14, y0 - .1, y0 + tall + .1, z1 - .06, z0, 'b');
+  for (const y of [y0 + .2, y0 + tall - .2]) b.box('metal', px - .04, px + .04, y - .04, y + .04, z0, 0, 'b');
+  b.print = signPrint('board', signIndex('board', 'ホテル 湯の花')); b.colour.setRGB(...REAL_PINK_SIGN);
+  b.side('sign', px - .15, z1, z0, y0, y0 + tall, -1);
+  b.side('sign', px + .15, z1, z0, y0, y0 + tall, 1);
+}
+/**
+ * Round 27 (fifth pass), the real picture: a big rooftop board (屋上広告, PeriodLot.realSign 'roof-board') standing across
+ * the roof at the corner toward the start, facing the approaching drivers (in view from the grid down the straight), on
+ * steel legs before its frame, ringed with chasing bulbs.
+ */
+function realRoofBoard(x: Context, h: number): void {
+  // (From its front edge back: the frontage nearer the start hides the rest from the grid.)
+  // (Over the tallest roof its builder draws: a zakkyo's floors are up to 3.35 m on a 4 m street floor, realFrontHeight's
+  // 2.85 m under them; the legs from realFrontHeight's roof up, inside the building where it stands taller.)
+  const { b, lot, toward } = x, width = Math.min(9, lot.depth * .7), tall = width / 2;
+  const y0 = Math.max(h, 4 + 3.35 * (Math.max(3, lot.storeys) - 1)) + 1.6, y1 = y0 + tall;
+  const px = toward * (lot.width / 2 - 1.2), z0 = .4, z1 = z0 + width, back = px - toward * .3;
+  b.colour.set('#2a282c');
+  b.box('metal', Math.min(px, back), Math.max(px, back), y0 - .12, y1 + .12, z0 - .12, z1 + .12, 'b');
+  for (const z of [z0 + .5, (z0 + z1) / 2, z1 - .5]) b.box('metal', back - .09, back + .09, h - .5, y0, z - .09, z + .09, 'b');
+  b.box('metal', Math.min(px, back) - .4 * toward, Math.max(px, back) + .4 * toward, y0 - .3, y0 - .18, z0, z1, '');
+  b.print = signPrint('board', signIndex('board', '旭光石油')); b.colour.set('#ffffff');
+  b.side('sign', px + toward * .02, z0, z1, y0, y1, toward);
+  b.colour.set('#ffd9a0');
+  // (Bulbs 16 cm, half a metre apart: they read as a chasing rim from the grid, 60 m off.)
+  const along = Math.round(width / .5), up = Math.round(tall / .5), bx = px + toward * .1;
+  let k = 0;
+  const bulb = (pz: number, py: number) => { b.animation = [(k++ % 3) / 3, 1]; b.box('lamp', bx - .08, bx + .08, py - .08, py + .08, pz - .08, pz + .08, 'b'); };
+  for (let i = 0; i <= along; i++) { const pz = z0 + width * i / along; bulb(pz, y0 - .16); bulb(pz, y1 + .16); }
+  for (let i = 1; i < up; i++) { const py = y0 + tall * i / up; bulb(z0 - .16, py); bulb(z1 + .16, py); }
+  b.animation = [0, 0];
+}
+
 /** Round 27 (fourth pass), the real picture: a lot's signs, by its district's density (the old towns' own streets in their
  * own register: lanterns, boards, cedar balls, printed noren). */
 function realStreetSigns(x: Context): void {
@@ -495,19 +571,26 @@ function realStreetSigns(x: Context): void {
     b.paint = paint; return;
   }
   if (!SIGNED.has(lot.typology) || reach < .6 || w < 4) { b.paint = paint; return; }
+  // (Fifth pass: the planned street's own signs, PeriodStreetPlan.realSigns.)
+  if (lot.realSign === 'hotel' && !lot.style) realHotelSign(x, h);
+  if (lot.realSign === 'roof-board' && x.detail) realRoofBoard(x, h);
   // (The start's two glass blocks three times as thick as Kanda's frontage, the target's and the mock-up's street.)
   const scale = lot.style ? 3 : 1;
   // Sleeve signs (袖看板) at mixed heights, clear of both corners (the builders' own signs) and of each other:
-  // lightboxes printed with tenants' names, tall vertical neon spelling a trade, neon blades.
-  const n = h < 5.6 ? 0 : Math.min(Math.floor(w / 3), Math.floor(density * scale * (1.2 + own() * 2.3))), slots: number[] = [];
-  for (let tries = 0; slots.length < n && tries < 14; tries++) {
+  // lightboxes printed with tenants' names, tall vertical neon spelling a trade, neon blades. (Fifth pass: the start's glass
+  // blocks hang theirs pier by pier, realHeroSigns; Kanda's shops and the town's one more at the corner away from the
+  // start, over the shop's box sign, on a stream of its own.)
+  if (lot.style) realHeroSigns(x, own, h, reach);
+  const corner = !lot.style && density >= .75 && h >= 8 && seeded(hashInts(lot.seed, 27, 433))() < .7 ? 1 : 0;
+  const n = h < 5.6 || lot.style ? 0 : Math.min(Math.floor(w / 3), Math.floor(density * scale * (1.2 + own() * 2.3))), slots: number[] = corner ? [-toward * (w / 2 - .45)] : [];
+  for (let tries = 0; slots.length < n + corner && tries < 14; tries++) {
     const px = (own() - .5) * (w - 1.6);
     if (Math.abs(px - toward * (w / 2 - .5)) < 1.4 || Math.abs(px + toward * (w / 2 - .4)) < 1.1 || slots.some(other => Math.abs(other - px) < 2.3)) continue;
     slots.push(px);
   }
   for (const px of slots) {
     // (The old towns' own streets mostly hang boards lit from within; a tall neon here and there.)
-    const kind = own() * (b.signs ? .55 : 1), y0 = (lot.style ? 5 : 3) + own() * Math.max(0, Math.min(lot.style ? 8 : 3, h - 9)), length = Math.min(h - .7 - y0, 2.2 + own() * 4.8);
+    const kind = own() * (b.signs ? .55 : 1), y0 = 3 + own() * Math.max(0, Math.min(3, h - 9)), length = Math.min(h - .7 - y0, 2.2 + own() * 4.8);
     if (length < 1.6) continue;
     if (kind < .42) verticalSign({ ...x, random: own }, px, y0, y0 + length, Math.min(.95, reach / 1.35), length > 3.6 ? Math.min(4, Math.floor(length / 1.5)) : 1);
     else realNeonSleeve(b, own, px, y0, kind < .8 ? Math.min(length, 4 * (reach - .3)) : 0, Math.min(1.5, reach - .3), lot.district);
@@ -1008,9 +1091,10 @@ function vending(x: Context, px: number, facing = -1): void {
   b.colour.copy(colour(random, BODY)); b.box('metal', px - .5, px + .5, 0, 1.83, -.75 * -facing - .02, -.02, 'b');
   if (isRealPicture()) {
     // Round 26, the real picture: the machine's front is a photographed 1986 drink machine (real/city.ts), lit as a side wall.
-    const front = REAL_VENDING_FRONTS[(hashInts(x.lot.seed, Math.round(px * 10), 26) >>> 0) % REAL_VENDING_FRONTS.length]!;
+    const front = REAL_VENDING_FRONTS[(hashInts(x.lot.seed, Math.round(px * 10), 26) >>> 0) % REAL_VENDING_FRONTS.length]!, body = b.colour.clone();
     b.print = realTilePrint('vending-row', ...front); b.colour.setRGB(2, 1, 0);
     b.front('shop', px - .49, px + .49, .02, 1.81, -.78);
+    realMachineFoot(b, px, px, -.77, body);
     return;
   }
   b.colour.set('#e9f1ff'); b.front('lamp', px - .42, px + .42, .95, 1.7, -.78);
@@ -1028,10 +1112,22 @@ function realMachines(x: Context, px: number, count: number): void {
     b.colour.set(BODY[hash % BODY.length]!); b.box('metal', cx - .5, cx + .5, 0, 1.83, -.77, -.02, 'b');
     b.print = realTilePrint('vending-row', ...REAL_VENDING_FRONTS[(hash >>> 8) % REAL_VENDING_FRONTS.length]!); b.colour.setRGB(2, 1, 0);
     b.front('shop', cx - .49, cx + .49, .02, 1.81, -.78);
+    realMachineFoot(b, cx, cx, -.77, new THREE.Color(BODY[hash % BODY.length]!));
   }
   b.beacon(px, 1.1, -.8, 1.5, 1.6, 1.7, .8 * count);
   b.wallLamp(px, 1.1, -.85, -.5 * count, lot.p);
   frontPool(x, px - count * .51 - .3, px + count * .51 + .3, .55);
+}
+/**
+ * Round 27 (fifth pass), the real picture: what a drink machine's painted steel body lacked against the photographed
+ * front (its only lit face): the lid, a step proud of the cabinet and darker, and its contact shadow on the pavement,
+ * two dark flats a hand's breadth and half that round its foot (the pipeline's occlusion is soft at this size). x0..x1:
+ * the run of machines' centres; z0 the cabinet's front.
+ */
+function realMachineFoot(b: CityMeshBuilder, x0: number, x1: number, z0: number, body: THREE.Color): void {
+  b.colour.copy(body).multiplyScalar(.55); b.box('metal', x0 - .51, x1 + .51, 1.83, 1.87, z0 - .02, -.02, 'b');
+  b.colour.set('#4a4642'); b.flat('metal', x0 - .58, x1 + .58, z0 - .08, -.02, .005);
+  b.colour.set('#242220'); b.flat('metal', x0 - .53, x1 + .53, z0 - .035, -.02, .008);
 }
 /** Round 26, the real picture: a bracket lamp (門灯) on the wall at px, y metres up, z its wall's plane; a far light. */
 function realDoorLamp(x: Context, px: number, y: number, z = 0): void {
@@ -1305,6 +1401,7 @@ function streetFurniture(x: Context, w: number, books: boolean): void {
     // A lit public phone booth under its green roof.
     const z = apron + .1;
     b.colour.set('#8a8e8a'); b.box('metal', px - .45, px + .45, 0, .12, z, z + .9);
+    if (isRealPicture()) { realPhoneBooth(x, px, z); return; }
     b.colour.set('#cfe6da');
     b.front('lamp', px - .42, px + .42, .15, 2.1, z, -1);
     b.side('lamp', px - .45, z + .03, z + .87, .15, 2.1, -1); b.side('lamp', px + .45, z + .03, z + .87, .15, 2.1, 1);
@@ -1324,6 +1421,34 @@ function streetFurniture(x: Context, w: number, books: boolean): void {
       b.colour.set('#3e5a32'); b.box('ground', px + dx - .3, px + dx + .3, .42, .95 + random() * .3, apron + .14, apron + .66);
     }
   }
+}
+
+/**
+ * Round 27 (fifth pass), the real picture: the lit phone booth (電話ボックス) as a booth. The pixel picture's booth is
+ * three lamp faces under the roof, which in the photograph read as a plain glowing white block at dawn and at night, the
+ * first thing the eye found on the moat-road frontage. Here: an aluminium frame with a kick panel and rails, clear glass
+ * (not drawn: the street shows through), the green card phone and its directory on a shelf against the back pane, a
+ * ceiling tube, and the green roof. Only the tube and the back pane are lamp faces (they burn when the street's lamps
+ * do, the pane at a tenth of the tube); no draw from the lot's streams. z: the booth's front (toward the street).
+ */
+export function realPhoneBooth(x: Context, px: number, z: number): void {
+  const { b } = x, x0 = px - .45, x1 = px + .45, z1 = z + .9, top = 2.1, post = .05;
+  b.colour.set('#b4b8b6');
+  for (const fx of [x0, x1 - post]) for (const fz of [z, z1 - post]) b.box('metal', fx, fx + post, .12, top, fz, fz + post, 'b');
+  // The kick panel round all four sides, a rail at the waist on the sides and back, the head rail all round.
+  b.box('metal', x0, x1, .12, .32, z + .01, z1 - .01, 'b');
+  b.box('metal', x0 + .01, x1 - .01, 1.0, 1.04, z + post, z1 - post, 'b');
+  b.box('metal', x0, x1, top - .08, top, z, z1, 'b');
+  // The back pane, lit by the tube (frosted, a little green: the booth's light), and the tube under the roof.
+  b.colour.setRGB(.12, .155, .13); b.front('lamp', x0 + post, x1 - post, .32, top - .08, z1 - .03);
+  b.colour.setRGB(1.5, 1.65, 1.55); b.box('lamp', px - .3, px + .3, top - .13, top - .09, z + .4, z + .48, 't');
+  // The shelf, the green phone on it and the directory hanging under it.
+  b.colour.set('#8e9290'); b.box('metal', px - .3, px + .3, .96, 1.0, z1 - .3, z1 - .03, 'b');
+  b.colour.set('#3c7e4c'); b.box('metal', px - .12, px + .12, 1.0, 1.32, z1 - .2, z1 - .03, 'b');
+  b.colour.set('#2a2c2c'); b.front('metal', px - .08, px + .08, 1.2, 1.27, z1 - .205);
+  b.colour.set('#22242a'); b.box('metal', px - .14, px + .14, .62, .94, z1 - .1, z1 - .04, 'b');
+  // The roof: green, as the pixel picture's.
+  b.colour.set('#3e7a5a'); b.box('metal', px - .48, px + .48, top, top + .25, z - .03, z1 + .03);
 }
 
 /** Where the bars are: neon is thickest in Kanda, the onsen town, the harbour and the backstreets. */
@@ -1768,6 +1893,8 @@ function machiya(x: Context): void {
   // cream stripes at the street's distances). The same draws either way.
   const painted = shopArt.value > 0, groundSeed = random() * .6;
   if (painted) { x.tile = shopTiles(x, -w / 2 + .5, w / 2 - .5, ground - .35, .02, '', 'trad', groundSeed, SHOPPING.has(lot.district) ? 1.2 : 3); paintedPool(x, -w / 2 + .5, w / 2 - .5); }
+  // Round 27 (fifth pass), the real picture: an eatery's or a teahouse's rooms over the street are never a dark house's.
+  if (b.shojiMood === 1 && painted && x.tile >= 0 && EVENING_TILES.has(SHOP_TILES[x.tile]!.id)) b.shojiMood = 0;
   else {
     b.front('wall', -w / 2 + .5, w / 2 - .5, 0, .15, 0);
     b.window = [groundSeed, WINDOW_KIND.home]; b.colour.set('#8a7a5c');
