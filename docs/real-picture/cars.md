@@ -247,6 +247,11 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   passes 45 degrees up over the one below: the boot lid's and bumper's edges, the shoulder) and on the roof's edge over
   the rear screen. Only those cells change; the drawn marks and the rest of the paint stay. The top contour already has
   linework's lit rim. Faint by design: on the kakeru, whose edges the car stage already lights, it adds little.
+- **Head-lamp tracks** (tail-streaks.ts, real program). Seen on a rival turned to face the camera 25 m ahead at
+  tokyo:0:0.95: its tracks were two white specks under the bumper (a fixed 2.5 m reach spans a few pixels that far off)
+  in one even warm white. Now a facing car's track spans (distance / `headGrow` 8 m)^2 of the tail's length, stopping
+  4 m short of the camera, reaches `headReach` 2.2 times as far, and runs warm gold where faint, warm white, then
+  white-hot where the specks merge under the lamp (`headCore` 1). Tail tracks are unchanged.
 
 ## Options (`window.__soraReal.configure('cars', {...})`)
 

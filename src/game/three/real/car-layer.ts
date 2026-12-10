@@ -270,6 +270,13 @@ export const CARS_DEFAULTS = {
    * the hot core held to the first third (`streakNear` 1.4 over .35 m, `streakHotAt` 2) and longer, sparser strokes
    * (output/r27/cars/pass2/tracks/sheet-tune3.png, v9).
    */
+  /**
+   * Round 27: a head lamp's track on the wet road (a car facing the camera): its reach over the tail's (the white
+   * tracks of a rival 25 m ahead were two specks under its bumper) and its core: warm gold where faint, white-hot where
+   * the specks merge under the lamp (1; 0 the even warm white of round 26). `headGrow` (m): a far car's track spans
+   * (distance / headGrow)^2 of the tail's length (tail-streaks.ts realHeadSpan), so it keeps its length on screen; 0 none.
+   */
+  headReach: 2.2, headCore: 1, headGrow: 8,
   streakFragments: 1, streakSpeckSize: .01, streakDensity: .55, streakLump: .15, streakLumpFloor: .45, streakStretch: 6,
   streakScatter: .5, streakTaper: .7, streakColumn: .45, streakBase: .35, streakDeepG: .04, streakDeepB: .05,
   streakMidG: .14, streakMidB: .07, streakHotG: .55, streakHotB: .17, streakHot: 1.4, streakHotAt: 2,

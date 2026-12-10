@@ -186,3 +186,36 @@ test('at night a dark paint catches the lamps in one warm stepped line where its
   const source = readFileSync(new URL('../src/game/three/real/car-layer.ts', import.meta.url), 'utf8');
   assert.ok(source.includes('const line = Math.max(0, options.darkLine) * n;'));
 });
+
+test('a far car facing the camera lays its head-lamp tracks down the road, white-hot under the lamp and gold beyond', async () => {
+  const { realHeadSpan, HEAD_CLEAR, TailStreaks } = await import('../src/game/three/tail-streaks');
+  const { CARS_DEFAULTS } = await import('../src/game/three/real/car-layer');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  const options = { headGrow: CARS_DEFAULTS.headGrow };
+  // Near, the tail's length; a car 25 m off, its track more than twice as long (a fixed length read as two specks under
+  // its bumper), never reaching within HEAD_CLEAR metres of the camera; headGrow 0 as round 26.
+  assert.equal(realHeadSpan(6, options), 1);
+  assert.ok(realHeadSpan(25, options) > 2);
+  for (const d of [10, 20, 25, 40, 80]) assert.ok(realHeadSpan(d, options) * 7.9 <= Math.max(7.9, d - HEAD_CLEAR) + 1e-9, `${d} m`);
+  for (let d = 5; d < 80; d += 5) assert.ok(realHeadSpan(d + 5, options) >= realHeadSpan(d, options));
+  assert.equal(realHeadSpan(25, { headGrow: 0 }), 1);
+  assert.equal(realHeadSpan(NaN, options), 1);
+  assert.ok(CARS_DEFAULTS.headReach > 1 && CARS_DEFAULTS.headCore > 0);
+  // The real program: the span stretches the head quad's metres and its fade; the core turns white past the hot level.
+  const before = getPicture();
+  let fragment = '';
+  try {
+    setPicture('real');
+    const streaks = new TailStreaks(4);
+    const shader = { uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.basic.uniforms),
+      vertexShader: THREE.ShaderLib.basic.vertexShader, fragmentShader: THREE.ShaderLib.basic.fragmentShader } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    (streaks.mesh.material as THREE.Material).onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    streaks.update([], 1, new THREE.Vector3());
+    assert.deepEqual((shader.uniforms.tailHead!.value as THREE.Vector2).toArray(), [CARS_DEFAULTS.headReach, CARS_DEFAULTS.headCore]);
+    fragment = shader.fragmentShader;
+    streaks.dispose();
+  } finally { setPicture(before); }
+  assert.ok(fragment.includes('float past = vStreak.y * 7.900 * span - 0.900'));
+  assert.ok(fragment.includes('float reach = max(tailShape.z * tailWet.y * mix(1., tailHead.x * span, headTrack), .05);'));
+  assert.ok(fragment.includes('headTint = mix(headTint, vec3(1., .99, .96), tailHead.y * smoothstep(tailHot.w, tailHot.w * 2.5, energy));'));
+});
