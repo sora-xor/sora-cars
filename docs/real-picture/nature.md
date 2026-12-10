@@ -105,6 +105,13 @@ bark as an `InstancedMesh` sharing the leaves' instance matrices. The roadside w
 rows) use the same trees. In the real picture the old capitals' momiji hills (Nara's forest slopes) are planted with the
 forest mass too, past their own roadside maples (no verge band, `verge: false`) and at half the density
 (`density: .5`), so the hill behind the maples reads as a wooded slope; the pixel and clean pictures plant as before.
+Round 27: Irohazaka's momiji slopes (style 2) are planted the same way, at a third of the density (`density: .35`) and
+with half of each band's sugi turned broadleaf (`sugi: .5`, the same trees in the same places), so the ridges between the
+hairpins carry dark cedar spires among red and orange maples where the litter slope stood bare against the sky
+(`output/r27/nature/sheet-irohazaka-forest.png`). The gain is modest: the verge maples hide most of it, and the open
+ground between the legs still reads brown where the repaints paint a red carpet under dense crowns. A photographed
+canopy laid over the switchback hillside past 30 m from the road was tried and dropped: seen at the road's grazing angle
+it smeared into a red field rather than crowns.
 
 Round 27 rebuilt the sugi (`buildSugi`; it stood as a pole hung with strips of sprays, see-through, its card planes
 showing). A sugi is now 20 m: a straight, slightly swept trunk with a flared foot, its bark in long vertical strips
@@ -272,8 +279,12 @@ sugi hidden in the b frames, GPU ms saved by hiding, 95% bootstrap interval; `ou
 | Nara `nara-1986:0:0.5`, 400 frames | 0.31 [-0.02, 0.80] | 0.62 [0.07, 1.06] | 0.05M / 0.09M |
 | Irohazaka `irohazaka-1986:0:0.97`, 160 frames | 0.36 [-0.24, 1.34] | 0.05 [-2.07, 1.34] | 0.10M / 0.15M |
 | Tokyo hero `tokyo:0:0.95` rain | (none in view) | -0.29 [-0.67, 0.16] | 0 / 0 |
-
 | Aizu `aizu-wakamatsu-1986:0:0.5`, 300 frames, the pines | (painted, in the flora batch) | 0.21 [-0.29, 0.41] | 0.06M, 26 draws |
+
+Irohazaka's forest mass (every mesh named `Forest mass` hidden in the b frames, 500 frames): at half density with all
+its sugi it cost 0.22 [-0.52, 0.69] at `irohazaka-1986:0:0.45` (0.30M triangles, 14 draws) and 0.60 [-0.39, 0.97] at
+`0:0.97`; at the committed third (`density: .35`, half the sugi) -0.58 [-1.64, 0.14] and 0.07 [-0.80, 0.89] (0.23M and
+0.05M triangles, 14 and 8 draws), inside the noise of a frame that wandered between 13 and 20 ms that hour.
 
 By the means the sugi cost about 0.3 ms more at Nara (the hill's forest mass and the flora cedars), inside the noise
 at Irohazaka; draws are unchanged (15 at Irohazaka, 13 at Nara). A sugi is 1.5k triangles near (804 bark, 422 tuft

@@ -1657,12 +1657,12 @@ export class RaceWorld {
     // and Nikkō's cherry avenue (style 2) keeps its open dawn views, which a forest behind the cherries closed and darkened.
     // Round 26, the real picture only: the old capitals' momiji hills too (Nara's forest slopes: photographed trees),
     // past their own roadside maples.
-    const realMomiji = isRealPicture() && course.style === 3 && sceneFor(course)?.trees?.kind === 'momiji';
+    const realMomiji = isRealPicture() && (course.style === 3 || course.style === 2) && sceneFor(course)?.trees?.kind === 'momiji';
     this.forestMass.setCourse(this.periodCity.active && (course.style !== 2 && course.style !== 3 && !sceneFor(course) || realMomiji) && slope && wooded ? { length: course.length, circuit: course.circuit,
       from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), groundAt: slope.heightAt,
       clear: (x, z, radius, p, road) => slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),
       wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,
-      season: this.momiji && !course.storySummer ? 'autumn' : 'summer', ...(realMomiji ? { verge: false, density: .5 } : {}) } : null);
+      season: this.momiji && !course.storySummer ? 'autumn' : 'summer', ...(realMomiji ? course.style === 2 ? { verge: false, density: .35, sugi: .5 } : { verge: false, density: .5 } : {}) } : null);
   }
 
   private prepareCityBlocks(): void {
