@@ -324,7 +324,6 @@ function uploadInstances(attribute: THREE.InstancedBufferAttribute, first: numbe
   attribute.needsUpdate = true;
 }
 
-/** The sprite crowd for a course; `update` re-places it around the player each frame. */
 /** Round 27 (CARS, third pass): the share of a level's span (log2) over which a figure's size blends into the next level's. */
 export const WHOLE_BLEND = .15;
 /**
@@ -343,6 +342,7 @@ export function wholeFigureCells(levels: readonly number[], cells: number, bias:
   return THREE.MathUtils.lerp(.5 * (levels[level]! + levels[other]!), levels[level]!, t);
 }
 
+/** The sprite crowd for a course; `update` re-places it around the player each frame. */
 export class PeriodPeople {
   readonly mesh: THREE.InstancedMesh;
   readonly shadows: THREE.InstancedMesh;

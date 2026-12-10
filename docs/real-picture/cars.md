@@ -227,21 +227,18 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 - **Parked cars** (real/parked-cars.ts, parked-spots.ts; world.ts adds the group and calls `update` after the city).
   Period cars of invented marques fill the street-front car parks' bays (60%, most reversed in): family saloons,
   hatchbacks, kei cars, a coupe now and then, taxis in two tones with a roof sign. Lamps off, no driver, no flag. They
-  are pixel art in the car layer, but the car programs have no uniform room for more than the race's eight slots
-  (lines and glints: 211 of WebGL 2's 224 vectors at 8, 15 a slot), so a parked car borrows a race slot whose car is
-  hidden or more than 260 m away (back under 220 m), nearest first (`lendSlots`). At a race's start that is one to
-  three; a parked car without a slot is not drawn. The old pictures draw none.
+  are pixel art in the car layer. (Second pass: they borrowed far race cars' slots; the third pass gives them a pass of
+  their own, below.) The old pictures draw none.
 - **Spray and exhaust** (driving-effects.ts, the real programs only). The wet-road mist now catches the four nearest
   street lamps gold (`sprayLamp` 6; at 1 the night mist was invisible) and the tail lamps red near the car (`sprayTail`
   .04), its puffs taller so they join behind the car, and it shows only once clear of the car's tail (never over the
   pixel car). More puffs the faster the car; none under 14 m/s, none from a parked car. On a dawn (world.ts passes its
-  `dawn`) an idling car (under 3 m/s) breathes a faint exhaust wisp behind it (`EXHAUST`). Still soft separate puffs
-  rather than one sheet of mist.
+  `dawn`) an idling car (under 3 m/s) breathes a faint exhaust wisp behind it (`EXHAUST`). (Third pass: one plume.)
 - **Street people in whole texels** (period-city/people.ts, real picture only). A crisp figure in the car layer is drawn
   at its ladder level's own size, one texel to one art cell (it was resampled up to 19% either way, so texels were
   dropped or doubled), its foot on the grid. A figure therefore grows in the ladder's steps (about 1.4x) as the car
-  nears it, as period sprite games did. `world.periodCity.people.wholeTexels`: 2 (default), 1 the foot snap only, 0 as
-  round 26. Umbrella rims keep their light.
+  nears it, as period sprite games did. `world.periodCity.people.wholeTexels`: 3 (default, third pass: blended near a
+  change of level), 2 the level's size only, 1 the foot snap only, 0 as round 26. Umbrella rims keep their light.
 - **Dark paints at night** (`darkLine` .22, export). A black or midnight-blue car (livery luminance under .1) catches
   the street lamps in one warm line of cells where its body turns from its sides up to its top (the cell whose normal
   passes 45 degrees up over the one below: the boot lid's and bumper's edges, the shoulder) and on the roof's edge over
@@ -252,6 +249,48 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   in one even warm white. Now a facing car's track spans (distance / `headGrow` 8 m)^2 of the tail's length, stopping
   4 m short of the camera, reaches `headReach` 2.2 times as far, and runs warm gold where faint, warm white, then
   white-hot where the specks merge under the lamp (`headCore` 1). Tail tracks are unchanged.
+
+## Round 27, third pass (sheets in output/r27/cars/pass3)
+
+- **Parked cars have slots of their own** (`parked` 1). A second pixel-art pass of the layer (same programs, grid and
+  camera, its own tiles, target and uniforms) draws up to `PARKED_SLOTS` 6 parked cars; the export merges its cells by
+  depth. No lamps lit, no streaks, spray or motion blur. Race slots are never lent any more, so a racer
+  is never drawn smooth in the world pass and never wears a parked car's paint. The cabin-glass rule in layerFeature is
+  off for parked cars (`layerCabinGlass` 0): a van's dark side panel stays body. Quality ladder: rung 1 and lower drop
+  the parked pass with the occlusion (`parked: false` in real/scale.ts; it costs about 0.8 ms at the hero, over the
+  0.3 ms line). The old pictures draw no parked cars.
+- **Bodies** (real/parked-bodies.ts): kei truck with a drop-side bed, delivery van (a wagon with three side windows a
+  side and a rubbing strip), scooter / cub, besides the taxi, saloon, hatch, kei and coupe (the race bodies repainted).
+  Work paints for the trucks and vans, five scooter paints.
+- **Where** (real/parked-spots.ts): car parks as before, forecourts and yards that follow the ground (nose and tail
+  heights from `groundHeightAt`, pitched to the slope, none steeper than `FRONT_GRADE` 8%: Nara's lots rise .4-1.4 m
+  and had none), and side-lane mouths (`mouthSpots`: a car nosed into the gap between two neighbouring street-front
+  lots, `MOUTHS`). Lay-bys are not done. At the hero four to six are within 70 m; Kyoto 0.5:0.453 has no street-front
+  lot ahead (the open torii approach), so none there.
+- **Spray as one plume** (`plume` 1, driving-effects.ts `PLUME`, real programs only). In rain each rear tyre lays
+  overlapping sprites stretched along their drift on screen, densest at the tyre, lifting (0.7 m/s) and widening as they
+  thin out over 0.8 s (about 10 m behind at 30 m/s), lit gold by the street lamps and red by the tail near the car.
+  Its own ring of 288 slots. On a strip it reads as one low wedge of mist where the puffs were separate blobs.
+- **Exhaust has its own ring** (72 slots after the spray's): eight idling cars at a dawn grid no longer evict a
+  drift's smoke from the smoke ring (review 8).
+- **Street people blend between two sizes** (period-city/people.ts `wholeTexels` 3, `WHOLE_BLEND` .15). At 2 an
+  approaching figure grew by a whole ladder level (1.4x) in one frame; at 1 its texels go uneven all the way. At 3 it
+  stands at its level's size, a texel to a cell, most of the way and blends over the last 15% of a level's span
+  before the change (at most 6% a step on the test's fine approach). Chosen over 1 because it keeps whole texels most
+  of the time and over 2 because it does not pop.
+- **Draw count** (`coverSingle` 1): two-sided transparent lamp covers draw in one pass in the real picture (three draws
+  them twice, back then front); set per draw in the cover's onBeforeRender, so the old pictures keep two. The lamps'
+  cells match on a crop. A tyre's sun shadow draws its coarsest detail level in the real picture (`coarseTyreShadow`
+  from asset-car.ts). Not done: one material per seated driver (its seven are textured alpha-tested cards: it needs an
+  atlas) and one shadow proxy per car (the shadow pass copies the camera's layers, so a proxy needs its own path).
+- **Review fixes**: the cabin and small-plate rules no longer sit as dormant branches in the shared pixel programs:
+  they are written into the program text only when the layer's options ask (`carRimCabin`, `carPlateSerial` 2), so
+  the pixel and clean pictures compile the base text. A braking lamp by day keeps its hot core (lens hold weighted by
+  1 - braking). Despeckle needs all eight neighbours the same unmarked paint with the same normal (`DESPECKLE_NORMAL`
+  .98), so door handles and panel gaps stay. A dark cell turns to cabin glass only with glass above it as well as on
+  both sides, so B and C pillars stay. The head-lamp track's span is capped at `HEAD_SPAN_MAX` 3.5 tail lengths.
+- **Dark paint line**: `darkLine` .26 against .22 changed about 500 pixels on the kakeru and hibari at the hero, with
+  no visible gain; it stays .22.
 
 ## Options (`window.__soraReal.configure('cars', {...})`)
 
@@ -265,7 +304,8 @@ rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, spray
 streakFragments, streakSpeckSize, streakDensity, streakLump, streakLumpFloor, streakStretch, streakScatter, streakTaper,
 streakColumn, streakBase, streakDeepG/B, streakMidG/B, streakHotG/B, streakHot, streakHotAt, streakNear,
 streakNearLength, streakDay, plateWarm, paneWarm, glassSky, deepLift, bodyFloor, bodyFloorMax, despeckle, lensHold,
-sprayLamp, darkLine, headReach, headCore, headGrow (the people's `wholeTexels` is on `world.periodCity.people`);
+sprayLamp, darkLine, headReach, headCore, headGrow, coverSingle, plume, parked (the people's `wholeTexels` is on
+`world.periodCity.people`);
 measurement switches
 farCells (far cars' sub-cell parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the
 drawn tiles).
