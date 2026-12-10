@@ -61,11 +61,15 @@ export function tailFacingFade(facing: number): number {
  * finished colour only, cars.lampReflect 0); cars.streakAlpha 1 is PIPELINE's rule instead (x DST_ALPHA). Pure.
  */
 export function realStreakGain(night: number, braking: boolean, smoked: boolean,
-  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakPeak'> = carsOptions): number {
+  options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakPeak'>
+    & Partial<Pick<typeof carsOptions, 'streakDay'>> = carsOptions): number {
   const light = lampRadiance(night, braking ? 1 : 0, options) * Math.max(0, options.streakReflect);
   const peak = Number.isFinite(options.streakPeak) && options.streakPeak > 0 ? options.streakPeak : Infinity;
   const held = peak === Infinity ? light : peak * (1 - Math.exp(-light / peak));
-  return held * Math.max(0, options.streaks) * (smoked ? TAIL_REFLECT.smoked : 1);
+  // Round 27: by day the sky's own light on the film drowns most of a lamp's (cars.streakDay: the share left at noon).
+  const n = Number.isFinite(night) ? THREE.MathUtils.clamp(night, 0, 1) : 0;
+  const day = Number.isFinite(options.streakDay) ? THREE.MathUtils.clamp(options.streakDay!, 0, 1) : 1;
+  return held * Math.max(0, options.streaks) * (smoked ? TAIL_REFLECT.smoked : 1) * THREE.MathUtils.lerp(day, 1, n);
 }
 
 /**
@@ -380,6 +384,9 @@ export function realStreakFragments(options: FragmentOptions, frag: THREE.Vector
   mid.set(v(options.streakMidG, 0, 1, .2), v(options.streakMidB, 0, 1, .1), v(options.streakDeepG, 0, 1, .05), v(options.streakDeepB, 0, 1, .045));
   near.set(v(options.streakNear, 0, 8, .8), v(options.streakNearLength, .01, 5, .5), v(options.streakColumn, .1, 2, .6), v(options.streakBase, 0, 2, .35));
 }
+
+/** The two lamps of a car (no per-frame array). */
+const SIDES = [-1, 1] as const;
 
 export class TailStreaks {
   readonly mesh: THREE.InstancedMesh;
@@ -698,9 +705,11 @@ void main() {`);
     const mount = this.mountsOf(car.group).head;
     this.rear.set(0, 0, 1).applyQuaternion(car.group.quaternion);
     this.carUp.set(0, 1, 0).applyQuaternion(car.group.quaternion);
+    // Round 27: by day as faint as the tail lamps' tracks (cars.streakDay).
+    const day = Number.isFinite(carsOptions.streakDay) ? THREE.MathUtils.clamp(carsOptions.streakDay, 0, 1) : 1;
     const gain = lampRadiance(carLayerInputs.night, 0) * Math.max(0, carsOptions.lampHead) * Math.max(0, carsOptions.streaks)
-      * Math.max(0, carsOptions.streakReflect);
-    for (const side of [-1, 1]) {
+      * Math.max(0, carsOptions.streakReflect) * THREE.MathUtils.lerp(day, 1, THREE.MathUtils.clamp(carLayerInputs.night, 0, 1));
+    for (const side of SIDES) {
       if (gain <= 0 || n >= this.mesh.instanceMatrix.count) break;
       this.lens.set(side * mount.x, mount.y, mount.z).applyMatrix4(car.group.matrix);
       const fade = tailFacingFade(this.rear.dot(this.toCamera.subVectors(camera, this.lens).projectOnPlane(this.carUp).normalize()));
@@ -725,7 +734,7 @@ void main() {`);
     if (this.material.opacity > 0 || (this.real && carsOptions.lampGlow > 0)) for (const car of cars) {
       if (!car.group.visible || n + 2 > this.mesh.instanceMatrix.count) continue;
       car.group.updateMatrix();
-      for (const side of [-1, 1]) {
+      for (const side of SIDES) {
         this.lamp.set(side * LAMP.x, .02, LAMP.z + UNDER).applyMatrix4(car.group.matrix);
         // The streak's length runs along its local -Z: turn that toward the camera across the ground.
         this.turn.setFromAxisAngle(this.up, Math.atan2(this.lamp.x - camera.x, this.lamp.z - camera.z));

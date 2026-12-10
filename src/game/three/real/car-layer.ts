@@ -231,6 +231,12 @@ export const CARS_DEFAULTS = {
   streakMidG: .2, streakMidB: .1, streakHotG: .55, streakHotB: .17, streakHot: 1.2, streakHotAt: 1.6,
   streakNear: .8, streakNearLength: .5,
   /**
+   * Round 27: the share of a lamp's track left by day (realStreakGain, by the hour: 1 at night): under an overcast dawn the
+   * film mirrors the bright sky and the tracks read as faint red, not the night's saturated columns (at 1, tokyo:1:0.9's
+   * tracks were as deep and red as the night's).
+   */
+  streakDay: .35,
+  /**
    * The lamp's short red glow on the bare asphalt right behind it (a share of the track's peak). The mirror track itself
    * follows ROAD's film (tail-streaks.ts realStreakWet: on the filmed patches only, by the road's own curve; its own
    * wetness ramp left the arcade's clear night, wetness .6, a sixth filmed, with full red tracks, m4c); the glow stays
