@@ -50,7 +50,13 @@ export interface PeriodLot {
   /** Round 27 (CITY, fourth pass), the real picture's layouts only: how far its -X and +X flanks stand clear of the
    * neighbouring lots and canals (metres, tested at .2, .5 and 1.45; 0 under .2), for the flank kit (fire stairs, meters). */
   readonly realFlankGap?: readonly [number, number];
+  /** Round 27 (CITY, fifth pass), the real picture's layouts only: the one sign a planned street hangs on this lot
+   * (PeriodStreetPlan.realSigns). */
+  readonly realSign?: PeriodRealSign;
 }
+/** Round 27 (CITY, fifth pass), the real picture: a planned street's own signs: the owner's target's pink hotel sign (a
+ * projecting lightbox high on a frontage) and a big rooftop board ringed with chasing bulbs, in view from the start. */
+export type PeriodRealSign = 'hotel' | 'roof-board';
 /** Round 27, the real picture: the blocks built to a plan (buildings.ts): a glass-walled office over a boutique, or over shops. */
 export type PeriodBlockStyle = 'glass-boutique' | 'glass-shops';
 /** Round 27, the real picture: a block standing on the frontage in place of the lots drawn there (PeriodStreetPlan.realBlocks). */
@@ -179,6 +185,9 @@ export interface PeriodStreetPlan {
   /** Round 27 (CITY, fourth pass), the real picture: stretches of a side whose frontage stood open (a set-back landmark's
    * lawn) given a row of period shop-houses and tenant buildings (their own seeds; the other lots stand as they stood). */
   readonly realFrontage?: readonly { readonly from: number; readonly to: number; readonly side: PeriodSide }[];
+  /** Round 27 (CITY, fifth pass), the real picture only: a sign hung on the frontage lot (a planned block's included)
+   * standing at `at` on `side` (none if no row-one lot stands there); every lot stands as before. */
+  readonly realSigns?: readonly { readonly at: number; readonly side: PeriodSide; readonly sign: PeriodRealSign }[];
   /** Round 27 (CITY), the real picture only: the back rows' towers that rise over the frontage down a long street (the
    * target's lit towers receding into the rain): of each listed row's lots of the listed typologies, `share` by the lot's
    * hash stand at `storeys` instead (drawn again from the hash); where every lot stands is unchanged. */
@@ -404,6 +413,9 @@ export const TOKYO_1986_STREET: PeriodStreetPlan = { footbridges: [118, 2530, 56
   // Round 27 (CITY, fourth pass): at dawn the moat road's right side ran past the National Theatre's and the Supreme
   // Court's lawns as one blank wall; the real picture gives it a frontage of shop-houses and tenant buildings.
   realFrontage: [{ from: 1990, to: 2215, side: -1 }],
+  // Round 27 (CITY, fifth pass): seen from the start's grid, the owner's target's pink hotel sign high on the right-hand glass
+  // block and, down the straight past the blocks, a rooftop board ringed with bulbs over the left-hand frontage.
+  realSigns: [{ at: 6675, side: -1, sign: 'hotel' }, { at: 6740, side: 1, sign: 'roof-board' }],
   // Round 27 (CITY): the towers behind (the target's far street): half the third row's offices 10 to 15 floors, two thirds of
   // the fourth row's 13 to 21 (1986's high-rises past the 31 m limit's end, as Akasaka's, Toranomon's and Nishi-Shinjuku's).
   realRise: [
@@ -1047,6 +1059,10 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
     if (storeys > lot.storeys) lots[i] = { ...lot, storeys, ...(rise.as ? { typology: rise.as } : {}) };
   }
   if (options.real) for (let i = 0; i < lots.length; i++) lots[i] = { ...lots[i]!, realFlankGap: flankGaps(lots[i]!.footprint, occupied, canals) };
+  if (options.real) for (const sign of options.street?.realSigns ?? []) {
+    const i = lots.findIndex(lot => lot.row === 1 && lot.side === sign.side && Math.abs(lot.p - sign.at) <= lot.width / 2);
+    if (i >= 0) lots[i] = { ...lots[i]!, realSign: sign.sign };
+  }
   lots.sort((a, b) => a.p - b.p || a.id.localeCompare(b.id));
   const chunks = new Map<number, PeriodLot[]>();
   for (const lot of lots) {
