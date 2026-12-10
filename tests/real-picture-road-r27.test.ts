@@ -327,3 +327,49 @@ test('second pass: the quality ladder drops the pockets next after the occlusion
   assert.equal(realGroundUniforms.soraRealPocketRung.value, 1);
   assert.ok(REAL_GROUND_GLSL.includes('soraRealPocketGain * soraRealPocketRung'));
 });
+
+test('third pass: the Irohazaka one-way paint is a live option, on by default, and off gives the two-way paint back', async () => {
+  const { decorateRealAsphalt, setRealRoadCrossings, realRoadOptions } = await import('../src/game/three/real/road');
+  const { configureReal, resetReal } = await import('../src/game/three/real/options');
+  const { decorateRoadFinish } = await import('../src/game/three/road-finish');
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const oneWay = shader.uniforms.soraRealOneWay!;
+  assert.equal(realRoadOptions().oneWay, 1);
+  setRealRoadCrossings([], 'irohazaka-1986');
+  assert.equal(oneWay.value, 1);
+  configureReal('road', { oneWay: 0 });
+  assert.equal(oneWay.value, 0, 'the option switches the course built');
+  setRealRoadCrossings([], 'irohazaka-1986');
+  assert.equal(oneWay.value, 0, 'and the next build keeps it');
+  configureReal('road', { oneWay: 1 });
+  assert.equal(oneWay.value, 1);
+  setRealRoadCrossings([], 'tokyo-1986');
+  assert.equal(oneWay.value, 0, 'a two-way course stays two-way');
+  resetReal('road');
+});
+
+test('third pass: a soaked film draws each light down the road as a long column; a soaked miss reads the lit street blurred', { timeout: 90_000 }, async () => {
+  const { reflectFragment, reflectComposeFragment } = await import('../src/game/three/real/pipeline-glsl');
+  const { realSoakedTail, realGroundSlope } = await import('../src/game/three/real/ground-detail');
+  const { realRoadOptions } = await import('../src/game/three/real/road');
+  const compose = reflectComposeFragment('', 3);
+  // The longest level, on the soaked band only, softly capped; the late layer's ownership (alpha) is untouched.
+  assert.ok(compose.includes('float soaked = soakedTail.x * smoothstep(0.895, 0.905, gloss) * (1.0 - smoothstep(0.97, 0.975, gloss));'));
+  assert.ok(compose.includes('vec4 t = levelAt(3, vUv);'));
+  assert.ok(compose.includes('/ (1.0 + dot(rt, vec3(0.2126, 0.7152, 0.0722)) / soakedTail.y)'));
+  assert.ok(compose.includes('fragColor = vec4(colour, 1.0 - carShare);'));
+  assert.ok(reflectFragment(realGroundSlope().glsl).includes('environment(worldPosition, toWorld * ray, max(roughness, soraRealGroundMissRoughness(gloss)))'));
+  // The road's options drive the composite's uniform.
+  realRoadOptions();
+  assert.equal(realSoakedTail.value.x, realRoadOptions().soakedTail);
+  // The miss rule on the GPU: the soaked band only (decoded through the slope helper's byte encoding, offset by .1).
+  const [soaked, standing, film] = await slopes([{ gloss: .93, travel: [0, 0], along: 0 }, { gloss: .99, travel: [0, 0], along: 0 },
+    { gloss: .8, travel: [0, 0], along: 0 }], 'vec2(soraRealGroundMissRoughness(caseGloss) - .1, 0.)');
+  assert.ok(Math.abs(soaked!.x[0]! + .1 - realRoadOptions().missRough) < .01, `soaked ${soaked!.x[0]! + .1}`);
+  assert.ok(Math.abs(standing!.x[0]! + .1) < .01 && Math.abs(film!.x[0]! + .1) < .01);
+});

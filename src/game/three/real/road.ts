@@ -3,7 +3,7 @@ import { ManagedTextureLoader } from '../asset-texture-loader';
 import { realOptions } from './options';
 import { REAL_GROUND_GLSL, realGroundNoise, realGroundUniforms, shareRealGroundUniforms } from './road-glsl';
 import { decorateRealGloss } from './gloss';
-import { setRealGroundSlope } from './ground-detail';
+import { realSoakedTail, setRealGroundSlope } from './ground-detail';
 import { realLight } from './frame';
 import { KERB_STONE, KERB_STONE_END } from '../paving-joints';
 
@@ -109,6 +109,17 @@ export const REAL_ROAD_DEFAULTS = {
    * bright day or dawn sky (which the pipeline's mirror already returns in full) adds almost nothing on top.
    */
   sheenCap: .05,
+  /**
+   * Round 27, third pass (PIPELINE's composite and miss rule, for soaked receivers only): `soakedTail` the gain of each
+   * light's long column down the road (the reflection pyramid's longest level; 0 none), `soakedTailCap` its soft ceiling
+   * (scene-linear luminance: windows and signs pass, lamps and lenses, whose columns are analytic, add a faint glow),
+   * `missRough` the roughness a missed ray's environment lookup takes at least (the lit street blurred, not dark).
+   */
+  soakedTail: 2,
+  soakedTailCap: .5,
+  missRough: .15,
+  /** 1: the Second Irohazaka painted one way uphill (white lane line, no centre line); 0 the two-way paint (A/B). */
+  oneWay: 1,
   /** Extra wetness (−1 … 1) on top of the game's, for A/B captures. */
   wetBias: 0,
   /**
@@ -186,6 +197,8 @@ function roadDecals() {
 }
 
 let options: RealRoadOptions | null = null;
+/** 1 while the course built is a one-way road (realRoadOneWay), whatever the option says. */
+let courseOneWay = 0;
 /** The road area's live options (registered once per page, on first use). */
 export function realRoadOptions(): RealRoadOptions {
   // First real use: bake the noise before PIPELINE's reflection pass takes the uniforms.
@@ -206,6 +219,9 @@ export function realRoadOptions(): RealRoadOptions {
     asphaltUniforms.soraRealSheenGain.value = Math.max(0, values.sheen);
     asphaltUniforms.soraRealSheenRough.value = Math.max(.02, Math.min(1, values.sheenRough));
     asphaltUniforms.soraRealSheenCap.value = Math.max(1e-3, values.sheenCap);
+    realSoakedTail.value.set(Math.max(0, values.soakedTail), Math.max(1e-3, values.soakedTailCap));
+    realGroundUniforms.soraRealMissRough.value = Math.max(0, Math.min(1, values.missRough));
+    crossingUniforms.soraRealOneWay.value = courseOneWay * (values.oneWay > 0 ? 1 : 0);
     asphaltUniforms.soraRealFilm.value = values.film;
     asphaltUniforms.soraRealAlbedo.value = values.albedo;
     asphaltUniforms.soraRealFilmF0.value = values.filmF0;
@@ -247,7 +263,8 @@ export function realRoadOneWay(route: string | undefined): boolean { return rout
  * (横断歩道あり, 30 and 50 m before it on each approach) lie there. route: the street route's id (realRoadOneWay).
  */
 export function setRealRoadCrossings(crossings: readonly number[], route?: string): void {
-  crossingUniforms.soraRealOneWay.value = realRoadOneWay(route) ? 1 : 0;
+  courseOneWay = realRoadOneWay(route) ? 1 : 0;
+  crossingUniforms.soraRealOneWay.value = courseOneWay * (realRoadOptions().oneWay > 0 ? 1 : 0);
   const valid = crossings.filter(p => Number.isFinite(p) && p > -1e5);
   const reach = CROSSING_DIAMONDS[1] + DIAMOND_HALF[1] + 6;
   const buckets = Math.max(1, Math.min(8192, Math.ceil((Math.max(0, ...valid) + reach) / CROSSING_BUCKET) + 1));

@@ -6,7 +6,7 @@ import { aoReprojection, holdRealAo, realAoMap, realAoUniforms } from './ao';
 import { colourTarget, Fullscreen, fullscreenMaterial } from './fullscreen';
 import { SceneCensus } from './scene-census';
 import { realSsrOn } from './gloss';
-import { realGroundSlope, setRealGroundRung } from './ground-detail';
+import { realGroundSlope, realSoakedTail, setRealGroundRung } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
 import { createFrameTimer } from './frame-timer';
 import { createStaticShadowCache, isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticCasterSignature, staticShadowFrames } from './shadows';
@@ -241,7 +241,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
     projection: { value: projection }, depthJitter: { value: depthJitter }, reflections: { value: 1 }, stretch: { value: 1 }, traceSize: { value: traceSize },
     focalPx: { value: 1 }, gatherRoughness: { value: new THREE.Vector2(0.35, 0.04) }, maxDistance: { value: 90 }, debugView: { value: 0 },
-    aoDebug: { value: trace.textures[1] }, aoDebugScale: { value: 1 },
+    aoDebug: { value: trace.textures[1] }, aoDebugScale: { value: 1 }, soakedTail: realSoakedTail,
     level0: { value: reflected.texture },
     ...Object.fromEntries(stretched.map((target, i) => [`level${i + 1}`, { value: target.texture }])),
   };

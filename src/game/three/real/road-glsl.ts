@@ -90,6 +90,8 @@ export const realGroundUniforms = {
   soraRealPocketTail: { value: 4 },
   /** The quality ladder's say (ground-detail.ts setRealGroundRung): 0 on the rungs that drop the pockets. */
   soraRealPocketRung: { value: 1 },
+  /** A soaked film's missed reflection rays read the environment at least this rough (option missRough). */
+  soraRealMissRough: { value: .15 },
   /** The camera's travel over the ground per 30 Hz simulation tick (m, world XZ): the very uniform world.ts sets. */
   soraRealTravel: pavingUniforms.soraPavingTravel,
   soraRealMotion: { value: 1 },
@@ -118,6 +120,7 @@ uniform float soraRealDenseGain;
 uniform float soraRealPocketGain;
 uniform float soraRealPocketTail;
 uniform float soraRealPocketRung;
+uniform float soraRealMissRough;
 uniform vec2 soraRealTravel;
 uniform float soraRealMotion;
 
@@ -406,6 +409,15 @@ vec2 soraRealWaterSlope(vec3 rings, vec3 pockets, vec2 xz, float footprint, floa
 
 vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss) {
   return soraRealWaterSlope(rings, gloss > .895 && gloss < .975 ? soraRealPockets(xz, footprint, soraRGTravel()) : vec3(0.), xz, footprint, gloss);
+}
+
+/**
+ * PIPELINE's miss rule (ground-detail.ts): a soaked film's ray that finds nothing on screen takes the lit street's
+ * environment blurred to this roughness (its lamps, lit floors and the sky's glow over the frame), not the one dark
+ * texel its mirror direction lands on; standing water and thinner films keep their own roughness.
+ */
+float soraRealGroundMissRoughness(float gloss) {
+  return soraRealMissRough * smoothstep(.895, .905, gloss) * (1. - smoothstep(.97, .975, gloss));
 }
 
 /** PIPELINE's form: the slope at a world position, its footprint (metres per pixel) and the gloss read back. */
