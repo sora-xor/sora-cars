@@ -270,19 +270,29 @@ async function freeze(page, given = null) {
           if (ArrayBuffer.isView(value)) return `a(${hash(Array.from(value.slice(0, 4096), v => v.toFixed(4)).join(','))})`;
           return `o(${hash(JSON.stringify(Object.keys(value)))})`;
         };
+        // Uniform values no draw reads (round 27 third pass: the proof judged them as state a switch carries over, at
+        // Irohazaka and Nara since round 26): a light slot its shader skips (real/city.ts: `if (lamp.w == 0.) continue;`
+        // for rcWallLamps, whose dark slots keep the place of an earlier lamp), and a value an object fits in its own
+        // onBeforeRender before each of its draws (farPixels: period-city far-lights.ts fitPixels, far-land.ts) while no
+        // object of the material was drawn this frame (it holds the size of the last target drawn, another world's).
+        const skippedSlots = new Set(['rcWallLamps']), refitBeforeDraw = new Set(['farPixels']), drawnMaterials = new Set();
+        for (const object of drawn) for (const material of [object.material ?? []].flat()) drawnMaterials.add(material);
+        const uniformText = (name, value) => skippedSlots.has(name) && Array.isArray(value)
+          ? `[${value.map(slot => slot && slot.w === 0 ? 'dark' : valueText(slot)).join(',')}]` : valueText(value);
         const digests = new Map();
         world.scene.traverse(object => {
           for (const material of [object.material ?? []].flat()) {
             if (digests.has(material)) continue;
             const props = world.renderer.properties.get(material), uniforms = props.uniforms ?? {};
             const key = typeof material.customProgramCacheKey === 'function' ? String(material.customProgramCacheKey()) : '';
-            const parts = Object.keys(uniforms).sort().map(name => `${name}=${valueText(uniforms[name]?.value)}`);
+            const parts = Object.keys(uniforms).sort().map(name => `${name}=${uniformText(name, uniforms[name]?.value)}`);
             const own = ['color', 'emissive', 'roughness', 'metalness', 'envMapIntensity', 'opacity', 'alphaTest', 'transparent', 'visible', 'side']
               .map(name => `${name}=${valueText(material[name])}`);
             const raw = window.__switchRaw && window.__switchRaw.test(material.name) ? parts : undefined;
             // The uniforms its program reads (a value the program never reads, as a fog uniform with no fog, draws nothing).
             const active = props.currentProgram?.getUniforms ? Object.keys(props.currentProgram.getUniforms().map ?? {}) : null;
-            const live = active ? parts.filter(part => active.includes(part.slice(0, part.indexOf('=')))) : null;
+            const live = active ? parts.filter(part => active.includes(part.slice(0, part.indexOf('=')))
+              && !(refitBeforeDraw.has(part.slice(0, part.indexOf('='))) && !drawnMaterials.has(material))) : null;
             digests.set(material, { name: `${material.type} ${material.name || '(unnamed)'}`, key: hash(key), keyText: raw ? key : undefined, uniforms: hash(parts.join(';')), raw,
               own: hash(own.join(';')), parts: Object.fromEntries(parts.map(part => [part.slice(0, part.indexOf('=')), hash(part)])),
               live: live ? Object.fromEntries(live.map(part => [part.slice(0, part.indexOf('=')), hash(part)])) : null });
