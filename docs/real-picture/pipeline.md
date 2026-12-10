@@ -136,6 +136,9 @@ context drops the timer until the restored one, frame intervals meanwhile, revie
 (Safari). The ladder's job is holding a 60 Hz frame: 8 ms is the
 full-quality design target on the M4 Max, not a downshift threshold, so the thresholds below stay. Automated browsers (`navigator.webdriver`: captures, the perf harness) keep `scale: 1`.
 
+Rungs count from 0, the full frame, as `controller.index` and `QUALITY_LADDER` do, everywhere in this file. Round 26's
+table counted from 1, so its rung 1 is rung 0 here.
+
 | Rung (`controller.index`) | World scale (linear, within the 1080p cap) | Reflection steps | Parked cars (CARS), half the leaves (NATURE) | Ambient occlusion | Soaked film's pockets (ROAD) | Modelled cost |
 |---|---|---|---|---|---|---|
 | 0 | 1.0 | 28 | on | on | on | 1.00 |
@@ -149,9 +152,9 @@ full-quality design target on the M4 Max, not a downshift threshold, so the thre
 | 8 | 0.5 | reflections off | off | off | off | 0.31 |
 
 - What drops first (round 27 sixth pass): the CPU losses, since the frames on the M1 Ultra are bound by the CPU: the
-  parked cars (`parked: false`, parked-spots.ts setParkedRung) and half the leaves (`leaves: false`; NATURE reads
-  `realQualityRung.current`, scale.ts, which the pass sets each frame; until it moves them they halve with the pockets on
-  rung 2). Then the two small GPU effects at full scale: the ambient occlusion and ROAD's soaked-film pockets (road-glsl.ts,
+  parked cars (`parked: false`, parked-spots.ts setParkedRung) and half the leaves (`leaves: false`; NATURE halves its
+  road and air leaves with the parked cars, nature-litter.ts `updateRealLitter` reading `parkedCars.ladder`, the same
+  rung). Then the two small GPU effects at full scale: the ambient occlusion and ROAD's soaked-film pockets (road-glsl.ts,
   ground-detail.ts setRealGroundRung). Then the world's resolution (the world pass, its anti-aliasing input and its
   depth), 10% linear per rung; from rung 4 also the reflection march's steps; last the reflections themselves (the
   materials then keep their environment specular). The car layer, the reflection trace, bloom and the output stay at
@@ -171,7 +174,7 @@ full-quality design target on the M4 Max, not a downshift threshold, so the thre
   on the merged tree at 1080p world 75% saved 1.83 ms of 8.7 ms (about 48% of the frame scales with world pixels), so a
   frame far over budget may take two steps where one was predicted.
 - On an M4 Max the 1080p frame is about 8.2-10.5 ms GPU at night in the rain (tokyo:0:0.95, the null floor's medians on
-  the final tree 010a6c67, a loaded machine): the ladder stays on rung 1 unless the GPU is shared. It is for slower GPUs
+  the final tree 010a6c67, a loaded machine): the ladder stays on rung 0 unless the GPU is shared. It is for slower GPUs
   and Retina-size canvases.
 
 ### Stage costs (round 26 final)
@@ -564,7 +567,9 @@ off (one page per scene, states in ABBA order):
 
 The governor on (`pipeline.scale` 0), with the pass's own GPU timer live (the perf tool's outer query held back). One
 drive per scene (1200 frames; the hero drive 2400), the tip with this pass (`ladder-after/`) and with the old
-controller (`ladder-before/`):
+controller (`ladder-before/`). The rungs are the fifth pass's ladder, counted from 0. It had the same nine rungs, except
+that rung 1 dropped the occlusion with the parked cars and rung 2 added the pockets (the sixth pass moved the
+occlusion to rung 2):
 
 | Scene | Rungs drawn (share of frames) | Changes | Last rung | Interval p50 / p95 | > 20 ms |
 |---|---|---|---|---|---|
@@ -777,6 +782,195 @@ What moving adds (ms a frame):
   - The fifth pass's drop to 540 rows did not shorten the paced interval either.
   - So the frame is not held up by triangles or by pixels. The paced interval (20-25 ms) is about the main thread's CPU
     plus the GPU process's work on the draws. The CPU above is the lever.
+
+## Final state (round 27)
+
+The merged tip da57346 (FRAME's six passes, NATURE's sixth, CARS' fifth) against the round's base c69e000, timed
+2026-12-10 23:47 to 2026-12-11 00:48; the soundness checks ran until 02:25 (`output/r27/frame/final/`). Apple M1 Ultra, Chrome 160 with ANGLE Metal,
+1920x1080, the governor off unless said.
+
+**The load.** Other sessions' simulators, renders and builds shared the machine throughout. The load average was 208-307
+for the timed sweep and 300-400 after it; the fifth pass had 2-5. So base and tip were alternated:
+- the unthrottled runs in ABBA blocks (base, tip, tip, base; one page per weather, all scenes);
+- the paced drives in base/tip pairs, the order alternating from scene to scene.
+
+The counts do not depend on the load. The times do: base's unthrottled frames ran 0.4-1.9 ms slower than on the fifth
+pass's quiet machine. Some single laps were hit by spikes of up to three times their length. Those are left out below,
+and the text says where.
+
+**What holds 60 Hz** (the merged tip, 1080p, this machine, the governor off):
+- **Re-confirmed:** the hero, dawn and Kyoto hold. Governed, dawn stays on rung 0.
+- **Changed:** Aizu (marginal in the fifth pass) and Nara and both Irohazaka points (which missed) hold on the paced
+  drives' stretches at 50-58 km/h: 16.7 ms p50, at most 0.5% of intervals over 20 ms, at load 265-307. Base still
+  misses both Irohazaka points beside them (19.8-20.4 ms, 47-53%).
+  - The tip's main thread there is 7.2-7.5 ms against base's 8.9-9.0.
+  - The tip's unthrottled gap to base shrank (below).
+  - That fits the cuts merged since the fifth pass: NATURE's batch cull, CARS' batches and FRAME's bookkeeping.
+- **Not confirmed:**
+  - That Nara and Irohazaka hold over the longer, faster governed drives. Those miss (18.9-23.5 ms p50), and tonight's
+    load did not allow separating the speed from the governor (below).
+  - Any absolute number on a quiet machine. Under this load base ran 0.4-1.9 ms slower unthrottled than in the fifth
+    pass, so every margin here is a loaded one.
+  - The per-lead times at Kyoto and in the rain.
+
+**Counts and unthrottled frames.**
+- The counts are GL calls wrapped in the page, over 60 frames moving at 100 km/h.
+- The times are wall ms per frame drawn back to back, the median of 3 rounds per run: standing at the scene, and
+  moving at 100 km/h.
+- tip − base is the mean of the two ABBA blocks' differences (each block's in brackets).
+- The dry rows ran at load 217-277, the rain rows at 219-259.
+
+| Scene | Draws | Triangles | Program switches | Uniform calls | Unthrottled standing, ms | tip − base | Unthrottled moving, ms | tip − base | Main-thread CPU moving, ms |
+|---|---|---|---|---|---|---|---|---|---|
+| tokyo:1:0.3 dawn | 568 → 541 | 1.46M → 1.43M | 141 → 157 | 1324 → 1665 | 6.00 → 6.47 | +0.46 [+0.23, +0.70] | 6.65 → 7.23 | +0.58 [+0.28, +0.89] | 6.35 → 6.90 |
+| irohazaka 0:0.3 | 438 → 402 | 2.96M → 3.34M | 128 → 138 | 959 → 1135 | 6.25 → 5.86 | -0.38 [+0.06, -0.83] | 8.97 → 9.13 | +0.16 [+0.40, -0.08] | 8.70 → 7.40 |
+| irohazaka 0:0.45 | 610 → 602 | 6.19M → 6.64M | 134 → 148 | 993 → 1177 | 6.62 → 6.14 | -0.48 [-0.46, -0.50] | 9.95 → 9.98 | +0.03 [-0.07, +0.14] | 9.50 → 8.85 |
+| nara 0:0.5 | 506 → 466 | 1.86M → 2.15M | 150 → 169 | 1208 → 1497 | 8.96 → 11.26 | +2.31 [+2.54, +2.07] | 9.60 → 10.82 | +1.23 [+1.56, +0.89] | 9.45 → 9.60 |
+| aizu 0:0.45 | 366 → 413 | 0.96M → 1.34M | 151 → 168 | 1407 → 1723 | 5.52 → 6.37 | +0.84 [+0.83, +0.86] | 6.42 → 7.22 | +0.81 [+0.57, +1.05] | 6.15 → 6.80 |
+| kyoto 0:0.262 | 276 → 300 | 1.03M → 1.31M | 128 → 144 | 1173 → 1438 | 4.88 → 5.85 | +0.98 [+1.03, +0.92] | 5.08 → 6.64 | +1.56 [+1.20, +1.91] | 4.95 → 6.10 |
+| tokyo:0:0.95 rain | 352 → 371 | 1.37M → 1.49M | 144 → 154 | 1340 → 1563 | 5.94 → 6.91 | +0.97 [+1.69, +0.25] | 5.71 → 7.00 | +1.30 [+1.59, +1.01] | 4.95 → 5.50 |
+| tokyo:0:0.25 rain | 324 → 408 | 1.11M → 1.19M | 140 → 151 | 1323 → 1700 | 5.45 → 6.58 | +1.13 [+1.17, +1.09] | 5.99 → 7.03 | +1.04 [+1.01, +1.07] | 5.80 → 6.50 |
+
+- The tip draws fewer objects than base at dawn, Irohazaka and Nara (8-40 fewer). It draws more at Aizu, Kyoto and
+  in the rain. Its triangles are 0.08-0.45M more everywhere but dawn. It switches programs 10-19 times more a frame and
+  makes 176-377 more uniform calls.
+- In motion the tip is now +0.0-1.6 ms over base, unthrottled. The fifth pass measured +1.0-3.3 ms (dawn +2.85, Nara
+  +3.33, Aizu +2.64, Irohazaka +1.0-1.1, Kyoto +1.11, the rain +1.80/+2.22). Kyoto's gap did not shrink (+1.56; the
+  blocks +1.20 and +1.91).
+- The tip's main thread is cheaper than base's at both Irohazaka points (-1.3 / -0.65 ms). It is level at Nara and up
+  0.5-1.2 ms elsewhere.
+- Standing at Nara, the tip's wall time is 2.3 ms over base while its main thread is 1.6 ms under. That cost is in the
+  GPU process or the GPU, not in our CPU.
+
+**Paced drives** (vsync; the perf tool's drive, 600 frames at most; the load average before and after each run in
+brackets):
+- Each cell gives the interval p50 / p95 / p99, the share of intervals over 20 ms, and the main-thread CPU median.
+- Every stretch is the fifth pass's. With 600 frames at most, three drives go faster than they did then: Aizu (58 km/h
+  against 50), Kyoto (95 against 63) and the hero drive. That one covers 0.25 → 0.45 (1403 m) in 600 frames, 505 km/h,
+  a streaming test; the fifth pass drove it at 100 km/h.
+
+| Scene, stretch | base | tip | Fifth pass tip (load 2-5) |
+|---|---|---|---|
+| tokyo:0:0.95 rain, 140 m at 50 km/h | 16.7 / 16.9 / 17.1, 0.0%, 5.0 ms (219, 223) | 16.6 / 18.2 / 18.6, 0.0%, 5.9 ms (223, 215) | 16.7 / 18.7 / 20.1, 1.2% |
+| tokyo:0:0.25 → 0.45 rain, 505 km/h | 16.7 / 17.8 / 18.0, 0.3%, 5.9 ms (208, 255) | 16.7 / 18.2 / 18.6, 0.0%, 7.0 ms (215, 208) | (100 km/h) 16.7 / 19.1 / 20.9, 2.5% |
+| tokyo:1:0.3 dawn, 140 m at 50 km/h | 16.7 / 18.5 / 18.8, 0.3%, 6.1 ms (255, 290) | 16.7 / 17.8 / 18.0, 0.0%, 7.3 ms (290, 292) | 16.7 / 17.6 / 17.8, 0.0% |
+| irohazaka 0:0.3, 143 m at 52 km/h | 20.4 / 27.1 / 33.4, 53.0%, 8.9 ms (307, 306) | 16.7 / 18.3 / 18.5, 0.3%, 7.2 ms (292, 307) | 21.2 / 27.0 / 29.8, 60.5% |
+| irohazaka 0:0.45, 143 m at 52 km/h | 19.8 / 28.7 / 38.3, 47.2%, 9.0 ms (306, 302) | 16.7 / 18.3 / 18.6, 0.3%, 7.5 ms (302, 283) | 21.3 / 28.6 / 31.3, 64.8% |
+| nara 0:0.5, 124 m at 50 km/h | 16.7 / 18.4 / 18.7, 0.6%, 9.0 ms (269, 266) | 16.7 / 18.4 / 18.6, 0.4%, 7.4 ms (283, 269) | 20.2 / 25.5 / 27.2, 51.2% |
+| aizu 0:0.45, 161 m at 58 km/h | 16.7 / 18.1 / 18.7, 0.0%, 5.9 ms (266, 265) | 16.6 / 18.5 / 19.9, 0.5%, 7.0 ms (265, 268) | 17.6 / 21.0 / 22.1, 11.2% |
+| kyoto 0:0.262, 264 m at 95 km/h | 16.7 / 18.1 / 18.6, 0.3%, 5.6 ms (266, 253) | 16.7 / 18.4 / 18.6, 0.0%, 6.5 ms (268, 266) | 16.7 / 18.8 / 19.8, 0.4% |
+
+**The governed drives** (the ladder on, `pipeline.scale` 0, the sixth pass's harness, 1200 frames on the fifth and sixth
+passes' stretches):
+
+| Scene, stretch | Rungs drawn (frames of 1200) | Lowest world height | Interval p50 / p95, > 20 ms | Load |
+|---|---|---|---|---|
+| tokyo:1:0.3 dawn, 421 m at 76 km/h | 0: 1200 | 1080 | 16.7 / 17.4, 0.0% | 265 |
+| irohazaka 0:0.3, 430 m at 77 km/h | 0: 145, 1: 626, 2: 405, 3: 24 | 972 | 23.5 / 29.7, 84.2% | 253 |
+| irohazaka 0:0.45, 430 m at 77 km/h | 0: 30, 1: 1122, 2: 48 | 1080 | 19.4 / 29.8, 44.6% | 230 |
+| nara 0:0.5, 373 m at 67 km/h | 1: 615, 2: 214, 3: 265, 4: 106 | 864 | 18.9 / 25.2, 35.9% | 242 |
+
+- Dawn stays on rung 0 at 16.7 ms.
+- Irohazaka 0.3 holds 16.7 ms on rung 0 for its first 145 frames. Then its intervals rise and it steps to rung 1. It
+  tries rung 2 twice and rung 3 once (24 frames), and each step is undone as ineffective. It never goes lower.
+- Irohazaka 0.45 stays on rung 1.
+- Nara starts on rung 1 (it stepped down while the page stood) and walks rungs 1-4. Its frames on rung 3 run 16.9 ms
+  p50.
+- **Open:** these drives miss where the paced drives above hold. On the same stretch, lap 0.30-0.32 at Irohazaka, the
+  governed drive's frames ran 22.5 ms p50 against 16.7 ungoverned. The governed drive goes at 77 km/h against 52, with
+  the governor and its timer on. Two drives were run to tell those apart (`diag/`): the ungoverned drive at the
+  governed speed, and the governed drive on the paced stretch. They ran at load 305-396 and were swamped (43.7 and 28.9
+  ms p50; the second's main-thread CPU median was 28.5 ms). The question stays open.
+
+**What each lead's round-27 options cost on the tip.** The fifth pass's states, except that NATURE's no longer hides
+the ground cover (its road and air leaves and crown shade only). One page per weather, each state twice in ABBA order,
+in motion; FRAME is the occlusion. First what they save in draws, triangles and uniform calls per frame (no load in
+these):
+
+| Scene | CARS | NATURE | ROAD | CITY | LIGHT | FRAME | Shipped |
+|---|---|---|---|---|---|---|---|
+| tokyo:1:0.3 dawn | 13 / 0.12M / 85 | 0 / 0 / 0 | 2 / 0.00M / 17 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 26 | 541 / 1.43M / 1665 |
+| irohazaka 0:0.3 | 0 / 0 / 0 | 3 / 0.22M / 37 | 2 / 0.05M / 16 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 21 | 402 / 3.34M / 1135 |
+| irohazaka 0:0.45 | 0 / 0 / 0 | 3 / 0.22M / 38 | 2 / 0.06M / 17 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 22 | 602 / 6.64M / 1177 |
+| nara 0:0.5 | 13 / 0.14M / 87 | 3 / 0.22M / 38 | 2 / 0.03M / 17 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 28 | 466 / 2.15M / 1497 |
+| aizu 0:0.45 | 11 / 0.10M / 100 | 3 / 0.22M / 37 | 2 / 0.01M / 17 | 0 / 0 / 0 | 2 / 0 / 4 | 0 / 0 / 27 | 413 / 1.34M / 1723 |
+| kyoto 0:0.262 | 10 / 0.08M / 101 | 3 / 0.22M / 38 | 1 / 0.01M / 17 | 0 / 0 / 0 | 1 / 0 / 4 | 0 / 0 / 25 | 300 / 1.31M / 1438 |
+| tokyo:0:0.95 rain | 10 / 0.09M / 84 | 0 / 0 / 0 | 1 / 0.00M / 16 | 0 / 0 / 0 | 1 / 0 / 4 | 0 / 0 / 23 | 371 / 1.49M / 1563 |
+| tokyo:0:0.25 rain | 10 / 0.06M / 100 | 0 / 0 / 0 | 1 / 0.00M / 16 | 0 / 0 / 0 | 1 / 0 / 3 | 0 / 0 / 23 | 408 / 1.19M / 1699 |
+
+Then the unthrottled ms saved moving, where the load allowed (the dry scenes ran at load 259-299, the rain at
+299-374). The laps are kept only where the shipped laps were within 15% of the scene's moving time in the table above:
+
+| Scene | CARS | NATURE | ROAD | CITY | LIGHT | FRAME | Laps | Fifth pass: CARS / NATURE (with the cover) |
+|---|---|---|---|---|---|---|---|---|
+| tokyo:1:0.3 dawn | +0.45 [+0.47, +0.42] | +0.04 [-0.07, +0.15] | +0.12 [+0.00, +0.25] | +0.45 [+0.69, +0.20] | +0.43 [+0.59, +0.27] | +0.33 [+0.41, +0.24] | both | 0.73 / 0.05 |
+| irohazaka 0:0.3 | -0.22 | +0.05 | +0.07 | -0.02 | +0.01 | -0.01 | the second (the first ran into a spike) | -0.04 / 0.27 |
+| irohazaka 0:0.45 | -0.01 [-0.07, +0.04] | -0.05 [-0.13, +0.03] | +0.03 [-0.01, +0.07] | -0.05 [-0.11, +0.01] | +0.02 [-0.09, +0.13] | -0.18 [-0.45, +0.08] | both | 0.06 / 0.20 |
+| nara 0:0.5 | +1.13 [+1.24, +1.02] | +0.09 [+0.23, -0.04] | -0.14 [-0.18, -0.11] | -0.06 [+0.01, -0.13] | +0.02 [+0.06, -0.03] | +0.00 [-0.04, +0.04] | both | 1.83 / 1.06 |
+| aizu 0:0.45 | +0.27 | -0.13 | -0.03 | -0.30 | -0.29 | -1.05 | the first (the last shipped lap ran 17.85 ms) | 0.64 / 0.17 |
+
+Kyoto and both rain scenes are left out: their shipped laps ran 17.7-23.7 ms against 6.6-7.0 (load 299-374).
+
+- The parked cars are still the largest lead cost where they stand: 1.13 ms at Nara (1.83 in the fifth pass) and
+  0.45 at dawn (0.73). Their counts are 10-13 draws, 0.06-0.14M triangles and 84-101 uniform calls.
+- NATURE's leaves and crown shade cost nothing measurable: 0.09 ms at Nara, nothing at Irohazaka. The fifth pass's
+  1.06 ms at Nara also hid the ground cover, so the two are not the same state. These switches save 3 draws and 0.22M
+  triangles on every course outside Tokyo.
+- CITY's switches change no count at all, LIGHT's 0-2 draws. Dawn's +0.43-0.45 ms for each sits within its laps'
+  spread (0.2-0.7).
+- The occlusion saves 21-28 uniform calls.
+
+**Main-thread CPU profiles** (dawn and Nara, base and tip, moving, load 338-398; `prof/`). The profiles say little
+tonight. 75-83% of the laps' main-thread time went to two places:
+- readPixels, waiting for the GPU process: 35-39%;
+- three's geometry update (`WebGLGeometries.update`, which uploads changed attributes): 39-45%, against about 2.5% in
+  the fifth pass's profile. Most likely its uploads waited for the GPU process too.
+
+So they give no per-owner shares. Two things still show:
+- three's `BatchedMesh` per-instance cull (`onBeforeRender`, 2.1% of base's laps at Nara) is gone on the tip.
+- NATURE's `batch-cull.ts` takes 0.5% in its place.
+
+**Soundness on the merged tip.**
+- Nothing compiles mid-race (`compile/`). Each course had a dry and a rain lap: Tokyo, Irohazaka, Nara, Aizu, Kyoto,
+  arcade 0, and Tokyo with the parked cars on. No program was built after GO, and there was no GL or console error or
+  warning. Programs from countdown to the end: Tokyo 229 → 222, Irohazaka 233 → 223, Nara 235 → 231, Aizu
+  232 → 228, Kyoto 232 → 229, arcade 227 → 219.
+- Texture units: no program at 16. At 15: CITY's concrete frontage (not at Irohazaka or the arcade), the asphalt and
+  the pixel-art car lines, as in the fifth pass.
+- The switch proof (`proof/`, load 340-480, three proofs at a time):
+  - Pass: Irohazaka 0:0.3, Tokyo 0:0.95, Aizu 0:0.45 and Kyoto 0:0.262. The proof's worlds are dry: the switch script
+    builds them with rain 0, so Tokyo 0.95 was proved without rain.
+  - Tokyo 1:0.6 passes on a second run (`proof-rerun/`). In the first run one fresh clean page measured 0 draws in its
+    frozen frame, though its image matched the rebuilt worlds'.
+  - Its real worlds, the fresh load among them, all draw 432 calls and 1,036,636 triangles: the pond gap stays closed.
+  - NATURE's cull broke no proof.
+- **Found: CARS' parked batches and FRAME's boxed signature (open).** Nara 0:0.5 fails with 18 violations, all one
+  thing. Arcade 0 fails with 30: its 10 old trunk-shadow counts, 18 of the same thing as Nara, and 2 pixel differences
+  (below).
+  - A fresh real page draws CARS' parked batches into the moving shadow map in every frame: 4 at Nara, 79,360
+    triangles; 2 at the arcade, 664 triangles.
+  - Every rebuilt or switched real world draws them in none. It holds them back from the moving map, so their shadow
+    comes from the cached map.
+  - The same holds with 240 frames drawn before the frozen one (`proof-nara240/`), and in a probe 240 frames into each
+    world (`parkedwhy/`). In both worlds the batches are static casters, visible and in the world's scene.
+  - No pixel differs at the parked car: Nara's fresh and rebuilt images differ in 0.01% of pixels, all in foliage.
+  - The arcade's two 0.01% pixel violations are in a world that needed 65 frames to be ready. The proof notes such a
+    world's frame counters as differing.
+  - The cause is in shadows.ts. The boxed signature places a `THREE.BatchedMesh` by its own bounding sphere and keeps
+    that sphere "until it moves", where moving means its matrix (`moved`). The parked batches never move: CARS'
+    `ParkedCars.bound` changes their spheres in place as cars are shown and hidden.
+  - So a fresh page keeps the sphere it judged before the frozen place's cars were shown. It judges the batch outside
+    the box, never holds it, and three draws it into the moving map. A rebuilt world is judged with that place's cars
+    already shown, so it holds the batch.
+  - Either way the shadow is drawn, by the moving map or by the cached one; the cost is up to 4 draws a frame. A batch
+    held with a stale sphere could miss a newly shown car's shadow until the cached map's next redraw (about 11 frames
+    in motion).
+  - Proposed fix (FRAME, shadows.ts): count a change of a `BatchedMesh`'s own sphere as a move, and fold it into the
+    signature, as an instanced batch's refill already is. It was not made in this pass: the load allowed neither the
+    identity strips nor a full switch proof after it.
+- Soak (`soak/`: Tokyo in real, three round trips to pixel and clean, a restart, three course changes to Irohazaka and
+  back): no GL or console error or warning, one context, two intervals, no timeouts. Real worlds hold 229-238
+  programs and 250-283 textures; the heap is 391 MB.
 
 ## Measuring
 
