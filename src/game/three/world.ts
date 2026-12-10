@@ -14,6 +14,7 @@ import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } fr
 import { createPixelArtPass } from './pixel-art/pass';
 import { publishRealFrame, releaseRealFrame } from './real/frame';
 import { createRealPass, type RealPass } from './real/pass';
+import { censusOf } from './real/scene-census';
 import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
 import { ParkedCars } from './real/parked-cars';
 import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
@@ -2120,6 +2121,8 @@ export class RaceWorld {
     const player = cars[slot]; if (!player) return;
     const at = poseAt(course, player.p), ahead = poseAt(course, player.p + 20);
     const reset = !Number.isFinite(this.lastProgress) || player.p < this.lastProgress - 5 || Math.abs(player.p - this.lastProgress) > 100;
+    // The real pass's census walks the whole scene after a reset (LIGHT marks the window built whole at once).
+    if (reset) censusOf(this.scene)?.requestWhole();
     const dt = reset ? 1 : clamp(time - this.lastTime, 0, 0.1); this.lastTime = time; this.lastProgress = player.p;
     const speed = this.reduced.matches ? 0 : clamp(player.speed / 78, 0, 1);
     // Paving joints that cross the travel fade at speed, where they would strobe (paving-joints.ts).

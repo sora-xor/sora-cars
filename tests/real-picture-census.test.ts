@@ -114,7 +114,8 @@ test('second pass: the car layer plans from the census without walking the scene
   assert.deepEqual(planned.inhabitants, walked.inhabitants);
   assert.deepEqual(planned.hide, walked.hide);
   const layer = readFileSync(new URL('../src/game/three/real/car-layer.ts', import.meta.url), 'utf8');
-  assert.ok(layer.includes('withInhabitants > 0, compile ? null : censusOf(scene));'), 'the layer reads the census outside preparation');
+  assert.ok(layer.includes('const census = compile ? null : censusOf(scene)') && layer.includes('withInhabitants > 0, census);'),
+    'the layer reads the census outside preparation');
 });
 
 test('second pass: LIGHT marks a streamed chunk from the census once a walk begun after it completes, without a walk', async () => {

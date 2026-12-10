@@ -176,16 +176,18 @@ export class StaticShadowCasters {
     // Round 27 (FRAME): with the real pass's scene census (scene-census.ts) the marks are made from its caster meshes
     // once a walk begun after the change completes (a second or two later; until then the new chunk casts with the
     // moving casters, as before its marks), not from a walk of the whole scene in the frame the chunk streamed in.
-    const census = censusOf(scene);
+    // Third pass: a reset (world.ts: a course start or seek; the census's `wholeWanted`) marks at once from a walk of
+    // the whole scene, as without a census, and ends any wait: a fresh page's world and a rebuilt one agree after it.
+    const census = censusOf(scene), walkWhole = census === null || census.wholeWanted;
     const changed = periodCityAttachments.value !== this.attachments || scene.children.length !== this.children
       || cars.length !== this.carCount || plants !== this.stillPlants || trees !== this.holdTrees;
-    if (changed && census) {
-      this.waitingFor = census.begun;
+    if (changed && !walkWhole) {
+      this.waitingFor = census!.begun;
       this.attachments = periodCityAttachments.value; this.children = scene.children.length; this.carCount = cars.length;
       this.stillPlants = plants; this.holdTrees = trees;
     }
-    const counted = census !== null && this.waitingFor >= 0 && census.walks > this.waitingFor;
-    if ((changed && !census) || counted) {
+    const counted = !walkWhole && this.waitingFor >= 0 && census!.walks > this.waitingFor;
+    if (((changed || this.waitingFor >= 0) && walkWhole) || counted) {
       this.waitingFor = -1;
       this.stillPlants = plants; this.holdTrees = trees;
       this.mark(scene, cars, stillPlants, cameraLayers, holdTrees, counted && census ? census : null);
@@ -299,7 +301,7 @@ export class StaticShadowCasters {
       }
     }
     this.marked = []; this.light = null; this.box = null; this.widened = 0;
-    this.attachments = this.children = this.carCount = this.stillPlants = this.holdTrees = -1;
+    this.attachments = this.children = this.carCount = this.stillPlants = this.holdTrees = this.waitingFor = -1;
     this.heldDirection.set(0, 0, 0);
   }
 }

@@ -40,10 +40,20 @@ export class SceneCensus {
   inhabitants: THREE.Object3D[] = [];
   /** The last complete walk's meshes that cast a shadow or are instanced (LIGHT's static caster marks), in tree order. */
   casterMeshes: THREE.Object3D[] = [];
-  /** Completed walks. */
+  /**
+   * The number (in `begun`'s count) of the last walk that completed. Contract: a reader that reads `begun` at a change
+   * holds a walk begun after it once `walks > begun-then`; a walk dropped by a whole walk delays no reader.
+   */
   walks = 0;
-  /** Walks begun (a walk begun after a change sees it: wait until `walks` passes the count read at the change). */
+  /** Walks begun, the one under way included (a reader waits until `walks` passes the count read at a change). */
   begun = 0;
+  /**
+   * Round 27 (third pass): a course start or a seek (world.ts's reset, which builds the city's window whole) asked for
+   * the whole scene: the readers that wait for a walk (LIGHT's marks) take it this frame instead, and the real pass walks
+   * it whole on its next draw. After a reset the world no longer depends on where a walk stood: a fresh page's world (its
+   * census mid-walk from the live race) and a rebuilt one agree (the switch proof at Irohazaka: 408 draws against 353).
+   */
+  wholeWanted = false;
   private nextLights: THREE.Light[] = [];
   private nextAllLights: THREE.Light[] = [];
   private nextInhabitants: THREE.Object3D[] = [];
@@ -65,7 +75,10 @@ export class SceneCensus {
   release(): void { if (this.scene && censuses.get(this.scene) === this) censuses.delete(this.scene); }
 
   /** Walks the whole scene now. */
-  full(scene: THREE.Object3D): void { this.begin(scene); this.advance(Infinity); }
+  full(scene: THREE.Object3D): void { this.wholeWanted = false; this.begin(scene); this.advance(Infinity); }
+
+  /** A reset: the scene is walked whole on the pass's next draw (see `wholeWanted`). */
+  requestWhole(): void { this.wholeWanted = true; }
 
   /** One frame's share of the walk (a new scene is walked whole at once). True when a walk completed in this call. */
   step(scene: THREE.Object3D): boolean {
@@ -121,7 +134,9 @@ export class SceneCensus {
     const inhabitants = this.inhabitants; this.inhabitants = this.nextInhabitants; this.nextInhabitants = inhabitants;
     const meshes = this.casterMeshes; this.casterMeshes = this.nextCasterMeshes; this.nextCasterMeshes = meshes;
     this.lastCount = this.visited;
-    this.walks++;
+    // Review (third pass): the number of the walk that completed, not a count of completions. A whole walk drops the walk
+    // under way (begun, never completed): counted, every dropped walk made each later wait one walk longer.
+    this.walks = this.begun;
     return true;
   }
 }
