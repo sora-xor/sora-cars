@@ -149,6 +149,8 @@ export class RealSky {
   private lastBuild = -Infinity;
   /** A rebuild in progress (null: none): its step, the lookup row it has reached, the light's elevation, the sun's disc. */
   private build: { stage: number; row: number; elevation: number; sun: number } | null = null;
+  /** A whole draw queued for `render` (the sun's disc it draws; NaN: none). */
+  private whole = NaN;
   /** The frame a spread rebuild started from (the far ground is set again from it once its lookup is complete). */
   private groundFrame: RealLightFrame | null = null;
   /** The next rebuild is drawn at once (the first, and after a restored context). */
@@ -168,7 +170,7 @@ export class RealSky {
    * re-creates them empty): forget the drawn state and any spread rebuild, so the next update draws them all at once.
    */
   private readonly restored = () => {
-    this.drawn.fill(NaN); this.lutElevation = NaN; this.lut.needsUpdate = true; this.build = null; this.immediate = true;
+    this.drawn.fill(NaN); this.lutElevation = NaN; this.lut.needsUpdate = true; this.build = null; this.whole = NaN; this.immediate = true;
   };
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
@@ -206,15 +208,16 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
   get building(): boolean { return this.build !== null; }
 
   /**
-   * This frame's sky from the mood frame and the key's direction. Rebuilds the cube and the environment when what is seen
-   * changed by a visible step; returns true when a rebuild finished this frame. `now` (s) paces small steps on a moving
-   * clock. The first rebuild (and `force`) draws everything at once; one during a race (Tokyo's chapter dawn, the
-   * weather's cloud, a late route's golden hours) is spread over frames (Codex review #14: the lookup's 2-8 ms of CPU,
-   * twelve cube faces and the filter had landed in one race frame): the lookup SPREAD_ROWS rows a frame, then the
-   * hidden background cube, then the environment's source cube, then the filter and the swap.
+   * This frame's sky from the mood frame and the key's direction: the CPU's share of a rebuild when what is seen changed
+   * by a visible step (its GPU work is queued for `render`); returns true while a rebuild is queued or under way. `now`
+   * (s) paces small steps on a moving clock. The first rebuild (and `force`) is drawn whole at the next `render`; one
+   * during a race (Tokyo's chapter dawn, the weather's cloud, a late route's golden hours) is spread over frames (Codex
+   * review #14: the lookup's 2-8 ms of CPU, twelve cube faces and the filter had landed in one race frame): the lookup
+   * SPREAD_ROWS rows a frame here, then (`render`) the hidden background cube, the environment's source cube, the
+   * filter and the swap.
    */
   update(frame: RealLightFrame, light: THREE.Vector3, sunVisible: number, force = false, now = performance.now() / 1000): boolean {
-    if (this.build && !force) return this.advance();
+    if (this.build && !force) { this.advanceLookup(); return true; }
     const n = this.next, clear = frame.skyGain * (1 - frame.cloud);
     // What is seen: the clear sky's gain and the light's direction where it shows, the deck, the glow, the sun's disc.
     const shown = clear > 0 || sunVisible > 0 ? 1 : 0;
@@ -224,7 +227,8 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       n[7 + c] = frame.cityGlow[c]! * (1 + frame.cloud);
     }
     n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap; n[12] = this.broken;
-    const atOnce = force || this.immediate || !this.environmentTarget;
+    // (A whole draw still queued takes the newer state whole too.)
+    const atOnce = force || this.immediate || !this.environmentTarget || Number.isFinite(this.whole);
     let step = atOnce || this.drawn[11] !== n[11] || this.drawn[12] !== n[12] ? Infinity : 0;
     for (let i = 0; i < 12 && step < Infinity; i++) {
       const a = this.drawn[i]!, b = n[i]!;
@@ -232,7 +236,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       const d = i < 3 ? Math.abs(a - b) / .01 * REBUILD_STEP : Math.abs(a - b) / Math.max(Math.abs(b), Math.abs(a), 1e-6);
       step = Number.isFinite(d) ? Math.max(step, d) : Infinity;
     }
-    if (!(step >= REBUILD_LARGE || (step >= REBUILD_STEP && now - this.lastBuild >= REBUILD_GAP))) return false;
+    if (!(step >= REBUILD_LARGE || (step >= REBUILD_STEP && now - this.lastBuild >= REBUILD_GAP))) return this.pending;
     this.drawn.set(n); this.lastBuild = now;
     const elevation = Math.asin(THREE.MathUtils.clamp(light.y, -1, 1));
     // The scatter lookup only where a clear sky or the sun shows it.
@@ -252,35 +256,56 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     // Drawn into the background only, after the environment is filtered without it.
     const disc = frame.skyGain * 600, sun = (this.sunCap > 0 ? Math.min(disc, this.sunCap) : disc) * sunVisible;
     if (atOnce) {
+      // The CPU's share now; the cubes and the filter at the frame's GPU step (`render`).
       this.immediate = false; this.build = null;
       if (lookup) { fillSkyLut(this.lutData, elevation); this.lutElevation = elevation; this.upload(); }
       this.ground(frame);
-      this.drawCube(this.front, sun); this.drawEnvironmentSource(); this.filterEnvironment();
-      this.generations++;
+      this.whole = sun;
       return true;
     }
+    this.whole = NaN;
     this.build = { stage: lookup ? 0 : 1, row: 0, elevation, sun };
     // The far ground below the horizon (from the lookup in use: a new lookup sets it again when it is complete).
     this.ground(frame);
     this.groundFrame = frame;
-    return this.advance();
+    this.advanceLookup();
+    return true;
   }
 
-  /** One step of a spread rebuild; true when it finished (the swap). */
-  private advance(): boolean {
+  /** A spread rebuild's CPU step: SPREAD_ROWS more rows of the lookup (its GPU steps are `render`'s). */
+  private advanceLookup(): void {
     const b = this.build;
-    if (!b) return false;
-    if (b.stage === 0) {
-      const to = Math.min(b.row + SPREAD_ROWS, SKY_LUT.height);
-      fillSkyLut(this.lutNext, b.elevation, b.row, to);
-      b.row = to;
-      if (to < SKY_LUT.height) return false;
-      [this.lutData, this.lutNext] = [this.lutNext, this.lutData];
-      this.lutElevation = b.elevation; this.upload();
-      if (this.groundFrame) this.ground(this.groundFrame);
-      b.stage = 1;
-      return false;
+    if (!b || b.stage !== 0) return;
+    const to = Math.min(b.row + SPREAD_ROWS, SKY_LUT.height);
+    fillSkyLut(this.lutNext, b.elevation, b.row, to);
+    b.row = to;
+    if (to < SKY_LUT.height) return;
+    [this.lutData, this.lutNext] = [this.lutNext, this.lutData];
+    this.lutElevation = b.elevation; this.upload();
+    if (this.groundFrame) this.ground(this.groundFrame);
+    b.stage = 1;
+  }
+
+  /** Whether `render` has GPU work queued (a whole draw, or a spread rebuild past its lookup). */
+  get pending(): boolean { return Number.isFinite(this.whole) || (this.build !== null && this.build.stage > 0); }
+
+  /**
+   * The sky's GPU work for this frame (Codex review 3 #16): what `update` queued, drawn here, after the race's frame timer
+   * has begun (`RealLighting.drawSky`, called by world.ts after the pass's `beginFrame`), so the quality ladder sees a
+   * rebuild's cost. A whole draw (the first, a forced one, after a restored context) draws both cubes and the filter;
+   * a spread rebuild one of its steps a frame: the hidden background cube, the environment's source, then the filter
+   * and the swap. Returns true when a rebuild finished this frame (the visible sky and its light changed).
+   */
+  render(): boolean {
+    if (Number.isFinite(this.whole)) {
+      const sun = this.whole;
+      this.whole = NaN;
+      this.drawCube(this.front, sun); this.drawEnvironmentSource(); this.filterEnvironment();
+      this.generations++;
+      return true;
     }
+    const b = this.build;
+    if (!b || b.stage === 0) return false;
     if (b.stage === 1) { this.drawCube(1 - this.front, b.sun); b.stage = 2; return false; }
     if (b.stage === 2) { this.drawEnvironmentSource(); b.stage = 3; return false; }
     this.filterEnvironment(); this.front = 1 - this.front; this.build = null; this.groundFrame = null;

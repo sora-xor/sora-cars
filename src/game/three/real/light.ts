@@ -317,6 +317,9 @@ export class RealLighting {
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
       this.sky.sunCap = Math.max(o.sunDisc, 0); this.sky.broken = o.clouds > 0 ? 1 : 0;
       this.sky.update(frame, this.skyDirection, sunVisible);
+      // The first sky is drawn now (the scene's environment exists before any program compiles, and no race frame is
+      // timed yet); every later rebuild's GPU work waits for `drawSky`, inside the timed frame.
+      if (!this.sky.environment) this.sky.render();
       this.moonDirection.copy(this.skyDirection);
       if (!this.saved.paintedSky) { targets.paintedSky.setEnabled(false); this.saved.paintedSky = true; }
       // world.ts's own background and environment (its dusk HDRI may load after the real sky took over), put back if
@@ -443,6 +446,18 @@ export class RealLighting {
     realLight.fog.copy(fog.color); realLight.fogDensity = fog.density; realLight.mist = this.air.mist;
     set(realLight.lamps.colour, frame.lampColour); realLight.lamps.intensity = lampIntensity; realLight.lamps.halo = frame.lampHalo * o.halos;
     realLight.frame++;
+  }
+
+  /**
+   * The sky's GPU work for this frame (Codex review 3 #16): world.ts calls this right after the real pass's
+   * `beginFrame()`, so a rebuild's cubes and filter (Tokyo's dawn, a change of weather) fall inside the frame the
+   * quality ladder times. A rebuild that finishes swaps the scene's background and environment together.
+   */
+  drawSky(scene: THREE.Scene): void {
+    if (!(lightOptions.rig > 0) || !(lightOptions.sky > 0) || !this.frame) return;
+    if (!this.sky.render()) return;
+    if (this.sky.owns(scene.background)) scene.background = this.sky.background.texture;
+    if (this.sky.owns(scene.environment) && this.sky.environment) scene.environment = this.sky.environment;
   }
 
   /**
