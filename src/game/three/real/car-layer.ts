@@ -304,6 +304,8 @@ export const CARS_DEFAULTS = {
    * the tail's old .013 left the night mist invisible on the wet road, output/r27/cars/pass2/spray).
    */
   sprayLamp: 6,
+  /** Round 27: the wet spray as one continuous plume behind each rear tyre (driving-effects.ts PLUME; 0 the puffs). */
+  plume: 1,
   /**
    * Round 27 (third pass): 1 draws the parked cars (parked-cars.ts) in the layer's second pass, with slots of their own
    * (they once borrowed the far race cars' slots); 0 draws none (nor their contact shadows).

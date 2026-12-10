@@ -265,3 +265,40 @@ test('third pass: the quality ladder drops the parked cars\' pass with the occlu
   setParkedRung(QUALITY_LADDER[1]!); assert.equal(parkedCars.ladder, false);
   setParkedRung(QUALITY_LADDER[0]!); assert.equal(parkedCars.ladder, true);
 });
+
+test('item 2: in the rain the real picture throws one plume per rear tyre in a ring of its own; plume 0 the puffs as before', async () => {
+  const { createDrivingEffects, PLUME, PUFF_SLOTS } = await import('../src/game/three/driving-effects');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  const { carsOptions } = await import('../src/game/three/real/car-layer');
+  const before = getPicture(), plumeBefore = carsOptions.plume;
+  try {
+    setPicture('real');
+    const run = (plume: number) => {
+      carsOptions.plume = plume;
+      const scene = new THREE.Scene(), effects = createDrivingEffects(scene);
+      const puffs = scene.children.find(child => child.name === 'Tyre smoke in world space') as THREE.Mesh;
+      effects.setPainted(false); effects.setRealSpray(true, new THREE.Color(.5, .5, .5), .5, 0, 0);
+      const car = { rearTyres: [new THREE.Vector3(.7, 0, -1.1), new THREE.Vector3(-.7, 0, -1.1)], heading: 0, speed: 30, slip: 0, braking: false, visible: true };
+      let t = 1;
+      for (; t < 3; t += 1 / 60) effects.update([car], t, true, false, 1);
+      const motion = (puffs.geometry.getAttribute('motion') as THREE.BufferAttribute).array as Float32Array;
+      const births = (puffs.geometry.getAttribute('particleBirth') as THREE.BufferAttribute).array as Float32Array;
+      const plumeBase = PUFF_SLOTS.smoke + PUFF_SLOTS.spray + PUFF_SLOTS.exhaust;
+      let inPlume = 0, inSpray = 0;
+      for (let i = 0; i < births.length; i++) {
+        if (t - births[i]! > PLUME.life) continue;
+        const seed = motion[i * 4 + 3]!;
+        if (i >= plumeBase && seed < PLUME.seed) inPlume++;
+        if (i >= PUFF_SLOTS.smoke && i < PUFF_SLOTS.smoke + PUFF_SLOTS.spray && seed < 0) inSpray++;
+      }
+      effects.dispose();
+      return { inPlume, inSpray };
+    };
+    const plume = run(1), puffs = run(0);
+    // Both tyres, every 45 ms, alive for PLUME.life: the plume's sprites overlap all the way back.
+    assert.ok(plume.inPlume >= 2 * Math.floor(PLUME.life / .05), `${plume.inPlume} plume sprites`);
+    assert.equal(plume.inSpray, 0);
+    assert.equal(puffs.inPlume, 0);
+    assert.ok(puffs.inSpray > 10);
+  } finally { setPicture(before); carsOptions.plume = plumeBefore; }
+});
