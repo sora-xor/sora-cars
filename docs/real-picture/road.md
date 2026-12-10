@@ -239,6 +239,23 @@ Sheets (BEFORE | AFTER | TARGET) under `output/r27/road/` (`item1/`, `item3/`, `
     `pooledShare`, `missRoughness`, `soakedColumn`) tested against the GPU's miss rule.
   - Tried and not kept (not plainly better at aizu:0:0.118 and kyoto:0:0.148 in rain, or on a drying road): wet tactile
     blocks, the kerb's wet lip, water running to and standing at the grates.
+- Sixth pass (texture units, wet-film onset); sheets in `output/r27/road/p6/`:
+  - Texture units. FRAME's count put the real asphalt with AO at 16 of 16, the WebGL 2 minimum. The scan's aoMap and
+    roughnessMap are the same texture (its ARM), but three bound one sampler each. When they are the same, the
+    asphalt `#undef`s USE_AOMAP and applies the occlusion itself from the roughness map's red channel: three's chunk,
+    with the material's `aoMapIntensity` times the `dryAo` share. FRAME's AO and the vehicle occlusion follow
+    unchanged. That leaves 15 units.
+    - `activeSamplers` in the r27 test resolves the program as the road builds it (FRAME's AO, LIGHT's canyon, street
+      pools, vehicle ambient). It pins 15 or fewer; the base gives 16, the same list as FRAME's.
+    - Identity (`identity-*.png`): the road matches within 2 levels. The only larger differences are the pixel-art
+      cars' own pixels and, in rain, the falling streaks.
+    - A second unit is still available: the manhole and the grate could share one texture.
+  - Wet-film onset (`wetOnset` .5 s). The road's wetness follows its target with that time constant. The target is
+    soaked from a third of the rain, so it used to reach soaked within about 14 frames, and the soaked band
+    (gloss .895-.905) switched on in one frame. At tokyo:1:0.3, as the race's rain eased in (`strip-wet-onset.png`),
+    the largest step in the ground was 11.6 levels; it is now 1.8, while the road darkens. The steps at frames 42 and
+    103 (2.5 and 2.3 now, 3.2 and 2.0 before) are environment refreshes, present before as well. The road settles
+    with the sky, in about 2.3 s. A frozen, rewound or jumping clock (stills, seeks) takes the target at once.
 - Debug: `debugGloss` 2 the water bands (red pockets, green standing water, blue tops), 3 lamps' specular, 4 environment
   specular, 5 lamps' diffuse, 6 the slope.
 - Tests: `tests/real-picture-road-r27.test.ts` (GPU runs of the pockets and the rings through REAL_GROUND_GLSL in
@@ -272,7 +289,7 @@ glitter). Round 27: `pockets` (1), `pocketTail` (4), `lampMirror` (6), `filmLobe
 (.3), `sheenCap` (.05), `soakedTail` (2), `soakedTailCap` (.5), `missRough` (.15), `oneWay` (1), `periodPaint` (1: the
 fourth pass's paint, furniture and dry-road detail; 0 the BEFORE); `debugGloss` 2-6 (above). Fifth pass: `dryLift`
 (1.4), `mountainAge` (1.12), `paintWear` (.86), `dryAo` (.45), `dayGlow` (.15), `bounce` (.08), `paintSoakedBase` (1),
-`paintSheen` (0), `paintSoakedRough` (.35); the BEFORE is 1, 1, 1, 1, 1, 0, .84, 1, .1.
+`paintSheen` (0), `paintSoakedRough` (.35); the BEFORE is 1, 1, 1, 1, 1, 0, .84, 1, .1. Sixth pass: `wetOnset` (.5 s; 0 snaps).
 
 ## Contracts
 
