@@ -287,26 +287,28 @@ test('the wet asphalt sparkles and its film breaks into dashes at the pixel\'s o
   for (const [cell, reach] of [[.5, .045], [.9, .07]] as const) assert.ok(1.3 * reach <= .15 * cell, `cell ${cell}`);
 });
 
-test('the road and the rails follow the picture course by course, both ways (a Settings switch mixes nothing)', () => {
-  // Checked in the page by tmp/road-switch.mjs (pixel -> real -> pixel, new and same course); here the wiring.
+test('a world keeps its picture family: its road and rails are built once for it, never switched in place (review 2 #9)', () => {
+  // A change between real and not real disposes the world and builds a fresh one (the race world's getter; the
+  // pipeline tests), so the world's road and rails never switch family in place: that path is gone.
   const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
-  assert.ok(world.includes('if (this.course === course && this.roadReal === isRealPicture()) return;'), 'a switch rebuilds the same course');
-  assert.ok(world.includes('if (this.roadReal !== isRealPicture()) this.useRoadPicture(isRealPicture());'));
+  const at = world.indexOf('  private setCourse(course: Course): void {');
+  const setCourse = world.slice(at, world.indexOf('    this.invalidateShaderWarmup();', at));
+  assert.ok(setCourse.includes('if (this.course === course) return;'), 'the same course is not rebuilt');
+  assert.ok(!setCourse.includes('useRoadPicture'), 'no in-place switch of the road');
+  for (const gone of ['railSets', 'finishRails(']) assert.ok(!world.includes(gone), `${gone} (the other family's rails) is gone`);
   assert.ok(world.includes('get roadMaterial(): THREE.MeshStandardMaterial { return this.roadReal ? this.roadMaterials.real! : this.roadMaterials.legacy; }'));
   // The real road's roadWidth with the real material only; the legacy lane ribbons only outside the real picture.
   assert.ok(world.includes('realRoad = this.roadReal && material === this.roadMaterial'));
   // Neither picture's road material is disposed with a course; the finish the kerbs share is off in real.
   assert.ok(world.includes('if (material !== this.roadMaterials.legacy && material !== this.roadMaterials.real) oldMaterials.add(material);'));
-  const use = world.slice(world.indexOf('  private useRoadPicture(real: boolean): void {'), world.indexOf('  private setCourse(course: Course): void {'));
+  const use = world.slice(world.indexOf('  private useRoadPicture(real: boolean): void {'), at);
   assert.ok(use.includes('this.roadFinish.setEnabled(!real);'));
   // The real road decorated as before: the finish (off) under the wet asphalt.
   assert.ok(use.indexOf('decorateRoadFinish(road).setEnabled(false);') < use.indexOf('decorateRealAsphalt(road);'));
-  assert.ok(use.includes('this.posts.material = rails.steel; this.rails.material = rails.steel; this.rails.geometry = rails.geometry;'));
-  assert.ok(use.includes('guardrailGeometry(real)'));
-  // A switched-to picture's rails are finished as the constructor finishes its own (bounce light, zinc, pools).
-  const finish = world.slice(world.indexOf('  private finishRails('), world.indexOf('  private useRoadPicture('));
+  // The rails are finished where the course builds them (bounce light, zinc in the real picture, pools).
   for (const step of ["decorateWorldGi(material, { fill: .6, shops: .35, wrap: .55, floor: .1, key: 'rail-v6' })",
-    'if (real) for (const material of [steel, beam]) decorateRealRail(material);', "this.streetPools.decorate(material, 'steel')"]) assert.ok(finish.includes(step), step);
+    'if (isRealPicture()) for (const material of [railMaterial, this.railBeam]) decorateRealRail(material);',
+    "this.streetPools.decorate(material, 'steel')"]) assert.ok(world.includes(step), step);
 });
 
 test('the old pictures pay nothing for the real ground: its noise and stones bake on first real use', () => {

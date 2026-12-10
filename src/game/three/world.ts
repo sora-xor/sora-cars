@@ -843,7 +843,6 @@ export class RaceWorld {
   private readonly hazeAway = new THREE.Color();
   private railBeam: THREE.MeshStandardMaterial;
   /** The guard rail's steel, day beam and folds per picture (the real ones galvanized and rolled, rail-finish.ts). */
-  private readonly railSets = new Map<boolean, { steel: THREE.MeshStandardMaterial; beam: THREE.MeshStandardMaterial; geometry: THREE.BufferGeometry }>();
   private readonly windowHead = new THREE.Vector3();
   /** The nearest lamp heads, whose spill washes the period city's facades (period-city/materials.ts). */
   private readonly washHeads: THREE.Vector3[] = [];
@@ -1062,8 +1061,6 @@ export class RaceWorld {
     // The real picture's galvanized zinc with its rain film (rail-finish.ts).
     if (isRealPicture()) for (const material of [railMaterial, this.railBeam]) decorateRealRail(material);
     for (const material of [railMaterial, this.railBeam]) this.streetPools.decorate(material, 'steel');
-    // The other picture's rails are made on a switch (useRoadPicture), finished the same way (finishRails).
-    this.railSets.set(isRealPicture(), { steel: railMaterial, beam: this.railBeam, geometry: this.rails.geometry });
     this.posts.castShadow = this.rails.castShadow = true;
     this.posts.receiveShadow = this.rails.receiveShadow = true;
     this.posts.frustumCulled = this.rails.frustumCulled = false;
@@ -1399,17 +1396,10 @@ export class RaceWorld {
   }
 
   /** The guard rail's materials for a picture switched to, finished as the constructor finishes its own. */
-  private finishRails(steel: THREE.MeshStandardMaterial, beam: THREE.MeshStandardMaterial, geometry: THREE.BufferGeometry, real: boolean) {
-    for (const material of [steel, beam]) decorateWorldGi(material, { fill: .6, shops: .35, wrap: .55, floor: .1, key: 'rail-v6' });
-    if (real) for (const material of [steel, beam]) decorateRealRail(material);
-    for (const material of [steel, beam]) this.streetPools.decorate(material, 'steel');
-    return { steel, beam, geometry };
-  }
-
   /**
-   * Builds the road and the rails for a picture (each picture's materials made once, on first use, and kept): the
-   * real picture's wet asphalt (real/road.ts) replaces the pixel-art finish's patches and dims, which the kerbs and
-   * the gutter share (off in real).
+   * Builds the road for the world's picture family (once: a change between real and not real builds a new world, review
+   * 2 #9): the real picture's wet asphalt (real/road.ts) replaces the pixel-art finish's patches and dims, which the
+   * kerbs and the gutter share (off in real).
    */
   private useRoadPicture(real: boolean): void {
     this.roadReal = real;
@@ -1423,18 +1413,10 @@ export class RaceWorld {
       decorateRealAsphalt(road);
       this.roadMaterials.real = road;
     }
-    if (!this.rails) return;
-    let rails = this.railSets.get(real);
-    if (!rails) this.railSets.set(real, rails = this.finishRails(new THREE.MeshStandardMaterial({ color: '#727b80', roughness: 0.55, metalness: 0.65 }),
-      new THREE.MeshStandardMaterial({ ...RAIL_STEEL }), guardrailGeometry(real), real));
-    this.posts.material = rails.steel; this.rails.material = rails.steel; this.rails.geometry = rails.geometry;
-    this.railBeam = rails.beam;
   }
 
   private setCourse(course: Course): void {
-    // A picture switch in Settings rebuilds even the same course: the road and the rails follow the picture.
-    if (this.course === course && this.roadReal === isRealPicture()) return;
-    if (this.roadReal !== isRealPicture()) this.useRoadPicture(isRealPicture());
+    if (this.course === course) return;
     this.invalidateShaderWarmup();
     this.localCarReflections.invalidate();
     this.effects.reset();
