@@ -151,7 +151,10 @@ vec3 realSky(vec3 dir) {
   vec2 deckLayer = skyLayer(max(dir.y, 0.), 1.);
   vec2 deckAt = dir.xz * deckLayer.x + skyDrift.xy * .6;
   float bank = smoothstep(.28, .74, skyFbm(deckAt * .42, skyTexel(deckLayer) * .42, 31.));
-  float body = mix(mix(1.28 - .56 * bank, .5 + bank, night), 1., 1. - smoothstep(.02, .25, eh));
+  // A raining deck by day hangs low in heavier banks, lighter and darker patches down to the far roofs (round 27 pass
+  // 3: the even grey of a drier deck read as a flat white sky over the wet street).
+  float wetDay = skyLayers.z * (1. - night);
+  float body = mix(mix(1. + mix(.28, .7, wetDay) * (1. - 2. * bank), .5 + bank, night), 1., 1. - smoothstep(.02, mix(.25, .1, wetDay), eh));
   vec3 over = skyOvercast * cie * body;
   // The city's light: a dome low over the horizon on a clear night; under cloud the whole deck's underside, rising into
   // the lit haze over the far blocks (about five times the zenith's at the horizon).
@@ -250,7 +253,7 @@ vec3 realSky(vec3 dir) {
       vec2 layer = skyLayer(dir.y, .6);
       vec2 p = dir.xz * layer.x + skyDrift.xy * 1.8;
       float n = skyFbm(vec2(p.x * .55, p.y * .9), skyTexel(layer) * .9, 51.);
-      float density = smoothstep(.56, .8, n) * scud * .7 * smoothstep(0., .12, eh);
+      float density = smoothstep(.56, .8, n) * scud * mix(.7, 1., wetDay) * smoothstep(0., mix(.12, .05, wetDay), eh);
       vec3 colour = mix(over * .62, over * .8 + skyCityGlow * 2.2, night);
       sky = mix(sky, colour, density);
     }

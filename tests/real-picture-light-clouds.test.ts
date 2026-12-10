@@ -164,3 +164,11 @@ test('round 27 light pass 3: each cloud takes the sun at its own elevation, so t
     assert.equal(sky.uniforms.skyCloudSun.value.x, 0);
   } finally { sky.dispose(); }
 });
+
+test('round 27 light pass 3: a raining deck by day hangs in deeper banks down toward the far roofs', () => {
+  // (No WebGL here: the shader's deck, by its source.) Rain by day deepens the banks' swing from .28 to .7 of the deck's
+  // mean and brings them down to about 6 degrees; the night's lit murk is the night's own.
+  assert.match(SKY_GLSL, /float wetDay = skyLayers\.z \* \(1\. - night\);/);
+  assert.match(SKY_GLSL, /1\. \+ mix\(\.28, \.7, wetDay\) \* \(1\. - 2\. \* bank\)/);
+  assert.match(SKY_GLSL, /smoothstep\(\.02, mix\(\.25, \.1, wetDay\), eh\)/);
+});
