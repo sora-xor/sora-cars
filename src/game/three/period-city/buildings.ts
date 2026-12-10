@@ -244,6 +244,8 @@ const realSills = () => isRealPicture() && realCity.deepSills > 0;
 /** Round 27 (second pass), the real picture: flush panes marked for the real glass, which draws their reveals
  * (realCity.reveals; build time). */
 const realFlush = () => isRealPicture() && realCity.reveals > 0;
+/** Round 27 (second pass), the real picture: an inn's rooms behind paper screens (realCity.shoji; build time). */
+const realShoji = () => isRealPicture() && realCity.shoji > 0;
 /** Round 27 (second pass), the real picture: more of the period's wall kit (air conditioners; realCity.wallKit; build time). */
 const realWallKit = () => isRealPicture() && realCity.wallKit > 0;
 /**
@@ -1458,7 +1460,7 @@ function machiya(x: Context): void {
     b.colour.copy(plaster); wallAround(b, -w / 2, w / 2, y0, y1, [[h0, h1, hy0, hy1]]);
     if (detail) { b.colour.copy(shade(wood, .85)); reveals(b, h0, h1, hy0, hy1, .3); }
     b.window = [seeds[0]!, WINDOW_KIND.home]; b.colour.set('#7a6a52');
-    b.front('glass', h0, h1, hy0, hy1, .3);
+    b.shoji = realShoji(); b.front('glass', h0, h1, hy0, hy1, .3); b.shoji = false;
     if (detail) {
       b.colour.copy(wood);
       for (let px = h0 + .06; px < h1 - .04; px += .095) b.box('metal', px, px + .035, hy0, hy1, -.02, .04, 'bkt');
@@ -1476,7 +1478,7 @@ function machiya(x: Context): void {
     holes.forEach(([h0, h1, hy0, hy1], i) => {
       if (detail) { b.colour.copy(shade(plaster, .78)); reveals(b, h0, h1, hy0, hy1, .16); }
       b.window = [seeds[i]!, WINDOW_KIND.home]; b.colour.copy(f.glass);
-      b.front('glass', h0, h1, hy0, hy1, .16);
+      b.shoji = realShoji(); b.front('glass', h0, h1, hy0, hy1, .16); b.shoji = false;
       if (detail) { b.colour.copy(f.frame); b.box('metal', (h0 + h1) / 2 - .025, (h0 + h1) / 2 + .025, hy0, hy1, .1, .14, 'bkt'); }
     });
     if (detail) {
@@ -1999,7 +2001,7 @@ function ryokan(x: Context): void {
     for (let i = 0; i < rooms; i++) {
       const z = .6 + (d - 1.2) * (i + .5) / rooms, half = Math.min(1.1, (d - 1.2) / rooms / 2 - .35);
       b.window = [floorSeed * .25 + sideStream() * .75, WINDOW_KIND.home]; b.colour.copy(f.glass);
-      b.side('glass', px, z - half, z + half, sill, head, s);
+      b.shoji = realShoji(); b.side('glass', px, z - half, z + half, sill, head, s); b.shoji = false;
     }
     if (!detail) continue;
     b.colour.copy(timber);
@@ -2021,7 +2023,7 @@ function ryokan(x: Context): void {
       const g0 = -w / 2 + w * i / bays + .11, g1 = -w / 2 + w * (i + 1) / bays - .11;
       if (detail) { b.colour.copy(shade(timber, .8)); reveals(b, g0, g1, sill, head, .28); }
       b.window = [seeds[i]!, WINDOW_KIND.home]; b.colour.copy(f.glass);
-      b.front('glass', g0, g1, sill, head, .28);
+      b.shoji = realShoji(); b.front('glass', g0, g1, sill, head, .28); b.shoji = false;
       if (detail) {
         b.colour.copy(timber);
         for (const m of [1 / 3, 1 / 2, 2 / 3]) { const mx = g0 + (g1 - g0) * m; b.box('metal', mx - .03, mx + .03, sill, head, .2, .26, 'bkt'); }

@@ -5,7 +5,7 @@ import { shareWorldGiUniforms, worldGi, WORLD_GI_GLSL } from '../world-gi';
 import { SHOP_ROOM_DECLARATIONS, SHOP_ROOM_TRACE, SHOP_ROOM_KINDS } from '../period-city/shop-rooms';
 import { SHOP_TILE_GRID, SHOP_TILES, shopTileIndex } from '../period-city/shop-tiles';
 import { signPrint } from '../period-city/signs';
-import { REAL_FLUSH_PANE, type CityMaterialKey } from '../period-city/geometry';
+import { REAL_FLUSH_PANE, REAL_SHOJI_PANE, type CityMaterialKey } from '../period-city/geometry';
 import { decorateRealGloss } from './gloss';
 import { realLight } from './light-state';
 import { realOptions } from './options';
@@ -182,6 +182,14 @@ export const realCity = realOptions('city', {
    * drain hose) under two in five flats' upper windows and one in six offices', on the second row as on the frontage
    * (round 26: one in five and one in twelve, the frontage only). Build time. */
   wallKit: 1,
+  /** Round 27 (second pass): the far towers' lit floors by day, a share of their twilight level (1 as before): lost in the
+   * glass's reflection of the sky, not orange stamps on the walls. Live. */
+  skylineDay: .2,
+  /** Round 27 (second pass): an inn's rooms (ryokan, Kyoto's, Nara's and the onsen towns') and a town house's upper rooms
+   * behind its lattice or glazed windows (machiya) behind paper screens (障子):
+   * panels of paper on a timber lattice inside the glass, glowing warm with the room's lamp, one in four slid aside; pale
+   * paper by day. Build time (the panes' mark) and live (the drawing). */
+  shoji: 1,
 });
 /** LIGHT's share of upper rooms lit on a city night (light-moods.ts NIGHT_KEYS.city.windowsUpper): a late block's rooms are
  * all lit there and go out in proportion as the share falls (dawn). */
@@ -210,7 +218,9 @@ export function realSkyline(walls: THREE.Color, lights: THREE.Color, daylight: n
   const haze = realLight.haze;
   walls.setRGB(THREE.MathUtils.lerp(walls.r, haze.r * .8 + .004, night), THREE.MathUtils.lerp(walls.g, haze.g * .8 + .005, night),
     THREE.MathUtils.lerp(walls.b, haze.b * .8 + .007, night));
-  lights.multiplyScalar(realCity.skylineLights);
+  // (Round 27, second pass, realCity.skylineDay: by day a far tower's lit floors are lost in its glass's reflection of the
+  // sky; at the pixel picture's day level they stood as orange stamps on its walls.)
+  lights.multiplyScalar(realCity.skylineLights * THREE.MathUtils.lerp(1, realCity.skylineDay, THREE.MathUtils.smoothstep(daylight, .45, 1)));
 }
 
 /**
@@ -283,7 +293,7 @@ function syncOptions(): void {
   options8.value.set(realCity.fillShape, realCity.roomSpill, realCity.tileSheen, realCity.lateRooms);
   options9Value.set(realCity.windowGlow, realCity.dayRooms, realCity.dayShops, THREE.MathUtils.clamp(realLight.cloud, 0, 1));
   options10.value.set(realCity.dayGlassGloss, realCity.reveals, realCity.revealDepth, 0);
-  options11.value.set(realCity.wallFoot, realCity.warmFloors, realCity.furnishPx, 0);
+  options11.value.set(realCity.wallFoot, realCity.warmFloors, realCity.furnishPx, realCity.shoji);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -591,9 +601,10 @@ vec2 rcDims = max(vec2(length(rcT), length(rcB)), vec2(.05));
 vec3 rcTn = rcT / rcDims.x, rcBn = rcB / rcDims.y, rcN = normalize(cross(rcTn, rcBn));
 rcN *= dot(rcN, rcP) > 0. ? 1. : -1.;
 float rcMpp = max(length(rcPx), length(rcPy));
-// (Round 27, second pass: a flush pane's kind carries REAL_FLUSH_PANE, geometry.ts.)
-float rcFlush = step(${REAL_FLUSH_PANE - .5}, vRcWindow.y);
-float rcSeed = rcRoomSeed(vRcWindow.x), rcKind = vRcWindow.y - ${REAL_FLUSH_PANE}. * rcFlush, rcLate = rcRoomLate(vRcWindow.x);
+// (Round 27, second pass: a pane's kind carries REAL_SHOJI_PANE and REAL_FLUSH_PANE, geometry.ts.)
+float rcShoji = step(${REAL_SHOJI_PANE - .5}, vRcWindow.y), rcKindFlush = vRcWindow.y - ${REAL_SHOJI_PANE}. * rcShoji;
+float rcFlush = step(${REAL_FLUSH_PANE - .5}, rcKindFlush);
+float rcSeed = rcRoomSeed(vRcWindow.x), rcKind = rcKindFlush - ${REAL_FLUSH_PANE}. * rcFlush, rcLate = rcRoomLate(vRcWindow.x);
 // Old float glass: each pane a hair off true, so the street's reflection breaks from pane to pane.
 {
   float w1 = fract(rcSeed * 71.3 + .2) - .5, w2 = fract(rcSeed * 37.9 + .7) - .5;
@@ -664,23 +675,29 @@ reflectedLight.indirectDiffuse += rcDayLamp * (irradiance + iblIrradiance) * REC
   // The room's light: lit by suite (cityWindowLit, window-suites.ts), at the ladder's level, in a real lamp colour.
   // The real picture's share of upper rooms (suites stay whole: the seed decides), the same decision as their spill.
   float lit = dark > .5 ? 0. : rcRoomLit(vRcWindow.x, rcKind);
+  // (Round 27, second pass, realCity.shoji: an inn's guests are in by dusk: four rooms in five lit toward night.)
+  if (rcShoji > .5 && rcOpt11.w > 0.) lit = max(lit, step(fract(rcSeed * 71.3 + .19), .8 * clamp(cityNight * 1.5, 0., 1.)));
   float level = 1.;
   float h = fract(rcSeed * 911.71 + .57), tv = fract(rcSeed * 13.71 + .11);
   vec3 colour;
   // Offices: warm rooms first (the target's rows of amber floors: warm-white tubes, tungsten desk lamps), then tubes of
   // every age and make (neutral, cool daylight, a few gone green).
   if (rcKind > .5 && rcKind < 1.5) colour = h < .4 ? vec3(1., .78, .52) : h < .62 ? vec3(1., .88, .7) : h < .74 ? vec3(1., .68, .4) : h < .86 ? vec3(.96, .96, .9) : h < .95 ? vec3(.86, .93, 1.) : vec3(.86, 1., .84);
+  else if (rcKind < .5) colour = tv < cityWindows.z * .5 ? vec3(.42, .55, 1.) * .6 : h < .3 ? vec3(.95, .96, 1.) : vec3(1., .68, .4);
+  else colour = vec3(1., .84, .62);
   // Round 27 (second pass, rcOpt11.y: realCity.warmFloors): a late block's offices (the start's and Tokyo's towers) burn
   // as the target's floors do: most a deep warm white (old tubes behind amber-tinted blinds), a few cooler, the rest a
   // pale warm; floors share a hue more often than not (the floor's seed carries most of a pane's).
   bool rcWarm = rcOpt11.y > 0. && rcLate > .5 && rcKind > .5 && rcKind < 1.5;
   if (rcWarm) colour = h < .62 ? vec3(1., .54, .24) : h < .82 ? vec3(1., .68, .4) : h < .93 ? vec3(.92, .94, .96) : vec3(.8, .9, 1.);
-  else if (rcKind < .5) colour = tv < cityWindows.z * .5 ? vec3(.42, .55, 1.) * .6 : h < .3 ? vec3(.95, .96, 1.) : vec3(1., .68, .4);
-  else colour = vec3(1., .84, .62);
+  // (realCity.shoji: an inn's lamps behind paper, warm.)
+  if (rcShoji > .5 && rcOpt11.w > 0.) colour = h < .8 ? vec3(1., .66, .36) : vec3(1., .78, .52);
   if (lobby < .5 && hall < .5 && rcKind < 1.5) level = cityWindowLadder(rcSeed, rcKind, colour).w;
   if (hall > .5) level = 1.4;
   // A late block's rooms burn evenly (realCity.lateRooms): none at the ladder's dim rung, a narrower spread.
   level = rcLate > .5 ? max(level, .75) * (.9 + .4 * fract(rcSeed * 1371.3 + .41)) : level * (.35 + fract(rcSeed * 1371.3 + .41));
+  // (realCity.shoji: an inn's rooms lit alike, a lamp behind each screen.)
+  if (rcShoji > .5 && rcOpt11.w > 0.) level = .85 + .3 * fract(rcSeed * 1371.3 + .41);
   vec3 light = colour * level * lit * cityWindows.y * rcOpt.x * (lobby < .5 && rcKind < 1.5 ? cityUpperGain : 1.);
   // A room under a few pixels (its pane's shorter side) is a flat glow with its ceiling lamp's gradient, the traced room's
   // mean; a dark room at night shows nothing of itself either way. Between 5 and 9 pixels the two cross-fade.
@@ -699,6 +716,7 @@ reflectedLight.indirectDiffuse += rcDayLamp * (irradiance + iblIrradiance) * REC
   // in .02 (not .15); a home's curtains drawn shut in .08 (not .2), the rest drawn back to the sides.
   if (rcLate > .5 && (rcKind > .5 ? treat >= .32 && treat < .45 : treat >= .08 && treat < .2)) treat = rcKind > .5 ? .5 : .26 + (treat - .08) * 4.3;
   vec2 fwM = fwidth(pane) * rcDims;
+  if (rcShoji > .5 && rcOpt11.w > 0.) treat = .9;
   // Round 27 (second pass): the share of the pixel that is a treatment hanging at the glass (blinds, curtains, frosted
   // glass), lit by day straight through the pane, not by the light that reaches the room's depth.
   float atGlass = 0.;
@@ -740,12 +758,26 @@ reflectedLight.indirectDiffuse += rcDayLamp * (irradiance + iblIrradiance) * REC
       room = light * (.18 + .3 * exp(-6. * dot(pane - lampAt, pane - lampAt))) + room * .05; alb = vec3(.5); atGlass = 1.;
     }
   }
+  // Round 27 (second pass, rcOpt11.w: realCity.shoji): an inn's room behind paper screens: sliding panels of paper on a
+  // timber lattice (kumiko, 28 x 22 cm) a hand inside the glass, glowing with the room's lamp (the paper diffuses it
+  // whole), one panel in four slid aside; by day pale paper in the daylight.
+  if (rcShoji > .5 && rcOpt11.w > 0.) {
+    float panel = floor(pane.x * 2.), slid = step(fract(rcSeed * 41.7 + panel * .37), .25);
+    vec2 cellM = vec2(.28, .22), fromBar = abs(fract(pane * rcDims / cellM) - .5) * cellM;
+    float bar = max(1. - smoothstep(.008, .008 + max(fwM.x, 1e-4), fromBar.x), 1. - smoothstep(.008, .008 + max(fwM.y, 1e-4), fromBar.y));
+    bar = mix(bar, .28, smoothstep(.02, .06, max(fwM.x, fwM.y)));
+    float paperShare = (1. - slid) * (1. - bar);
+    vec3 paper = vec3(.9, .76, .52);
+    room = mix(room, paper * light * 1.6 * mix(.85, 1.05, pane.y), paperShare) * (1. - bar * (1. - slid) * .9);
+    alb = mix(mix(alb, paper * .5, 1. - slid), vec3(.1, .07, .045), bar * (1. - slid));
+    atGlass = 1. - slid;
+  }
   // Round 27 (second pass, dayRooms): by day most flats keep a lace curtain (レースカーテン) drawn across the glass between
   // their curtains, a pale sheer that hides the room and catches the daylight; drawn back toward evening.
-  if (rcOpt9.y > 0. && rcKind < .5 && treat >= .26 && fract(rcSeed * 97.3 + .41) < .7) {
-    float sheer = .45 * (1. - clamp(cityNight, 0., 1.)) * (1. - atGlass);
+  if (rcOpt9.y > 0. && rcKind < .5 && rcShoji < .5 && treat >= .26 && fract(rcSeed * 97.3 + .41) < .7) {
+    float sheer = .36 * (1. - clamp(cityNight, 0., 1.)) * (1. - atGlass);
     float weave = 1. - .1 * (1. - smoothstep(.01, .03, fwM.x)) * step(.5, fract(pane.x * rcDims.x * 9.));
-    alb = mix(alb, vec3(.72, .72, .69) * weave, sheer); atGlass += sheer;
+    alb = mix(alb, vec3(.62, .62, .6) * weave, sheer); atGlass += sheer;
   }
   if (lit < .5) room += alb * vec3(.006, .007, .01);
   // Round 27 (second pass, rcOpt9.y: realCity.dayRooms): by day the room is lit through its window, bright for the first
