@@ -51,6 +51,26 @@ export interface PeriodLot {
 /** Round 27, the real picture: the blocks built to a plan (buildings.ts): a glass-walled office over a boutique, or over shops. */
 export type PeriodBlockStyle = 'glass-boutique' | 'glass-shops';
 /** Round 27, the real picture: a block standing on the frontage in place of the lots drawn there (PeriodStreetPlan.realBlocks). */
+export interface PeriodRealTowers {
+  readonly clusters: number;
+  readonly perCluster: readonly [number, number];
+  /** Every tower at least `near` metres from the road; cluster centres up to `far`. */
+  readonly near: number;
+  readonly far: number;
+  readonly storeys: readonly [number, number];
+}
+export interface PeriodRealRise {
+  readonly row: 2 | 3 | 4;
+  readonly typologies: readonly PeriodTypology[];
+  readonly storeys: readonly [number, number];
+  readonly share: number;
+  /** Only between these course positions, on this side (both or neither). */
+  readonly from?: number;
+  readonly to?: number;
+  readonly side?: PeriodSide;
+  /** Built as this typology instead (an office tower in a tenant block's place). */
+  readonly as?: PeriodTypology;
+}
 export interface PeriodRealBlock {
   /** The frontage's stretch (progress, m): every frontage lot whose middle lies in it gives way to the block. */
   readonly from: number; readonly to: number; readonly side: PeriodSide;
@@ -153,6 +173,13 @@ export interface PeriodStreetPlan {
    * drawn there (the Tokyo start's glass-walled offices and boutique, the owner's decision); every other lot is drawn and
    * placed as before. */
   readonly realBlocks?: readonly PeriodRealBlock[];
+  /** Round 27 (CITY), the real picture only: the back rows' towers that rise over the frontage down a long street (the
+   * target's lit towers receding into the rain): of each listed row's lots of the listed typologies, `share` by the lot's
+   * hash stand at `storeys` instead (drawn again from the hash); where every lot stands is unchanged. */
+  readonly realRise?: readonly PeriodRealRise[];
+  /** Round 27 (CITY), the real picture only: clusters of far office towers round the circuit's outside (skyline.ts
+   * realCityTowers), the target's lit towers receding into the rain at the end of a long street. */
+  readonly realTowers?: PeriodRealTowers;
   /** The share of fallen leaves that are gold (0 by default), and extra leaves a metre in each kerb drift, up to `until`
    * (progress, m; the route's end by default): the afternoon routes' repaints strew gold among the crimson and pile the
    * kerbs thick, where under the dusk routes' lamp pools gold leaves read as a gold speckle. */
@@ -367,7 +394,20 @@ export const TOKYO_1986_STREET: PeriodStreetPlan = { footbridges: [118, 2530, 56
   realBlocks: [
     { from: 6652, to: 6698, side: 1, typology: 'office', style: 'glass-boutique', storeys: 9, depth: 12 },
     { from: 6656, to: 6694, side: -1, typology: 'office', style: 'glass-shops', storeys: 8, depth: 12 },
-  ] };
+  ],
+  // Round 27 (CITY): the towers behind (the target's far street): half the third row's offices 10 to 15 floors, two thirds of
+  // the fourth row's 13 to 21 (1986's high-rises past the 31 m limit's end, as Akasaka's, Toranomon's and Nishi-Shinjuku's).
+  realRise: [
+    { row: 3, typologies: ['office'], storeys: [10, 15], share: .5 },
+    { row: 4, typologies: ['office'], storeys: [13, 21], share: .66 },
+    // Where the start's straight bends left, its right-hand back rows stand square across the street's end (the hero's
+    // vanishing point, 270-340 m on): office towers there, as the target's lit towers over the street's end.
+    { row: 3, typologies: ['office', 'zakkyo', 'mansion'], storeys: [15, 22], share: 1, from: 6900, to: 7000, side: -1, as: 'office' },
+    { row: 4, typologies: ['office', 'mansion'], storeys: [18, 26], share: 1, from: 6900, to: 7000, side: -1, as: 'office' },
+    { row: 2, typologies: ['office', 'zakkyo', 'mansion'], storeys: [9, 13], share: 1, from: 6930, to: 7000, side: -1, as: 'office' },
+  ],
+  // And past them, over the street's end, clusters of anonymous high-rises outside the loop (none inside: the Palace).
+  realTowers: { clusters: 30, perCluster: [3, 6], near: 170, far: 750, storeys: [12, 26] } };
 /** Guide signs and footbridges along the Arcade roads. Yokohama's footbridge is France-bashi (1984) at Yamashita-bashi;
  * its freight viaduct is the Yamashita Rinkō line (1965, closed November 1986) along the park's road-side edge. */
 export const ARCADE_1986_STREET: readonly PeriodStreetPlan[] = [
@@ -959,6 +999,15 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
     const centre = (extent.from + extent.to) / 2, width = extent.to - extent.from;
     place(1, block.side, centre, block.typology, districtAt(centre, block.side), width, block.depth, block.storeys, [3.4, 4.2, 5.4],
       hashInts(1, block.side, Math.round(centre * 10), 27), block.style);
+  }
+  if (options.real) for (const rise of options.street?.realRise ?? []) for (let i = 0; i < lots.length; i++) {
+    const lot = lots[i]!;
+    if (lot.row !== rise.row || lot.style || !rise.typologies.includes(lot.typology)) continue;
+    if (rise.side !== undefined && (lot.side !== rise.side || lot.p < rise.from! || lot.p >= rise.to!)) continue;
+    const random = seeded(hashInts(lot.seed, 2727));
+    if (random() >= rise.share) continue;
+    const storeys = Math.round(rise.storeys[0] + (rise.storeys[1] - rise.storeys[0]) * random());
+    if (storeys > lot.storeys) lots[i] = { ...lot, storeys, ...(rise.as ? { typology: rise.as } : {}) };
   }
   lots.sort((a, b) => a.p - b.p || a.id.localeCompare(b.id));
   const chunks = new Map<number, PeriodLot[]>();

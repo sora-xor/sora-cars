@@ -7,6 +7,7 @@ import { CityMeshBuilder, WINDOW_KIND, type CityMaterialKey } from '../src/game/
 import { createPeriodCityLayout, TOKYO_1986_STREET, type PeriodLot, type PeriodStreetPlan } from '../src/game/three/period-city/layout';
 import { REAL_CROWD_SHARE, realCrowdShare, thinCrowd } from '../src/game/three/period-city/people';
 import { shopTileIndex, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
+import { realCityTowers } from '../src/game/three/period-city/skyline';
 import { ladderRow } from '../src/game/three/period-city/street-sprites';
 import { realCity, realGlassShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
@@ -133,4 +134,68 @@ test('the real offices are furnished behind the glass (desks\' rows, chairs, cab
   configureReal('city', { furnish: 0 });
   try { assert.equal(opt(), 0, 'off: round 26\'s rooms'); } finally { configureReal('city', { furnish: 1 }); }
   assert.equal(realCity.furnish, 1);
+});
+
+test('the real picture\'s back rows rise (realRise): taller, the same lots in the same places; a stretch may build offices', () => {
+  const rise: PeriodStreetPlan = { footbridges: [], guides: [], realRise: [
+    { row: 3, typologies: ['office', 'zakkyo', 'mansion'], storeys: [15, 22], share: 1 },
+    { row: 4, typologies: ['office', 'mansion'], storeys: [18, 26], share: 1, from: 300, to: 600, side: -1, as: 'office' },
+  ] };
+  const before = layout(false, rise), after = layout(true, rise);
+  const where = (lot: PeriodLot) => `${lot.id} ${lot.x.toFixed(3)} ${lot.z.toFixed(3)} ${lot.width.toFixed(3)} ${lot.depth.toFixed(3)}`;
+  assert.deepEqual(after.lots.map(where), before.lots.map(where), 'every lot where it stood');
+  assert.deepEqual(before.lots.map(key), layout(false, { footbridges: [], guides: [] }).lots.map(key), 'outside the real picture nothing changes');
+  let raised = 0, retyped = 0;
+  before.lots.forEach((was, i) => {
+    const now = after.lots[i]!;
+    if (now.storeys !== was.storeys) { raised++; assert.ok(now.storeys > was.storeys); assert.ok(now.row >= 3); }
+    if (now.typology !== was.typology) { retyped++; assert.equal(now.typology, 'office'); assert.ok(now.row === 4 && now.side === -1 && now.p >= 300 && now.p < 600); }
+    if (now.row === 3 && ['office', 'zakkyo', 'mansion'].includes(was.typology)) assert.ok(now.storeys >= 15 && now.storeys <= 22, `${now.id} ${now.storeys}`);
+  });
+  assert.ok(raised > 5, `${raised} raised`);
+  assert.ok(TOKYO_1986_STREET.realRise!.length >= 2 && TOKYO_1986_STREET.realTowers!.clusters > 0);
+  void retyped;
+});
+
+test('far office towers stand in clusters round a circuit\'s outside, each clear of the road, the same every time', () => {
+  const loop = Array.from({ length: 721 }, (_, i) => {
+    const a = i / 720 * Math.PI * 2, r = 800;
+    // Counter-clockwise round the origin; heading so that (sin h, cos h) is the direction of travel.
+    return { p: a * r, x: Math.cos(a) * r, y: 10, z: Math.sin(a) * r, heading: Math.atan2(-Math.sin(a), Math.cos(a)), width: 5.4 };
+  });
+  const ring = { length: Math.PI * 2 * 800, circuit: true, poses: loop };
+  const plan = { clusters: 12, perCluster: [3, 6] as const, near: 170, far: 750, storeys: [12, 26] as const };
+  const towers = realCityTowers(ring, plan);
+  assert.equal(towers.length, 12);
+  for (const item of towers) {
+    assert.equal(item.name, 'real-city-towers');
+    assert.ok(Math.hypot(item.x, item.z) > 800, 'outside the loop');
+    // Every tower's walls: build and check every vertex is clear of the road by `near` less its half width.
+    const b = new CityMeshBuilder(0, 0); b.frame(0, 0, 0, 0); item.build(b, () => .5);
+    const walls = b.finish().get('wall')!.getAttribute('position');
+    for (let i = 0; i < walls.count; i += 3) {
+      const r = Math.hypot(item.x + walls.getX(i), item.z + walls.getZ(i));
+      assert.ok(r - 800 > plan.near - 30, `a tower ${Math.round(r - 800)} m from the road`);
+    }
+  }
+  assert.deepEqual(realCityTowers(ring, plan).map(t => [t.x, t.z]), towers.map(t => [t.x, t.z]), 'the same towers every run');
+  assert.deepEqual(realCityTowers({ ...ring, circuit: false }, plan), [], 'an open road has none');
+});
+
+test('a lit window gives back the light the wet air took, as forward-scattered glow (city.windowGlow, 0 = the fog\'s mix)', () => {
+  assert.equal(realOptionDefaults().city!.windowGlow, .7);
+  const uniforms = (): CityUniformSet => ({
+    windows: { value: new THREE.Vector4() }, cityNight: { value: 1 }, windowLook: { value: new THREE.Vector3() }, upperGain: { value: 1 }, lobbyShare: { value: 1 },
+    lampHeads: { value: [] }, lampWash: { value: 1 }, groundLights: { value: 1 }, wallGi: { value: new THREE.Vector4() }, windowLitGlsl: 'float cityWindowLit(float s, float k) { return 1.; }',
+    shopLight: { value: new THREE.Vector4() }, shopRoom: { value: new THREE.Vector4() }, shopRoomFit: { value: new THREE.Vector3() }, shopRoomDay: { value: 1 }, signs: { value: 1 },
+  });
+  const glass: RealShader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+  realGlassShader(glass, uniforms(), { texture: null, ready: { value: 0 } });
+  const fs = glass.fragmentShader, fog = fs.indexOf('#include <fog_fragment>'), glow = fs.indexOf('gl_FragColor.rgb += rcGlow * fogFactor * rcOpt9.x;');
+  assert.ok(fog > 0 && glow > fog, 'after the fog');
+  assert.ok(fs.includes('rcGlow = room * tint * (1. - fres) * (1. - sash) * clamp(cityNight, 0., 1.);'), 'the room\'s own light, at night');
+  const opt = () => (glass.uniforms.rcOpt9 as { value: THREE.Vector4 }).value.x;
+  assert.equal(opt(), .7);
+  configureReal('city', { windowGlow: 0 });
+  try { assert.equal(opt(), 0); } finally { configureReal('city', { windowGlow: .7 }); }
 });

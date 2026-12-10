@@ -147,6 +147,9 @@ export const realCity = realOptions('city', {
   /** Round 27: an office floor's furniture behind the glass (desks' rows as boxes, chairs, a row of tall cabinets, a potted
    * plant by the glass, a column behind the pier, a schedule board; real/city-glsl.ts rcFurnish); 0 round 26's rooms. Live. */
   furnish: 1,
+  /** Round 27: the share of a lit window's light the night's wet air gives back as forward-scattered glow (the far
+   * offices' lit floors through the rain; 0 = the fog's plain mix, round 26). Live. */
+  windowGlow: .7,
 });
 /** LIGHT's share of upper rooms lit on a city night (light-moods.ts NIGHT_KEYS.city.windowsUpper): a late block's rooms are
  * all lit there and go out in proportion as the share falls (dawn). */
@@ -226,6 +229,7 @@ const options5 = { value: new THREE.Vector4() };
 const options6 = { value: new THREE.Vector4() };
 const options7 = { value: new THREE.Vector4() };
 const options8 = { value: new THREE.Vector4() };
+const options9 = { value: new THREE.Vector4() };
 /** What wet glaze mirrors above the rooflines at night: LIGHT's haze (the lit cloud deck and the air) and, in w, how far
  * into the night it is (LIGHT's night, 0 day .. 1 night); read at upload. */
 const skyValue = new THREE.Vector4();
@@ -241,6 +245,7 @@ function syncOptions(): void {
   options6.value.set(realCity.homeLit, realCity.officeLit, realCity.wallSplash, realCity.tileTilt);
   options7.value.set(realCity.glassFaces, realCity.stucco, realCity.wallLamps, realCity.furnish);
   options8.value.set(realCity.fillShape, realCity.roomSpill, realCity.tileSheen, realCity.lateRooms);
+  options9.value.set(realCity.windowGlow, 0, 0, 0);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -248,9 +253,9 @@ realOptions('city', {}, syncOptions);
 /** Each real city material's gloss for the pipeline (PIPELINE's decorateRealGloss; `rcGlossOut` set in its main). */
 export const REAL_CITY_GLOSS = 'rcOpt3.w > .5 ? rcGlossOut : 0.';
 
-const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec4 rcOpt5; uniform vec4 rcOpt6; uniform vec4 rcOpt7; uniform vec4 rcOpt8; uniform vec2 rcWeather; uniform vec4 rcSky;\n';
+const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec4 rcOpt5; uniform vec4 rcOpt6; uniform vec4 rcOpt7; uniform vec4 rcOpt8; uniform vec4 rcOpt9; uniform vec2 rcWeather; uniform vec4 rcSky;\n';
 function shareOptions(shader: RealShader): void {
-  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcOpt5 = options5; shader.uniforms.rcOpt6 = options6; shader.uniforms.rcOpt7 = options7; shader.uniforms.rcOpt8 = options8; shader.uniforms.rcWeather = weather;
+  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcOpt5 = options5; shader.uniforms.rcOpt6 = options6; shader.uniforms.rcOpt7 = options7; shader.uniforms.rcOpt8 = options8; shader.uniforms.rcOpt9 = options9; shader.uniforms.rcWeather = weather;
   shader.uniforms.rcSky = sky;
 }
 
@@ -527,7 +532,14 @@ export function realGlassShader(shader: RealShader, u: CityUniformSet, rooms: { 
       + 'uniform vec4 cityWindows; uniform float cityNight; uniform float cityLobbyShare; uniform vec3 cityWindowLook; uniform float cityUpperGain;\n'
       + 'uniform sampler2D rcRooms; uniform float rcRoomsReady;\nvarying vec2 vRcWindow; varying vec2 vRcPane;\n'
       + u.windowLitGlsl + RC_COMMON_GLSL + RC_ROOM_GLSL + RC_UPPER_LIT_GLSL
-      + '\nvoid main() {\n  float rcGlossOut = 0.;')
+      + '\nvoid main() {\n  float rcGlossOut = 0.; vec3 rcGlow = vec3(0.);')
+    .replace('#include <fog_fragment>', /* glsl */ `#include <fog_fragment>
+#ifdef USE_FOG
+// Round 27 (CITY, realCity.windowGlow): a lit window seen through the wet air loses little of its light: rain and mist
+// scatter it forward, into a glow round the window, not away (the haze's own phase leans that way); the fog's mix took it
+// all, so far offices stood as grey slabs in the rain. The share of the room's light the air took, given back.
+gl_FragColor.rgb += rcGlow * fogFactor * rcOpt9.x;
+#endif`)
     .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
 // The pane's frame from screen derivatives: metres per pane along (T) and up (B), the inward normal.
 vec3 rcP = -vViewPosition, rcPx = dFdx(rcP), rcPy = dFdy(rcP);
@@ -643,6 +655,7 @@ if (rcOpt7.x > 1.5) {
   float fres = rcFresnel(.04, nv);
   vec3 tint = mix(vec3(1.), clamp(vColor.rgb * 2.2, 0., 1.), .25);
   totalEmissiveRadiance += room * tint * (1. - fres) * (1. - sash);
+  rcGlow = room * tint * (1. - fres) * (1. - sash) * clamp(cityNight, 0., 1.);
   // By day the room is the pane's albedo, lit by the facade's own light, darker than the street.
   diffuseColor.rgb = mix(alb * rcOpt3.z * (1. - clamp(cityNight, 0., 1.)) * (1. - fres), vec3(.5, .51, .52), sash);
   metalnessFactor = mix(0., .9, sash);
