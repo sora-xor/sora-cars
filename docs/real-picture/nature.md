@@ -602,6 +602,90 @@ rebuilt or switched real world drawing one call and 12 triangles fewer than the 
 fails the same way with the same script (`p5/switch-base/`), so it is not this pass's; switched worlds equal rebuilt
 ones (0% of pixels over 12).
 
+## Round 27, sixth pass
+
+Speed, and one fix. The measure is FRAME's: frames drawn back to back (no wait for the display), a one-pixel read
+before and after each block, standing and moving at 100 km/h over the same 55 m, ABBA on one page, under
+`scripts/lib/capture-lock.sh` (the tool: `p6/wall.mjs`'s copy in the scratchpad; results in `output/r27/nature/p6/`).
+
+*Where NATURE's millisecond at Nara is.* Hiding the ground cover's group (tufts, fallen leaves, leaves in the air)
+saved 0.74 ms a frame moving and 0.25 standing in the quietest run (load 3.6; other runs 0.5 to 1.7 moving: the
+machine's noise in motion is some 0.4 ms). Laying it costs little: with every update of the group stopped (no relay,
+no leaves laid, no air moved, all still drawn) the saving was 0.09 ms, with only its uploads dropped 0.10. Its own
+script is 0.16 ms a frame moving (the fallen leaves 0.09, of which planning a new stretch 0.07; the air 0.04; the
+tufts' relay 0.03) and its seven draws 0.2 ms of the main thread. The rest is past the main thread: in these runs the
+frame is set by what consumes the GL commands (the page's GPU process or the GPU), the main thread 1 ms a frame ahead
+moving and 2.5 standing, so main-thread time saved turns into waiting in the unthrottled wall. A moving frame makes
+1,574 uniform calls and 172 program switches (935 and 160 standing: the view-space lights and the objects' matrices
+change); the group makes 67 of the calls and 5 of the switches. The parts (tufts, fallen leaves, air) hidden one at a
+time did not add up to the whole from run to run. The pond's edges: 0.3 ms in one run, not seen again. None of
+these is cut by a look-preserving change I found: the group's cost is its draws and their programs.
+
+*The flora's culling.* The largest per-frame cost of NATURE's in the real picture was not in the group: the period
+city's flora (a BatchedMesh of leaves per chunk, the real picture's `r26-flora-crown`) is culled by three plant by
+plant on every render: the instance's matrix read back, its geometry's sphere moved by it, the frustum test, a sort
+front to back and the indirect texture uploaded again. Timed in the page, at Nara (ten chunks, eleven thousand
+plants) 1.85-1.89 ms a frame of main thread; at Irohazaka 0:0.3, 0.48-0.84. The plants never move, so the real
+picture now culls them once per view (`real/batch-cull.ts`, `cullStaticBatch`, one line in `period-city/flora.ts`):
+the spheres moved once, the same frustum test on them (the same plants drawn: a test checks it against three's own
+culling for four views), nothing done while the camera holds still, the draw lists and the indirect texture rewritten
+only when the set drawn changes. Unsorted: the flora's leaves are alpha-tested, so their order changes no pixel but at
+exact depth ties. Nara 0.13-0.22 ms a frame, Irohazaka 0.05-0.10: 1.7 and 0.4-0.7 ms of main thread saved. The
+painted pictures keep three's culling (they are not touched).
+
+*Smaller cuts, the same numbers.* The tufts' relay writes each plant's matrix straight into the buffer with three's
+compose arithmetic for a turn about the vertical (the half angle's terms worked once a course; a test lays a road and
+compares every matrix and colour with compose and setColorAt); planning a stretch of fallen leaves asks what grows
+each side once a station rather than for every leaf (a test counts the questions). Tufts' relay 0.027 ms a frame at
+Nara before.
+
+*The ladder.* The whole leaves and the leaves in the air are halved from rung 1, with the parked cars (FRAME's
+proposal: on this machine the CPU's losses pay most), where they were halved from rung 2 (ROAD's pockets, which still
+counts). The halving is the shader's (each leaf going as the far ones do), so it saves the GPU's fragments rather
+than the CPU: what would save the CPU at a low rung is a draw, and the one of NATURE's that could go gracefully is the
+leaves in the air (one draw and one program; 218 instances); nothing in the ladder tells NATURE the rung's scale yet,
+so it is not done. The ground cover's density is not the cost (the draws are), so thinning it would not pay.
+
+*The pond's edges, fixed* (FRAME's trace, LIGHT's switch proof): the edges were planned from every water mesh under
+the city's group, the hidden cells a rebuilt world keeps from its earlier streaming too: their water made seams of
+the shores in view (a seam takes no edge), so a rebuilt world at tokyo:1:0.6 drew 11,304 triangles fewer than a fresh
+one. Only shown water counts now (`traverseVisible` for the
+signature and the triangles); a test plants a fresh city and a rebuilt one holding a hidden cell and finds the same
+edges, and the cell's planted once it shows. Switch proofs after the fix: `tokyo:1:0.6` and `tokyo:0:0.95` both pass
+(draw calls and triangles equal to fresh loads, switched worlds equal to rebuilt ones; `p6/switch/after/`). The
+integrate tip passed at `tokyo:1:0.6` too in this run (`p6/switch/base/`): the gap needs a page that kept a water cell
+next to the one in view, which depends on where it streamed before; the unit test makes that page.
+
+*The look.* Shots at the integrate tip (3cb9239) and this pass, the same tool and frame: Nara 0:0.5 identical to the
+pixel; Irohazaka 0:0.3 0.015% of pixels differ (at most 10 levels in 255, in one 18-pixel box), 0:0.45 0.041% (at most
+16, one pixel over 8): the flora's leaves at depth ties in their new order. `p6/sheet-identity.png` (whole frames,
+with the pass-5 AFTER and the difference times 16), `p6/sheet-identity-crops.png`.
+
+*Before and after* (ms a frame; unthrottled = back to back, median of blocks; draws and triangles per frame, the
+median frame; load average with each):
+
+| scene | measure | before (integrate tip 3cb9239) | after (this pass) |
+|---|---|---|---|
+| `nara-1986:0:0.5` | flora culling, main thread (timed in the page) | 1.85-1.89 (load 7-20) | 0.13-0.22 |
+| `nara-1986:0:0.5` | unthrottled standing / moving | 12.84 / 12.15 (load 3.6) | in-page ABBA against three's culling put back: no difference past the noise (moving 11.96 against 11.88, standing 13.04 against 13.03; load 4.8-7) |
+| `nara-1986:0:0.5` | main thread standing / moving (renderStreet and the hand-off) | 10.37 / 11.21 (load 3.6) | standing 0.35 less than with three's culling, moving none (load 4.8-7) |
+| `nara-1986:0:0.5` | NATURE's share (FRAME's switch) standing / moving | 0.14 / 0.78 (load 3.7-4.1); the group alone 0.25 / 0.74 (load 3.6) | unchanged: no change touches the group's draws |
+| `nara-1986:0:0.5` | draws, triangles standing / moving | 466, 1.738M / 479-485, 1.738M | the same |
+| `irohazaka-1986:0:0.3` | flora culling, main thread | 0.48-0.84 (load 15-21) | 0.05-0.10 |
+| `irohazaka-1986:0:0.3` | ground cover's script moving | 0.225 (relay 0.07, leaves 0.11, air 0.04) | the relay's and the planning's arithmetic less (not timed apart) |
+| `irohazaka-1986:0:0.3` | unthrottled standing / moving; draws, triangles | 8.26 / 8.52, main thread 7.34 / 8.02; 352, 3.05M / 439, 4.15M (load 90-110: the numbers only rank) | not measured: the machine's load stayed over 60 (to 970) through the end of the pass |
+
+`irohazaka-1986:0:0.45`, Aizu (`wakamatsu-1986:0:0.45`) and the hero were not measured for the same reason. Where
+the main thread sets the frame (Irohazaka's wall and main thread are 0.5 ms apart, Nara's 1-2.5), the flora's 0.4-0.7
+ms should come off the frame; at Nara it comes off the main thread only, which then waits.
+
+*Left.* NATURE's share by FRAME's switch (road and air leaves and crown shade off, the ground cover's group hidden)
+is not under 0.3 ms at Nara in motion: it is its draws, and they keep the look only as they are. What could take it:
+one program for the fallen leaves and the leaves in the air, or one draw for the five tuft meshes (the shapes in one
+geometry, each plant keeping its own); `tree-batch.ts` (the batch of the roadside trees, the forest and the woodland
+the real picture's trees are drawn through; not NATURE's code) walks every tree each frame, 0.23 ms at Nara, the same
+whether the camera moves or not.
+
 ## Switching picture
 
 The world is made for one picture family: the real picture chooses its trees, flora, water and passes as the world is
@@ -702,4 +786,4 @@ cards, 280 core), 390 mid and 210 far.
 `tests/real-picture-nature-forest.test.ts`, `tests/real-picture-nature-ground.test.ts`, `tests/real-picture-nature-pond.test.ts`,
 `tests/real-picture-nature-farland.test.ts`, `tests/real-picture-nature-ready.test.ts`; round 27 pass 4:
 `real/nature-leaves.ts`, `tests/real-picture-nature-leaves.test.ts`; pass 5: `real/nature-air.ts`,
-`tests/real-picture-nature-air.test.ts`.
+`tests/real-picture-nature-air.test.ts`; pass 6: `real/batch-cull.ts` (tested in `tests/real-picture-nature-flora.test.ts`).

@@ -3,6 +3,7 @@ import { isRealPicture } from '../graphics';
 import { decorateRealGloss } from './gloss';
 import { realGroundSlope } from './ground-detail';
 import { natureUniforms } from './nature-trees';
+import { parkedCars } from './parked-spots';
 import { realOptions } from './options';
 
 /**
@@ -48,8 +49,10 @@ export const airLeafShare = { value: 1 };
 export const roadLeavesLaid = { value: false };
 
 /**
- * The share of the whole leaves kept on the quality ladder's rungs from the one that drops the soaked film's pockets
- * on (scale.ts; ROAD's `soraRealPocketRung` is 0 there): half, each leaf going as the far ones do (its own draw).
+ * The share of the whole leaves (and of those in the air) kept on the quality ladder's rungs from the one that drops the
+ * parked cars on (scale.ts rung 1, parked-spots.ts `parkedCars.ladder` false; sixth pass, FRAME's proposal: on the M1
+ * Ultra the losses on the CPU's side pay most, and the first rung only took the occlusion; until then from rung 2, where
+ * ROAD's `soraRealPocketRung` is 0, which still counts): half, each leaf going as the far ones do (its own draw).
  */
 export const LEAF_RUNG_SHARE = .5;
 
@@ -57,10 +60,10 @@ export const LEAF_RUNG_SHARE = .5;
 export function updateRealLitter(): void {
   litterUniforms.natureLitterTone.value = THREE.MathUtils.clamp(litterOptions.litterTone!, 0, 1.5);
   litterUniforms.natureLitterColour.value = THREE.MathUtils.clamp(litterOptions.litterColour!, 0, 1);
-  const rung = realGroundSlope().uniforms.soraRealPocketRung?.value ?? 1;
-  roadLeafUniforms.natureRoadLeaves.value = THREE.MathUtils.clamp(litterOptions.roadLeaves!, 0, 1) * (rung > 0 ? 1 : LEAF_RUNG_SHARE);
+  const low = !parkedCars.ladder || (realGroundSlope().uniforms.soraRealPocketRung?.value ?? 1) <= 0;
+  roadLeafUniforms.natureRoadLeaves.value = THREE.MathUtils.clamp(litterOptions.roadLeaves!, 0, 1) * (low ? LEAF_RUNG_SHARE : 1);
   roadLeafUniforms.natureRoadLeafTone.value = THREE.MathUtils.clamp(litterOptions.roadLeafTone!, 0, 2);
-  airLeafShare.value = THREE.MathUtils.clamp(litterOptions.airLeaves!, 0, 1) * (rung > 0 ? 1 : LEAF_RUNG_SHARE);
+  airLeafShare.value = THREE.MathUtils.clamp(litterOptions.airLeaves!, 0, 1) * (low ? LEAF_RUNG_SHARE : 1);
   litterUniforms.natureCityLeaves.value = roadLeavesLaid.value && roadLeafUniforms.natureRoadLeaves.value > 0 ? 0 : 1;
 }
 

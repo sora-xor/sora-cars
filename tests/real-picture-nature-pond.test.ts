@@ -134,3 +134,30 @@ test('water: still autumn air, so a pond mirrors its banks rather than a grey sh
   updateRealWater();
   assert.ok(waterOptions.waterWind! < .6, 'a calm surface by default');
 });
+
+test('pond edges: only shown water is planted, so a rebuilt world that keeps hidden cells plants what a fresh one does (sixth pass)', () => {
+  const water = new THREE.MeshStandardMaterial();
+  const cellOf = (x: number) => {
+    const cell = new THREE.Group();
+    cell.add(new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pond().map((v, i) => i % 3 === 0 ? v + x : v), 3)), water));
+    return cell;
+  };
+  // A fresh world's city holds the cell in view; a rebuilt one also keeps a cell streamed earlier, hidden.
+  const fresh = new THREE.Group(), rebuilt = new THREE.Group(), kept = cellOf(400);
+  fresh.add(cellOf(0)); rebuilt.add(cellOf(0), kept);
+  kept.visible = false;
+  assert.deepEqual(Array.from(waterTriangles(rebuilt, water)), Array.from(waterTriangles(fresh, water)), 'a hidden cell\'s water is not found');
+  const drawn = (edges: PondEdges) => (edges.group.children as THREE.InstancedMesh[]).reduce((sum, mesh) => sum + mesh.count, 0);
+  try {
+    setPicture('real');
+    const a = new PondEdges(), b = new PondEdges();
+    a.plant(new THREE.Scene(), fresh, water, true);
+    b.plant(new THREE.Scene(), rebuilt, water, true);
+    assert.ok(drawn(a) > 0);
+    assert.equal(drawn(b), drawn(a), 'the rebuilt world plants what the fresh one does');
+    // The kept cell shown again: its edges are planted at the next look (every 15th frame).
+    kept.visible = true;
+    for (let i = 0; i < 15; i++) b.update();
+    assert.ok(drawn(b) > drawn(a), 'shown again, planted');
+  } finally { setPicture('pixel'); }
+});

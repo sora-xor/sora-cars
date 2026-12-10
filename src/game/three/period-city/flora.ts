@@ -3,6 +3,7 @@ import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, crownThin, crownT
 import { withCanopyGaps } from '../canopy-gaps';
 import { seeded } from './layout';
 import { isRealPicture } from '../graphics';
+import { cullStaticBatch } from '../real/batch-cull';
 import { REAL_FLORA_TREE_SCALE, realFloraCell, realFloraMaterials, realFloraTrees, realSplitCards, type RealFloraTree } from '../real/nature-trees';
 
 /**
@@ -672,6 +673,8 @@ export function floraMeshes(data: readonly number[]): THREE.BatchedMesh[] {
     mesh.name = mesh === leaves ? 'Period flora leaves' : 'Period flora bark';
     mesh.castShadow = true; mesh.receiveShadow = true;
     mesh.computeBoundingBox(); mesh.computeBoundingSphere();
+    // Round 27, sixth pass: the plants never move, so the real picture culls them once per view (real/batch-cull.ts).
+    if (real) cullStaticBatch(mesh);
   }
   return meshes;
 }

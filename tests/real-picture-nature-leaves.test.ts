@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { setPicture } from '../src/game/three/graphics';
 import { realGroundSlope, setRealGroundSlope } from '../src/game/three/real/ground-detail';
-import { LEAF_RUNG_SHARE, litterOptions, roadLeafUniforms, roadLeavesLaid, updateRealLitter } from '../src/game/three/real/nature-litter';
+import { airLeafShare, LEAF_RUNG_SHARE, litterOptions, roadLeafUniforms, roadLeavesLaid, updateRealLitter } from '../src/game/three/real/nature-litter';
+import { QUALITY_LADDER } from '../src/game/three/real/scale';
+import { setParkedRung } from '../src/game/three/real/parked-spots';
 import {
   LEAF_CHUNK, LEAF_PER_CHUNK, LEAF_STRIDE, leafAcross, leafBend, planLeafChunk, RoadLeaves, TAIL_LAG, type LeafSite,
 } from '../src/game/three/real/nature-leaves';
@@ -240,4 +242,36 @@ test('leaves: the quality ladder\'s rungs from the one that drops the soaked fil
     setRealGroundSlope(glsl, uniforms);
     updateRealLitter();
   }
+});
+
+test('leaves: the ladder halves the leaves from its first rung, with the parked cars (sixth pass, FRAME\'s proposal)', () => {
+  const { glsl, uniforms } = realGroundSlope();
+  const pockets = { value: 1 };
+  setRealGroundSlope('vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) { return vec2(0.); }', { soraRealPocketRung: pockets });
+  try {
+    setParkedRung(QUALITY_LADDER[0]!); updateRealLitter();
+    assert.equal(roadLeafUniforms.natureRoadLeaves.value, 1, 'every leaf at the full frame');
+    assert.equal(airLeafShare.value, 1);
+    // Rung 1: the occlusion and the parked cars go; the soaked film's pockets stay.
+    assert.equal(QUALITY_LADDER[1]!.parked, false); assert.notEqual(QUALITY_LADDER[1]!.pockets, false);
+    setParkedRung(QUALITY_LADDER[1]!); updateRealLitter();
+    assert.equal(roadLeafUniforms.natureRoadLeaves.value, LEAF_RUNG_SHARE, 'half the road\'s leaves from rung 1');
+    assert.equal(airLeafShare.value, LEAF_RUNG_SHARE, 'and half those in the air');
+    // Rung 2 on (the pockets gone too): still half, never less.
+    pockets.value = 0; setParkedRung(QUALITY_LADDER[2]!); updateRealLitter();
+    assert.equal(roadLeafUniforms.natureRoadLeaves.value, LEAF_RUNG_SHARE);
+  } finally {
+    setParkedRung(QUALITY_LADDER[0]!);
+    setRealGroundSlope(glsl, uniforms);
+    updateRealLitter();
+  }
+});
+
+test('fallen leaves: what grows each side of the road is asked once a station, not again for every leaf (sixth pass)', () => {
+  let asked = 0;
+  const site: LeafSite = { ...straight(), cover: (p, side) => { asked++; return side < 0 || p > 500 ? 'wood' : 'open'; } };
+  const out = new Float32Array(LEAF_PER_CHUNK * LEAF_STRIDE);
+  const n = planLeafChunk(site, 20, out), stations = Math.round(LEAF_CHUNK / .25); // STEP in nature-leaves.ts
+  assert.ok(n > 200, `${n} leaves`);
+  assert.ok(asked <= 2 * stations, `${asked} questions for ${stations} stations`);
 });
