@@ -84,10 +84,39 @@ export function planGroundCover(site: GroundSite): Float32Array {
     const shade = .78 + .34 * hash(k, i + 5, side + 17);
     out.push(x, ground - .03, z, hash(i + 3, k, side + 19) * Math.PI * 2, height, template, shade, shade * (.96 + .06 * r1), shade * .92, p);
   }
+  planKerbWeeds(site, out);
   const order = Array.from({ length: out.length / GROUND_STRIDE }, (_, i) => i).sort((a, b) => out[a * GROUND_STRIDE + 9]! - out[b * GROUND_STRIDE + 9]!);
   const plan = new Float32Array(out.length);
   order.forEach((from, to) => { for (let n = 0; n < GROUND_STRIDE; n++) plan[to * GROUND_STRIDE + n] = out[from * GROUND_STRIDE + n]!; });
   return plan;
+}
+
+/**
+ * Round 27, fourth pass: weeds and grass in the kerb's joints (as every repaint's verges have them), along the whole
+ * road: small tufts in the gutter against the kerb's face (it stands KERB_FACE past the road's edge) and at the foot of
+ * the walkway's far edge (WALKWAY_FOOT), a few in town and more where something grows beside the road.
+ */
+export const KERB_FACE = .25, WALKWAY_FOOT = 1.7;
+const KERB_STEP = .9;
+function planKerbWeeds(site: GroundSite, out: number[]): void {
+  const span = site.circuit ? site.length : site.to - site.from, start = site.circuit ? 0 : site.from;
+  const count = Math.floor(span / KERB_STEP);
+  for (const side of [-1, 1] as const) for (let i = 0; i < count; i++) for (let k = 0; k < 2; k++) {
+    const r1 = hash(i, k + 31, side + 5), r2 = hash(k + 37, i, side + 2), r3 = hash(side + 41, k, i), r4 = hash(i, side + 43, k);
+    let p = start + (i + r1) * KERB_STEP;
+    if (site.circuit) p = ((p % site.length) + site.length) % site.length;
+    else if (p < site.from || p > site.to) continue;
+    const kind = site.cover(p, side);
+    if (r2 > (kind ? .7 : .28)) continue;
+    const at = site.pose(p), gutter = k === 0, lateral = side * (at.width + (gutter ? KERB_FACE - .04 : WALKWAY_FOOT));
+    const x = at.x + Math.cos(at.heading) * lateral, z = at.z - Math.sin(at.heading) * lateral;
+    const ground = gutter ? at.y : site.groundAt(x, z);
+    if (ground === null || !Number.isFinite(ground) || !site.clear(x, z, .05, p)) continue;
+    // Weeds mostly, some grass; a hand to a forearm high.
+    const template = r3 < .6 ? 3 : 0, height = .16 + .2 * r4;
+    const shade = .92 + .3 * hash(k, i + 9, side + 47);
+    out.push(x, ground - .02, z, hash(i + 7, k, side + 53) * Math.PI * 2, height, template, shade, shade * (.97 + .05 * r1), shade * .9, p);
+  }
 }
 
 type Cell = readonly [number, number, number, number];

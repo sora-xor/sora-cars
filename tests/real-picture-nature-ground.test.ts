@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { FADE_FROM, FADE_TO, GROUND_FROM, GROUND_REACH, GROUND_STRIDE, GroundCover, groundFade, groundTuft, planGroundCover, type GroundSite } from '../src/game/three/real/nature-ground';
+import { FADE_FROM, FADE_TO, GROUND_FROM, GROUND_REACH, GROUND_STRIDE, GroundCover, groundFade, groundTuft, KERB_FACE, planGroundCover, WALKWAY_FOOT, type GroundSite } from '../src/game/three/real/nature-ground';
 import { GROUND } from '../src/game/three/real/nature-trees';
 import { REAL_FLOOR_AFTER, terrainOptions } from '../src/game/three/real/nature-terrain';
 
@@ -14,10 +14,12 @@ const site = (overrides: Partial<GroundSite> = {}): GroundSite => ({
   groundAt: () => 0, clear: () => true, cover: (p, side) => side < 0 ? 'wood' : p < 1000 ? 'open' : null, ...overrides,
 });
 const plants = (plan: Float32Array) => Array.from({ length: plan.length / GROUND_STRIDE }, (_, i) => ({
-  x: plan[i * GROUND_STRIDE]!, z: plan[i * GROUND_STRIDE + 2]!, height: plan[i * GROUND_STRIDE + 4]!, template: plan[i * GROUND_STRIDE + 5]!, p: plan[i * GROUND_STRIDE + 9]! }));
+  x: plan[i * GROUND_STRIDE]!, y: plan[i * GROUND_STRIDE + 1]!, z: plan[i * GROUND_STRIDE + 2]!, height: plan[i * GROUND_STRIDE + 4]!, template: plan[i * GROUND_STRIDE + 5]!, p: plan[i * GROUND_STRIDE + 9]! }));
+/** The kerb's joints (round 27, fourth pass): the gutter against the kerb's face and the walkway's far foot. */
+const inJoint = (plant: { x: number }) => Math.abs(Math.abs(plant.x) - 6 - (KERB_FACE - .04)) < .01 || Math.abs(Math.abs(plant.x) - 6 - WALKWAY_FOOT) < .01;
 
 test('ground cover: thick by the road and thinning across the bank, never on the road, the kerb or the pavement (round 27)', () => {
-  const all = plants(planGroundCover(site()));
+  const all = plants(planGroundCover(site())).filter(plant => !inJoint(plant));
   const beyond = all.map(plant => Math.abs(plant.x) - 6);
   assert.ok(beyond.every(b => b >= GROUND_FROM - 1e-3 && b <= GROUND_REACH + 1e-3), 'only in the band past the kerb and rail');
   // Nothing where nothing grows (the right side past 1 km).
@@ -36,7 +38,8 @@ test('ground cover: thick by the road and thinning across the bank, never on the
   assert.ok(share(woods, 0) < .45 && share(woods, 1) + share(woods, 2) > .35, 'the wood: sasa and ferns');
   assert.ok(share(open, 0) > .6, 'open ground: grass');
   // No ground, or a lot, takes no plant.
-  assert.equal(planGroundCover(site({ groundAt: () => null })).length, 0);
+  // (Without ground beyond the road only the gutter's weeds stay: they grow on the road's own edge.)
+  assert.ok(plants(planGroundCover(site({ groundAt: () => null }))).every(plant => Math.abs(Math.abs(plant.x) - 6 - (KERB_FACE - .04)) < .01));
   assert.equal(planGroundCover(site({ clear: () => false })).length, 0);
 });
 
@@ -90,4 +93,18 @@ test('terrain: the autumn forest floor is the trees\' fresh fallen leaves in sta
   // A lawn keeps its straw; the bare patches shrink with the fresh floor.
   assert.match(REAL_FLOOR_AFTER, /\(1\. - lawned\)/);
   assert.match(REAL_FLOOR_AFTER, /mix\(\.36, \.2, natureFloorFresh\)/);
+});
+
+test('ground cover: weeds and grass in the kerb\'s joints along the whole road, a few in town, small (round 27, fourth pass)', () => {
+  const joints = plants(planGroundCover(site({ pose: p => ({ x: 0, y: 2, z: p, heading: 0, width: 6 }), groundAt: () => 2.1 }))).filter(inJoint);
+  const gutter = joints.filter(plant => Math.abs(plant.x) < 6.5), foot = joints.filter(plant => Math.abs(plant.x) > 6.5);
+  assert.ok(gutter.length > 1000 && foot.length > 1000, `${gutter.length} in the gutter, ${foot.length} at the walkway's foot`);
+  // In the gutter on the road (its height), at the walkway's foot on the ground beyond.
+  assert.ok(gutter.every(plant => Math.abs(plant.y - 2) < .05) && foot.every(plant => Math.abs(plant.y - 2.1) < .05));
+  assert.ok(joints.every(plant => plant.height < .4 && (plant.template === 0 || plant.template === 3)), 'hand-high weeds and grass');
+  // Where something grows beside the road more than in town (the right side past 1 km is pavement).
+  const town = joints.filter(plant => plant.x > 0 && plant.p >= 1000).length, open = joints.filter(plant => plant.x > 0 && plant.p < 1000).length;
+  assert.ok(town > 50 && open > 2 * town, `${open} beside the open grass, ${town} in town`);
+  // None where a lot stands.
+  assert.equal(plants(planGroundCover(site({ clear: () => false }))).length, 0);
 });
