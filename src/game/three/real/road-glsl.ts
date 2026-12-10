@@ -20,8 +20,9 @@ import { pavingUniforms } from '../paving-joints';
  *   wet surface gives its reflections, from the world position, the footprint and the gloss alone (the HDR alpha's
  *   1 - a). The asphalt and the covers shade with this very function and their own gloss, so PIPELINE's reflection
  *   pass, calling it with the gloss it reads back, bends its rays exactly as the shading does: standing water (gloss
- *   over .93, perceptual roughness .045-.07) takes the rain rings; a film (roughness .08-.45) follows the aggregate's grain and
- *   the long undulations (nothing between: see soraRealUndulationSlope) and takes the rings at .35;
+ *   over .97, perceptual roughness .012-.024) takes the rain rings; a film (roughness .03-.45) follows the aggregate's grain and
+ *   the long undulations (nothing between: see soraRealUndulationSlope) and takes the rings at .35; a soaked film
+ *   (gloss .9-.97, round 27) also takes the pockets between the stones (soraRealPockets) and the rings at .5 more;
  *   dry ground (gloss under .45) and the rails (gloss .41 at most) take nothing. Only road-coordinate relief
  *   (wheel-track ruts, the gutter's flow, flag tilts) stays the material's own.
  * - `soraRGNoiseTex(p, footprint)`: the baked, mip-filtered value noise and its gradient (`soraRealNoise`).
