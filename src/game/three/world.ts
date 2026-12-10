@@ -2133,7 +2133,8 @@ export class RaceWorld {
     const shopSources = this.periodCity.active
       ? this.periodCity.nearestFixtures(playerPosition, 12, this.cityFixtures).map((fixture, i) => ({
         position: fixture.position, target: fixture.target, fixtureId: `period-city:${i}`, bay: false, secondary: false,
-        merchandise: false, areaPosition: null as THREE.Vector3 | null, areaTarget: null as THREE.Vector3 | null }))
+        merchandise: false, areaPosition: null as THREE.Vector3 | null, areaTarget: null as THREE.Vector3 | null,
+        hue: fixture.hue ?? 0 }))
       : this.buildings.filter(building => building.visible && building.position.distanceToSquared(playerPosition) < 60 ** 2)
       .flatMap(building => {
         const bay = !!building.userData.openGarage;
@@ -2176,6 +2177,8 @@ export class RaceWorld {
       // A physical pool of tungsten light connects the illuminated fixture to
       // its doorway and pavement, using the same local mount as the geometry.
       light.position.copy(shop.position); light.target.position.copy(shop.target);
+      // Round 27: the shop's trade (period-city CityFixture.hue), which the real picture's rig tints the light by.
+      light.userData.tradeHue = 'hue' in shop ? shop.hue : 0;
       light.angle = shop.merchandise ? 1.30 : .96;
       light.penumbra = shop.merchandise ? .22 : .8;
       light.intensity = shop.bay ? 255 : shop.merchandise ? 90 : 170;

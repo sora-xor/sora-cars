@@ -18,7 +18,7 @@ import { setSignGlow, setWindowLights } from '../scenery';
 import { setShopfrontGlow } from '../shopfronts';
 import { setPeriodCityLighting } from '../period-city';
 import type { PeriodCityLayout } from '../period-city/layout';
-import { shopPoolLight } from '../period-city/shop-light';
+import { shopPoolLight, tradeLightColour } from '../period-city/shop-light';
 import { streetLampProfile } from '../street-pools';
 
 /**
@@ -398,7 +398,8 @@ export class RealLighting {
     }
     // Shop fronts: warm incandescent spill on their pavement (their placement and cone stay world.ts's).
     for (const light of targets.shopLights) {
-      set(light.color, frame.shopColour);
+      // Round 27: each shop's own trade colour at the mood's luminance (CITY's tradeLightColour; hue 0 is the mood's own).
+      tradeLightColour(light.userData.tradeHue as number | undefined, set(light.color, frame.shopColour), light.color);
       light.intensity *= frame.shopIntensity * o.shops;
     }
     // The city's pavement pools before the lit fronts (CITY's shop-light.ts; F2: calibrated here): light at the facade,
