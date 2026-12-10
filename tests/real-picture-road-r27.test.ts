@@ -230,3 +230,16 @@ test('shopping streets take a pale pipe rail in the real picture, posts every 2.
   const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
   assert.ok(world.includes('if (this.roadReal && pedestrianRail(this.periodDistrictAt?.(p, side as -1 | 1))) {'));
 });
+
+test('by day the kerb strip is dusty and its edge line dusted over, the wheel tracks polished; rain washes the dust off', async () => {
+  const f = await asphaltFragment();
+  // Dust over the outer metre, only on a dry road (gone by a wetness of .4); the last 25 cm stained dark.
+  assert.ok(f.includes('float sDry0 = 1. - smoothstep(.05, .4, sWet);'));
+  assert.ok(/float sDust = smoothstep\(sHalf - 1\.3, sHalf - \.5, sAcross\)/.test(f));
+  assert.ok(f.includes('sDust * sDry0) * (1. - .4 * sStain);'));
+  assert.ok(f.includes('float sEdgeLine = soraRealBand(sAcross, .945 * sHalf - .075, .945 * sHalf + .075, sFx) * (1. - .5 * sDust * sDry0);'));
+  // The dust is computed before the paint reads it.
+  assert.ok(f.indexOf('float sDust =') < f.indexOf('float sEdgeLine ='));
+  // Polished tracks: smoother and paler than round 26's (-.1 roughness, +7% albedo).
+  assert.ok(f.includes('float sDry = .6 + .32 * sScanRough - .18 * sRut;') && f.includes('(1. + .14 * sRut * (1. - sCover))'));
+});

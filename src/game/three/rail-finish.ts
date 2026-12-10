@@ -90,7 +90,7 @@ export function decorateRealRail(material: THREE.MeshStandardMaterial, finish: '
         float rTrough = smoothstep(.1, .6, -rGeo.y);
         ${paint ? /* glsl */ `
         // Paint: chips worn through to rust where feet and bicycles knock it (cm spots, more of them low down).
-        float rChip = smoothstep(.74, .86, soraRGNoise(vec2(rW.x - rW.z, rW.y) * 23.) + .12 * rLow);
+        float rChip = smoothstep(.8, .9, soraRGNoise(vec2(rW.x - rW.z, rW.y) * 23.) + .1 * rLow);
         diffuseColor.rgb = mix(vec3(.6, .59, .53) * (.94 + .08 * rSpangle), vec3(.16, .09, .055), rChip) * (1. - .22 * rLow) * (1. - .3 * rTrough);
         metalnessFactor = 0.;
         float rDry = mix(.42 + .08 * rSpangle, .82, rChip);

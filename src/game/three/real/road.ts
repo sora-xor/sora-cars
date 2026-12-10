@@ -521,7 +521,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // aggregate's slopes break the reflections into sharp fragments, not a blur); standing water .045-.07. The soaked
       // film and the standing water do not overlap: the gloss alone tells them apart (road-glsl.ts soraRealWaterSlope,
       // PIPELINE's reflections).
-      float sDry = .6 + .32 * sScanRough - .1 * sRut;
+      float sDry = .6 + .32 * sScanRough - .18 * sRut;
       float sSoaked = smoothstep(.6, .95, sWet);
       // The soaked film is a mosaic of water pockets between the aggregate's tops (road-glsl.ts soraRealPockets): each
       // pocket a near mirror with its own tilt, the tops between them rough wet stone (close up only).
@@ -534,10 +534,17 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // Albedo: the scan near-black when wet (porous asphalt), oil drip lines in the lanes, lighter tyre tracks. Bare
       // aggregate on a damp road is darker too (water held in its pores), without the film's shine.
       vec3 sAlbedo = sScan * soraRealAlbedo * vec3(.97, .98, 1.02);
-      sAlbedo *= (1. - .22 * sOil) * (1. + .07 * sRut * (1. - sCover)) * mix(1., .72, smoothstep(.05, .5, sWet) * (1. - sCover));
+      sAlbedo *= (1. - .22 * sOil) * (1. + .14 * sRut * (1. - sCover)) * mix(1., .72, smoothstep(.05, .5, sWet) * (1. - sCover));
       // The stone tops between the pockets stand out of the water: wet grey stone against the black-filled voids.
       sAlbedo *= 1. + 1.4 * sTops;
       sDry = mix(sDry, .8 + .1 * sScanRough, smoothstep(.05, .5, sWet) * .5);
+      // The kerb's strip, where no tyre sweeps: road dust and sand blown pale over the outer metre (in drifts along the
+      // road), and the last 25 cm stained dark where the rain runs off. The edge line lies in it, dusted over.
+      float sDust = smoothstep(sHalf - 1.3, sHalf - .5, sAcross) * smoothstep(.2, .7, soraRGNoiseTex(vec2(sAlong / 6.1, sAcross / 1.7) + 4.4, sFoot / 1.7).y);
+      float sStain = smoothstep(sHalf - .25, sHalf - .05, sAcross);
+      float sDry0 = 1. - smoothstep(.05, .4, sWet);
+      sAlbedo = mix(sAlbedo, sAlbedo * vec3(1.45, 1.38, 1.22) + vec3(.02, .018, .013), sDust * sDry0) * (1. - .4 * sStain);
+      sDry = mix(sDry, .95, .5 * sDust * sDry0);
 
       // Markings: raised, worn thermoplastic in road space, box-filtered over the pixel (no shimmer, no z-fight).
       float sFx = max(fwidth(sAcross), 1e-4), sFy = max(fwidth(sAlong), 1e-4);
@@ -576,7 +583,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       sDry = mix(sDry, .7 + .15 * sScanRough, sPatch);
       sAlbedo = mix(sAlbedo, vec3(.03, .03, .032), sTar);
       sDry = mix(sDry, .38, sTar);
-      float sEdgeLine = soraRealBand(sAcross, .945 * sHalf - .075, .945 * sHalf + .075, sFx);
+      float sEdgeLine = soraRealBand(sAcross, .945 * sHalf - .075, .945 * sHalf + .075, sFx) * (1. - .5 * sDust * sDry0);
       float sDividerAt = mix(.48 * sHalf, 0., soraRealOneWay);
       float sDivider = soraRealBand(sAcross, sDividerAt - .075, sDividerAt + .075, sFx) * soraRealDash(sAlong / 10., sFy / 10.);
       float sCentre = soraRealBand(sAcross, .07, .19, sFx) * (1. - soraRealOneWay);
