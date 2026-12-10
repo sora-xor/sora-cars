@@ -352,6 +352,10 @@ without its change).
   after another scene in the same session; with CARS' `bodyFloor` 0 the switched car is slate too, so the body floor
   is what a fresh load lacks there (p5/rain-white-car-fresh-vs-switched.png: fresh at 240 settle frames, switched,
   fresh, pass 5's start switched, dry fresh; car-layer.ts's level points need the plan's body boxes).
+- Switch proof: tokyo:0:0.95 passes. tokyo:1:0.6 fails on triangles only, every rebuilt or switched real world
+  11,304 short of a fresh real load (1,043,630 against 1,054,934; no pixel over 12), and fails the same with LIGHT's
+  four files as at the pass's start (1,043,550 against 1,054,854): older than pass 5 and not its light
+  (p5/switch, p5/switch-base).
 
 Paired at 1080p, GPU (the moods themselves add no draw): the cumulus cleared at dusk, Kyoto 0:0.262, 80 pairs, -.08 ms
 [-.51, .34] (null 0.00 [-.42, .30]); at dawn, Tokyo 1:0.6, 200 pairs, .39 [-2.85, 3.11] (null .36 [-1.59, 2.13]: a noisy
