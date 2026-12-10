@@ -132,6 +132,36 @@ Tokyo dawn 1:0.3 1.8; dusk/twilight: aizu 0:0.45 1.23, aizu 0.5:0.118 1.11, kyot
 Tokyo's rainy nights 0:0.3, 0:0.62, 0:0.95 1.0. No frame clips more than 0.8% of its pixels (base: Aizu 0:0.45 5.3%)
 or sinks: the ground's mean within a tenth of base's on every mood but irohazaka 0.5:0.45 (backlit, .28 against .33).
 
+**Pass 2: the hours** (after the coordinator's review of pass 1; merged with the other areas' first passes).
+Sheets: sheets/pass2-golden.png, pass2-dusk.png, pass2-rain.png (BASE | PASS-1 | NOW | mock-up); histogram notes
+p2final/histogram.txt.
+
+- Golden hours: pass 1's stop of exposure washed the sky white and lifted the haze. The photograph's sun now stands
+  2 degrees up (`GOLDEN_SUN`, the mock-ups' minutes before sunset; the key still no lower than 10 degrees), the camera
+  opens a third of a stop (`GOLDEN_EXPOSURE` .35, metered for the sky and the sunlit faces), the haze thins by 45%
+  (`GOLDEN_CLEAR_AIR`), the hemisphere fill rises 2.5 times so the shade falls blue (`GOLDEN_SHADE_FILL`) and the
+  street lamps come on at a fifth of their night light (`GOLDEN_LAMPS`, halo .2). Amber light on the crowns and walls,
+  long shadows, the sky cream at the sun's horizon and blue overhead. The deep shade under the cedars still crushes
+  (Irohazaka 0:0.3: 9% of pixels under 2% luma).
+- Blue hour (`TWILIGHT_EXPOSURE`): the camera opens as the set sun sinks, nothing at half a degree up, a stop from 4.5
+  degrees down (just after sunset the sky toward the sun is still bright cream: Kyoto 0:0.262 at a full stop was 2.3
+  scene-linear, white). Kyoto 0.5:0.453 (sun -3.8) went from black to a readable street under a blue sky. The sky model
+  holds ozone and the twilight's multiple scattering: at Kyoto 0:0.262 after exposure the zenith is (.14, .25, .53), the
+  horizon toward the set sun (2.7, 1.9, .75), away from it (.27, .14, .20). Not reached: the deep violet zenith and the
+  salmon cloud bases of the mock-ups' dusks (Aizu 0:0.45 stays pale: its sky just after sunset is bright).
+- Rainy night: the city deck about twice pass 1's, violet-blue (.055, .06, .12) over an orange-pink glow from the streets
+  (.075, .042, .04); it silhouettes the towers and wires at 0:0.3 and 0:0.62 and the haze over the far blocks takes the
+  glow. The night's wall fill up 40% (giFill .105, .112, .133): Tokyo 0:0.3's left wall sRGB about (65, 48, 43).
+- Rain by day: a darker exposure (`RAIN_DAY_EXPOSURE` .35 off), the street lamps at .35 of their night light with a halo
+  (`RAIN_DAY_LAMPS`, `RAIN_DAY_HALO`), the head lamps with them (through `lampLevel`).
+- For the car layer: `realLight.key` (colour at unit luminance, intensity, direction toward it) and `realLight.fill`
+  (sky and ground colours, intensity) are published every frame beside `exposure` and `white` (real/light-state.ts).
+
+Exposure per mood after pass 2 (scene-linear, through the pipeline's base): aizu 0.5:0.118 1.81, aizu 0:0.45 1.32,
+irohazaka 0.5:0.45 2.35, irohazaka 0:0.3 2.43, kyoto 0.5:0.453 2.14, kyoto 0:0.262 1.48, nara 0.5:0.05 2.28, nara 0:0.5
+2.42, tokyo 1:0.3 1.8, Tokyo's rainy nights 1.0, tokyo 1:0.9 in rain 1.17. Clipped share at most 1.2%; the share under 2%
+luma 0.5-9% (the most under Irohazaka's cedars).
+
 **Not done this round**: penumbra widening with the caster's distance, the sunlit walls' warm bounce into shade, the
 street canyon's eaves, canopies, crowns and side streets, the weather's sky stepping (world.ts eases the weather over
 about 2 s; the sky rebuilds whenever its state moves 15%, so it steps every 13-14 frames during a change: not looked at
