@@ -19,7 +19,9 @@ export function censusOf(scene: THREE.Object3D): SceneCensus | null { return cen
  * census walks it a share at a time instead (`step`, once a frame: about a 90th of the last walk's objects, at least
  * 512), into lists of its own that replace the published ones when a walk completes, so an object added later is found
  * within about a second and a half and no frame walks more than its share. A new scene, a preparation or a light newly
- * marked static walks the whole scene at once (`full`). It allocates nothing once its arrays have grown.
+ * marked static walks the whole scene at once (`full`). It allocates nothing once its arrays have grown: the walk writes
+ * its stack and lists by index and trims a list once, when the walk completes (second pass: emptying an array with
+ * `length = 0` drops its store, so every walk grew its lists and stack again, 4.8 KB a frame at the hero).
  *
  * Round 27 (second pass): it also keeps every light, the car layer's inhabitants and the shadow-casting meshes, for the
  * other walkers of the scene (`censusOf`); `begun` counts the walks begun, so a reader that saw a change can wait for a
@@ -50,6 +52,9 @@ export class SceneCensus {
   private nextLate: THREE.Object3D[] = [];
   private readonly stack: THREE.Object3D[] = [];
   private readonly within: boolean[] = [];
+  /** The walk's stack height and its lists' lengths (written by index: their arrays keep their stores). */
+  private top = 0;
+  private counts = { lights: 0, all: 0, inhabitants: 0, meshes: 0, casters: 0, late: 0 };
   private scene: THREE.Object3D | null = null;
   private visited = 0;
   private lastCount = 0;
@@ -65,7 +70,7 @@ export class SceneCensus {
   /** One frame's share of the walk (a new scene is walked whole at once). True when a walk completed in this call. */
   step(scene: THREE.Object3D): boolean {
     if (scene !== this.scene) { this.full(scene); return true; }
-    if (this.stack.length === 0) this.begin(scene);
+    if (this.top === 0) this.begin(scene);
     return this.advance(Math.max(this.minimumStep, Math.ceil(this.lastCount / this.framesPerWalk)));
   }
 
@@ -76,36 +81,39 @@ export class SceneCensus {
     if (this.scene !== scene) { this.release(); censuses.set(scene, this); }
     this.scene = scene;
     this.begun++;
-    this.stack.length = 0; this.within.length = 0;
-    this.nextLights.length = 0; this.nextCasters.length = 0; this.nextLate.length = 0;
-    this.nextAllLights.length = 0; this.nextInhabitants.length = 0; this.nextCasterMeshes.length = 0;
+    const counts = this.counts;
+    counts.lights = counts.all = counts.inhabitants = counts.meshes = counts.casters = counts.late = 0;
     this.visited = 0;
-    this.stack.push(scene); this.within.push(false);
+    this.stack[0] = scene; this.within[0] = false; this.top = 1;
   }
 
   private advance(budget: number): boolean {
-    const stack = this.stack, within = this.within;
-    let n = 0;
-    while (stack.length > 0 && n < budget) {
-      const object = stack.pop()!, inLate = within.pop()!;
+    const stack = this.stack, within = this.within, counts = this.counts;
+    let n = 0, top = this.top;
+    while (top > 0 && n < budget) {
+      top--;
+      const object = stack[top]!, inLate = within[top]!;
       n++;
       const late = (object.layers.mask & this.lateBit) !== 0;
-      if (late && !inLate) this.nextLate.push(object);
+      if (late && !inLate) this.nextLate[counts.late++] = object;
       if ((object as THREE.Light).isLight) {
-        this.nextAllLights.push(object as THREE.Light);
-        if (object.castShadow) this.nextLights.push(object as THREE.Light);
+        this.nextAllLights[counts.all++] = object as THREE.Light;
+        if (object.castShadow) this.nextLights[counts.lights++] = object as THREE.Light;
       } else {
         const mesh = (object as THREE.Mesh).isMesh;
-        if (isStaticCaster(object) && (mesh || (object as THREE.Line).isLine || (object as THREE.Points).isPoints)) this.nextCasters.push(object);
-        if (mesh && (object.castShadow || (object as THREE.InstancedMesh).isInstancedMesh)) this.nextCasterMeshes.push(object);
-        if (object.userData.pixelInhabitant === true) this.nextInhabitants.push(object);
+        if (isStaticCaster(object) && (mesh || (object as THREE.Line).isLine || (object as THREE.Points).isPoints)) this.nextCasters[counts.casters++] = object;
+        if (mesh && (object.castShadow || (object as THREE.InstancedMesh).isInstancedMesh)) this.nextCasterMeshes[counts.meshes++] = object;
+        if (object.userData.pixelInhabitant === true) this.nextInhabitants[counts.inhabitants++] = object;
       }
       // Children in reverse, so they pop in order: the order of three's traverse (depth first, parent first).
       const children = object.children;
-      for (let i = children.length - 1; i >= 0; i--) { stack.push(children[i]!); within.push(inLate || late); }
+      for (let i = children.length - 1; i >= 0; i--) { stack[top] = children[i]!; within[top] = inLate || late; top++; }
     }
+    this.top = top;
     this.visited += n;
-    if (stack.length > 0) return false;
+    if (top > 0) return false;
+    this.nextLights.length = counts.lights; this.nextCasters.length = counts.casters; this.nextLate.length = counts.late;
+    this.nextAllLights.length = counts.all; this.nextInhabitants.length = counts.inhabitants; this.nextCasterMeshes.length = counts.meshes;
     const lights = this.lights; this.lights = this.nextLights; this.nextLights = lights;
     const casters = this.staticCasters; this.staticCasters = this.nextCasters; this.nextCasters = casters;
     const late = this.lateRoots; this.lateRoots = this.nextLate; this.nextLate = late;

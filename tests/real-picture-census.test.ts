@@ -157,3 +157,40 @@ test('second pass: LIGHT marks a streamed chunk from the census once a walk begu
   assert.equal(casters.passes, passes, 'nothing changed: no new marks');
   census.release();
 });
+
+test('second pass: a walk keeps its arrays\' stores (written by index, trimmed once a walk completes)', () => {
+  const scene = new THREE.Scene(), light = new THREE.DirectionalLight();
+  light.castShadow = true;
+  const meshes = Array.from({ length: 40 }, () => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry());
+    mesh.castShadow = true; markStaticCaster(mesh);
+    return mesh;
+  });
+  scene.add(light, ...meshes);
+  const census = new SceneCensus(1 << 4, 1, 1);
+  census.full(scene);
+  assert.equal(census.staticCasters.length, 40);
+  census.full(scene);
+  // The lists shrink to exactly what remains (no stale entries past the walk's count) and grow back.
+  for (const mesh of meshes.slice(10)) scene.remove(mesh);
+  census.full(scene);
+  assert.deepEqual(census.staticCasters, meshes.slice(0, 10));
+  assert.deepEqual(census.casterMeshes, meshes.slice(0, 10));
+  assert.deepEqual(census.lights, [light]);
+  census.full(scene);
+  assert.deepEqual(census.staticCasters, meshes.slice(0, 10));
+  scene.add(...meshes.slice(10));
+  for (let i = 0; i < 200 && !census.step(scene); i++);
+  for (let i = 0; i < 200 && !census.step(scene); i++);
+  assert.deepEqual(census.staticCasters, meshes);
+  census.release();
+  const source = readFileSync(new URL('../src/game/three/real/scene-census.ts', import.meta.url), 'utf8');
+  const walk = source.slice(source.indexOf('private begin('), source.indexOf('\n}\n', source.indexOf('private advance(')));
+  assert.ok(!/\.length = 0|\.push\(|\.pop\(/.test(walk), 'no array emptied, pushed or popped in the walk');
+});
+
+test('second pass: levelForView walks its levels by index (no iterator a draw)', () => {
+  const source = readFileSync(new URL('../src/game/three/detail-levels.ts', import.meta.url), 'utf8');
+  const start = source.indexOf('export function levelForView'), body = source.slice(start, source.indexOf('\n}\n', start));
+  assert.ok(!/for \(const \w+ of levels\)/.test(body));
+});
