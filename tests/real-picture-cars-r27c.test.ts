@@ -24,8 +24,11 @@ function car(z: number): THREE.Group {
 }
 
 test('third pass: parked cars draw in a pass of their own, every race car keeps its slot (all eight racing)', async () => {
-  const { createCarLayer } = await import('../src/game/three/real/car-layer');
+  const { createCarLayer, carsOptions } = await import('../src/game/three/real/car-layer');
   const { parkedCars, PARKED_SLOTS } = await import('../src/game/three/real/parked-spots');
+  // The parked pass is off by default at integration (its GPU cost); this test is of the pass itself.
+  const parkedBefore = carsOptions.parked;
+  carsOptions.parked = 1;
   const global = globalThis as { window?: unknown };
   const had = 'window' in global, saved = global.window;
   const page: { __soraCarLayer?: { parkedMovers: THREE.Object3D[]; pass: { setMovers: unknown } } } = {};
@@ -64,6 +67,7 @@ test('third pass: parked cars draw in a pass of their own, every race car keeps 
     for (let k = 0; k < PARKED_SLOTS; k++) { parkedCars.objects[k] = null; parkedCars.colours[k] = null; }
     parkedCars.version++;
     layer.dispose();
+    carsOptions.parked = parkedBefore;
     if (had) global.window = saved; else delete global.window;
   }
 });

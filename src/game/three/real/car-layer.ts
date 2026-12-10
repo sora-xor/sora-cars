@@ -311,9 +311,11 @@ export const CARS_DEFAULTS = {
   plume: 1,
   /**
    * Round 27 (third pass): 1 draws the parked cars (parked-cars.ts) in the layer's second pass, with slots of their own
-   * (they once borrowed the far race cars' slots); 0 draws none (nor their contact shadows).
+   * (they once borrowed the far race cars' slots); 0 draws none (nor their contact shadows). Off by default at
+   * integration: CARS measured the second pass at about 9 ms of GPU at the hero (docs/real-picture/cars.md); `cars.parked 1`
+   * brings them back until the pass is made cheap.
    */
-  parked: 1,
+  parked: 0,
 };
 export type CarsOptions = typeof CARS_DEFAULTS;
 export const carsOptions: CarsOptions = realOptions('cars', { ...CARS_DEFAULTS });
