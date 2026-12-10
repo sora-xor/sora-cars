@@ -56,7 +56,7 @@ test('ground cover: tufts shrink into the ground with distance (none appears or 
 test('ground cover: the world plants it in the real picture only, beside its wooded and open roads, and lays it every frame', async () => {
   const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
   assert.match(world, /this\.groundCover\.setCourse\(isRealPicture\(\) && this\.periodCity\.active && districts \?/);
-  assert.match(world, /this\.groundCover\.place\(player\.p, this\.camera\.position\);\n    \/\/ Off the period city/);
+  assert.match(world, /this\.groundCover\.place\(player\.p, this\.camera\.position\);( updateRealPondEdges\(\);)?\n    \/\/ Off the period city/);
   assert.match(world, /d === 'forest' \? 'wood' : \['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'\]\.includes\(d\) \? 'open' : null/);
 });
 

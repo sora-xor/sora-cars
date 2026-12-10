@@ -1618,7 +1618,7 @@ export function realFloraTrees(trees: readonly RealFloraTree[]): THREE.Instanced
   const meshes: THREE.InstancedMesh[] = [];
   for (const [key, list] of groups) {
     const [species, variant] = key.split(':') as [TreeKind, string];
-    const { bark: barkGeometry, leaves } = template(species, Number(variant), 0);
+    const { bark: barkGeometry, leaves } = template(species, Number(variant), 0, species === 'maple' ? MAPLE_MASS_CARDS : 1);
     const { foliage, bark, depth, barkDepth } = natureMaterials(ATLAS_OF[species]);
     for (const [geometry, material, depthMaterial, part] of [[barkGeometry, bark, barkDepth, 'bark'], [leaves, foliage, depth, 'crown']] as const) {
       const mesh = new THREE.InstancedMesh(geometry, material, list.length);
@@ -1673,13 +1673,17 @@ export function realForestKind(station: number, side: number, autumn: boolean): 
  * close, near, far; maple close, near, far (autumn's broadleaf). Copies, so the forest's instanced attributes stay off
  * the shared templates.
  */
-/** The share of a maple's cards its forest-mass close level keeps. */
-export const FOREST_CLOSE_THIN = .5;
+/**
+ * The share of a maple's cards the massed plantings keep, each card larger (the same cover): forest-mass.ts's close level
+ * and the period city's flora maples (drawn at the nearest level, hundreds a chunk). With the fuller crowns of round 27's
+ * second pass the maples were 2.1M triangles at Irohazaka 0:0.45, most of them the flora's.
+ */
+export const MAPLE_MASS_CARDS = .5;
 export function realForestTemplates(): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry; materials: NatureMaterials }[] {
   return (['oak', 'sugi', 'maple'] as const).flatMap(kind => ([0, 1, 2] as const).map(level => {
     // Round 27 pass 2: the close forest maples (within 35 m, hundreds of them on Irohazaka's slopes) take half the street
     // maple's cards, each larger (the same cover): the fuller crowns had made the maples 2.2M triangles there.
-    const t = template(kind, 0, level, kind === 'maple' && level === 0 ? FOREST_CLOSE_THIN : 1);
+    const t = template(kind, 0, level, kind === 'maple' && level === 0 ? MAPLE_MASS_CARDS : 1);
     // Each kind's own atlas (round 27: the sugi's tufts are on the conifer atlas).
     const materials = natureMaterials(ATLAS_OF[kind]);
     return { bark: t.bark.clone(), leaves: t.leaves.clone(), materials: kind === 'sugi' ? materials : { ...materials, foliage: natureForestFoliage(ATLAS_OF[kind]) } };
