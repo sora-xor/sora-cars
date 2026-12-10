@@ -211,3 +211,65 @@ Paired GPU costs (M1 Ultra, 1080p, shared GPU, rain 1, 480 frames): every live p
 kit is +6.4 % of the built triangles in the same draws.
 
 Tests: the third-pass block of `tests/real-picture-city-r27.test.ts`.
+
+### Round 27, fourth pass: a 1986 street's signs and clutter, Tokyo's dawn frontage, dusk paper
+
+- **Signage** (build time `signage` 1; buildings.ts `realStreetSigns`, run after each lot's builder on its own stream,
+  hash 401): rows 1 and 2 of the shop-houses, tenant buildings, offices, flats, hotels, parlours and car parks carry
+  sleeve signs (袖看板) at mixed heights, clear of both corners (where the builders' own signs hang) and 2.3 m apart:
+  lightboxes printed with tenants' names (`verticalSign`), tall neon spelling a trade on its brackets and neon blades
+  (`realNeonSleeve`: nightlife.ts's prints, most burning steady; the nightlife kit's spell themselves out and a still
+  frame often caught them dark). The start's two glass blocks get three times Kanda's number, hung from 5 to 13 m (over
+  the street trees' crowns), and the shop block a rooftop neon on its stand with chasing bulbs; a quarter of the tall flats and shop-houses too (none where the street kit's roof board stands,
+  whose board now has a ring of chasing bulbs). The eating streets' shop fronts take lantern strings (提灯) under the
+  eaves, and half the fronts a lit standing sign on the pavement. Density by district (Kanda 1, office 0.8, town 0.75,
+  onsen 0.7, harbour 0.6, residential 0.5, Nikko 0.45, moat and quay 0.35); a street with its own sign pool (the old
+  towns) at 0.55 of it, its sleeve signs mostly boards lit from within, and its town houses and inns in their register
+  instead: a pair of red lanterns at an eatery's door, a cedar ball (杉玉) at one brewer's in six, the doorway noren
+  printed with its trade (the noren atlas). Invented names and trades only. A sign stands out at most `clearance` − 0.5 m
+  (1.3 m at most); nothing reaches the kerb. Signs are emissive faces (sign, neon and lamp materials), never lights:
+  their light reaches the wet road as PIPELINE's screen-space reflection of those faces, as every lit front's does, and
+  through bloom (the green sleeve at tokyo:0:0.62 lays its column on the wet lane).
+- **Clutter** (build time `clutter` 1; `realStreetClutter`, hash 409, front row only): bicycles, 50 cc mopeds
+  (`realMoped`), stacked beer cases, crates, potted plants at the shop fronts (clear of the shop's pavement light and of
+  each other), gas meters, their pipe and its drip stain on a flank, and a closing shop's roller shutter part way down
+  from its box (every shop opening the builder made: `Context.openings`).
+- **Tokyo's dawn frontage** (layout.ts `PeriodStreetPlan.realFrontage`, real layouts only): at tokyo:1:0.3 the right
+  side was the National Theatre's and the Supreme Court's 40 m set-back lawns behind one blank wall. 1990–2215 m on
+  side −1 now places shop-houses (62 %) and tenant buildings ('town' district, their own seeds, hash 2728) where the
+  ground is free, after every other lot (which stand as they stood); where the world leaves the ground open there they
+  stand at the road's height. The frontage brings its own shop fronts, signs, fire stairs, roof tanks and billboards.
+- **Flank room** (`PeriodLot.realFlankGap`, real layouts only, review finding): each lot's room to the next footprint
+  beside each flank (tested at 0.2, 0.5 and 1.45 m). A fire stair (1.31 m out) stands on the flank toward oncoming
+  traffic, else the other, only with 1.45 m clear; round 26's floodlight arms over a flank board stop 0.2 m short of the
+  neighbour (none under 0.5 m); a gas meter needs 0.2 m.
+- **The kit's runs** (geometry.ts `CityMeshBuilder.kit`, review finding): the street kit, signage and clutter build
+  inside `kit`. A stream the kit opens first moves to where the build itself first writes it, so the chunk's meshes
+  keep the order they have without the kit; with `traceKit` the runs are kept for the tests, which take them out and
+  find the pixel build's signs, neon, flags and panes one for one, and every stream of the real build as without the kit.
+- **The old pictures' shop pools** (review finding): `shopPoolMaterial(night, real)`; the pixel and clean pictures'
+  material is c69e000's (program text hashed in the tests, its uniforms, three's own cache key); only the real one reads
+  the trade colours and the wet flags (cache key `period-city-shop-pools-real`). A pool with no trade colour keeps its
+  level in red whatever the level.
+- **Dusk paper** (live `duskPaper` 0.75, `duskRooms` 1.4; LIGHT's dusk work): at dusk (`cityNight` over 1 but LIGHT's
+  night still 0) the frame's exposure is 2–3, so a screen's lamplight, drawn at the night's level, blew past white to
+  flat cream. Before LIGHT's night (`rcDusk` = clamp(cityNight) × (1 − night)) the paper's glow is drawn over the
+  exposure (rcOpt13.z, read at upload) at `duskPaper` × the night's level, a deeper amber, and the glass over the paper is
+  dull (its gloss 0.3, rough 0.5). Each paper-screened house has a mood (geometry.ts `REAL_HOUSE_MOOD`, its hash 421):
+  most lit, 24 % dark (a lamp in one room in six), 14 % with a seated figure's shadow on a screen in three. Homes' and
+  offices' rooms lit at dusk are `duskRooms` × LIGHT's share (the same decision for the glass and the wall's spill);
+  full night as before.
+
+Counts (the perf tool's draws and triangles, a/b over its creeping camera; same page, the city rebuilt with signage and
+clutter off and on twice): at the hero (tokyo:0:0.95, rain) 351–354 draws either way, 1.20–1.21M triangles off and
+1.23–1.24M on (+2.5 %); at Tokyo dawn (tokyo:1:0.3) 534–548 draws either way, 1.25M off and 1.26M on (+0.8 %). Against
+the integrate tip before this pass (8c07046, before the merge of 4678c77): hero 343–351 draws and 1.17M triangles, dawn
+522–538 draws and 1.24M (the dawn frontage, its kit and the merged work together: about +5 draws and +40k triangles
+there). Frame cost of the build-time parts cannot be paired per frame; unpaired, alternating rebuilds on this shared GPU
+read the same with them as without (hero 16.7–17.1 ms on, 16.9–23.2 off; dawn 15.6–16.5 on, 17.1–21.1 off). The live
+dusk parts (`dusk4`: duskPaper 0, duskRooms 1) cost −0.07 ms [−0.43, 0.24] at kyoto-1986:0:0.262 (480 frames, null
++0.19 [−0.08, 0.46]). If a stretch ever needs it, the ladder step is `signage` 0 / `clutter` 0 (build time).
+
+Tests: the fourth-pass block of `tests/real-picture-city-r27.test.ts` (the pool program's hash, the flank room and the
+stairs, the signage, the clutter, the dawn frontage, the dusk paper) and the kit-aware "keeps every draw" test of
+`tests/real-picture-city-walls.test.ts`.

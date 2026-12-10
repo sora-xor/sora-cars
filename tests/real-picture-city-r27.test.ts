@@ -591,7 +591,7 @@ test('Tokyo\'s dawn frontage: the real picture builds shop-houses and tenant bui
 
 test('at dusk the paper screens glow amber over the dusk frame\'s exposure, house by house (dark, lit, a figure), and more rooms are lit before the sky is dark', () => {
   const defaults = realOptionDefaults().city!;
-  assert.equal(defaults.duskPaper, 1); assert.equal(defaults.duskRooms, 1.4);
+  assert.equal(defaults.duskPaper, .75); assert.equal(defaults.duskRooms, 1.4);
   const glass = physical();
   realGlassShader(glass, glassUniforms(), { texture: null, ready: { value: 0 } });
   const fs = glass.fragmentShader;
@@ -600,9 +600,9 @@ test('at dusk the paper screens glow amber over the dusk frame\'s exposure, hous
   assert.ok(fs.includes('float rcDusk = clamp(cityNight, 0., 1.) * (1. - clamp(rcSky.w, 0., 1.));'), 'only before LIGHT\'s night');
   assert.ok(fs.includes('* (kind > .5 ? rcOpt6.y : rcOpt6.x) * dusk ? 1. : 0.;'), 'the dusk share of lit rooms');
   assert.ok(fs.includes('rcGlossOut *= 1. - .7 * rcDusk;'), 'the glass over paper dull at dusk');
-  assert.equal(vec4(glass, 'rcOpt13')[0], 1); assert.equal(vec4(glass, 'rcOpt13')[1], 1.4);
+  assert.equal(vec4(glass, 'rcOpt13')[0], .75); assert.equal(vec4(glass, 'rcOpt13')[1], 1.4);
   configureReal('city', { duskPaper: 0, duskRooms: 1 });
-  try { assert.deepEqual(vec4(glass, 'rcOpt13').slice(0, 2), [0, 1], 'live switches'); } finally { configureReal('city', { duskPaper: 1, duskRooms: 1.4 }); }
+  try { assert.deepEqual(vec4(glass, 'rcOpt13').slice(0, 2), [0, 1], 'live switches'); } finally { configureReal('city', { duskPaper: .75, duskRooms: 1.4 }); }
   // The moods ride on the screens' panes in the real build only, by each house's own hash; the pane kinds under them as before.
   const moods = new Set<number>();
   for (const lot of streetLots('ryokan', 24)) {

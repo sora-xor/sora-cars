@@ -495,8 +495,8 @@ function realStreetSigns(x: Context): void {
     b.paint = paint; return;
   }
   if (!SIGNED.has(lot.typology) || reach < .6 || w < 4) { b.paint = paint; return; }
-  // (The start's shop block as thick with signs as Kanda's frontage, the boutique's block a few: the target's street.)
-  const boutique = lot.style === 'glass-boutique', scale = boutique ? 1.1 : lot.style === 'glass-shops' ? 2.2 : 1;
+  // (The start's two glass blocks three times as thick as Kanda's frontage, the target's and the mock-up's street.)
+  const scale = lot.style ? 3 : 1;
   // Sleeve signs (袖看板) at mixed heights, clear of both corners (the builders' own signs) and of each other:
   // lightboxes printed with tenants' names, tall vertical neon spelling a trade, neon blades.
   const n = h < 5.6 ? 0 : Math.min(Math.floor(w / 3), Math.floor(density * scale * (1.2 + own() * 2.3))), slots: number[] = [];
@@ -507,7 +507,7 @@ function realStreetSigns(x: Context): void {
   }
   for (const px of slots) {
     // (The old towns' own streets mostly hang boards lit from within; a tall neon here and there.)
-    const kind = own() * (b.signs ? .55 : 1), y0 = (lot.style ? 5 : 3) + own() * Math.max(0, Math.min(3, h - 9)), length = Math.min(h - .7 - y0, 2.2 + own() * 4.8);
+    const kind = own() * (b.signs ? .55 : 1), y0 = (lot.style ? 5 : 3) + own() * Math.max(0, Math.min(lot.style ? 8 : 3, h - 9)), length = Math.min(h - .7 - y0, 2.2 + own() * 4.8);
     if (length < 1.6) continue;
     if (kind < .42) verticalSign({ ...x, random: own }, px, y0, y0 + length, Math.min(.95, reach / 1.35), length > 3.6 ? Math.min(4, Math.floor(length / 1.5)) : 1);
     else realNeonSleeve(b, own, px, y0, kind < .8 ? Math.min(length, 4 * (reach - .3)) : 0, Math.min(1.5, reach - .3), lot.district);

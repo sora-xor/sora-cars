@@ -209,7 +209,7 @@ export const realCity = realOptions('city', {
    * lamplight is drawn at this x the night's over the exposure the dusk frame takes (it reads amber, not the cream of a
    * screen blown past white), deeper in hue, the glass over it dull; each house its mood (dark, lit, a figure). 0 as before.
    * Live (the moods build time). */
-  duskPaper: 1,
+  duskPaper: .75,
   /** Round 27 (fourth pass): the share of homes' and offices' rooms lit at dusk, x LIGHT's (1 as before); full night as before. Live. */
   duskRooms: 1.4,
   /** Round 27 (third pass): toward night the lamps under the eaves, the lanterns and the lit rooms wash a timber front
