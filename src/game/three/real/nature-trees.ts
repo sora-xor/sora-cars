@@ -1726,14 +1726,14 @@ export function realForestTemplates(): { bark: THREE.BufferGeometry; leaves: THR
  * planting box's yaw within the group (so it lies square to the kerb whatever the tree's own turn), or null for none.
  */
 /**
- * Round 27, fourth pass: the palace moat's curb trees in the real picture (world.ts's period trees, the near ones on
- * the moat's grass strip). The cedars and oaks of the woods' mix stood there at a woods tree's size; the sunrise repaint
- * has a broad spreading tree over the road's edge every few tens of metres. An oak (the woods' broadleaf), MOAT_CURB_SCALE
- * times its planting (its crown 11-13 m across, as the zelkova's), a little more for every third.
+ * Round 27, fourth pass: the moat's curb trees in the real picture (world.ts's period trees, the near ones on the moat's
+ * grass strip). The woods' mix stood there at a woods tree's size (cedars among them); Tokyo's sunrise repaint has a broad
+ * spreading tree over the road's edge every few tens of metres, and Aizu's castle moat a row of turned maples. An oak (the
+ * woods' broadleaf), or on the autumn routes a maple, MOAT_CURB_SCALE times its planting, a little more every third.
  */
 export const MOAT_CURB_SCALE = 2;
-export function setRealMoatCurbTree(group: THREE.Object3D, variant: number): void {
-  setStreetSpecies(group, 'oak');
+export function setRealMoatCurbTree(group: THREE.Object3D, variant: number, autumn = false): void {
+  setStreetSpecies(group, autumn ? 'maple' : 'oak');
   group.scale.setScalar(MOAT_CURB_SCALE + variant % 3 * .15);
 }
 

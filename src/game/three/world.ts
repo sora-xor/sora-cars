@@ -1839,7 +1839,7 @@ export class RaceWorld {
         if (!Number.isFinite(tree.position.y) || !this.slope.clearOfOtherLegs(tree.position.x, tree.position.z, p, 3)) { tree.visible = false; return; }
       }
       tree.scale.setScalar((far ? 1.25 : .9) + variant % 3 * .18);
-      if (isRealPicture() && !far && open.district === 'moat') setRealMoatCurbTree(tree, variant);
+      if (isRealPicture() && !far && open.district === 'moat') setRealMoatCurbTree(tree, variant, this.momiji && !course.storySummer);
       tree.rotation.y += station * 2.39996;
       tree.visible = tree.visible && (far || open.district !== 'moat' || variant % 3 !== 1)
         && this.periodCity.plantingClear(tree.position.x, tree.position.z, 3);

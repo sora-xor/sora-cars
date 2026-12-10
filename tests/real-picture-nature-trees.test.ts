@@ -418,6 +418,9 @@ test('trees: the palace moat\'s curb trees are the sunrise repaint\'s broad spre
   const shown = tree.children.filter(child => child.userData.streetSpecies && child.visible);
   assert.deepEqual(shown.map(child => child.userData.streetSpecies), ['oak']);
   assert.ok(tree.scale.x >= MOAT_CURB_SCALE && MOAT_CURB_SCALE >= 1.8, `scale ${tree.scale.x}`);
+  // Aizu's castle moat in autumn: turned maples.
+  setRealMoatCurbTree(tree, 0, true);
+  assert.deepEqual(tree.children.filter(child => child.userData.streetSpecies && child.visible).map(child => child.userData.streetSpecies), ['maple']);
   const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
-  assert.match(world, /if \(isRealPicture\(\) && !far && open\.district === 'moat'\) setRealMoatCurbTree\(tree, variant\);/);
+  assert.match(world, /if \(isRealPicture\(\) && !far && open\.district === 'moat'\) setRealMoatCurbTree\(tree, variant, this\.momiji && !course\.storySummer\);/);
 });
