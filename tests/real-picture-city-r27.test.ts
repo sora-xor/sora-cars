@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { setPicture, type Picture } from '../src/game/three/graphics';
-import { buildLot, realPaint, type CityFixture } from '../src/game/three/period-city/buildings';
+import { buildLot, realPaint, realShojiMood, type CityFixture } from '../src/game/three/period-city/buildings';
 import { CityMeshBuilder, REAL_CLOTH_PATTERN, REAL_FLUSH_PANE, REAL_HOUSE_MOOD, REAL_SHOJI_PANE, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { createPeriodCityLayout, TOKYO_1986_STREET, type PeriodLot, type PeriodStreetPlan } from '../src/game/three/period-city/layout';
 import { REAL_CROWD_SHARE, realCrowdShare, thinCrowd } from '../src/game/three/period-city/people';
@@ -591,23 +591,23 @@ test('Tokyo\'s dawn frontage: the real picture builds shop-houses and tenant bui
 
 test('at dusk the paper screens glow amber over the dusk frame\'s exposure, house by house (dark, lit, a figure), and more rooms are lit before the sky is dark', () => {
   const defaults = realOptionDefaults().city!;
-  assert.equal(defaults.duskPaper, .75); assert.equal(defaults.duskRooms, 1.4);
+  assert.equal(defaults.duskPaper, 1.2); assert.equal(defaults.duskRooms, 1.4);
   const glass = physical();
   realGlassShader(glass, glassUniforms(), { texture: null, ready: { value: 0 } });
   const fs = glass.fragmentShader;
   assert.ok(fs.includes('float rcMood = floor(vRcWindow.y / 32.), rcKindMood = vRcWindow.y - 32. * rcMood;'), 'the mood under the kind');
-  assert.ok(fs.includes('glow *= mix(vec3(1.), vec3(1.1, .8, .5) * rcOpt13.x / max(rcOpt13.z, 1.), rcDusk);'), 'over the exposure, deeper amber');
+  assert.ok(fs.includes('glow *= mix(vec3(1.), (rcOpt14.y > 0. ? vec3(1.2, .7, .34) : vec3(1.1, .8, .5)) * rcOpt13.x / max(rcOpt13.z, 1.), rcDusk);'), 'over the exposure, deeper amber');
   assert.ok(fs.includes('float rcDusk = clamp(cityNight, 0., 1.) * (1. - clamp(rcSky.w, 0., 1.));'), 'only before LIGHT\'s night');
   assert.ok(fs.includes('* (kind > .5 ? rcOpt6.y : rcOpt6.x) * dusk ? 1. : 0.;'), 'the dusk share of lit rooms');
   assert.ok(fs.includes('rcGlossOut *= 1. - .7 * rcDusk;'), 'the glass over paper dull at dusk');
-  assert.equal(vec4(glass, 'rcOpt13')[0], .75); assert.equal(vec4(glass, 'rcOpt13')[1], 1.4);
+  assert.equal(vec4(glass, 'rcOpt13')[0], 1.2); assert.equal(vec4(glass, 'rcOpt13')[1], 1.4);
   configureReal('city', { duskPaper: 0, duskRooms: 1 });
-  try { assert.deepEqual(vec4(glass, 'rcOpt13').slice(0, 2), [0, 1], 'live switches'); } finally { configureReal('city', { duskPaper: .75, duskRooms: 1.4 }); }
+  try { assert.deepEqual(vec4(glass, 'rcOpt13').slice(0, 2), [0, 1], 'live switches'); } finally { configureReal('city', { duskPaper: 1.2, duskRooms: 1.4 }); }
   // The moods ride on the screens' panes in the real build only, by each house's own hash; the pane kinds under them as before.
   const moods = new Set<number>();
-  for (const lot of streetLots('ryokan', 24)) {
+  for (const lot of [...streetLots('ryokan', 12), ...streetLots('machiya', 24)]) {
     const real = kinds(buildIn('real', lot)), pixel = kinds(buildIn('pixel', lot));
-    assert.deepEqual(real.map(k => k % REAL_FLUSH_PANE), pixel, 'the same panes and kinds');
+    if (lot.typology === 'ryokan') assert.deepEqual(real.map(k => k % REAL_FLUSH_PANE), pixel, 'the same panes and kinds');
     const marks = new Set(real.filter(k => k >= REAL_SHOJI_PANE).map(k => Math.floor(k / REAL_HOUSE_MOOD)));
     assert.ok(marks.size <= 1, 'one mood a house');
     for (const mood of marks) moods.add(mood);
@@ -650,4 +650,39 @@ test('the real picture\'s drink machines have a lid and their contact shadow; th
     if (Math.abs(colour.getX(i) - shadow.r) + Math.abs(colour.getY(i) - shadow.g) + Math.abs(colour.getZ(i) - shadow.b) < .005) ys.push(position.getY(i));
   // (buildLot stands a lot 10 cm over its base.)
   assert.ok(ys.length >= 8 && ys.every(y => Math.abs(y - (block.base + block.rise + .1 + .008)) < 1e-5), `${ys.length} contact-shadow corners 8 mm over the pavement`);
+});
+
+test('the real picture keeps dark houses to dwellings: an inn is never dark, an eatery or a teahouse lit over its front, a townhouse may be', () => {
+  const ryokan = streetLots('ryokan', 200), machiya = streetLots('machiya', 200);
+  setPicture('real');
+  try {
+    assert.ok(ryokan.every(lot => realShojiMood(lot) !== 1), 'no dark inn');
+    assert.ok(ryokan.some(lot => realShojiMood(lot) === 2), 'a figure on an inn\'s screen');
+    assert.ok(machiya.filter(lot => realShojiMood(lot) === 1).length > 20, 'dark townhouses by the hash');
+  } finally { setPicture('pixel'); }
+  const built: number[] = [];
+  for (const lot of machiya.slice(0, 120)) {
+    setPicture('real');
+    const hash = realShojiMood(lot);
+    setPicture('pixel');
+    if (hash !== 1) continue;
+    const marks = new Set(kinds(buildIn('real', lot)).filter(k => k >= REAL_SHOJI_PANE).map(k => Math.floor(k / REAL_HOUSE_MOOD)));
+    for (const mood of marks) { assert.ok(mood === 0 || mood === 1, 'never darker than its hash'); built.push(mood); }
+  }
+  assert.ok(built.includes(0) && built.includes(1), `eateries lit, dwellings dark: ${built.join('')}`);
+});
+
+test('at dusk nearly every paper screen and more of the homes\' rooms burn, amber and room by room; at full night as before', () => {
+  const defaults = realOptionDefaults().city!;
+  assert.equal(defaults.duskInns, .94); assert.equal(defaults.duskGlow, 1.5); assert.equal(defaults.neonDay, 1);
+  const glass = physical();
+  realGlassShader(glass, glassUniforms(), { texture: null, ready: { value: 0 } });
+  const fs = glass.fragmentShader;
+  assert.ok(fs.includes('float rcInnShare = mix(.8, rcOpt14.x > 0. ? rcOpt14.x : .8, rcDusk);'), 'the inns\' dusk share');
+  assert.ok(fs.indexOf('float rcDusk = ') < fs.indexOf('float rcInnShare'), 'dusk weighed before it is used');
+  assert.ok(fs.includes('light *= mix(vec3(1.), vec3(1.1, .8, .52) * rcOpt14.y, rcDusk * step(cityWindows.z * .5, tv));'), 'warmer, brighter homes at dusk, a television blue');
+  assert.ok(fs.includes('.55 + .8 * fract(rcSeed * 1371.3 + .41), rcOpt14.y > 0. ? rcDusk : 0.)'), 'screens room by room at dusk');
+  assert.deepEqual(vec4(glass, 'rcOpt14').slice(0, 3), [.94, 1.5, 1]);
+  configureReal('city', { duskInns: 0, duskGlow: 0, neonDay: 0 });
+  try { assert.deepEqual(vec4(glass, 'rcOpt14').slice(0, 3), [0, 0, 0], 'live switches'); } finally { configureReal('city', { duskInns: .94, duskGlow: 1.5, neonDay: 1 }); }
 });

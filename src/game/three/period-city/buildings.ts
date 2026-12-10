@@ -249,12 +249,15 @@ const realFlush = () => isRealPicture() && realCity.reveals > 0;
 /** Round 27 (second pass), the real picture: an inn's rooms behind paper screens (realCity.shoji; build time). */
 const realShoji = () => isRealPicture() && realCity.shoji > 0;
 /** Round 27 (fourth pass), the real picture: a paper-screened house's mood at dusk (REAL_HOUSE_MOOD), by its own hash:
- * most lit, a quarter dark, one in seven with a figure on a screen. */
-function realShojiMood(lot: PeriodLot): number {
+ * most lit, a quarter dark, one in seven with a figure on a screen. (Fifth pass: a dark house is a dwelling's: an inn's
+ * guests are in, its rooms lit; machiya() lights an eatery's or a teahouse's too, EVENING_TILES.) */
+export function realShojiMood(lot: PeriodLot): number {
   if (!realShoji()) return 0;
   const roll = (hashInts(lot.seed, 27, 421) >>> 0) % 100;
-  return roll < 24 ? 1 : roll < 38 ? 2 : 0;
+  return roll < 24 ? (lot.typology === 'ryokan' ? 0 : 1) : roll < 38 ? 2 : 0;
 }
+/** The painted townhouse fronts whose trade keeps the evening (eateries, inns, teahouses): never a dark house above. */
+export const EVENING_TILES: ReadonlySet<string> = new Set(['yakitori', 'ramen', 'kissaten', 'sake', 'soba', 'ryotei', 'inn', 'tonkatsu', 'sushi', 'chinese', 'snack', 'ochaya', 'tea']);
 /** Round 27 (second pass), the real picture: more of the period's wall kit (air conditioners; realCity.wallKit; build time). */
 const realWallKit = () => isRealPicture() && realCity.wallKit > 0;
 /** Round 27 (third pass), the real picture: the street's kit on more of the city: fire stairs, roof kit, laundry and
@@ -1810,6 +1813,8 @@ function machiya(x: Context): void {
   // cream stripes at the street's distances). The same draws either way.
   const painted = shopArt.value > 0, groundSeed = random() * .6;
   if (painted) { x.tile = shopTiles(x, -w / 2 + .5, w / 2 - .5, ground - .35, .02, '', 'trad', groundSeed, SHOPPING.has(lot.district) ? 1.2 : 3); paintedPool(x, -w / 2 + .5, w / 2 - .5); }
+  // Round 27 (fifth pass), the real picture: an eatery's or a teahouse's rooms over the street are never a dark house's.
+  if (b.shojiMood === 1 && painted && x.tile >= 0 && EVENING_TILES.has(SHOP_TILES[x.tile]!.id)) b.shojiMood = 0;
   else {
     b.front('wall', -w / 2 + .5, w / 2 - .5, 0, .15, 0);
     b.window = [groundSeed, WINDOW_KIND.home]; b.colour.set('#8a7a5c');
