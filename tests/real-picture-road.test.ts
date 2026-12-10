@@ -205,7 +205,8 @@ test('road paint returns the lights toward the eye (glass beads) and keeps a sky
   // Only painted pixels: the mask is the paint's, set before the lights, and cleared under a cover or grate.
   assert.ok(f.indexOf('soraRealPaintMask = sMarked;') > f.indexOf('float sMarked = max(sPaint, sYellow);'));
   assert.ok(f.indexOf('soraRealPaintMask = sMarked;') < f.indexOf('#include <lights_physical_fragment>'));
-  assert.equal(count(f, 'soraRealPaintMask *= 1. - sIn;'), 2);
+  // A cover, a kerb grate, and (round 27, fourth pass) a gutter lid's steel grating.
+  assert.equal(count(f, 'soraRealPaintMask *= 1. - sIn;'), 3);
   assert.ok(f.indexOf('soraRealGlowGain * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);') < f.indexOf('#include <lights_fragment_end>'));
   assert.equal(shader.uniforms.soraRealPaintRetro.value, REAL_ROAD_DEFAULTS.paintRetro);
   assert.equal(shader.uniforms.soraRealPaintGlow.value, REAL_ROAD_DEFAULTS.paintGlow);
@@ -232,9 +233,11 @@ test('the road never sets PIPELINE\'s realSsrOn: the local cube capture keeps it
 
 test('the wet asphalt sparkles and its film breaks into dashes at the pixel\'s own scale, with small sparse rings', () => {
   // The stones: a stationary white-noise mask, one cell in four, mipmapped and anisotropy filtered (a pixel reads the
-  // share in its own footprint), no lattice of its own.
-  const facets = createFacetTexture(), data = facets.image.data as Uint8Array, size = facets.image.width;
-  assert.equal(size, 512); assert.equal(facets.format, THREE.RedFormat); assert.equal(facets.generateMipmaps, true);
+  // share in its own footprint), no lattice of its own. Round 27, fourth pass: the stones are the red channel of an RG
+  // texture (the green holds the period lettering, so the shader stays inside its 16 texture units).
+  const facets = createFacetTexture(), rg = facets.image.data as Uint8Array, size = facets.image.width;
+  const data = rg.filter((_, i) => i % 2 === 0);
+  assert.equal(size, 512); assert.equal(facets.format, THREE.RGFormat); assert.equal(facets.generateMipmaps, true);
   assert.equal(facets.minFilter, THREE.LinearMipmapLinearFilter); assert.ok(facets.anisotropy >= 8);
   let on = 0, along = 0, across = 0;
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
@@ -245,7 +248,7 @@ test('the wet asphalt sparkles and its film breaks into dashes at the pixel\'s o
   assert.ok(Math.abs(share - .25) < .01, `share ${share}`);
   // Neighbours independent: the joint share of two stones side by side is the share squared.
   for (const pair of [along, across]) assert.ok(Math.abs(pair / (size * size) - share * share) < .006, `pair ${pair / (size * size)}`);
-  assert.deepEqual([...data.slice(0, 64)], [...(createFacetTexture().image.data as Uint8Array).slice(0, 64)], 'the same stones every build');
+  assert.deepEqual([...rg.slice(0, 128)], [...(createFacetTexture().image.data as Uint8Array).slice(0, 128)], 'the same stones every build');
 
   const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
   decorateRoadFinish(material).setEnabled(false);
@@ -382,7 +385,7 @@ test('wet asphalt is near black under its film, the paint far less so; heavy rai
   // Glints: two draws of the stones (the sparkle's, and one turned 48 degrees at 1.37 times the size) meet in 1 of 16
   // close-up cells; a pixel's share over its mean, less one, over 15: 1 on a tilted top close up, 0 once averaged.
   const facets = createFacetTexture(), data = facets.image.data as Uint8Array, size = facets.image.width;
-  const at = (u: number, v: number) => data[(((Math.floor(v) % size) + size) % size) * size + (((Math.floor(u) % size) + size) % size)]! > 0 ? 1 : 0;
+  const at = (u: number, v: number) => data[2 * ((((Math.floor(v) % size) + size) % size) * size + (((Math.floor(u) % size) + size) % size))]! > 0 ? 1 : 0;
   let both = 0, samples = 0;
   for (let i = 0; i < 200000; i++) {
     const x = (i * 0.6180339887 % 1) * 40, z = (i * 0.7548776662 % 1) * 40, k = 1 / (512 * .007);

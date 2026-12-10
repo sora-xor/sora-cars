@@ -259,7 +259,9 @@ test('on a soaked road a lamp goes through the lamp-wide lobe alone: GGX is not 
   // The lobe is short-tailed (Beckmann), softly capped at the lamp's mirror brightness, and has an A/B switch.
   assert.ok(wrapper.includes('float filmD = exp((filmH2 - 1.) / (filmA2 * filmH2)) / (PI * filmA2 * filmH2 * filmH2);'));
   assert.ok(wrapper.includes('filmSpecular *= soraRealLampMirror * (1. - exp(-filmPeak / soraRealLampMirror)) / filmPeak;'));
-  assert.ok(f.includes('soraRealFilmLobe = soraRealFilmLobeGain * max(sCover * sSoaked * (1. - sTops), sPool) * (1. - sMarked);'));
+  // Round 27, fourth pass: with the period paint on, soaked paint is film too (its pockets and long columns), so the
+  // lobe leaves out only dry or damp paint.
+  assert.ok(f.includes('soraRealFilmLobe = soraRealFilmLobeGain * max(sCover * sSoaked * (1. - sTops), sPool) * (1. - clamp(sMarked - .85 * sSoaked * sPainted * soraRealPeriodPaint, 0., 1.));'));
   assert.equal(REAL_ROAD_DEFAULTS.filmLobe, 1);
 });
 

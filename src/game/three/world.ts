@@ -59,7 +59,8 @@ import { ArchitectureAmbient } from './architecture-ambient';
 import { CityGardenBatch, createCityGardens, type CityGardenLayout } from './city-gardens';
 import { decorateRoadFinish, shareSpecularLimits, type RoadFinish } from './road-finish';
 import { StreetPoolField } from './street-pools';
-import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, setRealRoadCrossings, updateRealGround } from './real/road';
+import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, setRealRoadCrossings, setRealRoadMarks, updateRealGround } from './real/road';
+import { buildRealRoadFurniture } from './real/road-furniture';
 import { decorateRealRail, RAIL_STEEL, railDayShare, setRailBeam } from './rail-finish';
 import { attachShopfront, setShopfrontGlow, shopfrontReady } from './shopfronts';
 import { createLocalCarReflections } from './reflections';
@@ -1669,6 +1670,13 @@ export class RaceWorld {
     });
     this.road.add(infrastructure);
     if (isRealPicture()) setRealRoadCrossings(this.periodCity.active ? this.periodCity.zebraCrossings() : [], typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id);
+    if (isRealPicture()) {
+      // Round 27 (ROAD): the period paint and road furniture (real/road-marks.ts, real/road-furniture.ts), once per course.
+      const dressing = scene ?? (typeof course.key === 'number' && this.periodDistrictAt ? arcadePeriodScenery(course.style, course.roadRevision) : undefined);
+      const plan = setRealRoadMarks({ course, districtAt: this.periodDistrictAt, crossings: this.periodCity.active ? this.periodCity.zebraCrossings() : [],
+        bridges: dressing?.crossings ?? [], cityMirrors: p => !!dressing?.street?.litter?.some(([a, b]) => p >= a && p < b) });
+      const furniture = buildRealRoadFurniture(plan, course); if (furniture) this.road.add(furniture);
+    }
     this.giLampHeads = this.periodCity.active ? courseGiLampHeads(course, p => poseAt(course, p)) : [];
     // Round 25 (forest-mass.ts): the wooded stretches' massed forest, on the ground the trees already stand on.
     const slope = this.slope, wooded = districts;
@@ -1934,7 +1942,7 @@ export class RaceWorld {
     const railProgress = course.circuit ? modulo(progress, course.length) : progress;
     const railStart = Math.floor((railProgress - 70) / railStep);
     const pipes = this.realPedestrianRails();
-    pipes?.begin();
+    pipes?.begin(course, Math.floor(railStart / 20));
     for (let station = railStart; station < railStart + 98; station++) for (const side of [-1, 1]) {
       const p = (course.circuit ? modulo(station, railCount) : station) * railStep;
       if (!course.circuit && (p < course.poses[0]!.p || p + railStep > course.poses.at(-1)!.p)) continue;
