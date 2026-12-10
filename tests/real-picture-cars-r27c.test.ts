@@ -26,9 +26,9 @@ function car(z: number): THREE.Group {
 test('third pass: parked cars draw in a pass of their own, every race car keeps its slot (all eight racing)', async () => {
   const { createCarLayer, carsOptions } = await import('../src/game/three/real/car-layer');
   const { parkedCars, PARKED_SLOTS } = await import('../src/game/three/real/parked-spots');
-  // The parked pass is off by default at integration (its GPU cost); this test is of the pass itself.
-  const parkedBefore = carsOptions.parked;
-  carsOptions.parked = 1;
+  // The second pass is a measurement switch since the fourth pass (`parkedPass` 1); this test is of the pass itself.
+  const parkedBefore = carsOptions.parked, passBefore = carsOptions.parkedPass;
+  carsOptions.parked = 1; carsOptions.parkedPass = 1;
   const global = globalThis as { window?: unknown };
   const had = 'window' in global, saved = global.window;
   const page: { __soraCarLayer?: { parkedMovers: THREE.Object3D[]; pass: { setMovers: unknown } } } = {};
@@ -67,7 +67,64 @@ test('third pass: parked cars draw in a pass of their own, every race car keeps 
     for (let k = 0; k < PARKED_SLOTS; k++) { parkedCars.objects[k] = null; parkedCars.colours[k] = null; }
     parkedCars.version++;
     layer.dispose();
-    carsOptions.parked = parkedBefore;
+    carsOptions.parked = parkedBefore; carsOptions.parkedPass = passBefore;
+    if (had) global.window = saved; else delete global.window;
+  }
+});
+
+test('fourth pass: parked cars draw in the race pass as its scenery, with no second pass; at night their paint glows', async () => {
+  const { createCarLayer, carsOptions, carLayerInputs } = await import('../src/game/three/real/car-layer');
+  const { parkedCars, PARKED_SLOTS } = await import('../src/game/three/real/parked-spots');
+  const parkedBefore = carsOptions.parked, nightBefore = carLayerInputs.night;
+  carsOptions.parked = 1;
+  const global = globalThis as { window?: unknown };
+  const had = 'window' in global, saved = global.window;
+  global.window = {};
+  const scenes: THREE.Object3D[] = [];
+  // The race pass's scene is emptied after each frame: what it held when drawn.
+  let drawn: THREE.Object3D[] = [];
+  const renderer = stubRenderer(scenes);
+  renderer.render = ((s: THREE.Object3D) => { scenes.push(s); if (s.name === 'SORA real car layer (own scene)') drawn = [...s.children]; }) as never;
+  const layer = createCarLayer(renderer);
+  const parked = [car(10), car(30)];
+  const paint = (parked[0]!.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+  paint.color.set('#e8e4da');
+  parkedCars.paints.push(paint);
+  try {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(50, 16 / 9, .1, 2000);
+    camera.position.set(0, 2, -8); camera.lookAt(0, 1, 20); camera.updateMatrixWorld(true);
+    const racers = Array.from({ length: 8 }, (_, i) => car(4 + i * 6));
+    for (const object of [...racers, ...parked]) scene.add(object);
+    parked[0]!.position.x = 6; parked[1]!.position.x = -6;
+    scene.updateMatrixWorld(true);
+    layer.setMovers(racers);
+    parkedCars.objects[0] = parked[0]!; parkedCars.objects[3] = parked[1]!;
+    parkedCars.colours[0] = '#e8e4da'; parkedCars.colours[3] = '#34435f';
+    parkedCars.version++;
+    carLayerInputs.night = 1;
+    for (let frame = 0; frame < 4; frame++) layer.render(scene, camera, 1280, 720, frame / 60);
+    // One pass: no second scene is drawn, and the race pass's scene holds both parked cars with the racers.
+    assert.equal(scenes.find(s => s.name === 'SORA real parked car layer (own scene)'), undefined, 'no second pass');
+    const raceScene = scenes.find(s => s.name === 'SORA real car layer (own scene)');
+    assert.ok(raceScene, 'the race pass drew its scene');
+    for (const object of [...racers, ...parked]) assert.ok(drawn.includes(object));
+    // At night the parked paint gives off a share of its own colour (no car stage lifts it); by day none.
+    assert.ok(paint.emissive.r > .1 * paint.color.r && paint.emissive.r < .5 * paint.color.r, `night glow ${paint.emissive.r}`);
+    carLayerInputs.night = 0;
+    layer.render(scene, camera, 1280, 720, 5 / 60);
+    assert.equal(paint.emissive.r, 0);
+    // The quality ladder's rung 1 drops them from the race pass too.
+    parkedCars.ladder = false;
+    layer.render(scene, camera, 1280, 720, 6 / 60);
+    for (const object of parked) assert.ok(!drawn.includes(object));
+    for (const object of racers) assert.ok(drawn.includes(object));
+  } finally {
+    parkedCars.ladder = true;
+    parkedCars.paints.splice(parkedCars.paints.indexOf(paint), 1);
+    for (let k = 0; k < PARKED_SLOTS; k++) { parkedCars.objects[k] = null; parkedCars.colours[k] = null; }
+    parkedCars.version++;
+    layer.dispose();
+    carsOptions.parked = parkedBefore; carLayerInputs.night = nightBefore;
     if (had) global.window = saved; else delete global.window;
   }
 });

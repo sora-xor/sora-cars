@@ -13,7 +13,7 @@ import { periodCityAttachments } from '../period-city/attachments';
 import { censusOf } from './scene-census';
 import { realOptions } from './options';
 import { REAL_GRADE_GLSL } from './pipeline-glsl';
-import { PARKED_SLOTS, parkedCars } from './parked-spots';
+import { PARKED_SLOTS, parkedCars, setParkedGlow } from './parked-spots';
 
 /** A vec4 per four mover slots (the export's per-slot arrays). */
 const slotVectors = () => Array.from({ length: MAX_MOVERS / 4 }, () => new THREE.Vector4());
@@ -311,11 +311,23 @@ export const CARS_DEFAULTS = {
   plume: 1,
   /**
    * Round 27 (third pass): 1 draws the parked cars (parked-cars.ts) in the layer's second pass, with slots of their own
-   * (they once borrowed the far race cars' slots); 0 draws none (nor their contact shadows). Off by default at
-   * integration: CARS measured the second pass at about 9 ms of GPU at the hero (docs/real-picture/cars.md); `cars.parked 1`
-   * brings them back until the pass is made cheap.
+   * (they once borrowed the far race cars' slots); 0 draws none (nor their contact shadows). Off at the third pass's
+   * integration (its second pass cost about 9 ms of GPU at the hero); on again since the fourth pass draws them in the
+   * race pass (`parkedPass` 0): paired on-minus-off within the perf tool's noise at the hero (docs/real-picture/cars.md).
    */
-  parked: 0,
+  parked: 1,
+  /**
+   * Round 27 (fourth pass): 0 draws the parked cars with the race cars, in the race pass's own scene, as the layer's
+   * scenery cells (like the street people: no car slot, no car stages); 1 the third pass's second pixel-art pass. Each
+   * stage of a pass is a render pass of its own, and on the M1 Ultra each costs about 0.35 ms of measured GPU frame
+   * whatever it draws (14 clears of 4 x 4 targets cost 4-5 ms): the second pass's 22 or so were its 9 ms.
+   */
+  parkedPass: 0,
+  /**
+   * Round 27 (fourth pass): at full night a parked car drawn as scenery gives off this share of its paint's colour
+   * (parkedCars.glow): without the car stages' night lift a white van read slate blue under the street lamps.
+   */
+  parkedGlow: .2,
 };
 export type CarsOptions = typeof CARS_DEFAULTS;
 export const carsOptions: CarsOptions = realOptions('cars', { ...CARS_DEFAULTS });
@@ -1443,7 +1455,18 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   // FRAME (third pass): the census walk a plan waits for (-1: none), so a plan read from a walk begun before the change
   // (a streamed chunk's people and lights not in it yet) is made again once a walk begun after it completes.
   let plans = 0, planWait = -1;
-  const layerObjects = () => options.inhabitants > 0 ? [...movers, ...inhabitants, ...extras] : movers;
+  const layerObjects = () => options.inhabitants > 0 ? [...movers, ...inhabitants, ...extras, ...sceneryParked] : movers;
+  /**
+   * Round 27 (fourth pass): this frame's shown parked cars drawn as the race pass's scenery cells (`parkedPass` 0; they
+   * need the inhabitants' export path, so none while `inhabitants` is off).
+   */
+  const sceneryParked: THREE.Object3D[] = [];
+  function readSceneryParked() {
+    sceneryParked.length = 0;
+    if (options.parked > 0 && options.parkedPass <= 0 && options.inhabitants > 0 && parkedCars.ladder) {
+      for (const mover of parkedMovers) if (mover !== vacant && mover.visible) sceneryParked.push(mover);
+    }
+  }
   // The movers' meshes that may drop out far away (re-read with the plan: a build's kit changes them).
   let parts: { mesh: THREE.Mesh; mover: THREE.Object3D }[] = [];
   const sphere = new THREE.Sphere(), eye = new THREE.Vector3();
@@ -1582,7 +1605,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       addBoxBounds(bounds, box, clipFromLocal.multiplyMatrices(viewProjection, mover.matrixWorld));
       markBounds(g, pad);
     }
-    if (options.inhabitants > 0) for (const object of [...inhabitants, ...extras]) {
+    if (options.inhabitants > 0) for (const object of [...inhabitants, ...extras, ...sceneryParked]) {
       if (!object.visible) continue;
       const many = object as THREE.InstancedMesh;
       if (many.isInstancedMesh) {
@@ -1670,6 +1693,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   function feedInputs() {
     const inputs = carLayerInputs;
     if (inputs.night !== lastNight) { pass.setNight(inputs.night); lastNight = inputs.night; }
+    setParkedGlow(options.parked > 0 && options.parkedPass <= 0 ? inputs.night * options.parkedGlow : 0);
     if (inputs.wetness !== lastWet || inputs.rain !== lastRain) { pass.setWetness(inputs.wetness, inputs.rain); lastWet = inputs.wetness; lastRain = inputs.rain; }
     if (inputs.daylight !== lastDaylight) { pass.setDaylight(inputs.daylight); lastDaylight = inputs.daylight; }
     for (let i = 0; i < inputs.colours.length && i < MAX_MOVERS; i++) if (inputs.colours[i]) slotColour(raceSlots, i, inputs.colours[i]!);
@@ -1765,6 +1789,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       if (options.lodCells > 0) DETAIL_VIEW.heightScale = .5 / (options.lodCells * current.supersample);
       if (options.reuseMatrices > 0 && !compile) scene.matrixWorldAutoUpdate = false;
       const ownScene = options.ownScene > 0 && !compile;
+      readSceneryParked();
       if (!ownScene) {
         for (const object of plan) if (object.visible) { object.visible = false; hidden.push(object); }
         scene.background = null;
@@ -1776,10 +1801,11 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       renderer.toneMappingExposure = finish.finish;
       if (compile) {
         tiles.forget(); drawsTiles = false; parkedTiles.forget(); parkedDrawsTiles = false;
+        // The second pass (`parkedPass` 1, a measurement switch since the fourth pass) is compiled only while it is on.
         pending = Promise.all([pass.prepare(scene, layerCamera, width, height, time),
-          parkedPass.prepare(fillParked(scene), layerCamera, width, height, time)]).then(() => undefined);
+          options.parkedPass > 0 ? parkedPass.prepare(fillParked(scene), layerCamera, width, height, time) : null]).then(() => undefined);
       } else {
-        exportUniforms.layerParked.value = options.parked > 0 && parkedCars.ladder && drawParked(scene, width, height, time) ? 1 : 0;
+        exportUniforms.layerParked.value = options.parked > 0 && options.parkedPass > 0 && parkedCars.ladder && drawParked(scene, width, height, time) ? 1 : 0;
         frameCells(current); pass.render(target, layerCamera, width, height, time);
       }
     } finally {

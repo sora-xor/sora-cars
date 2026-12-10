@@ -87,9 +87,10 @@ export function createScaleController(options: Partial<ScaleOptions> = {}): Scal
 /**
  * The real picture's quality ladder for slow GPUs (used while `pipeline.scale` is 0): the ambient occlusion first (round
  * 27), then the world's linear scale (of the ~1080p-capped world), then fewer reflection steps, and last the reflections
- * off (the materials then keep their environment specular). Rung 0 is the full frame. Round 27 (CARS): the parked cars'
- * own car-layer pass goes with the occlusion (`parked: false`, parked-spots.ts setParkedRung): a second pixel-art pass,
- * about 9 ms of GPU frame at Kanda by night (a pixel-art pass's render costs about the same whatever it draws).
+ * off (the materials then keep their environment specular). Rung 0 is the full frame. Round 27 (CARS): the parked cars
+ * go with the occlusion (`parked: false`, parked-spots.ts setParkedRung). Since the fourth pass they draw in the race
+ * pass as scenery cells, within the perf tool's noise on the GPU (the third pass's second pass cost about 9 ms), so the
+ * step saves their CPU (about 0.3-0.6 ms for six) more than GPU.
  */
 export interface QualityRung { readonly scale: number; readonly ssrSteps: number; readonly ao: boolean; readonly pockets?: false; readonly parked?: false }
 
