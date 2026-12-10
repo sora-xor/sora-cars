@@ -37,11 +37,17 @@ export interface ScaleController {
   readonly scale: number;
   /** The current step's index in `steps` (the quality ladder's rung). */
   readonly index: number;
-  /** Feeds one frame: its interval in ms and, when a timer exists, its GPU ms (null otherwise). Returns the scale. */
+  /**
+   * Feeds one frame: its interval in ms and, when a timer exists, its GPU ms (null otherwise; one longer than the
+   * interval counts as none). Returns the scale.
+   */
   update(frameMs: number, gpuMs: number | null): number;
   /** Starts again at the top step (the real pass: a scene preparation, a new output size; a cut keeps the step). */
   reset(): void;
 }
+
+/** How far a GPU time may exceed its frame's interval and still count as the GPU's (ms): the intervals' jitter. */
+const TIMER_SLACK_MS = 1;
 
 export function createScaleController(options: Partial<ScaleOptions> = {}): ScaleController {
   const o: ScaleOptions = { ...DEFAULT_SCALE_OPTIONS, ...options };
@@ -52,7 +58,11 @@ export function createScaleController(options: Partial<ScaleOptions> = {}): Scal
   const controller = {
     get scale() { return o.steps[index]!; },
     get index() { return index; },
-    update(frameMs: number, gpuMs: number | null) {
+    update(frameMs: number, rawGpuMs: number | null) {
+      // A GPU time longer than its frame's interval (rAF jitter allowed) is not the GPU's work: a GPU cannot finish more
+      // than an interval's work per interval for long. The interval decides then (round 27 fifth pass, M1 Ultra: ANGLE
+      // Metal's timer read 14-28 ms for frames that drew back to back in 6-11 ms and held 60 Hz).
+      const gpuMs = rawGpuMs !== null && frameMs > 0 && rawGpuMs > frameMs + TIMER_SLACK_MS ? null : rawGpuMs;
       const cost = gpuMs !== null && Number.isFinite(gpuMs) ? gpuMs : frameMs;
       if (!Number.isFinite(cost) || cost <= 0) return o.steps[index]!;
       // Smooth GPU time (noisy per frame); frame intervals are already quantized by vsync.

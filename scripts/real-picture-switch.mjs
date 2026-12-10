@@ -47,7 +47,8 @@
 //
 // node scripts/real-picture-switch.mjs --url http://127.0.0.1:5231 --out output/r26/pipeline/switch --scene tokyo:0:0.95
 //   [--size 1672x941] [--mode switch|mask|startup|proof] [--start real] [--to pixel,real,clean] [--masks half,none]
-//   [--urls name=url,...] [--pictures pixel,clean] [--chains ...] [--expect picture=delta,...] [--frames 0]
+//   [--urls name=url,...] [--pictures pixel,clean] [--chains ...] [--expect picture=delta,...] [--frames N (frames each
+//   world draws before the frozen ones; proof: 60, else 0)]
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -56,12 +57,17 @@ import { launchChromium } from './lib/browser-launch.mjs';
 const { PNG } = createRequire(import.meta.url)('pngjs');
 const cfg = { url: 'http://127.0.0.1:5231', out: 'output/r26/pipeline/switch', scene: 'tokyo:0:0.95', size: '1672x941', mode: 'switch',
   start: 'real', to: 'pixel,real,clean', masks: 'half,none', urls: '', pictures: 'pixel,clean', raw: '', views: '',
-  chains: 'real=pixel,real,clean,real;pixel=real,pixel;clean=real,clean', expect: '', frames: '0' };
+  chains: 'real=pixel,real,clean,real;pixel=real,pixel;clean=real,clean', expect: '', frames: '' };
+const PROOF_FRAMES = 60;
 for (let i = 2; i < process.argv.length; i += 2) {
   const key = process.argv[i].replace(/^--/, '');
   if (!(key in cfg) || process.argv[i + 1] === undefined) throw new Error(`Unknown or incomplete option ${process.argv[i]}`);
   cfg[key] = process.argv[i + 1];
 }
+// Proofs draw 60 frames in every world before the frozen ones by default (a world is ready after 7 to 34 on this
+// machine): the pixel picture's frame depends on how many a world has drawn (round 27 fifth pass: Kyoto 0.262's pixel
+// worlds 25 and 26 frames in put 0.02% of pixels, the road reflections' streaks, more than 12 apart).
+const framesBefore = cfg.frames !== '' ? +cfg.frames : cfg.mode === 'proof' ? PROOF_FRAMES : 0;
 const [width, height] = cfg.size.split('x').map(Number);
 const [head, chapter, lap] = cfg.scene.split(':');
 // An arcade course (round 27 third pass): `arcade<0-2>`, a practice race drawn where the live drive leaves it (no
@@ -196,6 +202,25 @@ async function freeze(page, given = null) {
         // them at (it starts near the frozen place). Show every level, as a newly built LOD does, so the first frozen
         // draw picks the levels alike in every world.
         getRaceWorld(canvas).scene.traverse(object => { if (object.isLOD) for (const level of object.levels) level.object.visible = true; });
+        // The real sky's rebuilds and cloud-drift redraws are spread over frames (a strip of its hidden cube a frame): a
+        // fresh page's sky is part way through those the freeze set off (its live race stood at another moment and
+        // place), a new world's has drawn once and idles under the frozen clock. Every world's sky starts over as a new
+        // one's (its restored-context path: drawn whole at the next frame, then idle), so the frozen frames draw alike
+        // (round 27 fifth pass: Irohazaka 0:0.3's fresh page drew one strip more, 1 call and 12 triangles).
+        const sky = getRaceWorld(canvas).realRig?.sky;
+        if (sky) {
+          if (typeof sky.restored !== 'function') throw new Error('RealSky has no restored(): the proof cannot settle the sky');
+          sky.restored();
+        }
+        // The real ground cover lays its tufts again only once the camera has moved 1.5 m (nature-ground.ts RELAY), faded
+        // by their distance from it: a fresh page's were laid for the camera before the envelopes' reset moved it. Every
+        // world lays them at the next frame, for the frozen camera (fifth pass: arcade 0's fresh page held one kerb weed
+        // more, 6 triangles).
+        const cover = getRaceWorld(canvas).groundCover;
+        if (cover) {
+          if (!cover.last?.isVector3) throw new Error('GroundCover has no last relay place: the proof cannot lay it again');
+          cover.last.set(Infinity, 0, 0);
+        }
         for (let i = 0; i < 24; i++) draw();
         window.__soraPixelArt?.resetHistory?.();
         for (let i = 0; i < 7; i++) draw();
@@ -342,7 +367,7 @@ async function freeze(page, given = null) {
       },
     };
     return own;
-  }, [scene, cfg.raw, cfg.views, +cfg.frames, given]);
+  }, [scene, cfg.raw, cfg.views, framesBefore, given]);
 }
 
 // The harness fails on its own (exit code 1): every capture must have no shader compile or link error (three logs
@@ -534,6 +559,7 @@ try {
           seen = errors.length;
           // The race must draw the picture it was switched to (a picture it cannot draw falls back silently).
           if (shot.picture !== current) violations.push(`${where}: draws ${shot.picture}, not ${current}`);
+          if (framesBefore > 0 && shot.settled > framesBefore) console.log(`note: ${where} needed ${shot.settled} frames to be ready, more than --frames ${framesBefore}: its frame counters differ from the other worlds'`);
           const record = { chain: name, step: i, kind, from, picture: current, chapter, at, label, file, style: shot.style, drawn: shot.picture,
             calls: shot.calls, triangles: shot.triangles, programs: shot.programs, programNames: shot.programNames, programKeys: shot.programKeys, sourceHashes: shot.sourceHashes, materials: shot.materials,
             png: PNG.sync.read(bytes), check,
