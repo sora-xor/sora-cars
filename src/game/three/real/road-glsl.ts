@@ -356,13 +356,16 @@ vec3 soraRealPockets(vec2 xz, float footprint, vec2 travel, out float lost) {
   // averaging away; past 16 times their width what the travel crosses fades into roughness.
   vec2 axis = moving > 0. ? travel / moving : vec2(1., 0.);
   float stretchA = min(1. + 2. * moving / c0, 32.), stretchB = min(1. + moving / c0, 32.);
-  vec3 a = soraRGPocketOctave(xz, c0, k * 7.13, axis, stretchA), b = soraRGPocketOctave(xz, 2. * c0, (k + 1.) * 7.13, axis, stretchB);
+  // The two octaves cross-fade over the middle third of each doubling only (w): elsewhere one is computed, not both.
+  float w = smoothstep(.33, .67, t);
+  vec3 a = w < 1. ? soraRGPocketOctave(xz, c0, k * 7.13, axis, stretchA) : vec3(0., 0., 1.);
+  vec3 b = w > 0. ? soraRGPocketOctave(xz, 2. * c0, (k + 1.) * 7.13, axis, stretchB) : vec3(0.);
   float keepA = 1. - smoothstep(.5, 1., moving / (c0 * stretchA)), keepB = 1. - smoothstep(.5, 1., moving / (2. * c0 * stretchB));
-  float keep = mix(keepA, keepB, t);
-  vec2 slope = (1. - t) * a.xy * keepA + t * b.xy * keepB;
+  float keep = mix(keepA, keepB, w);
+  vec2 slope = (1. - w) * a.xy * keepA + w * b.xy * keepB;
   // The rims: about a seventh of a cell either side of the border; seen only while a cell spans many pixels, standing.
   float f0 = footprint / c0, rim = clamp((.14 - max(a.z - .5 * f0, 0.)) / max(f0, 1e-4), 0., 1.);
-  rim *= (1. - t) * (1. - smoothstep(.15, .35, f0)) * soraRGKeep(moving, c0);
+  rim *= (1. - w) * (1. - smoothstep(.15, .35, f0)) * soraRGKeep(moving, c0);
   // The slope the pixel does not resolve (rms): the dish across the pixel, and what the frame's travel took.
   lost = gain * sqrt(pow(${POCKET_DISH.toFixed(4)} * mix(f0, .5 * f0, t), 2.) + ${(POCKET_TILT * POCKET_TILT / 3 + POCKET_DISH * POCKET_DISH / 8).toFixed(6)} * (1. - keep * keep));
   return vec3(slope * gain, rim);
