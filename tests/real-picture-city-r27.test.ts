@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { setPicture, type Picture } from '../src/game/three/graphics';
-import { buildLot, type CityFixture } from '../src/game/three/period-city/buildings';
-import { CityMeshBuilder, REAL_FLUSH_PANE, REAL_SHOJI_PANE, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
+import { buildLot, realPaint, type CityFixture } from '../src/game/three/period-city/buildings';
+import { CityMeshBuilder, REAL_CLOTH_PATTERN, REAL_FLUSH_PANE, REAL_SHOJI_PANE, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { createPeriodCityLayout, TOKYO_1986_STREET, type PeriodLot, type PeriodStreetPlan } from '../src/game/three/period-city/layout';
 import { REAL_CROWD_SHARE, realCrowdShare, thinCrowd } from '../src/game/three/period-city/people';
 import { shopTileIndex, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
 import { realCityTowers } from '../src/game/three/period-city/skyline';
-import { POOL_HUES, shopPool, shopPoolMaterial, tradeHue, tradeLightColour } from '../src/game/three/period-city/shop-light';
+import { POOL_HUES, REAL_POOL_WET, shopPool, shopPoolMaterial, tradeHue, tradeLightColour } from '../src/game/three/period-city/shop-light';
+import { realGroundUniforms } from '../src/game/three/real/road-glsl';
 import { ladderRow } from '../src/game/three/period-city/street-sprites';
 import { realCity, realGlassShader, realShopShader, realSkyline, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
 import { RC_ROOM_GLSL } from '../src/game/three/real/city-glsl';
@@ -345,4 +346,100 @@ test('by day the far towers\' lit floors fade into their glass (skylineDay); at 
   assert.ok(Math.abs(night.r - realCity.skylineLights) < 1e-9, 'night: the towers\' lights as before');
   assert.ok(Math.abs(day.r - realCity.skylineLights * realCity.skylineDay) < 1e-9, 'day: a share of them');
   assert.ok(realCity.skylineDay < .5);
+});
+
+// Round 27 (CITY, third pass): a 1986 street by day (its palette, its kit) and the dusk towns' glow; the shop pools on
+// wet flags.
+
+const attribute = (geometries: Map<CityMaterialKey, THREE.BufferGeometry>, key: CityMaterialKey, name: string) =>
+  Array.from((geometries.get(key)?.getAttribute(name)?.array ?? []) as ArrayLike<number>);
+const streetLots = (typology: PeriodLot['typology'], count: number, change: Partial<PeriodLot> = {}) => {
+  const base = layout(true).lots.find(lot => lot.row === 1 && !lot.style)!;
+  return Array.from({ length: count }, (_, i) => placed(base, { typology, storeys: 5, seed: 9001 + i * 7919, id: `${typology}-${i}`, ...change }));
+};
+
+test('the real picture paints a 1986 street block by block (stucco, tile, concrete, its grey-white), the same buildings; the pixel picture never', () => {
+  assert.equal(realOptionDefaults().city!.palette, 1);
+  let painted = 0, patterned = 0;
+  const lots = [...streetLots('mansion', 12), ...streetLots('office', 12), ...streetLots('zakkyo', 6)];
+  for (const lot of lots) {
+    const real = buildIn('real', lot);
+    configureReal('city', { palette: 0 });
+    let plain: Map<CityMaterialKey, THREE.BufferGeometry>, pixel: number[], pixelAfter: number[];
+    try { plain = buildIn('real', lot); pixel = attribute(buildIn('pixel', lot), 'wall', 'color'); } finally { configureReal('city', { palette: 1 }); }
+    pixelAfter = attribute(buildIn('pixel', lot), 'wall', 'color');
+    assert.deepEqual(pixelAfter, pixel, 'the pixel picture never reads the palette');
+    assert.deepEqual(attribute(real, 'wall', 'position'), attribute(plain, 'wall', 'position'), 'the same faces');
+    for (const key of ['glass', 'sign', 'shop', 'metal'] as const) assert.deepEqual(attribute(real, key, 'color'), attribute(plain, key, 'color'), `${key} as built`);
+    const colours = attribute(real, 'wall', 'color'), before = attribute(plain, 'wall', 'color');
+    const patterns = attribute(real, 'wall', 'cityPattern'), patternsBefore = attribute(plain, 'wall', 'cityPattern');
+    if (colours.some((v, i) => Math.abs(v - before[i]!) > .02)) painted++;
+    if (patterns.some((v, i) => v !== patternsBefore[i])) patterned++;
+    // (A block already clad in a coloured finish keeps it under its paint.)
+    if (paintIn(lot) === null) assert.ok(colours.every((v, i) => v === before[i]) && patterns.every((v, i) => v === patternsBefore[i]), 'unpainted: as built');
+  }
+  assert.ok(painted >= lots.length * .6, `${painted} of ${lots.length} blocks painted`);
+  assert.ok(patterned >= lots.length * .2, `${patterned} of ${lots.length} blocks take a new finish`);
+  assert.equal(paintIn(streetLots('machiya', 1)[0]!), null, 'a town house keeps its timber and plaster');
+  assert.equal(realPaint(lots[0]!), null, 'none outside the real picture');
+});
+function paintIn(lot: PeriodLot) {
+  setPicture('real');
+  try { return realPaint(lot); } finally { setPicture('pixel'); }
+}
+
+test('the real picture hangs the street\'s kit: fire stairs, roof kit, futons and wash, stacked signs, a town house\'s signs; the walls as built', () => {
+  assert.equal(realOptionDefaults().city!.streetKit, 1);
+  const count = (picture: Picture, lot: PeriodLot, key: CityMaterialKey) => buildIn(picture, lot).get(key)?.getAttribute('position').count ?? 0;
+  const cloth = (picture: Picture, lot: PeriodLot) => attribute(buildIn(picture, lot), 'wall', 'cityPattern').filter(v => v === REAL_CLOTH_PATTERN).length;
+  const inns = streetLots('ryokan', 4);
+  assert.ok(inns.every(lot => cloth('real', lot) >= 4), "an inn's noren is cloth");
+  assert.ok(inns.every(lot => cloth('pixel', lot) === 0), 'not in the pixel picture');
+  for (const [typology, key, least] of [['mansion', 'metal', 6], ['office', 'sign', 3], ['machiya', 'sign', 3]] as const) {
+    let more = 0;
+    for (const lot of streetLots(typology, 12)) {
+      const pixel = count('pixel', lot, key), real = count('real', lot, key), walls = attribute(buildIn('real', lot), 'wall', 'position');
+      configureReal('city', { streetKit: 0 });
+      try {
+        assert.equal(count('pixel', lot, key), pixel, 'the pixel picture never reads it');
+        more += real > count('real', lot, key) ? 1 : 0;
+        assert.deepEqual(attribute(buildIn('real', lot), 'wall', 'position'), walls, 'the walls as built');
+      } finally { configureReal('city', { streetKit: 1 }); }
+    }
+    assert.ok(more >= least, `${more} of 12 ${typology} lots carry more ${key}`);
+  }
+});
+
+test('on wet flags a shop\'s pool gives way to their mirror of the shop (ROAD\'s wetness), a faint remainder in its colour; dry pools and other pictures as before', () => {
+  assert.equal(realOptionDefaults().city!.poolWet, .85);
+  const material = shopPoolMaterial({ value: 1 });
+  assert.ok(material.fragmentShader.includes('* (1. - cityPoolWet)'));
+  const wet = material.uniforms.cityPoolWet as { value: number }, was = realGroundUniforms.soraRealWet.value;
+  try {
+    realGroundUniforms.soraRealWet.value = 1;
+    assert.equal(wet.value, 0, 'the pixel picture keeps its pools');
+    setPicture('real');
+    assert.ok(Math.abs(wet.value - REAL_POOL_WET.value) < 1e-9, 'soaked: the pool down to its remainder');
+    realGroundUniforms.soraRealWet.value = 0;
+    assert.equal(wet.value, 0, 'dry: as before');
+  } finally { setPicture('pixel'); realGroundUniforms.soraRealWet.value = was; }
+});
+
+test('the dusk towns glow: timber washed warm by the eaves\' lamps, every shop open, sunlit curtains by day (live switches)', () => {
+  const defaults = realOptionDefaults().city!;
+  const wall = physical();
+  realWallShader(wall, glassUniforms(), null);
+  assert.ok(wall.fragmentShader.includes('totalEmissiveRadiance += sqrt(diffuseColor.rgb * .1) * vec3(1., .58, .3) * (rcOpt12.x * rcWood * rcBand * cityGroundLights'));
+  assert.ok(wall.fragmentShader.includes('bool rcCloth = vRcPattern - rcPat < -.12;') && wall.fragmentShader.includes('if (rcCloth && rcOpt12.x > 0.) {'), 'a noren glows');
+  const shop = physical();
+  realShopShader(shop, glassUniforms(), null, { value: 0 });
+  assert.ok(shop.fragmentShader.includes('vColor.r - 2. * rsWall < max(cityWindows.w, rcOpt12.y)'), 'at least shopsOpen of the shops lit');
+  assert.ok(shop.fragmentShader.includes('mix(1., max(rcOpt12.w, 0.), rsLattice * clamp(cityNight, 0., 1.))'), 'a lattice front glows toward night');
+  const glass = physical();
+  realGlassShader(glass, glassUniforms(), { texture: null, ready: { value: 0 } });
+  assert.ok(glass.fragmentShader.includes('alb * (rcOpt12.z > 0. ? rcOpt12.z : .55) * rcOpt9.y'));
+  assert.ok(glass.fragmentShader.includes('float sheer = (rcOpt12.z > 0. ? .66 : .36)'), 'a denser lace by day');
+  assert.deepEqual(vec4(glass, 'rcOpt12'), [defaults.eaveWash, defaults.shopsOpen, defaults.dayCurtains, defaults.latticeGlow]);
+  configureReal('city', { eaveWash: 0 });
+  try { assert.equal(vec4(wall, 'rcOpt12')[0], 0); } finally { configureReal('city', { eaveWash: defaults.eaveWash }); }
 });

@@ -53,6 +53,8 @@ const streetLots = (count: number) => STREET.flatMap(([typology, district, width
 test('the real picture keeps every draw of the lots it changes: the same signs, the same windows and their seeds', () => {
   const lots = streetLots(8), was = realCity.litSpread;
   configureReal('city', { litSpread: 0 }); // each building's own hours scale its seeds: off, the seeds compare one for one
+  // (Round 27, third pass: the street kit adds signs of its own from its own streams, real-picture-city-r27; off here.)
+  configureReal('city', { streetKit: 0 });
   try {
     const pixel = build('pixel', lots), real = build('real', lots);
     for (const key of ['sign', 'neon', 'flag'] as const) assert.deepEqual(values(real.get(key), 'position'), values(pixel.get(key), 'position'), `${key} faces`);
@@ -61,7 +63,7 @@ test('the real picture keeps every draw of the lots it changes: the same signs, 
     const realWindows = values(real.get('glass'), 'cityWindow').map((v, i) => i % 2 ? v % REAL_FLUSH_PANE : v);
     assert.equal(realWindows.length, pixelWindows.length, 'one pane for every pane');
     assert.deepEqual(realWindows, pixelWindows, 'every pane its seed and kind');
-  } finally { configureReal('city', { litSpread: was }); }
+  } finally { configureReal('city', { litSpread: was, streetKit: 1 }); }
 });
 
 test('real zakkyo and punched offices glaze long bands between narrow piers; switched off they build as the pixel picture', () => {
