@@ -274,6 +274,13 @@ export interface RealLightFrame {
    * glow, but the light they throw (`lampIntensity`: pools, spill, head lamps) is lost in the sun's (round 27 pass 3).
    */
   readonly lampLens: number;
+  /**
+   * The graduated filter over the sky at dusk and twilight (stops): the visible sky held back this much from about 13
+   * degrees up, graded to nothing at the horizon band (its light on the scene is not filtered).
+   */
+  readonly skyHold: number;
+  /** The altocumulus kept toward the horizon (1 all; dusk thins it there so the band under it shows). */
+  readonly altoHorizon: number;
   /** The lamps' level against the course's night (0 by day .. 1 at night): their bounce light (world-gi.ts) follows it. */
   readonly lampLevel: number;
   /**
@@ -370,8 +377,10 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
 const DUSK_KEY: MoodKey = {
   cloud: 0.3, rain: 0, alto: 0.7, cirrus: 0.45, key: 0.5, fill: 0.08, fillSky: [0.55, 0.62, 0.95], fillGround: [0.4, 0.32, 0.28],
   skyGain: 200, overcast: [0.08, 0.075, 0.085], cityGlow: [0.02, 0.014, 0.01],
-  fogDensity: 0.0022, mist: 0.001, lamp: 'sodium', lampIntensity: 400, halo: 0.45, shop: 0.9, shopPool: 0.6, shopPoolFall: 1.5, shopPoolKerb: 0.2,
-  windowsUpper: 0.45, windowsGround: 0.7, windowGain: 1.6, windowCool: 0.25, diffuser: 2, signs: 0.35,
+  fogDensity: 0.0022, mist: 0.001, lamp: 'sodium', lampIntensity: 400, halo: 0.45, shop: 1.1, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
+  // The town lit as dusk falls (pass 3: the rooms, fronts and signs carry the street against the sky's fading light, as
+  // the mock-ups' lit windows do): more rooms lit and twice pass 2's gain (1.6, diffusers 2, signs .35).
+  windowsUpper: 0.6, windowsGround: 0.8, windowGain: 3.5, windowCool: 0.25, diffuser: 3.5, signs: 0.5,
   giFill: [0.05, 0.055, 0.08], giFillShare: 0.25, damp: 1, exposure: 1.1, kelvin: 5200, bloom: 0.5,
 };
 
@@ -438,6 +447,12 @@ const RAIN_DAY_EXPOSURE = 0.35, RAIN_DAY_LAMPS = 0.35, RAIN_DAY_HALO = 0.4, RAIN
  * this share left a milky pool round the car).
  */
 const GOLDEN_LAMPS = 0.2, GOLDEN_HALO = 0.2;
+/**
+ * The graduated filter's hold on the sky (stops) through dusk and twilight, from the sun a degree up to the horizon's
+ * and on until night: the sky's gradient and its clouds' colour kept against a street exposed for its lamps, the street
+ * opened up HOLD_LIFT stops under it (pass 3: pass 2's dusks were a pale sky over a grey or black street).
+ */
+export const SKY_HOLD = 1.5, HOLD_LIFT = 0.5;
 
 /** A low sun's altocumulus cover and cirrus (golden hours and dawn). */
 const LOW_SUN_ALTO = 0.62, LOW_SUN_CIRRUS = 0.4;
@@ -548,6 +563,10 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   // Lamps on by day under a raining deck; minutes before sunset (the golden hours) they glow at the lens only.
   const lampsDay = RAIN_DAY_LAMPS * rainDay * nightKey.lampIntensity;
   const lampLight = Math.max(key.lampIntensity * lampsOn, lampsDay);
+  // Dusk and twilight: the sky held back against the street (the moon's night and full night none), its altocumulus
+  // thinned toward the horizon.
+  const twilightSky = moon ? 0 : (1 - smoothstep(-0.5 * DEG, 1 * DEG, skyElevation)) * (1 - night);
+  const skyHold = SKY_HOLD * twilightSky;
   const kelvin = key.kelvin + 700 * golden + 400 * dawn;
   // A low sun's sky (a late route's golden hours, a spring dawn): a mackerel field of altocumulus and high cirrus, the
   // clouds that catch its colour (the courses' mock-ups paint every evening and morning so).
@@ -566,7 +585,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     environment: 1,
     fogColour: [0, 0, 0], fogDensity, mist,
     lampColour: lampColour(key.lamp), lampIntensity: lampLight,
-    lampLens: Math.max(lampLight, GOLDEN_LAMPS * golden * nightKey.lampIntensity),
+    lampLens: Math.max(lampLight, GOLDEN_LAMPS * golden * nightKey.lampIntensity), skyHold, altoHorizon: 1 - 0.75 * twilightSky,
     lampLevel: nightKey.lampIntensity > 0 ? Math.max(key.lampIntensity, lampsDay) / nightKey.lampIntensity : 0,
     headLamps: Math.max(nightKey.lampIntensity > 0 ? key.lampIntensity / nightKey.lampIntensity : 0, RAIN_DAY_HEAD * rainDay),
     // The halo's gain (its light also scales with the lamp's intensity, which carries lampsOn: applied once).
@@ -576,7 +595,8 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     windowsUpper: key.windowsUpper, windowsGround: key.windowsGround, windowGain: key.windowGain, windowCool: key.windowCool,
     diffuser: key.diffuser, signs: key.signs,
     giFill: key.giFill, giFillShare: key.giFillShare, damp: key.damp,
-    exposure: key.exposure * (1 + GOLDEN_EXPOSURE * golden) * (1 + TWILIGHT_EXPOSURE * blueHour) * (1 - RAIN_DAY_EXPOSURE * rainDay), white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
+    exposure: key.exposure * (1 + GOLDEN_EXPOSURE * golden) * (1 + TWILIGHT_EXPOSURE * blueHour) * (1 - RAIN_DAY_EXPOSURE * rainDay)
+      * Math.pow(2, HOLD_LIFT * twilightSky), white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
   };
 }
 

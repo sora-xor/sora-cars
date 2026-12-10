@@ -99,6 +99,11 @@ export const lightOptions = realOptions('light', {
   /** Broken cloud below half cover (1: cumulus by day, lit undersides at dusk), or the even blend toward the deck (0; A/B). */
   clouds: 1,
   /**
+   * The graduated filter over the sky at dusk and twilight (multiplier on the mood's hold, `RealLightFrame.skyHold`; 0
+   * none, A/B): the visible sky held back above its horizon band against a street exposed for its lamps.
+   */
+  skyHold: 1,
+  /**
    * The clouds' drift: the low clouds' wind in m/s (the altocumulus and cirrus twice it), the hidden sky cube drawn again
    * a face a frame (real/light-sky.ts); 0 holds the sky still.
    */
@@ -334,7 +339,7 @@ export class RealLighting {
       this.skyDirection.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
       this.sky.sunCap = Math.max(o.sunDisc, 0); this.sky.broken = o.clouds > 0 ? 1 : 0;
-      this.sky.clock = input.time; this.sky.drift = Math.max(o.drift, 0);
+      this.sky.clock = input.time; this.sky.drift = Math.max(o.drift, 0); this.sky.hold = frame.skyHold * Math.max(o.skyHold, 0);
       this.sky.update(frame, this.skyDirection, sunVisible);
       // The first sky is drawn now (the scene's environment exists before any program compiles, and no race frame is
       // timed yet); every later rebuild's GPU work waits for `drawSky`, inside the timed frame.

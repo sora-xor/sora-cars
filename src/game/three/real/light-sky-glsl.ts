@@ -20,8 +20,19 @@ import { SKY_LUT } from './light-moods';
  * Every octave of noise fades to its mean where one texel of the 512 cube covers half its cell (no shimmer, no banding
  * of far cloud), and the layers drift with `skyDrift` (km).
  */
+/**
+ * The sun's light on a cloud by its own sun's elevation (round 27 pass 3), one row per layer (light-moods.ts
+ * cloudSunlight, the shader's `skySunLow/Mid/High` heights): a cloud a hundred kilometres toward the set sun sees it about
+ * a degree higher than one overhead, so after sunset the clouds over the sun's horizon glow on while those overhead have
+ * gone into the Earth's shadow. Elevations (rad) from `from` to `to` over `width` texels.
+ */
+export const CLOUD_LUT = { width: 128, from: -12 * Math.PI / 180, to: 30 * Math.PI / 180 } as const;
+
 export const SKY_GLSL = /* glsl */ `
 uniform sampler2D skyLut;
+uniform sampler2D skyCloudLut;  // the sun's light on a cloud by its own sun's elevation (rows: 1.5, 4.5, 10 km)
+uniform vec2 skyCloudSun;       // x: that light's scale (0: the uniforms below, the moon's), y: the sun's elevation overhead (rad)
+uniform float skyThin;          // the altocumulus kept toward the horizon (1 all)
 uniform vec3 skyLight;        // unit direction toward the key (sun or moon)
 uniform float skyGain;        // the scatter lookup's gain (per unit source irradiance)
 uniform vec3 skyOvercast;     // CIE overcast zenith radiance
@@ -107,6 +118,16 @@ float skyTexel(vec2 layer) { return layer.x * .0042 / max(layer.y, .035); }
 vec3 skyCloudColour(vec3 sun, float lit, float thick, vec3 above, vec3 below) {
   return sun * lit + above * (1. - .45 * thick) + below * (.35 + .25 * thick);
 }
+// The sun's light on a cloud of layer row at the point at (km over the ground from the camera; l the light's way): its own
+// sun stands higher by the distance toward the light over the Earth's radius. Overhead's (the uniform) by day and under
+// the moon.
+vec3 skyCloudSunAt(float row, vec3 overhead, vec2 at, vec2 l) {
+  float e = skyCloudSun.y + dot(at, l) / 6360.;
+  if (skyCloudSun.x <= 0. || e > ${CLOUD_LUT.to.toFixed(6)}) return overhead;
+  float u = clamp((e - ${CLOUD_LUT.from.toFixed(6)}) / ${(CLOUD_LUT.to - CLOUD_LUT.from).toFixed(6)}, 0., 1.);
+  return texture2D(skyCloudLut, vec2(u * ${((CLOUD_LUT.width - 1) / CLOUD_LUT.width).toFixed(6)} + ${(0.5 / CLOUD_LUT.width).toFixed(6)}, (row + .5) / 3.)).rgb
+    * skyCloudSun.x;
+}
 vec3 realSky(vec3 dir) {
   float e = asin(clamp(dir.y, -1., 1.)), eh = max(e, 0.);
   vec2 a = normalize(dir.xz + vec2(1e-6, 0.)), l = normalize(skyLight.xz + vec2(1e-6, 0.));
@@ -162,7 +183,7 @@ vec3 realSky(vec3 dir) {
         float warp = skyFbm(q * .06, lod * .06, 43.);
         float fib = skyFibres(vec2(q.x * .07 + 2. * warp, q.y * .85 + 5. * warp), lod * .85, 41.);
         float density = share * smoothstep(.36, .64, fib) * .85 * exp(-layer.x / 300.);
-        vec3 colour = skySunHigh * (.65 + 2.4 * silver) + zenithSky * .9 + below * .3;
+        vec3 colour = skyCloudSunAt(2., skySunHigh, dir.xz * layer.x, l) * (.65 + 2.4 * silver) + zenithSky * .9 + below * .3;
         sky = mix(sky, colour, density); hidden += density;
       }
     }
@@ -188,11 +209,11 @@ vec3 realSky(vec3 dir) {
         float body = cell.x;
         float thick = body * (.45 + .55 * cell.w) * smoothstep(.3, .7, spread);
         float density = mix(body * (.55 + .45 * cell.w) * (.8 + .4 * erode), .4, smoothstep(.25, .8, lodCell)) * spread
-          * exp(-layer.x / 200.);
+          * exp(-layer.x / 200.) * mix(smoothstep(.02, .22, dir.y), 1., skyThin);
         // The side toward the sun (by the offset from the cloudlet's centre, in radii), lit more at its rim.
         float side = clamp(dot(cell.yz, l), -1., 1.);
         float lit = mix(.7 + .3 * side, (.62 + .38 * side) * (1. - .45 * thick) + 1.6 * silver * (1. - thick), sunAbove);
-        vec3 colour = skyCloudColour(skySunMid, lit, thick, zenithSky * 1.2, below);
+        vec3 colour = skyCloudColour(skyCloudSunAt(1., skySunMid, dir.xz * layer.x, l), lit, thick, zenithSky * 1.2, below);
         sky = mix(sky, colour, min(density, 1.)); hidden += density;
       }
     }
@@ -218,7 +239,7 @@ vec3 realSky(vec3 dir) {
         float sideLit = mix(.25, 1., shade);
         float baseLit = mix(.85, .32, thick) * mix(.6, 1., shade);
         float lit = mix(.68 + .32 * shade, mix(baseLit, sideLit, flank) + 1.8 * silver * (1. - thick), sunAbove);
-        vec3 colour = skyCloudColour(skySunLow, lit, thick, zenithSky * 1.5, below);
+        vec3 colour = skyCloudColour(skyCloudSunAt(0., skySunLow, dir.xz * layer.x, l), lit, thick, zenithSky * 1.5, below);
         density *= exp(-layer.x / 120.);
         sky = mix(sky, colour, density); hidden += density;
       }

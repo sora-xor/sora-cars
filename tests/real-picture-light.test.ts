@@ -73,8 +73,9 @@ test('every mood is a photograph: exposure locked to the mood, lamps fade as the
     let lamps = Infinity;
     for (let d = 0; d <= 1.0001; d += 0.05) {
       const frame = realLightFrame(at(d, kind));
-      // (The blue hour opens the camera up to a stop over the dusk's own: round 27.)
-      assert.ok(frame.exposure > 0.5 && frame.exposure < 2.5, `${kind} ${d} exposure ${frame.exposure}`);
+      // (The blue hour opens the camera up to a stop over the dusk's own, and half a stop more under the sky's grad:
+      // round 27.)
+      assert.ok(frame.exposure > 0.5 && frame.exposure < 3.2, `${kind} ${d} exposure ${frame.exposure}`);
       assert.ok(Number.isFinite(frame.fogDensity) && frame.fogDensity > 0 && frame.fogDensity < 0.01);
       assert.ok(frame.lampIntensity <= lamps + 1e-9, `${kind} lamps fade toward day at ${d}`); lamps = frame.lampIntensity;
       assert.ok(Math.abs(luminance(frame.white) - 1) < 1e-6, 'white balance is luminance-neutral');
