@@ -45,7 +45,8 @@ shadows still; 0 drawn every frame), `holdTrees` (1 the trees' shadow batches he
 sky's replacement for the diffuse light and the reflections, .35), `hazePhase` (the haze toward the light's g, .7; 0
 one colour), `hazeToward` (its luminance cap over the away colour's, 3), `farLand` (the far land in the real air, 1; 0 the repaints'
 paint), `drift` (the clouds' wind, 6; 0 still), `keyAim` (the golden key at the photograph's sun, 1; 0 world.ts's 30
-degrees), `cones` (the lit wet air in the lamps' cones, 1; 0 off).
+degrees), `cones` (the lit wet air in the lamps' cones, 1; 0 off), `skyHold` (the twilight's graduated filter on the
+visible sky, 1 the mood's; 0 off).
 
 ## Daylight as a photograph
 
@@ -162,10 +163,65 @@ irohazaka 0.5:0.45 2.35, irohazaka 0:0.3 2.43, kyoto 0.5:0.453 2.14, kyoto 0:0.2
 2.42, tokyo 1:0.3 1.8, Tokyo's rainy nights 1.0, tokyo 1:0.9 in rain 1.17. Clipped share at most 1.2%; the share under 2%
 luma 0.5-9% (the most under Irohazaka's cedars).
 
-**Not done this round**: penumbra widening with the caster's distance, the sunlit walls' warm bounce into shade, the
-street canyon's eaves, canopies, crowns and side streets, the weather's sky stepping (world.ts eases the weather over
-about 2 s; the sky rebuilds whenever its state moves 15%, so it steps every 13-14 frames during a change: not looked at
-in frames), and the crowns' cached shadow pose between redraws (round 26's 0.95% of pixels, leaf dapples, stands).
+**Pass 3: golden finished, dusk lit** (after the coordinator's review of pass 2). Sheets: sheets/pass3-golden.png,
+pass3-dusk.png, pass3-rain.png (BASE | PASS-2 | NOW | mock-up), pass3-rain-day-deck.png, pass3-weather-strip.png,
+pass3-dark-irohazaka-0-0.3.png; numbers p3final/histogram.txt.
+
+- Golden lamps glow at the lens and throw nothing. Pass 2's fifth of the night's lamps and the player's head lamps
+  (300 cd through `lampLevel`) laid a milky pool round the car on every golden frame. The frame now carries the lamps'
+  thrown light (`lampIntensity`: pools, cones, gathered spill, published as `realLight.lamps.intensity`) apart from
+  their glow at the lens (`lampLens`: the halos); at golden the first is 0, the second a fifth of the night's. The head
+  lamps follow their own share (`headLamps`: the night's, or .03 of it in rain by day), so they are off at golden and
+  on a dry day. Note for SCENERY and NATURE: `realLight.lamps.intensity` is 0 at golden, so their lamp-lens glow and
+  the crowns' lamp light go dark there; the halos carry the glow.
+- Golden shade: sky fill under the crowns and the sunlit ground's warm bounce, real picture only. The key's colour is
+  set at unit luminance, so a 2-degree sun stands about ten times brighter than its own sky could light the shade (the
+  sky's irradiance at 2 degrees is .13 of a horizontal face's against .42 at 30). The hemisphere now goes to
+  `GOLDEN_FILL` 1.4 with a blue sky colour (`GOLDEN_FILL_SKY` .5, .66, 1) and a ground term of the key's own colour at
+  .55 (`GOLDEN_BOUNCE`). Exposure is unchanged. Under 2% luma: irohazaka 0.5:0.45 4.0% to 2.3%, 0:0.3 9.0% to 4.4%,
+  nara 0.5:0.05 1.5% to 1.4%, 0:0.5 4.3% to 1.8%; the sky stays unclipped (white in the upper 40%: .12% and .08%, as
+  pass 2; the clipped share there is saturated maple red). What stays under 2% is FRAME's ambient occlusion (ao 1, intensity 1.5) on the
+  shoulders by the rails, the gutters and the crowns' interiors: with `configure('pipeline', { ao: 0 })` Irohazaka
+  gives .7% and 1.8% (noao/). Not changed: FRAME's area.
+- The twilight's graduated filter (`SKY_HOLD` 1.5 stops, `skyHold`). Over the background cube only (the sky dome and
+  its clouds as seen, and so what the wet road mirrors; never the environment the scene is lit by), graded from the
+  horizon band (full at 1 degree) to the full hold at 12.6 degrees up. Saturation +35% and a blue-violet tint
+  (1.04, .93, 1.16 at unit luminance) ride with it. It holds from the sun 1 degree up down to night (none under the
+  moon), and the camera opens half a stop as it holds (`HOLD_LIFT`), so the street rises while the sky stays held:
+  the zenith (sRGB, pass 2 in brackets) at Aizu 0.5:0.118 94,100,158 [144,154,188], Kyoto 0.5:0.453 45,47,89
+  [79,85,122], Kyoto 0:0.262 110,113,162 [167,175,197]. The altocumulus thins toward the horizon at twilight
+  (`altoHorizon`, .25 of the cover kept low). Redrawing the background cube when only the hold moves costs no
+  environment rebuild.
+- Each cloud takes the sun at its own elevation. A cloud 200 km toward the sun sees it 1.8 degrees higher than
+  the camera does (e + distance / 6360 km), so after sunset the clouds toward the set sun stay lit salmon and pink
+  while those overhead have gone into Earth's shadow. A 128 x 3 half-float lookup of `cloudSunlight` per layer
+  (-12 to 30 degrees) is built once; the shader samples it at each cloud's own elevation. Aizu 0:0.45's altocumulus
+  overhead is lit salmon at -0.4 degrees.
+- A lit town at dusk: the dusk key's shops 1.1 (.9), their pools .8 (.6), upper windows .6 (.45), ground windows .8 (.7),
+  window gain 3.5 (1.6), diffusers 3.5 (2), signs .5 (.35). Kyoto's machiya windows read warm and the crown by each lamp is
+  lit from below; Kyoto 0.5:0.453's torii and riverbank stay dark (no lamps there).
+- Aizu 0:0.45: the course looks away from the set sun (the view's dot with the sun's azimuth -.57), so its horizon
+  ahead is the anti-solar band: warm cream (191, 170, 129), mirrored on the wet road (184, 156, 125). The orange band
+  the mock-up puts ahead needs the sun's azimuth there, which is world.ts's.
+- Rain by day: the deck's banks swing .7 of its mean (.28) and come down to about 6 degrees, and the scud thickens
+  near the horizon; darker patches low, lighter above (sheets/pass3-rain-day-deck.png). Head lamps .03 of night.
+- The weather's change (tokyo:1:0.3, the race rain set to 1, sheets/pass3-weather-strip.png): the road wets and darkens
+  smoothly, but the sky steps. The background cube is swapped after each spread rebuild, at frames 20, 34, 46, 60, 72,
+  86 and 98, with mean sky differences of 7-30 sRGB levels at a swap against 1.5-2 between frames. A cross-fade
+  between the two cubes is not built: three's background shader takes one cube, and a dome mesh of LIGHT's own would
+  fight pass.ts and the car layer, which clear `scene.background` for their passes. Proposed: a two-cube background
+  in PIPELINE's sky pass, or a hold of the visible cube with only the environment rebuilt during a change.
+
+Exposure per mood after pass 3: aizu 0.5:0.118 2.56, aizu 0:0.45 1.85, irohazaka 0.5:0.45 2.35, irohazaka 0:0.3 2.43,
+kyoto 0.5:0.453 3.01, kyoto 0:0.262 2.10, nara 0.5:0.05 2.28, nara 0:0.5 2.42, tokyo 1:0.3 1.8, the rainy nights 1.0,
+tokyo 1:0.9 in rain 1.17. Paired GPU cost at 1080p (80 pairs): the grad at Aizu 0.5:0.118 .11 ms saved [-.58, .58]
+(none), drift there -.07 [-.63, .08]; the round's light work as a whole at the hero -.03 [-.55, .64] and Irohazaka 0:0.3
+-.78 [-5.16, .69] (within the noise) (perf/pass3-*).
+
+**Not done this round**: penumbra widening with the caster's distance, the sunlit walls' warm bounce into shade (the
+ground's bounce is in the hemisphere at golden), the street canyon's eaves, canopies, crowns and side streets, the
+weather's sky stepping (above), and the crowns' cached shadow pose between redraws (round 26's 0.95% of pixels, leaf
+dapples, stands).
 
 ## Units
 
