@@ -196,6 +196,25 @@ async function freeze(page, given = null) {
         // them at (it starts near the frozen place). Show every level, as a newly built LOD does, so the first frozen
         // draw picks the levels alike in every world.
         getRaceWorld(canvas).scene.traverse(object => { if (object.isLOD) for (const level of object.levels) level.object.visible = true; });
+        // The real sky's rebuilds and cloud-drift redraws are spread over frames (a strip of its hidden cube a frame): a
+        // fresh page's sky is part way through those the freeze set off (its live race stood at another moment and
+        // place), a new world's has drawn once and idles under the frozen clock. Every world's sky starts over as a new
+        // one's (its restored-context path: drawn whole at the next frame, then idle), so the frozen frames draw alike
+        // (round 27 fifth pass: Irohazaka 0:0.3's fresh page drew one strip more, 1 call and 12 triangles).
+        const sky = getRaceWorld(canvas).realRig?.sky;
+        if (sky) {
+          if (typeof sky.restored !== 'function') throw new Error('RealSky has no restored(): the proof cannot settle the sky');
+          sky.restored();
+        }
+        // The real ground cover lays its tufts again only once the camera has moved 1.5 m (nature-ground.ts RELAY), faded
+        // by their distance from it: a fresh page's were laid for the camera before the envelopes' reset moved it. Every
+        // world lays them at the next frame, for the frozen camera (fifth pass: arcade 0's fresh page held one kerb weed
+        // more, 6 triangles).
+        const cover = getRaceWorld(canvas).groundCover;
+        if (cover) {
+          if (!cover.last?.isVector3) throw new Error('GroundCover has no last relay place: the proof cannot lay it again');
+          cover.last.set(Infinity, 0, 0);
+        }
         for (let i = 0; i < 24; i++) draw();
         window.__soraPixelArt?.resetHistory?.();
         for (let i = 0; i < 7; i++) draw();

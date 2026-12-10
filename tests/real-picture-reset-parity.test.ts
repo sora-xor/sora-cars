@@ -180,3 +180,51 @@ test('third pass: the course warm-up holds a hazard sign, whose plaster foot not
   // The hazards themselves are made when they come within 410 m, mid-race.
   assert.match(world, /else if \(hazard\.kind === 'sign'\) mesh = createSign\(this\.flag\);/);
 });
+
+test('fifth pass: the switch proof starts every world\'s sky over before its frozen frames; a sky part way through a rebuild and a cloud redraw, so restored, draws whole once and idles as a new one does', async () => {
+  const { RealSky } = await import('../src/game/three/real/light-sky');
+  const { realLightFrame } = await import('../src/game/three/real/light-moods');
+  // A sky whose GPU steps are recorded (no WebGL here), as the light's own tests record them.
+  const recording = (calls: string[]) => {
+    const sky = new RealSky({ domElement: {} } as unknown as THREE.WebGLRenderer), s = sky as unknown as Record<string, unknown>;
+    s.drawCube = (_index: number, sun: number) => { (s.beginCube as (sun: number) => void).call(sky, sun); calls.push('cube'); };
+    s.drawEnvironmentSource = () => { calls.push('source'); };
+    s.drawFace = (_index: number, face: number, from: number, to: number) => { calls.push(`${face}:${from}-${to}`); };
+    s.drawEnvironmentFace = () => { calls.push('envface'); };
+    s.filterEnvironment = () => { calls.push('filter'); s.environmentTarget ??= { texture: new THREE.Texture(), dispose() {} }; };
+    return sky;
+  };
+  const dusk = { daylight: .45, sunElevation: -3 * Math.PI / 180, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 } as const;
+  const light = new THREE.Vector3(.4, .8, .2).normalize(), live = realLightFrame(dusk), frozen = realLightFrame({ ...dusk, weather: .5 });
+  // The frozen frames: a still clock and camera, the same moment every frame.
+  const frames = (sky: InstanceType<typeof RealSky>, calls: string[]) => {
+    for (let i = 0; i < 40; i++) { sky.update(frozen, light, 1, false, 30 + i / 60); sky.render(); }
+    return { calls: [...calls], building: sky.building, fading: sky.fading };
+  };
+  const seen: string[] = [], fresh = recording(seen), made: string[] = [], rebuilt = recording(made);
+  try {
+    // A fresh page's sky: drawn for the live race, then frozen at another moment and place, with a cloud redraw and then
+    // a spread rebuild under way.
+    fresh.drift = 6; fresh.clock = 100;
+    fresh.update(live, light, 1, false, 0); fresh.render();
+    fresh.clock = 101; fresh.origin.set(3, 4); fresh.render(); fresh.render();
+    for (let i = 0; i < 4; i++) { fresh.update(frozen, light, 1, false, 10 + i / 60); fresh.render(); }
+    assert.ok(fresh.building, 'the freeze set off a spread rebuild');
+    (fresh as unknown as { restored(): void }).restored();
+    seen.length = 0;
+    // A new world's sky at the frozen moment and place.
+    rebuilt.drift = 6; rebuilt.clock = 101; rebuilt.origin.set(3, 4);
+    const after = frames(fresh, seen), fromNew = frames(rebuilt, made);
+    assert.deepEqual(after, { calls: ['cube', 'source', 'filter'], building: false, fading: false }, 'restored: drawn whole at the next frame, then idle');
+    assert.deepEqual(after, fromNew, 'as a new sky draws the frozen frames');
+  } finally { fresh.dispose(); rebuilt.dispose(); }
+  // The proof does it for every world, after the camera's envelopes and the LOD levels, before the frozen draws.
+  const proof = readFileSync(new URL('../scripts/real-picture-switch.mjs', import.meta.url), 'utf8');
+  const settle = proof.slice(proof.indexOf('level.object.visible = true'), proof.indexOf('window.__soraPixelArt?.resetHistory?.();'));
+  assert.match(settle, /const sky = getRaceWorld\(canvas\)\.realRig\?\.sky;[\s\S]*sky\.restored\(\);[\s\S]*for \(let i = 0; i < 24; i\+\+\) draw\(\);/);
+  // And lays the ground cover again for the frozen camera: it relays only once the camera has moved RELAY metres.
+  const ground = readFileSync(new URL('../src/game/three/real/nature-ground.ts', import.meta.url), 'utf8');
+  assert.match(ground, /private readonly last = new THREE\.Vector3\(Infinity, 0, 0\);/);
+  assert.match(ground, /camera\.distanceToSquared\(this\.last\) < RELAY \* RELAY\) return;/);
+  assert.match(settle, /const cover = getRaceWorld\(canvas\)\.groundCover;[\s\S]*cover\.last\.set\(Infinity, 0, 0\);[\s\S]*for \(let i = 0; i < 24; i\+\+\) draw\(\);/);
+});
