@@ -169,6 +169,7 @@ Sheets (BEFORE | AFTER | TARGET) under `output/r27/road/` (`item1/`, `item3/`, `
   - Wet flags and gutter: soaked, a third of their albedo (`darken` .36/.45) and roughness .11 (gloss .89, just under
     the pocket band: no pocket cost on pavements, in the materials or the rays). CITY's shop pools (period-city
     shop-light.ts) lay diffuse light over the wet flags and hide most of their mirror (`p2/pave/sheet-crop2.png`).
+    Seventh pass: soaked to about the soaked asphalt's albedo, see below.
   - Quality ladder: `scale.ts` rung 2 (full scale, after the occlusion) and every later rung set `pockets: false`;
     pass.ts reports each rung to `setRealGroundRung` (ground-detail.ts), which sets `soraRealPocketRung` for the
     materials and the reflection rays at once.
@@ -221,7 +222,7 @@ Sheets (BEFORE | AFTER | TARGET) under `output/r27/road/` (`item1/`, `item3/`, `
     mountain paint is worn (`paintWear` .86, .53 albedo). The scan's AO is at `dryAo` .45 of itself on a dry road (all
     of it at the wetness of a soaked road). It is done with a `#define aoMapIntensity` around three's chunk, undefined
     after it, so no list of materials is kept. The paint's sky-glow floor drops to `dayGlow` .15 by day (LIGHT's
-    `night` share; with no light published it stays whole). A warm bounce, `bounce` .08 of the key's irradiance by day,
+    `night` share; with no light published it stays whole). A warm bounce, `bounce` .08 (seventh pass: .04) of the key's irradiance by day,
     is added to the indirect diffuse (before the occlusion). The wheel tracks are +30% paler (+14% before).
   - Frames, linear luminance (sRGB). Irohazaka 0:0.3: road .049 (61) became .133 (100), shade .027 (46) became .109
     (92), the line .70 became .67. Nara 0:0.5: .09 became .15. Tokyo 1:0.3 dry: .11 became .19, shade .049 became
@@ -256,6 +257,42 @@ Sheets (BEFORE | AFTER | TARGET) under `output/r27/road/` (`item1/`, `item3/`, `
     the largest step in the ground was 11.6 levels; it is now 1.8, while the road darkens. The steps at frames 42 and
     103 (2.5 and 2.3 now, 3.2 and 2.0 before) are environment refreshes, present before as well. The road settles
     with the sky, in about 2.3 s. A frozen, rewound or jumping clock (stills, seeks) takes the target at once.
+- Seventh pass (the hero's pale wet pavement, FRAME's trace; LIGHT's warm fill); sheets in `output/r27/road/p7/final/`:
+  - Why it was pale. On the kerb flags at tokyo:0:0.95 FRAME found about 70% of the light was direct diffuse from the
+    shop spots and street lamps (street-pools.ts), about 30% the world GI's shop spill and fill, and 3-6% specular.
+    The soaked flags kept .054 albedo against the soaked asphalt's .018. The world GI lights `max(albedo, floor)` with
+    the kerb's floor at .06, so darkening the albedo alone could not reach the spill. The pixel picture dims wet paving
+    at night (road-finish.ts `NIGHT_ROAD_POOL_DIM`), but the real picture turns the road finish off, so nothing did.
+  - Albedo. A full film now keeps `darken` of each cover's albedo: kerb .06 (flags about .15 dry, so about .009),
+    frontage paving .12 (scan about .055, so .007), gutter strip .15 (about .068, so .010). The asphalt's gutter lids
+    keep .07 under the film (they were at .5). Soaked stone and concrete darken about as asphalt does.
+  - Spill. The cover saves the emissive before `lights_fragment_end` and hands the bounce light the dry albedo. Before
+    `aomap_fragment` it scales what was added by the same share (`soraRealCoverKeep`), then restores the wet albedo. This
+    works in both decorator orders: the kerb takes the world GI before the cover, the gutter strip and paving after it.
+    So the spill falls past the floor; a soaked kerb flag's spill albedo goes from .06 to about .009.
+  - Band. The film stays at gloss .89, outside the soaked band (.895-.905 rising). At .92, inside it, the long columns
+    laid a uniform glow over the pavement: +14 levels at the hero (81.6 to 96.0), and the shop fronts read less, not
+    more (`p7/exp/sheet-band.png`). Outside the band the film takes the reflection composite and the short-range
+    reflection at full gloss. The debug view shows the railing, the vending machines and the dark shop bases mirrored in
+    it. The flags' tilt and the wander break them up. The pockets' cost does not apply.
+  - Joints. A wet joint is grit in a groove: it is .4 as bright, and the groove takes .75 of the film's mirror away,
+    both the pipeline's gloss and its own specular (`specularColor`, `specularF90`). It keeps its roughness, because a
+    rough groove caught the broad lamp lobe and read lighter. The kerb-to-flag joint reads as a darker wet line. The
+    flag joints across the walkway fade below a pixel at the hero's distance. Sunken flags and low spots still stand
+    in water (.018).
+  - Results, left pavement medians in sRGB luma, BEFORE to AFTER: the hero's near flags went from 152 / 138 / 127 to
+    77 / 75 / 56; FRAME's bound (cover output black) was 61. Kyoto 0:0.145 at dusk went from 49 to 17. Aizu 0.5:0.118
+    in rain went from 97 to 41. At tokyo:0:0.62 and 0:0.3 the change is small. The yellow kerb paint and the tactile
+    blocks keep .8 of their albedo under the film. The steel grates are unchanged.
+  - Dry by day: identical. Largest difference outside the car cells is 1 at tokyo:1:0.3, 2 at tokyo:1:0.6314, and 1 at
+    irohazaka 0:0.3.
+  - Option `coverSoak` (1; 0 the second pass's covers, the GI floor and the standing-water joints). It is a uniform,
+    so the A/B is live. Paired cost at the hero: -0.05 ms [-0.50, 0.74], noise level.
+  - Concern: wet by day at Irohazaka 0:0.3 the walkway beside the wall goes near black, because it mirrors the dark
+    wall.
+  - `bounce` .04 (was .08). LIGHT's fifth pass warms the golden-hour fill itself, so the road-only bounce on top of it
+    turned the shaded road at Irohazaka 0:0.3 brown. The sRGB values were 103/88/82 at .08, 94/84/80 at .04 and 85/79/79
+    with none. At Nara 0:0.5 the road moves by 1-3 levels. `p7/bounce/sheet-bounce-iroha.png`.
 - Debug: `debugGloss` 2 the water bands (red pockets, green standing water, blue tops), 3 lamps' specular, 4 environment
   specular, 5 lamps' diffuse, 6 the slope.
 - Tests: `tests/real-picture-road-r27.test.ts` (GPU runs of the pockets and the rings through REAL_GROUND_GLSL in
@@ -288,8 +325,9 @@ skips the second facet fetch) and `ridges` (3: a ring's ridge against a glinting
 glitter). Round 27: `pockets` (1), `pocketTail` (4), `lampMirror` (6), `filmLobe` (1, 0-1), `sheen` (2), `sheenRough`
 (.3), `sheenCap` (.05), `soakedTail` (2), `soakedTailCap` (.5), `missRough` (.15), `oneWay` (1), `periodPaint` (1: the
 fourth pass's paint, furniture and dry-road detail; 0 the BEFORE); `debugGloss` 2-6 (above). Fifth pass: `dryLift`
-(1.4), `mountainAge` (1.12), `paintWear` (.86), `dryAo` (.45), `dayGlow` (.15), `bounce` (.08), `paintSoakedBase` (1),
+(1.4), `mountainAge` (1.12), `paintWear` (.86), `dryAo` (.45), `dayGlow` (.15), `bounce` (.04 since the seventh pass), `paintSoakedBase` (1),
 `paintSheen` (0), `paintSoakedRough` (.35); the BEFORE is 1, 1, 1, 1, 1, 0, .84, 1, .1. Sixth pass: `wetOnset` (.5 s; 0 snaps).
+Seventh pass: `coverSoak` (1; 0 the second pass's covers).
 
 ## Contracts
 

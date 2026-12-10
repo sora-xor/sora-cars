@@ -69,7 +69,8 @@ test('ground covers wet only what faces up and keep their own film roughness', (
   assert.ok(shader.fragmentShader.includes('vec2 cSlope = cSlabSlope + soraRealGroundSlope(cW, cFoot, soraRealGroundGloss);'));
   assert.ok(shader.fragmentShader.includes('float cUp = smoothstep(.55, .85, cGeo.y);'));
   assert.ok(shader.fragmentShader.includes(`roughnessFactor = mix(${REAL_COVERS.kerb.dry.toFixed(3)}, ${REAL_COVERS.kerb.wet.toFixed(3)}, cFilm);`));
-  assert.ok(shader.fragmentShader.includes('soraRealGroundGloss = (1. - roughnessFactor) * cUp;'));
+  // (Round 27, seventh pass: a wet joint's groove takes most of the film's mirror away.)
+  assert.ok(shader.fragmentShader.includes('soraRealGroundGloss = (1. - roughnessFactor) * cUp * (1. - .75 * soraRealCoverGroove);'));
   assert.ok(material.customProgramCacheKey().includes('sora-real-cover-kerb'));
   for (const cover of Object.values(REAL_COVERS)) {
     assert.ok(cover.wet < cover.dry, `${cover.key}: a film is smoother than the dry surface`);
