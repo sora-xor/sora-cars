@@ -53,8 +53,12 @@ export function setRailBeam(rails: THREE.Mesh, steel: THREE.Material, beam: THRE
  * its roughness, road grime darkens the lower folds, and rain lays a film on the faces that look up and beads on the
  * rest, so a street lamp draws one narrow highlight along the upper fold. Writes the HDR alpha's `1 - gloss` (a rail
  * is a weak, thin reflector: at most .45). Needs the real ground uniforms (real/road-glsl.ts).
+ *
+ * `paint` (round 27): the shopping streets' pedestrian pipe rail (infrastructure.ts PedestrianRails), steel painted a
+ * pale cream: a satin dielectric, chipped to rust here and there, grimed low down, its upward faces filmed in rain.
  */
-export function decorateRealRail(material: THREE.MeshStandardMaterial): void {
+export function decorateRealRail(material: THREE.MeshStandardMaterial, finish: 'zinc' | 'paint' = 'zinc'): void {
+  const paint = finish === 'paint';
   const previous = material.onBeforeCompile, previousKey = material.customProgramCacheKey;
   const baseKey = previousKey === THREE.Material.prototype.customProgramCacheKey ? () => previous.toString() : () => previousKey.call(material);
   material.onBeforeCompile = function (shader, renderer) {
@@ -84,12 +88,19 @@ export function decorateRealRail(material: THREE.MeshStandardMaterial): void {
         // Weathered zinc: a dark grey (reflectance about .42), the white rust paler and matte. The beam's folds that face
         // down (the troughs under each ridge) see neither the sky nor the lamps: darker still.
         float rTrough = smoothstep(.1, .6, -rGeo.y);
+        ${paint ? /* glsl */ `
+        // Paint: chips worn through to rust where feet and bicycles knock it (cm spots, more of them low down).
+        float rChip = smoothstep(.8, .9, soraRGNoise(vec2(rW.x - rW.z, rW.y) * 23.) + .1 * rLow);
+        diffuseColor.rgb = mix(vec3(.6, .59, .53) * (.94 + .08 * rSpangle), vec3(.16, .09, .055), rChip) * (1. - .22 * rLow) * (1. - .3 * rTrough);
+        metalnessFactor = 0.;
+        float rDry = mix(.42 + .08 * rSpangle, .82, rChip);
+        float rWetRough = mix(mix(.24, .6, rChip), mix(.1, .5, rChip), rUp) + .05 * (rSpangle - .5);` : /* glsl */ `
         diffuseColor.rgb = vec3(.41, .425, .44) * (.88 + .16 * rSpangle) * mix(1., 1.3, rRust) * (1. - .25 * rLow) * (1. - .45 * rTrough);
         metalnessFactor = mix(.75, .3, rRust) * (1. - .25 * rLow);
         float rDry = mix(.3 + .1 * rSpangle, .72, rRust);
         // Wet: a film on the faces that look up, beads on the rest; both tighten the lamps' highlights, and the spangle
         // still varies them (the highlight breaks along the beam instead of one even stripe).
-        float rWetRough = mix(mix(.2, .45, rRust), mix(.08, .3, rRust), rUp) + .08 * (rSpangle - .5);
+        float rWetRough = mix(mix(.2, .45, rRust), mix(.08, .3, rRust), rUp) + .08 * (rSpangle - .5);`}
         roughnessFactor = mix(rDry, rWetRough, smoothstep(.3, .8, rWet));
         // The faces that look up mirror like the road; the beam's faces toward the road a little (PIPELINE's reflections
         // run on them too: the street's lights slide along the rail as the car passes).
@@ -97,7 +108,7 @@ export function decorateRealRail(material: THREE.MeshStandardMaterial): void {
       }
       #include <lights_physical_fragment>`);
   };
-  material.customProgramCacheKey = () => `${baseKey()}:sora-real-rail-v1`;
+  material.customProgramCacheKey = () => `${baseKey()}:sora-real-rail-${paint ? 'paint-' : ''}v1`;
   material.needsUpdate = true;
   decorateRealGloss(material, 'soraRailGloss');
 }

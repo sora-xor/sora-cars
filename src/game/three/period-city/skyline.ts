@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FarLand, type FarLandPlan } from './far-land';
 import { CityMeshBuilder } from './geometry';
 import { ARCADE_ROADS, arcadeFramePoint } from '../../arcade-geography';
-import { hashInts, seeded } from './layout';
+import { hashInts, seeded, type PeriodCityCourse, type PeriodRealTowers } from './layout';
 import { isRealPicture } from '../graphics';
 import { realCity, realSkyline, realSkylineAir } from '../real/city';
 
@@ -226,6 +226,8 @@ export interface PeriodDistant {
   readonly hideWithin?: number;
   /** The ground itself out to the horizon (far-land.ts), drawn instead of a far object. */
   readonly land?: FarLandPlan;
+  /** Its group's name (round 27: the real picture's far office towers, 'real-city-towers'). */
+  readonly name?: string;
 }
 /** A far mountain at its real summit round an Arcade road: latitude, longitude and height above the sea, placed in the
  * course's frame (arcade-geography.ts `arcadeFramePoint`: ahead along the start line's heading, and to its left), its
@@ -287,6 +289,108 @@ const LANDMARKS: readonly Landmark[] = [
   { lat: 35.36060, lon: 138.72740, build: mountain(3776, 15000, .64, '#4a5684', '#eceaf2') },
 ];
 
+/**
+ * Round 27 (CITY), the real picture's far street: one of the anonymous office towers of 1986 that stood behind the
+ * frontage blocks (ten to twenty-odd floors past the 31 m limit's end), for the towers receding into the rain at the end
+ * of a long street (the target). A slab with its plant room on top; at night each floor a row of lit window bays (3.2 m
+ * of glass between 0.6 m piers, so it reads as windows and not as stripes, the piers over a pixel at 520 m), a block's
+ * share of them lit in runs as the near blocks' late rooms (b.lateRooms), in warm and cool tubes; a lit rooftop sign on
+ * some; two small red aviation lights on the roof's corners.
+ */
+function cityTower(w: number, d: number, storeys: number, paint: THREE.Color, crown: number, sign: THREE.Color | null) {
+  return (b: Builder, random: Random) => {
+    const ground = 6, storey = 3.8, h = ground + storey * (storeys - 1);
+    b.colour.copy(paint); b.front('wall', -w / 2, w / 2, 0, h, -d / 2, -1); b.front('wall', -w / 2, w / 2, 0, h, d / 2, 1);
+    b.colour.copy(paint).multiplyScalar(.8); b.side('wall', -w / 2, -d / 2, d / 2, 0, h, -1); b.side('wall', w / 2, -d / 2, d / 2, 0, h, 1);
+    b.colour.copy(paint).multiplyScalar(.6); b.flat('wall', -w / 2, w / 2, -d / 2, d / 2, h);
+    // The plant room (larger on some), on the roof.
+    const pw = w * (.3 + .25 * crown), pd = d * .5, ph = 4 + 3 * crown;
+    b.colour.copy(paint).multiplyScalar(.7); b.box('wall', -pw / 2, pw / 2, h, h + ph, -pd / 2, pd / 2);
+    const share = b.lateRooms ? b.lateRooms[0] + (b.lateRooms[1] - b.lateRooms[0]) * random() : .45 + .3 * random();
+    const warm = new THREE.Color(1, .7, .4).multiplyScalar(2.2), cool = new THREE.Color(.78, .84, 1).multiplyScalar(1.9);
+    const bay = 3.8, glass = 3.2;
+    for (let f = 1, y = ground; f < storeys; f++, y += storey) for (let face = 0; face < 4; face++) {
+      if (random() >= share) continue;
+      const span = face < 2 ? w : d, bays = Math.floor((span - 1) / bay), run = Math.max(1, Math.round(bays * (.4 + .6 * random())));
+      const first = Math.floor(random() * (bays - run + 1)), x0 = -bays * bay / 2;
+      b.colour.copy(random() < .55 ? warm : cool).multiplyScalar(.75 + .35 * random());
+      for (let i = first; i < first + run; i++) {
+        const a = x0 + i * bay + (bay - glass) / 2, c = a + glass, y0 = y + .9, y1 = y + 2.9;
+        if (face === 0) b.front('lamp', a, c, y0, y1, -d / 2 - .3, -1);
+        else if (face === 1) b.front('lamp', a, c, y0, y1, d / 2 + .3, 1);
+        else b.side('lamp', face === 2 ? -w / 2 - .3 : w / 2 + .3, a, c, y0, y1, face === 2 ? -1 : 1);
+      }
+    }
+    if (sign) {
+      // A lit name board on the roof's street edge (the frame dark, the face lit).
+      const sw = Math.min(w * .6, 18), sh = sw * .22;
+      b.colour.set('#2a2a2c'); b.box('wall', -sw / 2 - .4, sw / 2 + .4, h, h + sh + .6, -d / 2 + 1, -d / 2 + 1.6);
+      b.colour.copy(sign); b.front('lamp', -sw / 2, sw / 2, h + .4, h + .4 + sh, -d / 2 + .9, -1);
+    }
+    b.colour.setRGB(4, .3, .2);
+    for (const [x, z] of [[-w / 2 + .8, -d / 2 + .8], [w / 2 - .8, d / 2 - .8]] as const) b.box('lamp', x - .6, x + .6, h + ph, h + ph + 1.2, z - .6, z + .6);
+  };
+}
+const TOWER_PAINTS = ['#8a8680', '#6e6c6a', '#9a9284', '#5a5856', '#7a746a', '#a8a49a', '#4e5054'].map(c => new THREE.Color(c));
+const TOWER_SIGNS = [new THREE.Color(2.4, .5, .4), new THREE.Color(2.2, 2.2, 2), new THREE.Color(.6, 1.2, 2.4), new THREE.Color(2.4, 1.6, .4)];
+
+/**
+ * Round 27 (CITY), the real picture: clusters of far office towers round a circuit's outside (never inside the loop: there
+ * Tokyo keeps the Palace and its moats), each cluster one far object (one draw for its walls, one for its lights), every
+ * tower in it at least `near` metres from the road, so the near city's blocks stand in front of it and it never stands on
+ * the road. Placed by the course's own hash: the same towers every run.
+ */
+export function realCityTowers(course: PeriodCityCourse, plan: PeriodRealTowers): PeriodDistant[] {
+  const poses = course.poses;
+  if (!course.circuit || poses.length < 8) return [];
+  const step = Math.max(1, Math.floor(poses.length / 400)), ring = poses.filter((_, i) => i % step === 0);
+  const inside = (x: number, z: number) => {
+    let odd = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const a = ring[i]!, c = ring[j]!;
+      if ((a.z > z) !== (c.z > z) && x < (c.x - a.x) * (z - a.z) / (c.z - a.z) + a.x) odd = !odd;
+    }
+    return odd;
+  };
+  const nearest = (x: number, z: number) => {
+    let best = Infinity, y = 10;
+    for (const pose of ring) { const d = Math.hypot(pose.x - x, pose.z - z); if (d < best) { best = d; y = pose.y; } }
+    return { distance: best, y };
+  };
+  const random = seeded(hashInts(Math.round(course.length), poses.length, 2727));
+  const items: PeriodDistant[] = [], placed: { x: number; z: number }[] = [];
+  for (let k = 0, tries = 0; k < plan.clusters && tries < plan.clusters * 20; tries++) {
+    // A centre outward from a point of the course (to its left, (cos h, -sin h), or right), `near` to `far` metres out.
+    const pose = poses[Math.floor(random() * poses.length)]!;
+    const out = random() < .5 ? 1 : -1, reach = plan.near + 60 + (plan.far - plan.near - 60) * random();
+    const cx = pose.x + Math.cos(pose.heading) * out * reach, cz = pose.z - Math.sin(pose.heading) * out * reach;
+    if (inside(cx, cz)) continue;
+    const towers: { x: number; z: number; yaw: number; w: number; d: number; storeys: number; paint: THREE.Color; crown: number; sign: THREE.Color | null }[] = [];
+    const count = plan.perCluster[0] + Math.floor(random() * (plan.perCluster[1] - plan.perCluster[0] + 1)), yaw = random() * Math.PI;
+    for (let t = 0, attempts = 0; t < count && attempts < 40; attempts++) {
+      const x = cx + (random() - .5) * 220, z = cz + (random() - .5) * 220;
+      const w = 26 + random() * 26, d = 18 + random() * 16;
+      if (inside(x, z) || nearest(x, z).distance < plan.near + w / 2) continue;
+      if (placed.some(o => Math.hypot(o.x - x, o.z - z) < 58)) continue;
+      placed.push({ x, z }); t++;
+      const storeys = Math.round(plan.storeys[0] + (plan.storeys[1] - plan.storeys[0]) * random() ** 1.4);
+      towers.push({ x, z, yaw: yaw + (random() < .3 ? Math.PI / 2 : 0) + (random() - .5) * .2, w, d, storeys,
+        paint: TOWER_PAINTS[Math.floor(random() * TOWER_PAINTS.length)]!, crown: random(), sign: random() < .35 ? TOWER_SIGNS[Math.floor(random() * TOWER_SIGNS.length)]! : null });
+    }
+    if (!towers.length) continue;
+    k++;
+    const ground = nearest(cx, cz).y;
+    items.push({ x: cx, z: cz, y: ground, name: 'real-city-towers', build: (b, r) => {
+      for (const tower of towers) {
+        b.frame(tower.x - cx, 0, tower.z - cz, tower.yaw);
+        cityTower(tower.w, tower.d, tower.storeys, tower.paint, tower.crown, tower.sign)(b, r);
+      }
+      b.frame(0, 0, 0, 0);
+    } });
+  }
+  return items;
+}
+
 /** Round twenty: 1 holds the far towers near the night's violet through the twilight (0: they lightened from daylight .2). */
 export const skylineTwilight = { value: 1 };
 /** Round twenty: the far towers' lights (lit floor bands, aviation lights, Tokyo Tower's bulbs) from the twilight on, x their
@@ -326,6 +430,7 @@ export class PeriodSkyline {
       b.frame(0, 0, 0, 0);
       item.build(b, seeded(hashInts(index, 1986)));
       const mesh = new THREE.Group();
+      if (item.name) mesh.name = item.name;
       for (const [key, geometry] of b.finish()) {
         const part = new THREE.Mesh(geometry, key === 'lamp' ? this.lights : this.silhouette);
         mesh.add(part);

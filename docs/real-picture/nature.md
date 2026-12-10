@@ -54,6 +54,11 @@ level and material).
 - **Planters**: concrete kerb boxes (Poly Haven `concrete_pavement_03`) with soil (`forest_ground_04`) and a clipped
   azalea / box hedge block (flat top, clad sides, about 60 cm high), wet in the rain.
 
+Round 27: dry leaves are rough (.88; needles .84, petals .62 as before): at .62 the sky's sheen on the upturned cards
+washed Irohazaka's crimson and orange maples to a pale, dusty pink. Wet leaves still take their film (`natureWet`). The
+autumn maples (the mountain atlas's maple row, `NATURE_MAPLES`) keep their photographs' colour (`mapleColour` 1), the
+other leaves `leafColour` .78 as before.
+
 ## Flowering trees (`createRealFloweringTree`)
 
 `world.ts`'s cherry pool (Chidorigafuchi's moat curb, Nikko's Sakura Pass, the momiji routes' maple rows) draws real
@@ -100,18 +105,43 @@ bark as an `InstancedMesh` sharing the leaves' instance matrices. The roadside w
 rows) use the same trees. In the real picture the old capitals' momiji hills (Nara's forest slopes) are planted with the
 forest mass too, past their own roadside maples (no verge band, `verge: false`) and at half the density
 (`density: .5`), so the hill behind the maples reads as a wooded slope; the pixel and clean pictures plant as before.
+Round 27: Irohazaka's momiji slopes (style 2) are planted the same way, at a third of the density (`density: .35`) and
+with half of each band's sugi turned broadleaf (`sugi: .5`, the same trees in the same places), so the ridges between the
+hairpins carry dark cedar spires among red and orange maples where the litter slope stood bare against the sky
+(`output/r27/nature/sheet-irohazaka-forest.png`). The gain is modest: the verge maples hide most of it, and the open
+ground between the legs still reads brown where the repaints paint a red carpet under dense crowns. A photographed
+canopy laid over the switchback hillside past 30 m from the road was tried and dropped: seen at the road's grazing angle
+it smeared into a red field rather than crowns.
 
-A sugi's crown (critique 2 C5: see-through, card-edged conifers at tokyo:1:0.9 and on Nara's hill) has an opaque core
-inside its sprays: a closed spindle (8, 5 and 4 rings of 9, 6 and 5 sides at the three levels) from a fifth of the way
-up the crown (its lowest whorls stay open) to the spire's foot, a third of the whorls' reach across and drawn to a point
-at both ends, from an opaque window of the sugi photograph, in the crown's inner shade (.36 at its foot to .48 up the
-spindle), its vertices' radius, height, normal and shade jittered so it lights as a broken mass of needles. The sky
-shows through the crown's ragged edge and not its middle. (A first core at half the reach, from the crown's foot, showed
-below the lowest sprays as a smooth green lampshade and through the far levels' gaps as a solid spindle.) The core is
-last in the leaf geometry's index (`userData.coreFrom`), behind the sprays in front of it. The mountain atlas's tree
-cards fade out in the outer band of their cell (past 62% of the way to its border, along a line ragged by the
-photograph's own texel colour, the same texel in the colour and shadow passes; `cardEdge`), so a spray or cluster cut by
-its card's straight edge ends in a soft, broken silhouette.
+Round 27 rebuilt the sugi (`buildSugi`; it stood as a pole hung with strips of sprays, see-through, its card planes
+showing). A sugi is now 20 m: a straight, slightly swept trunk with a flared foot, its bark in long vertical strips
+(`tube`'s `fibre` repeats: three round the trunk, one every 4.2 m up it) and a few dead stubs below the crown, and a
+full conical crown from 30-36% of the height to the spire (`sugiCrownRadius`: widest just above its foot, 2.4-2.85 m,
+drawn in to a point). Branches on the golden angle every 25 cm of crown carry a drooping tuft at their tip: two cards
+crossed about the branch (each a little off the tuft's axis, so their crossing shows no straight line), a tier card
+tilted over them on the nearest level, and a second, darker tuft half way along the longer branches. A tuft card's
+corner normals point out of a sphere round the tuft's heart (`tuftCard`), so a tuft lights as a mound, not a plane.
+Inside the tufts is the core (`sugiCore`): a closed spindle at .64 of the crown's radius from a seventh of the way up the
+crown to the spire's foot, stepped in 90 cm skirts, jittered in radius, height, normal and shade, in the crown's inner
+shade; its dense needle patch is nine tenths covered, so close up its edge is needles, not a wall. The sky shows past
+the tufts' ragged ends and never through the crown's middle. The core is last in the leaf geometry's index
+(`userData.coreFrom`). Coarser levels keep every branch's tuft (its randoms are drawn at every level) at 1.22 and 1.6
+times the size, without the tier cards, mid tufts and branch tubes, so the outline does not change between levels.
+
+The tufts are cut from a conifer atlas of their own (`public/assets/r27/nature/conifer-leaves-color.webp`, normal map
+`conifer-leaves-normal.webp`, 2048 square, 4 x 4 cells; built by `scripts/build-r27-nature-conifer.mjs` from the r26
+sugi spray photographs, read only): row 0 four hanging tufts (an arch of sprays rising from the heart behind a fringe
+of sprays hanging from it, their stems fading out), row 1 two wide tiers, the spire and the dense patch; rows 2 and 3
+pine needle pads, round brushes and a pine patch (procedural needles) for the pines. Its cutoffs per mip
+(`MIP_CUTOFF.conifer`) are `r26-nature-alpha-levels.mjs`'s. Needles are rougher than broad leaves (.84; wet .5, not .3),
+so a wet sugi at dawn does not turn silver. A conifer card seen within about 20 degrees of edge-on (a tuft's upright
+card from below) draws nothing in the colour pass (`EDGE_ON_GLSL`, from the face's screen-space normal; shadows keep the card), so a
+tuft seldom shows a streak of needles through it. The forest mass takes each template's own atlas (`realForestTemplates`
+gives the materials), so its sugi are the same trees.
+
+The mountain atlas's tree cards fade out in the outer band of their cell (past 62% of the way to its border, along a
+line ragged by the photograph's own texel colour, the same texel in the colour and shadow passes; `cardEdge`), so a
+spray or cluster cut by its card's straight edge ends in a soft, broken silhouette.
 
 ## Flora of the period city (`period-city/flora.ts`)
 
@@ -127,6 +157,17 @@ heads the crowns take, LIGHT's candela over the square of the distance, its lamp
 pool's 30 m reach, through the leaf's Lambert reflectance; a thin card takes light on either face), and the lamps'
 and shop fronts' bounce as the ground does (`world-gi.ts`): the moat's azaleas and the verge's grass catch the lamp
 above them and fall dark between lamps.
+
+Round 27: the castle moats' black pines (Tsuruga-jō, Nijō-jō, the palace's banks; `open-ground.ts` plants them) are
+the real picture's own pines too (`buildPine`, `floraTreeMeshes`; the painted pine was a crooked pole with a few flat
+card clusters). A 9 m pine: a crooked trunk of dark plated bark leaning out along +x as the painted one did and turning
+up at the top, seven to nine limbs from 30% of its height reaching out nearly level, each ending in a flat cloud pad
+(2-4 m across), the longer limbs a second pad along them, and a domed pad at the top. A pad (`pinePad`) is a
+flattened closed lens of the conifer atlas's dense pine patch (dark below), end-on needle brushes lying over its top and
+needle-pad cards round its rim facing out, every card lit against the pad's own flat ellipsoid: from the road the tiers
+read as the solid, flat-topped clouds of a pruned pine with sky between them. The levels keep the same limbs and pads
+(the nearest level's limb points at all three), the lens always .8 of the pad at its widest. 1,630 triangles near (486
+bark), 820 mid, 490 far; the flora draws the nearest level.
 
 ## Banks and distance (`terrain.ts`, `real/nature-terrain.ts`)
 
@@ -187,6 +228,13 @@ frees the old one's GPU context (`getRaceWorld`); a switch between the pixel and
 module-level material and template caches that the real picture changes (`periodCityMaterials`, the period city's
 flora templates and materials) are kept per picture.
 
+Round 27: the world counts the tree atlases still downloading (`realNatureTexturesLoading`) among the assets it waits for
+before it warms its shaders and captures the cars' reflections. With the new conifer atlas the switch proof at
+`irohazaka-1986:0:0.45` found a real world built after a switch 80 to 140 pixels off the rebuilt one, all on the red car's
+roof (its reflection captured before the sugi's atlas had arrived); with the wait the proof's failures are exactly the
+base build's (`output/r27/nature/switch-ready/` against `switch-base/`: the program counts of a fresh page's live drive and
+the city wall's and far lights' uniforms, none of them nature's).
+
 ## Live switches
 
 `window.__soraReal.configure('nature', { ... })`: `lampLeaves`, `lampGain`, `translucency`, `crownDark`, `spotShare`,
@@ -230,13 +278,39 @@ By the means, the trees moved -0.03 ms and the forest +0.15 ms. The forest's tem
 Triangles per street tree (bark + leaves): near 2-4k, mid 0.6-1k, far 150-250 (the authored broadleaf was ~71k at its
 nearest level).
 
+Round 27, measured on the M1 Ultra at 1920x1080 (`real-picture-perf.mjs` under the capture lock, every mesh named
+sugi hidden in the b frames, GPU ms saved by hiding, 95% bootstrap interval; `output/r27/nature/perf/`):
+
+| Scene | Sugi before (old crown) | Sugi after (round 27) | Sugi triangles before / after |
+|---|---|---|---|
+| Nara `nara-1986:0:0.5`, 400 frames | 0.31 [-0.02, 0.80] | 0.62 [0.07, 1.06] | 0.05M / 0.09M |
+| Irohazaka `irohazaka-1986:0:0.97`, 160 frames | 0.36 [-0.24, 1.34] | 0.05 [-2.07, 1.34] | 0.10M / 0.15M |
+| Tokyo hero `tokyo:0:0.95` rain | (none in view) | -0.29 [-0.67, 0.16] | 0 / 0 |
+| Aizu `aizu-wakamatsu-1986:0:0.5`, 300 frames, the pines | (painted, in the flora batch) | 0.21 [-0.29, 0.41] | 0.06M, 26 draws |
+
+Irohazaka's forest mass (every mesh named `Forest mass` hidden in the b frames, 500 frames): at half density with all
+its sugi it cost 0.22 [-0.52, 0.69] at `irohazaka-1986:0:0.45` (0.30M triangles, 14 draws) and 0.60 [-0.39, 0.97] at
+`0:0.97`; at the committed third (`density: .35`, half the sugi) -0.58 [-1.64, 0.14] and 0.07 [-0.80, 0.89] (0.23M and
+0.05M triangles, 14 and 8 draws), inside the noise of a frame that wandered between 13 and 20 ms that hour.
+
+The whole hero frame (`tokyo:0:0.95`, rain 1, 400 frames, the base build's nature files swapped in and out of the same
+worktree, ABAB): base 24.38 and 16.17 ms, round 27 14.06 and 13.85 ms, with 322 draws and 1.21M triangles in all four
+runs. No sugi, pine or mountain maple stands in that view; the difference is the machine's drift between runs, not the
+change. The rough leaves and the maples' colour are uniform values (no draw, triangle or texture added).
+
+By the means the sugi cost about 0.3 ms more at Nara (the hill's forest mass and the flora cedars), inside the noise
+at Irohazaka; draws are unchanged (15 at Irohazaka, 13 at Nara). A sugi is 1.5k triangles near (804 bark, 422 tuft
+cards, 280 core), 390 mid and 210 far.
+
 ## Files
 
 `src/game/three/real/nature-trees.ts`, `nature-water.ts`, `nature-terrain.ts`, `nature-litter.ts`; hunks in `world.ts`,
 `forest-mass.ts`, `terrain.ts`, `tree-batch.ts`, `period-city/flora.ts`, `period-city/index.ts`,
 `period-city/materials.ts`, `period-city/open-ground.ts`. Assets: `public/assets/r26/nature/*.webp` (twelve files,
-4,043,772 bytes; `docs/art-prompts/r26-nature.json` "builds" names the command that remakes each). Scripts:
-`scripts/build-r26-nature-atlas.mjs`, `build-r26-nature-tile.mjs`, `r26-nature-alpha-levels.mjs`. Tests:
+4,043,772 bytes; `docs/art-prompts/r26-nature.json` "builds" names the command that remakes each) and, round 27,
+`public/assets/r27/nature/conifer-leaves-{color,normal}.webp` (`node scripts/build-r27-nature-conifer.mjs`). Scripts:
+`scripts/build-r26-nature-atlas.mjs`, `build-r26-nature-tile.mjs`, `r26-nature-alpha-levels.mjs`,
+`build-r27-nature-conifer.mjs`. Tests:
 `tests/real-picture-nature-trees.test.ts`, `tests/real-picture-nature-flora.test.ts`,
 `tests/real-picture-nature-flowering.test.ts`, `tests/real-picture-nature-litter.test.ts`,
 `tests/real-picture-nature-forest.test.ts`.

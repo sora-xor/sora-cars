@@ -179,6 +179,7 @@ test('round twenty-five forest: the world plants it on its wooded stretches and 
   // Round 26: in the real picture only, the old capitals' momiji hills too (Nara), past their own maple rows (no verge
   // band), at half the density; the pixel and clean pictures plant exactly as before.
   assert.ok(world.includes('this.forestMass.setCourse(this.periodCity.active && (course.style !== 2 && course.style !== 3 && !sceneFor(course) || realMomiji) && slope && wooded ?'));
-  assert.ok(world.includes("const realMomiji = isRealPicture() && course.style === 3 && sceneFor(course)?.trees?.kind === 'momiji';"));
-  assert.ok(world.includes("...(realMomiji ? { verge: false, density: .5 } : {}) } : null);"));
+  // Round 27: Irohazaka's momiji slopes too (style 2), at a third of the density with half their bands' sugi broadleaf.
+  assert.ok(world.includes("const realMomiji = isRealPicture() && (course.style === 3 || course.style === 2) && sceneFor(course)?.trees?.kind === 'momiji';"));
+  assert.ok(world.includes("...(realMomiji ? course.style === 2 ? { verge: false, density: .35, sugi: .5 } : { verge: false, density: .5 } : {}) } : null);"));
 });

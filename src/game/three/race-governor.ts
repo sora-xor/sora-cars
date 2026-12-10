@@ -129,6 +129,12 @@ export interface RaceGovernor extends FrameGovernor {
   begin(now: number, course: object | null, preparation: number, idle?: boolean): void;
   /** Just after the frame rendered: if the levels are cold (a preparation, a new picture size, just switched on), warm them. */
   warm(scene: THREE.Scene, camera: THREE.Camera): void;
+  /**
+   * A frame of the world drawn without the pixel-art pass (the clean picture; Codex review 3 #8): the steps are let go
+   * at once (the configured picture back), so a return starts at full quality and is judged afresh, as a new course
+   * is. A forced level stays. Leaving again changes nothing.
+   */
+  leave(): void;
 }
 
 /** The governor for one world's pixel-art pass, off unless switched on (frame-governor.ts). */
@@ -138,7 +144,7 @@ export function createRaceGovernor(pass: PixelArtPass): RaceGovernor {
   const governor = createFrameGovernor(steps, { enabled: getFrameGovernorEnabled() });
   /** The picture size the levels were last warmed at; null: cold. */
   let warmGrid: PixelArtGrid | null = null;
-  let course: object | null = null, preparation = NaN;
+  let course: object | null = null, preparation = NaN, away = false;
   // While on, the pass keeps a scene target for both sample counts: a step swaps targets and allocates nothing.
   const keepTargets = () => {
     const full = candidates.msaa.saved()?.sceneSamples ?? pass.options().sceneSamples;
@@ -159,11 +165,17 @@ export function createRaceGovernor(pass: PixelArtPass): RaceGovernor {
     restart: () => governor.restart(),
     state: () => governor.state(),
     begin(now, next, scene, idle = false) {
+      away = false;
       if (next !== course) { course = next; governor.restart(); warmGrid = null; }
       if (scene !== preparation) { preparation = scene; warmGrid = null; }
       tick(now);
       // An untimed frame leaves a gap in the timed ones: the clock cuts it out.
       if (!idle) governor.frame(now);
+    },
+    leave() {
+      if (away) return;
+      away = true;
+      governor.restart();
     },
     warm(scene, camera) {
       if (!governor.enabled || (warmGrid !== null && warmGrid === pass.grid())) return;

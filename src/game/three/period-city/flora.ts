@@ -676,8 +676,8 @@ export function floraMeshes(data: readonly number[]): THREE.BatchedMesh[] {
   return meshes;
 }
 
-const REAL_TREE_KINDS: ReadonlySet<number> = new Set([FLORA_KIND.maple, FLORA_KIND.cedar]);
-/** Round 26, the real picture only: the plantings' maples and cedars as its photographed trees (none in the others). */
+const REAL_TREE_KINDS: ReadonlySet<number> = new Set([FLORA_KIND.maple, FLORA_KIND.cedar, FLORA_KIND.pine]);
+/** Round 26, the real picture only: the plantings' maples, cedars and (round 27) black pines as its trees (none in the others). */
 export function floraTreeMeshes(data: readonly number[]): THREE.InstancedMesh[] {
   if (!isRealPicture()) return [];
   const trees: RealFloraTree[] = [];
@@ -692,7 +692,7 @@ export function floraTreeMeshes(data: readonly number[]): THREE.InstancedMesh[] 
  */
 function realFloraTree(data: readonly number[], o: number): RealFloraTree {
   const kind = data[o]!, r = data[o + 6]!, g = data[o + 7]!, seed = Math.abs(Math.floor(data[o + 9]!));
-  const species = kind === FLORA_KIND.cedar ? 'sugi' : g > r ? 'oak' : 'maple';
+  const species = kind === FLORA_KIND.cedar ? 'sugi' : kind === FLORA_KIND.pine ? 'pine' : g > r ? 'oak' : 'maple';
   const matrix = new THREE.Matrix4().compose(new THREE.Vector3(data[o + 1]!, data[o + 2]!, data[o + 3]!),
     new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), data[o + 4]!),
     new THREE.Vector3().setScalar(data[o + 5]! * REAL_FLORA_TREE_SCALE[species]!));
