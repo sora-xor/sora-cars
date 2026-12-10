@@ -179,6 +179,13 @@ export const CARS_DEFAULTS = {
    */
   bodyFloor: 1.2, bodyFloorMax: 3.5, despeckle: 1, lensHold: 1,
   /**
+   * Round 27: at night a dark paint (black, midnight blue: livery luminance under .1) catches the street lamps in one
+   * stepped line of cells where its body turns from its sides up to its top (the shoulder, the boot lid's and the
+   * bumper's edges; the roof's edge over the rear screen): this much warm display level added there (0 none). The rest
+   * of the paint is left as it is; .13 barely read on the black hibari (output/r27/cars/pass2/dark).
+   */
+  darkLine: .22,
+  /**
    * Round 27: a deep coloured paint's body lift at full night (deepLivery's share; its darker cells, never the ink),
    * faded in as the body tone. 1: none (the star-night blue read black under the sodium lamps). 2 keeps a navy and a
    * wine; 3 and more turned the blue's highlights grey-lavender (output/r27/cars/lineup/deep.png).
@@ -649,6 +656,8 @@ export function lensHeld(display: readonly [number, number, number], hold: numbe
 }
 /** Round 27: a race car farther than this from the camera (m) lends its slot to a parked car; nearer than LEND_NEAR it takes it back. */
 export const LEND_FAR = 260, LEND_NEAR = 220;
+/** Round 27: the street lamps' warm catch on a dark paint's line (cars.darkLine), relative to its level. */
+export const DARK_LINE_TINT = [1, .84, .6] as const;
 /** Round 27: the cool grey the rear screen's day sky takes (times the haze's luminance). */
 export const GLASS_SKY_TINT = [.84, .94, 1.1] as const;
 /** Round 27: a livery's linear luminance (the light level's reference: a white body reflects most, a red one little). */
@@ -698,6 +707,7 @@ uniform vec4 layerFloor;         // round 27 (cars.bodyFloor): x the level held 
 uniform float layerLevelExposure; // round 27: the exposure the light level is read under (the finish's)
 uniform float layerDespeckle;    // round 27: 1 by day (cars.despeckle), 0 at night
 uniform float layerLensHold;     // round 27: the lens's red hold by day (cars.lensHold x day)
+uniform vec4 layerDarkLine;      // round 27: rgb the display level a dark paint's lamp line adds (cars.darkLine x night), w 1 on
 layout(location = 0) out vec4 outColour;
 layout(location = 1) out vec4 outRadiance;
 layout(location = 2) out vec4 outDepth;
@@ -773,6 +783,12 @@ float layerWarmOf(int id) {
 float layerDeepOf(int id) {
   int slot = clamp(id - 1, 0, ${MAX_MOVERS - 1});
   vec4 v = layerDeep[slot / 4];
+  int k = slot - (slot / 4) * 4;
+  return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
+}
+float layerAlbedoOf(int id) {
+  int slot = clamp(id - 1, 0, ${MAX_MOVERS - 1});
+  vec4 v = layerAlbedo[slot / 4];
   int k = slot - (slot / 4) * 4;
   return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
 }
@@ -1042,6 +1058,24 @@ void main() {
       if (hit) radiance = max(radiance, layerRadiance(layerBeadLevel * (feature == 3 ? vec3(.92, .94, 1.) : vec3(.98, .95, .88))) * bodyLift);
     }
   }
+  if (id > 0 && kind == 1 && layerDarkLine.w > 0.) {
+    // Round 27 (cars.darkLine): a dark paint at night catches the street lamps in one stepped line of cells where its
+    // body turns up toward them. Its own unmarked painted cells only (the top contour already has linework's lit rim);
+    // the paint around them is left as it is.
+    float dark = 1. - smoothstep(.04, .1, layerAlbedoOf(id));
+    vec4 marked = texelFetch(marks, cell, 0);
+    if (dark > 0. && layerFeature(cell, id, kind, display) == 0 && marked.r <= .5 && marked.g <= .3 && marked.b <= .5) {
+      // Where the body turns from its sides up to its top (its normal passes 45 degrees up between this cell and the
+      // one below): a one-cell contour along the shoulder and the boot lid's edge; and the roof's edge over the screen.
+      vec3 n = texelFetch(normals, cell, 0).xyz;
+      ivec2 below = artClamp(cell - ivec2(0, 1));
+      bool ownBelow = artCarId(below) == id;
+      float edge = ownBelow && artCarKind(below) == 1 && n.y >= .45 && texelFetch(normals, below, 0).y < .45 ? 1.
+        : ownBelow && artCarKind(below) == 2 ? 1. : 0.;
+      edge *= smoothstep(.1, .4, n.y) * dark;
+      if (edge > 0.) radiance = max(radiance, layerRadiance(min(display + layerDarkLine.rgb * edge, vec3(1.))));
+    }
+  }
   outColour = vec4(radiance, 1.);
   outRadiance = vec4(lit, 1.);
   outDepth = vec4(depth, float(id), float(kind), 1.);
@@ -1130,7 +1164,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerPlateTint: { value: new THREE.Vector3(1, 1, 1) }, layerPaneTint: { value: new THREE.Vector3(1, 1, 1) },
     layerGlassSky: { value: new THREE.Vector4() },
     layerPoints: { value: levelPoints },
-    layerAlbedo: { value: slotVectors() }, layerFloor: { value: new THREE.Vector4() }, layerLevelExposure: { value: 1 }, layerDespeckle: { value: 0 }, layerLensHold: { value: 0 },
+    layerAlbedo: { value: slotVectors() }, layerFloor: { value: new THREE.Vector4() }, layerLevelExposure: { value: 1 }, layerDespeckle: { value: 0 }, layerLensHold: { value: 0 }, layerDarkLine: { value: new THREE.Vector4() },
     layerBody: { value: new THREE.Vector4(1, 1, 1, 1) },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: slotVectors() },
@@ -1455,6 +1489,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     exportUniforms.layerFloor.value.set(Math.max(0, options.bodyFloor), Math.max(1, options.bodyFloorMax), options.bodyFloor > 0 ? day : 0, 0);
     exportUniforms.layerDespeckle.value = options.despeckle > 0 && day > .5 ? 1 : 0;
     exportUniforms.layerLensHold.value = Math.max(0, options.lensHold) * day;
+    const line = Math.max(0, options.darkLine) * n;
+    exportUniforms.layerDarkLine.value.set(line * DARK_LINE_TINT[0], line * DARK_LINE_TINT[1], line * DARK_LINE_TINT[2], line > 0 ? 1 : 0);
     exportUniforms.layerBody.value.set(tone.body, tone.tint[0], tone.tint[1], tone.tint[2]);
     exportUniforms.layerDeepLift.value = tone.deep;
     exportUniforms.layerLampMirror.value = Math.max(0, options.lampMirror);

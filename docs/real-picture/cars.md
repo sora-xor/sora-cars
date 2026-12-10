@@ -242,6 +242,11 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   dropped or doubled), its foot on the grid. A figure therefore grows in the ladder's steps (about 1.4x) as the car
   nears it, as period sprite games did. `world.periodCity.people.wholeTexels`: 2 (default), 1 the foot snap only, 0 as
   round 26. Umbrella rims keep their light.
+- **Dark paints at night** (`darkLine` .22, export). A black or midnight-blue car (livery luminance under .1) catches
+  the street lamps in one warm line of cells where its body turns from its sides up to its top (the cell whose normal
+  passes 45 degrees up over the one below: the boot lid's and bumper's edges, the shoulder) and on the roof's edge over
+  the rear screen. Only those cells change; the drawn marks and the rest of the paint stay. The top contour already has
+  linework's lit rim. Faint by design: on the kakeru, whose edges the car stage already lights, it adds little.
 
 ## Options (`window.__soraReal.configure('cars', {...})`)
 

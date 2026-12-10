@@ -167,3 +167,22 @@ test('in the real picture a crisp street figure is drawn a texel to an art cell,
   assert.ok(level > 0 && scale > level);
   assert.ok(v.includes('if (spriteLook.z > .5 && spriteArt.x > 0. && spriteFoot.w > 0.) {'));
 });
+
+test('at night a dark paint catches the lamps in one warm stepped line where its body turns up; by day and on light paints none', async () => {
+  const { CARS_DEFAULTS, DARK_LINE_TINT, EXPORT_FRAGMENT, liveryAlbedo } = await import('../src/game/three/real/car-layer');
+  // Faint: a little warm display level, on black and midnight blue only (livery luminance under .1); white and red none.
+  assert.ok(CARS_DEFAULTS.darkLine > 0 && CARS_DEFAULTS.darkLine <= .3);
+  assert.ok(DARK_LINE_TINT[0] >= DARK_LINE_TINT[1] && DARK_LINE_TINT[1] >= DARK_LINE_TINT[2]);
+  assert.ok(liveryAlbedo('#22305a') < .04 && liveryAlbedo('#111111') < .04);
+  assert.ok(liveryAlbedo('#f2efe6') > .1 && liveryAlbedo('#c8102e') > .1);
+  assert.ok(EXPORT_FRAGMENT.includes('float dark = 1. - smoothstep(.04, .1, layerAlbedoOf(id));'));
+  // One cell: the first cell up whose normal passes 45 degrees, over the one below it (the grid's rows run up), the
+  // roof's edge over the screen; painted cells only, the drawn marks left; and nothing darker than the paint.
+  assert.ok(EXPORT_FRAGMENT.includes('ivec2 below = artClamp(cell - ivec2(0, 1));'));
+  assert.ok(EXPORT_FRAGMENT.includes('n.y >= .45 && texelFetch(normals, below, 0).y < .45'));
+  assert.ok(EXPORT_FRAGMENT.includes('layerFeature(cell, id, kind, display) == 0 && marked.r <= .5 && marked.g <= .3 && marked.b <= .5'));
+  assert.ok(EXPORT_FRAGMENT.includes('radiance = max(radiance, layerRadiance(min(display + layerDarkLine.rgb * edge, vec3(1.))));'));
+  // At night only (x night), off by day.
+  const source = readFileSync(new URL('../src/game/three/real/car-layer.ts', import.meta.url), 'utf8');
+  assert.ok(source.includes('const line = Math.max(0, options.darkLine) * n;'));
+});
