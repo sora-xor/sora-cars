@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { setPicture, type Picture } from '../src/game/three/graphics';
@@ -214,7 +215,7 @@ test('a real shop\'s pavement pool carries its trade\'s light colour; every othe
   };
   assert.ok(reds().every(r => Math.abs(r - .8) < 1e-6), 'no hue: the level alone, as before');
   assert.ok(reds(4).every(r => Math.abs(r - 8.8) < 1e-5), 'hue 4: the level in red\'s twos');
-  const fs = shopPoolMaterial({ value: 1 }).fragmentShader;
+  const fs = shopPoolMaterial({ value: 1 }, true).fragmentShader;
   assert.ok(fs.includes('float hue = floor(vPool.r * .5), level = vPool.r - hue * 2.;') && fs.includes('vec3 tint = hue < .5 ? cityPoolColour : cityPoolColour * poolHue(hue);'));
   assert.equal(POOL_HUES.length, 7);
 });
@@ -412,7 +413,7 @@ test('the real picture hangs the street\'s kit: fire stairs, roof kit, futons an
 
 test('on wet flags a shop\'s pool gives way to their mirror of the shop (ROAD\'s wetness), a faint remainder in its colour; dry pools and other pictures as before', () => {
   assert.equal(realOptionDefaults().city!.poolWet, .85);
-  const material = shopPoolMaterial({ value: 1 });
+  const material = shopPoolMaterial({ value: 1 }, true);
   assert.ok(material.fragmentShader.includes('* (1. - cityPoolWet)'));
   const wet = material.uniforms.cityPoolWet as { value: number }, was = realGroundUniforms.soraRealWet.value;
   try {
@@ -442,4 +443,25 @@ test('the dusk towns glow: timber washed warm by the eaves\' lamps, every shop o
   assert.deepEqual(vec4(glass, 'rcOpt12'), [defaults.eaveWash, defaults.shopsOpen, defaults.dayCurtains, defaults.latticeGlow]);
   configureReal('city', { eaveWash: 0 });
   try { assert.equal(vec4(wall, 'rcOpt12')[0], 0); } finally { configureReal('city', { eaveWash: defaults.eaveWash }); }
+});
+
+// Round 27 (CITY, fourth pass): the review's three findings, then the street's 1986 signs and clutter, and a frontage
+// for Tokyo's dawn.
+
+test('the pixel and clean pictures\' shop pools are the material as it stood before round 27 (its program byte for byte); the real one has its own', () => {
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const night = { value: 0 }, old = shopPoolMaterial(night), real = shopPoolMaterial(night, true);
+  // The hashes of c69e000's program text (period-city/shop-light.ts, shopPoolMaterial's two template literals).
+  assert.equal(sha(old.vertexShader), 'd843e54302c6557bc2458f76e1daa2fae9f945e1bcb3d357146dd500142cd73f');
+  assert.equal(sha(old.fragmentShader), 'ad168e7b8187a54acb815b4bbf08a320e1880960000dedb9b20d82b57553ff6a');
+  assert.deepEqual(Object.keys(old.uniforms), ['cityNight', 'cityShopPool', 'cityPoolColour']);
+  assert.equal(old.customProgramCacheKey, THREE.Material.prototype.customProgramCacheKey, 'three\'s own cache key');
+  assert.ok(real.fragmentShader.includes('poolHue(hue)') && 'cityPoolWet' in real.uniforms);
+  assert.equal(real.customProgramCacheKey(), 'period-city-shop-pools-real');
+  assert.equal(real.vertexShader, old.vertexShader);
+  // A pool with no trade's colour (every pool of the other pictures) keeps its level in red, whatever the level.
+  const b = new CityMeshBuilder(0, 0); b.frame(0, 0, 0, 0);
+  shopPool(b, -2, 2, 3.4, -.02, 2.4);
+  const colour = b.finish().get('pool')!.getAttribute('color');
+  assert.ok(Array.from({ length: colour.count }, (_, i) => colour.getX(i)).every(r => Math.abs(r - 2.4) < 1e-6));
 });
