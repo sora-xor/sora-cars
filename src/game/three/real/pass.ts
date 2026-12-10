@@ -10,6 +10,7 @@ import { realGroundSlope } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
 import { createFrameTimer } from './frame-timer';
 import { createBoxedSignature, createStaticShadowCache, isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticShadowFrames } from './shadows';
+import { realThinWire } from './thin-wires';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
 import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, shadowUnlit } from './pass-math';
@@ -622,6 +623,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     world.scissor.set(0, 0, worldWidth, worldHeight);
     world.scissorTest = worldWidth < world.width || worldHeight < world.height;
     worldSize.set(worldWidth, worldHeight);
+    realThinWire.height.value = worldHeight;
     projection.set(camera.projectionMatrix.elements[10]!, camera.projectionMatrix.elements[14]!);
     // Preparation compiles every program, whatever the options and rung.
     const ssr = compiling || (pipelineOptions.ssr > 0 && rung.ssrSteps > 0);
