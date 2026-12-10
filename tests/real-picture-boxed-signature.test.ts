@@ -239,6 +239,62 @@ test('sixth pass: a batched mesh (the period city\'s flora) is placed by its own
   assert.ok(!signature.held.includes(flora));
 });
 
+test('final sweep: a batched mesh whose own sphere changes in place (the parked cars\' batches) is judged again', () => {
+  // Nara and arcade 0 (FRAME's final sweep): CARS' parked batches keep their matrix for life and write their bounds in
+  // place round the cars shown (parked-cars.ts `bound`). A fresh page judged them before a car was shown, kept that
+  // empty sphere, never held them back, and three drew them into the moving map every frame; a rebuilt world did not.
+  const s = street(), signature = createBoxedSignature();
+  const body = new THREE.BoxGeometry(1.6, 1.3, 4);
+  const batch = new THREE.BatchedMesh(3, body.getAttribute('position').count, body.index!.count, new THREE.MeshStandardMaterial());
+  const id = batch.addGeometry(body);
+  const m = new THREE.Matrix4(), one = new THREE.Sphere();
+  // Two spots beside the street, one 900 m off.
+  for (const [x, z] of [[6, 12], [6, 30], [900, 0]] as const) {
+    const slot = batch.addInstance(id);
+    batch.setMatrixAt(slot, m.makeTranslation(x, 0.65, z)); batch.setVisibleAt(slot, false);
+  }
+  batch.boundingBox = new THREE.Box3(); batch.boundingSphere = new THREE.Sphere();
+  const bound = () => {
+    const sphere = batch.boundingSphere!;
+    sphere.makeEmpty();
+    for (let slot = 0; slot < 3; slot++) {
+      if (!batch.getVisibleAt(slot)) continue;
+      batch.getMatrixAt(slot, m);
+      sphere.union(batch.getBoundingSphereAt(id, one)!.applyMatrix4(m));
+    }
+    batch.visible = !sphere.isEmpty();
+  };
+  bound();
+  batch.castShadow = true; batch.matrixAutoUpdate = false; markStaticCaster(batch);
+  s.scene.add(batch); batch.updateMatrixWorld();
+  const casters = [...s.casters, batch];
+  const elements = Array.from(batch.matrixWorld.elements);
+  const none = signature.settle(casters, s.scene, s.light);
+  assert.equal(none, signature.settle(s.casters, s.scene, s.light), 'no car shown: it adds nothing');
+  assert.equal(signature.settle(casters, s.scene, s.light), none);
+  assert.ok(!signature.held.includes(batch), 'no car shown (an empty sphere): not held back');
+  // A car arrives beside the street: the sphere changes in place, the matrix does not. The page stands still (the
+  // light's frame and the list are as they were), so only the every-frame read can find it.
+  batch.setVisibleAt(0, true); bound();
+  assert.deepEqual(Array.from(batch.matrixWorld.elements), elements);
+  const first = signature(casters, s.scene, s.light);
+  assert.notEqual(first, none, 'a car shown inside the box: the cached map is drawn again, on a standing page too');
+  assert.equal(signature.settle(casters, s.scene, s.light), first, 'the whole judgement before the map is drawn agrees');
+  assert.ok(signature.held.includes(batch), 'and the batch is held back from the moving map');
+  // A second car on a frame between judgements (the batch is near the box, so it is read every frame).
+  batch.setVisibleAt(1, true); bound();
+  const second = signature(casters, s.scene, s.light);
+  assert.notEqual(second, first, 'another car shown: the cached map is drawn again, on that frame');
+  assert.equal(signature(casters, s.scene, s.light), second, 'nothing changed: the same signature');
+  // The first car leaves the view: its shadow leaves the cached map.
+  batch.setVisibleAt(0, false); bound();
+  assert.notEqual(signature(casters, s.scene, s.light), second, 'a car hidden: the cached map is drawn again');
+  // Only the far car is shown: outside the box, it adds nothing and three culls it from the moving map.
+  batch.setVisibleAt(1, false); batch.setVisibleAt(2, true); bound();
+  assert.equal(signature.settle(casters, s.scene, s.light), none, 'the car far off: outside the box');
+  assert.ok(!signature.held.includes(batch), 'not held back');
+});
+
 test('sixth pass: the real pass holds back the boxed signature\'s list and judges every caster before it draws the cached map', () => {
   const pass = readFileSync(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
   assert.match(pass, /const staticCasters = boxedSignature\.held;/);

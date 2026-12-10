@@ -687,6 +687,8 @@ try {
   failed = true;
   console.log(JSON.stringify({ error: String(error.stack ?? error).slice(0, 800) }));
 } finally { await browser.close(); }
-if (cfg.mode !== 'mask') console.log(violations.length ? `FAIL: ${violations.length} violations\n${violations.join('\n')}` : 'PASS: no shader errors, unlinked programs or undrawn meshes'
+// A run that threw (a page that did not load, a timeout) proved nothing: it must not read as a pass.
+if (cfg.mode !== 'mask') console.log(violations.length ? `FAIL: ${violations.length} violations\n${violations.join('\n')}`
+  : failed ? 'FAIL: the run did not complete (the error is above); nothing was proved' : 'PASS: no shader errors, unlinked programs or undrawn meshes'
   + (cfg.mode === 'proof' ? `; draw calls and triangles equal to fresh loads, no program a fresh load does not hold${cfg.expect ? ` and program counts with --expect ${cfg.expect}` : ''}; switched worlds equal to rebuilt ones at threshold 12` : ''));
 if (failed || violations.length) process.exitCode = 1;

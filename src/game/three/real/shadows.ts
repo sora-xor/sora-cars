@@ -128,8 +128,13 @@ interface Kept {
   elements: ArrayLike<number>;
   /** Where it stood when placed: position, a fingerprint of its basis, a batch's matrices' version and count. */
   x: number; y: number; z: number; basis: number; version: number; count: number;
-  /** A plain caster's world bounding sphere and its share when inside the box. */
+  /** A plain caster's world bounding sphere (radius under 0: an empty one, outside every box) and its share when inside the box. */
   cx: number; cy: number; cz: number; r: number; hash: number;
+  /**
+   * A plain caster with a sphere of its own (THREE.BatchedMesh): that sphere as placed, in the caster's frame. Its owner
+   * may write it in place with the matrix unmoved (the parked cars' batches, round the cars shown), which is a move.
+   */
+  own: boolean; ox: number; oy: number; oz: number; or: number;
   /** A batch's instances: world centre x, y, z, radius and share, five numbers each (grown, never shrunk). */
   spheres: Float64Array | null;
   /** A batch's own world sphere as three culls it (its `boundingSphere`; radius -1 while it has none). */
@@ -195,6 +200,13 @@ export interface BoxedSignature {
  * judgement takes it in. A caster's world spheres and shares are kept until it moves (a batch's until its matrices or
  * count change); a moved frame places nothing again, it only tests the spheres against the new box. Nothing is
  * allocated a frame (a batch's sphere store grows with its count).
+ *
+ * Final sweep: a caster with a sphere of its own (THREE.BatchedMesh) is also moved when that sphere is written in place
+ * (CARS' parked batches keep their matrix for life and bound the cars shown), its share carries the sphere (other cars
+ * shown: the cached map is drawn again), an empty sphere is outside, and such casters are read every frame wherever they
+ * stand (a few dozen: the flora's and the parked cars' batches). Before, a fresh page that judged a parked batch before
+ * its cars were shown kept the empty sphere, never held it back, and drew it into the moving map every frame, which a
+ * rebuilt world did not (the switch proof at Nara and arcade 0).
  */
 export function createBoxedSignature(): BoxedSignature {
   const frameKey: number[] = [], lastKey: number[] = [];
@@ -221,8 +233,12 @@ export function createBoxedSignature(): BoxedSignature {
   /** Whether a caster stands elsewhere than where it was placed (a batch also: refilled). */
   const moved = (k: Kept): boolean => {
     const e = k.elements, batch = k.batch;
-    return k.x !== e[12] || k.y !== e[13] || k.z !== e[14] || k.basis !== basisOf(e)
-      || (batch !== null && (k.version !== batch.instanceMatrix.version || k.count !== batch.count));
+    if (k.x !== e[12] || k.y !== e[13] || k.z !== e[14] || k.basis !== basisOf(e)
+      || (batch !== null && (k.version !== batch.instanceMatrix.version || k.count !== batch.count))) return true;
+    if (!k.own) return false;
+    // Its own sphere written in place, or dropped to be measured again (four numbers read).
+    const s = (k.object as THREE.BatchedMesh).boundingSphere;
+    return s === null || s.radius !== k.or || s.center.x !== k.ox || s.center.y !== k.oy || s.center.z !== k.oz;
   };
   /** Places a caster: its world sphere and share (a batch's, each instance's). */
   const place = (k: Kept): void => {
@@ -241,6 +257,13 @@ export function createBoxedSignature(): BoxedSignature {
       k.cz = c.x * e[2]! + c.y * e[6]! + c.z * e[10]! + e[14]!;
       k.r = s.radius * Math.max(Math.hypot(e[0]!, e[1]!, e[2]!), Math.hypot(e[4]!, e[5]!, e[6]!), Math.hypot(e[8]!, e[9]!, e[10]!));
       k.hash = placeHash(object.id * 7 + 1, e, 0);
+      k.own = own?.boundingSphere != null;
+      if (k.own) {
+        // What it draws changed with its sphere (other cars shown): its share changes too, so the cached map is drawn again.
+        k.ox = c.x; k.oy = c.y; k.oz = c.z; k.or = s.radius;
+        const h = (k.hash * 31 + Math.round(c.x * 64) * 3 + Math.round(c.y * 64) * 5 + Math.round(c.z * 64) * 7 + Math.round(s.radius * 64) * 11) % MODULUS;
+        k.hash = (h + MODULUS) % MODULUS;
+      }
       return;
     }
     const count = batch.count, a = batch.instanceMatrix.array as ArrayLike<number>;
@@ -267,7 +290,8 @@ export function createBoxedSignature(): BoxedSignature {
   const judge = (k: Kept): void => {
     k.frame = frameVersion;
     if (k.batch === null) {
-      const at = reach(k.cx, k.cy, k.cz, k.r);
+      // An empty sphere (a batch showing nothing: three culls it wherever its centre lies) is outside.
+      const at = k.r < 0 ? OUTSIDE : reach(k.cx, k.cy, k.cz, k.r);
       k.share = at === INSIDE ? k.hash : 0; k.near = at !== OUTSIDE;
       return;
     }
@@ -313,7 +337,8 @@ export function createBoxedSignature(): BoxedSignature {
         if (!k) {
           const batch = (object as THREE.InstancedMesh).isInstancedMesh ? object as THREE.InstancedMesh : null;
           k = { object, batch, elements: object.matrixWorld.elements, x: NaN, y: 0, z: 0, basis: 0, version: 0, count: 0, cx: 0, cy: 0, cz: 0,
-            r: 0, hash: 0, spheres: null, bx: 0, by: 0, bz: 0, br: -1, frame: -1, share: 0, near: false, culled: true, drawn: true };
+            r: 0, hash: 0, own: false, ox: 0, oy: 0, oz: 0, or: 0, spheres: null, bx: 0, by: 0, bz: 0, br: -1, frame: -1, share: 0, near: false, culled: true,
+            drawn: true };
           kept.set(object, k);
         }
         records[i] = k;
@@ -326,9 +351,11 @@ export function createBoxedSignature(): BoxedSignature {
       if (!k) continue;
       if (moved(k)) place(k);
       if (k.frame !== frameVersion) judge(k);
-      if (k.near || (k.drawn && !k.culled)) {
+      // Read every frame: what is near, what is never culled, and what may change its own sphere where it stands (a page
+      // standing still has no other judgement to find a parked car shown since the last one).
+      if (k.near || k.own || (k.drawn && !k.culled)) {
         watched[n++] = k;
-        if (k.drawn) held[h++] = k.object;
+        if (k.drawn && (k.near || !k.culled)) held[h++] = k.object;
       }
       if (k.share !== 0 && k.object.castShadow && shown(k.object, scene)) hash = (hash + k.share) % MODULUS;
     }
