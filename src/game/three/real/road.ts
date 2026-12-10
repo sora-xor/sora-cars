@@ -195,6 +195,8 @@ const CROSSING_BUCKET = 16;
 const crossingUniforms = {
   soraRealCrossings: { value: new THREE.DataTexture(new Float32Array([-1e6]), 1, 1, THREE.RedFormat, THREE.FloatType) as THREE.DataTexture },
   soraRealCrossingBuckets: { value: 0 },
+  /** 1 on a one-way course (realRoadOneWay): two lanes one way, a white lane line down the middle, no centre line. */
+  soraRealOneWay: { value: 0 },
 };
 crossingUniforms.soraRealCrossings.value.needsUpdate = true;
 
@@ -202,11 +204,22 @@ crossingUniforms.soraRealCrossings.value.needsUpdate = true;
 export const CROSSING_DIAMONDS = [30, 50] as const, DIAMOND_HALF = [.75, 2.5] as const;
 
 /**
+ * The routes painted one way in 1986. The Second Irohazaka (第二いろは坂, Umagaeshi to Akechidaira) was built as the
+ * climb's uphill road and has run one way uphill, two lanes, since it opened in 1965, when the old road became the First
+ * Irohazaka, downhill (the stretch beyond Akechidaira to the lake stayed two-way until 2019; the course ends at
+ * Akechidaira). Its 1986 lane paint is not documented that we found; we paint the standard two-lane one-way layout:
+ * white edge lines and a white dashed lane line (車線境界線, 5 m on 5 m off), no yellow centre line.
+ */
+const ONE_WAY_ROUTES: ReadonlySet<string> = new Set(['irohazaka-1986']);
+export function realRoadOneWay(route: string | undefined): boolean { return route !== undefined && ONE_WAY_ROUTES.has(route); }
+
+/**
  * The course's ladder crossings (梯子型, as Japan painted them before 1992) and their stop lines, by progress (m).
  * Row 0 of the table: per 16 m of the course, the crossing painted there; row 1: the crossing whose diamond marks
- * (横断歩道あり, 30 and 50 m before it on each approach) lie there.
+ * (横断歩道あり, 30 and 50 m before it on each approach) lie there. route: the street route's id (realRoadOneWay).
  */
-export function setRealRoadCrossings(crossings: readonly number[]): void {
+export function setRealRoadCrossings(crossings: readonly number[], route?: string): void {
+  crossingUniforms.soraRealOneWay.value = realRoadOneWay(route) ? 1 : 0;
   const valid = crossings.filter(p => Number.isFinite(p) && p > -1e5);
   const reach = CROSSING_DIAMONDS[1] + DIAMOND_HALF[1] + 6;
   const buckets = Math.max(1, Math.min(8192, Math.ceil((Math.max(0, ...valid) + reach) / CROSSING_BUCKET) + 1));
@@ -275,6 +288,7 @@ else if (soraRealDebugGloss > 1.5) gl_FragColor.rgb = .3 * soraRealDebugBands;`;
 const ASPHALT_FRAGMENT = /* glsl */ `
 uniform highp sampler2D soraRealCrossings;
 uniform float soraRealCrossingBuckets;
+uniform float soraRealOneWay;
 uniform sampler2D soraRealManhole;
 uniform sampler2D soraRealGrate;
 /** Coverage of the band [a, b] by a pixel centred at x, f wide (box filter). */
@@ -432,8 +446,9 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // The footprint as two vectors (a pixel across, a pixel down; world XZ) for the rain rings' own filter.
       vec2 sFx2 = dFdx(sW.xz), sFz2 = dFdy(sW.xz);
       float sHalf = soraRealRoad.z, sAcross = abs(soraRealRoad.x), sAlong = soraRealRoad.y;
-      // Two lanes a side (as the paint): the centre line at .08 m, the divider at .48 of the half width.
-      float sLane1 = .5 * (.08 + .48 * sHalf), sLane2 = .5 * (.48 + .945) * sHalf;
+      // Two lanes a side (as the paint): the centre line at .08 m, the divider at .48 of the half width; one way, one
+      // lane a side of the lane line down the middle.
+      float sLane1 = mix(.5 * (.08 + .48 * sHalf), .4725 * sHalf, soraRealOneWay), sLane2 = mix(.5 * (.48 + .945) * sHalf, .4725 * sHalf, soraRealOneWay);
       float sFromLane = min(abs(sAcross - sLane1), abs(sAcross - sLane2));
       float sRutQ = (sFromLane - .82) / .3, sOilQ = sFromLane / .38;
       float sRut = exp(-sRutQ * sRutQ);
@@ -562,8 +577,9 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       sAlbedo = mix(sAlbedo, vec3(.03, .03, .032), sTar);
       sDry = mix(sDry, .38, sTar);
       float sEdgeLine = soraRealBand(sAcross, .945 * sHalf - .075, .945 * sHalf + .075, sFx);
-      float sDivider = soraRealBand(sAcross, .48 * sHalf - .075, .48 * sHalf + .075, sFx) * soraRealDash(sAlong / 10., sFy / 10.);
-      float sCentre = soraRealBand(sAcross, .07, .19, sFx);
+      float sDividerAt = mix(.48 * sHalf, 0., soraRealOneWay);
+      float sDivider = soraRealBand(sAcross, sDividerAt - .075, sDividerAt + .075, sFx) * soraRealDash(sAlong / 10., sFy / 10.);
+      float sCentre = soraRealBand(sAcross, .07, .19, sFx) * (1. - soraRealOneWay);
       // Crossings: ladder bars along the traffic (.45 m every .9 m), rails across their ends, stop lines either side.
       float sZebra = 0., sClear = 0.;
       int sBucket = int(floor(sAlong / 16.));

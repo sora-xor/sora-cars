@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
+import { readFileSync } from 'node:fs';
 
 /**
  * Round 27 ROAD: the soaked film's pockets, run in WebGL2 (headless Chromium) through ROAD's own GLSL
@@ -166,4 +167,35 @@ test('a wet manhole cover and drain grate go dark with the road and sit in it (s
   assert.ok(/float sCollar = .+sR\)/.test(f) && f.includes('sAlbedo *= 1. - .3 * sCollar;'));
   // The cover's recesses take the film's lobe (only its studs and rim count as dry metal).
   assert.ok(f.includes('sMarked = max(sMarked, sIn * .6 * sRaised);'));
+});
+
+test('the Second Irohazaka is painted one way uphill in the real picture: two lanes, a white lane line, no centre line', async () => {
+  const { decorateRealAsphalt, realRoadOneWay, setRealRoadCrossings } = await import('../src/game/three/real/road');
+  const { decorateRoadFinish } = await import('../src/game/three/road-finish');
+  assert.equal(realRoadOneWay('irohazaka-1986'), true);
+  for (const route of ['tokyo-1986', 'kyoto-1986', 'nara-1986', 'aizu-wakamatsu-1986', 'yokohama-delivery-1986', undefined])
+    assert.equal(realRoadOneWay(route), false, String(route));
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const oneWay = shader.uniforms.soraRealOneWay!;
+  // Each course build sets it from its route, so the next course never keeps the last one's paint.
+  setRealRoadCrossings([], 'irohazaka-1986');
+  assert.equal(oneWay.value, 1);
+  setRealRoadCrossings([120], 'tokyo-1986');
+  assert.equal(oneWay.value, 0);
+  setRealRoadCrossings([], 'irohazaka-1986');
+  setRealRoadCrossings([]);
+  assert.equal(oneWay.value, 0, 'an arcade course (no route) is two-way');
+  // One way: the yellow centre line goes, the dashed divider moves to the middle, the wheel tracks follow the two lanes.
+  const f = shader.fragmentShader;
+  assert.ok(f.includes('float sCentre = soraRealBand(sAcross, .07, .19, sFx) * (1. - soraRealOneWay);'));
+  assert.ok(f.includes('float sDividerAt = mix(.48 * sHalf, 0., soraRealOneWay);'));
+  assert.ok(f.includes('.4725 * sHalf, soraRealOneWay)'));
+  // The world passes each street course's route id (an arcade course has none).
+  const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.ok(world.includes("setRealRoadCrossings(this.periodCity.active ? this.periodCity.zebraCrossings() : [], typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id);"));
 });
