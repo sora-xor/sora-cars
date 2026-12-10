@@ -120,6 +120,12 @@ export const natureOptions = realOptions('nature', {
    */
   streetAutumn: .92,
   /**
+   * Round 27 pass 3: at night the street trees' lower leaves take the light thrown up from the lit street below them
+   * (the shop fronts, the lamp pools, a wet road's reflections) in the lamps' colour, the top of the crown left dark, as
+   * the target's tree right of centre; with the lamps' level (none by day or at golden hour), stronger in the rain.
+   */
+  streetUnderLight: .55,
+  /**
    * By day the crown shades its own inside and far side from the sun: the sun's light on a leaf falls with the depth of
    * crown between it and the sun (0: evenly lit cards, 1: full self-shading).
    */
@@ -366,9 +372,9 @@ interface SpeciesShape {
   readonly coarse?: readonly [number, number, number, number];
 }
 const SHAPES: Record<Exclude<TreeKind, 'sugi' | 'pine'>, SpeciesShape> = {
-  ginkgo: { fork: 2.6, leader: true, limbs: [12, 15], angle: [.85, 1.15], trunkRadius: .3, crown: [7.2, 3.1, 4.8], cards: 300, cardSize: [.62, .9], bark: [.9, .88, .85], leaves: [.95, 1, .9] },
-  keyaki: { fork: 2.9, leader: false, limbs: [6, 8], angle: [.32, .6], trunkRadius: .34, crown: [8, 4.4, 3.8], cards: 340, cardSize: [.72, 1.05], bark: [1, 1, 1], leaves: [.95, 1, .92] },
-  plane: { fork: 3.2, leader: false, limbs: [4, 6], angle: [.55, .8], trunkRadius: .36, crown: [7.8, 4.3, 3.9], cards: 300, cardSize: [.75, 1.1], bark: [1.12, 1.08, .98], leaves: [1, 1, .92] },
+  ginkgo: { fork: 2.6, leader: true, limbs: [12, 15], angle: [.85, 1.15], trunkRadius: .3, crown: [7.2, 3.5, 5], cards: 520, cardSize: [.66, .96], bark: [.9, .88, .85], leaves: [.95, 1, .9] },
+  keyaki: { fork: 2.9, leader: false, limbs: [6, 8], angle: [.32, .6], trunkRadius: .34, crown: [8, 5, 4.2], cards: 600, cardSize: [.76, 1.1], bark: [1, 1, 1], leaves: [.95, 1, .92] },
+  plane: { fork: 3.2, leader: false, limbs: [4, 6], angle: [.55, .8], trunkRadius: .36, crown: [7.8, 4.8, 4.2], cards: 520, cardSize: [.78, 1.14], bark: [1.12, 1.08, .98], leaves: [1, 1, .92] },
   cherry: { fork: 2.5, leader: false, limbs: [5, 7], angle: [.55, .85], trunkRadius: .32, crown: [6.6, 4.6, 2.8], cards: 300, cardSize: [.7, 1.0], bark: [.72, .6, .58], leaves: [1, .98, .92] },
   // The mountain woods' broadleaves, about 13 m (forest-mass.ts's own): a taller bare trunk under a rounded crown.
   oak: { fork: 4.2, leader: false, limbs: [4, 6], angle: [.4, .7], trunkRadius: .3, crown: [8.6, 4.3, 3.6], cards: 300, cardSize: [.8, 1.15], bark: [.75, .74, .72], leaves: [.92, .96, .9], height: 13 },
@@ -828,6 +834,7 @@ export const natureUniforms = {
   natureLeafColour: { value: .78 }, natureMapleColour: { value: 1 },
   natureCrownShade: { value: 1 },
   natureStreetAutumn: { value: 0 },
+  natureUnder: { value: 0 },
 };
 
 /** Wind (template frame, before instancing): a slow sway growing with height, and a small leaf flutter. Shared by the
@@ -916,7 +923,7 @@ uniform float natureBlossomLamp, natureBlossomFill, natureBlossomAlbedo, natureB
 uniform vec4 natureLamps[${NATURE_LAMPS}];
 uniform vec3 natureLampColour;
 uniform vec2 natureFloraLamp, natureLampCone;
-uniform float natureLeafColour, natureMapleColour, natureCrownShade, natureStreetAutumn;
+uniform float natureLeafColour, natureMapleColour, natureCrownShade, natureStreetAutumn, natureUnder;
 uniform vec4 natureLampProfile;`;
 
 /**
@@ -1079,11 +1086,17 @@ export function natureForestFoliage(atlas: NatureAtlas): THREE.MeshStandardMater
  * and gold tree by tree, among its dark sugi, instead of one crimson. Other rows (the oak's leaves) are untouched.
  */
 export const FOREST_TINT_STEPS = [.11, .2, .35] as const;
-/** The maple cells a forest tint (linear red and green) moves by: 0 (crimson) to 3 (gold). */
+/**
+ * The maple cells a forest tint (linear red and green) moves by: 0 (crimson) to 3 (gold). Round 27 pass 3: the dark
+ * tints (russet, olive: neither channel over FOREST_TINT_DARK) move a cell further toward gold and keep nearly their
+ * brightness, so Irohazaka 0:0.3's mix reads orange and gold, not mud; the sugi stay the dark evergreens among them.
+ */
 export function forestTintShift(red: number, green: number): number {
   const ratio = green / Math.max(red, 1e-3);
-  return FOREST_TINT_STEPS.filter(step => ratio >= step).length;
+  return Math.min(3, FOREST_TINT_STEPS.filter(step => ratio >= step).length + (Math.max(red, green) < FOREST_TINT_DARK ? 1 : 0));
 }
+/** Below this (linear, either channel) a forest tint is a dark one (forestTintShift). */
+export const FOREST_TINT_DARK = .25;
 const FOREST_TINT_PARS_GLSL = /* glsl */ `
 #ifdef NATURE_FOREST_TINT
   attribute vec3 forestTint;
@@ -1092,7 +1105,8 @@ const FOREST_TINT_GLSL = /* glsl */ `
 #ifdef NATURE_FOREST_TINT
   {
     float natureRatio = forestTint.g / max(forestTint.r, 1e-3);
-    float natureShift = step(${FOREST_TINT_STEPS[0]}, natureRatio) + step(${FOREST_TINT_STEPS[1]}, natureRatio) + step(${FOREST_TINT_STEPS[2]}, natureRatio);
+    float natureShift = min(3., step(${FOREST_TINT_STEPS[0]}, natureRatio) + step(${FOREST_TINT_STEPS[1]}, natureRatio) + step(${FOREST_TINT_STEPS[2]}, natureRatio)
+      + step(max(forestTint.r, forestTint.g), ${FOREST_TINT_DARK.toFixed(2)}));
     // A card's corners all lie in its cell (the row is .5-.75 in v; a cell a quarter across): its column from its middle.
     if (uv.y > .5 && uv.y < .75 && natureShift > 0.) {
       float natureColumn = floor(clamp(uv.x * 4., 0., 3.999));
@@ -1103,7 +1117,7 @@ const FOREST_TINT_GLSL = /* glsl */ `
       #ifdef USE_NORMALMAP
         vNormalMapUv.x += natureMove;
       #endif
-      vColor.rgb *= mix(.62, 1., smoothstep(.08, .25, max(forestTint.r, forestTint.g)));
+      vColor.rgb *= mix(.9, 1., smoothstep(.08, .25, max(forestTint.r, forestTint.g)));
     }
   }
 #endif`;
@@ -1178,6 +1192,11 @@ ${WORLD_GLSL}
     vNatureCrownAt = vec4(natureFromCrown / max(natureCrownRadius, 1e-3), natureAspect);
     vec3 natureToward;
     vNatureLamp = natureLampLight(natureWorld, natureNormal, vec4(natureCrownWorld, natureCrownRadius), natureAspect, natureToward);
+    #ifdef NATURE_STREET
+      // The lit street below: the crown's lower half, the leaves facing down most, the top in the dark.
+      vNatureLamp += natureLampColour * (natureUnder * natureLampLevel * (1. + .6 * natureWet)
+        * (1. - smoothstep(-.75, .35, natureFromCrown.y / max(natureCrownRadius, 1e-3))) * (.4 + .6 * max(0., -natureNormal.y)));
+    #endif
     vNatureDeep = natureLampDeep;
     vNatureToward = (viewMatrix * vec4(natureToward, 0.)).xyz;
     vec3 natureSpillToward;
@@ -1703,12 +1722,17 @@ export function setStreetSpecies(group: THREE.Object3D, species: TreeKind, plant
 }
 
 /**
+ * Round 27 pass 3: the kerb planting box is a planting strip (植栽帯) 3.6 m along the kerb, its clipped azalea and box
+ * hedge running between the street trees (it was a 1.9 m box at the tree's foot).
+ */
+export const KERB_BED_LENGTH = 3.6;
+/**
  * The kerb planting box round a Tokyo street tree's foot (植樹桝): a low precast concrete kerb 1.9 x 1.15 m, soil, and
  * clipped azalea and box shrubs mounded in it (the shrub cells of the street atlas), in metres before the tree's
  * planting scale (`unscale` undoes it). Its long side runs along the kerb (the group's x after `setStreetSpecies`).
  */
-export function buildKerbPlanter(seed = 1): { kerb: THREE.BufferGeometry; soil: THREE.BufferGeometry; shrubs: THREE.BufferGeometry } {
-  const random = seeded(seed * 613 + 9), halfX = .95, halfZ = .575, wall = .1, height = .26;
+export function buildKerbPlanter(seed = 1, length = KERB_BED_LENGTH): { kerb: THREE.BufferGeometry; soil: THREE.BufferGeometry; shrubs: THREE.BufferGeometry } {
+  const random = seeded(seed * 613 + 9), halfX = length / 2, halfZ = .575, wall = .1, height = .26;
   const kerbParts: THREE.BufferGeometry[] = [];
   for (const [w, d, x, z] of [[halfX * 2, wall, 0, halfZ - wall / 2], [halfX * 2, wall, 0, -halfZ + wall / 2],
     [wall, halfZ * 2 - wall * 2, halfX - wall / 2, 0], [wall, halfZ * 2 - wall * 2, -halfX + wall / 2, 0]] as const) {
@@ -1727,7 +1751,7 @@ export function buildKerbPlanter(seed = 1): { kerb: THREE.BufferGeometry; soil: 
   // sides clad in leaf cards facing out (a mound of cards peaked in the middle read as a pyramid at the kerb).
   const shrubs = new Streams(), shade = new THREE.Color(), facing = v3(), volume = v3(), c = v3(), centre = v3(0, height + .1, 0);
   const hx = halfX - wall - .04, hz = halfZ - wall - .04, top = .64, round = .12;
-  for (let k = 0; k < 78; k++) {
+  for (let k = 0, cards = Math.round(78 * length / 1.9); k < cards; k++) {
     const face = random(), u = random() * 2 - 1, v = random();
     if (face < .5) {
       // The top: flat, falling away over its rounded edge.
@@ -1831,6 +1855,7 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   u.natureSpill.value = Math.max(0, o.spill!); u.natureSpillInside.value = THREE.MathUtils.clamp(o.spillInside!, 0, 1);
   // The plants take the lamps as the road does: LIGHT's candela (or the tuned level's), its pools' cone.
   u.natureStreetAutumn.value = realRouteAutumn() * THREE.MathUtils.clamp(o.streetAutumn!, 0, 1);
+  u.natureUnder.value = Math.max(0, o.streetUnderLight!);
   u.natureLeafColour.value = THREE.MathUtils.clamp(o.leafColour!, 0, 1.5); u.natureMapleColour.value = THREE.MathUtils.clamp(o.mapleColour!, 0, 1.5); u.natureCrownShade.value = THREE.MathUtils.clamp(o.crownShade!, 0, 1);
   u.natureFloraLamp.value.set(Math.max(0, level) * NATURE_LAMP_CD * Math.max(0, o.floraLamps!), Math.max(o.lampGain!, 1e-3));
   const cone = (lightValues.lampCone ?? 0) > 0 && !((lightValues.lampFloor ?? 0) > 0) ? THREE.MathUtils.degToRad(Math.min(lightValues.lampCone!, 89)) : 0;
