@@ -304,6 +304,11 @@ export interface RealLightFrame {
   /** Lit windows (scenery and period city): upper and ground share lit, emissive gain, cool share; shop diffusers; signs. */
   readonly windowsUpper: number; readonly windowsGround: number; readonly windowGain: number; readonly windowCool: number;
   readonly diffuser: number; readonly signs: number;
+  /**
+   * The landmarks' floodlights (CITY's floodlit stone, `setPeriodCityLighting`): their wash at the foot and their cut of
+   * the sky's light on the stone (pass 4: cut by DUSK_FLOOD_CUT through blue hour, while the sky still lights it).
+   */
+  readonly flood: number;
   /** The world bounce fill's colour and its share of the old pixel-art fill. */
   readonly giFill: Rgb; readonly giFillShare: number;
   /**
@@ -441,6 +446,18 @@ const GOLDEN_EXPOSURE = 0.35;
  * 2.3 scene-linear, white): the full stop only from 4 degrees down.
  */
 const TWILIGHT_EXPOSURE = 1;
+/**
+ * Blue hour's fill (pass 4): the sky's bounce (the hemisphere fill and the world fill's share) up by DUSK_FILL at full
+ * blue hour, the sky still lit while the night's keys set it low: Kyoto 0.5:0.453's riverbank crowns and stone stood
+ * near black against the lit sky (2.3% of pixels under 2% luma; 1.2% at three times the fill).
+ */
+const DUSK_FILL = 2;
+/**
+ * The landmarks' floodlights: FLOOD of the signs' level (world.ts's own since round 23), cut by DUSK_FLOOD_CUT at full
+ * blue hour. CITY's floodlit stone loses .8 of the sky's light under full floodlighting and its wash fades out by 14 m,
+ * so at dusk Kyoto's 24 m great torii stood black against the lit sky; at a quarter it reads vermilion.
+ */
+const FLOOD = 1.1, DUSK_FLOOD_CUT = 0.75;
 /**
  * Rain by day: a darker, cooler exposure under the deck (its white sky), the street lamps switched on (a share of their
  * night light and halo) and the head lamps at a share of their night beam (pass 2's .35 left a pool round the car).
@@ -589,7 +606,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     fillSky: lerp3(key.fillSky, GOLDEN_FILL_SKY, golden),
     fillGround: lerp3(key.fillGround, [keyColour[0] * GOLDEN_BOUNCE, keyColour[1] * GOLDEN_BOUNCE, keyColour[2] * GOLDEN_BOUNCE], golden),
     // An overcast deck lights everything evenly: the fill rises as the key falls under it (by day).
-    fillIntensity: lerp(key.fill * (1 + 1.2 * cloud * (1 - night)), GOLDEN_FILL, golden),
+    fillIntensity: lerp(key.fill * (1 + 1.2 * cloud * (1 - night)), GOLDEN_FILL, golden) * (1 + DUSK_FILL * blueHour),
     // Under the moon (until the sky turns, MOON_UNTIL) the sky is the night's: the dusk's gain belongs to the set sun's
     // twilight (Kyoto's blue hour at daylight .22 drew a moonlit sky as bright as day).
     skyGain: moon ? nightKey.skyGain : key.skyGain, overcast: key.overcast, cityGlow: key.cityGlow,
@@ -605,8 +622,8 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     shopColour: lampColour('incandescent'), shopIntensity: key.shop,
     shopPool: key.shopPool, shopPoolFall: key.shopPoolFall, shopPoolKerb: key.shopPoolKerb,
     windowsUpper: key.windowsUpper, windowsGround: key.windowsGround, windowGain: key.windowGain, windowCool: key.windowCool,
-    diffuser: key.diffuser, signs: key.signs,
-    giFill: key.giFill, giFillShare: key.giFillShare, damp: key.damp,
+    diffuser: key.diffuser, signs: key.signs, flood: key.signs * FLOOD * (1 - DUSK_FLOOD_CUT * blueHour),
+    giFill: key.giFill, giFillShare: key.giFillShare * (1 + DUSK_FILL * blueHour), damp: key.damp,
     exposure: key.exposure * (1 + GOLDEN_EXPOSURE * golden) * (1 + TWILIGHT_EXPOSURE * blueHour) * (1 - RAIN_DAY_EXPOSURE * rainDay)
       * Math.pow(2, HOLD_LIFT * twilightSky), white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
   };

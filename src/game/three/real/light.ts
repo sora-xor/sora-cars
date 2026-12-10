@@ -110,6 +110,8 @@ export const lightOptions = realOptions('light', {
   skyFade: 1,
   /** The mood's weight on PIPELINE's ambient occlusion (`realLight.ao`; 1 the mood's, 0 the pipeline's own; A/B). */
   aoWeight: 1,
+  /** The landmarks' floodlighting (CITY's floodlit stone: its wash and its cut of the sky's light) against the mood's. */
+  flood: 1,
   /**
    * The clouds' drift: the low clouds' wind in m/s (the altocumulus and cirrus twice it), the hidden sky cube drawn again
    * a face a frame (real/light-sky.ts); 0 holds the sky still.
@@ -444,7 +446,7 @@ export class RealLighting {
     setShopfrontGlow(frame.diffuser * o.windows, frame.signs);
     setSignGlow(frame.signs);
     setPeriodCityLighting(frame.windowsUpper, frame.windowsGround, gain, frame.windowCool, frame.signs * 2.4,
-      input.lampsOn, frame.signs * 1.1);
+      input.lampsOn, frame.flood * Math.max(o.flood, 0));
     // The world bounce fill (world-gi.ts): a faint neutral sky bounce, not the pixel art's violet.
     // (Its level, `afterGi`, carries the `fill` switch: applied once.)
     worldGi.fill.value.set(frame.giFill[0], frame.giFill[1], frame.giFill[2]);

@@ -113,6 +113,21 @@ test('round 27 light pass 4: golden hour weights the pipeline\'s ambient occlusi
   assert.match(pass, /pipelineOptions\.aoIntensity \* \(realLight\(\)\.ao \?\? 1\)/);
 });
 
+test('round 27 light pass 4: blue hour raises the sky\'s fill and cuts the landmarks\' floodlights; night keeps both', () => {
+  const dusk: RealLightInput = { daylight: .25, sunElevation: -.06, night: 'mountain', weather: 0, golden: 0, dawn: 0, lampsOn: 1 };
+  // The photograph's sun follows the daylight: blue hour with it 2 degrees under or more.
+  const at = (daylight: number) => realLightFrame({ ...dusk, daylight });
+  const daylights = Array.from({ length: 80 }, (_, i) => .6 - i * .0075);
+  const blue = at(daylights.find(d => at(d).skyElevation < -.035)!);
+  const night = realLightFrame({ ...dusk, daylight: 0, sunElevation: -.3 });
+  // The fill: through blue hour the world's fill stays near the night's (the keys alone set it to a fifth to a third of
+  // it, while the sky is still lit).
+  assert.ok(blue.giFillShare > .4 * night.giFillShare, `fill share ${blue.giFillShare} vs the night's ${night.giFillShare}`);
+  // The floodlights: cut at blue hour (to a quarter at its full), the whole of the signs' level at night.
+  assert.ok(blue.flood < blue.signs * 1.1 * .7, `blue hour flood ${blue.flood} (signs ${blue.signs})`);
+  assert.ok(Math.abs(night.flood - night.signs * 1.1) < 1e-9, `night flood ${night.flood}`);
+});
+
 test('round 27 light pass 4: Aizu\'s real sky sets its sun ahead of the dusk straight, then eases back to world.ts\'s bearing', () => {
   const world = Math.atan2(-38, -52) + .4, aizu = REAL_SUN_AZIMUTH['aizu-wakamatsu-1986']!;
   const angle = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
