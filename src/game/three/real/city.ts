@@ -1173,6 +1173,8 @@ function realShop(u: CityUniformSet, url: string, peopleUrl: string | undefined,
  * over the board's top edge, `realFloodlights`); enamel and painted boards are (0, 0, 1), lightboxes white.
  */
 export const REAL_FLOODLIT_SIGN = [0, .5, 1] as const;
+/** Round 27 (fifth pass): the colour code (sign material) of a magenta acrylic lightbox (realSignShader recolours its print). */
+export const REAL_PINK_SIGN = [0, .62, 1] as const;
 /** The lamps over a flood-lit board: two per board height of width, each .3 board heights out and .12 above its top edge. */
 export const REAL_FLOODLIGHTS = { perHeight: 2, out: .3, lift: .12, aim: .35 } as const;
 // A board's own coordinates from the sign atlas: the board cells' columns and rows (uv), the fascias' (both fascia sets
@@ -1220,6 +1222,14 @@ export function realSignShader(shader: RealShader, u: CityUniformSet): void {
 {
   bool printed = vColor.b > .99 && vColor.r + vColor.g < .01;
   bool flood = vColor.b > .99 && vColor.r < .01 && abs(vColor.g - ${REAL_FLOODLIT_SIGN[1]}) < .02;
+  // Round 27 (fifth pass, REAL_PINK_SIGN): a magenta acrylic lightbox (the owner's target's hotel sign): the
+  // board's dark ground magenta, its lettering white-pink, by day and lit.
+  bool pink = vColor.b > .99 && vColor.r < .01 && abs(vColor.g - ${REAL_PINK_SIGN[1]}) < .02;
+  if (pink) {
+    float ink = smoothstep(.12, .5, emissiveColor.g);
+    vec3 acrylic = mix(vec3(.82, .05, .36), vec3(1., .86, .94), ink);
+    diffuseColor.rgb = acrylic * .8; totalEmissiveRadiance = emissive * acrylic;
+  }
   vec3 n = normalize(vRcWorldNormal);
   vec3 along = normalize(abs(n.y) > .9 ? vec3(1., 0., 0.) : cross(vec3(0., 1., 0.), n));
   float a = dot(vRcWorld, along), y = vRcWorld.y;
@@ -1241,7 +1251,7 @@ function realSign(u: CityUniformSet, base: THREE.MeshStandardMaterial): THREE.Me
   const material = new THREE.MeshStandardMaterial({ map: base.map, emissiveMap: base.map, emissive: '#ffffff', emissiveIntensity: 1, roughness: .18, metalness: 0, vertexColors: true });
   material.name = 'real-city-signs';
   material.onBeforeCompile = shader => realSignShader(shader, u);
-  material.customProgramCacheKey = () => 'real-city-signs-v1';
+  material.customProgramCacheKey = () => 'real-city-signs-v2';
   return material;
 }
 

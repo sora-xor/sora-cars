@@ -12,7 +12,7 @@ import { realCityTowers } from '../src/game/three/period-city/skyline';
 import { POOL_HUES, REAL_POOL_WET, shopPool, shopPoolMaterial, tradeHue, tradeLightColour } from '../src/game/three/period-city/shop-light';
 import { realGroundUniforms } from '../src/game/three/real/road-glsl';
 import { ladderRow } from '../src/game/three/period-city/street-sprites';
-import { realCity, realGlassShader, realShopShader, realSkyline, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
+import { REAL_PINK_SIGN, realCity, realGlassShader, realShopShader, realSignShader, realSkyline, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
 import { RC_ROOM_GLSL } from '../src/game/three/real/city-glsl';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 
@@ -685,4 +685,60 @@ test('at dusk nearly every paper screen and more of the homes\' rooms burn, ambe
   assert.deepEqual(vec4(glass, 'rcOpt14').slice(0, 3), [.94, 1.5, 1]);
   configureReal('city', { duskInns: 0, duskGlow: 0, neonDay: 0 });
   try { assert.deepEqual(vec4(glass, 'rcOpt14').slice(0, 3), [0, 0, 0], 'live switches'); } finally { configureReal('city', { duskInns: .94, duskGlow: 1.5, neonDay: 1 }); }
+});
+
+test('the start\'s glass blocks hang a sleeve on every pier from 3.5 m to 9 m and a lit fascia over each boutique bay; steady neon; all short of the kerb', () => {
+  for (const style of ['glass-boutique', 'glass-shops'] as const) {
+    const block = placed(layout(true).lots.find(lot => lot.style === style)!), w = block.width, bays = Math.max(3, Math.round(w / 4.8));
+    const { geometries, points } = kitBuild(block);
+    const piers = Array.from({ length: bays + 1 }, (_, i) => i === 0 ? -w / 2 + .45 : i === bays ? w / 2 - .45 : -w / 2 + w * i / bays);
+    const hung = piers.filter(px => points.some(([key, x, y, z]) => (key === 'sign' || key === 'neon') && Math.abs(x - px) < .3 && y >= 3.4 && y <= 4.3 && z < -.3));
+    assert.ok(hung.length >= bays - 1, `${style}: sleeves on ${hung.length} of ${bays + 1} piers`);
+    for (const [key, , y, z] of points) {
+      assert.ok(z > -(block.clearance - .4), `${style} ${key} reaches ${(-z).toFixed(2)} m`);
+      if ((key === 'sign' || key === 'neon') && z < -.3 && y < 9.5) assert.ok(y <= 9.1, `${style}: the sleeves end by 9 m (${y.toFixed(2)})`);
+    }
+    // Every sleeve's tube burns steady (mode 0 in the neon colour's green; 4 a lit box); the roof's neon as it was.
+    const neon = geometries.get('neon'), colour = neon?.getAttribute('color'), at = neon?.getAttribute('position');
+    if (colour && at) for (let i = 0; i < colour.count; i++) if (at.getY(i) < 10) assert.ok(colour.getY(i) === 0 || colour.getY(i) === 4, `${style}: steady (${colour.getY(i)})`);
+    if (style === 'glass-boutique') {
+      const fascias = new Set(points.filter(([key, , y, z]) => key === 'sign' && Math.abs(z + .07) < 1e-6 && y > 4.3 && y < 5.4).map(([, x]) => Math.round(x)));
+      assert.ok(fascias.size >= bays, `${fascias.size} lit fascia boards over ${bays} bays`);
+    }
+  }
+});
+
+test('a planned street hangs its own signs in the real picture only: the target\'s pink hotel sign and a rooftop board ringed with chasing bulbs', () => {
+  const blocks = plan.realBlocks!;
+  const zakkyo = layout(true).lots.find(lot => lot.row === 1 && lot.side === 1 && !lot.style && lot.typology === 'zakkyo' && lot.p > 500)!;
+  assert.ok(zakkyo, 'a zakkyo on the frontage');
+  const signed: PeriodStreetPlan = { ...plan, realSigns: [{ at: (blocks[1]!.from + blocks[1]!.to) / 2, side: -1, sign: 'hotel' }, { at: zakkyo.p, side: 1, sign: 'roof-board' }] };
+  const real = layout(true, signed), pixel = layout(false, signed);
+  assert.ok(pixel.lots.every(lot => !lot.realSign), 'the other pictures never read it');
+  assert.deepEqual(real.lots.map(key), layout(true).lots.map(key), 'every lot stands as before');
+  const hotel = real.lots.find(lot => lot.realSign === 'hotel')!, board = real.lots.find(lot => lot.realSign === 'roof-board')!;
+  assert.equal(hotel.style, 'glass-shops'); assert.equal(board.id, zakkyo.id);
+  const pink = (lot: PeriodLot) => {
+    const colour = kitBuild(placed(lot)).geometries.get('sign')!.getAttribute('color');
+    return Array.from({ length: colour.count }, (_, i) => i).filter(i => colour.getX(i) === REAL_PINK_SIGN[0] && Math.abs(colour.getY(i) - REAL_PINK_SIGN[1]) < 1e-6 && colour.getZ(i) === REAL_PINK_SIGN[2]).length;
+  };
+  assert.equal(pink(hotel), 8, 'two printed faces of the magenta lightbox');
+  assert.equal(pink(layout(true).lots.find(lot => lot.style === 'glass-shops')!), 0, 'none without the plan');
+  const lamps = (lot: PeriodLot) => kitBuild(placed(lot)).geometries.get('lamp')?.getAttribute('position').count ?? 0;
+  assert.ok(lamps(board) > lamps(zakkyo) + 40 * 20, 'the board\'s bulbs');
+  const over = kitBuild(placed(board)).points.filter(([key, , y]) => key === 'sign' && y > 4 + 3.35 * (Math.max(3, board.storeys) - 1));
+  assert.ok(over.length >= 4, 'the board over the roof');
+  // Tokyo's plan: the hotel sign on the start's right-hand block, the board down the straight on the left.
+  const tokyo = TOKYO_1986_STREET.realSigns ?? [], right = TOKYO_1986_STREET.realBlocks!.find(block => block.side === -1)!;
+  const at = tokyo.find(item => item.sign === 'hotel')!, roofBoard = tokyo.find(item => item.sign === 'roof-board')!;
+  assert.ok(at.side === -1 && at.at > right.from && at.at < right.to, 'on the glass-shops block');
+  assert.ok(roofBoard.side === 1 && roofBoard.at > 6700 && roofBoard.at < 6800, 'in view down the straight');
+});
+
+test('a magenta lightbox recolours its print (the hotel sign); every other sign as before', () => {
+  const shader = physical();
+  realSignShader(shader, glassUniforms());
+  const fs = shader.fragmentShader;
+  assert.ok(fs.includes(`bool pink = vColor.b > .99 && vColor.r < .01 && abs(vColor.g - ${REAL_PINK_SIGN[1]}) < .02;`));
+  assert.ok(fs.includes('vec3 acrylic = mix(vec3(.82, .05, .36), vec3(1., .86, .94), ink);'));
 });

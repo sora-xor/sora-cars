@@ -8,7 +8,7 @@ import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-s
 import { poolBays, poolKerb, poolRuns, shopPool, shopPools, tradeHue, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { isRealPicture } from '../graphics';
-import { REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_VENDING_FRONTS, realCity, realTilePrint } from '../real/city';
+import { REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_PINK_SIGN, REAL_VENDING_FRONTS, realCity, realTilePrint } from '../real/city';
 import { LATE_FLOOR, lateFloorKey, lateRoomRank, lateRoomSeed, lateShare, suiteRuns, suiteSeed, windowSuites } from './window-suites';
 import { FLORA_KIND } from './flora';
 import { AWNING_VALANCE, awningFor, awningPrint, NOREN_HEIGHT, norenFor, norenIndex, norenPrint, norenWidth } from './awnings';
@@ -434,15 +434,16 @@ function realBulbRing(b: CityMeshBuilder, x0: number, x1: number, y0: number, y1
  * A neon sleeve sign standing out from the facade on its brackets, lit both sides: a tall vertical neon spelling a trade
  * (`height` > 0, nightlife.ts verticalNeon's print) or a neon blade (`height` 0: nightlife.ts neonBlade's), most burning
  * steady (the nightlife kit's spell themselves out and go dark more often than not: a still frame caught them dark).
+ * (Fifth pass: none spelled out, a still caught one dark at the start; one in ten blinks, none where `steady`.)
  */
-function realNeonSleeve(b: CityMeshBuilder, own: Random, px: number, y0: number, height: number, out: number, district: PeriodDistrict): void {
+function realNeonSleeve(b: CityMeshBuilder, own: Random, px: number, y0: number, height: number, out: number, district: PeriodDistrict, steady = false): void {
   const tall = height > 0, size = tall ? height : out / 2, reach = tall ? height / 4 : out, z0 = -.3, z1 = z0 - reach;
   b.colour.set('#1a161c');
   b.box('metal', px - .09, px + .09, y0 - .07, y0 + size + .07, z1 - .05, z0, 'b');
   for (const y of tall ? [y0 + .3, y0 + size / 2, y0 + size - .3] : [y0 + .12, y0 + size - .12]) b.box('metal', px - .03, px + .03, y - .03, y + .03, z0, 0, 'b');
   b.print = tall ? neonPrint('vneon', vneonFor(district, own)) : neonPrint('neon', neonFor(district, own));
   const roll = own();
-  b.colour.setRGB(own(), roll < .12 ? 1 : roll < .2 ? (tall ? 3 : 2) : 0, 0);
+  b.colour.setRGB(own(), !steady && roll < .1 ? 1 : 0, 0);
   b.side('neon', px - .1, z1, z0, y0, y0 + size, -1);
   b.side('neon', px + .1, z1, z0, y0, y0 + size, 1);
 }
@@ -482,6 +483,78 @@ function realSugidama(b: CityMeshBuilder, own: Random, px: number, y: number, z:
     b.cylinder('ground', px, y - lift - t, z, r, t, 8);
 }
 
+/**
+ * Round 27 (fifth pass), the real picture: the start's glass blocks' signs where the grid's camera sees them. A sleeve on
+ * every pier and at both corners, from 3.5 m to about 9 m (down among the street trees, not over their crowns), a lightbox
+ * stacked with tenants' names or a tall vertical neon burning steady, so they recede in a row down both sides as the
+ * mock-up's street; and a lit fascia board over each of the boutique's bays (the shops' bays have their name boards).
+ */
+function realHeroSigns(x: Context, own: Random, h: number, reach: number): void {
+  const { b, lot, toward } = x, w = lot.width, bays = Math.max(3, Math.round(w / 4.8)), top = Math.min(9, h - .7);
+  // The target's hotel sign on the third pier from the far end, over that pier's sleeve: high on the right of the grid's
+  // view (the camera stands about the block's near end), over the street trees' crowns.
+  if (lot.realSign === 'hotel') realHotelSign(x, h, -w / 2 + w * (toward > 0 ? 3 : bays - 3) / bays, 9.6);
+  for (let i = 0; i <= bays; i++) {
+    const px = i === 0 ? -w / 2 + .45 : i === bays ? w / 2 - .45 : -w / 2 + w * i / bays;
+    const y0 = 3.5 + own() * .6, y1 = top - own() * 1.2, length = y1 - y0;
+    if (length < 2.5) continue;
+    if (own() < .55) verticalSign({ ...x, random: own }, px, y0, y1, Math.min(.95, reach / 1.35), Math.min(4, Math.max(2, Math.floor(length / 1.4))));
+    else realNeonSleeve(b, own, px, y0, Math.min(length, 4 * (reach - .3)), Math.min(1.5, reach - .3), lot.district, true);
+  }
+  if (lot.style === 'glass-boutique' && x.detail === 2) {
+    // (glassOffice's boutique: a 5.4 m street floor under a 1.1 m fascia.)
+    const ground = 5.4, fascia = ground - 1.1;
+    for (let i = 0; i < bays; i++) {
+      const g0 = -w / 2 + w * i / bays + .35, g1 = -w / 2 + w * (i + 1) / bays - .35;
+      b.print = signPrint('fascia', pickSign(b.signs, 'fascia', own)); b.colour.set('#ffffff');
+      b.front('sign', g0, g1, fascia + .1, ground - .1, -.07);
+    }
+  }
+}
+/**
+ * Round 27 (fifth pass), the real picture: the owner's target's pink hotel sign (PeriodLot.realSign 'hotel'): a projecting
+ * magenta lightbox high on the frontage (at px, from `lowest` up; the corner toward the start, 8 m up, unless given), both
+ * faces printed ホテル 湯の花, ♨ 天然温泉, on its steel box and brackets, as far out as the pavement allows short of the kerb.
+ */
+function realHotelSign(x: Context, h: number, px = x.toward * (x.lot.width / 2 - .5), lowest = 8): void {
+  const { b, lot } = x, out = Math.max(1.6, Math.min(3.2, lot.clearance - .6)), tall = out / 2;
+  const y0 = Math.min(h - tall - .8, lowest), z0 = -.25, z1 = z0 - out;
+  if (y0 < 4.5) return;
+  b.colour.set('#1c1a1e');
+  b.box('metal', px - .14, px + .14, y0 - .1, y0 + tall + .1, z1 - .06, z0, 'b');
+  for (const y of [y0 + .2, y0 + tall - .2]) b.box('metal', px - .04, px + .04, y - .04, y + .04, z0, 0, 'b');
+  b.print = signPrint('board', signIndex('board', 'ホテル 湯の花')); b.colour.setRGB(...REAL_PINK_SIGN);
+  b.side('sign', px - .15, z1, z0, y0, y0 + tall, -1);
+  b.side('sign', px + .15, z1, z0, y0, y0 + tall, 1);
+}
+/**
+ * Round 27 (fifth pass), the real picture: a big rooftop board (屋上広告, PeriodLot.realSign 'roof-board') standing across
+ * the roof at the corner toward the start, facing the approaching drivers (in view from the grid down the straight), on
+ * steel legs before its frame, ringed with chasing bulbs.
+ */
+function realRoofBoard(x: Context, h: number): void {
+  // (From its front edge back: the frontage nearer the start hides the rest from the grid.)
+  // (Over the tallest roof its builder draws: a zakkyo's floors are up to 3.35 m on a 4 m street floor, realFrontHeight's
+  // 2.85 m under them; the legs from realFrontHeight's roof up, inside the building where it stands taller.)
+  const { b, lot, toward } = x, width = Math.min(9, lot.depth * .7), tall = width / 2;
+  const y0 = Math.max(h, 4 + 3.35 * (Math.max(3, lot.storeys) - 1)) + 1.6, y1 = y0 + tall;
+  const px = toward * (lot.width / 2 - 1.2), z0 = .4, z1 = z0 + width, back = px - toward * .3;
+  b.colour.set('#2a282c');
+  b.box('metal', Math.min(px, back), Math.max(px, back), y0 - .12, y1 + .12, z0 - .12, z1 + .12, 'b');
+  for (const z of [z0 + .5, (z0 + z1) / 2, z1 - .5]) b.box('metal', back - .09, back + .09, h - .5, y0, z - .09, z + .09, 'b');
+  b.box('metal', Math.min(px, back) - .4 * toward, Math.max(px, back) + .4 * toward, y0 - .3, y0 - .18, z0, z1, '');
+  b.print = signPrint('board', signIndex('board', '旭光石油')); b.colour.set('#ffffff');
+  b.side('sign', px + toward * .02, z0, z1, y0, y1, toward);
+  b.colour.set('#ffd9a0');
+  // (Bulbs 16 cm, half a metre apart: they read as a chasing rim from the grid, 60 m off.)
+  const along = Math.round(width / .5), up = Math.round(tall / .5), bx = px + toward * .1;
+  let k = 0;
+  const bulb = (pz: number, py: number) => { b.animation = [(k++ % 3) / 3, 1]; b.box('lamp', bx - .08, bx + .08, py - .08, py + .08, pz - .08, pz + .08, 'b'); };
+  for (let i = 0; i <= along; i++) { const pz = z0 + width * i / along; bulb(pz, y0 - .16); bulb(pz, y1 + .16); }
+  for (let i = 1; i < up; i++) { const py = y0 + tall * i / up; bulb(z0 - .16, py); bulb(z1 + .16, py); }
+  b.animation = [0, 0];
+}
+
 /** Round 27 (fourth pass), the real picture: a lot's signs, by its district's density (the old towns' own streets in their
  * own register: lanterns, boards, cedar balls, printed noren). */
 function realStreetSigns(x: Context): void {
@@ -498,19 +571,26 @@ function realStreetSigns(x: Context): void {
     b.paint = paint; return;
   }
   if (!SIGNED.has(lot.typology) || reach < .6 || w < 4) { b.paint = paint; return; }
+  // (Fifth pass: the planned street's own signs, PeriodStreetPlan.realSigns.)
+  if (lot.realSign === 'hotel' && !lot.style) realHotelSign(x, h);
+  if (lot.realSign === 'roof-board' && x.detail) realRoofBoard(x, h);
   // (The start's two glass blocks three times as thick as Kanda's frontage, the target's and the mock-up's street.)
   const scale = lot.style ? 3 : 1;
   // Sleeve signs (袖看板) at mixed heights, clear of both corners (the builders' own signs) and of each other:
-  // lightboxes printed with tenants' names, tall vertical neon spelling a trade, neon blades.
-  const n = h < 5.6 ? 0 : Math.min(Math.floor(w / 3), Math.floor(density * scale * (1.2 + own() * 2.3))), slots: number[] = [];
-  for (let tries = 0; slots.length < n && tries < 14; tries++) {
+  // lightboxes printed with tenants' names, tall vertical neon spelling a trade, neon blades. (Fifth pass: the start's glass
+  // blocks hang theirs pier by pier, realHeroSigns; Kanda's shops and the town's one more at the corner away from the
+  // start, over the shop's box sign, on a stream of its own.)
+  if (lot.style) realHeroSigns(x, own, h, reach);
+  const corner = !lot.style && density >= .75 && h >= 8 && seeded(hashInts(lot.seed, 27, 433))() < .7 ? 1 : 0;
+  const n = h < 5.6 || lot.style ? 0 : Math.min(Math.floor(w / 3), Math.floor(density * scale * (1.2 + own() * 2.3))), slots: number[] = corner ? [-toward * (w / 2 - .45)] : [];
+  for (let tries = 0; slots.length < n + corner && tries < 14; tries++) {
     const px = (own() - .5) * (w - 1.6);
     if (Math.abs(px - toward * (w / 2 - .5)) < 1.4 || Math.abs(px + toward * (w / 2 - .4)) < 1.1 || slots.some(other => Math.abs(other - px) < 2.3)) continue;
     slots.push(px);
   }
   for (const px of slots) {
     // (The old towns' own streets mostly hang boards lit from within; a tall neon here and there.)
-    const kind = own() * (b.signs ? .55 : 1), y0 = (lot.style ? 5 : 3) + own() * Math.max(0, Math.min(lot.style ? 8 : 3, h - 9)), length = Math.min(h - .7 - y0, 2.2 + own() * 4.8);
+    const kind = own() * (b.signs ? .55 : 1), y0 = 3 + own() * Math.max(0, Math.min(3, h - 9)), length = Math.min(h - .7 - y0, 2.2 + own() * 4.8);
     if (length < 1.6) continue;
     if (kind < .42) verticalSign({ ...x, random: own }, px, y0, y0 + length, Math.min(.95, reach / 1.35), length > 3.6 ? Math.min(4, Math.floor(length / 1.5)) : 1);
     else realNeonSleeve(b, own, px, y0, kind < .8 ? Math.min(length, 4 * (reach - .3)) : 0, Math.min(1.5, reach - .3), lot.district);
