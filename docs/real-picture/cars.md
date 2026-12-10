@@ -264,7 +264,8 @@ streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, str
 rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, sprayDay, sprayTail; round 27's
 streakFragments, streakSpeckSize, streakDensity, streakLump, streakLumpFloor, streakStretch, streakScatter, streakTaper,
 streakColumn, streakBase, streakDeepG/B, streakMidG/B, streakHotG/B, streakHot, streakHotAt, streakNear,
-streakNearLength, streakDay, plateWarm, paneWarm, glassSky, deepLift, bodyFloor, bodyFloorMax, despeckle, lensHold;
+streakNearLength, streakDay, plateWarm, paneWarm, glassSky, deepLift, bodyFloor, bodyFloorMax, despeckle, lensHold,
+sprayLamp, darkLine, headReach, headCore, headGrow (the people's `wholeTexels` is on `world.periodCity.people`);
 measurement switches
 farCells (far cars' sub-cell parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the
 drawn tiles).
