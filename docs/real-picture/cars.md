@@ -177,6 +177,34 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   existing contact shadows stay in the world pass.
 - **Garage**: the turntable and part viewers show the pixel car in the real picture too.
 
+## Round 27 (CARS; sheets in output/r27/cars)
+
+- **Cells.** `gridRows` 360: 3 px cells at 1080p and 4 px at 1440p, the same 360 rows at both (470 drew 540 and 480 rows).
+  No row count between gives another whole cell at 1080p. Beside the target the 3 px car reads as its chunky pixel car
+  and costs about 0.3 ms less at the hero. Plates too small for the full lettering keep the serial in 3 x 5 figures
+  (`carPlateSerial` 2 in the layer; the pixel picture keeps 1).
+- **Tail-lamp tracks** (`streakFragments` 1, tail-streaks.ts): a column as wide as the lens (`streakColumn`) broken into
+  world-anchored lumps (`streakLump`, `streakLumpFloor`) and one-cell specks (`streakSpeckSize`, `streakDensity`, read
+  along the camera ray so a stretched frame keeps them square), widening down the road (`streakStretch`) with a soft
+  scatter (`streakScatter`) and tapering at its end (`streakTaper`). Its tint runs deep red, then orange, then a pinkish
+  white core where it is brightest (`streakDeep*`, `streakMid*`, `streakHot*`, `streakHotAt`), hottest just under the
+  lamp (`streakNear`, `streakNearLength`); braking pushes more of it into the hot core. Hero track box: red share .39,
+  hot share .05, 3.3 runs a row (target .35, .04, 2.7; before .36, .001, 1.35). By day a track keeps `streakDay` (.35)
+  of its night light. `streakFragments` 0 is round 26's streak.
+- **Glass.** Rain beads hand over between the two lattice octaves around the cell's size one at a time
+  (`LAYER_BEAD_GLSL`), so no frame swaps them all as a car's distance changes. A glass cell over a figure or another car
+  keeps the glass's depth. The pixel rim light from lamps (`carRimLamp`) never lights the cabin seen through the glass.
+  Dark body cells with cabin glass left and right of them (seats, headrests, the driver) are treated as cabin. At night
+  the dark pane sits near black (`paneLift` .6, `paneWarm`: median 23, 22, 35 against the target's 26, 24, 37) so its
+  beads stand out; by day it mirrors the sky (LIGHT's haze) by Fresnel at the screen's slope (`glassSky`). (A faint
+  night glow on the club strip was tried and dropped: decided when the car was built, a car carried over a picture
+  switch kept the other picture's material, and the switch proof failed on it.)
+- **Plate** at night: `plateWarm` toward the target's warm white (214, 197, 176 against 215, 197, 175).
+- **Procedural bodies.** The layer measures the plate box from the rear plate alone (`carRearPlate` 1): the union of
+  the front and rear plates ran the car's length, darkening the bumper and outlining the seats behind the glass.
+- **Deep paints** (`deepLift` 2, `deepLivery`): a dark, strongly coloured livery (star-night blue, wine, aurora green)
+  keeps its hue under the sodium lamps; black and gunmetal stay black.
+
 ## Options (`window.__soraReal.configure('cars', {...})`)
 
 See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap, reuseMatrices, ownScene, lampTail,
@@ -185,7 +213,10 @@ bodyWarm, plateLift, paneLift, lensDeep (the car's night tones), inhabitants,
 glassDepthReach, shadow, shadowGloss, mirror, streaks, streakReflect, streakPeak, streakAlpha, streakAlong,
 streakAcross, streakFilm, streakFilmAcross, streakRagged, streakLength, streakMirror, streakGlowDry, streakSpeck,
 streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, streakGap, streakRise, bulbLift,
-rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, sprayDay, sprayTail; measurement switches
+rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, sprayDay, sprayTail; round 27's
+streakFragments, streakSpeckSize, streakDensity, streakLump, streakLumpFloor, streakStretch, streakScatter, streakTaper,
+streakColumn, streakBase, streakDeepG/B, streakMidG/B, streakHotG/B, streakHot, streakHotAt, streakNear,
+streakNearLength, streakDay, plateWarm, paneWarm, glassSky, deepLift; measurement switches
 farCells (far cars' sub-cell parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the
 drawn tiles).
 The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews); a

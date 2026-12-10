@@ -110,6 +110,30 @@ export function sourceTransmittance(elevation: number): Rgb {
 }
 
 /**
+ * The share of a source's light (transmittance per channel) that reaches a cloud layer `altitude` metres up with the
+ * source at `elevation` (rad, below the horizon too): the clouds of a sunset. A cloud a few kilometres up still sees a
+ * sun that has set on the ground, through the long slant of low air that reddens it (2 degrees down for 4 km, 3 for 8
+ * km); once the ray toward it grazes the ground the cloud is in the Earth's shadow. The edge is soft over the lowest
+ * kilometre (the sun's disc, refraction and the haze near the ground). Integrated in 96 steps (a grazing slant's air is
+ * thickest at its tangent point, which 6 steps miss).
+ */
+export function cloudSunlight(elevation: number, altitude: number): Rgb {
+  const r = EARTH + Math.max(altitude, 1), mu = Math.sin(Math.max(Math.min(elevation, Math.PI / 2), -0.2));
+  // The ray's lowest point: the cloud itself if the source is up, else its tangent point.
+  const lowest = mu >= 0 ? r - EARTH : r * Math.sqrt(1 - mu * mu) - EARTH;
+  const lit = smoothstep(0, 1000, lowest);
+  if (!(lit > 0)) return [0, 0, 0];
+  const length = rayToTop(r, mu), steps = 96, step = length / steps;
+  let dr = 0, dm = 0, dO = 0;
+  for (let i = 0; i < steps; i++) {
+    const t = (i + 0.5) * step;
+    const h = Math.sqrt(r * r + t * t + 2 * r * t * mu) - EARTH;
+    dr += Math.exp(-h / H_R) * step; dm += Math.exp(-h / H_M) * step; dO += ozone(h) * step;
+  }
+  return BETA_R.map((beta, k) => lit * Math.exp(-(beta * dr + BETA_M * MIE_EXTINCTION * dm + BETA_O[k]! * dO))) as unknown as Rgb;
+}
+
+/**
  * Sky radiance toward a direction at `elevation` (rad, above the horizon) and `azimuth` (rad, from the light's
  * azimuth), lit by a source of unit irradiance at `lightElevation`. Below the horizon the view is clamped to it (the
  * ground and the haze above it are handled by the fog and the scene).
@@ -223,6 +247,8 @@ export interface RealLightFrame {
   readonly night: number;
   /** 0 clear .. 1 overcast. */
   readonly cloud: number;
+  /** The altocumulus field's cover and the cirrus (0..1), above the broken cumulus and under any deck (light-sky.ts). */
+  readonly alto: number; readonly cirrus: number;
   /** 0..1 rain falling in the picture (the race's weather, or the mood's own rainy night). */
   readonly rain: number;
   /** The elevation (rad) of what lights the sky: the moon at night, else the sun, below the horizon through twilight. */
@@ -273,6 +299,8 @@ export interface RealLightFrame {
 /** A course's own photograph of each hour (the keys interpolate by daylight). */
 interface MoodKey {
   readonly cloud: number; readonly rain: number;
+  /** The sky's altocumulus (cover of its field, 0..1) and cirrus (0..1): the clouds a low sun lights (light-sky.ts). */
+  readonly alto: number; readonly cirrus: number;
   readonly key: number; readonly fill: number; readonly fillSky: Rgb; readonly fillGround: Rgb;
   readonly skyGain: number; readonly overcast: Rgb; readonly cityGlow: Rgb;
   readonly fogDensity: number; readonly mist: number;
@@ -291,11 +319,13 @@ interface MoodKey {
  */
 const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
   city: {
-    cloud: 1, rain: 1, key: 0.0, fill: 0.018, fillSky: [0.55, 0.62, 0.8], fillGround: [0.36, 0.34, 0.33],
+    cloud: 1, rain: 1, alto: 0, cirrus: 0, key: 0.0, fill: 0.018, fillSky: [0.55, 0.62, 0.8], fillGround: [0.36, 0.34, 0.33],
     // The deck: a dark blue-grey ceiling in banks over black rooflines, lifting into the city's lit haze at the horizon
     // (the target's sky samples (21, 28, 37) between banks, (38, 46, 59) on them and (41, 48, 59) over the far blocks:
-    // through the pipeline about .029/.048/.052 red); it also feeds the environment, the facades' sky light.
-    skyGain: 0, overcast: [0.046, 0.054, 0.076], cityGlow: [0.018, 0.021, 0.025],
+    // through the pipeline about .029/.048/.052 red); it also feeds the environment, the facades' sky light. Round 27:
+    // a violet-blue deck lit from below in a warmer, pinker glow (the mock-ups' rainy nights; the grey deck read as a
+    // black sky on the sheets), the hero's zenith sRGB (31, 34, 39) to (39, 35, 46), over the far blocks (52, 48, 68).
+    skyGain: 0, overcast: [0.04, 0.05, 0.092], cityGlow: [0.032, 0.022, 0.03],
     // The air brought forward: about 80%, 57%, 19% through 50, 100, 200 m of street in the rain (haze x1.5, mist x1.6).
     fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 420, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     // The street is lit by its rooms, fronts and signs, the lamps its accents (m1b): more upper rooms lit (CITY's real
@@ -307,7 +337,7 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
     giFill: [0.075, 0.08, 0.095], giFillShare: 1, damp: 1, exposure: 1, kelvin: 4300, bloom: 1,
   },
   mountain: {
-    cloud: 0.15, rain: 0, key: 0.05, fill: 0.012, fillSky: [0.55, 0.65, 0.95], fillGround: [0.3, 0.3, 0.3],
+    cloud: 0.15, rain: 0, alto: 0.25, cirrus: 0.1, key: 0.05, fill: 0.012, fillSky: [0.55, 0.65, 0.95], fillGround: [0.3, 0.3, 0.3],
     skyGain: 2, overcast: [0.006, 0.007, 0.01], cityGlow: [0.004, 0.0035, 0.0035],
     fogDensity: 0.0016, mist: 0.005, lamp: 'mercury', lampIntensity: 480, halo: 0.6, shop: 1, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     windowsUpper: 0.55, windowsGround: 0.85, windowGain: 2.6, windowCool: 0.2, diffuser: 3, signs: 0.5,
@@ -316,7 +346,7 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
     giFill: [0.025, 0.03, 0.05], giFillShare: 0.3, damp: 0, exposure: 1.05, kelvin: 4800, bloom: 0.7,
   },
   harbor: {
-    cloud: 0.8, rain: 0, key: 0.01, fill: 0.016, fillSky: [0.55, 0.65, 0.9], fillGround: [0.36, 0.34, 0.33],
+    cloud: 0.8, rain: 0, alto: 0, cirrus: 0, key: 0.01, fill: 0.016, fillSky: [0.55, 0.65, 0.9], fillGround: [0.36, 0.34, 0.33],
     // Yokohama's deck: like Tokyo's, a little thinner and warmer-lit from the port's sodium below.
     skyGain: 1, overcast: [0.03, 0.035, 0.046], cityGlow: [0.018, 0.017, 0.017],
     fogDensity: 0.0032, mist: 0.003, lamp: 'sodium', lampIntensity: 480, halo: 0.85, shop: 1.15, shopPool: 0.8, shopPoolFall: 1.5, shopPoolKerb: 0.2,
@@ -327,7 +357,7 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
 
 /** Dusk (daylight .45): a real gradient sky after sunset, the lamps coming on, the first rooms lit. */
 const DUSK_KEY: MoodKey = {
-  cloud: 0.3, rain: 0, key: 0.5, fill: 0.08, fillSky: [0.55, 0.62, 0.95], fillGround: [0.4, 0.32, 0.28],
+  cloud: 0.3, rain: 0, alto: 0.7, cirrus: 0.45, key: 0.5, fill: 0.08, fillSky: [0.55, 0.62, 0.95], fillGround: [0.4, 0.32, 0.28],
   skyGain: 200, overcast: [0.08, 0.075, 0.085], cityGlow: [0.02, 0.014, 0.01],
   fogDensity: 0.0022, mist: 0.001, lamp: 'sodium', lampIntensity: 400, halo: 0.45, shop: 0.9, shopPool: 0.6, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.45, windowsGround: 0.7, windowGain: 1.6, windowCool: 0.25, diffuser: 2, signs: 0.35,
@@ -342,17 +372,35 @@ const DUSK_KEY: MoodKey = {
  * 30 degrees up (a clear city sky's, turbidity 3-4; gain 20 gave 1.3, a hazy sky's: shadows grey and flat, the zenith
  * pale), 1.2 times with it 10 degrees up, 3.5 times at 45; the sky's own shape (its irradiance over pi and the zenith,
  * 2.03) is CIE clear's (2.04). The hemisphere fill is only the ground's bounce (the sky's own PMREM is the sky
- * light), and the exposure puts sunlit asphalt in the low mid-tones and a sunlit white wall just under the shoulder
+ * light; round 27 halved it, .1 to .05: it laid a grey floor under every shadow, the sky's blue in the shade now
+ * shows), and the exposure puts sunlit asphalt in the low mid-tones and a sunlit white wall just under the shoulder
  * (through the pipeline's base exposure 1 and its contrast 1.2 about mid grey).
  */
 const DAY_KEY: MoodKey = {
-  cloud: 0.15, rain: 0, key: 2.6, fill: 0.1, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
+  cloud: 0.15, rain: 0, alto: 0.12, cirrus: 0.2, key: 2.6, fill: 0.05, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
   skyGain: 10, overcast: [0.5, 0.52, 0.56], cityGlow: [0, 0, 0],
   // A clear day's air: half the light gone over 700 m (a hazy 1986 city morning, not a fog); dawn thickens it.
   fogDensity: 0.0013, mist: 0.0012, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4, shopPool: 0, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.35, windowsGround: 0.55, windowGain: 0.7, windowCool: 0.1, diffuser: 0.8, signs: 0,
   giFill: [0.05, 0.055, 0.07], giFillShare: 0, damp: 1, exposure: 1.8, kelvin: 6000, bloom: 0.25,
 };
+
+/**
+ * The photograph's sun in a late route's golden hours (rad): 6 degrees, half an hour before sunset, its light orange
+ * through the air (red four times blue) and its shadows long (round 27; world.ts keeps its key at 30 degrees for the
+ * painted art, a midday look under the real sky: the real key is aimed at this sun, no lower than 10 degrees, light.ts).
+ * 14 degrees (day5) lengthened the shadows but kept the midday white; 6 (day6) warmed the sunlit walls and the road.
+ */
+export const GOLDEN_SUN = 6 * Math.PI / 180;
+/**
+ * The camera opened up a stop for the golden hours' low sun, as a photographer meters the evening: its light on level
+ * ground falls to a third of the 30-degree key's (round 27 day6: sunlit ground within a tenth of base's, the sky a
+ * little brighter, under one per cent of the frame clipped).
+ */
+const GOLDEN_EXPOSURE = 1;
+
+/** A low sun's altocumulus cover and cirrus (golden hours and dawn). */
+const LOW_SUN_ALTO = 0.62, LOW_SUN_CIRRUS = 0.4;
 
 /** Rain on any mood: overcast, wetter air, more glare, a little more fill from the bright cloud deck by day. */
 const RAIN = { cloud: 1, fogDensity: 1.5, mist: 1.6, halo: 1.4, bloom: 1.3, key: 0.15 } as const;
@@ -434,7 +482,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   const twilight = sunElevationAt(daylight);
   const golden = clamp01(input.golden), dawn = clamp01(input.dawn);
   const skyElevation = moon ? input.sunElevation
-    : lerp(lerp(twilight, input.sunElevation, smoothstep(0.86, 1, daylight)), input.sunElevation, golden);
+    : lerp(lerp(twilight, input.sunElevation, smoothstep(0.86, 1, daylight)), GOLDEN_SUN, golden);
   const sunUp = moon ? 0 : smoothstep(-0.01, 0.05, skyElevation);
   const transmittance = sourceTransmittance(moon ? 0.6 : skyElevation);
   const tl = Math.max(luminance(transmittance), 1e-4);
@@ -454,8 +502,12 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   const mist = key.mist * (1 + (RAIN.mist - 1) * rain) * (1 + (input.night === 'city' ? 0.5 : 2) * dawn);
   const lampsOn = clamp01(input.lampsOn);
   const kelvin = key.kelvin + 700 * golden + 400 * dawn;
+  // A low sun's sky (a late route's golden hours, a spring dawn): a mackerel field of altocumulus and high cirrus, the
+  // clouds that catch its colour (the courses' mock-ups paint every evening and morning so).
+  const lowSun = Math.max(golden, dawn);
   return {
     night, cloud, rain, skyElevation, moon,
+    alto: lerp(key.alto, LOW_SUN_ALTO, lowSun), cirrus: lerp(key.cirrus, LOW_SUN_CIRRUS, lowSun),
     keyColour, keyIntensity: keyIntensity * (1 + 0.25 * golden),
     fillSky: key.fillSky, fillGround: key.fillGround,
     // An overcast deck lights everything evenly: the fill rises as the key falls under it (by day).
@@ -474,7 +526,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     windowsUpper: key.windowsUpper, windowsGround: key.windowsGround, windowGain: key.windowGain, windowCool: key.windowCool,
     diffuser: key.diffuser, signs: key.signs,
     giFill: key.giFill, giFillShare: key.giFillShare, damp: key.damp,
-    exposure: key.exposure, white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
+    exposure: key.exposure * (1 + GOLDEN_EXPOSURE * golden), white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
   };
 }
 
