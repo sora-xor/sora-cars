@@ -155,7 +155,8 @@ export function materialTextures(root: THREE.Object3D, near?: THREE.Sphere): THR
  * `dispose` listener on each material, geometry, texture and instanced mesh a renderer draws, and the listener holds the
  * renderer: module-level assets every race world shares (the period city's, the shop interiors', the nature assets')
  * kept each disposed world's renderer reachable. Dispatching their dispose events while it lives makes three release
- * them (a later renderer uploads and compiles its own; the objects stay usable). Each is disposed once.
+ * them (a later renderer uploads and compiles its own; the objects stay usable: a batched mesh is not disposed, only its
+ * dispose event sent, see below). Each is released once.
  */
 export function releaseRendererHolds(root: THREE.Object3D): void {
   const done = new Set<{ dispose(): void }>();
@@ -163,7 +164,15 @@ export function releaseRendererHolds(root: THREE.Object3D): void {
   for (const texture of materialTextures(root)) release(texture);
   root.traverse(object => {
     const mesh = object as THREE.Mesh & { isInstancedMesh?: boolean; isBatchedMesh?: boolean };
-    if (mesh.isInstancedMesh || mesh.isBatchedMesh) release(mesh as unknown as { dispose(): void });
+    if (mesh.isInstancedMesh) release(mesh as unknown as { dispose(): void });
+    // A batched mesh's own dispose() nulls its matrices and indirect textures (three 0.186: a later draw, or a second
+    // dispose, throws): the renderer's listener is called by the event alone, and its textures are let go as any.
+    else if (mesh.isBatchedMesh && !done.has(mesh as unknown as { dispose(): void })) {
+      done.add(mesh as unknown as { dispose(): void });
+      (mesh as unknown as THREE.EventDispatcher<{ dispose: object }>).dispatchEvent({ type: 'dispose' });
+      const own = mesh as unknown as Record<'_matricesTexture' | '_indirectTexture' | '_colorsTexture', THREE.Texture | null>;
+      release(own._matricesTexture); release(own._indirectTexture); release(own._colorsTexture);
+    }
     const material = mesh.material;
     if (material) for (const surface of Array.isArray(material) ? material : [material]) release(surface);
     if (mesh.geometry) release(mesh.geometry);

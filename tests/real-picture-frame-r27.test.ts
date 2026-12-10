@@ -91,3 +91,19 @@ test('item 4: the coupe\'s cabin and brakes receive the sun\'s shadow but cast n
   const off = make.indexOf('if (ENCLOSED_SHADOW.test(material.name)) mesh.castShadow = false;');
   assert.ok(off > 0 && off < make.indexOf('if (mesh.castShadow && surface.shadowIndex)') && off < make.indexOf('if (mesh.castShadow) shadowMeshes.push(mesh);'));
 });
+
+test('third pass (review 5): a batched mesh let go stays drawable, and letting it go twice throws nothing', () => {
+  // three 0.186's BatchedMesh.dispose() nulls its matrices and indirect textures: a later draw, or a second dispose,
+  // threw. The renderer's hold is let go by the batch's dispose event and its own textures' and geometry's instead.
+  const batch = new THREE.BatchedMesh(4, 64, 64, new THREE.MeshStandardMaterial());
+  batch.addGeometry(new THREE.BoxGeometry());
+  const scene = new THREE.Scene(); scene.add(batch);
+  const internals = batch as unknown as { _matricesTexture: THREE.DataTexture | null; _indirectTexture: THREE.DataTexture | null };
+  let released = 0; (batch as unknown as THREE.EventDispatcher<{ dispose: object }>).addEventListener('dispose', () => { released++; });
+  let texturesReleased = 0; internals._matricesTexture!.addEventListener('dispose', () => { texturesReleased++; });
+  releaseRendererHolds(scene);
+  assert.equal(released, 1, 'the renderer\'s listener on the batch is called');
+  assert.equal(texturesReleased, 1, 'its matrices texture is released from the renderer');
+  assert.ok(internals._matricesTexture && internals._indirectTexture, 'the batch keeps its textures');
+  assert.doesNotThrow(() => releaseRendererHolds(scene));
+});
