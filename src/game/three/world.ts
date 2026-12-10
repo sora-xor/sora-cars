@@ -81,7 +81,7 @@ import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
 import { createRaceGovernor, type RaceGovernor } from './race-governor';
-import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realNatureTexturesLoading, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realNatureTexturesLoading, setRealMoatCurbTree, setStreetSpecies, updateRealNature } from './real/nature-trees';
 import { GROUND_FROM, GroundCover } from './real/nature-ground';
 import { decorateRealFarAutumn } from './real/nature-farland';
 import { PondEdges, pondShore } from './real/nature-pond';
@@ -1839,6 +1839,7 @@ export class RaceWorld {
         if (!Number.isFinite(tree.position.y) || !this.slope.clearOfOtherLegs(tree.position.x, tree.position.z, p, 3)) { tree.visible = false; return; }
       }
       tree.scale.setScalar((far ? 1.25 : .9) + variant % 3 * .18);
+      if (isRealPicture() && !far && open.district === 'moat') setRealMoatCurbTree(tree, variant);
       tree.rotation.y += station * 2.39996;
       tree.visible = tree.visible && (far || open.district !== 'moat' || variant % 3 !== 1)
         && this.periodCity.plantingClear(tree.position.x, tree.position.z, 3);

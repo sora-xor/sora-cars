@@ -1725,6 +1725,18 @@ export function realForestTemplates(): { bark: THREE.BufferGeometry; leaves: THR
  * Shows one species of a street-tree group (others hidden); a group without it keeps its first. `planter`: the kerb
  * planting box's yaw within the group (so it lies square to the kerb whatever the tree's own turn), or null for none.
  */
+/**
+ * Round 27, fourth pass: the palace moat's curb trees in the real picture (world.ts's period trees, the near ones on
+ * the moat's grass strip). The cedars and oaks of the woods' mix stood there at a woods tree's size; the sunrise repaint
+ * has a broad spreading tree over the road's edge every few tens of metres. An oak (the woods' broadleaf), MOAT_CURB_SCALE
+ * times its planting (its crown 11-13 m across, as the zelkova's), a little more for every third.
+ */
+export const MOAT_CURB_SCALE = 2;
+export function setRealMoatCurbTree(group: THREE.Object3D, variant: number): void {
+  setStreetSpecies(group, 'oak');
+  group.scale.setScalar(MOAT_CURB_SCALE + variant % 3 * .15);
+}
+
 export function setStreetSpecies(group: THREE.Object3D, species: TreeKind, planter: number | null = null): void {
   const trees = group.children.filter(child => child.userData.streetSpecies);
   const has = trees.some(child => child.userData.streetSpecies === species);
