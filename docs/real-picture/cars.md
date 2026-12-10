@@ -205,6 +205,30 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 - **Deep paints** (`deepLift` 2, `deepLivery`): a dark, strongly coloured livery (star-night blue, wine, aurora green)
   keeps its hue under the sodium lamps; black and gunmetal stay black.
 
+## Round 27, second pass (sheets in output/r27/cars/pass2)
+
+- **Tracks** narrower and deeper red (`streakColumn` .45, `streakDeep*`, `streakMid*`), the pink-white core only near
+  the lamp (`streakHot` 1.4 at `streakHotAt` 2, `streakNear` 1.4 over `streakNearLength` .35). The lumps are world
+  anchored: on a motion strip they scroll with the road and do not sparkle.
+- **Cars by day under any light** (after LIGHT's golden hour and dusk). Each frame a 8 x 1 pass (`LEVEL_FRAGMENT`)
+  reads each car's own body cells inside its body box and measures their light against the livery's albedo. By day a
+  car under weak light is raised toward `bodyFloor` (1.2, at most `bodyFloorMax` 3.5 times), in display terms so the
+  paint keeps its hue, held under white; a pale body takes a cream tone as it is raised. Nothing reads LIGHT's numbers,
+  so the floor follows any exposure. Light read while tuning: exposure 3.6 (Irohazaka 0:0.3), 3.58 (Nara 0:0.5),
+  1.23 (Aizu 0:0.45), 1.16 (Kyoto 0:0.5), 1.8 (Tokyo 1:0.3); sun 2.8, 2.8, 0, 0, 2.3. Measured levels: Aizu white car
+  0.2 (raised 3.5x), Irohazaka white car 0.77 (1.6x).
+- **No speckle on a body by day** (`despeckle`): a lone body cell of the same paint against five or more of its eight
+  neighbours takes their tone, so tree shadows land as a few shapes. **Lenses stay red by day** (`lensHold`): a lens
+  cell washed toward orange-white keeps its red (amber and the reverse lamp are left). The day rear screen mirrors a
+  cool grey of the haze at a lower share (`glassSky` 1.2, `GLASS_SKY_TINT`): smooth, not green.
+- **Parked cars** (real/parked-cars.ts, parked-spots.ts; world.ts adds the group and calls `update` after the city).
+  Period cars of invented marques fill the street-front car parks' bays (60%, most reversed in): family saloons,
+  hatchbacks, kei cars, a coupe now and then, taxis in two tones with a roof sign. Lamps off, no driver, no flag. They
+  are pixel art in the car layer, but the car programs have no uniform room for more than the race's eight slots
+  (lines and glints: 211 of WebGL 2's 224 vectors at 8, 15 a slot), so a parked car borrows a race slot whose car is
+  hidden or more than 260 m away (back under 220 m), nearest first (`lendSlots`). At a race's start that is one to
+  three; a parked car without a slot is not drawn. The old pictures draw none.
+
 ## Options (`window.__soraReal.configure('cars', {...})`)
 
 See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap, reuseMatrices, ownScene, lampTail,
@@ -216,7 +240,8 @@ streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, str
 rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, sprayDay, sprayTail; round 27's
 streakFragments, streakSpeckSize, streakDensity, streakLump, streakLumpFloor, streakStretch, streakScatter, streakTaper,
 streakColumn, streakBase, streakDeepG/B, streakMidG/B, streakHotG/B, streakHot, streakHotAt, streakNear,
-streakNearLength, streakDay, plateWarm, paneWarm, glassSky, deepLift; measurement switches
+streakNearLength, streakDay, plateWarm, paneWarm, glassSky, deepLift, bodyFloor, bodyFloorMax, despeckle, lensHold;
+measurement switches
 farCells (far cars' sub-cell parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the
 drawn tiles).
 The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews); a

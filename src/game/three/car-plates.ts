@@ -5,9 +5,7 @@ import * as THREE from 'three';
  * (13-54): the pixel-art car stage letters the near plates with it (pixel-art/cars.ts) and the cars' own plate
  * textures read the same, so the clean picture and the pixel picture agree. The first two are the Kanda repaint's.
  */
-export const PLATE_SERIALS = [1354, 1724, 8619, 2468, 5586, 3192, 7045, 9361,
-  // Round 27: the real picture's parked cars (mover slots 8-15, real/parked-cars.ts).
-  4127, 6083, 2950, 8316, 5742, 1608, 3871, 7294] as const;
+export const PLATE_SERIALS = [1354, 1724, 8619, 2468, 5586, 3192, 7045, 9361] as const;
 
 /** A slot's serial as the plate writes it: two pairs and a hyphen. */
 export function plateSerialText(slot: number): string {

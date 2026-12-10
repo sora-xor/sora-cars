@@ -11,7 +11,7 @@ import { DETAIL_VIEW } from '../detail-levels';
 import { periodCityAttachments } from '../period-city/attachments';
 import { realOptions } from './options';
 import { REAL_GRADE_GLSL } from './pipeline-glsl';
-import { PARKED_SLOTS, RACE_SLOTS, parkedCars } from './parked-cars';
+import { PARKED_SLOTS, RACE_SLOTS, lendSlots, parkedCars } from './parked-spots';
 
 /** A vec4 per four mover slots (the export's per-slot arrays). */
 const slotVectors = () => Array.from({ length: MAX_MOVERS / 4 }, () => new THREE.Vector4());
@@ -161,9 +161,23 @@ export const CARS_DEFAULTS = {
    * tokyo:0:0.95; the pane read navy (median 41, 41, 67) where the target's is near black (26, 24, 37), now 23, 22, 35 with
    * `paneLift` .6 (1 before), its beads standing out as the target's do. `glassSky`: by day the rear screen mirrors the
    * sky (LIGHT's haze) by Fresnel times this over the cabin (glassSkyShare; it read as a dead charcoal slab at
-   * nara-1986:0:0.5). Sheets: output/r27/cars/glass.
+   * nara-1986:0:0.5). Sheets: output/r27/cars/glass. Second pass (integration, LIGHT's golden hour): 1.2, and the sky
+   * the screen mirrors is the haze's luminance in a cool grey, never its colour (LIGHT's golden haze is green, 0.17, 0.2,
+   * 0.16 at irohazaka-1986:0:0.3: the screen read a noisy grey-green slab).
    */
-  plateWarm: 1, paneWarm: 1, glassSky: 2.5,
+  plateWarm: 1, paneWarm: 1, glassSky: 1.2,
+  /**
+   * Round 27, second pass (integration: the white car read mottled grey under LIGHT's golden key and flat grey at dusk).
+   * By day the cars hold their own exposure: each car's painted body is measured on the art grid (carLevels: the mean
+   * of its body cells' lit radiance x the frame's exposure / its livery's linear luminance, 120 samples, specular capped)
+   * and raised toward `bodyFloor` (at most `bodyFloorMax` x), faded out toward night (the night bodies keep `bodyLift`).
+   * It reads the light the cars are actually drawn under, so it holds whatever key, sky and exposure LIGHT sets.
+   * `despeckle` 1: by day a painted cell whose same-paint neighbours mostly lie across the light (a crown shadow sampled
+   * once per cell) takes the nearest of theirs, so a shadow falls on the body in coherent stepped shapes, not speckle.
+   * `lensHold`: by day a rear lens cell the golden key washed toward orange-white keeps the lamp's red (its red level,
+   * green and blue held to .2 and .16 of it); the reverse lamp's white and saturated amber are left.
+   */
+  bodyFloor: 1.2, bodyFloorMax: 3.5, despeckle: 1, lensHold: 1,
   /**
    * Round 27: a deep coloured paint's body lift at full night (deepLivery's share; its darker cells, never the ink),
    * faded in as the body tone. 1: none (the star-night blue read black under the sodium lamps). 2 keeps a navy and a
@@ -615,17 +629,76 @@ bool layerBeadHit(vec3 local, vec3 ray, float size, float share, float beadSize)
 }
 `;
 
+/** Round 27: LEVEL_FRAGMENT's gain (mirrored for tests): a body measured at light `level` raised toward the floor by day. */
+export function bodyFloorGain(level: number, night: number, options: Pick<CarsOptions, 'bodyFloor' | 'bodyFloorMax'> = carsOptions): number {
+  const day = 1 - THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
+  if (!(options.bodyFloor > 0) || !(level >= 0)) return 1;
+  return 1 + (THREE.MathUtils.clamp(options.bodyFloor / Math.max(level, 1e-3), 1, Math.max(1, options.bodyFloorMax)) - 1) * day;
+}
+/** Round 27: the export's lens hold (cars.lensHold, mirrored for tests): a washed lens cell's display colour by day. */
+export function lensHeld(display: readonly [number, number, number], hold: number): [number, number, number] {
+  const [r0, g, b] = display, r = Math.max(r0, .01), s = THREE.MathUtils.smoothstep;
+  const amber = (1 - s(b / r, .12, .2)) * s(g / r, .42, .5) * (1 - s(g / r, .75, .85));
+  const lens = s(r0 - b, .12, .3) * (1 - s(g / r, .9, .97)) * (1 - amber) * hold;
+  return [r0, g + (Math.min(g, r0 * .2) - g) * lens, b + (Math.min(b, r0 * .16) - b) * lens];
+}
+/** Round 27: a race car farther than this from the camera (m) lends its slot to a parked car; nearer than LEND_NEAR it takes it back. */
+export const LEND_FAR = 260, LEND_NEAR = 220;
+/** Round 27: the cool grey the rear screen's day sky takes (times the haze's luminance). */
+export const GLASS_SKY_TINT = [.84, .94, 1.1] as const;
+/** Round 27: a livery's linear luminance (the light level's reference: a white body reflects most, a red one little). */
+const albedoColour = new THREE.Color();
+export function liveryAlbedo(hex: string): number {
+  albedoColour.set(hex);
+  return Math.max(.02, .2126 * albedoColour.r + .7152 * albedoColour.g + .0722 * albedoColour.b);
+}
+
+/**
+ * Round 27 (cars.bodyFloor): one texel per mover slot: r the gain that raises the car's painted body to the floor's light
+ * level by day (1 none), g the level measured, b the cells it read, a the samples on the car. 12 x 10 samples over the car's box on the art grid,
+ * its own unmarked painted cells only, each lit radiance x the exposure / the livery's luminance, capped at 2.5 (a
+ * sun glint does not stand for the body).
+ */
+export const LEVEL_FRAGMENT = /* glsl */ `
+uniform vec4 layerScreen[${MAX_MOVERS}];
+uniform vec4 layerAlbedo[${MAX_MOVERS / 4}];
+uniform vec4 layerFloor;      // x the level held to, y the most it raises, z its share (day)
+uniform float layerExposure;
+layout(location = 0) out vec4 outLevel;
+void main() {
+  int slot = int(gl_FragCoord.x);
+  vec4 rect = layerScreen[slot], a = layerAlbedo[slot / 4];
+  int k = slot - (slot / 4) * 4;
+  float albedo = k == 0 ? a.x : k == 1 ? a.y : k == 2 ? a.z : a.w;
+  outLevel = vec4(1., 0., 0., 1.);
+  if (layerFloor.z <= 0. || rect.z <= rect.x || rect.w <= rect.y || albedo <= 0.) return;
+  float sum = 0., n = 0., hits = 0.;
+  for (int y = 0; y < 10; y++) for (int x = 0; x < 12; x++) {
+    ivec2 c = ivec2(mix(rect.xy, rect.zw, (vec2(x, y) + .5) / vec2(12., 10.)));
+    if (artCarId(c) == slot + 1) hits += 1.;
+    if (artCarId(c) != slot + 1 || artCarKind(c) != 1 || artCarFeature(c) != 0) continue;
+    if (texelFetch(marks, artClamp(c), 0).r > .5) continue;
+    vec3 lit = texelFetch(resolvedColor, artClamp(c), 0).rgb;
+    sum += min(dot(lit, vec3(.2126, .7152, .0722)) * layerExposure / albedo, 2.5);
+    n += 1.;
+  }
+  if (n < 6.) { outLevel = vec4(1., 0., n, hits); return; }
+  float level = sum / n;
+  outLevel = vec4(mix(1., clamp(layerFloor.x / max(level, 1e-3), 1., layerFloor.y), layerFloor.z), level, n, hits);
+}
+`;
+
 export const EXPORT_FRAGMENT = REAL_GRADE_GLSL + LAYER_BEAD_GLSL + /* glsl */ `
 uniform float layerExposure;
 uniform vec2 layerGrade;         // the pipeline's grade before its tone map: contrast, saturation (1, 1 none)
 uniform int layerTone;           // the tone map the cells were finished under: 0 Neutral, 1 ACES, 2 AgX (three's curves)
 uniform vec4 layerLamp;          // x tail radiance, y brake radiance (both at this hour, lampRadiance), z bulb gain, w gain
-uniform vec4 layerBraking[4];    // per mover slot (16): braking 0/1
-uniform vec4 layerPale[4];       // per mover slot (16): how pale its livery is (paleLivery: the body tone's share)
-uniform vec4 layerWarm[4];       // per mover slot (16): how warm its paint is (warmLivery: the tone's tint's share)
-uniform vec4 layerDeep[4];       // round 27, per mover slot (16): how deep and coloured its paint is (deepLivery)
+uniform vec4 layerBraking[${MAX_MOVERS / 4}];    // per mover slot: braking 0/1
+uniform vec4 layerPale[${MAX_MOVERS / 4}];       // per mover slot: how pale its livery is (paleLivery: the body tone's share)
+uniform vec4 layerWarm[${MAX_MOVERS / 4}];       // per mover slot: how warm its paint is (warmLivery: the tone's tint's share)
+uniform vec4 layerDeep[${MAX_MOVERS / 4}];       // round 27, per mover slot: how deep and coloured its paint is (deepLivery)
 uniform float layerDeepLift;     // round 27: a deep paint's body lift at this hour (cars.deepLift faded in at night)
-uniform vec4 layerCarDepth[4];   // per mover slot (16): the view depth of the car's box centre (m; 0 unknown)
+uniform vec4 layerCarDepth[${MAX_MOVERS / 4}];   // per mover slot: the view depth of the car's box centre (m; 0 unknown)
 uniform float layerLampReflect;  // the lamps' radiance for the reflections over the lens's finished radiance
 uniform float layerLampMirror;   // the lens cells as the trace mirrors them while the streak owns their light
 uniform float layerLift;         // the cars' own light over the world's (cars.lift at this hour): car cells but the lamps'
@@ -638,7 +711,10 @@ uniform int layerGlassReach;
 uniform float layerInhabitants;
 uniform vec4 layerBeads;         // rain beads (night rain): x share of the body's upper cells, y of the glass's; z bead (m); w bulb lift
 uniform float layerBeadLevel;    // the beads' display level (1: near white)
-uniform mat4 layerToLocal[16];   // per mover slot: world to the car's own frame (the beads' lattice)
+uniform mat4 layerToLocal[${MAX_MOVERS}];   // per mover slot: world to the car's own frame (the beads' lattice)
+uniform sampler2D layerLevels;   // round 27: per mover slot (x): r the body's exposure gain by day (carLevels)
+uniform float layerDespeckle;    // round 27: 1 by day (cars.despeckle), 0 at night
+uniform float layerLensHold;     // round 27: the lens's red hold by day (cars.lensHold x day)
 layout(location = 0) out vec4 outColour;
 layout(location = 1) out vec4 outRadiance;
 layout(location = 2) out vec4 outDepth;
@@ -694,31 +770,71 @@ vec3 layerRadiance(vec3 display) {
   return realGradeInverse(color, layerGrade.x, layerGrade.y) / layerExposure;
 }
 float layerBrake(int id) {
-  int slot = clamp(id - 1, 0, 15);
+  int slot = clamp(id - 1, 0, ${MAX_MOVERS - 1});
   vec4 v = layerBraking[slot / 4];
   int k = slot - (slot / 4) * 4;
   return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
 }
 float layerPaleOf(int id) {
-  int slot = clamp(id - 1, 0, 15);
+  int slot = clamp(id - 1, 0, ${MAX_MOVERS - 1});
   vec4 v = layerPale[slot / 4];
   int k = slot - (slot / 4) * 4;
   return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
 }
 float layerWarmOf(int id) {
-  int slot = clamp(id - 1, 0, 15);
+  int slot = clamp(id - 1, 0, ${MAX_MOVERS - 1});
   vec4 v = layerWarm[slot / 4];
   int k = slot - (slot / 4) * 4;
   return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
 }
 float layerDeepOf(int id) {
-  int slot = clamp(id - 1, 0, 15);
+  int slot = clamp(id - 1, 0, ${MAX_MOVERS - 1});
   vec4 v = layerDeep[slot / 4];
   int k = slot - (slot / 4) * 4;
   return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
 }
+/** Round 27: a white car's cream (relative to its luminance), which a pale body takes as the floor raises it. */
+const vec3 LAYER_CREAM = vec3(1.04, 1., .9);
+/** Round 27: the car's body gain by day (1 without one). */
+float layerGain(int id) { return id > 0 ? texelFetch(layerLevels, ivec2(id - 1, 0), 0).r : 1.; }
+float layerLum(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
+/** Round 27: two painted cells of one paint (both near grey, or of one hue and saturation). */
+bool layerSamePaint(vec3 a, vec3 b) {
+  float pa = max(a.r, max(a.g, a.b)), pb = max(b.r, max(b.g, b.b));
+  float sa = (pa - min(a.r, min(a.g, a.b))) / max(pa, .04), sb = (pb - min(b.r, min(b.g, b.b))) / max(pb, .04);
+  if (abs(sa - sb) > .25) return false;
+  if (sa < .15 && sb < .15) return true;
+  vec3 ca = a - layerLum(a), cb = b - layerLum(b);
+  return dot(ca, cb) > .85 * length(ca) * length(cb);
+}
+/**
+ * Round 27 (cars.despeckle): a painted cell whose same-paint neighbours (of eight; at least five, unmarked) mostly (3 in 4)
+ * lie across the light from it, brighter or darker by a sixth, takes the nearest of their colours.
+ */
+vec3 layerDespeckled(ivec2 cell, int id, vec3 display) {
+  float l = layerLum(display);
+  int n = 0, up = 0, down = 0;
+  vec3 upBest = display, downBest = display;
+  float upGap = 1e9, downGap = 1e9;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    if (x == 0 && y == 0) continue;
+    ivec2 c = artClamp(cell + ivec2(x, y));
+    if (artCarId(c) != id || artCarKind(c) != 1 || artCarFeature(c) != 0) continue;
+    vec4 m = texelFetch(marks, c, 0);
+    if (m.r > .5 || m.g > .3 || m.b > .5) continue;
+    vec3 d = texelFetch(image, c, 0).rgb;
+    if (!layerSamePaint(d, display)) continue;
+    float k = layerLum(d);
+    n++;
+    if (k > l * 1.18 + .015) { up++; if (k - l < upGap) { upGap = k - l; upBest = d; } }
+    else if (k < l / 1.18 - .015) { down++; if (l - k < downGap) { downGap = l - k; downBest = d; } }
+  }
+  if (n >= 5 && up * 4 >= n * 3) return upBest;
+  if (n >= 5 && down * 4 >= n * 3) return downBest;
+  return display;
+}
 float layerCarDepthOf(int id) {
-  int slot = clamp(id - 1, 0, 15);
+  int slot = clamp(id - 1, 0, ${MAX_MOVERS - 1});
   vec4 v = layerCarDepth[slot / 4];
   int k = slot - (slot / 4) * 4;
   return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
@@ -773,6 +889,18 @@ void main() {
   vec3 radiance = layerRadiance(display);
   vec3 lit = texelFetch(resolvedColor, cell, 0).rgb;
   int kind = id > 0 ? artCarKind(cell) : 0;
+  if (id > 0 && kind == 1 && layerDespeckle > .5 && artCarFeature(cell) == 0 && layerFeature(cell, id, kind, display) == 0) {
+    vec4 own = texelFetch(marks, cell, 0);
+    if (own.r <= .5 && own.g <= .3 && own.b <= .5) { display = layerDespeckled(cell, id, display); radiance = layerRadiance(display); }
+  }
+  if (id > 0 && layerLensHold > 0. && artCarFeature(cell) == 1) {
+    // Round 27 (cars.lensHold): by day the lens keeps its red where the key washed it toward orange-white.
+    float r = max(display.r, .01);
+    float amber = (1. - smoothstep(.12, .2, display.b / r)) * smoothstep(.42, .5, display.g / r) * (1. - smoothstep(.75, .85, display.g / r));
+    float lens = smoothstep(.12, .3, display.r - display.b) * (1. - smoothstep(.9, .97, display.g / r)) * (1. - amber);
+    display = mix(display, vec3(display.r, min(display.g, display.r * .2), min(display.b, display.r * .16)), lens * layerLensHold);
+    radiance = layerRadiance(display);
+  }
   // Round 27: a glass cell over what lies beyond the car (kind 2: a street figure, another car's far side) never takes
   // that depth: it is the glass's, the body's around it (a figure behind the rear screen pulled the glass back to the
   // figure, so a rail between them covered the car's window).
@@ -785,6 +913,21 @@ void main() {
   if (depth <= 0.) { outColour = vec4(0.); outRadiance = vec4(0.); outDepth = vec4(0.); return; }
   float bodyLift = 1.;
   bool behindGlass = false;
+  if (id > 0 && kind == 1 && (artCarFeature(cell) == 0 || artCarFeature(cell) == 2)) {
+    // Round 27 (cars.bodyFloor): the body's gain by day, in display terms (its square root) so the paint keeps its hue
+    // and saturation and lands on its own colour; held under the white and faded out on the dark trim and the ink.
+    float gain = layerGain(id);
+    if (gain > 1.) {
+      float peak = max(display.r, max(display.g, display.b));
+      float raise = max(1., min(sqrt(gain), .97 / max(peak, .01)));
+      float share = smoothstep(.06, .3, layerLum(display));
+      // A pale body takes the cream of a white car as it is raised (the dusk sky's cast read lavender).
+      float pale = 1. - smoothstep(.12, .3, (peak - min(display.r, min(display.g, display.b))) / max(peak, .04));
+      display *= mix(1., raise, share);
+      display = mix(display, layerLum(display) * LAYER_CREAM, pale * share * min(1., (raise - 1.) * 2.));
+      radiance = layerRadiance(display);
+    }
+  }
   if (id > 0 && artCarFeature(cell) != 1) {
     vec3 lift = vec3(layerLift);
     int feature = layerFeature(cell, id, kind, display);
@@ -817,7 +960,7 @@ void main() {
     }
     radiance *= lift; lit *= lift;
   }
-  if (behindGlass && layerGlassSky.w > 0. && id <= 8) {
+  if (behindGlass && layerGlassSky.w > 0. && id <= ${MAX_MOVERS}) {
     // Round 27: by day the rear screen mirrors the bright sky behind the camera over the dim cabin, by Fresnel at the
     // screen's own slope (its normal in the car's frame: up .935, back .354; asset-car.ts's club strip lies on it),
     // brighter where the mirrored ray climbs.
@@ -954,11 +1097,20 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   let msaa = LAYER_PIXEL_OPTIONS.sceneSamples!;
 
   const output = artTarget(THREE.HalfFloatType, 'SORA real car layer', 3);
+  // Round 27: a texel per mover slot, its body's exposure gain by day (LEVEL_FRAGMENT).
+  const levels = new THREE.WebGLRenderTarget(MAX_MOVERS, 1, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter, depthBuffer: false, generateMipmaps: false });
+  levels.texture.name = 'SORA real car layer levels';
+  const levelUniforms = {
+    layerScreen: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4(1, 1, 0, 0)) },
+    layerAlbedo: { value: slotVectors() }, layerFloor: { value: new THREE.Vector4() }, layerExposure: { value: 1 },
+  };
   const exportUniforms = {
     layerExposure: { value: 1 }, layerGrade: { value: new THREE.Vector2(1, 1) }, layerTone: { value: 0 }, layerLampReflect: { value: 1 },
     layerLift: { value: 1 }, layerLampMirror: { value: .25 }, layerPartLift: { value: new THREE.Vector3(1, 1, 0) },
     layerPlateTint: { value: new THREE.Vector3(1, 1, 1) }, layerPaneTint: { value: new THREE.Vector3(1, 1, 1) },
     layerGlassSky: { value: new THREE.Vector4() },
+    layerLevels: { value: levels.texture }, layerDespeckle: { value: 0 }, layerLensHold: { value: 0 },
     layerBody: { value: new THREE.Vector4(1, 1, 1, 1) },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: slotVectors() },
@@ -972,15 +1124,18 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerBeadLevel: { value: 1 },
     layerToLocal: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Matrix4()) },
   };
-  let exportMaterial: THREE.RawShaderMaterial | null = null;
+  let exportMaterial: THREE.RawShaderMaterial | null = null, levelMaterial: THREE.RawShaderMaterial | null = null;
   const exportStage: PixelArtStage = {
     name: 'carExport', enabled: true,
     setSize(grid) { output.setSize(grid.artWidth, grid.artHeight); },
     render(frame: PixelArtFrame) {
+      // Round 27: each car's light level on its own cells first (cars.bodyFloor), then the export reads it.
+      levelMaterial ??= stageMaterial('SORA real car layer levels', frame.uniforms, LEVEL_FRAGMENT, levelUniforms);
+      frame.draw(levelMaterial, levels);
       exportMaterial ??= stageMaterial('SORA real car layer export', frame.uniforms, EXPORT_FRAGMENT, exportUniforms);
       frame.draw(exportMaterial, output);
     },
-    dispose() { exportMaterial?.dispose(); },
+    dispose() { exportMaterial?.dispose(); levelMaterial?.dispose(); levels.dispose(); },
   };
   pass.insertStage(exportStage, pass.stageNames().at(-1)!);
 
@@ -994,31 +1149,60 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   };
   let movers: THREE.Object3D[] = [];
   /**
-   * Round 27: the race's cars (world.ts setMovers) hold slots 0-7, the parked cars (parked-cars.ts) 8-15; an empty race
-   * slot holds `vacant` (never visible, never in a scene). `movers` is both, re-joined when either changes.
+   * Round 27: the race's cars (world.ts setMovers) hold the slots; a race slot whose car is hidden or far away (beyond
+   * LEND_FAR from the camera, back under LEND_NEAR) is lent to a parked car (parked-cars.ts), the nearest first
+   * (lendSlots). A far race car out of its slot draws in the world pass (a few pixels); a parked car without a slot draws
+   * nowhere. An empty race slot holds `vacant` (never visible, never in a scene). `movers` is both, re-joined on a change.
    */
   let racers: THREE.Object3D[] = [], parkedVersion = -1;
   const vacant = new THREE.Object3D();
   vacant.visible = false;
+  const free: boolean[] = new Array(RACE_SLOTS).fill(false), lent: number[] = new Array(RACE_SLOTS).fill(-1);
+  const order: number[] = new Array(PARKED_SLOTS).fill(-1), orderScore = new Float64Array(PARKED_SLOTS);
+  /** Which race slots lend this frame (allocation-free); true when a slot changed hands. */
+  function lendCheck(camera: THREE.Camera): boolean {
+    const e = camera.matrixWorld.elements, cx = e[12]!, cy = e[13]!, cz = e[14]!;
+    for (let i = 0; i < RACE_SLOTS; i++) {
+      const racer = racers[i];
+      if (!racer || !racer.visible) { free[i] = true; continue; }
+      const m = racer.matrixWorld.elements;
+      free[i] = Math.hypot(m[12]! - cx, m[13]! - cy, m[14]! - cz) > (lent[i]! >= 0 ? LEND_NEAR : LEND_FAR);
+    }
+    // Nearest first; a car behind the camera counts double (it is seen only on a turn).
+    let n = 0;
+    for (let k = 0; k < PARKED_SLOTS; k++) {
+      const object = parkedCars.objects[k];
+      if (!object) continue;
+      const dx = object.position.x - cx, dy = object.position.y - cy, dz = object.position.z - cz;
+      const behind = dx * e[8]! + dy * e[9]! + dz * e[10]! > 0;
+      const score = Math.hypot(dx, dy, dz) * (behind ? 2 : 1);
+      let at = n++;
+      while (at > 0 && score < orderScore[at - 1]!) { order[at] = order[at - 1]!; orderScore[at] = orderScore[at - 1]!; at--; }
+      order[at] = k; orderScore[at] = score;
+    }
+    if (n < PARKED_SLOTS) order[n] = -1;
+    return lendSlots(free, order, lent);
+  }
   function joinParked() {
     parkedVersion = parkedCars.version;
-    const parked = racers.length <= RACE_SLOTS ? parkedCars.objects : [];
     movers = racers.slice();
-    if (parked.some(object => object)) {
+    if (lent.some(k => k >= 0)) {
       while (movers.length < RACE_SLOTS) movers.push(vacant);
-      for (let i = 0; i < PARKED_SLOTS; i++) movers.push(parked[i] ?? vacant);
+      for (let i = 0; i < RACE_SLOTS; i++) {
+        const k = lent[i]!, object = k >= 0 ? parkedCars.objects[k] : null;
+        if (!object) continue;
+        movers[i] = object;
+        slotColour(i, parkedCars.colours[k] ?? '#808080');
+      }
     }
     pass.setMovers(movers);
-    for (let i = 0; i < PARKED_SLOTS; i++) {
-      const hex = parkedCars.colours[i];
-      if (hex) slotColour(RACE_SLOTS + i, hex);
-    }
     readParts(); readBoxes();
   }
   /** The slot's livery: the car stages' ramp and the export's pale, warm and deep shares (on a change only). */
   function slotColour(i: number, hex: string) {
     if (lastColours[i] === hex) return;
     pass.setMoverColour(i, hex); lastColours[i] = hex;
+    levelUniforms.layerAlbedo.value[i >> 2]!.setComponent(i & 3, liveryAlbedo(hex));
     exportUniforms.layerPale.value[i >> 2]!.setComponent(i & 3, paleLivery(hex));
     exportUniforms.layerWarm.value[i >> 2]!.setComponent(i & 3, warmLivery(hex));
     exportUniforms.layerDeep.value[i >> 2]!.setComponent(i & 3, deepLivery(hex));
@@ -1086,8 +1270,9 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const moverBoxes = new Map<THREE.Object3D, THREE.Box3>();
   const bounds = new THREE.Box2(), viewProjection = new THREE.Matrix4();
   const worldBox = new THREE.Box3(), clipFromLocal = new THREE.Matrix4(), rows = new THREE.Vector4();
+  const bodyBoxes = new Map<THREE.Object3D, THREE.Box3>(), bodyRelative = new THREE.Matrix4();
   function readBoxes() {
-    moverBoxes.clear();
+    moverBoxes.clear(); bodyBoxes.clear();
     for (const mover of movers) {
       // The parts' frames from the mover's own (a mover added this frame has not been through a render yet).
       mover.updateWorldMatrix(false, true);
@@ -1101,6 +1286,15 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       });
       // Wheels turn and steer, bodies crumple: a margin round the box read with the plan.
       if (!box.isEmpty()) moverBoxes.set(mover, box.expandByScalar(.35));
+      // Round 27: the body's own box (its shown, opaque parts, no margin): where its light level is measured.
+      const body = new THREE.Box3();
+      mover.traverseVisible(object => {
+        const mesh = object as THREE.Mesh, material = mesh.material as THREE.Material | undefined;
+        if (!mesh.isMesh || (mesh as unknown as THREE.InstancedMesh).isInstancedMesh || !material || Array.isArray(material) || material.transparent) return;
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        body.union(worldBox.copy(mesh.geometry.boundingBox!).applyMatrix4(bodyRelative.multiplyMatrices(inverse, mesh.matrixWorld)));
+      });
+      if (!body.isEmpty()) bodyBoxes.set(mover, body);
     }
   }
   /**
@@ -1109,7 +1303,20 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
    */
   const carCentre = new THREE.Vector3();
   function feedCarDepths() {
-    const depths = exportUniforms.layerCarDepth.value;
+    const depths = exportUniforms.layerCarDepth.value, screens = levelUniforms.layerScreen.value;
+    viewProjection.multiplyMatrices(layerCamera.projectionMatrix, layerCamera.matrixWorldInverse);
+    for (let i = 0; i < MAX_MOVERS; i++) {
+      // Round 27: the car's box on the art grid in cells (its light level is measured inside it).
+      const mover = movers[i], box = mover?.visible ? bodyBoxes.get(mover) : undefined;
+      screens[i]!.set(1, 1, 0, 0);
+      if (!box || !current) continue;
+      bounds.makeEmpty();
+      addBoxBounds(bounds, box, clipFromLocal.multiplyMatrices(viewProjection, mover!.matrixWorld));
+      if (bounds.isEmpty()) continue;
+      screens[i]!.set(Math.max(0, Math.floor((bounds.min.x * .5 + .5) * current.artWidth)), Math.max(0, Math.floor((bounds.min.y * .5 + .5) * current.artHeight)),
+        Math.min(current.artWidth, Math.ceil((bounds.max.x * .5 + .5) * current.artWidth)), Math.min(current.artHeight, Math.ceil((bounds.max.y * .5 + .5) * current.artHeight)));
+      bounds.makeEmpty();
+    }
     for (let i = 0; i < MAX_MOVERS; i++) {
       const mover = movers[i];
       let depth = 0;
@@ -1205,10 +1412,10 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     if (inputs.night !== lastNight) { pass.setNight(inputs.night); lastNight = inputs.night; }
     if (inputs.wetness !== lastWet || inputs.rain !== lastRain) { pass.setWetness(inputs.wetness, inputs.rain); lastWet = inputs.wetness; lastRain = inputs.rain; }
     if (inputs.daylight !== lastDaylight) { pass.setDaylight(inputs.daylight); lastDaylight = inputs.daylight; }
-    for (let i = 0; i < inputs.colours.length && i < RACE_SLOTS; i++) if (inputs.colours[i]) slotColour(i, inputs.colours[i]!);
+    for (let i = 0; i < inputs.colours.length && i < RACE_SLOTS; i++) if (inputs.colours[i] && lent[i]! < 0) slotColour(i, inputs.colours[i]!);
     pass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.intensity, glassHeads));
     const braking = exportUniforms.layerBraking.value;
-    for (let i = 0; i < RACE_SLOTS; i++) braking[i >> 2]!.setComponent(i & 3, inputs.braking[i] ? 1 : 0);
+    for (let i = 0; i < RACE_SLOTS; i++) braking[i >> 2]!.setComponent(i & 3, inputs.braking[i] && lent[i]! < 0 ? 1 : 0);
     const n = THREE.MathUtils.clamp(inputs.night, 0, 1);
     // The same levels the streaks and spray read (lampRadiance): tail and brake at this hour.
     exportUniforms.layerLamp.value.set(lampRadiance(n, 0, options), lampRadiance(n, 1, options), Math.max(0, options.lampBulb), 1);
@@ -1219,8 +1426,13 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     exportUniforms.layerPlateTint.value.fromArray(tone.plateTint);
     exportUniforms.layerPaneTint.value.fromArray(tone.paneTint);
     // Round 27: the rear screen's sky by day (the haze is LIGHT's sky-lit air at the horizon, scene-linear).
-    const sky = glassSkyShare(n, options);
-    exportUniforms.layerGlassSky.value.set(realLightState.haze.r, realLightState.haze.g, realLightState.haze.b, sky);
+    const sky = glassSkyShare(n, options), haze = realLightState.haze;
+    const hazeLum = .2126 * haze.r + .7152 * haze.g + .0722 * haze.b;
+    exportUniforms.layerGlassSky.value.set(hazeLum * GLASS_SKY_TINT[0], hazeLum * GLASS_SKY_TINT[1], hazeLum * GLASS_SKY_TINT[2], sky);
+    const day = 1 - n;
+    levelUniforms.layerFloor.value.set(Math.max(0, options.bodyFloor), Math.max(1, options.bodyFloorMax), options.bodyFloor > 0 ? day : 0, 0);
+    exportUniforms.layerDespeckle.value = options.despeckle > 0 && day > .5 ? 1 : 0;
+    exportUniforms.layerLensHold.value = Math.max(0, options.lensHold) * day;
     exportUniforms.layerBody.value.set(tone.body, tone.tint[0], tone.tint[1], tone.tint[2]);
     exportUniforms.layerDeepLift.value = tone.deep;
     exportUniforms.layerLampMirror.value = Math.max(0, options.lampMirror);
@@ -1243,7 +1455,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     carLayerInputs.outputHeight = height;
     placeCamera(camera, width, height, current);
     feedInputs();
-    if (parkedCars.version !== parkedVersion) joinParked();
+    if (lendCheck(camera) || parkedCars.version !== parkedVersion) joinParked();
     const withInhabitants = options.inhabitants > 0 ? 1 : 0;
     const now: PlanKey = { scene, children: scene.children.length, attachments: periodCityAttachments.value, inhabitants: withInhabitants };
     if (!plan || !planCurrent(planned, now)) {
@@ -1254,7 +1466,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     }
     feedCarDepths();
     const finish = layerToneAndExposure(renderer.toneMappingExposure);
-    exportUniforms.layerExposure.value = finish.frame;
+    exportUniforms.layerExposure.value = finish.frame; levelUniforms.layerExposure.value = finish.finish;
     const grade = layerGrade();
     exportUniforms.layerGrade.value.set(grade.contrast, grade.saturation);
     if (finish.tone !== exportUniforms.layerTone.value) {
@@ -1331,6 +1543,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       if (shadows.mesh.visible) shadows.update(movers);
       const hidden: THREE.Object3D[] = [];
       for (const object of layerObjects()) if (object.visible) { object.visible = false; hidden.push(object); }
+      // Round 27: a parked car the layer has no slot for is drawn nowhere (never as a smooth car in the world pass).
+      for (const object of parkedCars.objects) if (object?.visible) { object.visible = false; hidden.push(object); }
       return () => { shadows.mesh.visible = false; for (const object of hidden) object.visible = true; };
     },
     render(scene, camera, width, height, time) {
@@ -1366,7 +1580,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   };
   // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
   const page = typeof window !== 'undefined' ? window as unknown as { __soraCarLayer?: unknown } : null;
-  const inspection = { pass, options, layer, output, plans: () => plans, plan: () => plan,
+  const inspection = { pass, options, layer, output, levels, levelUniforms, grid: () => current, plans: () => plans, plan: () => plan,
     cells: () => drawsTiles ? { count: tiles.count, bounds: tiles.bounds.toArray(), quads: Array.from(tiles.quads.subarray(0, tiles.count * 4)) } : null };
   if (page) page.__soraCarLayer = inspection;
   return layer;

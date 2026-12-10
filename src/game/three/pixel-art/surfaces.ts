@@ -768,12 +768,8 @@ export interface LampHeads {
 /** Emitter intensity (GroundEmitter.intensity) of a street-lamp lens at the moods' nominal 620 cd. */
 export const GROUND_EMITTER_NOMINAL = 5;
 
-/**
- * Moving rigid objects (cars) whose cells are anchored in their own frame. Round 27: 16, the race's eight slots (0-7)
- * and, in the real picture's car layer only, the parked cars (8-15, real/parked-cars.ts); the pixel picture still fills
- * the first eight, an empty slot is skipped.
- */
-export const MAX_MOVERS = 16;
+/** Moving rigid objects (cars) whose cells are anchored in their own frame. */
+export const MAX_MOVERS = 8;
 const STAGES = { field: 'surfaceField', wet: 'wetGround', temporal: 'temporal' } as const;
 const GROUND_PARTS = { dashes: 'groundDashes', flecks: 'litFlecks', columns: 'lampColumns', dry: 'wetDryFade', glints: 'keyGlints', oil: 'oilHazards' } as const;
 
