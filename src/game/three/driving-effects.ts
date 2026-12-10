@@ -58,10 +58,12 @@ float paintedPuff(vec2 p, float seed, float age01, out float tone) {
  */
 export const SPRAY = { life: 0.45, wet: [0.6, 0.95] as const, speed: [14, 30] as const, interval: 0.045, reach: 90 } as const;
 /**
- * Round 25 (cars): the puff pool's two rings. Smoke keeps round 24's 96 slots, cursor and seeds, so `carFxPaint` 0 is
- * its frame exactly; spray has its own slots after them (negative seeds, never drawn by the soft-puff path).
+ * Round 25 (cars): the puff pool's rings. Smoke keeps round 24's 96 slots, cursor and seeds, so `carFxPaint` 0 is
+ * its frame exactly; spray has its own slots after them (negative seeds, never drawn by the soft-puff path). Round 27:
+ * the real picture's dawn exhaust has its own ring after the spray's (eight idling cars filled 72 of the smoke's 96
+ * slots and a drift's smoke was evicted early on a dawn grid).
  */
-export const PUFF_SLOTS = { smoke: 96, spray: 96 } as const;
+export const PUFF_SLOTS = { smoke: 96, spray: 96, exhaust: 72 } as const;
 /** Seconds between spray puffs behind one car (Infinity: none) for the road's wetness and the car's speed. */
 export function sprayInterval(wetness: number, speed: number): number {
   const step = (x: number, [a, b]: readonly [number, number]) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
@@ -151,7 +153,8 @@ export function createDrivingEffects(scene: THREE.Scene) {
   material.customProgramCacheKey = () => 'sora-world-tyre-marks-v1';
   const marks = new THREE.Mesh(geometry, material); marks.name = 'World-space tyre rubber'; marks.frustumCulled = false; marks.renderOrder = 1; scene.add(marks);
 
-  const smokeSlots = PUFF_SLOTS.smoke, spraySlots = PUFF_SLOTS.spray, count = smokeSlots + spraySlots;
+  const smokeSlots = PUFF_SLOTS.smoke, spraySlots = PUFF_SLOTS.spray, exhaustSlots = PUFF_SLOTS.exhaust;
+  const count = smokeSlots + spraySlots + exhaustSlots, exhaustBase = smokeSlots + spraySlots;
   const puffGeometry = new THREE.InstancedBufferGeometry();
   const quad = new THREE.PlaneGeometry(1, 1);
   puffGeometry.index = quad.index; puffGeometry.setAttribute('position', quad.attributes.position!); puffGeometry.setAttribute('uv', quad.attributes.uv!);
@@ -258,12 +261,12 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
     puffs.layers.set(real ? REAL_LATE_LAYER : 0);
     if (!real) realSpray.value = 0;
   };
-  let nextMark = 0, markCount = 0, nextPuff = 0, nextSpray = 0, lastTime = -Infinity;
+  let nextMark = 0, markCount = 0, nextPuff = 0, nextSpray = 0, nextExhaust = 0, lastTime = -Infinity;
   const previous: (THREE.Vector3[] | undefined)[] = [];
   const lastEmission: number[] = [], lastSpray: number[] = [], lastExhaust: number[] = [];
   const right = new THREE.Vector3(), corners = Array.from({ length: 4 }, () => new THREE.Vector3());
   const reset = () => {
-    markCount = nextMark = nextPuff = nextSpray = 0; previous.length = lastEmission.length = lastSpray.length = lastExhaust.length = 0;
+    markCount = nextMark = nextPuff = nextSpray = nextExhaust = 0; previous.length = lastEmission.length = lastSpray.length = lastExhaust.length = 0;
     births.fill(-100); particleBirths.fill(-100);
     uploadWritten(birth, 0, vertices);
     uploadWritten(puffGeometry.getAttribute('particleBirth') as THREE.InstancedBufferAttribute, 0, count);
@@ -304,9 +307,9 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
       puffMaterial.uniforms.tint!.value.set(wet ? '#8e9aaa' : '#9b9ba7');
       if (time === lastTime) return;
       lastTime = time;
-      const firstMark = nextMark, firstPuff = nextPuff, firstSpray = nextSpray;
+      const firstMark = nextMark, firstPuff = nextPuff, firstSpray = nextSpray, firstExhaust = nextExhaust;
       const wetRoad = wet || wetness >= SPRAY.wet[0];
-      let writtenMarks = 0, writtenPuffs = 0, writtenSpray = 0;
+      let writtenMarks = 0, writtenPuffs = 0, writtenSpray = 0, writtenExhaust = 0;
       cars.forEach((car, index) => {
         let emitted = false;
         const sliding = car.visible && car.speed > 12 && (Math.abs(car.slip) > 0.09 || car.braking && car.speed > 24);
@@ -338,10 +341,11 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
           const x = (a.x + b.x) / 2 - sin * 1.1 - cos * 0.35, z = (a.z + b.z) / 2 - cos * 1.1 + sin * 0.35;
           const near = !eye || (x - eye.x) ** 2 + (z - eye.z) ** 2 < EXHAUST.reach ** 2;
           if (near) {
-            origins[nextPuff * 3] = x; origins[nextPuff * 3 + 1] = (a.y + b.y) / 2 + 0.2; origins[nextPuff * 3 + 2] = z;
-            motion[nextPuff * 4] = -sin * 0.35; motion[nextPuff * 4 + 1] = 0.05; motion[nextPuff * 4 + 2] = -cos * 0.35;
-            motion[nextPuff * 4 + 3] = EXHAUST.seed + 1 + nextPuff * 2.39996;
-            particleBirths[nextPuff] = time; nextPuff = (nextPuff + 1) % smokeSlots; writtenPuffs++;
+            const slot = exhaustBase + nextExhaust;
+            origins[slot * 3] = x; origins[slot * 3 + 1] = (a.y + b.y) / 2 + 0.2; origins[slot * 3 + 2] = z;
+            motion[slot * 4] = -sin * 0.35; motion[slot * 4 + 1] = 0.05; motion[slot * 4 + 2] = -cos * 0.35;
+            motion[slot * 4 + 3] = EXHAUST.seed + 1 + nextExhaust * 2.39996;
+            particleBirths[slot] = time; nextExhaust = (nextExhaust + 1) % exhaustSlots; writtenExhaust++;
             lastExhaust[index] = time;
           }
         }
@@ -385,10 +389,11 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
         if (first + markCount > capacity) geometry.setDrawRange(0, vertices);
         else geometry.setDrawRange(first * 6, markCount * 6);
       }
-      if (writtenPuffs || writtenSpray) for (const name of ['origin', 'motion', 'particleBirth']) {
+      if (writtenPuffs || writtenSpray || writtenExhaust) for (const name of ['origin', 'motion', 'particleBirth']) {
         const attribute = puffGeometry.getAttribute(name) as THREE.InstancedBufferAttribute;
         if (writtenPuffs) uploadWritten(attribute, firstPuff, writtenPuffs, 0, smokeSlots);
         if (writtenSpray) uploadWritten(attribute, firstSpray, writtenSpray, smokeSlots, spraySlots);
+        if (writtenExhaust) uploadWritten(attribute, firstExhaust, writtenExhaust, exhaustBase, exhaustSlots);
       }
     },
     dispose() { scene.remove(marks, puffs); geometry.dispose(); material.dispose(); puffGeometry.dispose(); quad.dispose(); puffMaterial.dispose(); },
