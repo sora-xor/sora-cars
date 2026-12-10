@@ -15,6 +15,7 @@ import { createPixelArtPass } from './pixel-art/pass';
 import { publishRealFrame, releaseRealFrame } from './real/frame';
 import { createRealPass, type RealPass } from './real/pass';
 import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
+import { ParkedCars } from './real/parked-cars';
 import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
 import { realLight as realLightState } from './real/light-state';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
@@ -761,6 +762,8 @@ export class RaceWorld {
   /** The procedural 1986 city on street courses (docs/period-city.md);
    * ?city=classic keeps the earlier template city for comparison. */
   private readonly periodCity: PeriodCity;
+  /** Round 27 CARS: the real picture's parked cars in the car parks' bays (real/parked-cars.ts). */
+  private readonly parkedCars = new ParkedCars();
   private readonly classicCity = new URLSearchParams(window.location.search).get('city') === 'classic';
   private readonly cityFixtures: CityFixture[] = [];
   private periodDistrictAt: ((p: number, side: -1 | 1) => PeriodDistrict) | null = null;
@@ -935,7 +938,7 @@ export class RaceWorld {
       [asset('r22/people/street-people-ladder-v2-a.png'), asset('r22/people/street-people-ladder-v2-b.png')], asset('r25/city/shop-people-v1.png'));
     this.periodCity.maxTextureSize = this.renderer.capabilities.maxTextureSize;
     this.periodCity.chunkBuilt = chunk => this.warmChunk(chunk);
-    this.scene.add(this.periodCity.group);
+    this.scene.add(this.periodCity.group); this.scene.add(this.parkedCars.group);
     // Round 26 NATURE: the real picture's moats, canals and harbour water (real/nature-water.ts).
     if (isRealPicture()) decorateRealWater(this.periodCity['materials'].water);
     this.scene.add(this.tailStreaks.mesh, this.lampFarLights.points);
@@ -1373,7 +1376,7 @@ export class RaceWorld {
     // pixel or clean, draws its walls and pavements under the real picture's light.
     this.realRig?.release(this.scene, null, this.paintedSky);
     releaseRealFrame(this.camera);
-    try { this.localCarReflections.dispose(); this.realPass?.dispose(); this.realRig?.dispose(); } finally {
+    try { this.localCarReflections.dispose(); this.realPass?.dispose(); this.realRig?.dispose(); this.parkedCars.dispose(); } finally {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
     }
@@ -2089,6 +2092,7 @@ export class RaceWorld {
     this.placeScenery(course, player.p);
     this.periodCity.worldGiEnabled = Number.isFinite(this.giWorld) && this.giWorld > 0;
     this.periodCity.update(player.p, reset);
+    this.parkedCars.update(isRealPicture() && this.periodCity.active ? this.periodCity['layout'] : null, player.p);
     this.periodCity.animate(player.p, this.reduced.matches ? 0 : time, this.lastRoadWetness);
     const playerPosition = point(at, player.lateral);
     const closestLamps = this.closestLamps;
