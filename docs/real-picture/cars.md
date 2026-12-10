@@ -405,7 +405,9 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   a race car's paint where a parked car behind the camera no longer reflects, a step of the palette each. Two captures
   of the old code agree exactly at Nara and within 5 levels at Kyoto and Aizu. Tokyo's dawn moves its light over the
   whole frame between two captures of the same code (13-35% of pixels), so it says nothing either way there (`ident/`,
-  `sheet-identity-game-scale.png`, zoomed `sheet-identity-zoom.png`).
+  `sheet-identity-game-scale.png`, zoomed `sheet-identity-zoom.png`). The final code (`final3-`) against the old code
+  captured just after it (`before3-`): Nara 638 px (7 by more than 24 levels), Aizu 1253 (9), the same few cells; two
+  captures of the old code an hour apart differ by 1730 and 2272 px over the whole frame.
 - **Left.** 7-9 batch draws a frame where cars are in view, each about 30 GL calls. Next, in order of what they would
   save: merge each cast/no-cast pair of batches (a no-cast part would then cast: a small shadow change); leave the
   parked cars out of the probe (their images in the race cars' paint would go); one program for the opaque parts. The
