@@ -1,4 +1,4 @@
-# The real picture: the road (round 26, ROAD)
+# The real picture: the road (round 26, ROAD; round 27 below)
 
 The ground you drive and walk on in the real picture (`?picture=real`): photoreal wet asphalt that PIPELINE's
 screen-space reflections mirror, the paint and iron set into it, kerbs, pavements and guard rails. Everything here is
@@ -11,8 +11,8 @@ before.
 |---|---|
 | `src/game/three/real/road-glsl.ts` | Shared GLSL and uniforms (`realGroundUniforms`): the baked noise texture (`soraRealNoise`, 256², mipmapped: value noise, its gradient, a second noise; baked on first real use, `realGroundNoise`), rain rings, the asphalt's undulations, the basin field and water level, and `soraRealWaterSlope` / `soraRealGroundSlope(world, footprint, gloss)`, the one slope the materials shade with and PIPELINE's reflection rays bend by (registered with `setRealGroundSlope`). GLSL 3 safe. |
 | `src/game/three/real/road.ts` | `decorateRealAsphalt` (the road), `decorateRealCover` + `REAL_COVERS` (gutter, kerb with tactile blocks, frontage paving), `setRealRoadCrossings`, `updateRealGround`, the `road` options. |
-| `src/game/three/rail-finish.ts` | `decorateRealRail`: galvanized W-beam and posts. |
-| `src/game/three/infrastructure.ts` | `guardrailGeometry(rolled = isRealPicture())`: the W-beam with welded (round-shaded) folds in the real picture only (world.ts's construction line is unchanged; the pixel and clean pictures keep the faceted beam, A/B at output/r26/road/shots/rail-pixel-ab-sheet.png); the kerb cover. |
+| `src/game/three/rail-finish.ts` | `decorateRealRail(material, finish = 'zinc')`: galvanized W-beam and posts; `'paint'` (round 27) the pipe rail's pale paint. |
+| `src/game/three/infrastructure.ts` | Round 27: `PedestrianRails`, `pedestrianRail(district)`, `pedestrianRailGeometry()`, `pedestrianPostGeometry()` (the shopping streets' pipe rail, real picture only). `guardrailGeometry(rolled = isRealPicture())`: the W-beam with welded (round-shaded) folds in the real picture only (world.ts's construction line is unchanged; the pixel and clean pictures keep the faceted beam, A/B at output/r26/road/shots/rail-pixel-ab-sheet.png); the kerb cover. |
 | `src/game/three/street-pools.ts` | In the real picture every receiver takes the lamp and shop pools through the full BRDF (diffuse and GGX specular); the lamps' distribution is LIGHT's (`streetLampProfile`, a road luminaire's batwing). |
 | `src/game/three/period-city/street.ts`, `index.ts` | Zebra flats skipped in the real picture; `PeriodCity.zebraCrossings()` for the road's painted crossings. |
 | `public/assets/r26/road/` | `manhole-cover-v1.webp` (512², 98.7 KB), `drain-grate-v1.webp` (512x256, 45.4 KB): Codex `image_gen`, prompts in `docs/art-prompts/r26-road.json`. |
@@ -116,6 +116,51 @@ before.
 - Manhole covers (in 42% of 23 m stretches, in a lane) and drain grates (70% of 15 m stretches, each side, at the kerb)
   from the generated decals, looked up with explicit gradients.
 
+## Round 27 (ROAD)
+
+Sheets (BEFORE | AFTER | TARGET) under `output/r27/road/` (`item1/`, `item3/`, `item5/`, `item6/`, `item7/`).
+
+- **Soaked film = water pockets between the stones** (`road-glsl.ts` `soraRealPockets`, `soraRGPocketOctave`). Where the
+  film is soaked (gloss .9-.97) its slope takes a mosaic of shallow dishes, each tilted its own way (tilt .048, dish
+  .056): Voronoi cells at the pixel's own scale (2.5 cm x 2^k from three footprints, two octaves cross-faded like mip
+  levels, four cells searched about the nearer corner, not nine), world-anchored. Across a rim the water's slope runs
+  from one pocket's to the next (continuous surface). In motion the cells are drawn long along the travel (stretch up
+  to 32), so a still at speed stays fragmented and frame to frame the pattern holds instead of boiling; what the travel
+  crosses beyond that fades into roughness (`lost`, which also widens the lamp lobe). The tops between pockets (their
+  rims, close up only) are rough (.34) and paler wet stone. A lamp's mirror column and the shop signs' reflections
+  (PIPELINE's rays bend by the same slope) break into bright fragments over dark ground. Option `pockets` (1).
+- **The lamp lobe on soaked film and standing water** (`soraRealPaintDirect`): a short-tailed Beckmann lobe as wide as a
+  1986 mercury lamp's lens (`LAMP_LOBE` .007), the water's roughness and the pockets' unresolved slope, in place of
+  GGX, whose long tail laid a smooth glare round each point lamp (intensity 420 against a lens LIGHT draws at ~40),
+  softly capped at `lampMirror` (6, scene-linear, hue kept). Where a pixel is all film, `RE_Direct` is skipped (its GGX
+  would be thrown away) and three's diffuse added with the same Fresnel share: the lobe costs less than the GGX it
+  replaces. Option `filmLobe` (1; 0 = plain GGX for A/B). Standing water's roughness .012-.024 (was .045-.07); the
+  kerb puddles .018 (so they stay above the .97 standing-water gate).
+- **Rain rings** 7.5 and 12 cm (cells .7 and 1.1 m), on the soaked film at half height too, and kept whole until the
+  frame's travel is 4.5 times their size (gone at 11): at the target's 63 km/h the near rings stay; round 26 had none
+  above about 50 km/h, so the stills (taken at about 159 km/h) never showed one. The stills' speed: the shots tool's
+  travel is about 1.47 m per 30 Hz tick; `configure('road', { motion: .4 })` emulates 63 km/h.
+- **Covers**: wet cast iron keeps .3 of its albedo (was .7: a pale dry disc), grates .4; the cover's recesses take the
+  film's lobe, a dark seam at the frame's joint, a darker 12 cm collar of the asphalt laid round the frame.
+- **The Second Irohazaka one way uphill** (`realRoadOneWay(route)`, `soraRealOneWay`, set by `setRealRoadCrossings(crossings,
+  route)` each course build). Verified: the Second Irohazaka (Umagaeshi to Akechidaira) opened in 1965 as the uphill
+  road, one way, two lanes, when the old road became the First Irohazaka downhill; the stretch beyond Akechidaira to the
+  lake stayed two-way until 2019 (outside the course). Not found: the exact 1986 lane paint (white dashed lane line or a
+  yellow no-lane-change line in the hairpins). Painted: the standard two-lane one-way layout, white edge lines and a
+  white dashed lane line down the middle (5 m on 5 m off), no yellow centre line; the wheel tracks follow the two lanes.
+  The pixel picture and the driving rules are unchanged (the owner's mock-ups still show a yellow centre line).
+- **Pipe rails on shopping streets** (`PedestrianRails`): districts kanda, town, nikko, onsen, residential, office and
+  government take two 48 mm pipes (0.8 and 0.45 m) on capped posts every 2.5 m, painted pale cream, chipped to rust and
+  grimed low, filmed in rain; open roads (forest, park, moat, harbour, rural, the mountain climb) and arcade courses keep
+  the W-beam. Visual only: collision unchanged, so no gaps at shop doors or crossings (a gap would show a way off the
+  road the cars cannot take). Made on the first real frame and out of the scene in the other pictures.
+- **Dry kerb strip**: by day the outer metre is dusted pale in drifts and the edge line half dusted over (gone by a
+  wetness of .4); the last 25 cm stained dark; the wheel tracks smoother (-.18) and paler (+14%).
+- Debug: `debugGloss` 2 the water bands (red pockets, green standing water, blue tops), 3 lamps' specular, 4 environment
+  specular, 5 lamps' diffuse, 6 the slope.
+- Tests: `tests/real-picture-road-r27.test.ts` (GPU runs of the pockets and the rings through REAL_GROUND_GLSL in
+  headless Chromium, and the rest).
+
 ## Covers, kerb and rail
 
 `decorateRealCover`: wet only where the face looks up (vertical risers and the poles sharing the kerb's material stay
@@ -125,7 +170,7 @@ granite and flags .2, so the film mirrors the shop lights in fragments), porous 
 the frontage urban-paving's own flags; each flag its own tone and a 0.4 degree tilt (reflections break flag by flag),
 joints that hold water first, sunken flags (a fifth) standing in water in a downpour, faded to their average where a
 flag spans few pixels (or the joints fade at speed); and worn low spots across the flags (1-2 m, no grid, about a
-tenth of the walkway) standing in water at any speed, gloss over .93, so rain rings land on them. The kerb's walkway gets yellow warning blocks (two rows of 30 cm, 5 x 5 domes) at each crossing.
+tenth of the walkway) standing in water at any speed, gloss over .97 (round 27: puddle roughness .018), so rain rings land on them. The kerb's walkway gets yellow warning blocks (two rows of 30 cm, 5 x 5 domes) at each crossing.
 `decorateRealRail`: weathered zinc (albedo about .42) as metal (.75), spangle and white-rust patches, grime low, the
 folds that face down darker; wet, a film on the faces that look up (roughness .08-.2, still varied by the spangle) and
 beads on the rest; gloss .45 x (1 - roughness) up, .2 x on the faces toward the road.
@@ -140,7 +185,7 @@ as a false colour), `paintRetro` (3) and
 `soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it); `motion` (1, 0-1: the shutter, as a share
 of a 60 Hz frame; 0 ignores the travel, the A/B's before); `wetAlbedo` (.21), `dense` (1, 0-1), `glints` (1: the tops' and the ridges', 0
 skips the second facet fetch) and `ridges` (3: a ring's ridge against a glinting top; 1 barely showed, 6 read as
-glitter).
+glitter). Round 27: `pockets` (1), `lampMirror` (6), `filmLobe` (1, 0-1); `debugGloss` 2-6 (above).
 
 ## Contracts
 
@@ -157,8 +202,9 @@ glitter).
 - `updateRealGround(wetness, rain, time)` per frame from `world.ts`; it also reads the rain LIGHT registers with the
   pipeline (`realLight().rain`, last frame's), so no swap is needed at merge.
 - PIPELINE's reflection rays should call the 3-arg `soraRealGroundSlope(world, footprint, gloss)` with the gloss they
-  read (standing water gloss > .93: rings; film .45-.92: the aggregate's grain, the fine band, the slow wander and rings at .35; under .45,
-  e.g. rails: none): that is the material's
+  read (round 27: standing water gloss > .97: rings; film .45-.97: the aggregate's grain, the fine band, the slow wander
+  and rings at .35, plus, soaked (gloss .9-.97), the pockets and rings at .5 more; NATURE's calm water .88 takes no
+  pockets; under .45, e.g. rails: none): that is the material's
   own slope. The 2-arg form (a basin-only estimate, not the material's mask) stays until the pass switches.
 - NATURE's water uses `soraRealRipples` (rings: density ramps in from zero rain, the `ripples` option scales height).
 - `realGroundUniforms.soraRealTravel` is the paving joints' own `soraPavingTravel` uniform object (per 30 Hz tick, set

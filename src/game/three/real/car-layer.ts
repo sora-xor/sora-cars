@@ -38,11 +38,13 @@ import { REAL_GRADE_GLSL } from './pipeline-glsl';
 
 export const CARS_DEFAULTS = {
   /**
-   * Art rows on the output's short side; the cell is the nearest whole number of output pixels. 470 (the pixel
-   * picture's density, Codex's measure of the target's car) over 345 (the target's apparent step): at 345 the plate's
-   * serial and the roof emblem fall below legibility (output/r26/cars/notes.md, the grid sheet).
+   * Art rows on the output's short side; the cell is the nearest whole number of output pixels. Round 27 (owner's
+   * decision: compare 470 with 360 against the target): 360, 3 px cells at 1080p and 4 px at 1440p, the same 360 rows at
+   * both, where 470 drew 2 px (540 rows) at 1080p and 3 px (480 rows) at 1440p; no row count between gives another whole
+   * cell at 1080p. Beside the target's car (about 345 rows) the 3 px car reads as its chunky, iconic pixel car; the plate
+   * keeps a legible serial in 3 x 5 figures (LAYER_PIXEL_OPTIONS carPlateSerial 2). Sheets: output/r27/cars/grid.
    */
-  gridRows: 470,
+  gridRows: 360,
   /**
    * Scene samples per cell along each axis, and the cars-only render's MSAA samples. 1 x MSAA 4: 2 x 2 cost 1.7 ms GPU
    * of the layer's 2.1 at tokyo:0:0.95 for cells a 3x crop barely tells apart (cars/perf/v8, shots/v9 ss1).
@@ -149,7 +151,22 @@ export const CARS_DEFAULTS = {
    * emblem kept their colours. The plate's background sits just under the boot as in the target (its plate 199, its
    * boot 197): 196 at `plateLift` .27 (245 before the round; .21 read a dull grey-green at 178, .33 out-shone the boot).
    */
-  bodyLift: 2.15, bodyWarm: 2, plateLift: .27, paneLift: 1, lensDeep: 0,
+  bodyLift: 2.15, bodyWarm: 2, plateLift: .27, paneLift: .6, lensDeep: 0,
+  /**
+   * Round 27: the plate's and the dark pane's tints at night (shares of PLATE_WARM and PANE_WARM, faded in as the body
+   * tone): the plate read a cool white (199, 197, 185) beside the target's warm (215, 197, 175), now 214, 197, 176 at
+   * tokyo:0:0.95; the pane read navy (median 41, 41, 67) where the target's is near black (26, 24, 37), now 23, 22, 35 with
+   * `paneLift` .6 (1 before), its beads standing out as the target's do. `glassSky`: by day the rear screen mirrors the
+   * sky (LIGHT's haze) by Fresnel times this over the cabin (glassSkyShare; it read as a dead charcoal slab at
+   * nara-1986:0:0.5). Sheets: output/r27/cars/glass.
+   */
+  plateWarm: 1, paneWarm: 1, glassSky: 2.5,
+  /**
+   * Round 27: a deep coloured paint's body lift at full night (deepLivery's share; its darker cells, never the ink),
+   * faded in as the body tone. 1: none (the star-night blue read black under the sodium lamps). 2 keeps a navy and a
+   * wine; 3 and more turned the blue's highlights grey-lavender (output/r27/cars/lineup/deep.png).
+   */
+  deepLift: 2,
   /** 1 draws the pavement people, cats and bikes in the layer (crisp cells), 0 leaves them to the world pass. */
   inhabitants: 1,
   /** Search reach (cells) for the body around a car's glass, which takes the body's depth. */
@@ -171,7 +188,7 @@ export const CARS_DEFAULTS = {
    * Critique 2 B3 found the tracks at about half the target's energy: .18 and .9 held a tail lamp at .63 (at 1.6 the
    * brighter dashes leaned orange: red pixels (213, 74, 53) against the target's (182, 49, 41)).
    */
-  streaks: 1, streakReflect: .28, streakPeak: 1.3, streakAlpha: 0,
+  streaks: 1, streakReflect: .24, streakPeak: 1.3, streakAlpha: 0,
   /**
    * The track's shape (tail-streaks.ts REAL_STREAK): how level ROAD's film must lie along the view to catch the lamp
    * (tan; smaller: shorter dashes, longer gaps), the track's edge across the view beyond the lens (tan), the gain on
@@ -213,6 +230,30 @@ export const CARS_DEFAULTS = {
    * below it, the target's small dark gap; 0 left a gap three times the target's (output/r26/cars/sheets/b3-gap.png).
    */
   streakGap: -.7, streakRise: .2,
+  /**
+   * Round 27: the target's column (tail-streaks.ts REAL_STREAK, tailFrag; 0 the round 26 track of full-width strokes
+   * above): a soft column `streakColumn` of the lens wide, brightest down its centre and right under the lamp
+   * (`streakNear` more light over `streakNearLength` m), in lumps along it (`streakLump` m, world-anchored on the centre
+   * line, `streakLumpFloor` their darkest) and specks (the aggregate's grain, `streakSpeckSize` m, each the maximum along
+   * `streakStretch` specks toward the camera, so it reads about square on screen, not as a stroke across the track).
+   * `streakDensity`: how fast the specks merge as the column brightens; toward the sides (`streakScatter` of sparse specks
+   * beyond the column) and the end (narrowing to `streakTaper` of its width) they thin out. A lit speck shines
+   * `streakBase` plus its own grain, the hot specks down the core (an independent noise) `streakHot` more. Its colour
+   * follows its radiance: deep red (`streakDeepG/B`), orange (`streakMidG/B`) from `streakHotAt` / 2, a peach-white core
+   * (`streakHotG/B`) past `streakHotAt`. At tokyo:0:0.95 against the target's columns (red pixels' share of the track's box
+   * .34-.37, mean (175, 36, 39); hot pixels .035-.08 near the lamp, (248, 160, 105); 2.7 runs per row): see
+   * docs/real-picture/cars.md.
+   */
+  streakFragments: 1, streakSpeckSize: .01, streakDensity: .65, streakLump: .15, streakLumpFloor: .45, streakStretch: 3.5,
+  streakScatter: .4, streakTaper: .7, streakColumn: .6, streakBase: .35, streakDeepG: .05, streakDeepB: .045,
+  streakMidG: .2, streakMidB: .1, streakHotG: .55, streakHotB: .17, streakHot: 1.2, streakHotAt: 1.6,
+  streakNear: .8, streakNearLength: .5,
+  /**
+   * Round 27: the share of a lamp's track left by day (realStreakGain, by the hour: 1 at night): under an overcast dawn the
+   * film mirrors the bright sky and the tracks read as faint red, not the night's saturated columns (at 1, tokyo:1:0.9's
+   * tracks were as deep and red as the night's).
+   */
+  streakDay: .35,
   /**
    * The lamp's short red glow on the bare asphalt right behind it (a share of the track's peak). The mirror track itself
    * follows ROAD's film (tail-streaks.ts realStreakWet: on the filmed patches only, by the road's own curve; its own
@@ -334,18 +375,44 @@ export function carLift(night: number, options: Pick<CarsOptions, 'lift' | 'lift
  * the plate's background and the dark pane, the body's tint (Rec. 709 luminance 1) and the lens's deepening. Faded in
  * over the night's last half (as the rain beads): identity at dusk, dawn and by day. Pure.
  */
-export function layerBodyTone(night: number, options: Pick<CarsOptions, 'bodyLift' | 'bodyWarm' | 'plateLift' | 'paneLift' | 'lensDeep'> = CARS_DEFAULTS):
-  { body: number; tint: [number, number, number]; plate: number; pane: number; lens: number } {
+/** layerBodyTone's result; pass one back in to fill it in place (the layer's frame allocates nothing, round 27). */
+export interface LayerBodyTone {
+  body: number; tint: [number, number, number]; plate: number; pane: number; lens: number;
+  plateTint: [number, number, number]; paneTint: [number, number, number]; deep: number;
+}
+const toneValue = (v: number, fallback: number, max: number) => Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, max) : fallback;
+export function layerBodyTone(night: number, options: Pick<CarsOptions, 'bodyLift' | 'bodyWarm' | 'plateLift' | 'paneLift' | 'lensDeep'>
+  & Partial<Pick<CarsOptions, 'plateWarm' | 'paneWarm' | 'deepLift'>> = CARS_DEFAULTS,
+  out: LayerBodyTone = { body: 1, tint: [1, 1, 1], plate: 1, pane: 1, lens: 0, plateTint: [1, 1, 1], paneTint: [1, 1, 1], deep: 1 }): LayerBodyTone {
   const n = THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
   const t = THREE.MathUtils.clamp((n - .5) / .5, 0, 1), w = t * t * (3 - 2 * t);
-  const value = (v: number, fallback: number, max: number) => Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, max) : fallback;
   const lerp = THREE.MathUtils.lerp;
-  const warm = value(options.bodyWarm, 0, 3) * w, r = 1 + .2 * warm, b = 1 - .2 * warm;
+  const warm = toneValue(options.bodyWarm, 0, 3) * w, r = 1 + .2 * warm, b = 1 - .2 * warm;
   const luminance = .2126 * r + .7152 + .0722 * b;
-  return {
-    body: lerp(1, value(options.bodyLift, 1, 4), w), tint: [r / luminance, 1 / luminance, b / luminance],
-    plate: lerp(1, value(options.plateLift, 1, 1), w), pane: lerp(1, value(options.paneLift, 1, 1), w), lens: value(options.lensDeep, 0, 1) * n,
-  };
+  out.body = lerp(1, toneValue(options.bodyLift, 1, 4), w);
+  out.tint[0] = r / luminance; out.tint[1] = 1 / luminance; out.tint[2] = b / luminance;
+  out.plate = lerp(1, toneValue(options.plateLift, 1, 1), w); out.pane = lerp(1, toneValue(options.paneLift, 1, 1), w);
+  out.lens = toneValue(options.lensDeep, 0, 1) * n;
+  towards(PLATE_WARM, toneValue(options.plateWarm ?? 0, 0, 2) * w, out.plateTint);
+  towards(PANE_WARM, toneValue(options.paneWarm ?? 0, 0, 2) * w, out.paneTint);
+  out.deep = lerp(1, toneValue(options.deepLift ?? 1, 1, 8), w);
+  return out;
+}
+
+/** Round 27: the plate's warm white at night (the target's (215, 197, 175) beside the boot: linear red up, blue down). */
+export const PLATE_WARM = [1.32, 1, .86] as const;
+/** Round 27: the dark pane's tint at night (the target's near-black (26, 24, 37), not navy: blue down most). */
+export const PANE_WARM = [1.04, 1, .88] as const;
+/** 1 + (tint - 1) x share, per channel, into `out`. */
+function towards(tint: readonly [number, number, number], share: number, out: [number, number, number]): [number, number, number] {
+  for (let i = 0; i < 3; i++) out[i] = 1 + (tint[i]! - 1) * share;
+  return out;
+}
+
+/** Round 27: the rear screen's mirror of the sky (cars.glassSky) by the hour: none at night, all of it by day. Pure. */
+export function glassSkyShare(night: number, options: Pick<CarsOptions, 'glassSky'> = carsOptions): number {
+  const n = THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
+  return (Number.isFinite(options.glassSky) ? THREE.MathUtils.clamp(options.glassSky, 0, 20) : 0) * (1 - THREE.MathUtils.smoothstep(n, .2, .7));
 }
 
 const paleColour = new THREE.Color();
@@ -374,6 +441,21 @@ export function warmLivery(hex: string): number {
 }
 /** warmLivery's ramp of linear red minus blue: silver (#b6babf -.05) none, pearl (#efe8de .13) and cream (.16) all. */
 export const WARM_LIVERY = [0, .1] as const;
+/**
+ * Round 27: how deep and coloured a livery is (0 .. 1): dark by linear luminance (DEEP_LIVERY) and strongly coloured
+ * (linear chroma over DEEP_CHROMA): the star-night blue, the red-sky wine, the aurora green. Under the sodium lamps the
+ * palette took them to black (the blue hibari's boot 5, 5, 11 at tokyo:0:0.95); black and gunmetal stay black. Pure
+ * apart from a scratch colour.
+ */
+export function deepLivery(hex: string): number {
+  paleColour.set(0, 0, 0);
+  try { paleColour.set(hex); } catch { return 0; }
+  const { r, g, b } = paleColour, peak = Math.max(r, g, b);
+  const luminance = .2126 * r + .7152 * g + .0722 * b, chroma = peak > 0 ? (peak - Math.min(r, g, b)) / peak : 0;
+  return (1 - THREE.MathUtils.smoothstep(luminance, DEEP_LIVERY[0], DEEP_LIVERY[1])) * THREE.MathUtils.smoothstep(chroma, DEEP_CHROMA[0], DEEP_CHROMA[1]);
+}
+/** deepLivery's ramps: linear luminance (#22305a .03 all, the reds .2 none) and linear chroma (black .33 none, blue .84 all). */
+export const DEEP_LIVERY = [.04, .12] as const, DEEP_CHROMA = [.45, .7] as const;
 
 /** The real spray's light (linear rgb on the mist) for the hour, into `out`; pure. */
 export function realSprayLight(night: number, out: THREE.Color, options: Pick<CarsOptions, 'sprayNight' | 'sprayDay'> = carsOptions): THREE.Color {
@@ -495,11 +577,40 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
   // the cabin's darker cells (carGlassMax .2): at the pixel picture's .32 the darker remap also took the rear glass's
   // SORA banner, emblem and all, to a murky grey; at .2 it keeps its own colours as on the target.
   carGlassFloor: .03, carGlassKeep: .4, carGlassChroma: .01, carGlassMax: .2,
+  // Round 27: plates too small for the full lettering (the chunkier cells) still carry their serial in 3 x 5 figures.
+  carPlateSerial: 2,
+  // Round 27: the plate box from the rear plate alone (the procedural fleet's front and rear plates spanned the car).
+  carRearPlate: 1,
   sceneSamples: 4,
 };
 
 /** GLSL for the export stage: the finished cell back to scene-linear HDR, lamps given real radiance (exported for tests). */
-export const EXPORT_FRAGMENT = REAL_GRADE_GLSL + /* glsl */ `
+/**
+ * Round 27: one rain bead on the car's surface at this point (car-local metres, the view ray in the car's frame, the
+ * cell's size in metres, the bead share, the lattice's base size). The lattice no longer jumps an octave at once as the
+ * car's distance changes (every bead popped): the two octaves about the cell's size share the beads by how far between
+ * them it lies, each bead with its own threshold, each octave hashed by its own level, so as a car draws away its beads
+ * hand over one at a time and the count holds at the share.
+ */
+export const LAYER_BEAD_GLSL = /* glsl */ `
+bool layerBeadHit(vec3 local, vec3 ray, float size, float share, float beadSize) {
+  float octave = log2(max(2. * size / beadSize, 1.)), within = fract(octave);
+  bool hit = false;
+  for (int k = 0; k < 2; k++) {
+    float level = floor(octave) + float(k), bead = beadSize * exp2(level);
+    float weight = k == 0 ? 1. - within : within;
+    vec3 q = floor(local / bead) + vec3(17., 31., 7.) * level;
+    float lit = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    vec3 point = (floor(local / bead) + .25 + .5 * fract(sin(q.yzx * vec3(39.35, 27.17, 91.73) + q.zxy) * 43758.5453)) * bead;
+    vec3 d = local - point;
+    d -= ray * dot(d, ray);
+    hit = hit || (lit < share * weight * (bead / size) * (bead / size) && dot(d, d) < .25 * size * size);
+  }
+  return hit;
+}
+`;
+
+export const EXPORT_FRAGMENT = REAL_GRADE_GLSL + LAYER_BEAD_GLSL + /* glsl */ `
 uniform float layerExposure;
 uniform vec2 layerGrade;         // the pipeline's grade before its tone map: contrast, saturation (1, 1 none)
 uniform int layerTone;           // the tone map the cells were finished under: 0 Neutral, 1 ACES, 2 AgX (three's curves)
@@ -507,11 +618,16 @@ uniform vec4 layerLamp;          // x tail radiance, y brake radiance (both at t
 uniform vec4 layerBraking[2];    // per mover slot (8): braking 0/1
 uniform vec4 layerPale[2];       // per mover slot (8): how pale its livery is (paleLivery: the body tone's share)
 uniform vec4 layerWarm[2];       // per mover slot (8): how warm its paint is (warmLivery: the tone's tint's share)
+uniform vec4 layerDeep[2];       // round 27, per mover slot (8): how deep and coloured its paint is (deepLivery)
+uniform float layerDeepLift;     // round 27: a deep paint's body lift at this hour (cars.deepLift faded in at night)
 uniform vec4 layerCarDepth[2];   // per mover slot (8): the view depth of the car's box centre (m; 0 unknown)
 uniform float layerLampReflect;  // the lamps' radiance for the reflections over the lens's finished radiance
 uniform float layerLampMirror;   // the lens cells as the trace mirrors them while the streak owns their light
 uniform float layerLift;         // the cars' own light over the world's (cars.lift at this hour): car cells but the lamps'
 uniform vec3 layerPartLift;      // x the plate background's, y the dark pane's factor on layerLift (1 none); z the lens's deepening
+uniform vec3 layerPlateTint;     // round 27: the plate background's tint at night (cars.plateWarm; 1 none)
+uniform vec3 layerPaneTint;      // round 27: the dark pane's tint at night (cars.paneWarm; 1 none)
+uniform vec4 layerGlassSky;      // round 27: rgb the sky's radiance the rear screen mirrors by day, w its share (cars.glassSky x day)
 uniform vec4 layerBody;          // x the painted body's factor on layerLift, yzw its tint (1 none)
 uniform int layerGlassReach;
 uniform float layerInhabitants;
@@ -590,6 +706,12 @@ float layerWarmOf(int id) {
   int k = slot - (slot / 4) * 4;
   return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
 }
+float layerDeepOf(int id) {
+  int slot = clamp(id - 1, 0, 7);
+  vec4 v = layerDeep[slot / 4];
+  int k = slot - (slot / 4) * 4;
+  return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
+}
 float layerCarDepthOf(int id) {
   int slot = clamp(id - 1, 0, 7);
   vec4 v = layerCarDepth[slot / 4];
@@ -607,10 +729,34 @@ float glassDepth(ivec2 cell, int id) {
       if (c.x < 0 || c.y < 0 || c.x >= int(artSize.x) || c.y >= int(artSize.y)) break;
       if (artCarId(c) != id) break;
       vec4 data = texelFetch(resolvedData, c, 0);
-      if (data.w < .5 && data.x > 0.) { best = best > 0. ? min(best, data.x) : data.x; break; }
+      // Round 27: only the car's own surfaces (kind 1), never what another glass cell sees beyond the car.
+      if (data.w < .5 && data.x > 0. && artCarKind(c) != 2) { best = best > 0. ? min(best, data.x) : data.x; break; }
     }
   }
   return best;
+}
+/**
+ * Round 27: the car feature the export treats a cell as. A dark body cell with the car's cabin glass (feature 3) both
+ * left and right of it in its row within a few cells is the cabin seen through the rear screen (the seats, the
+ * headrests, the driver: forward of the cabin box the mask reads), so it takes the glass's tone, sky and beads; by day it
+ * stood as a dark hole in the screen's reflection, at night the pale body's lift lit it.
+ */
+int layerFeature(ivec2 cell, int id, int kind, vec3 display) {
+  int feature = artCarFeature(cell);
+  if (feature != 0 || kind != 1 || dot(display, vec3(.2126, .7152, .0722)) >= .25) return feature;
+  bool left = false, right = false;
+  for (int i = 1; i <= 12; i++) {
+    ivec2 c = cell - ivec2(i, 0);
+    if (artCarId(c) != id) break;
+    if (artCarFeature(c) == 3) { left = true; break; }
+  }
+  if (!left) return feature;
+  for (int i = 1; i <= 12; i++) {
+    ivec2 c = cell + ivec2(i, 0);
+    if (artCarId(c) != id) break;
+    if (artCarFeature(c) == 3) { right = true; break; }
+  }
+  return right ? 3 : feature;
 }
 void main() {
   ivec2 cell = artCell();
@@ -621,8 +767,11 @@ void main() {
   vec3 display = texelFetch(image, cell, 0).rgb;
   vec3 radiance = layerRadiance(display);
   vec3 lit = texelFetch(resolvedColor, cell, 0).rgb;
-  float depth = data.w < .5 ? data.x : 0.;
   int kind = id > 0 ? artCarKind(cell) : 0;
+  // Round 27: a glass cell over what lies beyond the car (kind 2: a street figure, another car's far side) never takes
+  // that depth: it is the glass's, the body's around it (a figure behind the rear screen pulled the glass back to the
+  // figure, so a rail between them covered the car's window).
+  float depth = data.w < .5 && kind != 2 ? data.x : 0.;
   if (id > 0 && depth <= 0.) depth = glassDepth(cell, id);
   // Codex review 3 #6: no opaque cell of its car within the search (the grid's edge, other cells between): the car's
   // own depth; with none known the cell stays empty. A covered cell without a depth drew over a rail in front of the
@@ -630,9 +779,10 @@ void main() {
   if (id > 0 && depth <= 0.) depth = layerCarDepthOf(id);
   if (depth <= 0.) { outColour = vec4(0.); outRadiance = vec4(0.); outDepth = vec4(0.); return; }
   float bodyLift = 1.;
+  bool behindGlass = false;
   if (id > 0 && artCarFeature(cell) != 1) {
     vec3 lift = vec3(layerLift);
-    int feature = artCarFeature(cell);
+    int feature = layerFeature(cell, id, kind, display);
     if (feature == 0 && artCarKind(cell) == 1) {
       // A pale car's painted body at full night (cars.bodyLift, bodyWarm): its own light and warmth. A deep paint, and
       // a saturated cell on a pale car (the roof emblem's red, a lamp's warm catch), keep today's: lifted as far a red
@@ -642,17 +792,37 @@ void main() {
       float saturation = (peak - min(display.r, min(display.g, display.b))) / max(peak, .04);
       float pale = layerPaleOf(id) * (1. - smoothstep(.45, .7, saturation));
       bodyLift = mix(1., layerBody.x, pale);
+      // Round 27: a deep coloured paint's own lift (cars.deepLift), its darker cells only and never the ink, so its hue
+      // stays under the sodium lamps where the palette took it to black.
+      float deep = layerDeepOf(id) * (1. - smoothstep(.15, .3, dot(display, vec3(.2126, .7152, .0722))))
+        * step(texelFetch(marks, cell, 0).r, .5);
+      bodyLift *= mix(1., layerDeepLift, deep);
       lift *= bodyLift * mix(vec3(1.), layerBody.yzw, pale * layerWarmOf(id));
-    } else if (layerPartLift.x != 1. || layerPartLift.y != 1.) {
+    } else if (feature == 2 || feature == 3) {
       // Critique 3 D (cars.plateLift, paneLift): the plate's background and the rear glass's dark pane take their own
       // share of the lift; the lettering, the plate's border, the glass's catches (marked) and the club strip (the
-      // glass's lighter cells) keep the body's.
+      // glass's lighter cells) keep the body's. Round 27: each its own tint at night (plateWarm, paneWarm).
       vec4 marked = texelFetch(marks, cell, 0);
       bool drawn = marked.r > .5 || marked.g > .3 || marked.b > .5;
-      if (!drawn && feature == 2) lift *= layerPartLift.x;
-      else if (!drawn && feature == 3 && dot(display, vec3(.2126, .7152, .0722)) < .25) lift *= layerPartLift.y;
+      if (!drawn && feature == 2) lift *= layerPartLift.x * layerPlateTint;
+      else if (!drawn && feature == 3 && dot(display, vec3(.2126, .7152, .0722)) < .25) lift *= layerPartLift.y * layerPaneTint;
+      // Round 27: all the cabin behind the rear screen, its inked shapes too, takes the screen's mirror of the sky; the
+      // glass's own catches and glows do not.
+      behindGlass = feature == 3 && marked.g <= .3 && marked.b <= .5;
     }
     radiance *= lift; lit *= lift;
+  }
+  if (behindGlass && layerGlassSky.w > 0. && id <= 8) {
+    // Round 27: by day the rear screen mirrors the bright sky behind the camera over the dim cabin, by Fresnel at the
+    // screen's own slope (its normal in the car's frame: up .935, back .354; asset-car.ts's club strip lies on it),
+    // brighter where the mirrored ray climbs.
+    vec3 n = normalize(transpose(mat3(layerToLocal[id - 1])) * vec3(0., .935, -.354));
+    vec3 view = normalize(artWorldRay(vec2(cell) + .5));
+    float facing = clamp(-dot(n, view), 0., 1.), fresnel = .04 + .96 * pow(1. - facing, 5.);
+    vec3 mirrored = reflect(view, n);
+    vec3 sky = layerGlassSky.rgb * mix(.45, 1., smoothstep(-.05, .45, mirrored.y));
+    float share = min(fresnel * layerGlassSky.w, .85);
+    radiance = mix(radiance, sky, share); lit = mix(lit, sky, share);
   }
   if (id > 0 && artCarFeature(cell) == 1 && layerLampReflect <= 0.) lit = radiance * layerLampMirror;
   else if (id > 0 && artCarFeature(cell) == 1) {
@@ -688,7 +858,7 @@ void main() {
     // surface stage (its anchors are unset): the position comes from the cell's depth and the car's own world-to-local.
     // The approved parts stay as drawn: no bead on a marked cell (ink, the roof emblem, the glass's own catches and
     // rain, glows) nor on the glass's lighter cells (the club strip and its emblem; the beads sit on the dark pane).
-    int feature = artCarFeature(cell);
+    int feature = layerFeature(cell, id, kind, display);
     vec3 n = texelFetch(normals, cell, 0).xyz;
     vec4 marked = texelFetch(marks, cell, 0);
     bool drawn = marked.r > .5 || marked.g > .3 || marked.b > .5;
@@ -696,17 +866,11 @@ void main() {
       : feature == 0 && n.y > .55 ? layerBeads.x : 0.;
     if (share > 0. && depth > 0. && id <= 8) {
       float size = artCellWorldSize(depth);
-      float bead = layerBeads.z * exp2(ceil(log2(max(2. * size / layerBeads.z, 1.))));
       mat4 toLocal = layerToLocal[id - 1];
       vec3 local = (toLocal * vec4(artWorldPosition(vec2(cell) + .5, depth), 1.)).xyz;
       vec3 ray = normalize(mat3(toLocal) * artWorldRay(vec2(cell) + .5));
-      vec3 q = floor(local / bead);
-      float lit = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-      vec3 point = (q + .25 + .5 * fract(sin(q.yzx * vec3(39.35, 27.17, 91.73) + q.zxy) * 43758.5453)) * bead;
-      vec3 d = local - point;
-      d -= ray * dot(d, ray);
-      if (lit < share * (bead / size) * (bead / size) && dot(d, d) < .25 * size * size)
-        radiance = max(radiance, layerRadiance(layerBeadLevel * (feature == 3 ? vec3(.92, .94, 1.) : vec3(.98, .95, .88))) * bodyLift);
+      bool hit = layerBeadHit(local, ray, size, share, layerBeads.z);
+      if (hit) radiance = max(radiance, layerRadiance(layerBeadLevel * (feature == 3 ? vec3(.92, .94, 1.) : vec3(.98, .95, .88))) * bodyLift);
     }
   }
   outColour = vec4(radiance, 1.);
@@ -790,11 +954,14 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const exportUniforms = {
     layerExposure: { value: 1 }, layerGrade: { value: new THREE.Vector2(1, 1) }, layerTone: { value: 0 }, layerLampReflect: { value: 1 },
     layerLift: { value: 1 }, layerLampMirror: { value: .25 }, layerPartLift: { value: new THREE.Vector3(1, 1, 0) },
+    layerPlateTint: { value: new THREE.Vector3(1, 1, 1) }, layerPaneTint: { value: new THREE.Vector3(1, 1, 1) },
+    layerGlassSky: { value: new THREE.Vector4() },
     layerBody: { value: new THREE.Vector4(1, 1, 1, 1) },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerPale: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerWarm: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+    layerDeep: { value: [new THREE.Vector4(), new THREE.Vector4()] }, layerDeepLift: { value: 1 },
     layerCarDepth: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerGlassReach: { value: 40 },
     layerInhabitants: { value: 1 },
@@ -999,6 +1166,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerCamera.projectionMatrixInverse.copy(layerCamera.projectionMatrix).invert();
   }
 
+  const bodyTone = layerBodyTone(1);
   function feedInputs() {
     const inputs = carLayerInputs;
     if (inputs.night !== lastNight) { pass.setNight(inputs.night); lastNight = inputs.night; }
@@ -1009,6 +1177,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
         pass.setMoverColour(i, inputs.colours[i]!); lastColours[i] = inputs.colours[i]!;
         exportUniforms.layerPale.value[i >> 2]!.setComponent(i & 3, paleLivery(inputs.colours[i]!));
         exportUniforms.layerWarm.value[i >> 2]!.setComponent(i & 3, warmLivery(inputs.colours[i]!));
+        exportUniforms.layerDeep.value[i >> 2]!.setComponent(i & 3, deepLivery(inputs.colours[i]!));
       }
     }
     pass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.intensity, glassHeads));
@@ -1019,21 +1188,26 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     exportUniforms.layerLamp.value.set(lampRadiance(n, 0, options), lampRadiance(n, 1, options), Math.max(0, options.lampBulb), 1);
     exportUniforms.layerLampReflect.value = Math.max(0, options.lampReflect);
     exportUniforms.layerLift.value = carLift(n, options);
-    const tone = layerBodyTone(n, options);
+    const tone = layerBodyTone(n, options, bodyTone);
     exportUniforms.layerPartLift.value.set(tone.plate, tone.pane, tone.lens);
-    exportUniforms.layerBody.value.set(tone.body, ...tone.tint);
+    exportUniforms.layerPlateTint.value.fromArray(tone.plateTint);
+    exportUniforms.layerPaneTint.value.fromArray(tone.paneTint);
+    // Round 27: the rear screen's sky by day (the haze is LIGHT's sky-lit air at the horizon, scene-linear).
+    const sky = glassSkyShare(n, options);
+    exportUniforms.layerGlassSky.value.set(realLightState.haze.r, realLightState.haze.g, realLightState.haze.b, sky);
+    exportUniforms.layerBody.value.set(tone.body, tone.tint[0], tone.tint[1], tone.tint[2]);
+    exportUniforms.layerDeepLift.value = tone.deep;
     exportUniforms.layerLampMirror.value = Math.max(0, options.lampMirror);
     exportUniforms.layerGlassReach.value = Math.max(1, Math.min(64, Math.round(options.glassDepthReach)));
     exportUniforms.layerInhabitants.value = options.inhabitants > 0 ? 1 : 0;
     const [bodyBeads, glassBeads] = layerBeadShares(inputs.rain, n, options);
     exportUniforms.layerBeads.value.set(bodyBeads, glassBeads, Math.max(.005, options.rainBeadSize), Math.max(0, options.bulbLift));
     exportUniforms.layerBeadLevel.value = Math.min(1, Math.max(0, Number.isFinite(options.rainBeadLevel) ? options.rainBeadLevel : 1));
-    if (exportUniforms.layerBeads.value.x > 0 || exportUniforms.layerBeads.value.y > 0) {
-      const toLocal = exportUniforms.layerToLocal.value;
-      for (let i = 0; i < 8; i++) {
-        const mover = movers[i];
-        if (mover) toLocal[i]!.copy(mover.matrixWorld).invert(); else toLocal[i]!.identity();
-      }
+    // The beads' lattice and (round 27) the rear screen's slope by day read each car's own frame.
+    const toLocal = exportUniforms.layerToLocal.value;
+    for (let i = 0; i < 8; i++) {
+      const mover = movers[i];
+      if (mover) toLocal[i]!.copy(mover.matrixWorld).invert(); else toLocal[i]!.identity();
     }
   }
 
