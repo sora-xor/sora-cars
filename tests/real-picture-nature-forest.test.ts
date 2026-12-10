@@ -21,3 +21,16 @@ test('real picture forest: the momiji routes\' hills are planted past their own 
   // The default is unchanged (the round-25 plan).
   assert.deepEqual(beyond(planForest(site({ verge: true, density: undefined }))), full);
 });
+
+test('real picture forest: Irohazaka\'s slopes keep half their bands\' sugi, the rest maples in the same places (round 27)', () => {
+  const species = (plan: Float32Array) => Array.from({ length: plan.length / FOREST_STRIDE }, (_, i) => plan[i * FOREST_STRIDE + 6]!);
+  const place = (plan: Float32Array) => Array.from({ length: plan.length / FOREST_STRIDE }, (_, i) => `${plan[i * FOREST_STRIDE]!.toFixed(3)},${plan[i * FOREST_STRIDE + 2]!.toFixed(3)}`);
+  const all = planForest(site({ verge: false, density: .35 })), half = planForest(site({ verge: false, density: .35, sugi: .5 }));
+  const sugiAll = species(all).filter(s => s === 1).length, sugiHalf = species(half).filter(s => s === 1).length;
+  assert.ok(sugiAll > 50, `${sugiAll} sugi`);
+  assert.ok(sugiHalf > sugiAll * .38 && sugiHalf < sugiAll * .62, `${sugiHalf} of ${sugiAll}`);
+  // The same trees stand in the same places: only the species changes.
+  assert.deepEqual(place(half), place(all));
+  // The default is unchanged.
+  assert.deepEqual(species(planForest(site({ verge: false, density: .35, sugi: undefined }))), species(all));
+});

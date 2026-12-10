@@ -116,7 +116,8 @@ export function shadowCasterBatches(scene: THREE.Object3D): (() => THREE.Object3
  * first time a material using it is drawn, inside that frame (eight 2048² understory maps took 330 ms of one frame on
  * Tokyo, 3 November), so the warm-up uploads the ones the race's first seconds draw. With `near`, only visible objects
  * whose bounds reach into it count: a whole route's scenery is about 130 textures and 1.7 GiB, too much to send to
- * the GPU before GO. Without it, hidden and pooled objects count too.
+ * the GPU before GO. Without it, hidden and pooled objects count too. An object kept hidden for the warm-up
+ * (`userData.soraWarm`, round 27: the hazard tree's instance) counts wherever it stands, its descendants too.
  */
 export function materialTextures(root: THREE.Object3D, near?: THREE.Sphere): THREE.Texture[] {
   const textures = new Set<THREE.Texture>(), bounds = new THREE.Sphere();
@@ -126,6 +127,7 @@ export function materialTextures(root: THREE.Object3D, near?: THREE.Sphere): THR
     // Pools refilled around the camera as it moves (dynamic instance matrices: the understory's ferns and grasses
     // sit empty and hidden until their patches arrive, 2-3 s after GO) count wherever they are now.
     if ((object as THREE.InstancedMesh).isInstancedMesh && (object as THREE.InstancedMesh).instanceMatrix.usage === THREE.DynamicDrawUsage) return true;
+    for (let at: THREE.Object3D | null = object; at; at = at.parent) if (at.userData.soraWarm) return true;
     for (let at: THREE.Object3D | null = object; at; at = at.parent) if (!at.visible) return false;
     // Instanced and batched meshes bound all their instances; a plain mesh, its geometry.
     if (mesh.computeBoundingSphere && !mesh.boundingSphere) mesh.computeBoundingSphere();
@@ -146,6 +148,26 @@ export function materialTextures(root: THREE.Object3D, near?: THREE.Sphere): THR
     }
   });
   return [...textures];
+}
+
+/**
+ * Lets a renderer about to be disposed go of everything under `root` (round 27, review 2 #8). three registers a
+ * `dispose` listener on each material, geometry, texture and instanced mesh a renderer draws, and the listener holds the
+ * renderer: module-level assets every race world shares (the period city's, the shop interiors', the nature assets')
+ * kept each disposed world's renderer reachable. Dispatching their dispose events while it lives makes three release
+ * them (a later renderer uploads and compiles its own; the objects stay usable). Each is disposed once.
+ */
+export function releaseRendererHolds(root: THREE.Object3D): void {
+  const done = new Set<{ dispose(): void }>();
+  const release = (item: { dispose(): void } | null | undefined) => { if (item && !done.has(item)) { done.add(item); item.dispose(); } };
+  for (const texture of materialTextures(root)) release(texture);
+  root.traverse(object => {
+    const mesh = object as THREE.Mesh & { isInstancedMesh?: boolean; isBatchedMesh?: boolean };
+    if (mesh.isInstancedMesh || mesh.isBatchedMesh) release(mesh as unknown as { dispose(): void });
+    const material = mesh.material;
+    if (material) for (const surface of Array.isArray(material) ? material : [material]) release(surface);
+    if (mesh.geometry) release(mesh.geometry);
+  });
 }
 
 /**

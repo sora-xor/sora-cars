@@ -173,6 +173,38 @@ test('switching off, a forced level and a new course change the GI light at once
   assert.equal(log.at(-1)!.fade ?? 1, 1, 'full light');
 });
 
+test('Codex review 3 #8: a round trip through the clean picture comes back at full quality', () => {
+  const { pass, options, log } = fakePass();
+  const race = createRaceGovernor(pass);
+  const kanda = {};
+  /** A slow machine's frames (25 ms) until the last level, then its fade's end. */
+  const slow = (from: number) => {
+    let at = from;
+    for (const end = from + 20000; at < end && race.level < 2; at += 25) race.begin(at, kanda, 0);
+    for (const end = at + 1000; at < end; at += 25) race.begin(at, kanda, 0);
+    return at;
+  };
+  let now = slow(0);
+  assert.equal(race.level, 2, 'a slow machine walked down');
+  assert.deepEqual(options, { sceneSamples: 0, giBounce: 0 });
+  // The world draws the clean picture for a while: the pixel pass is not drawn, and the governor lets its steps go.
+  race.leave();
+  assert.equal(race.level, 0);
+  assert.deepEqual(options, { sceneSamples: 4, giBounce: 1 }, 'the configured picture, at once');
+  assert.equal(log.at(-1)!.fade ?? 1, 1, 'no fade left running');
+  const changes = log.length;
+  race.leave(); race.leave();
+  assert.equal(log.length, changes, 'leaving again changes nothing');
+  // Back in the pixel picture, same course: it starts at full quality and is judged afresh.
+  race.begin(now += 25, kanda, 0);
+  assert.equal(race.level, 0);
+  now = slow(now + 25);
+  assert.ok(race.level >= 1, 'and still walks down on a slow machine');
+  // A forced level (inspection) is kept, as a new course keeps it.
+  race.force(1); race.leave();
+  assert.equal(race.level, 1);
+});
+
 test('an instant change ends a fade the level did not cross; frame() alone advances fades too', () => {
   const { pass, options, log, clock } = fakePass();
   const race = createRaceGovernor(pass);

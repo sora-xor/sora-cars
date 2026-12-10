@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import type { CarLayer, CarLayerModule, CarLayerOutput } from './car-contract';
 import { fallbackCarLayer } from './car-fallback';
 import { realLight, realLocalProbe } from './frame';
+import { aoReprojection, holdRealAo, realAoMap, realAoUniforms } from './ao';
 import { colourTarget, Fullscreen, fullscreenMaterial } from './fullscreen';
+import { SceneCensus } from './scene-census';
 import { realSsrOn } from './gloss';
 import { realGroundSlope } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
@@ -114,8 +116,24 @@ export const pipelineOptions = realOptions('pipeline', {
   lensKnee: 2, lensCeiling: 4,
   /** The trace mirrors the car layer's smooth radiance where it offers one (1) or its finished pixel colour (0). */
   carRadiance: 1,
-  /** Debug view: 0 the picture, 1 gloss (HDR alpha), 2 the reflections alone, 3 ray results (green hit, red miss). */
+  /** Debug view: 0 the picture, 1 gloss (HDR alpha), 2 the reflections alone, 3 ray results (green hit, red miss),
+   * 4 lamp ownership, 5 the ambient occlusion (white open). */
   debug: 0,
+  /**
+   * Round 27: ambient occlusion of the world's sky and ambient light (real/ao.ts; never the sun's or a lamp's): its
+   * strength (0 off; the quality ladder drops it first), its reach in metres, intensity, the depth-plane bias per metre
+   * of distance, the new estimate's share in the running blend (lower: steadier, slower to settle), and its widest reach
+   * in trace texels (half the output's).
+   */
+  ao: 1, aoRadius: 1.6, aoIntensity: 1.5, aoBias: 0.002, aoBlend: 0.2, aoMaxPixels: 48,
+  /**
+   * Round 27: film halation, the near glare's light again in the emulsion's red (linear 1, .3, .12) at this share of
+   * the core glare's strength: a warm rim about lamps and bright sky edges; 0 = none. Needs bloom. Costs nothing new
+   * (the near levels are read once for both).
+   */
+  halation: 3,
+  /** Round 27: triangular dither of this many 8-bit steps after the curve (night skies banded in rings); 0 = none. */
+  dither: 1,
   /** Fine grain amplitude (display units) and vignette depth. */
   grain: 0.012,
   /** 1: film grain in clumps about 2-3 px across, strongest in the low mid-tones (critique 2 B9); 0: the old per-pixel
@@ -164,12 +182,15 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   world.texture.colorSpace = THREE.LinearSRGBColorSpace;
   const histories = [colourTarget('SORA real temporal history A'), colourTarget('SORA real temporal history B')];
   const composed = colourTarget('SORA real composed HDR');
-  const trace = colourTarget('SORA real reflection trace buffer');
+  // The trace buffer and, beside it, the world's ambient occlusion (real/ao.ts): two targets, one written each frame,
+  // the other read as the occlusion's history and by the world pass.
+  const traces = [traceTarget('A'), traceTarget('B')];
+  let traceIndex = 0, trace = traces[0]!;
   const reflected = colourTarget('SORA real reflections');
   const stretched = Array.from({ length: STRETCH_LEVELS }, (_, i) => colourTarget(`SORA real reflection stretch ${i + 1}`));
   const lit = colourTarget('SORA real lit HDR', THREE.LinearFilter, true);
   const bloomDown = Array.from({ length: BLOOM_LEVELS }, (_, i) => colourTarget(`SORA real bloom down ${i}`));
-  const targets = [world, ...histories, composed, trace, reflected, ...stretched, lit, ...bloomDown];
+  const targets = [world, ...histories, composed, ...traces, reflected, ...stretched, lit, ...bloomDown];
 
   const worldRect = new THREE.Vector4(1, 1, 1, 1);
   const projection = new THREE.Vector2();
@@ -195,6 +216,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
     projection: { value: projection }, outputSize: { value: outputSize }, traceSize: { value: traceSize }, depthJitter: { value: depthJitter },
     carRadianceOn: { value: 1 },
+    aoHistory: { value: traces[1]!.textures[1] }, aoToHistory: { value: new THREE.Matrix4() }, aoState: { value: new THREE.Vector4() },
+    aoProjection: { value: new THREE.Vector4(1, 1, 0, 0) }, aoParams: { value: new THREE.Vector4() }, aoMaxPixels: { value: 40 },
   };
   const traceBuild = fullscreenMaterial('SORA real trace buffer', traceBufferFragment(carModule.CAR_LAYER_GLSL), traceUniforms);
 
@@ -218,6 +241,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     composed: { value: composed.texture }, worldDepth: { value: worldDepth }, worldRect: { value: worldRect },
     projection: { value: projection }, depthJitter: { value: depthJitter }, reflections: { value: 1 }, stretch: { value: 1 }, traceSize: { value: traceSize },
     focalPx: { value: 1 }, gatherRoughness: { value: new THREE.Vector2(0.35, 0.04) }, maxDistance: { value: 90 }, debugView: { value: 0 },
+    aoDebug: { value: trace.textures[1] }, aoDebugScale: { value: 1 },
     level0: { value: reflected.texture },
     ...Object.fromEntries(stretched.map((target, i) => [`level${i + 1}`, { value: target.texture }])),
   };
@@ -240,6 +264,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     worldDepth: { value: worldDepth }, worldRect: { value: worldRect }, projection: { value: projection }, depthJitter: { value: depthJitter },
     ...Object.fromEntries(bloomDown.map((target, i) => [`bloom${i}`, { value: target.texture }])),
     exposure: { value: exposure }, contrast: { value: 1 }, saturation: { value: 1 }, tone: { value: 1 }, grain: { value: 0 }, grainClump: { value: 0 }, grainTexture: { value: grainTexture }, grainOffset: { value: grainOffset }, grainUnit: { value: 255 / GRAIN_BYTES_PER_UNIT }, vignette: { value: 0 }, veil: { value: 0 }, chromaToe: { value: 0 }, frame: { value: 0 },
+    halation: { value: 0 }, dither: { value: 0 },
     resolution: { value: outputSize }, toneMappingExposure: { value: 1 },
   };
   const output = fullscreenMaterial('SORA real output', outputFragment(carModule.CAR_LAYER_GLSL), outputUniforms);
@@ -313,7 +338,13 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   }
 
   let outputWidth = 0, outputHeight = 0, frame = 0, disposed = false, compiling = false;
-  let lateObjects = true;
+  // Round 27 ambient occlusion: the frame the current estimate was made in (its view projection) and whether it holds.
+  let aoValid = false;
+  const aoViewProjection = new THREE.Matrix4();
+  const releaseAo = holdRealAo();
+  const aoUniform = realAoUniforms.soraRealAo.value, aoReproject = realAoUniforms.soraRealAoReproject.value;
+  /** The GL texture behind a render target's texture (three's own handle; null before its first use). */
+  const glTexture = (texture: THREE.Texture) => (renderer.properties?.get(texture) as { __webglTexture?: WebGLTexture } | undefined)?.__webglTexture ?? null;
   let carOutput: CarLayerOutput | null = null;
 
   let traceDivisor = 2, bloomDivisor = 2;
@@ -340,7 +371,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     for (const target of histories) if (target.width > 1) target.setSize(width, height);
     historyValid = false;
     const traceWidth = Math.max(1, Math.ceil(width / traceDivisor)), traceHeight = Math.max(1, Math.ceil(height / traceDivisor));
-    trace.setSize(traceWidth, traceHeight);
+    for (const target of traces) target.setSize(traceWidth, traceHeight);
+    aoValid = false;
     reflected.setSize(traceWidth, traceHeight);
     stretched.forEach((target, i) => target.setSize(traceWidth, Math.max(1, Math.ceil(traceHeight / 4 ** (i + 1)))));
     bloomDown.forEach((target, i) => target.setSize(Math.max(1, Math.ceil(width / bloomDivisor / 2 ** i)), Math.max(1, Math.ceil(height / bloomDivisor / 2 ** i))));
@@ -361,8 +393,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   shadowCamera.matrixWorldAutoUpdate = false;
   const shadowScene = new THREE.Scene();
   shadowScene.matrixWorldAutoUpdate = false;
-  let castersOf: THREE.Scene | null = null, castersAge = 0;
-  const allCasters: THREE.Light[] = [], casters: THREE.Light[] = [];
+  // The casting lights, static casters and late objects, found a share of the scene at a time (scene-census.ts; review
+  // 2 #11: no whole-scene walk on a timer). `censusNow`: walk it whole on the next frame.
+  const census = new SceneCensus(1 << REAL_LATE_LAYER);
+  let censusNow = false;
+  const casters: THREE.Light[] = [];
   // Static lights (shadows.ts): their static casters (REAL_STATIC_CASTER_LAYER) are drawn into a cached map only when
   // their shadow frame or the static casters shown change (or their owner asks); every frame their own map takes the
   // moving casters (the static ones held back) and the cached depth is merged into it. Other lights: everything.
@@ -371,22 +406,13 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   staticView.layers.set(REAL_STATIC_CASTER_LAYER);
   const staticFrames = staticShadowFrames(), staticCache = createStaticShadowCache(renderer);
   const staticLights: THREE.Light[] = [], staticDue: THREE.Light[] = [], moving: THREE.Light[] = [];
-  const staticCasters: THREE.Object3D[] = [], staticCasting: boolean[] = [];
+  const staticCasting: boolean[] = [];
   let staticLightsSeen = 0;
   function shadowLights(scene: THREE.Scene, mask: number): THREE.Light[] {
-    // A light (or static caster) added later is found within two seconds (the world adds no light after it loads: the
-    // key light alone casts).
-    if (castersOf !== scene || ++castersAge > 120) {
-      allCasters.length = 0; staticCasters.length = 0;
-      scene.traverse(object => {
-        if ((object as THREE.Light).isLight && object.castShadow) allCasters.push(object as THREE.Light);
-        else if (isStaticCaster(object) && ((object as THREE.Mesh).isMesh || (object as THREE.Line).isLine || (object as THREE.Points).isPoints))
-          staticCasters.push(object);
-      });
-      castersOf = scene; castersAge = 0;
-    }
+    // A light (or static caster) added later is found within about a second and a half by the census (the world adds no
+    // light after it loads: the key light alone casts).
     casters.length = 0;
-    for (const light of allCasters) {
+    for (const light of census.lights) {
       if (!light.castShadow || (light.layers.mask & mask) === 0) continue;
       // A light that gives no light (Tokyo's overcast night key) shades nothing: its map is left as it is (critique 2
       // F1; castShadow stays, so no program changes). Once it exists: a receiver must never sample a missing map.
@@ -396,6 +422,32 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       if (shown === scene && scene.visible) casters.push(light);
     }
     return casters;
+  }
+  // Three's own shadow-map draw while the pass's replacement runs, and the scene it draws (set around one render).
+  let shadowDraw: THREE.WebGLShadowMap['render'] | null = null, shadowDrawScene: THREE.Scene | null = null, shadowWanted = false;
+  const drawStaticDue = (due: THREE.Light[]) => { renderer.shadowMap.needsUpdate = shadowWanted; shadowDraw!.call(renderer.shadowMap, due, shadowDrawScene!, staticView); };
+  /** Replaces three's shadow-map draw inside the shadow render: cached static maps, moving casters, static lights' own maps. */
+  function drawShadowMaps(this: THREE.WebGLShadowMap, _lights: THREE.Light[], _scene: THREE.Object3D, shadowView: THREE.Camera) {
+    const draw = shadowDraw!, scene = shadowDrawScene!;
+    shadowWanted = this.needsUpdate;
+    staticCache.drawStatic(staticDue, drawStaticDue);
+    this.needsUpdate = shadowWanted;
+    if (moving.length > 0) draw.call(this, moving, scene, shadowView);
+    if (staticLights.length === 0) return;
+    // The static lights' own maps: the moving casters alone (the static ones held back), every frame. Only what is
+    // still on the static layer is held back: the census finds the list again within a walk, and a caster taken off the
+    // layer (LIGHT's stillPlants off) has already left the cached map (review 3 #15: its shadow vanished meanwhile).
+    const staticCasters = census.staticCasters;
+    for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
+    for (let i = 0; i < staticCasters.length; i++) {
+      const caster = staticCasters[i]!;
+      staticCasting[i] = caster.castShadow;
+      if (isStaticCaster(caster)) caster.castShadow = false;
+    }
+    this.needsUpdate = shadowWanted;
+    try { draw.call(this, staticLights, scene, shadowView); } finally {
+      for (let i = 0; i < staticCasters.length; i++) staticCasters[i]!.castShadow = staticCasting[i]!;
+    }
   }
   function renderShadows(scene: THREE.Scene, camera: THREE.Camera): boolean {
     const shadows = renderer.shadowMap;
@@ -408,8 +460,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       const lights = shadowLights(scene, camera.layers.mask);
       staticLights.length = 0; staticDue.length = 0; moving.length = 0;
       for (const light of lights) (isStaticShadowLight(light) ? staticLights : moving).push(light);
-      // A light newly marked static: find the static casters on the next frame, not within two seconds.
-      if (staticLights.length > staticLightsSeen) { staticLightsSeen = staticLights.length; castersAge = Infinity; }
+      // A light newly marked static: find the static casters on the next frame, not within a walk.
+      if (staticLights.length > staticLightsSeen) { staticLightsSeen = staticLights.length; censusNow = true; }
       if (pipelineOptions.shadowCasters <= 0) {
         // The A/B walk: three draws every light whole (a static light too, uncached).
         for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
@@ -417,33 +469,14 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       }
       if (lights.length === 0) return true;
       if (staticLights.length > 0) {
-        const signature = staticCasterSignature(staticCasters, scene);
+        const signature = staticCasterSignature(census.staticCasters, scene);
         for (const light of staticLights) if (staticFrames.due(light, signature, staticCache.has(light))) staticDue.push(light);
       }
       staticView.matrixWorld.copy(camera.matrixWorld);
       staticView.matrixWorldInverse.copy(camera.matrixWorldInverse);
-      const draw = shadows.render;
-      shadows.render = function (_lights, _scene, shadowView) {
-        const wanted = this.needsUpdate;
-        staticCache.drawStatic(staticDue, due => { this.needsUpdate = wanted; draw.call(this, due, scene, staticView); });
-        this.needsUpdate = wanted;
-        if (moving.length > 0) draw.call(this, moving, scene, shadowView);
-        if (staticLights.length === 0) return;
-        // The static lights' own maps: the moving casters alone (the static ones held back), every frame. Only what is
-        // still on the static layer is held back: the list is found again every two seconds, and a caster taken off the
-        // layer (LIGHT's stillPlants off) has already left the cached map (review 3 #15: its shadow vanished meanwhile).
-        for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
-        for (let i = 0; i < staticCasters.length; i++) {
-          const caster = staticCasters[i]!;
-          staticCasting[i] = caster.castShadow;
-          if (isStaticCaster(caster)) caster.castShadow = false;
-        }
-        this.needsUpdate = wanted;
-        try { draw.call(this, staticLights, scene, shadowView); } finally {
-          for (let i = 0; i < staticCasters.length; i++) staticCasters[i]!.castShadow = staticCasting[i]!;
-        }
-      };
-      try { renderer.render(shadowScene, shadowCamera); } finally { shadows.render = draw; }
+      shadowDraw = shadows.render; shadowDrawScene = scene;
+      shadows.render = drawShadowMaps;
+      try { renderer.render(shadowScene, shadowCamera); } finally { shadows.render = shadowDraw; shadowDraw = null; shadowDrawScene = null; }
       // Then their cached static depth, merged where it is nearer.
       if (staticLights.length > 0) staticCache.merge(staticLights);
     }
@@ -496,7 +529,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
    */
   function drawBloom(strength: number) {
     let source: THREE.WebGLRenderTarget = lit;
-    bloomDown.forEach((target, i) => {
+    for (let i = 0; i < bloomDown.length; i++) {
+      const target = bloomDown[i]!;
       bloomDownMaterial.uniforms.source!.value = source.texture;
       // The first level may skip more than one octave (bloomRows): its taps spread to cover the whole footprint.
       const spread = i === 0 ? bloomDivisor / 2 : 1;
@@ -505,7 +539,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       bloomDownMaterial.uniforms.knee!.value = Math.max(0, pipelineOptions.bloomKnee);
       fullscreen.draw(renderer, bloomDownMaterial, target);
       source = target;
-    });
+    }
     const wide = Math.max(0, pipelineOptions.bloomWide), sum = 3 + 3 * wide;
     output.uniforms.bloomCore!.value = strength / sum;
     output.uniforms.bloomWide!.value = strength * wide / sum;
@@ -537,17 +571,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
    */
   const lateScene = new THREE.Scene();
   lateScene.matrixWorldAutoUpdate = false;
-  const lateRoots: THREE.Object3D[] = [];
-  let lateOf: THREE.Scene | null = null, lateChildren = -1;
-  function findLate(scene: THREE.Scene) {
-    const bit = 1 << REAL_LATE_LAYER;
-    lateRoots.length = 0; lateOf = scene; lateChildren = scene.children.length;
-    const visit = (object: THREE.Object3D) => {
-      for (const child of object.children) if (child.layers.mask & bit) lateRoots.push(child); else visit(child);
-    };
-    if (scene.layers.mask & bit) lateRoots.push(scene); else visit(scene);
-    lateObjects = lateRoots.length > 0;
-  }
+  let lateChildren = -1;
   /** True when `object` hangs in `scene` with itself and every ancestor visible (three's own walk would reach it). */
   function shownIn(object: THREE.Object3D, scene: THREE.Scene): boolean {
     for (let o: THREE.Object3D | null = object; o; o = o.parent) {
@@ -557,9 +581,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     return false;
   }
   function drawLate(scene: THREE.Scene, camera: THREE.Camera) {
-    // Found again every two seconds, and at once when the scene gains or loses a child (every late object hangs there).
-    if (frame % 120 === 0 || compiling || lateOf !== scene || lateChildren !== scene.children.length) findLate(scene);
-    if (!lateObjects) return;
+    // The census's (found again within a walk), and the whole scene walked at once when it gains or loses a child (every
+    // late object hangs there).
+    if (lateChildren !== scene.children.length) { lateChildren = scene.children.length; census.full(scene); }
+    const lateRoots = census.lateRoots;
+    if (lateRoots.length === 0) return;
     // Preparation renders the whole scene, as before (its warm-up compiles what the frame draws).
     const own = !compiling && pipelineOptions.lateScene > 0 && !lateRoots.includes(scene);
     if (own) {
@@ -583,6 +609,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
 
   function draw(scene: THREE.Scene, camera: THREE.Camera, time: number) {
     camera.updateMatrixWorld();
+    if (compiling || censusNow) { census.full(scene); censusNow = false; } else census.step(scene);
     const sceneScale = compiling ? maxScale : Math.min(maxScale, updateScale());
     const worldWidth = Math.min(world.width, Math.max(1, Math.round(outputWidth * sceneScale)));
     const worldHeight = Math.min(world.height, Math.max(1, Math.round(outputHeight * sceneScale)));
@@ -595,6 +622,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     projection.set(camera.projectionMatrix.elements[10]!, camera.projectionMatrix.elements[14]!);
     // Preparation compiles every program, whatever the options and rung.
     const ssr = compiling || (pipelineOptions.ssr > 0 && rung.ssrSteps > 0);
+    const aoOn = compiling || (pipelineOptions.ao > 0 && rung.ao);
+    if (!aoOn) aoValid = false;
     const temporalOn = pipelineOptions.aa >= 2 && !compiling;
     if (!temporalOn) historyValid = false;
     if (temporalOn) jitter.fromArray(haltonJitter(frame, 8, pair)); else jitter.set(0, 0);
@@ -622,9 +651,16 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
         // The decorated materials hand their environment specular to the reflections in this pass only (reflection
         // probes and other renders keep it).
         realSsrOn.value = ssr ? 1 : 0;
+        // The occlusion the last frame estimated, reprojected into this view (the world pass only).
+        const aoStrength = aoOn && aoValid ? THREE.MathUtils.clamp(pipelineOptions.ao, 0, 1) : 0;
+        realAoMap.sourceTexture = aoStrength > 0 ? glTexture(trace.textures[1]!) : null;
+        aoUniform.set(realAoMap.sourceTexture ? aoStrength : 0, 0, 1 / trace.width, 1 / trace.height);
+        aoReprojection(aoViewProjection, camera.matrixWorld, aoReproject);
         renderer.render(scene, camera);
       } finally {
         realSsrOn.value = 0;
+        // Off for every other render, and no GL handle left behind that this pass may delete.
+        aoUniform.x = 0; realAoMap.sourceTexture = null;
         restoreCars();
         camera.projectionMatrix.copy(savedProjection); camera.projectionMatrixInverse.copy(savedProjectionInverse);
       }
@@ -656,10 +692,28 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     fullscreen.draw(renderer, compose, composed);
     // 5. Reflections of world and cars on the wet receivers (½ x ½), stretched by the film's roughness.
     if (carOutput) carModule.bindCarLayer(reflectComposeUniforms, carOutput);
-    if (ssr) {
+    if (ssr || aoOn) {
+      // The trace buffer, and the world's occlusion beside it (estimated here, blended with the other target's).
+      const history = trace;
+      traceIndex ^= 1; trace = traces[traceIndex]!;
       if (carOutput) carModule.bindCarLayer(traceUniforms, carOutput);
       traceUniforms.carRadianceOn!.value = pipelineOptions.carRadiance > 0 ? 1 : 0;
+      traceUniforms.aoHistory!.value = history.textures[1];
+      aoReprojection(aoViewProjection, camera.matrixWorld, traceUniforms.aoToHistory!.value as THREE.Matrix4);
+      const p = camera.projectionMatrix.elements;
+      (traceUniforms.aoProjection!.value as THREE.Vector4).set(p[0]!, p[5]!, p[8]!, p[9]!);
+      (traceUniforms.aoParams!.value as THREE.Vector4).set(Math.max(0.05, pipelineOptions.aoRadius), Math.max(0, pipelineOptions.aoIntensity),
+        Math.max(0, pipelineOptions.aoBias), (frame * 0.618034) % 1);
+      traceUniforms.aoMaxPixels!.value = Math.max(2, pipelineOptions.aoMaxPixels);
+      (traceUniforms.aoState!.value as THREE.Vector4).set(aoOn ? 1 : 0, aoValid ? 1 : 0, THREE.MathUtils.clamp(pipelineOptions.aoBlend, 0.02, 1),
+        ((camera as THREE.PerspectiveCamera).far ?? 1e9) * SKY_DISTANCE_SHARE);
       fullscreen.draw(renderer, traceBuild, trace);
+      aoViewProjection.copy(viewProjection);
+      aoValid = aoOn && !compiling;
+      reflectUniforms.traceBuffer!.value = trace.texture;
+      reflectComposeUniforms.aoDebug!.value = trace.textures[1];
+    }
+    if (ssr) {
       updateReflectProgram(scene);
       const perspective = camera as THREE.PerspectiveCamera;
       rayProjection.copy(perspective.projectionMatrix);
@@ -678,7 +732,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     reflectComposeUniforms.reflections!.value = ssr ? pipelineOptions.ssr : 0;
     reflectComposeUniforms.stretch!.value = pipelineOptions.stretch;
     reflectComposeUniforms.maxDistance!.value = pipelineOptions.ssrDistance;
-    reflectComposeUniforms.debugView!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.debug, 0, 4));
+    reflectComposeUniforms.debugView!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.debug, 0, 5));
+    reflectComposeUniforms.aoDebugScale!.value = 1 / Math.max(1e-3, realLight().exposure * pipelineOptions.exposure);
     reflectComposeUniforms.focalPx!.value = camera.projectionMatrix.elements[5]! * traceSize.y / 2;
     (reflectComposeUniforms.gatherRoughness!.value as THREE.Vector2).set(Math.max(0, pipelineOptions.gatherRough), Math.max(0, pipelineOptions.gatherSharp));
     renderer.setRenderTarget(lit);
@@ -693,6 +748,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     outputUniforms.carGlare!.value = THREE.MathUtils.clamp(pipelineOptions.carGlare, 0, 1);
     if (compiling || glare > 0) drawBloom(glare);
     else { output.uniforms.bloomCore!.value = 0; output.uniforms.bloomWide!.value = 0; }
+    output.uniforms.halation!.value = Math.max(0, pipelineOptions.halation) * output.uniforms.bloomCore!.value;
+    output.uniforms.dither!.value = Math.max(0, pipelineOptions.dither);
     exposure.copy(light.white).multiplyScalar(light.exposure * pipelineOptions.exposure);
     output.uniforms.tone!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.tone, 0, 2));
     output.uniforms.contrast!.value = THREE.MathUtils.clamp(pipelineOptions.contrast, 0.5, 2);
@@ -773,10 +830,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       }
     },
     setMovers(objects) { movers = objects; carLayer.setMovers(objects); },
-    resetHistory() { carLayer.resetHistory(); lastFrameAt = -1; historyValid = false; },
+    resetHistory() { carLayer.resetHistory(); lastFrameAt = -1; historyValid = false; aoValid = false; },
     dispose() {
       if (disposed) return;
       disposed = true;
+      releaseAo();
       carLayer.dispose();
       staticCache.dispose();
       grainTexture.dispose();
@@ -788,4 +846,17 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       worldDepth.dispose();
     },
   };
+}
+
+/** The reflection trace buffer (RGBA16F, linear) with the world's ambient occlusion beside it (second target, nearest). */
+function traceTarget(name: string): THREE.WebGLRenderTarget {
+  const target = new THREE.WebGLRenderTarget(1, 1, {
+    count: 2, type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+    depthBuffer: false, stencilBuffer: false, generateMipmaps: false, samples: 0,
+  });
+  target.textures[0]!.name = `SORA real reflection trace buffer ${name}`;
+  target.textures[1]!.name = `SORA real ambient occlusion ${name}`;
+  target.textures[1]!.minFilter = target.textures[1]!.magFilter = THREE.NearestFilter;
+  for (const texture of target.textures) texture.colorSpace = THREE.LinearSRGBColorSpace;
+  return target;
 }
