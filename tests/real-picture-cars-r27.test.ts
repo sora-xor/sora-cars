@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { readFileSync } from 'node:fs';
 import { CARS_DEFAULTS } from '../src/game/three/real/car-layer';
 
 // Round 27 (CARS): the cars' finishing work in the real picture.
@@ -82,4 +83,80 @@ test('a plate too small for the full lettering keeps its serial in 3 x 5 figures
   assert.ok(same, 'the default is the round 22 plate');
   // A plate big enough for the full lettering is not a compact plate either way.
   assert.equal(plateCompactAt(26, 12, 5, 5, serial, true), 0);
+});
+
+test('the plate warms and the pane darkens toward the target only at night; the rear screen mirrors the sky only by day', async () => {
+  const { layerBodyTone, glassSkyShare, CARS_DEFAULTS, PLATE_WARM, PANE_WARM } = await import('../src/game/three/real/car-layer');
+  for (const night of [0, .3, .5, NaN]) {
+    const tone = layerBodyTone(night);
+    assert.deepEqual([...tone.plateTint, ...tone.paneTint], [1, 1, 1, 1, 1, 1], `night ${night}: untinted`);
+  }
+  const full = layerBodyTone(1);
+  assert.deepEqual(full.plateTint, [...PLATE_WARM], 'the full warm white at night');
+  assert.deepEqual(full.paneTint, [...PANE_WARM]);
+  assert.ok(PLATE_WARM[0] > 1 && PLATE_WARM[2] < 1 && PANE_WARM[2] < PANE_WARM[1], 'warmer plate (215, 197, 175), less navy pane');
+  assert.ok(CARS_DEFAULTS.paneLift < 1, 'the pane near black at night');
+  const off = layerBodyTone(1, { ...CARS_DEFAULTS, plateWarm: 0, paneWarm: 0 });
+  assert.deepEqual([...off.plateTint, ...off.paneTint], [1, 1, 1, 1, 1, 1], 'off is round 26');
+  // The sky in the rear screen: all of it by day, none at night, never NaN.
+  assert.equal(glassSkyShare(0), CARS_DEFAULTS.glassSky);
+  assert.equal(glassSkyShare(1), 0);
+  assert.ok(glassSkyShare(.45) > 0 && glassSkyShare(.45) < CARS_DEFAULTS.glassSky);
+  assert.equal(glassSkyShare(NaN, { glassSky: NaN }), 0);
+  assert.equal(glassSkyShare(0, { glassSky: 0 }), 0);
+});
+
+/** The bead test (LAYER_BEAD_GLSL) on a 1 m square of the car's surface, 2 mm a sample, at each cell size: 1 a bead. */
+async function beadHits(glsl: string, sizes: number[], share: number): Promise<Uint8Array[]> {
+  const { launchChromium } = await import('../scripts/lib/browser-launch.mjs');
+  const browser = await launchChromium({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const fragment = `#version 300 es
+precision highp float;
+uniform float size, share;
+out vec4 outHit;
+${glsl}
+void main() { outHit = vec4(layerBeadHit(vec3(gl_FragCoord.xy * .002, .4), vec3(0., 0., -1.), size, share, .03) ? 1. : 0., 0., 0., 1.); }`;
+    const hits = await page.evaluate(`((args) => {
+      const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 512;
+      const gl = canvas.getContext('webgl2');
+      const shader = (type, source) => { const s = gl.createShader(type); gl.shaderSource(s, source); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+      const p = gl.createProgram();
+      gl.attachShader(p, shader(gl.VERTEX_SHADER, '#version 300 es\\nvoid main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1., 0., 1.); }'));
+      gl.attachShader(p, shader(gl.FRAGMENT_SHADER, args.fragment)); gl.linkProgram(p); gl.useProgram(p);
+      gl.uniform1f(gl.getUniformLocation(p, 'share'), args.share);
+      return args.sizes.map(size => {
+        gl.uniform1f(gl.getUniformLocation(p, 'size'), size);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        const pixels = new Uint8Array(512 * 512 * 4); gl.readPixels(0, 0, 512, 512, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        return Array.from(pixels.filter((_, i) => i % 4 === 0).map(v => v > 127 ? 1 : 0));
+      });
+    })(${JSON.stringify({ fragment, sizes, share })})`) as number[][];
+    return hits.map(h => Uint8Array.from(h));
+  } finally { await browser.close(); }
+}
+
+test('rain beads hand over one at a time as a car draws away: no frame swaps them all at a whole octave', { timeout: 120_000 }, async () => {
+  const { LAYER_BEAD_GLSL } = await import('../src/game/three/real/car-layer');
+  // The cell's size 2 % apart either side of the octave at 3 cm, and either side of none (2.4 cm).
+  const [below, above, a, b, far] = await beadHits(LAYER_BEAD_GLSL, [.0297, .0303, .0238, .0243, .045], .1);
+  const kept = (from: Uint8Array, to: Uint8Array) => {
+    let lit = 0, both = 0;
+    for (let i = 0; i < from.length; i++) { lit += from[i]!; both += from[i]! & to[i]!; }
+    return both / Math.max(lit, 1);
+  };
+  const cover = (h: Uint8Array) => h.reduce((s, v) => s + v, 0) / h.length;
+  assert.ok(cover(below) > .005, `beads drawn (${cover(below)})`);
+  assert.ok(kept(below, above) > .8, `across the octave most beads stay: ${kept(below, above).toFixed(2)}`);
+  assert.ok(kept(a, b) > .8, `between octaves too: ${kept(a, b).toFixed(2)}`);
+  // The surface keeps about the same share of beads at every distance.
+  for (const h of [above, a, far]) assert.ok(cover(h) / cover(below) > .6 && cover(h) / cover(below) < 1.6, `coverage ${cover(h)} against ${cover(below)}`);
+});
+
+test('the street lamps\' warm car edge never lights the cabin seen through the glass', () => {
+  // The rim stage is a full-screen pass over the art grid with no harness of its own; its gate is pinned instead.
+  const glsl = readFileSync(new URL('../src/game/three/pixel-art/finish-light.ts', import.meta.url), 'utf8');
+  assert.match(glsl, /id > 0 && artCarKind\(cell\) == 1\s+&& artCarFeature\(cell\) != 3 && texelFetch\(marks, cell, 0\)\.r < \.5/);
 });

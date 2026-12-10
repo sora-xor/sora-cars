@@ -124,10 +124,11 @@ void main() {
   vec4 texel = texelFetch(image, cell, 0);
   vec3 linear = displayToLinear(texel.rgb);
   vec2 centre = vec2(cell) + .5;
-  // Light on the subject: car body cells, never ink.
+  // Light on the subject: car body cells, never ink. Round 27: never the cabin seen through the glass (feature 3): the
+  // lamps' warm edge lit the seats and the parcel shelf through the rear screen.
   int id = artCarId(cell);
   if ((finishRimSun.w > 0. || dot(finishRimSun.xyz, vec3(1.)) > 0.) && id > 0 && artCarKind(cell) == 1
-    && texelFetch(marks, cell, 0).r < .5) {
+    && artCarFeature(cell) != 3 && texelFetch(marks, cell, 0).r < .5) {
     vec4 data = texelFetch(resolvedData, cell, 0);
     vec3 n = texelFetch(normals, cell, 0).xyz;
     if (data.w < .5 && dot(n, n) > .25) {
