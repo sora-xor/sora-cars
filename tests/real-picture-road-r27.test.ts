@@ -599,3 +599,89 @@ test('sixth pass: a road going from dry to wet darkens and glosses over the sky\
   assert.equal(o.wetOnset, .5);
   updateRealGround(0, 0, t);
 });
+
+/** A cover's material composed as the world composes it (decorators in `order`), its fragment after onBeforeCompile. */
+async function coverFragment(key: 'kerb' | 'gutter', order: 'gi-first' | 'cover-first'): Promise<{ fragment: string; uniforms: Record<string, THREE.IUniform> }> {
+  const { decorateRealCover, REAL_COVERS } = await import('../src/game/three/real/road');
+  const { decorateKerb } = await import('../src/game/three/paving-joints');
+  const { decorateWorldGi } = await import('../src/game/three/world-gi');
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  const gi = () => decorateWorldGi(material, { fill: 1.2, shops: 1, floor: .06, key: 'test' });
+  if (key === 'kerb') decorateKerb(material);
+  if (order === 'gi-first') { gi(); decorateRealCover(material, REAL_COVERS[key]); } else { decorateRealCover(material, REAL_COVERS[key]); gi(); }
+  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  return { fragment: shader.fragmentShader, uniforms: shader.uniforms };
+}
+
+test('seventh pass: a soaked cover keeps about the soaked asphalt\'s albedo, and the world bounce light it takes falls with it past its floor', async () => {
+  const { REAL_COVERS } = await import('../src/game/three/real/road');
+  // FRAME measured the soaked asphalt at .018 in the HDR target, and the kerb's flags at .054 under the second pass's .36
+  // (so ~.15 dry); the frontage's scan (concrete_pavement_03) averages ~.055 and the gutter strip's ~.068 (grey_plaster_03
+  // x its tint x .8). Soaked, each lands at the asphalt's order, not three times it.
+  const dry = { kerb: .15, paving: .055, gutter: .068 } as const;
+  for (const key of ['kerb', 'paving', 'gutter'] as const) {
+    const soaked = dry[key] * REAL_COVERS[key].darken;
+    assert.ok(soaked >= .004 && soaked <= .02, `${key}: soaked albedo ${soaked.toFixed(4)} (the asphalt's .018)`);
+  }
+  // The bounce light's spill lights max(albedo, floor): the cover hands it the dry albedo, then scales what it added by
+  // the water's share, whichever decorator came first (the kerb takes the bounce light first, the gutter strip after).
+  for (const [key, order] of [['kerb', 'gi-first'], ['gutter', 'cover-first']] as const) {
+    const { fragment: f } = await coverFragment(key, order);
+    const save = f.indexOf('soraRealCoverEmissive = totalEmissiveRadiance;');
+    const dryAlbedo = f.indexOf('diffuseColor.rgb /= max(soraRealCoverKeep, 1e-3);');
+    const spill = f.indexOf('max(soraGiAlbedo, vec3(0.0600))');
+    const scale = f.indexOf('totalEmissiveRadiance = soraRealCoverEmissive + (totalEmissiveRadiance - soraRealCoverEmissive) * soraRealCoverKeep;');
+    const restore = f.indexOf('diffuseColor.rgb = soraRealCoverWetAlbedo;');
+    const lights = f.indexOf('#include <lights_fragment_end>'), ao = f.indexOf('#include <aomap_fragment>');
+    assert.ok(save > 0 && save < dryAlbedo && dryAlbedo < lights && lights < spill && spill < scale && scale < restore && restore < ao,
+      `${key} (${order}): ${[save, dryAlbedo, lights, spill, scale, restore, ao].join(' ')}`);
+  }
+  // In numbers: the second pass held a soaked kerb flag's spill at the floor (.06); now it falls with the albedo.
+  const spillAlbedo = (albedo: number, keep: number, floor: number, scaled: boolean) => scaled ? keep * Math.max(albedo, floor) : Math.max(albedo * keep, floor);
+  assert.equal(spillAlbedo(dry.kerb, .36, .06, false), .06);
+  assert.ok(spillAlbedo(dry.kerb, REAL_COVERS.kerb.darken, .06, true) < .012);
+});
+
+test('seventh pass: wet joints read as darker grooves (less of the film\'s mirror), standing water still mirrors, the film stays out of the soaked band', async () => {
+  const { REAL_COVERS, realRoadOptions } = await import('../src/game/three/real/road');
+  const { soakedShare } = await import('../src/game/three/real/ground-detail');
+  const { configureReal, resetReal } = await import('../src/game/three/real/options');
+  const { fragment: f, uniforms } = await coverFragment('kerb', 'gi-first');
+  // A groove: dark, its share of the film's reflection (the pipeline's gloss alpha) and its own specular mostly gone.
+  assert.ok(f.includes('soraRealCoverGroove = sJointWet * (1. - sPuddle) * soraRealCoverSoak;'));
+  assert.ok(f.includes('soraRealGroundGloss = (1. - roughnessFactor) * cUp * (1. - .75 * soraRealCoverGroove);'));
+  assert.ok(f.includes('material.specularF90 = 1. - .75 * soraRealCoverGroove;'));
+  // Sunken flags and low spots in a downpour still stand in water: a mirror.
+  assert.ok(f.includes('roughnessFactor = mix(roughnessFactor, .018, sPuddle);'));
+  // The film mirrors the railing and shop fronts at gloss .89; the soaked band's long columns would wash it to a glow.
+  for (const cover of Object.values(REAL_COVERS)) assert.equal(soakedShare(1 - cover.wet), 0, cover.key);
+  // coverSoak 0 (A/B) restores the second pass's covers, live.
+  realRoadOptions();
+  assert.equal(uniforms.soraRealCoverSoak!.value, 1);
+  configureReal('road', { coverSoak: 0 });
+  assert.equal(uniforms.soraRealCoverSoak!.value, 0);
+  resetReal('road');
+  assert.equal(uniforms.soraRealCoverSoak!.value, 1);
+});
+
+test('seventh pass: with LIGHT\'s warm golden-hour fill, the road\'s own bounce is a small warm lift (a twenty-fifth of the key), not a brown cast', async () => {
+  const { decorateRealAsphalt, updateRealGround } = await import('../src/game/three/real/road');
+  const { useRealLight, realLight } = await import('../src/game/three/real/frame');
+  const { decorateRoadFinish } = await import('../src/game/three/road-finish');
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const previous = realLight();
+  try {
+    // A low sun of intensity 1: at .08 of it the shaded road at Irohazaka 0:0.3 went brown once LIGHT warmed its fill.
+    useRealLight({ ...previous, night: 0, key: { colour: new THREE.Color(1, .7, .4), intensity: 1 } } as typeof previous);
+    updateRealGround(0, 0, 0);
+    const bounce = shader.uniforms.soraRealBounce!.value as THREE.Vector3;
+    assert.ok(bounce.x > .02 && bounce.x <= .05, `warm bounce ${bounce.x.toFixed(3)} of the key`);
+  } finally { useRealLight(previous); updateRealGround(0, 0, 0); }
+});
