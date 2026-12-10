@@ -8,6 +8,8 @@ import { createPeriodCityLayout, TOKYO_1986_STREET, type PeriodLot, type PeriodS
 import { REAL_CROWD_SHARE, realCrowdShare, thinCrowd } from '../src/game/three/period-city/people';
 import { shopTileIndex, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
 import { ladderRow } from '../src/game/three/period-city/street-sprites';
+import { realCity, realGlassShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
+import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 
 // Round 27 (CITY): the real picture's Tokyo start between glass-walled offices (the owner's decision), and pavements that
 // hold what a rainy 1986 evening would.
@@ -112,4 +114,23 @@ test('thinning keeps people who go together together, keeps the animals, and is 
   const people = kept.filter(f => f.row === person).length / 1200;
   assert.ok(Math.abs(people - .3) < .06, `${(people * 100).toFixed(0)}% of the people kept`);
   assert.equal(thinCrowd(list, 7, () => 1).length, list.length);
+});
+
+test('the real offices are furnished behind the glass (desks\' rows, chairs, cabinets, plants, plates, lit zones), off by city.furnish = 0', () => {
+  assert.equal(realOptionDefaults().city!.furnish, 1);
+  const uniforms = (): CityUniformSet => ({
+    windows: { value: new THREE.Vector4() }, cityNight: { value: 1 }, windowLook: { value: new THREE.Vector3() }, upperGain: { value: 1 }, lobbyShare: { value: 1 },
+    lampHeads: { value: [] }, lampWash: { value: 1 }, groundLights: { value: 1 }, wallGi: { value: new THREE.Vector4() }, windowLitGlsl: 'float cityWindowLit(float s, float k) { return 1.; }',
+    shopLight: { value: new THREE.Vector4() }, shopRoom: { value: new THREE.Vector4() }, shopRoomFit: { value: new THREE.Vector3() }, shopRoomDay: { value: 1 }, signs: { value: 1 },
+  });
+  const glass: RealShader = { uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader };
+  realGlassShader(glass, uniforms(), { texture: null, ready: { value: 0 } });
+  const fs = glass.fragmentShader;
+  assert.ok(fs.includes('void rcFurnish(') && fs.includes('if (office && rcOpt7.w > 0.) {'), 'the room trace calls the furniture for offices');
+  for (const piece of ['chairs', 'tall steel cabinets', 'potted plant', 'department\'s plate', 'schedule board']) assert.ok(fs.includes(piece), piece);
+  const opt = () => (glass.uniforms.rcOpt7 as { value: THREE.Vector4 }).value.w;
+  assert.equal(opt(), 1);
+  configureReal('city', { furnish: 0 });
+  try { assert.equal(opt(), 0, 'off: round 26\'s rooms'); } finally { configureReal('city', { furnish: 1 }); }
+  assert.equal(realCity.furnish, 1);
 });

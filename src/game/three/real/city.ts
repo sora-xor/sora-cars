@@ -144,6 +144,9 @@ export const realCity = realOptions('city', {
   /** Round 27: the pavements' crowd against a rainy 1986 evening's (period-city/people.ts realCrowdShare: Kanda keeps about a
    * quarter of the other pictures' crowd at night, more by day, fewer in the rain); 4 or more keeps everyone. Live. */
   crowd: 1,
+  /** Round 27: an office floor's furniture behind the glass (desks' rows as boxes, chairs, a row of tall cabinets, a potted
+   * plant by the glass, a column behind the pier, a schedule board; real/city-glsl.ts rcFurnish); 0 round 26's rooms. Live. */
+  furnish: 1,
 });
 /** LIGHT's share of upper rooms lit on a city night (light-moods.ts NIGHT_KEYS.city.windowsUpper): a late block's rooms are
  * all lit there and go out in proportion as the share falls (dawn). */
@@ -236,7 +239,7 @@ function syncOptions(): void {
   options4.value.set(realCity.litShare, realCity.nightIndirect, realCity.boutiqueDepth, realCity.neonGain);
   options5.value.set(realCity.debug, realCity.floodGain, realCity.lod, realCity.perfProbe);
   options6.value.set(realCity.homeLit, realCity.officeLit, realCity.wallSplash, realCity.tileTilt);
-  options7.value.set(realCity.glassFaces, realCity.stucco, realCity.wallLamps, 0);
+  options7.value.set(realCity.glassFaces, realCity.stucco, realCity.wallLamps, realCity.furnish);
   options8.value.set(realCity.fillShape, realCity.roomSpill, realCity.tileSheen, realCity.lateRooms);
 }
 syncOptions();
@@ -593,12 +596,20 @@ if (rcOpt7.x > 1.5) {
   // in .02 (not .15); a home's curtains drawn shut in .08 (not .2), the rest drawn back to the sides.
   if (rcLate > .5 && (rcKind > .5 ? treat >= .32 && treat < .45 : treat >= .08 && treat < .2)) treat = rcKind > .5 ? .5 : .26 + (treat - .08) * 4.3;
   vec2 fwM = fwidth(pane) * rcDims;
-  if (rcKind > .5 && rcKind < 1.5 && treat < .45) {
-    float lowered = treat < .15 ? .45 : treat < .3 ? .7 : 0.;
+  // Round 27 (furnish): more offices' blinds part drawn, each lowered its own way (a tenth to two thirds of the pane).
+  bool rcBlinds = rcOpt7.w > 0. ? treat < .58 && !(rcLate > .5 && treat >= .5) : treat < .45;
+  if (rcKind > .5 && rcKind < 1.5 && rcBlinds) {
+    float lowered = rcOpt7.w > 0. ? (treat < .03 ? 0. : .35 + .55 * fract(treat * 17.3)) : treat < .15 ? .45 : treat < .3 ? .7 : 0.;
     if (pane.y > lowered) {
       float gap = rcJoint(pane.y * rcDims.y, .025, .007, fwM.y * 1.3);
       vec3 slat = vec3(.62, .62, .6);
       vec3 blind = slat * (light * .3 * mix(.75, 1.1, pane.y) + .02);
+      if (rcOpt7.w > 0.) {
+        // Round 27 (furnish): the slats glow with the room behind them (light passes and bounces between them), a pale
+        // striped panel over the room, its bottom rail a dark line at the lowered edge.
+        float rail = 1. - smoothstep(.0, max(fwM.y * 1.5, .01), pane.y * rcDims.y - lowered * rcDims.y - .035);
+        blind = slat * light * (.5 + .25 * pane.y) * (1. - .55 * rail) + .01;
+      }
       room = mix(blind, room, gap * .8); alb = mix(slat * .5, alb, gap);
     }
   } else if (rcKind < .5 && treat >= .26 && treat < .78) {
