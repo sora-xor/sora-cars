@@ -170,7 +170,7 @@ export const CARS_DEFAULTS = {
    * Critique 2 B3 found the tracks at about half the target's energy: .18 and .9 held a tail lamp at .63 (at 1.6 the
    * brighter dashes leaned orange: red pixels (213, 74, 53) against the target's (182, 49, 41)).
    */
-  streaks: 1, streakReflect: .28, streakPeak: 1.3, streakAlpha: 0,
+  streaks: 1, streakReflect: .24, streakPeak: 1.3, streakAlpha: 0,
   /**
    * The track's shape (tail-streaks.ts REAL_STREAK): how level ROAD's film must lie along the view to catch the lamp
    * (tan; smaller: shorter dashes, longer gaps), the track's edge across the view beyond the lens (tan), the gain on
@@ -212,6 +212,24 @@ export const CARS_DEFAULTS = {
    * below it, the target's small dark gap; 0 left a gap three times the target's (output/r26/cars/sheets/b3-gap.png).
    */
   streakGap: -.7, streakRise: .2,
+  /**
+   * Round 27: the target's column (tail-streaks.ts REAL_STREAK, tailFrag; 0 the round 26 track of full-width strokes
+   * above): a soft column `streakColumn` of the lens wide, brightest down its centre and right under the lamp
+   * (`streakNear` more light over `streakNearLength` m), in lumps along it (`streakLump` m, world-anchored on the centre
+   * line, `streakLumpFloor` their darkest) and specks (the aggregate's grain, `streakSpeckSize` m, each the maximum along
+   * `streakStretch` specks toward the camera, so it reads about square on screen, not as a stroke across the track).
+   * `streakDensity`: how fast the specks merge as the column brightens; toward the sides (`streakScatter` of sparse specks
+   * beyond the column) and the end (narrowing to `streakTaper` of its width) they thin out. A lit speck shines
+   * `streakBase` plus its own grain, the hot specks down the core (an independent noise) `streakHot` more. Its colour
+   * follows its radiance: deep red (`streakDeepG/B`), orange (`streakMidG/B`) from `streakHotAt` / 2, a peach-white core
+   * (`streakHotG/B`) past `streakHotAt`. At tokyo:0:0.95 against the target's columns (red pixels' share of the track's box
+   * .34-.37, mean (175, 36, 39); hot pixels .035-.08 near the lamp, (248, 160, 105); 2.7 runs per row): see
+   * docs/real-picture/cars.md.
+   */
+  streakFragments: 1, streakSpeckSize: .01, streakDensity: .65, streakLump: .15, streakLumpFloor: .45, streakStretch: 3.5,
+  streakScatter: .4, streakTaper: .7, streakColumn: .6, streakBase: .35, streakDeepG: .05, streakDeepB: .045,
+  streakMidG: .2, streakMidB: .1, streakHotG: .55, streakHotB: .17, streakHot: 1.2, streakHotAt: 1.6,
+  streakNear: .8, streakNearLength: .5,
   /**
    * The lamp's short red glow on the bare asphalt right behind it (a share of the track's peak). The mirror track itself
    * follows ROAD's film (tail-streaks.ts realStreakWet: on the filmed patches only, by the road's own curve; its own

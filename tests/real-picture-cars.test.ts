@@ -455,7 +455,8 @@ test('the tail-lamp tracks start at a small dark gap under the bumper, denser an
   assert.equal(realStreakRise(.1, { streakGap: NaN, streakRise: NaN }), 1);
   // The critic's "about half the target's energy": a brighter held peak (still under the m3b orange-white limit
   // braking) and a wider film tolerance (the target's tracks are dense columns; red share .44 against its .475).
-  assert.ok(realStreakGain(1, false, false) > .9 && realStreakGain(1, true, false) <= CARS_DEFAULTS.streakPeak);
+  // Round 27: the fragmented column's hot specks carry its peak, so the held level sits a little lower (.87).
+  assert.ok(realStreakGain(1, false, false) > .8 && realStreakGain(1, true, false) <= CARS_DEFAULTS.streakPeak);
   assert.ok(CARS_DEFAULTS.streakAlong > .013);
   const before = getPicture();
   try {
