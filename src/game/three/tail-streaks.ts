@@ -60,6 +60,17 @@ export function tailFacingFade(facing: number): number {
  * gain; a smoked lens is dimmer. The streak owns the lamps' light on the film (the trace mirrors the lens's
  * finished colour only, cars.lampReflect 0); cars.streakAlpha 1 is PIPELINE's rule instead (x DST_ALPHA). Pure.
  */
+/**
+ * Round 27: a head lamp's track length over the tail's for a car `distance` metres from the camera (along the road):
+ * (distance / cars.headGrow) squared, so a far car's track keeps about its near length on screen (a ground length at d
+ * metres spans 1 / d^2 of the view), never reaching within HEAD_CLEAR metres of the camera; 1 at headGrow 0.
+ */
+export const HEAD_CLEAR = 4;
+export function realHeadSpan(distance: number, options: Partial<Pick<typeof carsOptions, 'headGrow'>> = carsOptions): number {
+  const grow = Number.isFinite(options.headGrow) ? options.headGrow! : 0;
+  if (!(distance > 0) || !(grow > 0)) return 1;
+  return THREE.MathUtils.clamp((distance / grow) ** 2, 1, Math.max(1, (distance - HEAD_CLEAR) / LENGTH));
+}
 export function realStreakGain(night: number, braking: boolean, smoked: boolean,
   options: Pick<typeof carsOptions, 'lampTail' | 'lampBrake' | 'lampDay' | 'streaks' | 'streakReflect' | 'streakPeak'>
     & Partial<Pick<typeof carsOptions, 'streakDay'>> = carsOptions): number {
@@ -245,8 +256,14 @@ const REAL_STREAK = /* glsl */ `{
             // merge into a solid hot core; toward its sides and its end they thin out (soft tapering sides). The colour
             // follows the local brightness: deep red, then orange, then a pinkish-white core under the lamp.
             vec3 rel = vStreakPos - vStreakStart;
-            float past = vStreak.y * ${LENGTH.toFixed(3)} - ${UNDER.toFixed(3)}, behind = max(past, 0.);
-            float reach = max(tailShape.z * tailWet.y, .05);
+            // Round 27: a head lamp's track (instance colour g) reaches farther toward the camera, and its quad spans
+            // vColor.r of the tail's length (realHeadSpan: the farther its car, the farther down the road).
+            float headTrack = 0., span = 1.;
+#ifdef USE_COLOR
+            headTrack = vColor.g; span = mix(1., max(vColor.r, 1.), headTrack);
+#endif
+            float past = vStreak.y * ${LENGTH.toFixed(3)} * span - ${UNDER.toFixed(3)}, behind = max(past, 0.);
+            float reach = max(tailShape.z * tailWet.y * mix(1., tailHead.x * span, headTrack), .05);
             float fade = exp(-behind / reach) * (1. - smoothstep(.7, 1., vStreak.y));
             float rise = smoothstep(tailGap.x, tailGap.x + tailGap.y, past);
             float u = dot(rel, side) / (max(vStreakLens.w * tailNear.z, .01) * mix(1., tailFrag2.x, smoothstep(0., 2., behind / reach)));
@@ -286,9 +303,11 @@ const REAL_STREAK = /* glsl */ `{
             // past tailHot.w: the hot specks down the core.
             vec3 tint = mix(vec3(1., tailMid.zw), vec3(1., tailMid.xy), smoothstep(tailHot.w * .5, tailHot.w, energy));
             tint = mix(tint, vec3(1., tailHot.xy), smoothstep(tailHot.w, tailHot.w * 2., energy));
-#ifdef USE_COLOR
-            tint = mix(tint, vec3(1., .9, .75), vColor.g);
-#endif
+            // Round 27: a head lamp's track: warm gold where it is faint, the lamp's warm white, a white-hot core where
+            // the specks merge under the lamp (tailHead.y; 0: the even warm white of before).
+            vec3 headTint = mix(vec3(1., .9, .75), mix(vec3(1., .74, .44), vec3(1., .9, .75), smoothstep(tailHot.w * .5, tailHot.w, energy)), tailHead.y);
+            headTint = mix(headTint, vec3(1., .99, .96), tailHead.y * smoothstep(tailHot.w, tailHot.w * 2.5, energy));
+            tint = mix(tint, headTint, headTrack);
             gl_FragColor = vec4(tint * (energy * filmed + vStreakGain * glow * (1. - filmed)) * opacity, 1.);
             return;
           }
@@ -317,8 +336,12 @@ const REAL_STREAK = /* glsl */ `{
           float across = (need.y + dot(film, side.xz) * tailShape.y) / tailLobe.y;
           float dash = smoothstep(.3, .75, exp(-along * along));
           float lobe = dash * (1. - smoothstep(.5, 1.3, abs(across))) * (.3 + .7 * core);
-          float past = vStreak.y * ${LENGTH.toFixed(3)} - ${UNDER.toFixed(3)}, behind = max(past, 0.);
-          float fade = exp(-behind / max(tailShape.z * tailWet.y, .05)) * (1. - smoothstep(.7, 1., vStreak.y));
+          float span = 1.;   // (a head lamp's longer quad, realHeadSpan)
+#ifdef USE_COLOR
+          span = mix(1., max(vColor.r, 1.), vColor.g);
+#endif
+          float past = vStreak.y * ${LENGTH.toFixed(3)} * span - ${UNDER.toFixed(3)}, behind = max(past, 0.);
+          float fade = exp(-behind / max(tailShape.z * tailWet.y * span, .05)) * (1. - smoothstep(.7, 1., vStreak.y));
           // The bumper's own shadow on the film (critique 2 B3): no track under the car and for tailGap.x metres behind
           // the lamp, then it rises over tailGap.y metres: a small dark gap under the bumper, the track's peak below it.
           float rise = smoothstep(tailGap.x, tailGap.x + tailGap.y, past);
@@ -436,6 +459,8 @@ export class TailStreaks {
   private readonly mid = { value: new THREE.Vector4() };
   /** Round 27: the column's extra light right under the lamp and the length it fades over (cars.streakNear, streakNearLength). */
   private readonly near = { value: new THREE.Vector4() };
+  /** Round 27: a head lamp's track: x its reach over the tail's (cars.headReach), y its hot core's whiteness (cars.headCore). */
+  private readonly head = { value: new THREE.Vector2(1, 0) };
   private readonly carUp = new THREE.Vector3();
   private readonly back = new THREE.Vector3();
   private readonly across = new THREE.Vector3();
@@ -596,6 +621,7 @@ void main() {`)
         shader.uniforms.tailHot = this.hot;
         shader.uniforms.tailMid = this.mid;
         shader.uniforms.tailNear = this.near;
+        shader.uniforms.tailHead = this.head;
         shader.vertexShader = shader.vertexShader.replace('void main() {', `attribute vec4 streakLens;
 varying vec3 vStreakPos, vStreakUp, vStreakSide, vStreakStart;
 varying vec4 vStreakLens;
@@ -613,12 +639,13 @@ uniform vec4 tailTint;
 uniform vec2 tailGap;
 uniform vec4 tailFrag, tailFrag2, tailHot;
 uniform vec4 tailMid, tailNear;
+uniform vec2 tailHead;
 varying vec3 vStreakPos, vStreakUp, vStreakSide, vStreakStart;
 varying vec4 vStreakLens;
 void main() {`);
       };
     }
-    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real17' : 'sora-tail-streaks-v8';
+    this.material.customProgramCacheKey = () => this.real ? 'sora-tail-streaks-v8-real18' : 'sora-tail-streaks-v8';
     // Room for the real picture's head-lamp reflections too (two per car facing the camera); the other pictures keep
     // master's room, whose instance matrices are uploaded every frame (Codex review 3 #12).
     this.mesh = new THREE.InstancedMesh(geometry, this.material, this.real ? capacity * 2 : capacity);
@@ -685,15 +712,18 @@ void main() {`);
    * projected half width `halfWidth`; the lens (this.lens) and its brightness ride per instance. False if not laid.
    */
   private layReal(n: number, car: CarModel, mount: LampMount, side: number, toward: number, gain: number, tint: THREE.Color,
-    camera: THREE.Vector3): boolean {
+    camera: THREE.Vector3, head = false): boolean {
     const halfWidth = mount.halfWidth * toward;
     this.start.set(side * mount.x, .02, mount.z - Math.sign(mount.z) * UNDER).applyMatrix4(car.group.matrix);
     this.back.subVectors(this.start, camera);
     this.back.addScaledVector(this.carUp, -this.back.dot(this.carUp));
     if (!(gain > 0) || this.back.lengthSq() < 1e-6) return false;
+    // Round 27: a head lamp's track spans farther the farther its car (realHeadSpan; its colour r carries the span).
+    const span = head ? realHeadSpan(this.back.length()) : 1;
+    if (head) tint.r = span;
     this.back.normalize();
     this.across.crossVectors(this.carUp, this.back).multiplyScalar(2 * (halfWidth + REAL_SPREAD) / WIDTH);
-    this.matrix.makeBasis(this.across, this.reach.copy(this.carUp).multiplyScalar(gain), this.back).setPosition(this.start);
+    this.matrix.makeBasis(this.across, this.reach.copy(this.carUp).multiplyScalar(gain), this.back.multiplyScalar(span)).setPosition(this.start);
     this.mesh.setMatrixAt(n, this.matrix);
     this.mesh.setColorAt(n, tint);
     this.lenses.setXYZW(n, this.lens.x, this.lens.y, this.lens.z, halfWidth);
@@ -714,7 +744,7 @@ void main() {`);
       this.lens.set(side * mount.x, mount.y, mount.z).applyMatrix4(car.group.matrix);
       const fade = tailFacingFade(this.rear.dot(this.toCamera.subVectors(camera, this.lens).projectOnPlane(this.carUp).normalize()));
       this.tint.copy(HEAD_TINT).b = realStreakGlowShare(carLayerInputs.night, false);
-      if (fade > 0 && this.layReal(n, car, mount, side, fade, gain * fade, this.tint, camera)) n++;
+      if (fade > 0 && this.layReal(n, car, mount, side, fade, gain * fade, this.tint, camera, true)) n++;
     }
     return n;
   }
@@ -799,6 +829,8 @@ void main() {`);
       // Below -UNDER the gap is off (realStreakRise).
       this.gap.value.set(...realStreakGap(carsOptions));
       realStreakFragments(carsOptions, this.frag.value, this.frag2.value, this.hot.value, this.mid.value, this.near.value);
+      this.head.value.set(Math.max(.1, Number.isFinite(carsOptions.headReach) ? carsOptions.headReach : 1),
+        THREE.MathUtils.clamp(Number.isFinite(carsOptions.headCore) ? carsOptions.headCore : 0, 0, 1));
     }
     this.glow.count = g; this.glow.visible = this.real && g > 0;
     if (g > 0) this.glow.instanceMatrix.needsUpdate = true;
