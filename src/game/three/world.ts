@@ -1926,7 +1926,7 @@ export class RaceWorld {
     const railProgress = course.circuit ? modulo(progress, course.length) : progress;
     const railStart = Math.floor((railProgress - 70) / railStep);
     const pipes = this.realPedestrianRails();
-    pipes?.begin();
+    pipes?.begin(course, Math.floor(railStart / 20));
     for (let station = railStart; station < railStart + 98; station++) for (const side of [-1, 1]) {
       const p = (course.circuit ? modulo(station, railCount) : station) * railStep;
       if (!course.circuit && (p < course.poses[0]!.p || p + railStep > course.poses.at(-1)!.p)) continue;

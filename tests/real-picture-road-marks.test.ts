@@ -103,3 +103,32 @@ test('fourth pass: the furniture is one static shadow-casting mesh per course, i
   buildRealRoadFurniture(plan, c);
   assert.ok(released, 'the previous course\'s atlas is disposed');
 });
+
+test('fourth pass: the pipe rails are static shadow casters, refilled only when the world\'s window steps', async () => {
+  const THREE = await import('three');
+  const { PedestrianRails } = await import('../src/game/three/infrastructure');
+  const { isStaticCaster } = await import('../src/game/three/real/shadows');
+  const rails = new PedestrianRails(8, () => {});
+  assert.ok(isStaticCaster(rails.rails) && isStaticCaster(rails.posts), 'in the cached static map, not the moving one');
+  const fill = (course: object, key: number, from: number) => {
+    const filled = rails.begin(course, key);
+    for (let i = 0; i < 3; i++) rails.add(new THREE.Vector3(0, .7, from - 5 * i), new THREE.Vector3(0, .7, from - 5 * i - 5), 0);
+    rails.end();
+    return filled;
+  };
+  const a = {}, b = {};
+  assert.equal(fill(a, 4, 0), true, 'the first frame fills');
+  const version = rails.rails.instanceMatrix.version, m = new THREE.Matrix4(), at = new THREE.Vector3();
+  // The car moves on inside the step: the runs stay where they were filled, the batch untouched.
+  assert.equal(fill(a, 4, -2), false);
+  assert.equal(rails.rails.instanceMatrix.version, version);
+  rails.rails.getMatrixAt(0, m); assert.ok(Math.abs(at.setFromMatrixPosition(m).z + 2.5) < 1e-6);
+  assert.equal(rails.rails.count, 3);
+  // A step of the window, or another course, refills.
+  assert.equal(fill(a, 5, -100), true);
+  rails.rails.getMatrixAt(0, m); assert.ok(Math.abs(at.setFromMatrixPosition(m).z + 102.5) < 1e-6);
+  assert.equal(fill(b, 5, 0), true);
+  assert.ok(rails.rails.instanceMatrix.version > version);
+  const world = (await import('node:fs')).readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.ok(world.includes('pipes?.begin(course, Math.floor(railStart / 20));'), 'the world holds a 100 m window');
+});
