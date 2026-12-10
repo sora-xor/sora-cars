@@ -132,3 +132,18 @@ test('fourth pass: the pipe rails are static shadow casters, refilled only when 
   const world = (await import('node:fs')).readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
   assert.ok(world.includes('pipes?.begin(course, Math.floor(railStart / 20));'), 'the world holds a 100 m window');
 });
+
+test('fourth pass: a bridge\'s expansion joints stand at its deck ends in the marks table, and the asphalt reads them', async () => {
+  const { planRoadMarks, roadMarkRows, MARK_BUCKET } = await import('../src/game/three/real/road-marks');
+  const c = course([[1500, 0]]);
+  const plan = planRoadMarks({ course: c, districtAt: () => 'town', crossings: [], bridges: [{ p: 700, half: 20 }], oneWay: false });
+  const rows = roadMarkRows(plan), n = plan.buckets;
+  const joints = new Set<number>();
+  for (let k = 0; k < n; k++) if (rows[k * 4 + 3]) joints.add(rows[k * 4 + 3]! - 1);
+  assert.deepEqual([...joints].sort((a, b) => a - b), [676, 724], 'the deck ends (the channel and 4 m of abutment each side)');
+  for (const e of joints) for (const d of [-.3, .3]) assert.equal(rows[Math.floor((e + d) / MARK_BUCKET) * 4 + 3], e + 1, 'in every bucket the joint touches');
+  const none = roadMarkRows(planRoadMarks({ course: c, districtAt: () => 'town', crossings: [], bridges: [], oneWay: false }));
+  for (let k = 0; k < n; k++) assert.equal(none[k * 4 + 3], 0, 'no bridge, no joint');
+  const road = (await import('node:fs')).readFileSync(new URL('../src/game/three/real/road.ts', import.meta.url), 'utf8');
+  assert.ok(road.includes('sJointP = texelFetch(soraRealCrossings, ivec2(sBucket, 2), 0).a - 1.;'));
+});

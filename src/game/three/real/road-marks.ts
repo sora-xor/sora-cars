@@ -256,5 +256,10 @@ export function roadMarkRows(plan: RoadPlan): Float32Array {
     }
   }
   for (let k = 0; k < n; k++) for (let c = 0; c < 4; c++) data[(2 * n + k) * 4 + c] = plan.zones[k * 4 + c]!;
+  // A bridge's expansion joints, at each end of its deck, in the left row's fourth channel (p + 1; 0 none), in each
+  // bucket the 60 cm joint touches.
+  for (const [a, b] of plan.bridges) for (const e of [a, b]) {
+    for (let k = Math.floor((e - .4) / MARK_BUCKET); k <= Math.floor((e + .4) / MARK_BUCKET); k++) if (e >= 0 && k >= 0 && k < n) data[k * 4 + 3] = e + 1;
+  }
   return data;
 }

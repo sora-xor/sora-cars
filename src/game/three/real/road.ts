@@ -725,6 +725,26 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       sDry = mix(sDry, .7 + .15 * sScanRough, sPatch);
       sAlbedo = mix(sAlbedo, vec3(.03, .03, .032), sTar);
       sDry = mix(sDry, .38, sTar);
+      // Round 27, fourth pass (periodPaint): the crown between the two directions' inner wheel tracks worn pale (in
+      // drifts), and in some 19 m stretches a square utility patch (a backfilled trench, 1-1.6 m) with tar-sealed seams.
+      if (soraRealPeriodPaint > .5) {
+        float sCrown = (1. - smoothstep(.12 * sHalf, .38 * sHalf, sAcross)) * (1. - soraRealOneWay);
+        sAlbedo *= 1. + .22 * sCrown * sDry0 * (.5 + .5 * soraRGNoiseTex(vec2(sAlong / 9.7, sAcross / 2.1) + 1.7, sFoot / 2.1).z);
+        float sUCell = floor(sAlong / 19.), sUH = soraRGHash(vec2(sUCell, 41.3));
+        if (sUH < .3) {
+          float sUS = .5 + .3 * soraRGHash(vec2(sUCell, 3.7));
+          float sUx = soraRealRoad.x - (soraRGHash(vec2(sUCell, 5.9)) * 2. - 1.) * max(sHalf - .6 - sUS, 0.);
+          float sUy = sAlong - (sUCell * 19. + 2. + 15. * soraRGHash(vec2(sUCell, 7.1)));
+          float sU = soraRealBand(sUx, -sUS, sUS, sFx) * soraRealBand(sUy, -sUS, sUS, sFy);
+          float sURim = .85 * max(soraRealBand(abs(sUx), sUS - .02, sUS + .03, sFx) * soraRealBand(sUy, -sUS - .03, sUS + .03, sFy),
+            soraRealBand(abs(sUy), sUS - .02, sUS + .03, sFy) * soraRealBand(sUx, -sUS - .03, sUS + .03, sFx));
+          sAlbedo *= mix(1., fract(sUH * 23.) < .5 ? .7 : 1.22, sU);
+          sDry = mix(sDry, .72 + .12 * sScanRough, sU);
+          sAlbedo = mix(sAlbedo, vec3(.03, .03, .032), sURim);
+          sDry = mix(sDry, .38, sURim);
+          sTar = max(sTar, sURim);
+        }
+      }
       float sEdgeLine = soraRealBand(sAcross, .945 * sHalf - .075, .945 * sHalf + .075, sFx) * (1. - .5 * sDust * sDry0);
       float sDividerAt = mix(.48 * sHalf, 0., soraRealOneWay);
       float sDivider = soraRealBand(sAcross, sDividerAt - .075, sDividerAt + .075, sFx) * soraRealDash(sAlong / 10., sFy / 10.);
@@ -767,9 +787,10 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // Texture gradients from here on are taken outside the branches (implicit ones are undefined in divergent flow).
       vec2 sRoadDx = dFdx(vec2(soraRealRoad.x, sAlong)), sRoadDy = dFdy(vec2(soraRealRoad.x, sAlong));
       vec4 sZone = vec4(0.);
-      float sWords = 0., sClearSide = 0.;
+      float sWords = 0., sClearSide = 0., sJointP = -1e6;
       if (soraRealPeriodPaint > .5 && sBucket >= 0 && float(sBucket) < soraRealCrossingBuckets) {
         sZone = texelFetch(soraRealCrossings, ivec2(sBucket, 4), 0);
+        sJointP = texelFetch(soraRealCrossings, ivec2(sBucket, 2), 0).a - 1.;
         vec4 sMark = texelFetch(soraRealCrossings, ivec2(sBucket, soraRealRoad.x > 0. ? 2 : 3), 0);
         if (sMark.y > .5) {
           int sWord = int(sMark.y + .5) - 1;
@@ -900,6 +921,26 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         sPool *= 1. - .7 * sIn;
         sMarked = max(sMarked, sIn);
         soraRealPaintMask *= 1. - sIn; soraRealRetro *= 1. - sIn;
+      }
+      // Round 27, fourth pass: on the mountain roads grit and soil washed onto the asphalt's last 40 cm in a ragged
+      // edge (a soft meeting with the verge); on a bridge, steel finger joints across the road at each end of the deck.
+      if (sZone.z > .5) {
+        float sVerge = smoothstep(sHalf - .5 + .3 * soraRGNoiseTex(vec2(sAlong / 3.3, sAcross) + 7.7, sFoot / 3.3).x, sHalf + .02, sAcross);
+        sAlbedo = mix(sAlbedo, vec3(.12, .095, .065) * mix(1., .45, sCover), .7 * sVerge * (1. - sMarked));
+        sRough = mix(sRough, mix(.95, .4, sCover), .7 * sVerge * (1. - sMarked));
+        sPool *= 1. - .6 * sVerge;
+      }
+      if (abs(sAlong - sJointP) < .3 + sFy && sAcross < sHalf + sFx) {
+        float sJ = sAlong - sJointP, sPlate = soraRealBand(sJ, -.2, .2, sFy) * soraRealBand(sAcross, 0., sHalf, sFx);
+        float sD = soraRealDash(soraRealRoad.x / .1, sFx / .1);
+        float sGap = sD * soraRealBand(sJ, .03, .05, sFy) + (1. - sD) * soraRealBand(sJ, -.05, -.03, sFy);
+        float sRimJ = soraRealBand(abs(sJ), .185, .2, sFy);
+        sAlbedo = mix(sAlbedo, vec3(.27, .26, .25) * (1. - .9 * max(sGap, .7 * sRimJ)) * mix(1., .55, sCover), sPlate);
+        sRough = mix(sRough, mix(.5, .2, sCover), sPlate);
+        sMetal = mix(sMetal, .75 * (1. - sGap), sPlate);
+        sPool *= 1. - sPlate;
+        sMarked = max(sMarked, sPlate);
+        soraRealPaintMask *= 1. - sPlate; soraRealRetro *= 1. - sPlate;
       }
 
       // Set into the road: a manhole cover in some 23 m stretches, a drain grate at the kerb every 15 m or so.
@@ -1162,6 +1203,21 @@ const TACTILE_GLSL = /* glsl */ `
           float yPaint = (1. - .85 * yFlake) * (1. - .6 * yArris) * (1. - smoothstep(${(KERB_STONE_END - .1).toFixed(3)}, ${(KERB_STONE_END - .04).toFixed(3)}, soraKerbEdge));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.46, .34, .1) * mix(1., .8, cFilm), yPaint);
           roughnessFactor = mix(roughnessFactor, mix(.6, .2, cFilm), yPaint);
+        }
+      }
+      // Round 27, fourth pass: chipped kerb stones. One stone in three is bitten at its arris: a lens of broken granite,
+      // rough and in its own shade, its rim a paler fresh fracture.
+      if (soraRealPeriodPaint > .5 && soraKerbSide != 0. && abs(soraKerbEdge - .28) < .1) {
+        float kStone = floor(soraKerbAlong / ${KERB_STONE.toFixed(3)});
+        float kH = fract(sin(dot(vec2(kStone, soraKerbSide), vec2(41.37, 17.13))) * 43758.5453);
+        if (kH < .33) {
+          float kA = soraKerbAlong - (kStone + .15 + .7 * fract(kH * 7.)) * ${KERB_STONE.toFixed(3)};
+          float kLen = .04 + .1 * fract(kH * 13.), kDepth = .035 + .05 * fract(kH * 29.);
+          float kE = (soraKerbEdge - .28) / kDepth, kR = kA * kA / (kLen * kLen) + kE * kE, kStep = max(fwidth(kR), 1e-3);
+          float kChip = 1. - smoothstep(1. - kStep, 1. + kStep, kR);
+          float kRim = 1. - smoothstep(1.3 - kStep, 1.3 + kStep, kR) - kChip;
+          diffuseColor.rgb *= mix(1., .5 + .25 * fract(kH * 53.), kChip) * (1. + .25 * kRim);
+          roughnessFactor = mix(roughnessFactor, mix(.95, .4, cFilm), kChip);
         }
       }`;
 
