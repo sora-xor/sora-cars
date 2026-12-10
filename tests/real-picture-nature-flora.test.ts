@@ -53,15 +53,17 @@ test('real picture: the period city\'s maples and cedars are the photographed tr
   const plant = (kind: number, x: number, tint: readonly number[]) => { const row = new Array(FLORA_STRIDE).fill(0);
     row[0] = kind; row[1] = x; row[5] = 1; row[6] = tint[0]; row[7] = tint[1]; row[8] = tint[2]; row[9] = x; rows.push(...row); };
   plant(FLORA_KIND.maple, 0, [.95, .052, .04]); plant(FLORA_KIND.maple, 8, [.88, .47, .09]); plant(FLORA_KIND.maple, 16, [.26, .36, .12]);
-  plant(FLORA_KIND.cedar, 24, [.05, .1, .06]); plant(FLORA_KIND.bush, 32, [.9, .3, .05]);
+  plant(FLORA_KIND.cedar, 24, [.05, .1, .06]); plant(FLORA_KIND.bush, 32, [.9, .3, .05]); plant(FLORA_KIND.pine, 40, [.1, .2, .09]);
   setPicture('pixel');
   assert.deepEqual(floraTreeMeshes(rows), [], 'the painted pictures keep their painted plants');
-  assert.equal(floraMeshes(rows)[0]!.instanceCount, 5);
+  assert.equal(floraMeshes(rows)[0]!.instanceCount, 6);
   setPicture('real');
   assert.equal(floraMeshes(rows)[0]!.instanceCount, 1, 'only the bush stays a painted-card plant');
   const trees = floraTreeMeshes(rows);
   const names = trees.map(mesh => mesh.name).sort();
   assert.ok(names.includes('Period flora r26 maple crown') && names.includes('Period flora r26 oak crown') && names.includes('Period flora r26 sugi bark'), names.join());
+  // Round 27: the castle moats' black pines are the real picture's own pines (cloud pads of needles), at the painted 8-11 m.
+  assert.ok(names.includes('Period flora r26 pine crown') && names.includes('Period flora r26 pine bark'), names.join());
   for (const mesh of trees) {
     assert.ok(mesh.castShadow && mesh.customDepthMaterial && mesh.userData.sharedGeometry);
     mesh.computeBoundingBox();
@@ -69,6 +71,7 @@ test('real picture: the period city\'s maples and cedars are the photographed tr
     // A maple's crown (every colour variant's) tops out at the painted 6.5 m tree's height, its leaves 3.8 m deep or more.
     if (/maple crown/.test(mesh.name)) assert.ok(height > 3.8 && height < 7.5 && mesh.boundingBox!.max.y > 5.9 && mesh.boundingBox!.max.y < 7.5, `maple ${height}, top ${mesh.boundingBox!.max.y}`);
     // A cedar tops out at 20-26 m, its crown over the upper two thirds of the trunk (round 27: a bare lower trunk).
+    if (/pine crown/.test(mesh.name)) assert.ok(mesh.boundingBox!.max.y > 8 && mesh.boundingBox!.max.y < 11.5, `pine top ${mesh.boundingBox!.max.y}`);
     if (/sugi crown/.test(mesh.name)) assert.ok(height > 12 && mesh.boundingBox!.max.y > 20 && mesh.boundingBox!.max.y < 26, `sugi ${height}, top ${mesh.boundingBox!.max.y}`);
   }
   // A crimson maple turns its photographs redder than a gold one (instance colour on the crown).

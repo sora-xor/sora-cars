@@ -146,6 +146,17 @@ pool's 30 m reach, through the leaf's Lambert reflectance; a thin card takes lig
 and shop fronts' bounce as the ground does (`world-gi.ts`): the moat's azaleas and the verge's grass catch the lamp
 above them and fall dark between lamps.
 
+Round 27: the castle moats' black pines (Tsuruga-jō, Nijō-jō, the palace's banks; `open-ground.ts` plants them) are
+the real picture's own pines too (`buildPine`, `floraTreeMeshes`; the painted pine was a crooked pole with a few flat
+card clusters). A 9 m pine: a crooked trunk of dark plated bark leaning out along +x as the painted one did and turning
+up at the top, seven to nine limbs from 30% of its height reaching out nearly level, each ending in a flat cloud pad
+(2-4 m across), the longer limbs a second pad along them, and a domed pad at the top. A pad (`pinePad`) is a
+flattened closed lens of the conifer atlas's dense pine patch (dark below), end-on needle brushes lying over its top and
+needle-pad cards round its rim facing out, every card lit against the pad's own flat ellipsoid: from the road the tiers
+read as the solid, flat-topped clouds of a pruned pine with sky between them. The levels keep the same limbs and pads
+(the nearest level's limb points at all three), the lens always .8 of the pad at its widest. 1,630 triangles near (486
+bark), 820 mid, 490 far; the flora draws the nearest level.
+
 ## Banks and distance (`terrain.ts`, `real/nature-terrain.ts`)
 
 The canopy beyond the verge is a photographed forest seen from above (summer, or late autumn on the autumn routes) at
@@ -256,6 +267,8 @@ sugi hidden in the b frames, GPU ms saved by hiding, 95% bootstrap interval; `ou
 | Nara `nara-1986:0:0.5`, 400 frames | 0.31 [-0.02, 0.80] | 0.62 [0.07, 1.06] | 0.05M / 0.09M |
 | Irohazaka `irohazaka-1986:0:0.97`, 160 frames | 0.36 [-0.24, 1.34] | 0.05 [-2.07, 1.34] | 0.10M / 0.15M |
 | Tokyo hero `tokyo:0:0.95` rain | (none in view) | -0.29 [-0.67, 0.16] | 0 / 0 |
+
+| Aizu `aizu-wakamatsu-1986:0:0.5`, 300 frames, the pines | (painted, in the flora batch) | 0.21 [-0.29, 0.41] | 0.06M, 26 draws |
 
 By the means the sugi cost about 0.3 ms more at Nara (the hill's forest mass and the flora cedars), inside the noise
 at Irohazaka; draws are unchanged (15 at Irohazaka, 13 at Nara). A sugi is 1.5k triangles near (804 bark, 422 tuft

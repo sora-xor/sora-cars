@@ -85,7 +85,7 @@ test('street trees: the lamps nearest ahead light the crowns, fading in from the
 });
 
 test('trees: bark faces outward (its winding agrees with its normals), at every level and for every kind', () => {
-  for (const species of [...STREET_SPECIES, 'oak', 'beech', 'maple', 'sugi'] as const) for (const level of [0, 1, 2] as const) {
+  for (const species of [...STREET_SPECIES, 'oak', 'beech', 'maple', 'sugi', 'pine'] as const) for (const level of [0, 1, 2] as const) {
     const { bark } = buildStreetTree(species, 11, level);
     const position = bark.getAttribute('position'), normal = bark.getAttribute('normal'), index = bark.index!;
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), face = new THREE.Vector3();
@@ -220,6 +220,49 @@ test('trees: a sugi is a full cone of drooping tufts round a dense core, solid a
     const there = reach(.4, .5);
     assert.ok(widestAtMiddle > .28 * there, `level ${level}: core ${widestAtMiddle.toFixed(2)} m against the tufts' ${there.toFixed(2)} m`);
   }
+});
+
+test('trees: a black pine is flat cloud pads of needles on a crooked trunk leaning out, the same outline at every level (round 27)', () => {
+  assert.equal(natureAtlasOf('pine'), 'conifer');
+  const cells = [...CONIFER.pads, ...CONIFER.brushes, CONIFER.pinePatch];
+  const boxes: THREE.Box3[] = [];
+  for (const level of [0, 1, 2] as const) {
+    const { bark, leaves } = buildStreetTree('pine', 4409, level), uv = leaves.getAttribute('uv');
+    assert.ok(finite(bark) && finite(leaves));
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i), v = uv.getY(i);
+      assert.ok(cells.some(([u0, v0, u1, v1]) => u >= u0 - 1e-4 && u <= u1 + 1e-4 && v >= v0 - 1e-4 && v <= v1 + 1e-4), `level ${level}: uv ${u}, ${v} off the pine cells`);
+    }
+    // The pads' solid mass (the lenses of dense needles).
+    const position = leaves.getAttribute('position'), [p0, q0, p1, q1] = CONIFER.pinePatch, mass = new THREE.Box3();
+    for (let i = 0; i < uv.count; i++) if (uv.getX(i) >= p0 && uv.getX(i) <= p1 && uv.getY(i) >= q0 && uv.getY(i) <= q1) mass.expandByPoint(new THREE.Vector3().fromBufferAttribute(position, i));
+    boxes.push(mass);
+    // 8-11.5 m tall, its trunk leaning out along +x (over the moat, as the painted pine's).
+    assert.ok(leaves.boundingBox!.max.y > 8 && leaves.boundingBox!.max.y < 11.5, `level ${level}: top ${leaves.boundingBox!.max.y.toFixed(1)} m`);
+    let top = -Infinity, topX = 0;
+    const p = bark.getAttribute('position');
+    for (let i = 0; i < p.count; i++) if (p.getY(i) > top) { top = p.getY(i); topX = p.getX(i); }
+    assert.ok(topX > 1, `level ${level}: the trunk's top ${topX.toFixed(2)} m out`);
+    const t = triangles(bark) + triangles(leaves);
+    assert.ok(t < [2000, 1000, 800][level]!, `level ${level}: ${t} triangles`);
+  }
+  // The coarser levels keep the nearest level's solid mass where it was.
+  for (const box of boxes.slice(1)) for (const k of ['min', 'max'] as const)
+    assert.ok(box[k].distanceTo(boxes[0]![k]) < .45, `the pads' mass moves ${box[k].distanceTo(boxes[0]![k]).toFixed(2)} m`);
+  // A pruned pine's trunk stands bare below its pads; from the road, level sightlines through the crown meet the pads'
+  // solid mass (the lens of dense needles, not only thin cards).
+  const near = buildStreetTree('pine', 4409, 0).leaves, lowest = boxes[0]!.min.y;
+  assert.ok(lowest > 2, `the lowest pad from ${lowest.toFixed(1)} m`);
+  const mesh = new THREE.Mesh(near, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), ray = new THREE.Raycaster();
+  let hits = 0, solid = 0;
+  const uv = near.getAttribute('uv'), [p0, q0, p1, q1] = CONIFER.pinePatch;
+  for (let y = lowest; y < boxes[0]!.max.y; y += .2) for (const z of [-1, 0, 1]) {
+    ray.set(new THREE.Vector3(-20, y, z), new THREE.Vector3(1, 0, 0));
+    const found = ray.intersectObject(mesh);
+    if (found.length) hits++;
+    if (found.some(hit => { const u = uv.getX(hit.face!.a), v = uv.getY(hit.face!.a); return u >= p0 && u <= p1 && v >= q0 && v <= q1; })) solid++;
+  }
+  assert.ok(hits > 20 && solid > hits * .4, `${hits} sightlines meet the pads, ${solid} their solid mass`);
 });
 
 test('trees: the mountain atlas\'s tree cards fade to a ragged edge (no straight card edge at a silhouette); street cards do not', () => {
