@@ -62,7 +62,8 @@ test('car grid: the clip remap keeps the output top-left and pixel scale when th
 
 test('scale controller (GPU timer): steps down under sustained load at once, up only with predicted headroom', () => {
   const c = createScaleController({ downFrames: 4, upFrames: 10 });
-  const feed = (frames: number, gpu: number | null, interval = 16.7) => { for (let i = 0; i < frames; i++) c.update(interval, gpu); };
+  // A GPU over budget slows the frames to its pace (fifth pass: a GPU time over its interval is not the GPU's).
+  const feed = (frames: number, gpu: number | null, interval = Math.max(16.7, gpu ?? 0)) => { for (let i = 0; i < frames; i++) c.update(interval, gpu); };
   assert.equal(c.scale, 1);
   feed(3, 19);
   assert.equal(c.scale, 1, 'a short spike does not step down');
@@ -96,6 +97,24 @@ test('scale controller (frame intervals only): down on dropped frames, probes up
   assert.equal(c.update(Number.NaN, null), 1, 'bad samples change nothing');
 });
 
+test('fifth pass: a GPU time longer than its frame\'s interval is not the GPU\'s work; the interval decides then', () => {
+  // Round 27, M1 Ultra (ANGLE Metal): the timer read 14-28 ms for frames that drew back to back in 6-11 ms and held
+  // 60 Hz; a GPU cannot finish more than an interval's work per interval for long.
+  const c = createScaleController({ downFrames: 4, upFrames: 10 });
+  for (let i = 0; i < 200; i++) c.update(16.7, 24);
+  assert.equal(c.index, 0, 'a 24 ms timer while every frame comes on time does not step down');
+  for (let i = 0; i < 4; i++) c.update(33.3, 24);
+  assert.equal(c.index, 1, 'frames dropping, the timer within their interval: one step down');
+  for (let i = 0; i < 4 + 9; i++) c.update(16.7, 24);
+  assert.equal(c.index, 1, 'on time again, the timer over the interval: the frame-interval wait');
+  c.update(16.7, 24);
+  assert.equal(c.index, 0, 'then the frame-interval probe climbs back');
+  // A timer within its interval still leads, a little rAF jitter allowed: 19 ms of GPU in 18.5 ms intervals steps down.
+  const d = createScaleController({ downFrames: 4, upFrames: 10 });
+  for (let i = 0; i < 4; i++) d.update(18.5, 19);
+  assert.equal(d.index, 1);
+});
+
 test('reflection shader: three\'s cube-UV chunk and the ground slope stay separate lines; the slope takes the gloss', () => {
   const source = reflectFragment(realGroundSlope().glsl);
   for (const line of source.split('\n')) assert.ok(!/#\s*(endif|else)[^\s/]/.test(line), `directive glued to code: ${line}`);
@@ -113,7 +132,7 @@ test('quality ladder: full frame first, cost falls on every rung, reflections of
   for (let i = 1; i < costs.length; i++) assert.ok(costs[i]! < costs[i - 1]!, `rung ${i} is cheaper than rung ${i - 1}`);
   assert.equal(QUALITY_LADDER.at(-1)!.ssrSteps, 0);
   const c = createScaleController({ steps: QUALITY_LADDER.map(rung => rung.scale), costs, downFrames: 4, upFrames: 10 });
-  for (let i = 0; i < 400; i++) c.update(16.7, 60);
+  for (let i = 0; i < 400; i++) c.update(60, 60);
   assert.equal(c.index, QUALITY_LADDER.length - 1, 'a GPU far over budget ends with the reflections off');
   // At the last rung the scale does not change going up one rung; the costs still predict the reflections' price.
   const last = costs.at(-1)!, previous = costs.at(-2)!;
