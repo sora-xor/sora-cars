@@ -300,6 +300,63 @@ Exposure per mood after pass 4: unchanged from pass 3 (aizu 0:0.45 1.85, kyoto 0
 (on the merged build with the night's sky, 0.00 [-.57, .47]; the night's change is uniforms only);
 the AO weight at Irohazaka 0:0.3 -.39 [-1.27, 1.13] (a uniform; within the noise).
 
+**Pass 5: Tokyo's sunrise, the deep blue hour, the golden shade, the rain's deck** (after the coordinator's review of
+pass 4; merged with CITY's fourth pass and FRAME's third). Sheets under output/r27/light/p5: sheet-tokyo-dawn.png and
+sheet-tokyo-dawn-final.png (BEFORE | NOW | mock-up, dry and in rain at 1:0.3, 0.6, 0.9), sheet-dusk.png (the four
+dusk scenes), sheet-golden-shade.png, sheet-rain-day.png. Tests: tests/real-picture-light-pass5.test.ts (each fails
+without its change).
+
+- Tokyo's sunrise (`dawn`: Tokyo's last chapter, Nikko's pass). world.ts keeps its key 11-25 degrees up for the
+  painted art, which under the real sky read mid-morning: flat blue sky, white cumulus, neutral light. The
+  photograph's sun now stands DAWN_SUN (1.5 degrees) up on the route's own sunrise bearing (`REAL_DAWN_AZIMUTH`,
+  Tokyo -2.9 rad: the end of the 0.6 road), the key aimed at it as at golden; a cool violet fill (DAWN_FILL_SKY), the
+  warm ground's bounce, the cumulus cleared under a full mackerel field of altocumulus lit gold from below, and the
+  sky graded rose and violet (`skyGrade`: the hold's colour at full share without its stops, the background's draws
+  only) and held .15 of the twilight's stops. The lamps at the lens only, most rooms still lit. Lower-half luma .26,
+  .22, .18 at 0.3, 0.6, 0.9 against the mock-ups' .21-.32. Under rain the deck takes the sun and the sunrise with it
+  (a grey morning, by design).
+- The deep blue hour (Kyoto, Aizu; the coordinator's second priority). Pass 4's dusks read as late afternoon: a pale
+  peach-lilac sky, a cream street, the facades lit by the ambient, and the road under each lamp a blown patch (the
+  camera at 2-3 with the lamps at the night's level). Now: the set sun 1.5 degrees down where it stood on the horizon
+  (daylight .62; Kyoto's start 2.1 degrees down, Aizu's 1.7); the camera at the dusk key's just after sunset, opening
+  2.5 times only as the sun sinks to 4.5 degrees down (`deep`); the fill halved just after sunset and a warm mauve
+  (DUSK_FILL_SKY: with pass 4's blue fill and the graded sky the white car read lavender,
+  p5/dusk-white-car-before-lavender-now.png: BEFORE | the blue fill | NOW); the rooms, fronts and diffusers 40% brighter at full blue hour; the sky cleared of cumulus under a
+  full altocumulus field, graded at half the sunrise's share, held half of SKY_HOLD just after sunset and all of it from
+  4.5 degrees down; and the lamps' pools never brighter in the picture than at an exposure of 1.6 (their lens and halo
+  whole; the night's camera, rain by day's and golden's all stand under it). Exposure / lamp cd, before -> now: Kyoto
+  0:0.262 2.10 / 365 -> 1.17 / 365; Kyoto 0.5:0.453 3.01 / 400 -> 2.45 / 263; Aizu 0:0.45 1.85 / 327 -> 1.23 / 327; Aizu
+  0.5:0.118 2.56 / 397 -> 1.45 / 397 (lamps x exposure 600-1200 -> 400-640; the night's 395). Lower-half luma .44-.54 ->
+  .27-.41 (the mock-ups' .28-.34); near-white road pixels .15-.68%. The torii at 0.5:0.453 is lit by the street lamps
+  (lamps x2.1 brought its vermilion back; exposure, the cloud and the floodlights' cut did not): it stays vermilion,
+  darker than before. Tried and dropped: the sun 4.5 degrees down at .45 (Kyoto 0.5:0.453's sky black, its torii
+  lost), the camera at .45 of pass 4's (the deep frames black), the floodlights' cut at .9. Pass 3's half-stop lift
+  under the hold (HOLD_LIFT) and pass 2's twilight opening (TWILIGHT_EXPOSURE) are gone with the darker camera; the
+  sunrise's exposure falls 5% with the lift. Other twilights: Irohazaka's last chapter (1:0.5) deeper, its pools no
+  longer blown (road-white 1.36% -> .16%); Tokyo's chapter 0 is night and 0.75-0.9 sunrise, unchanged but for that 5%.
+- The golden shade. The hemisphere's ground term reaches only faces turned from the sky (walls, trunks, car sides): an
+  up-facing road takes the sky term and the environment. The sky term at golden is now the low sun's whole sky as an
+  up-facing surface sees it (GOLDEN_FILL_SKY [.62, .68, .92], was the zenith's [.5, .66, 1]) and the ground term the
+  key's colour at .85 of its luminance (GOLDEN_GROUND; .55 before, the sunrise keeps .55). Road in shade, blue/red:
+  Irohazaka 0:0.3 1.15-1.21 -> .99 without ROAD's `bounce`, .91 with it at .04, .85 at its .08; Nara .95 -> .88, .84,
+  .81. ROAD's `bounce` should drop to .04: the road reads a touch warm, at .08 brown (not orange).
+- Rain by day's deck. The visible deck under rain by day is held a stop above the horizon band as a grey grad
+  (`deckHold`, light-sky.ts `skyDeck`; with a twilight's hold the greater of the two): a heavy, textured deck over a
+  bright band low, and the wet road mirrors that through the probe. Tokyo 1:0.3 in rain, the upper sky 180-205 of 255
+  -> 120-155; lower-half luma .257 -> .229. The road was already dark with legible paint at pass 5's start (ROAD's wet
+  albedo); its mid-distance still mirrors the bright band. The environment never reads the grad, so the fill stays the
+  deck's own light.
+- A rebuilt or switched world's rain (`rain.ts`): the wind drift is zeroed on reset and on the rig's release (FRAME's
+  proof: 8.09% of Tokyo's pixels over 12 against a fresh load).
+- Found, not LIGHT's: under rain by day at Tokyo 1:0.3425 the white car reads slate-blue on a fresh load and cream
+  after another scene in the same session; with CARS' `bodyFloor` 0 the switched car is slate too, so the body floor
+  is what a fresh load lacks there (p5/rain-white-car-fresh-vs-switched.png: fresh at 240 settle frames, switched,
+  fresh, pass 5's start switched, dry fresh; car-layer.ts's level points need the plan's body boxes).
+
+Paired at 1080p, GPU (the moods themselves add no draw): the cumulus cleared at dusk, Kyoto 0:0.262, 80 pairs, -.08 ms
+[-.51, .34] (null 0.00 [-.42, .30]); at dawn, Tokyo 1:0.6, 200 pairs, .39 [-2.85, 3.11] (null .36 [-1.59, 2.13]: a noisy
+scene); the grads on, Tokyo 1:0.3 in rain, 200 pairs, .30 saved [-.53, .95] (null -.10 [-.45, .30]) (perf/p5-*).
+
 **Not done this round**: penumbra widening with the caster's distance, the sunlit walls' warm bounce into shade (the
 ground's bounce is in the hemisphere at golden), the street canyon's eaves (tried, above), crowns and side streets, the
 inns' amber screens (CITY's), and the crowns' cached shadow pose between redraws (round 26's 0.95% of pixels, leaf
