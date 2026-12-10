@@ -71,13 +71,16 @@ test('Tokyo night in the real picture is a rainy overcast night lit by its lamps
 test('every mood is a photograph: exposure locked to the mood, lamps fade as the day comes, the sun takes over', () => {
   for (const kind of ['city', 'mountain', 'harbor'] as const) {
     let lamps = Infinity;
+    const nightLamps = realLightFrame(at(0, kind)).lampIntensity;
     for (let d = 0; d <= 1.0001; d += 0.05) {
       const frame = realLightFrame(at(d, kind));
-      // (The blue hour opens the camera up to a stop over the dusk's own, and half a stop more under the sky's grad:
-      // round 27.)
+      // (The blue hour opens the camera up to two and a half times the dusk's own as the sun sinks: round 27.)
       assert.ok(frame.exposure > 0.5 && frame.exposure < 3.2, `${kind} ${d} exposure ${frame.exposure}`);
       assert.ok(Number.isFinite(frame.fogDensity) && frame.fogDensity > 0 && frame.fogDensity < 0.01);
-      assert.ok(frame.lampIntensity <= lamps + 1e-9, `${kind} lamps fade toward day at ${d}`); lamps = frame.lampIntensity;
+      assert.ok(frame.lampLevel <= lamps + 1e-9, `${kind} lamps fade toward day at ${d}`); lamps = frame.lampLevel;
+      // Their pools in the picture never more than 1.6 times the night's (round 27 pass 5: the dusk camera's 2-3 times
+      // blew the road under each lamp out).
+      assert.ok(frame.lampIntensity * frame.exposure <= 1.6 * nightLamps + 1e-6, `${kind} ${d} pools ${frame.lampIntensity * frame.exposure}`);
       assert.ok(Math.abs(luminance(frame.white) - 1) < 1e-6, 'white balance is luminance-neutral');
       // Exposure is a function of the mood, not of what is on screen: the same input, the same exposure.
       assert.equal(realLightFrame(at(d, kind)).exposure, frame.exposure);
