@@ -1061,7 +1061,7 @@ export function setFloweringCrown(tree: THREE.Group, maple: boolean): void {
 
 /**
  * The real picture's street-lamp lens (critique 3's E1): the palette's amber lamp face, its emission following the
- * fixture's own intensity as LIGHT sets it each frame (real/light-state.ts `lamps.intensity`, cd): full from
+ * fixture's glow at the lens as LIGHT sets it each frame (real/light-state.ts `lamps.lens`, cd): full from
  * LAMP_LENS_FULL up (every night key and the dusk key light their lamps at 400-480 cd), fading with them toward
  * sunrise and dark by day, when the lamps are off (it drew a cream-white underside on every lamp in the sun). Unlit,
  * its glass still takes the daylight. `follow` 0 keeps it lit whatever the hour, as merged (for A/B captures).
@@ -1079,7 +1079,7 @@ export function realLampLens(): THREE.MeshStandardMaterial {
   if (realLens) return realLens;
   const lens = realLens = materials().light.clone();
   lens.name = 'real-street-lamp-lens';
-  lens.onBeforeRender = () => { lens.emissiveIntensity = realLampLensGlow(realLight.lamps.intensity); };
+  lens.onBeforeRender = () => { lens.emissiveIntensity = realLampLensGlow(realLight.lamps.lens); };
   return lens;
 }
 

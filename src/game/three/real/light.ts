@@ -516,6 +516,7 @@ export class RealLighting {
     realLight.night = frame.night; realLight.cloud = frame.cloud;
     realLight.fog.copy(fog.color); realLight.fogDensity = fog.density; realLight.mist = this.air.mist;
     set(realLight.lamps.colour, frame.lampColour); realLight.lamps.intensity = lampIntensity; realLight.lamps.halo = frame.lampHalo * o.halos;
+    realLight.lamps.lens = lens;
     realLight.frame++;
   }
 

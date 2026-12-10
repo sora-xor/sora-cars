@@ -138,6 +138,8 @@ export class StaticShadowCasters {
   private holdTrees = -1;
   /** Round 27 (FRAME): the census's walks begun when a change was seen (-1: none waiting); see update. */
   private waitingFor = -1;
+  /** Round 27 (LIGHT pass 4): a change seen while waiting: waited for again once the marks are made. */
+  private again = false;
   /** The camera-filled batches held (see the header): each batch and its static copy. */
   private readonly held = new Map<THREE.InstancedMesh, THREE.InstancedMesh>();
   /** The held copies' parent, in the scene while any is held (on the static layer alone: only the static view draws them). */
@@ -180,13 +182,19 @@ export class StaticShadowCasters {
     const changed = periodCityAttachments.value !== this.attachments || scene.children.length !== this.children
       || cars.length !== this.carCount || plants !== this.stillPlants || trees !== this.holdTrees;
     if (changed && census) {
-      this.waitingFor = census.begun;
+      // A change while waiting leaves the wait as it is (round 27 pass 4: restarting it put the marks off for as long as
+      // chunks streamed in faster than a walk, about every 80 m chunk at 100 km/h); it is waited for after the marks.
+      if (this.waitingFor >= 0) this.again = true;
+      else this.waitingFor = census.begun;
       this.attachments = periodCityAttachments.value; this.children = scene.children.length; this.carCount = cars.length;
       this.stillPlants = plants; this.holdTrees = trees;
     }
     const counted = census !== null && this.waitingFor >= 0 && census.walks > this.waitingFor;
     if ((changed && !census) || counted) {
-      this.waitingFor = -1;
+      // (The census's walks count the walks completed, in order: a walk begun after the change has completed once `walks`
+      // passes the begun-count read at it.)
+      this.waitingFor = counted && this.again ? census!.begun : -1;
+      this.again = false;
       this.stillPlants = plants; this.holdTrees = trees;
       this.mark(scene, cars, stillPlants, cameraLayers, holdTrees, counted && census ? census : null);
       if (this.held.size > 0 && this.heldGroup.parent !== scene) scene.add(this.heldGroup);
@@ -300,6 +308,7 @@ export class StaticShadowCasters {
     }
     this.marked = []; this.light = null; this.box = null; this.widened = 0;
     this.attachments = this.children = this.carCount = this.stillPlants = this.holdTrees = -1;
+    this.waitingFor = -1; this.again = false;
     this.heldDirection.set(0, 0, 0);
   }
 }

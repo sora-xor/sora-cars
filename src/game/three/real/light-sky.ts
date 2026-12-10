@@ -169,6 +169,8 @@ export class RealSky {
   /** The cube fading out over the seen one (-1: none) and the fade's share of the new state (1: done). */
   private fadeFrom = -1;
   private fadeShare = 1;
+  /** Whether the environment fades with the background (not when only the hold moved: the environment never reads it). */
+  private fadeEnvironment = true;
   private readonly environmentSource = new THREE.WebGLCubeRenderTarget(ENV_CUBE, { type: THREE.HalfFloatType,
     generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
   /** The environment the scene is lit by (a blend of the two filtered ones while a rebuild fades in). */
@@ -198,7 +200,8 @@ export class RealSky {
   private readonly next = new Float32Array(STATE);
   private lastBuild = -Infinity;
   /** A rebuild in progress (null: none): its step, the lookup row it has reached, the light's elevation, the sun's disc. */
-  private build: { stage: number; row: number; elevation: number; sun: number; face: number } | null = null;
+  /** (`holdOnly`: only the graduated filter's hold moved: the background redrawn, the environment kept, round 27 pass 4.) */
+  private build: { stage: number; row: number; elevation: number; sun: number; face: number; holdOnly: boolean } | null = null;
   /** A whole draw queued for `render` (the sun's disc it draws; NaN: none). */
   private whole = NaN;
   /** The frame a spread rebuild started from (the far ground is set again from it once its lookup is complete). */
@@ -359,21 +362,28 @@ void main() {
     n[17] = Math.max(this.hold, 0); n[18] = frame.altoHorizon;
     // (A whole draw still queued takes the newer state whole too.)
     const atOnce = force || this.immediate || !this.environmentTarget || Number.isFinite(this.whole);
-    let step = atOnce || this.drawn[11] !== n[11] || this.drawn[12] !== n[12] ? Infinity : 0;
-    for (let i = 0; i < STATE && step < Infinity; i++) {
+    let others = atOnce || this.drawn[11] !== n[11] || this.drawn[12] !== n[12] ? Infinity : 0, held = 0;
+    for (let i = 0; i < STATE && others < Infinity; i++) {
       if (i === 11 || i === 12) continue;
       const a = this.drawn[i]!, b = n[i]!;
       // The direction in radians-ish (a hundredth is the visible step), the radiances relative, the cloud layers' covers
       // and shares absolute (a quarter is a large step).
       const d = i < 3 ? Math.abs(a - b) / .01 * REBUILD_STEP : i >= 13 ? Math.abs(a - b) / .25 * REBUILD_LARGE
         : Math.abs(a - b) / Math.max(Math.abs(b), Math.abs(a), 1e-6);
-      step = Number.isFinite(d) ? Math.max(step, d) : Infinity;
+      const v = Number.isFinite(d) ? d : Infinity;
+      if (i === 17) held = v; else others = Math.max(others, v);
     }
+    const step = Math.max(others, held);
     if (!(step >= REBUILD_LARGE || (step >= REBUILD_STEP && now - this.lastBuild >= REBUILD_GAP))) return this.pending;
-    this.drawn.set(n); this.lastBuild = now; this.drawnHold = n[17]!;
+    // Only the hold moved (the rest under a visible step): the background cube is drawn again and the environment kept,
+    // which never reads the hold (round 27 pass 4: through dusk the hold's steps had each run the six environment faces
+    // and the filter). The rest of the state stays as last drawn into the environment, for the next whole rebuild.
+    const holdOnly = !(others >= REBUILD_STEP);
+    if (holdOnly) this.drawn[17] = n[17]!; else this.drawn.set(n);
+    this.lastBuild = now; this.drawnHold = n[17]!;
     const elevation = Math.asin(THREE.MathUtils.clamp(light.y, -1, 1));
     // The scatter lookup only where a clear sky or the sun shows it.
-    const lookup = shown && !(Math.abs(elevation - this.lutElevation) < .009);
+    const lookup = !holdOnly && shown && !(Math.abs(elevation - this.lutElevation) < .009);
     // The drawing's uniforms (only the cubes read them: the sky on screen is the drawn cube until the swap).
     const u = this.uniforms;
     u.skyLight.value.copy(light).normalize();
@@ -412,7 +422,7 @@ void main() {
       return true;
     }
     this.whole = NaN;
-    this.build = { stage: lookup ? 0 : 1, row: 0, elevation, sun, face: 0 };
+    this.build = { stage: lookup ? 0 : 1, row: 0, elevation, sun, face: 0, holdOnly };
     // The far ground below the horizon (from the lookup in use: a new lookup sets it again when it is complete).
     this.ground(frame);
     this.groundFrame = frame;
@@ -463,7 +473,7 @@ void main() {
       if (b.face === 0) this.beginCube(b.sun);
       this.setDrift(this.drawnClock, this.drawnOrigin.x, this.drawnOrigin.y);
       this.drawFace(this.back, b.face, 0, 1, b.sun);
-      if (++b.face === 6) { b.stage = 2; b.face = 0; }
+      if (++b.face === 6) { b.stage = b.holdOnly ? 3 : 2; b.face = 0; }
       return false;
     }
     if (b.stage === 2) {
@@ -474,7 +484,8 @@ void main() {
     }
     // The swap waits for the last fade to end (its cube and environment are the ones fading out).
     if (this.fadeFrom >= 0) return false;
-    this.filterEnvironment();
+    this.fadeEnvironment = !b.holdOnly;
+    if (this.fadeEnvironment) this.filterEnvironment();
     const old = this.front;
     this.front = this.back;
     if (this.fade) {
@@ -484,7 +495,7 @@ void main() {
       this.fadeUniforms.fadeFrom.value = this.cubes[old]!.texture; this.fadeUniforms.fadeShare.value = this.fadeShare;
       this.fadeMesh.visible = true;
     } else this.back = old;
-    this.blendEnvironment(this.fadeShare);
+    if (this.fadeEnvironment) this.blendEnvironment(this.fadeShare);
     this.build = null; this.groundFrame = null;
     this.generations++;
     return true;
@@ -494,7 +505,7 @@ void main() {
   private fadeStep(): void {
     if (this.fadeFrom < 0) return;
     this.fadeShare = Math.min(this.fadeShare + 1 / SKY_FADE_FRAMES, 1);
-    this.blendEnvironment(this.fadeShare);
+    if (this.fadeEnvironment) this.blendEnvironment(this.fadeShare);
     if (this.fadeShare >= 1) this.endFade();
     else this.fadeUniforms.fadeShare.value = this.fadeShare;
   }

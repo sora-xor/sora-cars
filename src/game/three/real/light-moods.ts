@@ -102,11 +102,12 @@ function opticalDepth(height: number, mu: number, out: MutableRgb): MutableRgb |
 const scratchDepth: MutableRgb = [0, 0, 0];
 
 /** Transmittance of the light from a source at `elevation` (rad) down to the ground: the sun's (or moon's) colour. */
-export function sourceTransmittance(elevation: number): Rgb {
+export function sourceTransmittance(elevation: number, out: MutableRgb = [0, 0, 0]): Rgb {
   const depth = opticalDepth(EARTH + 2, Math.sin(Math.max(elevation, -0.02)), scratchDepth);
-  if (!depth) return [0, 0, 0];
+  if (!depth) { out[0] = out[1] = out[2] = 0; return out; }
   const [r, m, o] = depth;
-  return BETA_R.map((beta, k) => Math.exp(-(beta * r + BETA_M * MIE_EXTINCTION * m + BETA_O[k]! * o))) as unknown as Rgb;
+  for (let k = 0; k < 3; k++) out[k] = Math.exp(-(BETA_R[k]! * r + BETA_M * MIE_EXTINCTION * m + BETA_O[k]! * o));
+  return out;
 }
 
 /**
@@ -513,22 +514,47 @@ export function sunElevationAt(daylight: number): number {
 /** Geometric interpolation (a zero end interpolates linearly). */
 const logLerp = (a: number, b: number, t: number) => a > 0 && b > 0 ? a * Math.pow(b / a, t) : lerp(a, b, t);
 const lerp3 = (a: Rgb, b: Rgb, t: number): Rgb => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const scale3 = (c: Rgb, k: number, out: MutableRgb): Rgb => { out[0] = c[0] * k; out[1] = c[1] * k; out[2] = c[2] * k; return out; };
 const clamp01 = (x: number) => Math.min(Math.max(Number.isFinite(x) ? x : 0, 0), 1);
 const smoothstep = (a: number, b: number, x: number) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
-function mixKeys(a: MoodKey, b: MoodKey, t: number): MoodKey {
+/** A mood key the frame mixes into (its colours written in place). */
+type MixedKey = { -readonly [K in keyof MoodKey]: MoodKey[K] extends Rgb ? MutableRgb : MoodKey[K] };
+/** The keys' fields, listed once (every key has the same). */
+const KEY_FIELDS = Object.keys(DAY_KEY) as (keyof MoodKey)[];
+const mixedKey = (): MixedKey => {
   const out: Record<string, unknown> = {};
-  for (const key of Object.keys(a) as (keyof MoodKey)[]) {
-    const x = a[key], y = b[key];
-    out[key] = typeof x === 'number' ? lerp(x, y as number, t) : Array.isArray(x) ? lerp3(x as Rgb, y as Rgb, t) : t < 0.5 ? x : y;
+  for (const field of KEY_FIELDS) { const x = DAY_KEY[field]; out[field] = Array.isArray(x) ? [...x] : x; }
+  return out as unknown as MixedKey;
+};
+/**
+ * The frame's two mixes of the keys, reused (round 27 pass 4: a frame's mixes had made two fresh 33-field records and
+ * their colours, some 10 kB of garbage a frame). Nothing of them leaves `realLightFrame`: the frame copies its colours.
+ */
+const duskMix = mixedKey(), dayMix = mixedKey();
+/** Scratch the frame reads and lets go (the light's transmittance, the golden ground's bounce, the white balance's). */
+const scratchTransmittance: MutableRgb = [0, 0, 0], scratchBounce: MutableRgb = [0, 0, 0];
+const scratchIlluminant: MutableRgb = [0, 0, 0], scratchGains: MutableRgb = [0, 0, 0];
+
+function mixKeys(a: MoodKey, b: MoodKey, t: number, out: MixedKey): MixedKey {
+  const o = out as unknown as Record<string, unknown>;
+  for (const field of KEY_FIELDS) {
+    const x = a[field], y = b[field];
+    if (typeof x === 'number') o[field] = lerp(x, y as number, t);
+    else if (Array.isArray(x)) {
+      const c = o[field] as MutableRgb, z = y as Rgb;
+      c[0] = lerp(x[0]!, z[0], t); c[1] = lerp(x[1]!, z[1], t); c[2] = lerp(x[2]!, z[2], t);
+    } else o[field] = t < 0.5 ? x : y;
   }
-  return out as unknown as MoodKey;
+  return out;
 }
+const copy3 = (c: Rgb): Rgb => [c[0], c[1], c[2]];
 
 /**
  * White balance for a correlated colour temperature (K) against D65, as per-channel gains normalised to unit luminance.
  * A night photograph balanced near 4300 K keeps sodium amber and lifts the overcast toward its true blue-grey.
  */
+let WHITE_REFERENCE: Rgb | undefined;
 export function whiteBalance(kelvin: number): Rgb {
   // The illuminant's colour (Tanner Helland's blackbody fit, linearised), then its inverse.
   const t = Math.min(Math.max(kelvin, 1500), 12000) / 100;
@@ -536,10 +562,12 @@ export function whiteBalance(kelvin: number): Rgb {
   const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);
   const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
   const lin = (c: number) => { const s = Math.min(Math.max(c / 255, 0), 1); return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
-  const ill: Rgb = [lin(r), lin(g), Math.max(lin(b), 1e-3)];
+  const ill = scratchIlluminant;
+  ill[0] = lin(r); ill[1] = lin(g); ill[2] = Math.max(lin(b), 1e-3);
   // D65 is about 6500 K: normalise so 6500 K is neutral.
-  const ref = (() => { const tt = 65; return [1, lin(99.4708025861 * Math.log(tt) - 161.1195681661), lin(138.5177312231 * Math.log(tt - 10) - 305.0447927307)] as Rgb; })();
-  const gains: MutableRgb = [ref[0] / ill[0], ref[1] / ill[1], ref[2] / ill[2]];
+  const ref = WHITE_REFERENCE ??= [1, lin(99.4708025861 * Math.log(65) - 161.1195681661), lin(138.5177312231 * Math.log(55) - 305.0447927307)];
+  const gains = scratchGains;
+  gains[0] = ref[0] / ill[0]; gains[1] = ref[1] / ill[1]; gains[2] = ref[2] / ill[2];
   const l = luminance(gains);
   return [gains[0] / l, gains[1] / l, gains[2] / l];
 }
@@ -553,10 +581,10 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   const dusk = clamp01(daylight / 0.45), morning = clamp01((daylight - 0.45) / 0.55);
   const nightKey = NIGHT_KEYS[input.night] ?? NIGHT_KEYS.city;
   const duskShare = smoothstep(0, 1, dusk), dayShare = smoothstep(0, 1, morning);
-  let key = mixKeys(mixKeys(nightKey, DUSK_KEY, duskShare), DAY_KEY, dayShare);
+  const key = mixKeys(mixKeys(nightKey, DUSK_KEY, duskShare, duskMix), DAY_KEY, dayShare, dayMix);
   // The sky's gain is the sun's light in the scene's pre-exposed scale (the camera opens up some four stops from day to
   // dusk): it moves by ratios, not differences.
-  key = { ...key, skyGain: logLerp(logLerp(nightKey.skyGain, DUSK_KEY.skyGain, duskShare), DAY_KEY.skyGain, dayShare) };
+  key.skyGain = logLerp(logLerp(nightKey.skyGain, DUSK_KEY.skyGain, duskShare), DAY_KEY.skyGain, dayShare);
   // The mood's own rain (Tokyo's rainy night) fades out with the night; the race's weather adds to it at any hour.
   const moodRain = key.rain * (1 - smoothstep(0.15, 0.45, daylight));
   const rain = clamp01(override.rain ?? Math.max(moodRain, input.weather));
@@ -572,7 +600,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   const skyElevation = moon ? input.sunElevation
     : lerp(lerp(twilight, input.sunElevation, smoothstep(0.86, 1, daylight)), GOLDEN_SUN, golden);
   const sunUp = moon ? 0 : smoothstep(-0.01, 0.05, skyElevation);
-  const transmittance = sourceTransmittance(moon ? 0.6 : skyElevation);
+  const transmittance = sourceTransmittance(moon ? 0.6 : skyElevation, scratchTransmittance);
   const tl = Math.max(luminance(transmittance), 1e-4);
   // The key's colour is the light through the air (normalised: its strength is the table's), the moon's bluish-white.
   const sunColour: Rgb = [transmittance[0] / tl, transmittance[1] / tl, transmittance[2] / tl];
@@ -608,12 +636,12 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     alto: lerp(key.alto, LOW_SUN_ALTO, lowSun), cirrus: lerp(key.cirrus, LOW_SUN_CIRRUS, lowSun),
     keyColour, keyIntensity: keyIntensity * (1 + 0.25 * golden),
     fillSky: lerp3(key.fillSky, GOLDEN_FILL_SKY, golden),
-    fillGround: lerp3(key.fillGround, [keyColour[0] * GOLDEN_BOUNCE, keyColour[1] * GOLDEN_BOUNCE, keyColour[2] * GOLDEN_BOUNCE], golden),
+    fillGround: lerp3(key.fillGround, scale3(keyColour, GOLDEN_BOUNCE, scratchBounce), golden),
     // An overcast deck lights everything evenly: the fill rises as the key falls under it (by day).
     fillIntensity: lerp(key.fill * (1 + 1.2 * cloud * (1 - night)), GOLDEN_FILL, golden) * (1 + DUSK_FILL * blueHour),
     // Under the moon (until the sky turns, MOON_UNTIL) the sky is the night's: the dusk's gain belongs to the set sun's
     // twilight (Kyoto's blue hour at daylight .22 drew a moonlit sky as bright as day).
-    skyGain: moon ? nightKey.skyGain : key.skyGain, overcast: key.overcast, cityGlow: key.cityGlow,
+    skyGain: moon ? nightKey.skyGain : key.skyGain, overcast: copy3(key.overcast), cityGlow: copy3(key.cityGlow),
     environment: 1,
     fogColour: [0, 0, 0], fogDensity, mist,
     lampColour: lampColour(key.lamp), lampIntensity: lampLight,
@@ -627,7 +655,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     shopPool: key.shopPool, shopPoolFall: key.shopPoolFall, shopPoolKerb: key.shopPoolKerb,
     windowsUpper: key.windowsUpper, windowsGround: key.windowsGround, windowGain: key.windowGain, windowCool: key.windowCool,
     diffuser: key.diffuser, signs: key.signs, flood: key.signs * FLOOD * (1 - DUSK_FLOOD_CUT * blueHour),
-    giFill: key.giFill, giFillShare: key.giFillShare * (1 + DUSK_FILL * blueHour), damp: key.damp,
+    giFill: copy3(key.giFill), giFillShare: key.giFillShare * (1 + DUSK_FILL * blueHour), damp: key.damp,
     exposure: key.exposure * (1 + GOLDEN_EXPOSURE * golden) * (1 + TWILIGHT_EXPOSURE * blueHour) * (1 - RAIN_DAY_EXPOSURE * rainDay)
       * Math.pow(2, HOLD_LIFT * twilightSky), white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
   };

@@ -8,9 +8,9 @@ import { SKY_LUT } from './light-moods';
  *
  * - cumulus 1.5 km up (the mood's broken cover, by day): heaped cells, lit on the flank toward the sun and on thin edges
  *   (a second look one cell sunward: lighter where the cloud thins toward the sun), the base its own shade from below;
- * - altocumulus 4 km up (`alto`, the low sun's mackerel sky the courses' mock-ups paint): patches of cloudlets in loose
+ * - altocumulus 4.5 km up (`alto`, the low sun's mackerel sky the courses' mock-ups paint): patches of cloudlets in loose
  *   rows, each lit on its sunward side;
- * - cirrus 8 km up (`cirrus`): fine streaks along the wind, lit longest after sunset.
+ * - cirrus 10 km up (`cirrus`): fine streaks along the wind, lit longest after sunset.
  *
  * Each layer takes the sun's light at its own height (`skySunLow/Mid/High`, light-moods.ts cloudSunlight): white by
  * day, orange and red through the long slant of a sunset, then gone into the Earth's shadow from the lowest layer up, so
@@ -42,7 +42,7 @@ uniform vec3 skySun;          // the sun's disc radiance (0 when hidden)
 uniform vec3 skyGround;       // below the horizon: the far ground's radiance
 uniform float skyBroken;      // 1 broken cloud below half cover, 0 an even blend toward the deck (A/B)
 uniform vec4 skyLayers;       // the altocumulus field's cover, the cirrus, rain under the deck, the deck lit from below (night)
-// A white cloud's lit side at 1.5, 4 and 8 km (the source's light there x albedo / pi): the sun after the air's slant,
+// A white cloud's lit side at 1.5, 4.5 and 10 km (the source's light there x albedo / pi): the sun after the air's slant,
 // reddened and at last gone into the Earth's shadow after sunset; the moon's light at night.
 uniform vec3 skySunLow, skySunMid, skySunHigh;
 uniform vec4 skyDrift;        // the layers' drift (km): xy the low clouds', zw the high ones'
