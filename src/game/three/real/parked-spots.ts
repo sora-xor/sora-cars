@@ -26,12 +26,18 @@ export interface ParkedSpot {
   readonly paint: string; readonly lower: string | null;
 }
 
-/** The registry the car layer reads: the object in each parked slot (null: empty) and its paint; `version` moves on a change. */
+/**
+ * The registry the car layer reads: the object in each parked slot (null: empty) and its paint; `version` moves on a
+ * change; `ladder` false while the quality ladder's rung drops the parked cars (setParkedRung).
+ */
 export const parkedCars = {
   objects: new Array<THREE.Object3D | null>(PARKED_SLOTS).fill(null),
   colours: new Array<string | null>(PARKED_SLOTS).fill(null),
   version: 0,
+  ladder: true,
 };
+/** The quality ladder's rung for the parked cars (scale.ts): a rung with `parked: false` draws none. Per frame, allocating nothing. */
+export function setParkedRung(rung: { readonly parked?: false }): void { parkedCars.ladder = rung.parked !== false; }
 
 /** The kinds built from the race's period bodies (the rest are parked-bodies.ts's own). */
 export const KIND_BODY = { saloon: 'raimei', taxi: 'raimei', hatch: 'hokuto', kei: 'hibari', coupe: 'mikazuki' } as const;

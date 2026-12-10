@@ -1730,7 +1730,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
         pending = Promise.all([pass.prepare(scene, layerCamera, width, height, time),
           parkedPass.prepare(fillParked(scene), layerCamera, width, height, time)]).then(() => undefined);
       } else {
-        exportUniforms.layerParked.value = options.parked > 0 && drawParked(scene, width, height, time) ? 1 : 0;
+        exportUniforms.layerParked.value = options.parked > 0 && parkedCars.ladder && drawParked(scene, width, height, time) ? 1 : 0;
         frameCells(current); pass.render(target, layerCamera, width, height, time);
       }
     } finally {
@@ -1781,7 +1781,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
         // The race's cars, then (round 27) the parked cars.
         shadowCars.length = 0;
         for (const mover of movers) shadowCars.push(mover);
-        if (options.parked > 0) for (const mover of parkedMovers) if (mover !== vacant) shadowCars.push(mover);
+        if (options.parked > 0 && parkedCars.ladder) for (const mover of parkedMovers) if (mover !== vacant) shadowCars.push(mover);
         shadows.update(shadowCars);
       }
       const hidden: THREE.Object3D[] = [];
@@ -1823,7 +1823,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   };
   // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
   const page = typeof window !== 'undefined' ? window as unknown as { __soraCarLayer?: unknown } : null;
-  const inspection = { pass, options, layer, output, exportUniforms, parkedPass, parkedOutput, parkedUniforms, parkedMovers, grid: () => current, plans: () => plans, plan: () => plan,
+  const inspection = { pass, options, layer, output, exportUniforms, parkedPass, parkedOutput, parkedUniforms, parkedMovers, parkedTiles, parkedDraws: () => parkedDrawsTiles, tiles, draws: () => drawsTiles, grid: () => current, plans: () => plans, plan: () => plan,
     cells: () => drawsTiles ? { count: tiles.count, bounds: tiles.bounds.toArray(), quads: Array.from(tiles.quads.subarray(0, tiles.count * 4)) } : null };
   if (page) page.__soraCarLayer = inspection;
   return layer;

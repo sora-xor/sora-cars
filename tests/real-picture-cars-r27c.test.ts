@@ -256,3 +256,12 @@ test('review 6: the despeckle takes a lone crown-shadow speck, never a panel lin
   byFeature[3] = { lum: .4, paint: false, normal: flat };
   assert.equal(despeckled(.2, flat, byFeature), -1);
 });
+
+test('third pass: the quality ladder drops the parked cars\' pass with the occlusion; rung 0 keeps them', async () => {
+  const { QUALITY_LADDER } = await import('../src/game/three/real/scale');
+  const { parkedCars, setParkedRung } = await import('../src/game/three/real/parked-spots');
+  assert.notEqual(QUALITY_LADDER[0]!.parked, false);
+  for (const rung of QUALITY_LADDER.slice(1)) assert.equal(rung.parked, false);
+  setParkedRung(QUALITY_LADDER[1]!); assert.equal(parkedCars.ladder, false);
+  setParkedRung(QUALITY_LADDER[0]!); assert.equal(parkedCars.ladder, true);
+});
