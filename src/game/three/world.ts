@@ -2754,7 +2754,8 @@ export class RaceWorld {
         const probePosition = playerPosition.clone();
         probePosition.y += 1.1;
         const reflection = this.localCarReflections.update(this.scene,
-          this.cars.map(model => model.group), probePosition, time, this.treeBatch, this.giWorld);
+          this.cars.map(model => model.group), probePosition, time, this.treeBatch, this.giWorld,
+          isRealPicture() && this.realRig ? this.realRig.sky.generations * 2 + (this.realRig.sky.fading ? 1 : 0) : undefined);
         this.output.dataset.localReflectionReady = String(reflection.ready);
         this.output.dataset.localReflectionGenerations = String(reflection.generations);
       }

@@ -28,14 +28,26 @@ export interface ParkedSpot {
 
 /**
  * The registry the car layer reads: the object in each parked slot (null: empty) and its paint; `version` moves on a
- * change; `ladder` false while the quality ladder's rung drops the parked cars (setParkedRung).
+ * change; `ladder` false while the quality ladder's rung drops the parked cars (setParkedRung). `glow` (fourth pass,
+ * setParkedGlow): the share of its own colour a parked car's paint gives off, so at night a car drawn as the layer's
+ * scenery reads in its paint as the race cars' night lift reads theirs; `paints` every parked instance's paints.
  */
 export const parkedCars = {
   objects: new Array<THREE.Object3D | null>(PARKED_SLOTS).fill(null),
   colours: new Array<string | null>(PARKED_SLOTS).fill(null),
   version: 0,
   ladder: true,
+  glow: 0,
+  paints: [] as THREE.MeshStandardMaterial[],
 };
+/** A paint's emissive at `share` of its own colour (parkedCars.glow). */
+export function glowFrom(paint: THREE.MeshStandardMaterial, share: number): void { paint.emissive.copy(paint.color).multiplyScalar(share); }
+/** Sets every parked paint's glow (the car layer, per frame: nothing is done or allocated while it holds). */
+export function setParkedGlow(share: number): void {
+  if (share === parkedCars.glow) return;
+  parkedCars.glow = share;
+  for (const paint of parkedCars.paints) glowFrom(paint, share);
+}
 /** The quality ladder's rung for the parked cars (scale.ts): a rung with `parked: false` draws none. Per frame, allocating nothing. */
 export function setParkedRung(rung: { readonly parked?: false }): void { parkedCars.ladder = rung.parked !== false; }
 

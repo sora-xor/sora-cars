@@ -8,7 +8,7 @@ import { BODY_SPECS } from '../period-cars/bodies';
 import { createPeriodCar } from '../period-cars/model';
 import type { PeriodCityLayout } from '../period-city/layout';
 import { buildKeiTruck, buildScooter, buildVan, type BodyMaterials } from './parked-bodies';
-import { KIND_BODY, PARKED_SLOTS, parkedCars, parkedSpots, wantedSpots, type ParkedKind, type ParkedSpot } from './parked-spots';
+import { glowFrom, KIND_BODY, PARKED_SLOTS, parkedCars, parkedSpots, wantedSpots, type ParkedKind, type ParkedSpot } from './parked-spots';
 
 /**
  * Round 27 (CARS): the real picture's parked cars. The period city's monthly car parks (buildings.ts `parking`: painted
@@ -179,6 +179,7 @@ export class ParkedCars {
     instance.paint.color.set(spot.paint);
     if (spot.lower) instance.lower.color.set(spot.lower);
     else if (this.templates.get(spot.kind)!.lowerFollows) instance.lower.color.set(spot.paint);
+    glowFrom(instance.paint, parkedCars.glow); glowFrom(instance.lower, parkedCars.glow);
     instance.group.visible = true;
     parkedCars.objects[slot] = instance.group; parkedCars.colours[slot] = spot.paint;
   }
@@ -201,6 +202,7 @@ export class ParkedCars {
     group.visible = false;
     this.group.add(group);
     const release = carNight(lower === paint ? [paint] : [paint, lower], []);
+    parkedCars.paints.push(paint); if (lower !== paint) parkedCars.paints.push(lower);
     const instance = { group, paint, lower, release };
     this.instances[slot]!.set(kind, instance);
     return instance;
@@ -209,6 +211,9 @@ export class ParkedCars {
   dispose(): void {
     for (const slot of this.instances) for (const instance of slot.values()) {
       instance.release(); instance.paint.dispose(); if (instance.lower !== instance.paint) instance.lower.dispose();
+    }
+    for (const slot of this.instances) for (const instance of slot.values()) {
+      for (const paint of [instance.paint, instance.lower]) { const at = parkedCars.paints.indexOf(paint); if (at >= 0) parkedCars.paints.splice(at, 1); }
     }
     for (const template of this.templates.values()) { for (const part of template.parts) part.geometry.dispose(); template.model.dispose?.(); }
     this.templates.clear();
