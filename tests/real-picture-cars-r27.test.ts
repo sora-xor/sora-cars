@@ -160,3 +160,27 @@ test('the street lamps\' warm car edge never lights the cabin seen through the g
   const glsl = readFileSync(new URL('../src/game/three/pixel-art/finish-light.ts', import.meta.url), 'utf8');
   assert.match(glsl, /id > 0 && artCarKind\(cell\) == 1\s+&& artCarFeature\(cell\) != 3 && texelFetch\(marks, cell, 0\)\.r < \.5/);
 });
+
+test('a car with a front and a rear plate gets its rear plate\'s box in the real picture\'s layer, the union in the pixel picture', async () => {
+  const { createCarFeatures, CAR_DEFAULTS } = await import('../src/game/three/pixel-art/cars');
+  const { LAYER_PIXEL_OPTIONS } = await import('../src/game/three/real/car-layer');
+  assert.equal(LAYER_PIXEL_OPTIONS.carRearPlate, 1);
+  assert.equal(CAR_DEFAULTS.carRearPlate, 0, 'the pixel picture keeps the union');
+  // A procedural car's two plates (period-cars/shell.ts): the front one low on the bumper, the rear one high on the tail.
+  const car = new THREE.Group(), material = new THREE.MeshStandardMaterial({ name: 'LicensePlate' });
+  const plate = (y: number, z: number) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(.33, .165, .01), material);
+    mesh.position.set(0, y, z); car.add(mesh);
+  };
+  plate(.35, 2.0); plate(.62, -1.95);
+  car.updateMatrixWorld(true);
+  const max = Array.from({ length: 8 }, () => new THREE.Vector4());
+  max[0]!.w = 1;
+  const features = createCarFeatures({ objects: [car], max } as never);
+  features.update(true);
+  const lo = features.plateMin[0]!, hi = features.plateMax[0]!;
+  assert.ok(Math.abs(lo.z - -1.955) < 1e-6 && Math.abs(hi.z - -1.945) < 1e-6, `the rear plate alone in depth: ${lo.z} .. ${hi.z}`);
+  assert.ok(Math.abs(lo.y - (.62 - .0825)) < 1e-6 && Math.abs(hi.y - (.62 + .0825)) < 1e-6, 'and in height');
+  features.update(false);
+  assert.ok(features.plateMin[0]!.z < -1.9 && features.plateMax[0]!.z > 1.9, 'the union runs the length of the car');
+});

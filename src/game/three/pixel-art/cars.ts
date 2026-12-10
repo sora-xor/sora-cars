@@ -206,6 +206,13 @@ export interface CarOptions {
    */
   carPlateSerial: number;
   /**
+   * Round 27: 1 measures a car's plate box from its rear plate alone (the rear-most 'LicensePlate' mesh). The procedural
+   * fleet carries a front and a rear plate as two meshes at different heights, and their union ran the length of the car
+   * from the front bumper's height to the rear plate's top: the plate's darker share and its frame covered the rear
+   * bumper and the plate's lettering never fitted. 0: the union, as before.
+   */
+  carRearPlate: number;
+  /**
    * Round 25 (cars): 1 draws each tail lamp's wet-road reflection as wide as its lens, with a hot core, broken into
    * ripple patches, lit by the brake and faded as the rear lens turns from the camera, aimed from this frame's camera
    * (tail-streaks.ts TAIL_REFLECT). 0: round 24's streaks (wetFineWidth cells wide) exactly.
@@ -240,7 +247,7 @@ export const CAR_DEFAULTS: CarOptions = {
   // Refine round 3.
   carPlateHold: 1, carPlateStepHold: 0.03, carLampFlat: 1, carEdgeSteady: 1,
   // Round 21.
-  carLampRelief: 1, carLampHalo: 1, carRearGlassDetail: 0.7, carEmblemCrisp: 1, carEmblemTall: 1, carPlateSerial: 1,
+  carLampRelief: 1, carLampHalo: 1, carRearGlassDetail: 0.7, carEmblemCrisp: 1, carEmblemTall: 1, carPlateSerial: 1, carRearPlate: 0,
   // Round 22.
   carFarParts: 1, carBrakeLamps: 0.5, carPanelShade: 0.05, carGlassTint: 0.8, carPlateShade: 1, carGlassOver: 1,
   // Round 25.
@@ -2012,7 +2019,7 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
       state.set(depth, 1 + (lamp?.braking ? 1 : 0) + (lamp?.smoked ? 2 : 0), halfX, shift);
     }
   };
-  let platesOn = true;
+  let platesOn = true, rearPlate = false;
   const plateHeld = new Float32Array(MAX_MOVERS * 4), plateKnown = new Uint8Array(MAX_MOVERS);
   const plateCorner = new THREE.Vector3(), plateClip = new THREE.Vector4(), plateNormal = new THREE.Vector3();
   /**
@@ -2090,7 +2097,7 @@ void main() {
     },
     beginFrame() { shared.artCarsReady.value = 0; paintRan = false; },
     render(frame: PixelArtFrame) {
-      features.update();
+      features.update(rearPlate);
       projectPlates(frame);
       projectParts(frame);
       frame.draw(directMaterial, directTarget);
@@ -2186,6 +2193,7 @@ void main() {
       paintUniforms.carHueLock.value = Math.max(0, o.carHueLock) * Math.PI / 180;
       taillightsOn = o.carTaillights > 0;
       platesOn = o.carPlateHold > 0;
+      rearPlate = o.carRearPlate > 0;
       toneUniforms.carPlateStepHold.value = platesOn ? Math.max(0, o.carPlateStepHold) : -1;
       linesUniforms.carLampFlat.value = o.carLampFlat > 0 ? 1 : 0;
       linesUniforms.carBrakeLamps.value = THREE.MathUtils.clamp(o.carBrakeLamps, 0, 1);
@@ -2366,14 +2374,15 @@ export function measureCarParts(object: THREE.Object3D, tail: THREE.Box3 | null,
 export function createCarFeatures(movers: MoverSlots) {
   const slots = () => Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4());
   const plateMin = slots(), plateMax = slots(), tailMin = slots(), tailMax = slots(), cabinMin = slots(), cabinMax = slots();
-  const known = new WeakMap<THREE.Object3D, { plate: THREE.Box3 | null; tail: THREE.Box3 | null; cabin: THREE.Box3 | null; parts: [CarPartShapes?, CarPartShapes?] }>();
+  const known = new WeakMap<THREE.Object3D, { plate: THREE.Box3 | null; rearPlate: THREE.Box3 | null; tail: THREE.Box3 | null; cabin: THREE.Box3 | null;
+    parts: [CarPartShapes?, CarPartShapes?] }>();
   const parts: (CarPartShapes | null)[] = new Array(MAX_MOVERS).fill(null);
   const names = ['LicensePlate', 'TailightFrame', 'Windows'];
   const inverse = new THREE.Matrix4(), relative = new THREE.Matrix4(), box = new THREE.Box3();
   const measure = (object: THREE.Object3D) => {
     let entry = known.get(object);
     if (entry) return entry;
-    const plate = new THREE.Box3(), tail = new THREE.Box3(), cabin = new THREE.Box3();
+    const plate = new THREE.Box3(), tail = new THREE.Box3(), cabin = new THREE.Box3(), rearPlate = new THREE.Box3();
     inverse.copy(object.matrixWorld).invert();
     object.traverse(child => {
       const mesh = child as THREE.Mesh;
@@ -2384,8 +2393,11 @@ export function createCarFeatures(movers: MoverSlots) {
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       box.copy(mesh.geometry.boundingBox!).applyMatrix4(relative.multiplyMatrices(inverse, mesh.matrixWorld));
       (name === 'LicensePlate' ? plate : name === 'Windows' ? cabin : tail).union(box);
+      // The rear-most plate mesh (the car's frame looks down +z).
+      if (name === 'LicensePlate' && (rearPlate.isEmpty() || box.max.z + box.min.z < rearPlate.max.z + rearPlate.min.z)) rearPlate.copy(box);
     });
-    entry = { plate: plate.isEmpty() ? null : plate, tail: tail.isEmpty() ? null : tail, cabin: cabin.isEmpty() ? null : cabin, parts: [] };
+    entry = { plate: plate.isEmpty() ? null : plate, rearPlate: rearPlate.isEmpty() ? null : rearPlate, tail: tail.isEmpty() ? null : tail,
+      cabin: cabin.isEmpty() ? null : cabin, parts: [] };
     known.set(object, entry);
     return entry;
   };
@@ -2397,13 +2409,13 @@ export function createCarFeatures(movers: MoverSlots) {
     plateMin, plateMax, tailMin, tailMax, cabinMin, cabinMax,
     /** Round 21: each slot's lens, rear glass and roof emblem in the car's own frame (null: inactive slot). */
     parts: parts as readonly (CarPartShapes | null)[],
-    /** After the mover slots updated this frame (matrixWorld current). */
-    update() {
+    /** After the mover slots updated this frame (matrixWorld current); `rear`: the rear plate's box alone (carRearPlate). */
+    update(rear = false) {
       const detail = CAR_DETAIL.value > 0 ? 1 : 0;
       for (let i = 0; i < MAX_MOVERS; i++) {
         const object = movers.objects[i];
         const entry = object && movers.max[i]!.w > 0.5 ? measure(object) : null;
-        write(plateMin[i]!, plateMax[i]!, entry?.plate ?? null);
+        write(plateMin[i]!, plateMax[i]!, (rear ? entry?.rearPlate : entry?.plate) ?? null);
         write(tailMin[i]!, tailMax[i]!, entry?.tail ?? null);
         write(cabinMin[i]!, cabinMax[i]!, entry?.cabin ?? null);
         if (entry && object && !entry.parts[detail]) entry.parts[detail] = measureCarParts(object, entry.tail, entry.cabin);

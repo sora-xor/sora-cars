@@ -549,6 +549,8 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
   carGlassFloor: .03, carGlassKeep: .4, carGlassChroma: .01, carGlassMax: .2,
   // Round 27: plates too small for the full lettering (the chunkier cells) still carry their serial in 3 x 5 figures.
   carPlateSerial: 2,
+  // Round 27: the plate box from the rear plate alone (the procedural fleet's front and rear plates spanned the car).
+  carRearPlate: 1,
   sceneSamples: 4,
 };
 
