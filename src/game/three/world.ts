@@ -842,8 +842,9 @@ export class RaceWorld {
   private readonly hazeToward = new THREE.Color();
   private readonly hazeAway = new THREE.Color();
   private railBeam: THREE.MeshStandardMaterial;
-  /** The real picture's pipe rails on the shopping streets' kerbs, in place of the W-beam (infrastructure.ts). */
-  private readonly pedestrianRails: PedestrianRails;
+  /** The real picture's pipe rails on the shopping streets' kerbs, in place of the W-beam (infrastructure.ts): made on
+   * first real use, in the scene only while the picture is real. */
+  private pedestrianRails: PedestrianRails | null = null;
   /** The guard rail's steel, day beam and folds per picture (the real ones galvanized and rolled, rail-finish.ts). */
   private readonly railSets = new Map<boolean, { steel: THREE.MeshStandardMaterial; beam: THREE.MeshStandardMaterial; geometry: THREE.BufferGeometry }>();
   private readonly windowHead = new THREE.Vector3();
@@ -1070,10 +1071,6 @@ export class RaceWorld {
     this.posts.receiveShadow = this.rails.receiveShadow = true;
     this.posts.frustumCulled = this.rails.frustumCulled = false;
     this.scene.add(this.posts, this.rails);
-    this.pedestrianRails = new PedestrianRails(200, material => {
-      decorateWorldGi(material, { fill: .6, shops: .35, wrap: .55, floor: .1, key: 'rail-v6' }); this.streetPools.decorate(material, 'steel');
-    });
-    this.scene.add(this.pedestrianRails.rails, this.pedestrianRails.posts);
     // Amber sodium-style pools (colour and intensity follow the mood). A soft
     // penumbra keeps a bright centre and dark asphalt between lamps, while the
     // outer cone still reaches the mirror points of lamps ~20 m away; the
@@ -1402,6 +1399,20 @@ export class RaceWorld {
     this.draw(streetCourse(track, options.storySummer), cars, options.playerSlot, options.camera ?? 'chase', hazards, (options.rain ?? 0) > 0,
       options.paused ? state.tick / 30 : time, streetLight(track, state.tick), options.events ? { events: options.events, props: hazards } : null);
     return this.canvas;
+  }
+
+  /** The pipe rails while the picture is real (made on first use); out of the scene otherwise. */
+  private realPedestrianRails(): PedestrianRails | null {
+    const rails = this.pedestrianRails;
+    if (!this.roadReal) {
+      if (rails?.rails.parent) this.scene.remove(rails.rails, rails.posts);
+      return null;
+    }
+    const made = rails ?? (this.pedestrianRails = new PedestrianRails(200, material => {
+      decorateWorldGi(material, { fill: .6, shops: .35, wrap: .55, floor: .1, key: 'rail-v6' }); this.streetPools.decorate(material, 'steel');
+    }));
+    if (!made.rails.parent) this.scene.add(made.rails, made.posts);
+    return made;
   }
 
   /** The guard rail's materials for a picture switched to, finished as the constructor finishes its own. */
@@ -1913,13 +1924,14 @@ export class RaceWorld {
     const railStep = course.circuit ? course.length / railCount : 5;
     const railProgress = course.circuit ? modulo(progress, course.length) : progress;
     const railStart = Math.floor((railProgress - 70) / railStep);
-    this.pedestrianRails.begin();
+    const pipes = this.realPedestrianRails();
+    pipes?.begin();
     for (let station = railStart; station < railStart + 98; station++) for (const side of [-1, 1]) {
       const p = (course.circuit ? modulo(station, railCount) : station) * railStep;
       if (!course.circuit && (p < course.poses[0]!.p || p + railStep > course.poses.at(-1)!.p)) continue;
       const a = poseAt(course, p), b = poseAt(course, p + railStep);
-      if (this.roadReal && pedestrianRail(this.periodDistrictAt?.(p, side as -1 | 1))) {
-        this.pedestrianRails.add(point(a, side * (a.width + 0.6), 0.7), point(b, side * (b.width + 0.6), 0.7), a.heading); continue;
+      if (pipes && pedestrianRail(this.periodDistrictAt?.(p, side as -1 | 1))) {
+        pipes.add(point(a, side * (a.width + 0.6), 0.7), point(b, side * (b.width + 0.6), 0.7), a.heading); continue;
       }
       this.scratch.position.copy(point(a, side * (a.width + 0.6), 0.43)); this.scratch.rotation.set(0, a.heading, 0); this.scratch.scale.set(1, 1, 1);
       this.scratch.updateMatrix(); this.posts.setMatrixAt(index, this.scratch.matrix);
@@ -1928,7 +1940,7 @@ export class RaceWorld {
       this.scratch.updateMatrix(); this.rails.setMatrixAt(index, this.scratch.matrix); index++;
     }
     this.posts.count = this.rails.count = index; this.posts.instanceMatrix.needsUpdate = this.rails.instanceMatrix.needsUpdate = true;
-    this.pedestrianRails.end();
+    pipes?.end();
   }
 
   /** Round 25 (cars, carTailReflect): the lens-wide tail reflection only where the pixel-art pass paints the wet road. */

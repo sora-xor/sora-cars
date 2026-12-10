@@ -226,9 +226,12 @@ test('shopping streets take a pale pipe rail in the real picture, posts every 2.
   assert.equal(rails.rails.count, 4); assert.equal(rails.posts.count, 8);
   rails.begin(); rails.end();
   assert.equal(rails.rails.visible, false); assert.equal(rails.posts.visible, false);
-  // The world puts a run there only in the real picture, on a pipe-rail district, in place of that run's W-beam.
+  // The world puts a run there only in the real picture, on a pipe-rail district, in place of that run's W-beam; the
+  // rails exist only once the picture has been real, and leave the scene when it is not (the switch proof's twins).
   const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
-  assert.ok(world.includes('if (this.roadReal && pedestrianRail(this.periodDistrictAt?.(p, side as -1 | 1))) {'));
+  assert.ok(world.includes('if (pipes && pedestrianRail(this.periodDistrictAt?.(p, side as -1 | 1))) {'));
+  assert.ok(world.includes('if (rails?.rails.parent) this.scene.remove(rails.rails, rails.posts);'));
+  assert.ok(world.includes('private pedestrianRails: PedestrianRails | null = null;'));
 });
 
 test('by day the kerb strip is dusty and its edge line dusted over, the wheel tracks polished; rain washes the dust off', async () => {
