@@ -74,7 +74,7 @@ import { SIGN_REGIONS } from './period-city/signs';
 import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, crownThin, crownThinGlsl, crownTranslucencyGlsl, LEAF_HASH_GLSL, leafGrowthGlsl, roadsideLeafGrowth } from './autumn-foliage';
 import { CarFleet, plateTexture, raceNumberTexture } from './period-cars/fleet';
 import { pavingUniforms } from './paving-joints';
-import { compileFor, forWarmSpotLayouts, materialTextures, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
+import { compileFor, forWarmSpotLayouts, materialTextures, releaseRendererHolds, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
@@ -1117,7 +1117,11 @@ export class RaceWorld {
       for (let i = 0; i < 112; i++) { const tree = woodsTree(i + 40); this.forest.push(tree); this.scene.add(tree); }
       for (let i = 0; i < 96; i++) { const tree = woodsTree(i + 152); this.woodland.push(tree); this.scene.add(tree); }
       this.treeBatch = new TreeBatch([...this.trees, ...this.forest, ...this.woodland, ...(isRealPicture() ? this.sakura : [])], isRealPicture());
-      this.trees[0]?.traverse(object => {
+      // Round 27 (FRAME): one hidden hazard tree for the course warm-ups (three compiles hidden objects too): in the real
+      // picture no other tree wears its materials, so the first hazard in range compiled them mid-race (53-389 ms). Its
+      // crown and bark are finished as the first street tree's, in every picture (a pixel world finished them anyway).
+      const warmTree = assets.createHazardTree(0); warmTree.visible = false; warmTree.userData.soraWarm = true; this.scene.add(warmTree);
+      for (const root of [this.trees[0], warmTree]) root?.traverse(object => {
         const material = (object as THREE.Mesh).material;
         if (material instanceof THREE.MeshStandardMaterial && /leaves/i.test(material.name)
           && !this.foliageMaterials.includes(material)) {
@@ -1138,9 +1142,6 @@ export class RaceWorld {
       });
       this.scene.add(this.treeBatch.group); this.holdRigid(this.treeBatch.group);
       this.detailedHazardTree = assets.createHazardTree;
-      // Round 27 (FRAME): one hidden hazard tree for the course warm-ups (three compiles hidden objects too): in the real
-      // picture no other tree wears its materials, so the first hazard in range compiled them mid-race (53-389 ms).
-      const warmTree = assets.createHazardTree(0); warmTree.visible = false; warmTree.userData.soraWarm = true; this.scene.add(warmTree);
       for (const [id, old] of this.hazards) {
         if (old.userData.raceHazardKind !== 'tree') continue;
         const tree = assets.createHazardTree(id.length);
@@ -1373,7 +1374,14 @@ export class RaceWorld {
     // pixel or clean, draws its walls and pavements under the real picture's light.
     this.realRig?.release(this.scene, null, this.paintedSky);
     releaseRealFrame(this.camera);
-    try { this.localCarReflections.dispose(); this.realPass?.dispose(); this.realRig?.dispose(); } finally {
+    try {
+      this.localCarReflections.dispose(); this.realPass?.dispose(); this.realRig?.dispose();
+      // Round 27: its cars leave the night registries, and three lets go of what it drew (review 2 #8: the shared
+      // assets' dispose listeners kept every disposed world's renderer reachable).
+      this.carFleet?.dispose();
+      for (const model of this.cars) model.dispose?.();
+      releaseRendererHolds(this.scene);
+    } finally {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
     }
@@ -1398,7 +1406,6 @@ export class RaceWorld {
     return this.canvas;
   }
 
-  /** The guard rail's materials for a picture switched to, finished as the constructor finishes its own. */
   /**
    * Builds the road for the world's picture family (once: a change between real and not real builds a new world, review
    * 2 #9): the real picture's wet asphalt (real/road.ts) replaces the pixel-art finish's patches and dims, which the

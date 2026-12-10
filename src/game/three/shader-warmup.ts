@@ -151,6 +151,26 @@ export function materialTextures(root: THREE.Object3D, near?: THREE.Sphere): THR
 }
 
 /**
+ * Lets a renderer about to be disposed go of everything under `root` (round 27, review 2 #8). three registers a
+ * `dispose` listener on each material, geometry, texture and instanced mesh a renderer draws, and the listener holds the
+ * renderer: module-level assets every race world shares (the period city's, the shop interiors', the nature assets')
+ * kept each disposed world's renderer reachable. Dispatching their dispose events while it lives makes three release
+ * them (a later renderer uploads and compiles its own; the objects stay usable). Each is disposed once.
+ */
+export function releaseRendererHolds(root: THREE.Object3D): void {
+  const done = new Set<{ dispose(): void }>();
+  const release = (item: { dispose(): void } | null | undefined) => { if (item && !done.has(item)) { done.add(item); item.dispose(); } };
+  for (const texture of materialTextures(root)) release(texture);
+  root.traverse(object => {
+    const mesh = object as THREE.Mesh & { isInstancedMesh?: boolean; isBatchedMesh?: boolean };
+    if (mesh.isInstancedMesh || mesh.isBatchedMesh) release(mesh as unknown as { dispose(): void });
+    const material = mesh.material;
+    if (material) for (const surface of Array.isArray(material) ? material : [material]) release(surface);
+    if (mesh.geometry) release(mesh.geometry);
+  });
+}
+
+/**
  * Compile `objects`' programs against `scene`'s lights without drawing them: three.js otherwise builds a program on
  * its first draw, inside the frame, which stalls the race. With `fog: false` they compile as the shadow pass draws,
  * without the scene's fog. Stand-in materials are never disposed, so their programs stay cached for the materials
