@@ -46,10 +46,12 @@ export function isStaticShadowLight(light: THREE.Light): boolean {
 export function shadowFrameKey(light: THREE.Light, out: number[] = []): number[] {
   const shadow = (light as CastingLight).shadow!, camera = shadow.camera as THREE.OrthographicCamera & THREE.PerspectiveCamera;
   const m = light.matrixWorld.elements, target = (light as CastingLight).target?.matrixWorld.elements;
-  out.length = 0;
-  out.push(m[12]!, m[13]!, m[14]!, target ? target[12]! : 0, target ? target[13]! : 0, target ? target[14]! : 0,
-    camera.left ?? 0, camera.right ?? 0, camera.top ?? 0, camera.bottom ?? 0, camera.near, camera.far, camera.fov ?? 0,
-    shadow.mapSize.x, shadow.mapSize.y);
+  // Written by index (round 27, second pass): emptying with length = 0 dropped the array's store each call.
+  out[0] = m[12]!; out[1] = m[13]!; out[2] = m[14]!;
+  out[3] = target ? target[12]! : 0; out[4] = target ? target[13]! : 0; out[5] = target ? target[14]! : 0;
+  out[6] = camera.left ?? 0; out[7] = camera.right ?? 0; out[8] = camera.top ?? 0; out[9] = camera.bottom ?? 0;
+  out[10] = camera.near; out[11] = camera.far; out[12] = camera.fov ?? 0; out[13] = shadow.mapSize.x; out[14] = shadow.mapSize.y;
+  out.length = 15;
   return out;
 }
 
@@ -82,6 +84,108 @@ export function staticCasterSignature(casters: readonly THREE.Object3D[], scene:
       + Math.round(e[14]! * 64) * 17) % 2147483647;
   }
   return hash;
+}
+
+const MODULUS = 2147483647;
+/** The matrix elements a share hashes: the position to 1/64 m, the basis to 1/1024 (a moved, turned or scaled caster). */
+const HASHED = [12, 13, 14, 0, 1, 2, 4, 5, 6, 8, 9, 10] as const;
+/** One caster's or instance's share of a boxed signature, from its id and its frame. */
+function placeHash(seed: number, e: ArrayLike<number>, offset: number): number {
+  let h = seed % MODULUS;
+  for (let i = 0; i < HASHED.length; i++) {
+    const k = HASHED[i]!;
+    h = (h * 31 + Math.round(e[offset + k]! * (k >= 12 ? 64 : 1024)) + 7) % MODULUS;
+  }
+  return (h + MODULUS) % MODULUS;
+}
+
+/** What a boxed signature keeps of a caster between frames: where it stood when judged, and its share then. */
+interface Kept { frame: number; x: number; y: number; z: number; basis: number; version: number; count: number; share: number }
+
+/**
+ * Round 27 (FRAME second pass): the static map's signature counting only what can reach its light's shadow box (exported
+ * for tests). `staticCasterSignature` changed whenever any static caster changed anywhere: world.ts recycles its rails,
+ * posts and lamps every few metres (their instanced batches rewritten, the instances near the car the same), the city
+ * shows and hides chunks far off, and each redrew the cached map (a third of a dawn drive's 169 redraws in 1500 frames,
+ * each +0.9 ms of CPU). Here a caster whose world bounding sphere lies wholly outside the light's box (across it, or
+ * before its near plane or past its far one: three's shadow draw culls it) adds nothing, and an instanced batch adds its
+ * instances inside the box, each by its own frame and in any order, so a refill that shifts or replaces instances far off
+ * leaves the signature as it was. Shares are summed (order-free): the census's list order may change as chunks stream.
+ * A caster's box membership and share are kept until the light's frame or the caster's place changes (a batch's also
+ * until its matrices or count change), so a frame reads four numbers a caster and allocates nothing.
+ */
+export function createBoxedSignature() {
+  const frameKey: number[] = [], lastKey: number[] = [];
+  let frameVersion = 0;
+  const view = new THREE.Matrix4(), look = new THREE.Matrix4(), eye = new THREE.Vector3(), target = new THREE.Vector3();
+  const centre = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), instance = new THREE.Matrix4(), composed = new THREE.Matrix4();
+  const box = { left: 0, right: 0, top: 0, bottom: 0, near: 0, far: 0 };
+  const kept = new WeakMap<THREE.Object3D, Kept>();
+  /** The world sphere (centre in `centre`, radius returned) of `geometry` under the matrix elements `e`. */
+  const sphereIn = (geometry: THREE.BufferGeometry, e: ArrayLike<number>): number => {
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    const s = geometry.boundingSphere!, c = s.center;
+    centre.set(c.x * e[0]! + c.y * e[4]! + c.z * e[8]! + e[12]!, c.x * e[1]! + c.y * e[5]! + c.z * e[9]! + e[13]!,
+      c.x * e[2]! + c.y * e[6]! + c.z * e[10]! + e[14]!);
+    const sx = Math.hypot(e[0]!, e[1]!, e[2]!), sy = Math.hypot(e[4]!, e[5]!, e[6]!), sz = Math.hypot(e[8]!, e[9]!, e[10]!);
+    return s.radius * Math.max(sx, sy, sz);
+  };
+  /** Whether the sphere at `centre` reaches the light's box. */
+  const reaches = (radius: number): boolean => {
+    centre.applyMatrix4(view);
+    return centre.x + radius >= box.left && centre.x - radius <= box.right && centre.y + radius >= box.bottom
+      && centre.y - radius <= box.top && -centre.z + radius >= box.near && -centre.z - radius <= box.far;
+  };
+  /** A caster's share now: an object's own if its sphere reaches the box, a batch's the sum of its instances that do. */
+  const shareOf = (object: THREE.Object3D, geometry: THREE.BufferGeometry): number => {
+    const batch = (object as THREE.InstancedMesh).isInstancedMesh ? object as THREE.InstancedMesh : null;
+    if (!batch) return reaches(sphereIn(geometry, object.matrixWorld.elements)) ? placeHash(object.id * 7 + 1, object.matrixWorld.elements, 0) : 0;
+    let share = 0;
+    const a = batch.instanceMatrix.array as ArrayLike<number>;
+    for (let k = 0; k < batch.count; k++) {
+      instance.fromArray(a, k * 16); composed.multiplyMatrices(object.matrixWorld, instance);
+      if (reaches(sphereIn(geometry, composed.elements))) share = (share + placeHash(object.id * 7 + 3, composed.elements, 0)) % MODULUS;
+    }
+    return share;
+  };
+  return function boxedCasterSignature(casters: readonly THREE.Object3D[], scene: THREE.Object3D, light: THREE.Light): number {
+    const shadow = (light as CastingLight).shadow!, camera = shadow.camera as THREE.OrthographicCamera;
+    shadowFrameKey(light, frameKey);
+    let moved = frameKey.length !== lastKey.length;
+    for (let i = 0; !moved && i < frameKey.length; i++) moved = frameKey[i] !== lastKey[i];
+    if (moved) {
+      lastKey.length = 0; for (const v of frameKey) lastKey.push(v);
+      frameVersion++;
+      // The shadow camera as three places it (LightShadow.updateMatrices): at the light, looking at its target.
+      eye.setFromMatrixPosition(light.matrixWorld);
+      const aim = (light as CastingLight).target;
+      if (aim) target.setFromMatrixPosition(aim.matrixWorld); else target.set(eye.x, eye.y - 1, eye.z);
+      look.lookAt(eye, target, camera.up ?? up).setPosition(eye);
+      view.copy(look).invert();
+      box.left = camera.left ?? -1; box.right = camera.right ?? 1; box.top = camera.top ?? 1; box.bottom = camera.bottom ?? -1;
+      box.near = camera.near; box.far = camera.far;
+    }
+    let hash = 0;
+    for (let i = 0; i < casters.length; i++) {
+      const object = casters[i]!;
+      const geometry = (object as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+      if (!geometry || !object.castShadow) continue;
+      const e = object.matrixWorld.elements, basis = e[0]! + e[1]! * 3 + e[2]! * 5 + e[4]! * 7 + e[5]! * 11 + e[6]! * 13 + e[8]! * 17
+        + e[9]! * 19 + e[10]! * 23;
+      const batch = (object as THREE.InstancedMesh).isInstancedMesh ? object as THREE.InstancedMesh : null;
+      const version = batch ? batch.instanceMatrix.version : 0, count = batch ? batch.count : 0;
+      let k = kept.get(object);
+      if (!k || k.frame !== frameVersion || k.x !== e[12] || k.y !== e[13] || k.z !== e[14] || k.basis !== basis
+        || k.version !== version || k.count !== count) {
+        const share = shareOf(object, geometry);
+        if (k) { k.frame = frameVersion; k.x = e[12]!; k.y = e[13]!; k.z = e[14]!; k.basis = basis; k.version = version; k.count = count; k.share = share; }
+        else kept.set(object, k = { frame: frameVersion, x: e[12]!, y: e[13]!, z: e[14]!, basis, version, count, share });
+      }
+      if (k.share === 0 || !shown(object, scene)) continue;
+      hash = (hash + k.share) % MODULUS;
+    }
+    return hash;
+  };
 }
 
 /**

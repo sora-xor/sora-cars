@@ -9,7 +9,8 @@ import { realSsrOn } from './gloss';
 import { realGroundSlope, setRealGroundRung } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
 import { createFrameTimer } from './frame-timer';
-import { createStaticShadowCache, isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticCasterSignature, staticShadowFrames } from './shadows';
+import { createBoxedSignature, createStaticShadowCache, isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticShadowFrames } from './shadows';
+import { realThinWire } from './thin-wires';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
 import { cubeUvSize, GRAIN_BYTES_PER_UNIT, grainTile, jitterTerms, shadowUnlit } from './pass-math';
@@ -404,7 +405,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   const staticView = new THREE.OrthographicCamera(-1e-3, 1e-3, 1e-3, -1e-3, 1e7, 1e7 + 1);
   staticView.matrixWorldAutoUpdate = false;
   staticView.layers.set(REAL_STATIC_CASTER_LAYER);
-  const staticFrames = staticShadowFrames(), staticCache = createStaticShadowCache(renderer);
+  const staticFrames = staticShadowFrames(), staticCache = createStaticShadowCache(renderer), boxedSignature = createBoxedSignature();
   const staticLights: THREE.Light[] = [], staticDue: THREE.Light[] = [], moving: THREE.Light[] = [];
   const staticCasting: boolean[] = [];
   let staticLightsSeen = 0;
@@ -469,8 +470,11 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       }
       if (lights.length === 0) return true;
       if (staticLights.length > 0) {
-        const signature = staticCasterSignature(census.staticCasters, scene);
-        for (const light of staticLights) if (staticFrames.due(light, signature, staticCache.has(light))) staticDue.push(light);
+        // Round 27: only what reaches the light's box (createBoxedSignature; one static light: LIGHT's key).
+        for (const light of staticLights) {
+          const signature = boxedSignature(census.staticCasters, scene, light);
+          if (staticFrames.due(light, signature, staticCache.has(light))) staticDue.push(light);
+        }
       }
       staticView.matrixWorld.copy(camera.matrixWorld);
       staticView.matrixWorldInverse.copy(camera.matrixWorldInverse);
@@ -619,6 +623,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     world.scissor.set(0, 0, worldWidth, worldHeight);
     world.scissorTest = worldWidth < world.width || worldHeight < world.height;
     worldSize.set(worldWidth, worldHeight);
+    realThinWire.height.value = worldHeight;
     projection.set(camera.projectionMatrix.elements[10]!, camera.projectionMatrix.elements[14]!);
     // Preparation compiles every program, whatever the options and rung.
     const ssr = compiling || (pipelineOptions.ssr > 0 && rung.ssrSteps > 0);
@@ -835,6 +840,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       if (disposed) return;
       disposed = true;
       releaseAo();
+      census.release();
       carLayer.dispose();
       staticCache.dispose();
       grainTexture.dispose();

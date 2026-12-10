@@ -9,6 +9,7 @@ import { realFrame, realLight, type RealEmitter } from './frame';
 import { realLight as realLightState } from './light-state';
 import { DETAIL_VIEW } from '../detail-levels';
 import { periodCityAttachments } from '../period-city/attachments';
+import { censusOf } from './scene-census';
 import { realOptions } from './options';
 import { REAL_GRADE_GLSL } from './pipeline-glsl';
 
@@ -880,12 +881,14 @@ void main() {
 /**
  * The layer's scene plan: the scene's lights and inhabitants (objects tagged `userData.pixelInhabitant`), and (for
  * `ownScene` 0) every object but the layer's own and the lights to hide, descending only into groups that hold a
- * light or a kept object.
+ * light or a kept object. Round 27 (FRAME): `found` gives the lights and inhabitants from the real pass's scene census
+ * (scene-census.ts `censusOf`) instead of a walk of the whole scene (2-3.4 ms at each of a drive's chunk streams).
  */
-export function hidePlan(scene: THREE.Scene, movers: readonly THREE.Object3D[], withInhabitants: boolean):
+export function hidePlan(scene: THREE.Scene, movers: readonly THREE.Object3D[], withInhabitants: boolean,
+  found?: { readonly allLights: readonly THREE.Object3D[]; readonly inhabitants: readonly THREE.Object3D[] } | null):
   { hide: THREE.Object3D[]; inhabitants: THREE.Object3D[]; lights: THREE.Object3D[] } {
-  const lights: THREE.Object3D[] = [], inhabitants: THREE.Object3D[] = [];
-  scene.traverse(object => {
+  const lights: THREE.Object3D[] = found ? [...found.allLights] : [], inhabitants: THREE.Object3D[] = found ? [...found.inhabitants] : [];
+  if (!found) scene.traverse(object => {
     if ((object as THREE.Light).isLight) lights.push(object);
     else if (object.userData.pixelInhabitant === true) inhabitants.push(object);
   });
@@ -1217,7 +1220,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     const withInhabitants = options.inhabitants > 0 ? 1 : 0;
     const now: PlanKey = { scene, children: scene.children.length, attachments: periodCityAttachments.value, inhabitants: withInhabitants };
     if (!plan || !planCurrent(planned, now)) {
-      const next = hidePlan(scene, withInhabitants ? [...movers, ...extras] : movers, withInhabitants > 0);
+      const next = hidePlan(scene, withInhabitants ? [...movers, ...extras] : movers, withInhabitants > 0, compile ? null : censusOf(scene));
       plan = next.hide; inhabitants = next.inhabitants; lights = next.lights; plans++;
       readParts(); readBoxes();
       Object.assign(planned, now);

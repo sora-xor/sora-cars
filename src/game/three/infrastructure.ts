@@ -6,6 +6,7 @@ import { scannedSurface } from './surfaces';
 import { isRealPicture } from './graphics';
 import { decorateRealCover, REAL_COVERS } from './real/road';
 import { decorateRealRail } from './rail-finish';
+import { decorateThinWire } from './real/thin-wires';
 
 type RoadPose = { x: number; y: number; z: number; heading: number; width: number; p: number };
 
@@ -125,6 +126,8 @@ export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
   const metal = new THREE.MeshStandardMaterial({ color: '#4d4d45', roughness: 0.68, metalness: 0.42 });
   const ceramic = new THREE.MeshStandardMaterial({ color: '#908e85', roughness: 0.4, metalness: 0.03 });
   const cable = new THREE.MeshStandardMaterial({ color: '#222425', roughness: 0.86 });
+  // Round 27 (FRAME): one world pixel across at least, unbroken far off (real/thin-wires.ts).
+  if (isRealPicture()) decorateThinWire(cable, 0.012);
   const batches = new Map<THREE.Material, Fitting[]>();
   const add = (geometry: THREE.BufferGeometry, material: THREE.Material, matrix: THREE.Matrix4) => {
     const parts = batches.get(material) ?? []; parts.push({ geometry, matrix }); batches.set(material, parts);

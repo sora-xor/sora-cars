@@ -141,7 +141,8 @@ export function levelForView(levels: readonly DetailLevel[], object: THREE.Mesh,
   const pixelsPerUnit = height * perspective.zoom / (2 * Math.tan(THREE.MathUtils.degToRad(perspective.fov) / 2) * distance)
     * object.matrixWorld.getMaxScaleOnAxis();
   let chosen = full;
-  for (const level of levels) if (level.error * pixelsPerUnit <= MAX_PIXEL_ERROR) chosen = level;
+  // Indexed (round 27, FRAME second pass): for-of over the frozen list made an iterator a draw, 8 KB a frame at the hero.
+  for (let i = 0; i < levels.length; i++) if (levels[i]!.error * pixelsPerUnit <= MAX_PIXEL_ERROR) chosen = levels[i]!;
   return chosen;
 }
 

@@ -45,12 +45,14 @@ const lamps: RealEmitter[] = [];
 export function publishRealFrame(values: Omit<RealFrame, 'serial' | 'lamps'>, lampSources: Iterable<{ readonly lens: THREE.Vector3 }>,
   lampColor: THREE.Color, lampIntensity: number): void {
   Object.assign(realFrame, values);
-  lamps.length = 0;
+  // Written by index and trimmed once (round 27, second pass): emptying with length = 0 dropped the list's store.
+  let count = 0;
   for (const source of lampSources) {
-    const lamp = lampPool[lamps.length] ??= { position: new THREE.Vector3(), color: new THREE.Color(), intensity: 0 };
+    const lamp = lampPool[count] ??= { position: new THREE.Vector3(), color: new THREE.Color(), intensity: 0 };
     lamp.position.copy(source.lens); lamp.color.copy(lampColor); lamp.intensity = lampIntensity;
-    lamps.push(lamp);
+    lamps[count++] = lamp;
   }
+  lamps.length = count;
   realFrame.lamps = lamps;
   realFrame.serial++;
 }

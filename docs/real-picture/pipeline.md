@@ -212,7 +212,7 @@ allocation. Left for their owners: CARS's `car-layer.ts` hide plan and LIGHT's `
 `StaticShadowCasters.mark` still walk the whole scene (11 times each in a 1500-frame drive; a frame with two reaches
 11-14 ms of CPU), and about 280 KB a frame is allocated, most of it three's uniform setters boxing numbers, then
 CITY's period-city geometry (44 KB), `detail-levels.ts levelForView` (8 KB), `tree-batch.ts` (7.8 KB), `people.ts` (7 KB),
-`world.ts` poses, LIGHT's mood mix and the car layer's finish.
+`world.ts` poses, LIGHT's mood mix and the car layer's finish. The second pass (below) moved both walks onto the census.
 
 ## Final grade additions (round 27)
 
@@ -267,6 +267,48 @@ sun's or a lamp's light (direct light is untouched), so a lamp-lit wet road at n
   0.76]); nara-1986:0:0.5 0.21 [-0.45, 0.65]. Frame throughput with vsync off: no change (the frame is CPU bound on the
   M1 Ultra). The ladder drops it first.
 - Evidence: `output/r27/frame/ao/` (`v2/` night and day, `v3/` radius sheets, `strip/` motion, `perf/`).
+
+## Second pass (round 27): frame time and stability in motion
+
+- Whole-scene walks: `censusOf(scene)` publishes each real pass's census, which also keeps every light, the car layer's
+  inhabitants (`userData.pixelInhabitant`) and the casting or instanced meshes, and counts the walks begun. CARS's
+  `hidePlan` takes them from it (no walk; the same plan in the same order, checked live at Tokyo dawn and night: 15
+  lights, 1 inhabitant group, 460 hidden); LIGHT's `StaticShadowCasters.mark` marks from `casterMeshes` once a walk begun
+  after the change has completed (a streamed chunk casts through the moving map for that second or so, as before it was
+  marked). The census writes its lists and stack by index and trims them once a walk completes: emptying an array with
+  `length = 0` drops its store, so every walk had grown them again.
+- The static sun map by day: a 100 km/h dawn drive redrew it on 169 of 1500 frames, 106 for the light's frame stepping
+  (LIGHT's snapped key, about every 6.6 m) and 63 for the casters' signature alone: world.ts's rails, posts and lamps
+  rewritten every few metres (the instances near the car unchanged) and far chunks shown, hidden or added.
+  `createBoxedSignature` (shadows.ts) counts only casters whose world bounding sphere reaches the light's box, and an
+  instanced batch by its instances inside the box, order-free; on the merged frame 123 redraws remain (106 frame steps,
+  17 for changes inside the box: held trees refilled, a chunk arriving). Membership and shares are kept per caster, so a
+  frame reads four numbers a caster and allocates nothing. The rest is LIGHT's step: a static cache drawn over a wider
+  box than the moving map and merged at a whole-texel offset would cut the frame-step redraws (a 2048 cache for the 1536
+  map: about 2.6 times fewer) at the price of a larger redraw.
+- The moving map at dawn is the cars: 147 draws (8 coupes, about 18 each) and 228k triangles, about 0.45-0.5 ms of CPU a
+  frame. Tyres are 85k of the triangles: their baked shadow index is 3,052 triangles a tyre against their coarsest
+  detail level's 2,170 (2.3 cm error, under the 6.8 cm texel), a 29% cut as a draw-range swap in asset-car.ts's
+  `onBeforeShadow`; the rims' baked index (1,452) is already below any level. Draws, not triangles, are the cost: a
+  per-car merged shadow proxy (CARS) is the larger step. ROAD's pedestrian pipe rails are not static casters yet (2
+  draws a frame).
+- The car layer's fixed cost is CPU: at the hero night it renders 105 draws for two coupes and their drivers (0.83 ms:
+  0.18 before the first draw, 5 µs inside each draw, 1.2 µs around it) and its stages and hooks 0.2 ms. Inside its pass
+  set-up nothing identity-preserving is left: program-sorted order is bit-identical but saves no CPU (useProgram 65 ->
+  36), its stages already draw only the cars' tiles, scissor and MSAA cost no measurable time in a tight loop, and a
+  race always has a car on screen. The coupe's two-sided transparent lamp covers draw twice with a program lookup each
+  (10 draws, 90 µs: 9 µs each against 5); drawing them in one pass changes 3,174 output values, so it is an art choice for
+  CARS, as is merging each seated driver's seven materials (14 draws) and the trim parts.
+- Allocation per frame at the hero night (sampled over a 140 m drive): the frame's own share 15 KB -> 1.7 KB (census
+  4.8, `levelForView`'s iterator 8.1, the shadow frame key and the published lamps 1.3); the whole frame 337 -> 330 KB,
+  most of it three's uniform setters boxing numbers (about 90 KB) and its program lookups (22 KB).
+- Stability (`output/r27/frame/strip/`, 12-frame strips at 0.46 m a frame and still-camera strips): window grids, guard
+  rails, lane paint, far wet road, halation and the area behind the cars are steady; the still-camera strips change
+  only where rain, people, signs and foliage move. Infrastructure's 2.4 cm cable tubes broke into crawling dashes past
+  about 25 m (no MSAA in the world target; the edge filter cannot join samples never drawn): `real/thin-wires.ts` grows
+  them in the vertex shader until their narrowest width is 1.2 world pixels (`sheet-wires-iroha*.png`). Crown shadows
+  on the world under the golden sun are the same with AO off and with the static cache off (`speckle/`): the cars'
+  blotches are the car layer's.
 
 ## Measuring
 
