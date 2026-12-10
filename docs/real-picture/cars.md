@@ -294,6 +294,44 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 - **Dark paint line**: `darkLine` .26 against .22 changed about 500 pixels on the kakeru and hibari at the hero, with
   no visible gain; it stays .22.
 
+## Round 27, fourth pass (sheets in output/r27/cars/pass4)
+
+- **Where the parked pass's 9 ms went.** Not pixels: on the M1 Ultra each stage of a pixel-art pass is a render pass of
+  its own, and each costs about 0.35 ms of measured GPU frame whatever it draws. Fourteen clears of 4 x 4 targets added
+  4-5 ms; the second pass's scene render alone was about 1 ms, its 22 or so stages the rest. Skipping half the stages
+  saved 2 ms. So no scissor or lighter program could bring a second pass near 0.5 ms.
+- **Parked cars draw in the race pass** (`parkedPass` 0, the default). The shown parked cars join the race pass's own
+  scene as its scenery cells, the street people's path: no car slot, no car stages, no second pass. Their tiles are
+  marked by their boxes. The look is the scenery's pixel art with world outlines, close to the third pass's at game
+  scale (sheet `parked/sheet-parked-before-pass-after.png`). At night the scenery path has no car-stage night lift, so
+  a white van read slate blue under the lamps. A parked paint now gives off `parkedGlow` .2 of its own colour times the
+  night (parkedCars.glow, set by the layer, applied by setParkedGlow). The ladder still drops them from rung 1, and
+  `inhabitants` 0 drops them too. `parkedPass` 1 keeps the third pass's second pass as a measurement switch.
+- **Cost** (perf tool, still camera, 1080p, rain, n = 160 pairs, load average 4-8 from other agents): paired on-minus-off
+  at the hero is -0.24 to +0.22 ms, inside the tool's noise. Six parked cars in view (showcase) cost -0.02 ms, against
+  8.12 ms for the second pass. With none in view (Kyoto 0.5:0.453) the draws are identical and the difference is 0.02 ms.
+  CPU is +0.3-0.6 ms (56 more draws for six cars). `parked` is 1 again.
+- **Aizu did not hang.** My third-pass captures named the route `aizu-1986`, which does not exist, and the tool waited
+  for it until it timed out. That happens with parked cars off too. `aizu-wakamatsu-1986:0:0.45` loads in about 1 s
+  with them on, and plans its 537 spots in 3 ms. tests/real-picture-cars-parked-routes.test.ts plans Tokyo, Kyoto,
+  Nara, Aizu and Irohazaka as the game does and holds every parked car's footprint at least 0.3 m beyond the road's
+  edge (the driven width).
+- **A still frame's reflection probe captures again when the real sky relights** (reflections.ts `sky`, passed by
+  world.ts). On a fresh load the probe began its capture while LIGHT's sky was still rebuilding for the scene's hour.
+  The sky swaps and fades in through the same environment texture, so the probe kept the old sky until the clock or the
+  car moved, which a still frame never does. In Tokyo's rainy dawn (1:0.3425) the white car read near black, too dark
+  for the day body floor to lift (it fades out on cells that dark), and cream once another scene had been shot. The
+  probe now starts a capture again when the sky's rebuild count or fade state moves on, and keeps the last one bound
+  meanwhile. Fresh and later shots agree at Tokyo 1:0.3425, Irohazaka 0:0.3 and Aizu 0:0.45 (`fresh/`). The body floor
+  itself was measured every frame all along: its light points and plan were the same in both cases.
+- **Where they stand: not changed.** Ten slots and a customer's car at shop fronts with room changed a few distant
+  pixels on the town sheet (`town/sheet-town-before-after.png`) and cost CPU, so they were dropped. Why the cars barely
+  register: the shop rows, CITY's moat-road frontage included, stand 3.3-3.6 m from the road's edge. A car along a
+  facade needs 3.5 m with the 1.6 m of pavement kept for the walkers, and nosed in it needs 6.2 m. There are no
+  lay-bys, and the bus-stop boxes are painted on the carriageway, inside the driven width. Aizu's left-hand car park
+  already holds the mock-up's two saloons. Cars that register at game scale need set-back forecourts (CITY) or lay-bys
+  (ROAD).
+
 ## Options (`window.__soraReal.configure('cars', {...})`)
 
 See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap, reuseMatrices, ownScene, lampTail,
@@ -306,7 +344,7 @@ rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, spray
 streakFragments, streakSpeckSize, streakDensity, streakLump, streakLumpFloor, streakStretch, streakScatter, streakTaper,
 streakColumn, streakBase, streakDeepG/B, streakMidG/B, streakHotG/B, streakHot, streakHotAt, streakNear,
 streakNearLength, streakDay, plateWarm, paneWarm, glassSky, deepLift, bodyFloor, bodyFloorMax, despeckle, lensHold,
-sprayLamp, darkLine, headReach, headCore, headGrow, coverSingle, plume, parked (the people's `wholeTexels` is on
+sprayLamp, darkLine, headReach, headCore, headGrow, coverSingle, plume, parked, parkedPass, parkedGlow (the people's `wholeTexels` is on
 `world.periodCity.people`);
 measurement switches
 farCells (far cars' sub-cell parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the
