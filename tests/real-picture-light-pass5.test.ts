@@ -105,3 +105,29 @@ test('round 27 light pass 5: a rebuilt world\'s rain starts over as a fresh load
     assert.equal(rebuilt.uniforms.rainWind.value.length(), 0);
   } finally { fresh.dispose(); rebuilt.dispose(); }
 });
+
+test('round 27 light pass 5: Kyoto\'s and Aizu\'s dusks are a deep blue hour, the street carried by its lamps and rooms', () => {
+  // Kyoto's start (daylight .55), its line-up deeper on (.425); Aizu's start (.6).
+  const kyoto: RealLightInput = { daylight: .55, sunElevation: .5, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 };
+  const start = realLightFrame(kyoto), deeper = realLightFrame({ ...kyoto, daylight: .425 });
+  const aizu = realLightFrame({ ...kyoto, daylight: .6, night: 'mountain' });
+  // A later sun: pass 4 drew Kyoto's start 1.2 degrees down and Aizu's .4, the sky cream toward it.
+  assert.ok(start.skyElevation < -2 * deg && aizu.skyElevation < -1.5 * deg, `${start.skyElevation / deg} ${aizu.skyElevation / deg}`);
+  // The camera at the dusk key's just after sunset (pass 4: 2.1 and 1.85), opening as the sun sinks.
+  assert.ok(start.exposure < 1.35 && aizu.exposure < 1.35, `${start.exposure} ${aizu.exposure}`);
+  assert.ok(deeper.exposure > 1.8 * start.exposure);
+  // The lamps' pools under the clip: never brighter in the picture than at 1.6 (pass 4: 1200 cd-exposure at Kyoto's
+  // line-up, the road under each lamp blown cream-white).
+  for (const frame of [start, deeper, aizu]) assert.ok(frame.lampIntensity * frame.exposure <= 1.6 * 420 + 1e-6, `${frame.lampIntensity * frame.exposure}`);
+  assert.ok(deeper.lampLens >= 380, 'the lamps themselves still glow whole at the lens');
+  // The rooms and fronts brighter, the fill a warm mauve, the sky cleared under a graded field of altocumulus.
+  const day = realLightFrame({ ...kyoto, daylight: 1 });
+  assert.ok(deeper.windowGain > 4 && deeper.diffuser > 4, `rooms ${deeper.windowGain} fronts ${deeper.diffuser}`);
+  // (Pass 4's dusk fill was a blue sky's, red .58 of blue: with the graded sky in the cars' reflections the white car
+  // read lavender.)
+  assert.ok(deeper.fillSky[0] > deeper.fillSky[2] && start.fillSky[0] > .75 * start.fillSky[2], `fill ${start.fillSky} ${deeper.fillSky}`);
+  assert.equal(start.cloud, 0); assert.equal(start.alto, 1);
+  assert.ok(start.skyGrade > .4 && start.skyGrade <= .5);
+  assert.equal(day.skyGrade, 0);
+  assert.equal(realLightFrame({ ...kyoto, weather: 1 }).skyGrade, 0, 'no grade under the rain\'s deck');
+});
