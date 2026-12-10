@@ -273,3 +273,55 @@ dusk parts (`dusk4`: duskPaper 0, duskRooms 1) cost −0.07 ms [−0.43, 0.24] a
 Tests: the fourth-pass block of `tests/real-picture-city-r27.test.ts` (the pool program's hash, the flank room and the
 stairs, the signage, the clutter, the dawn frontage, the dusk paper) and the kit-aware "keeps every draw" test of
 `tests/real-picture-city-walls.test.ts`.
+
+### Round 27, fifth pass: the booth, dusk windows, the start's signs, neon by day
+
+- **The white box** at Tokyo's moat-road frontage (tokyo:1:0.3, and at night) was the phone booth, not a drink
+  machine: the street kit draws its panels with the lamp material, so the real picture lit all four sides. In the real
+  picture `realPhoneBooth` builds it instead: aluminium posts, kick panel, waist and head rails, open glass, a ceiling
+  tube, the green phone and its directory on a shelf, and a back pane burning at a tenth of the tube (it reads as a lit
+  booth at night). It draws nothing from the lot's streams. The drink machines (`realMachines`, and `vending` in the real
+  picture) take a lid a step proud and darker than the cabinet and two dark flats round their foot (`realMachineFoot`);
+  the photographed front stays their only lit face. Every other emissive box in the builders is a lamp head, bulb,
+  lantern or floodlight head, so its glowing sides are right.
+- **Dusk windows** (live `duskInns` 0.94, `duskGlow` 1.5, `duskPaper` now 1.2; uniform `rcOpt14`): at LIGHT's dusk
+  (`rcDusk`, as before) an inn's and a townhouse's paper-screened rooms are lit at `duskInns` (0.8 at full night as
+  before), each room at its own level (0.55–1.35 of the night's); a home's rooms burn `duskGlow` times as bright, amber
+  (1.1, 0.8, 0.52), but a television's blue stays; the screens' glow is a deeper amber (1.2, 0.7, 0.34) over the exposure.
+  Dark houses (`realShojiMood`'s 24 %) never take an inn (`ryokan`), and machiya() lights a townhouse whose painted front
+  is an eatery or teahouse (`EVENING_TILES`). The share of rooms lit at Kyoto's dusk was already about 0.93, so the
+  change shows mostly as brighter, warmer panes on the inns' upper floors; how much the street glows depends on LIGHT's
+  dusk exposure. Shop fronts were already at about 87 % of their night level at dusk and are unchanged.
+- **The start's signs** (`realHeroSigns`, for the two glass blocks): a sleeve on every pier (bays of about 4.8 m, the
+  corners 0.45 m in) from 3.5–4.1 m up to 7.8–9 m, a lightbox (`verticalSign`) or a neon blade (`realNeonSleeve`, steady),
+  out as far as the clearance allows; the boutique a lit fascia board over every bay. The style lots no longer take the
+  fourth pass's sleeves at 5–13 m, which the crowns hid. `realNeonSleeve` no longer spells itself out (a spelled-out
+  cyan sleeve caught dark in a still was the one that read dark); one in ten blinks, none where `steady`.
+  Seven in ten of the other lots 8 m and taller where the signs' density is 0.75 or more (Kanda, office, town) take a
+  sleeve on a corner too (their own stream, hash 433).
+- **Planned signs** (layout.ts `PeriodStreetPlan.realSigns`, `PeriodLot.realSign`, real layouts only): a plan marks the
+  front-row lot under a point. Tokyo marks 6675 m on side −1 (the start's right-hand glass block: `realHotelSign`, the
+  target's magenta acrylic lightbox ホテル 湯の花, on brackets from 9.6 m, colour code `REAL_PINK_SIGN`, which
+  `realSignShader` turns magenta with white-pink lettering) and 6740 m on side 1 (the zakkyo about 65 m ahead on the left:
+  `realRoofBoard`, a 9 m board 旭光石油 on legs and a catwalk over the tallest roof the zakkyo builder can draw, ringed with
+  chasing bulbs 16 cm across, half a metre apart). The other pictures never read the plan.
+- **Neon by day** (live `neonDay` 1; `realNeonShader` only): a tube is lit by `rcOpt14.w` = `realNeonOn`(LIGHT's lamp glow at
+  the lens, `realLight.lamps.lens`), a smoothstep over `REAL_NEON_ON_CD` 100–300 cd (0 by day, about 96 in Nara's golden
+  afternoon, 365 at the old towns' dusk, 410–420 at night). Off, the print's white cores are grey-white glass with a
+  little of the gas's colour, on a dark painted box (gloss 0.45 on the glass). Lanterns and box signs (mode 4) burn
+  × (1 + 0.45 × lamps × (1 − LIGHT's night)), the night's level once the lamps are on. The pixel and clean pictures' neon
+  program (materials.ts, untouched) hashes the same at c69e000, ce35b6f and this pass (sha256 pinned in
+  `tests/real-picture-city-materials.test.ts`).
+
+Counts (the perf tool's null toggle, 60 frames over its creeping camera; mean, min–max): at the hero (tokyo:0:0.95,
+rain) 385 draws (338–567) before and after, triangles 1,429,079 → 1,437,712 (+0.6 %); at Tokyo dawn (tokyo:1:0.3) 545
+draws (497–681) before and after, triangles 1,351,558 → 1,352,431. The switch proof at tokyo:0:0.95 reads 341 draws and
+1,212,513 triangles for the real picture standing. No frame-time claim: the GPU is shared.
+
+Not done: entrance steps and door mats, air-conditioner units on side walls, a kissaten and a tobacco window on the
+dawn frontage.
+
+Tests: the fifth-pass block of `tests/real-picture-city-r27.test.ts` (the booth, the machines' foot, dark houses,
+the dusk shader, neon by day, the start's sleeves and fascias, the planned signs, the magenta lightbox), the fourth-pass
+dusk test updated to the new defaults, and the neon program hash in `tests/real-picture-city-materials.test.ts`. Each
+failed on ce35b6f's sources.
