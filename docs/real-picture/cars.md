@@ -20,7 +20,7 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   change (a new fleet or build, `setMovers`); not on a timer (critique 2 F3: the every-30-frames traverse showed as p95
   spikes). Shadow maps are not re-rendered (the cars sit in the world's shadows); the scene's background is not drawn. The
   rear glass catches the nearby street lamps (`glassLampHeads`: the world's nearest lamps from `realFrame.lamps` at
-  LIGHT's lamp intensity, review #19); the pixel rim light from lamps stays off (`carRimLamp` 0: the real lamps light
+  LIGHT's lamp intensity, review #19); the pixel rim light from lamps is faint (`carRimLamp` .6, see below; the real lamps light
   the bodies). A restored WebGL context draws the palette lookup and the histories again (review #6).
 - **The grid.** `carLayerGrid(w, h, rows)`: square cells of a whole number of output pixels,
   `cell = round(min(w, h) / rows)`, anchored at the output's top-left (the last column and row may run past the
