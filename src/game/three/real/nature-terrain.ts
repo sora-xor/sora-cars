@@ -16,11 +16,15 @@ export const terrainOptions = realOptions('nature', {
   /** The autumn hillsides' forest floor (0: the painted picture's carpet of litter; 1: litter in drifts, with soil, moss and
    * grass and stones between, browned and less saturated). */
   floor: 1,
+  /** Round 27: the forest floor's fresh fallen leaves in stands by species (0 the round-26 floor, browned, with broad
+   * bare patches). */
+  floorFresh: 1,
 });
 
 export const realTerrainUniforms = {
   natureRock: { value: 1 },
   natureFloor: { value: 1 },
+  natureFloorFresh: { value: 1 },
   natureRockMap: { value: null as THREE.Texture | null },
   natureRockNormal: { value: null as THREE.Texture | null },
 };
@@ -62,6 +66,7 @@ export function shareRealTerrainUniforms(shader: { uniforms: Record<string, THRE
 export function updateRealTerrain(): void {
   realTerrainUniforms.natureRock.value = terrainOptions.rock!;
   realTerrainUniforms.natureFloor.value = THREE.MathUtils.clamp(terrainOptions.floor!, 0, 1);
+  realTerrainUniforms.natureFloorFresh.value = THREE.MathUtils.clamp(terrainOptions.floorFresh!, 0, 1);
 }
 
 /**
@@ -72,8 +77,12 @@ export const REAL_FLOOR_BEFORE = /* glsl */ `
   vec3 natureUnderLitter = diffuseColor.rgb;`;
 /**
  * After the litter: a forest floor, not an orange sheet. The litter lies in drifts a few metres across, thinning to bare
- * dark soil and to the moss and grass scan between them, with stones; the leaves browned and less saturated, darker where
- * they lie deep. All world-anchored noise at several metres to a hand's breadth, fading out where a pixel spans it.
+ * dark soil and to the moss and grass scan between them, with stones. Round 27: the drifts are the trees' own fallen
+ * leaves, in stands a dozen metres across by the species above them (the maples' crimson and scarlet, orange, the
+ * beeches' and oaks' gold, the cedars' russet needles), speckled leaf by leaf; bare soil and moss only in small openings
+ * (`natureFloorFresh`: 0 the round-26 floor, browned and with broad bare patches, which read as dirt from the road).
+ * The carpet's leaves drawn whole by the car keep most of their own colour. All world-anchored noise, fading out where a
+ * pixel spans it; a lawn keeps its straw.
  */
 export const REAL_FLOOR_AFTER = /* glsl */ `
   if (natureFloor > 0.) {
@@ -82,16 +91,26 @@ export const REAL_FLOOR_AFTER = /* glsl */ `
     float fine = 1. - smoothstep(.08, .3, span);
     float drifts = soraNoise(q / 4.3 + 61.) * .55 + soraNoise(q / 1.7 - 13.) * .3 + soraNoise(q / .55 + 5.) * .15 * fine;
     // Where the litter thins: the forest floor between the drifts, dark soil or the scan's moss and grass.
-    float bare = (1. - smoothstep(.36, .52, drifts)) * natureFloor;
+    float bare = (1. - smoothstep(mix(.36, .2, natureFloorFresh), mix(.52, .3, natureFloorFresh), drifts)) * natureFloor;
     float mossy = smoothstep(.45, .68, soraNoise(q / 2.6 + 87.));
     vec3 soil = vec3(.052, .04, .028) * (.75 + .5 * soraNoise(q / .23 + 3.) * fine + .25 * (1. - fine));
     vec3 ground = mix(soil, natureUnderLitter * .85, mossy);
     // The litter itself: browned, less saturated, deeper (darker) toward a drift's heart.
     float luma = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722));
     vec3 litter = mix(vec3(luma), diffuseColor.rgb, mix(1., .72, natureFloor)) * mix(1., .82 + .18 * (1. - smoothstep(.5, .8, drifts)), natureFloor);
-    diffuseColor.rgb = mix(litter, ground, bare);
+    // Round 27: the stands' fresh leaves over it.
+    float stand = soraNoise(q / 13. + 23.) * .65 + soraNoise(q / 4.1 - 9.) * .35;
+    vec3 fresh = mix(vec3(.30, .028, .016), vec3(.42, .085, .016), smoothstep(.3, .44, stand));
+    fresh = mix(fresh, vec3(.46, .19, .025), smoothstep(.47, .58, stand));
+    fresh = mix(fresh, vec3(.40, .28, .05), smoothstep(.6, .7, stand));
+    fresh = mix(fresh, vec3(.12, .06, .03), smoothstep(.76, .84, stand));
+    fresh *= mix(.7, .5 + .7 * (soraNoise(q / .19 + 7.) * .6 + soraNoise(q / .07 - 3.) * .4), fine) * (.8 + .4 * soraNoise(q / 1.3 + 41.));
+    float whole = 1. - smoothstep(.008, .02, span);
+    float lawned = smoothstep(.25, .75, vTerrainLawn);
+    litter = mix(litter, fresh, natureFloorFresh * natureFloor * mix(.85, .4, whole) * (1. - lawned));
+    diffuseColor.rgb = mix(litter, ground, bare * (1. - lawned * natureFloorFresh));
     // Stones: the bank's andesite in pieces a hand to a pace across.
-    float stone = smoothstep(.8, .9, soraNoise(q / .8 + 141.)) * (.4 + .6 * fine) * natureFloor;
+    float stone = smoothstep(.8, .9, soraNoise(q / .8 + 141.)) * (.4 + .6 * fine) * natureFloor * mix(1., .5, natureFloorFresh);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.13, .125, .118) * (.75 + .5 * soraNoise(q / .15) * fine + .25 * (1. - fine)), stone);
   }`;
 
@@ -121,7 +140,7 @@ export const REAL_ROCK_VERTEX = `vNatureRockWorld = (modelMatrix * vec4(transfor
 vNatureRockNormal = normalize(mat3(modelMatrix) * objectNormal);`;
 
 export const REAL_ROCK_HEADER = /* glsl */ `
-uniform float natureRock, natureFloor;
+uniform float natureRock, natureFloor, natureFloorFresh;
 uniform sampler2D natureRockMap;
 uniform sampler2D natureRockNormal;
 varying vec3 vNatureRockWorld;

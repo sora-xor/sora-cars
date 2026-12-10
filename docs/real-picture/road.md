@@ -185,6 +185,32 @@ Sheets (BEFORE | AFTER | TARGET) under `output/r27/road/` (`item1/`, `item3/`, `
   - Pocket cost: the reflection rays take one octave (`soraRealPocketsRay`, the nearest), the material cross-fades
     over a fifth of each doubling.
   - `oneWay` (1): the Second Irohazaka's one-way paint as a live option.
+- **Fourth pass: period paint and furniture** (sheets under `output/r27/road/p4/`; option `periodPaint`, 1):
+  - `real/road-marks.ts` plans each course once, the same every time, from its line, districts, zebra crossings and
+    bridges (`planRoadMarks`; world.ts calls `setRealRoadMarks` after `setRealRoadCrossings`). Corners are peaks of
+    the heading change over 30 m (40 m clusters); |turn| ≥ 1.75 is a hairpin. The courses have no side streets, so
+    止まれ and its stop bar go in each approach to a town corner (13 m before the peak), never near a crossing or a bridge;
+    40 in town and 30 on the mountain go every ~400 m per direction (both lanes one way); バス boxes stand on straight town
+    kerbs at least 450 m apart, never on a bridge or near a corner or crossing. A 192 m cell picks the centre line
+    (double yellow, single, passing allowed from one side, white dashed), forced double near corners, crossings and
+    bridges. Shopping districts (kanda, town, onsen, nikko) get a dashed yellow edge and yellow kerb paint. Mountain
+    stretches get cat's-eyes every 8 m. Narrow town streets get concrete 側溝 lids (50 cm, lifting slots, one in eleven
+    steel grating) with the edge line moved in.
+  - The asphalt was at 16 texture units: the marks share the crossings table (RGBA float, 5 rows: crossings,
+    diamonds, left and right lettering, the zone), and the glyphs (止まれ, 40, 30, バス, drawn per course from the
+    page's font, `drawRealWords`) are the green channel of the facet texture (now RG). Lettering wears in the wheel
+    tracks and flakes with the asphalt; 45% of it shows an older coat beside it; 57 m stretches are repainted.
+    Soaked paint drops to roughness .1 (gloss .9) and joins the film lobe, so the pockets and long columns run over it.
+    At .075 a white sky washed the yellow out (`p4/crop-wetpaint-gloss.png`).
+  - `real/road-furniture.ts`: one static, shadow-casting mesh per course (vertex colours and a per-course canvas
+    atlas, the last course's disposed). It holds bus-stop poles with timetable boards, delineators on the rail posts
+    (orange on the right one way), chevron boards round the outside of mountain bends, curve mirrors at hairpins where
+    CITY has none, and kilometre posts. Visual only; no collision.
+  - Dry road by day: square utility patches with tar seams, steel finger expansion joints at bridge deck ends
+    (left lettering row, fourth channel), chipped kerb stones, a paler crown, grit on the last 40 cm of mountain asphalt.
+  - Pipe rails: static shadow casters (`markStaticCaster`). The world refills their window only every 100 m
+    (`begin(course, key)`), so the cached static map takes them.
+  - Tests: `tests/real-picture-road-marks.test.ts`.
 - Debug: `debugGloss` 2 the water bands (red pockets, green standing water, blue tops), 3 lamps' specular, 4 environment
   specular, 5 lamps' diffuse, 6 the slope.
 - Tests: `tests/real-picture-road-r27.test.ts` (GPU runs of the pockets and the rings through REAL_GROUND_GLSL in
@@ -215,8 +241,8 @@ as a false colour), `paintRetro` (3) and
 of a 60 Hz frame; 0 ignores the travel, the A/B's before); `wetAlbedo` (.21), `dense` (1, 0-1), `glints` (1: the tops' and the ridges', 0
 skips the second facet fetch) and `ridges` (3: a ring's ridge against a glinting top; 1 barely showed, 6 read as
 glitter). Round 27: `pockets` (1), `pocketTail` (4), `lampMirror` (6), `filmLobe` (1, 0-1), `sheen` (2), `sheenRough`
-(.3), `sheenCap` (.05), `soakedTail` (2), `soakedTailCap` (.5), `missRough` (.15), `oneWay` (1); `debugGloss` 2-6
-(above).
+(.3), `sheenCap` (.05), `soakedTail` (2), `soakedTailCap` (.5), `missRough` (.15), `oneWay` (1), `periodPaint` (1: the
+fourth pass's paint, furniture and dry-road detail; 0 the BEFORE); `debugGloss` 2-6 (above).
 
 ## Contracts
 

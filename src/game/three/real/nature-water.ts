@@ -21,15 +21,19 @@ import { REAL_GROUND_GLSL, shareRealGroundUniforms } from './road-glsl';
 export const waterOptions = realOptions('nature', {
   /** Gloss of calm water (0-1, HDR alpha 1 - gloss). */
   water: .88,
-  /** Wind ripple slope (1 = a light breeze on a moat). */
-  waterWind: 1,
+  /**
+   * Wind ripple slope (1 = a light breeze on a moat). Round 27: .45, the still air of an autumn evening: at 1 the ripples
+   * too small to draw roughened the whole mirror, so Nara's Sarusawa pond and Aizu's moat read as flat grey sheets with
+   * no bank in them.
+   */
+  waterWind: .45,
   /** Darkening of the water's own colour (deep water scatters little back). */
   waterBody: .55,
 });
 
 const waterUniforms = {
   natureWaterGloss: { value: .88 },
-  natureWaterWind: { value: 1 },
+  natureWaterWind: { value: .45 },
   natureWaterBody: { value: .55 },
 };
 
@@ -96,14 +100,14 @@ export function decorateRealWater(material: THREE.Material | undefined): boolean
     natureWaterLost = clamp(natureWind.z + natureRings.z * .5, 0., 1.);
     normal = normalize((viewMatrix * vec4(normalize(vec3(-natureSlope.x, 1., -natureSlope.y)), 0.)).xyz);
     // Ripples too small to draw roughen the water's mirror instead of sparkling.
-    roughnessFactor = mix(roughnessFactor, .22, natureWaterLost);
+    roughnessFactor = mix(roughnessFactor, .14, natureWaterLost);
   }`)
       // Water's own Fresnel (F0 .02, IOR 1.33), as the pipeline's reflections take it, not a dielectric's .04.
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
   material.specularColor = vec3(.02);
   material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);`);
   };
-  material.customProgramCacheKey = () => `${baseKey()}:r26-nature-water-v2`;
+  material.customProgramCacheKey = () => `${baseKey()}:r26-nature-water-v3`;
   decorateRealGloss(material, 'natureWaterGloss * (1. - .35 * natureWaterLost)');
   material.needsUpdate = true;
   return true;

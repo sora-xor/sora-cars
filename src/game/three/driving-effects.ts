@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { isRealPicture } from './graphics';
+import { realFrame } from './real/frame';
 import { REAL_LATE_LAYER } from './real/late';
 
 export interface DrivingEffectCar {
@@ -68,19 +69,51 @@ export function sprayInterval(wetness: number, speed: number): number {
   return amount > 0.02 ? SPRAY.interval / amount : Infinity;
 }
 
+/**
+ * Round 27 (cars, the real picture): exhaust haze at idle on a cold dawn. Seconds between puffs from one car at full
+ * dawn, the speed (m/s) under which a car idles, the distance (m) from the camera beyond which a car makes none, and the
+ * seed offset that marks an exhaust puff in the smoke ring.
+ */
+export const EXHAUST = { interval: 0.16, idle: 3, reach: 60, seed: 1000 } as const;
+/** Round 27: the street lamps nearest the camera that light the real mist and exhaust (realFrame.lamps, nearest first). */
+export const SPRAY_LAMPS = 4;
+/** Round 27: a lamp's level for the mist: its candela over this (the glass lamps' full level, car-layer.ts). */
+const SPRAY_LAMP_FULL = 620;
+
 /** World-space tyre evidence. These meshes only observe the native driving state. */
 /** Round 26 (the real picture only; the other pictures' programs are unchanged): the real mist's uniforms and branch. */
 const REAL_SPRAY_UNIFORMS = `
       uniform float realSpray;
-      uniform vec4 sprayLight; // rgb the hour's light on the mist (linear), a the tail lamps' red glow near the car`;
-const REAL_SPRAY_FRAGMENT = `        if (realSpray > 0.5 && painted < 0.5 && seed < 0.0) {
+      uniform vec4 sprayLight; // rgb the hour's light on the mist (linear), a the tail lamps' red glow near the car
+      uniform vec4 sprayLamps[${SPRAY_LAMPS}]; // round 27: the nearest street lamps' heads (xyz) and level (w)
+      uniform vec3 sprayLampTint[${SPRAY_LAMPS}];
+      uniform float sprayExhaust; // round 27: the exhaust haze's strength (a cold dawn)
+      varying vec3 sprayWorld;`;
+const REAL_SPRAY_FRAGMENT = `        if (realSpray > 0.5 && painted < 0.5 && (seed < 0.0 || seed > ${EXHAUST.seed.toFixed(1)})) {
+          // Round 27: the nearest street lamps light the mist gold (falling off over a few metres), the tail lamps red.
+          vec3 lamps = vec3(0.0);
+          for (int i = 0; i < ${SPRAY_LAMPS}; i++) {
+            vec3 d = sprayLamps[i].xyz - sprayWorld;
+            lamps += sprayLampTint[i] * (sprayLamps[i].w / (1.0 + dot(d, d) * 0.035));
+          }
+          if (seed > ${EXHAUST.seed.toFixed(1)}) {
+            // Round 27: exhaust at idle, a faint soft wisp rising and thinning behind the car.
+            float shape = max(0.0, 1.0 - dot(p, p));
+            float swirl = 0.7 + 0.3 * sin(p.x * 7.0 + seed) * sin(p.y * 8.0 - seed + age * 2.0);
+            float alpha = shape * shape * swirl * smoothstep(0.1, 0.4, age) * (1.0 - smoothstep(0.5, 1.4, age)) * 0.055 * sprayExhaust;
+            if (alpha < 0.003) discard;
+            vec3 colour = sprayTint * (sprayLight.rgb * 1.4 + lamps) + vec3(1.0, 0.06, 0.04) * sprayLight.a * 0.5 * exp(-age * 3.0);
+            gl_FragColor = vec4(colour, alpha);
+            return;
+          }
           // Round 26: real mist, a soft lumpy fan thinning as it spreads, linear HDR (the pipeline tone-maps once).
           float age01 = clamp(age / ${SPRAY.life.toFixed(3)}, 0.0, 1.0);
           float body = max(0.0, 1.0 - dot(p * vec2(1.0, 1.25), p * vec2(1.0, 1.25)));
           float lumps = 0.75 + 0.25 * sin(p.x * 6.0 + seed * 3.1) * sin(p.y * 7.0 - seed * 1.7 + age * 4.0);
-          float alpha = body * body * lumps * smoothstep(0.0, 0.05, age) * pow(1.0 - age01, 1.6) * 0.34;
+          // Round 27: it shows only once clear of the car's tail (it never veils the pixel car).
+          float alpha = body * body * lumps * smoothstep(0.03, 0.12, age) * pow(1.0 - age01, 1.6) * 0.34;
           if (alpha < 0.004) discard;
-          vec3 colour = sprayTint * sprayLight.rgb + vec3(1.0, 0.06, 0.04) * sprayLight.a * exp(-age * 7.0);
+          vec3 colour = sprayTint * (sprayLight.rgb + lamps) + vec3(1.0, 0.06, 0.04) * sprayLight.a * exp(-age * 4.0);
           gl_FragColor = vec4(colour, alpha);
           return;
         }
@@ -99,6 +132,9 @@ export function createDrivingEffects(scene: THREE.Scene) {
   let real = isRealPicture();
   const realSpray = { value: 0 };
   const sprayLight = { value: new THREE.Vector4(.05, .05, .06, 1.5) };
+  const sprayLamps = { value: Array.from({ length: SPRAY_LAMPS }, () => new THREE.Vector4()) };
+  const sprayLampTint = { value: Array.from({ length: SPRAY_LAMPS }, () => new THREE.Color()) };
+  const sprayExhaust = { value: 0 };
   const position = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
   const birth = new THREE.BufferAttribute(births, 1).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('position', position); geometry.setAttribute('birth', birth);
@@ -131,19 +167,33 @@ export function createDrivingEffects(scene: THREE.Scene) {
       attribute vec4 motion;
       attribute float particleBirth;
       uniform float time;
-      uniform float painted;${real ? '\n      uniform float realSpray;' : ''}
+      uniform float painted;${real ? '\n      uniform float realSpray;\n      varying vec3 sprayWorld;' : ''}
       varying vec2 vUv;
       varying float age;
       varying float seed;
       void main() {
         age = time - particleBirth; seed = motion.w;
         vUv = uv;
-        vec3 world = origin + motion.xyz * max(age, 0.0);
+        vec3 world = origin + motion.xyz * max(age, 0.0);${real ? `
+        sprayWorld = world;
+        if (seed > ${EXHAUST.seed.toFixed(1)}) {
+          // Round 27: an exhaust wisp at idle rises slowly and spreads a little, small behind the car.
+          world.y += max(age, 0.0) * 0.3;
+          sprayWorld = world;
+          vec4 view = viewMatrix * vec4(world, 1.0);
+          view.xy += position.xy * (0.14 + max(age, 0.0) * 0.42);
+          gl_Position = projectionMatrix * view;
+          if (realSpray < 0.5 || age < 0.0 || age > 1.45) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }` : ''}
         if (${real ? '(painted > 0.5 || realSpray > 0.5)' : 'painted > 0.5'} && seed < 0.0) {
           // Round 25: spray (a negative seed) is thrown low and falls back, a wide flat fan.
-          world.y += max(age, 0.0) * 1.1 - age * age * 2.6;
+          world.y += max(age, 0.0) * 1.1 - age * age * 2.6;${real ? '\n          sprayWorld = world;' : ''}
           vec4 view = viewMatrix * vec4(world, 1.0);
-          view.xy += position.xy * vec2(0.3 + max(age, 0.0) * 2.4, 0.14 + max(age, 0.0) * 0.7);
+          view.xy += position.xy * ${real
+            // Round 27: the real mist's puffs taller, so they join into one low plume trailing behind the car.
+            ? 'vec2(0.36 + max(age, 0.0) * 2.6, 0.24 + max(age, 0.0) * 1.2)'
+            : 'vec2(0.3 + max(age, 0.0) * 2.4, 0.14 + max(age, 0.0) * 0.7)'};
           gl_Position = projectionMatrix * view;
           if(age < 0.0 || age > ${SPRAY.life.toFixed(3)}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
@@ -194,7 +244,7 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
   }
   const puffMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
     uniforms: { time: clock, tint: { value: new THREE.Color('#9b9ba7') }, painted: painted,
-      sprayTint: { value: new THREE.Color('#b9c6d6') }, realSpray, sprayLight },
+      sprayTint: { value: new THREE.Color('#b9c6d6') }, realSpray, sprayLight, sprayLamps, sprayLampTint, sprayExhaust },
     vertexShader: puffVertex(real),
     fragmentShader: puffFragment(real),
   });
@@ -210,10 +260,10 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
   };
   let nextMark = 0, markCount = 0, nextPuff = 0, nextSpray = 0, lastTime = -Infinity;
   const previous: (THREE.Vector3[] | undefined)[] = [];
-  const lastEmission: number[] = [], lastSpray: number[] = [];
+  const lastEmission: number[] = [], lastSpray: number[] = [], lastExhaust: number[] = [];
   const right = new THREE.Vector3(), corners = Array.from({ length: 4 }, () => new THREE.Vector3());
   const reset = () => {
-    markCount = nextMark = nextPuff = nextSpray = 0; previous.length = lastEmission.length = lastSpray.length = 0;
+    markCount = nextMark = nextPuff = nextSpray = 0; previous.length = lastEmission.length = lastSpray.length = lastExhaust.length = 0;
     births.fill(-100); particleBirths.fill(-100);
     uploadWritten(birth, 0, vertices);
     uploadWritten(puffGeometry.getAttribute('particleBirth') as THREE.InstancedBufferAttribute, 0, count);
@@ -228,10 +278,19 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
      * Round 26 (the real picture): soft real spray on wet roads (`on`), its light (linear rgb on the mist) and the tail
      * lamps' red glow on it near the car. Call after setPainted, which it overrides for the spray.
      */
-    setRealSpray(on: boolean, light: THREE.Color, tailGlow: number) {
+    setRealSpray(on: boolean, light: THREE.Color, tailGlow: number, dawn = 0, lampGain = 0) {
       realSpray.value = real && on ? 1 : 0;
       if (real && on) sprayOn = true;
       sprayLight.value.set(light.r, light.g, light.b, Math.max(0, tailGlow));
+      // Round 27: a cold dawn's exhaust at idle, and the nearest street lamps on the mist (realFrame's, last frame's).
+      sprayExhaust.value = real && on && Number.isFinite(dawn) ? THREE.MathUtils.clamp(dawn, 0, 1) : 0;
+      const gain = Number.isFinite(lampGain) ? Math.max(0, lampGain) : 0;
+      for (let i = 0; i < SPRAY_LAMPS; i++) {
+        const lamp = realFrame.lamps[i];
+        if (!lamp || !(gain > 0)) { sprayLamps.value[i]!.w = 0; continue; }
+        sprayLamps.value[i]!.set(lamp.position.x, lamp.position.y, lamp.position.z, gain * Math.max(0, lamp.intensity) / SPRAY_LAMP_FULL);
+        sprayLampTint.value[i]!.copy(lamp.color);
+      }
     },
     get painted() { return painted.value > 0.5; },
     get spray() { return sprayOn; },
@@ -269,6 +328,21 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
               particleBirths[slot] = time; nextSpray = (nextSpray + 1) % spraySlots; writtenSpray++;
             }
             lastSpray[index] = time;
+          }
+        }
+        // Round 27 (the real picture): on a cold dawn an idling car breathes a faint exhaust wisp behind it.
+        const exhaust = sprayExhaust.value;
+        if (exhaust > 0.02 && car.visible && !reduced && Math.abs(car.speed) < EXHAUST.idle && car.rearTyres.length >= 2
+          && time - (lastExhaust[index] ?? -Infinity) > EXHAUST.interval / exhaust) {
+          const a = car.rearTyres[0]!, b = car.rearTyres[1]!, sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+          const x = (a.x + b.x) / 2 - sin * 1.1 - cos * 0.35, z = (a.z + b.z) / 2 - cos * 1.1 + sin * 0.35;
+          const near = !eye || (x - eye.x) ** 2 + (z - eye.z) ** 2 < EXHAUST.reach ** 2;
+          if (near) {
+            origins[nextPuff * 3] = x; origins[nextPuff * 3 + 1] = (a.y + b.y) / 2 + 0.2; origins[nextPuff * 3 + 2] = z;
+            motion[nextPuff * 4] = -sin * 0.35; motion[nextPuff * 4 + 1] = 0.05; motion[nextPuff * 4 + 2] = -cos * 0.35;
+            motion[nextPuff * 4 + 3] = EXHAUST.seed + 1 + nextPuff * 2.39996;
+            particleBirths[nextPuff] = time; nextPuff = (nextPuff + 1) % smokeSlots; writtenPuffs++;
+            lastExhaust[index] = time;
           }
         }
         if (!sliding) { previous[index] = undefined; return; }

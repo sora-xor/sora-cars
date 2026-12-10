@@ -20,7 +20,7 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   change (a new fleet or build, `setMovers`); not on a timer (critique 2 F3: the every-30-frames traverse showed as p95
   spikes). Shadow maps are not re-rendered (the cars sit in the world's shadows); the scene's background is not drawn. The
   rear glass catches the nearby street lamps (`glassLampHeads`: the world's nearest lamps from `realFrame.lamps` at
-  LIGHT's lamp intensity, review #19); the pixel rim light from lamps stays off (`carRimLamp` 0: the real lamps light
+  LIGHT's lamp intensity, review #19); the pixel rim light from lamps is faint (`carRimLamp` .6, see below; the real lamps light
   the bodies). A restored WebGL context draws the palette lookup and the histories again (review #6).
 - **The grid.** `carLayerGrid(w, h, rows)`: square cells of a whole number of output pixels,
   `cell = round(min(w, h) / rows)`, anchored at the output's top-left (the last column and row may run past the
@@ -205,6 +205,54 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 - **Deep paints** (`deepLift` 2, `deepLivery`): a dark, strongly coloured livery (star-night blue, wine, aurora green)
   keeps its hue under the sodium lamps; black and gunmetal stay black.
 
+## Round 27, second pass (sheets in output/r27/cars/pass2)
+
+- **Tracks** narrower and deeper red (`streakColumn` .45, `streakDeep*`, `streakMid*`), the pink-white core only near
+  the lamp (`streakHot` 1.4 at `streakHotAt` 2, `streakNear` 1.4 over `streakNearLength` .35). The lumps are world
+  anchored: on a motion strip they scroll with the road and do not sparkle.
+- **Cars by day under any light** (after LIGHT's golden hour and dusk). The export reads each car's light under 32
+  points riding on its body box at door height (`LEVEL_POINTS`, placed on the CPU each frame): its own painted cells
+  only, against the livery's albedo, a trimmed mean in log terms (a white stripe on a red car does not count). A grid
+  fixed on the screen found three or four body cells and stepped the gain on a motion strip; an 8 x 1 pass of its own
+  cost 2-4 ms on the M1 Ultra (a stall between the stages), so the read is done in the export. By day a
+  car under weak light is raised toward `bodyFloor` (1.2, at most `bodyFloorMax` 3.5 times), in display terms so the
+  paint keeps its hue, held under white; a pale body takes a cream tone as it is raised. Nothing reads LIGHT's numbers,
+  so the floor follows any exposure. Light read while tuning: exposure 3.6 (Irohazaka 0:0.3), 3.58 (Nara 0:0.5),
+  1.23 (Aizu 0:0.45), 1.16 (Kyoto 0:0.5), 1.8 (Tokyo 1:0.3); sun 2.8, 2.8, 0, 0, 2.3. Measured levels: Aizu white car
+  0.2 (raised 3.5x), Irohazaka white car 0.77 (1.6x).
+- **No speckle on a body by day** (`despeckle`): a lone body cell of the same paint against five or more of its eight
+  neighbours takes their tone, so tree shadows land as a few shapes. **Lenses stay red by day** (`lensHold`): a lens
+  cell washed toward orange-white keeps its red (amber and the reverse lamp are left). The day rear screen mirrors a
+  cool grey of the haze at a lower share (`glassSky` 1.2, `GLASS_SKY_TINT`): smooth, not green.
+- **Parked cars** (real/parked-cars.ts, parked-spots.ts; world.ts adds the group and calls `update` after the city).
+  Period cars of invented marques fill the street-front car parks' bays (60%, most reversed in): family saloons,
+  hatchbacks, kei cars, a coupe now and then, taxis in two tones with a roof sign. Lamps off, no driver, no flag. They
+  are pixel art in the car layer, but the car programs have no uniform room for more than the race's eight slots
+  (lines and glints: 211 of WebGL 2's 224 vectors at 8, 15 a slot), so a parked car borrows a race slot whose car is
+  hidden or more than 260 m away (back under 220 m), nearest first (`lendSlots`). At a race's start that is one to
+  three; a parked car without a slot is not drawn. The old pictures draw none.
+- **Spray and exhaust** (driving-effects.ts, the real programs only). The wet-road mist now catches the four nearest
+  street lamps gold (`sprayLamp` 6; at 1 the night mist was invisible) and the tail lamps red near the car (`sprayTail`
+  .04), its puffs taller so they join behind the car, and it shows only once clear of the car's tail (never over the
+  pixel car). More puffs the faster the car; none under 14 m/s, none from a parked car. On a dawn (world.ts passes its
+  `dawn`) an idling car (under 3 m/s) breathes a faint exhaust wisp behind it (`EXHAUST`). Still soft separate puffs
+  rather than one sheet of mist.
+- **Street people in whole texels** (period-city/people.ts, real picture only). A crisp figure in the car layer is drawn
+  at its ladder level's own size, one texel to one art cell (it was resampled up to 19% either way, so texels were
+  dropped or doubled), its foot on the grid. A figure therefore grows in the ladder's steps (about 1.4x) as the car
+  nears it, as period sprite games did. `world.periodCity.people.wholeTexels`: 2 (default), 1 the foot snap only, 0 as
+  round 26. Umbrella rims keep their light.
+- **Dark paints at night** (`darkLine` .22, export). A black or midnight-blue car (livery luminance under .1) catches
+  the street lamps in one warm line of cells where its body turns from its sides up to its top (the cell whose normal
+  passes 45 degrees up over the one below: the boot lid's and bumper's edges, the shoulder) and on the roof's edge over
+  the rear screen. Only those cells change; the drawn marks and the rest of the paint stay. The top contour already has
+  linework's lit rim. Faint by design: on the kakeru, whose edges the car stage already lights, it adds little.
+- **Head-lamp tracks** (tail-streaks.ts, real program). Seen on a rival turned to face the camera 25 m ahead at
+  tokyo:0:0.95: its tracks were two white specks under the bumper (a fixed 2.5 m reach spans a few pixels that far off)
+  in one even warm white. Now a facing car's track spans (distance / `headGrow` 8 m)^2 of the tail's length, stopping
+  4 m short of the camera, reaches `headReach` 2.2 times as far, and runs warm gold where faint, warm white, then
+  white-hot where the specks merge under the lamp (`headCore` 1). Tail tracks are unchanged.
+
 ## Options (`window.__soraReal.configure('cars', {...})`)
 
 See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap, reuseMatrices, ownScene, lampTail,
@@ -216,7 +264,9 @@ streakWidth, streakCore, streakTintG, streakTintB, streakCoreG, streakCoreB, str
 rainBeads, rainBeadsGlass, rainBeadSize, rainBeadLevel, spray, sprayNight, sprayDay, sprayTail; round 27's
 streakFragments, streakSpeckSize, streakDensity, streakLump, streakLumpFloor, streakStretch, streakScatter, streakTaper,
 streakColumn, streakBase, streakDeepG/B, streakMidG/B, streakHotG/B, streakHot, streakHotAt, streakNear,
-streakNearLength, streakDay, plateWarm, paneWarm, glassSky, deepLift; measurement switches
+streakNearLength, streakDay, plateWarm, paneWarm, glassSky, deepLift, bodyFloor, bodyFloorMax, despeckle, lensHold,
+sprayLamp, darkLine, headReach, headCore, headGrow (the people's `wholeTexels` is on `world.periodCity.people`);
+measurement switches
 farCells (far cars' sub-cell parts left out), layerLights and layerScene; scissor, scissorPad and scissorTile (the
 drawn tiles).
 The layer's pixel pass is reachable for inspection as `window.__soraCarLayer.pass` (configure, inspectViews); a
