@@ -612,6 +612,8 @@ export class RealLighting {
   release(scene: THREE.Scene, hdr: THREE.Texture | null, paintedSky: { setEnabled(enabled: boolean): void }): void {
     this.casters.release(); this.skyView.release(); realFogUniforms.soraFogToward.value.w = 0;
     this.halos.mesh.visible = false; this.cones.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false;
+    // (Switched back, the rain starts over as on a fresh load.)
+    this.rain.reset();
     this.sky.stopFade();
     this.frame = null;
     streetLampProfile.value.x = 0;

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RealLighting, realSunAzimuth, REAL_DAWN_AZIMUTH } from '../src/game/three/real/light';
 import { DAWN_SUN, realLightFrame, type RealLightInput } from '../src/game/three/real/light-moods';
 import { RealSky } from '../src/game/three/real/light-sky';
+import { RealRain } from '../src/game/three/real/rain';
 
 const deg = Math.PI / 180;
 // Tokyo's last chapter as world.ts hands it over: daylight 1, its key's stand-in sun 11 degrees up, the dawn full.
@@ -78,4 +79,29 @@ test('round 27 light pass 5: the sunrise\'s grade is drawn into the visible sky 
     for (let i = 0; i < 20; i++) sky.render();
     assert.deepEqual(seen, new Array(6).fill('face 0.5'));
   } finally { sky.dispose(); }
+});
+
+test('round 27 light pass 5: a rebuilt world\'s rain starts over as a fresh load\'s, its wind drift forgotten', () => {
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, .1, 2000);
+  const wind = new THREE.Vector3(3, 0, -1.5), ambient = new THREE.Color(.2, .2, .25);
+  // world.ts's frames: the first of a world is a reset (its dt 1), then sixtieths of a second.
+  const run = (rain: RealRain, frames: number, from: number) => {
+    for (let i = 0; i < frames; i++) {
+      camera.position.set(0, 2.5, -(from + i) * .5); camera.updateMatrixWorld();
+      rain.update(camera, 1920, 1080, (from + i) / 60, i === 0 ? 1 : 1 / 60, 1, wind, [], ambient, .002, 1, false, i === 0);
+    }
+  };
+  const fresh = new RealRain(), rebuilt = new RealRain();
+  try {
+    run(rebuilt, 240, 0);
+    assert.ok(rebuilt.uniforms.rainWind.value.length() > 5, 'four seconds of drift');
+    // The world rebuilt (world.ts's progress forgotten: its next frame a reset), against a fresh load of the same.
+    run(rebuilt, 30, 500); run(fresh, 30, 500);
+    assert.ok(rebuilt.uniforms.rainWind.value.distanceTo(fresh.uniforms.rainWind.value) < 1e-9,
+      `drift ${rebuilt.uniforms.rainWind.value.toArray()} against ${fresh.uniforms.rainWind.value.toArray()}`);
+    assert.ok(rebuilt.uniforms.rainCameraVelocity.value.distanceTo(fresh.uniforms.rainCameraVelocity.value) < 1e-9);
+    // Switched away and back (the rig's release resets it): the drift gone.
+    run(rebuilt, 60, 600); rebuilt.reset();
+    assert.equal(rebuilt.uniforms.rainWind.value.length(), 0);
+  } finally { fresh.dispose(); rebuilt.dispose(); }
 });
