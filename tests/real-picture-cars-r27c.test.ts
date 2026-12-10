@@ -300,6 +300,18 @@ test('item 2: in the rain the real picture throws one plume per rear tyre in a r
     assert.equal(plume.inSpray, 0);
     assert.equal(puffs.inPlume, 0);
     assert.ok(puffs.inSpray > 10);
+    // The exhaust and plume rings are drawn in the real picture only: the old pictures draw round 26's two rings.
+    const scene = new THREE.Scene(), effects = createDrivingEffects(scene);
+    const geometry = (scene.children.find(child => child.name === 'Tyre smoke in world space') as THREE.Mesh).geometry as THREE.InstancedBufferGeometry;
+    const all = PUFF_SLOTS.smoke + PUFF_SLOTS.spray + PUFF_SLOTS.exhaust + PUFF_SLOTS.plume, old = PUFF_SLOTS.smoke + PUFF_SLOTS.spray;
+    assert.equal(geometry.instanceCount, all);
+    setPicture('pixel'); effects.setPainted(false); assert.equal(geometry.instanceCount, old);
+    setPicture('real'); effects.setPainted(false); assert.equal(geometry.instanceCount, all);
+    effects.dispose();
+    setPicture('clean');
+    const clean = new THREE.Scene(), cleanEffects = createDrivingEffects(clean);
+    assert.equal(((clean.children.find(child => child.name === 'Tyre smoke in world space') as THREE.Mesh).geometry as THREE.InstancedBufferGeometry).instanceCount, old);
+    cleanEffects.dispose();
   } finally { setPicture(before); carsOptions.plume = plumeBefore; }
 });
 

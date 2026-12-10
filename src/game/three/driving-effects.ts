@@ -180,7 +180,8 @@ export function createDrivingEffects(scene: THREE.Scene) {
   puffGeometry.setAttribute('origin', new THREE.InstancedBufferAttribute(origins, 3).setUsage(THREE.DynamicDrawUsage));
   puffGeometry.setAttribute('motion', new THREE.InstancedBufferAttribute(motion, 4).setUsage(THREE.DynamicDrawUsage));
   puffGeometry.setAttribute('particleBirth', new THREE.InstancedBufferAttribute(particleBirths, 1).setUsage(THREE.DynamicDrawUsage));
-  puffGeometry.instanceCount = count;
+  // Round 27: the exhaust and plume rings are the real picture's; the old pictures draw round 26's two rings.
+  puffGeometry.instanceCount = real ? count : exhaustBase;
   // The puffs' program text for a picture (the pixel and clean pictures' programs exactly as before round 26).
   function puffVertex(real: boolean): string {
     return /* glsl */ `
@@ -295,6 +296,7 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
     real = !real;
     puffMaterial.vertexShader = puffVertex(real); puffMaterial.fragmentShader = puffFragment(real); puffMaterial.needsUpdate = true;
     puffs.layers.set(real ? REAL_LATE_LAYER : 0);
+    puffGeometry.instanceCount = real ? count : exhaustBase;
     if (!real) realSpray.value = 0;
   };
   let nextMark = 0, markCount = 0, nextPuff = 0, nextSpray = 0, nextExhaust = 0, nextPlume = 0, lastTime = -Infinity;
