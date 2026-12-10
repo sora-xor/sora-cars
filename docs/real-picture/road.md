@@ -156,6 +156,22 @@ Sheets (BEFORE | AFTER | TARGET) under `output/r27/road/` (`item1/`, `item3/`, `
   road the cars cannot take). Made on the first real frame and out of the scene in the other pictures.
 - **Dry kerb strip**: by day the outer metre is dusted pale in drifts and the edge line half dusted over (gone by a
   wetness of .4); the last 25 cm stained dark; the wheel tracks smoother (-.18) and paler (+14%).
+- **Second pass** (sheets under `output/r27/road/p2/`):
+  - The sun and moon (three's directional lights, told apart in the wrapper by their direction uniform) keep GGX on
+    soaked film; only lamps take the lamp-wide lobe. The dusk scenes' duller road after integration is LIGHT's new
+    sky, not the road: the round 26 road files on the integrated build give the same frame (`p2/dusk/sheet-r26road.png`).
+  - Sheen (`sheen` 2, `sheenRough` .3, `sheenCap` .05): the street's environment (`getIBLRadiance` at the rough share's
+    roughness) with water's Fresnel on soaked film and standing water, added after PIPELINE's gloss rule took the
+    mirror's share away; softly capped at a scene-linear luminance so a day or dawn sky adds almost nothing on top of
+    the mirror that already returns it. At night it carries the deck's violet glow into the gaps and the far road.
+  - Pocket tail (`pocketTail` 4): a pocket's tilt grows by 1 + 4 m^8 with its hash's radius m, so about one in twenty
+    cells tilts past .12 (the stone tops' wet faces) while the median stays near the first pass's.
+  - Wet flags and gutter: soaked, a third of their albedo (`darken` .36/.45) and roughness .11 (gloss .89, just under
+    the pocket band: no pocket cost on pavements, in the materials or the rays). CITY's shop pools (period-city
+    shop-light.ts) lay diffuse light over the wet flags and hide most of their mirror (`p2/pave/sheet-crop2.png`).
+  - Quality ladder: `scale.ts` rung 2 (full scale, after the occlusion) and every later rung set `pockets: false`;
+    pass.ts reports each rung to `setRealGroundRung` (ground-detail.ts), which sets `soraRealPocketRung` for the
+    materials and the reflection rays at once.
 - Debug: `debugGloss` 2 the water bands (red pockets, green standing water, blue tops), 3 lamps' specular, 4 environment
   specular, 5 lamps' diffuse, 6 the slope.
 - Tests: `tests/real-picture-road-r27.test.ts` (GPU runs of the pockets and the rings through REAL_GROUND_GLSL in
@@ -185,7 +201,8 @@ as a false colour), `paintRetro` (3) and
 `soraRealFineGain`, so PIPELINE's reflections and CARS's streaks follow it); `motion` (1, 0-1: the shutter, as a share
 of a 60 Hz frame; 0 ignores the travel, the A/B's before); `wetAlbedo` (.21), `dense` (1, 0-1), `glints` (1: the tops' and the ridges', 0
 skips the second facet fetch) and `ridges` (3: a ring's ridge against a glinting top; 1 barely showed, 6 read as
-glitter). Round 27: `pockets` (1), `lampMirror` (6), `filmLobe` (1, 0-1); `debugGloss` 2-6 (above).
+glitter). Round 27: `pockets` (1), `pocketTail` (4), `lampMirror` (6), `filmLobe` (1, 0-1), `sheen` (2), `sheenRough`
+(.3), `sheenCap` (.05); `debugGloss` 2-6 (above).
 
 ## Contracts
 
