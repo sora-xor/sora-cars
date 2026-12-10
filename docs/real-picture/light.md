@@ -46,7 +46,9 @@ sky's replacement for the diffuse light and the reflections, .35), `hazePhase` (
 one colour), `hazeToward` (its luminance cap over the away colour's, 3), `farLand` (the far land in the real air, 1; 0 the repaints'
 paint), `drift` (the clouds' wind, 6; 0 still), `keyAim` (the golden key at the photograph's sun, 1; 0 world.ts's 30
 degrees), `cones` (the lit wet air in the lamps' cones, 1; 0 off), `skyHold` (the twilight's graduated filter on the
-visible sky, 1 the mood's; 0 off).
+visible sky, 1 the mood's; 0 off), `skyFade` (a finished sky rebuild fades in over twelve frames, 1; 0 swapped at
+once), `aoWeight` (the mood's weight on PIPELINE's ambient occlusion, published as `realLight.ao`, 1; 0 the
+pipeline's own), `flood` (the landmarks' floodlighting against the mood's, 1).
 
 ## Daylight as a photograph
 
@@ -218,9 +220,57 @@ tokyo 1:0.9 in rain 1.17. Paired GPU cost at 1080p (80 pairs): the grad at Aizu 
 (none), drift there -.07 [-.63, .08]; the round's light work as a whole at the hero -.03 [-.55, .64] and Irohazaka 0:0.3
 -.78 [-5.16, .69] (within the noise) (perf/pass3-*).
 
+**Pass 4: the weather's sky, the dark dusks, Aizu's horizon, AO at golden** (after the coordinator's review of pass 3;
+merged with CITY's passes 2-3, ROAD's long wet columns and FRAME's second pass). Sheets: sheets/pass4-golden.png,
+pass4-dusk.png, pass4-rain.png (BASE | PASS-3 merged | NOW | mock-up), pass4-weather-strip.png; numbers
+p4final/histogram.txt against p4base/ (pass 3 merged).
+
+- The sky cross-fades (`real/light-sky.ts`, `SKY_FADE_FRAMES` 12; `skyFade`). The sky keeps three cubes: the seen
+  one (`scene.background`), the one a rebuild or the drift draws into, and the last state's while it fades out. At a
+  swap the old cube is drawn over the new one by `fadeMesh`, a box at the far plane (depth-tested, so only where the
+  sky shows; alpha 1 - share, the destination's alpha kept; layer 0, so the race camera and the reflection probe both
+  see it), its share rising by a twelfth a frame; the environment is two PMREM targets blended texel for texel into the
+  seen one by a fullscreen triangle at the same share. A rebuild finished during a fade waits for it; the drift waits.
+  In the weather strip (tokyo:1:0.3, the race rain set to 1, still camera) the largest step of the sky's mean between
+  frames went from 7.19 sRGB levels (14.75 in the brightest part) swapped at once to 0.97 (2.71); with the camera
+  moving, 7.92 to 2.98. What still steps on the ground (−6, +8.5 levels at frames 9 and 13, 3.6 at 43) is ROAD's wet
+  film starting (`configure('road', { film: 0 })`: every step 1.85 or less; road.ts `soraRealWet`). Paired at 1080p,
+  150 pairs: a fade frame -.05 ms [-.53, .32] (perf/pass4-fade5); it runs only for the twelve frames after a rebuild.
+- AO at golden (`GOLDEN_AO` .25; `aoWeight`). The light publishes `realLight.ao` (1 as tuned; .25 at golden);
+  pass.ts multiplies its `aoIntensity` by it (one line; frame.ts's `RealLight` takes an optional `ao`). Under 2% luma:
+  irohazaka 0.5:0.45 2.4% to .8%, 0:0.3 4.4% to 1.8%, nara 0.5:0.05 1.4% to .8%, 0:0.5 1.7% to .5%; the crowns keep
+  their depth (weights .5, .3 and .2 tried: .5 left 0:0.3 at 2.8%).
+- Aizu's set sun ahead (`REAL_SUN_AZIMUTH`, `realSunAzimuth` in real/light.ts). The real sky takes the route's own sun
+  bearing (Aizu 1.74 rad, the chapter-0 straight's heading) while the sun is within 0.9 degree under the horizon,
+  easing back to world.ts's by 2.3 degrees under, so chapter 0.5 (the sun 2.5 degrees under, lap 0.118, whose glow
+  already lay ahead) keeps the old sky: mean change there 1.6 levels. world.ts passes the street route's id
+  (`route`); the key light and the old pictures keep world.ts's bearing (Aizu's key is unlit in both chapters). Toward
+  the set sun the held band and the haze take an orange tint and the band is held 0.8 stop (`HOLD_BAND`,
+  `HOLD_BAND_TINT`), so it reads gold-orange rather than cream at the street's exposure; the wet road mirrors it.
+- Dusk lit (`DUSK_FILL` 2, `FLOOD` 1.1, `DUSK_FLOOD_CUT` .75; `flood`). CITY's floodlit stone loses .8 of the sky's
+  light under full floodlighting and its wash fades out by 14 m, so at blue hour Kyoto's 24 m great torii stood black
+  against a lit sky. The floodlights now go at 1 - .75 x blue hour of the signs' level (`frame.flood`); the torii
+  reads vermilion. The sky's bounce (the hemisphere fill and the world fill's share) rises by 2 x blue hour: the
+  riverbank's crowns and stone lift. Kyoto 0.5:0.453 under 2% luma 2.3% to 1.2%. The rest stands: the lower halves of
+  the Kyoto and Aizu streets are now brighter than the mock-ups (lower-half mean luma .44-.50 against .28-.34), and
+  every stretch has lamps (world.ts's 22 m on both sides); the riverbank tree nearest the camera stands outside their
+  spill.
+- The inns' windows (Kyoto 0:0.262). Window gain x3, x2, x.45 and exposure .7-.8 tried (scratch): the paper screens
+  read cream at every gain, not the mock-ups' amber: they are pale paper lit by the sky (CITY's `paper * .5` albedo) with
+  the room's light over it, and a brighter room turns them whiter in the tone map. Not changed; the ask is CITY's
+  (the paper's albedo toward night, so the room's amber carries it).
+- The street canyon's eaves (tried, not adopted). Each low-rise frontage lot (shophouse, machiya, inn, house, zakkyo)
+  given a 1.1 m eave at 2.9 m, the sky past its edge only beneath it; on the review frames it moved .01-.17 levels on
+  average (the strip under an awning is a metre wide and the sky light there small against the shops' and lamps'), and
+  before a 0.9 m clearance it darkened the awnings themselves. Patch kept: output/r27/light/eaves-tried.patch.
+
+Exposure per mood after pass 4: unchanged from pass 3 (aizu 0:0.45 1.85, kyoto 0.5:0.453 3.01, the golden routes
+2.3-2.4). Paired at the hero, 150 pairs: the round's light work (cones, drift, key aim, hold, fade) -.07 ms [-.31, .22];
+the AO weight at Irohazaka 0:0.3 -.39 [-1.27, 1.13] (a uniform; within the noise).
+
 **Not done this round**: penumbra widening with the caster's distance, the sunlit walls' warm bounce into shade (the
-ground's bounce is in the hemisphere at golden), the street canyon's eaves, canopies, crowns and side streets, the
-weather's sky stepping (above), and the crowns' cached shadow pose between redraws (round 26's 0.95% of pixels, leaf
+ground's bounce is in the hemisphere at golden), the street canyon's eaves (tried, above), crowns and side streets, the
+inns' amber screens (CITY's), and the crowns' cached shadow pose between redraws (round 26's 0.95% of pixels, leaf
 dapples, stands).
 
 ## Units
