@@ -293,6 +293,11 @@ its sugi it cost 0.22 [-0.52, 0.69] at `irohazaka-1986:0:0.45` (0.30M triangles,
 `0:0.97`; at the committed third (`density: .35`, half the sugi) -0.58 [-1.64, 0.14] and 0.07 [-0.80, 0.89] (0.23M and
 0.05M triangles, 14 and 8 draws), inside the noise of a frame that wandered between 13 and 20 ms that hour.
 
+The whole hero frame (`tokyo:0:0.95`, rain 1, 400 frames, the base build's nature files swapped in and out of the same
+worktree, ABAB): base 24.38 and 16.17 ms, round 27 14.06 and 13.85 ms, with 322 draws and 1.21M triangles in all four
+runs. No sugi, pine or mountain maple stands in that view; the difference is the machine's drift between runs, not the
+change. The rough leaves and the maples' colour are uniform values (no draw, triangle or texture added).
+
 By the means the sugi cost about 0.3 ms more at Nara (the hill's forest mass and the flora cedars), inside the noise
 at Irohazaka; draws are unchanged (15 at Irohazaka, 13 at Nara). A sugi is 1.5k triangles near (804 bark, 422 tuft
 cards, 280 core), 390 mid and 210 far.
