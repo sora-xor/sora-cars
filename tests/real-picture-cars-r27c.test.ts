@@ -172,3 +172,87 @@ test('third pass: cars nose into the gaps between frontage lots and stand on the
   // Nothing stands on ground steeper than FRONT_GRADE.
   assert.equal(at(FRONT_GRADE * 1.5).length, 0);
 });
+
+test('review 8: a dawn grid\'s exhaust has a ring of its own, so a drift keeps all of its smoke', async () => {
+  const { createDrivingEffects, EXHAUST, PUFF_SLOTS } = await import('../src/game/three/driving-effects');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  const before = getPicture();
+  try {
+    setPicture('real');
+    const car = (x: number, speed: number, slip: number) => ({ rearTyres: [new THREE.Vector3(x + .7, 0, -1.1), new THREE.Vector3(x - .7, 0, -1.1)],
+      heading: 0, speed, slip, braking: false, visible: true });
+    const run = (idlers: number) => {
+      const scene = new THREE.Scene(), effects = createDrivingEffects(scene);
+      const puffs = scene.children.find(child => child.name === 'Tyre smoke in world space') as THREE.Mesh;
+      effects.setPainted(false); effects.setRealSpray(true, new THREE.Color(.5, .5, .5), .5, 1, 0);
+      const cars = [car(0, 30, .3), ...Array.from({ length: idlers }, (_, i) => car(3 + i * 3, 0, 0))];
+      let t = 1;
+      for (; t < 4; t += 1 / 60) effects.update(cars, t, false, false, 0);
+      const motion = (puffs.geometry.getAttribute('motion') as THREE.BufferAttribute).array as Float32Array;
+      const births = (puffs.geometry.getAttribute('particleBirth') as THREE.BufferAttribute).array as Float32Array;
+      let smoke = 0, exhaustInSmoke = 0, exhaust = 0;
+      for (let i = 0; i < births.length; i++) {
+        const seed = motion[i * 4 + 3]!, young = t - births[i]! < 1.4;
+        if (i < PUFF_SLOTS.smoke && seed > EXHAUST.seed) exhaustInSmoke++;
+        if (i < PUFF_SLOTS.smoke && young && seed >= 0 && seed < EXHAUST.seed) smoke++;
+        if (young && seed > EXHAUST.seed) exhaust++;
+      }
+      effects.dispose();
+      return { smoke, exhaustInSmoke, exhaust };
+    };
+    const alone = run(0), grid = run(8);
+    assert.ok(alone.smoke > 30, `${alone.smoke} smoke puffs`);
+    assert.equal(grid.exhaustInSmoke, 0, 'no exhaust in the smoke ring');
+    assert.equal(grid.smoke, alone.smoke, 'the drift keeps every puff younger than 1.4 s');
+    assert.ok(grid.exhaust > 40, `${grid.exhaust} exhaust wisps`);
+  } finally { setPicture(before); }
+});
+
+test('review 7: a facing car\'s head-lamp track never spans more than HEAD_SPAN_MAX tail lengths, however far the car', async () => {
+  const { realHeadSpan, HEAD_SPAN_MAX } = await import('../src/game/three/tail-streaks');
+  assert.ok(HEAD_SPAN_MAX >= 3 && HEAD_SPAN_MAX <= 4);
+  for (const d of [30, 40, 60, 100, 200]) assert.ok(realHeadSpan(d, { headGrow: 8 }) <= HEAD_SPAN_MAX, `${d} m: ${realHeadSpan(d, { headGrow: 8 })}`);
+  assert.equal(realHeadSpan(200, { headGrow: 8 }), HEAD_SPAN_MAX);
+  assert.ok(realHeadSpan(25, { headGrow: 8 }) > 2, 'a near car\'s track still grows');
+});
+
+test('review 4: a dark car\'s pillar between the side glass and the rear screen stays body; the cabin seen through the screen is glass', async () => {
+  const { cabinThroughGlass } = await import('../src/game/three/real/car-layer');
+  // A rear three-quarter view, y up: roof (0) on rows 9-10, side glass (3) at x 0-3 and the rear screen at x 6-15 on rows
+  // 4-8, the C pillar (0) at x 4-5 between them, a headrest (0) inside the screen at x 9-11 on rows 4-6, the boot below.
+  const grid = (x: number, y: number) => {
+    if (x < 0 || x > 16 || y < 0 || y > 10) return -1;
+    if (y >= 9 || y < 4) return 0;
+    if (x >= 4 && x <= 5) return 0;
+    if (x >= 9 && x <= 11 && y <= 6) return 0;
+    return 3;
+  };
+  for (const y of [4, 5, 6, 7, 8]) for (const x of [4, 5]) assert.ok(!cabinThroughGlass(grid, x, y), `pillar (${x}, ${y})`);
+  for (const y of [4, 5, 6]) for (const x of [9, 10, 11]) assert.ok(cabinThroughGlass(grid, x, y), `headrest (${x}, ${y})`);
+  // The boot under the screen has glass above it but none beside it: body.
+  assert.ok(!cabinThroughGlass(grid, 10, 2));
+});
+
+test('review 5: by day a braking car\'s lit lens keeps its warm-white core; a dark lens is still held red', async () => {
+  const { lensHeld } = await import('../src/game/three/real/car-layer');
+  const core = lensHeld([1, .85, .6], 1, 1);
+  assert.ok(core[1] > .8 && core[2] > .55, `braking core ${core}`);
+  const washed = lensHeld([1, .8, .55], 1, 0);
+  assert.ok(washed[1] <= .21 && washed[2] <= .17, `washed lens ${washed}`);
+});
+
+test('review 6: the despeckle takes a lone crown-shadow speck, never a panel line, a door handle or a cell by a feature', async () => {
+  const { despeckled } = await import('../src/game/three/real/car-layer');
+  const flat = [0, 0, 1] as const;
+  const ring = (lums: number[], normal: readonly [number, number, number] = flat, paint = true) => lums.map(lum => ({ lum, paint, normal }));
+  // A lone dark speck on a smooth panel: taken (the nearest neighbour's colour).
+  assert.ok(despeckled(.2, flat, ring([.4, .42, .4, .41, .4, .43, .4, .44])) >= 0);
+  // A panel line: two neighbours along it as dark: left.
+  assert.equal(despeckled(.2, flat, ring([.4, .2, .4, .4, .4, .4, .21, .4])), -1);
+  // A door handle: its normal turned from the panel's: left.
+  assert.equal(despeckled(.2, [0, .5, .866], ring([.4, .4, .4, .4, .4, .4, .4, .4])), -1);
+  // Next to a feature (a lamp, the glass, a mark): left.
+  const byFeature = ring([.4, .4, .4, .4, .4, .4, .4, .4]);
+  byFeature[3] = { lum: .4, paint: false, normal: flat };
+  assert.equal(despeckled(.2, flat, byFeature), -1);
+});

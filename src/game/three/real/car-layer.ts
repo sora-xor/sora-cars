@@ -660,12 +660,54 @@ export function bodyFloorGain(level: number, night: number, options: Pick<CarsOp
   if (!(options.bodyFloor > 0) || !(level >= 0)) return 1;
   return 1 + (THREE.MathUtils.clamp(options.bodyFloor / Math.max(level, 1e-3), 1, Math.max(1, options.bodyFloorMax)) - 1) * day;
 }
-/** Round 27: the export's lens hold (cars.lensHold, mirrored for tests): a washed lens cell's display colour by day. */
-export function lensHeld(display: readonly [number, number, number], hold: number): [number, number, number] {
+/**
+ * Round 27: the export's lens hold (cars.lensHold, mirrored for tests): a washed lens cell's display colour by day. A
+ * braking car's lens is left (`braking` 1): its lit bulb's warm-white core is the lamp, not the key's wash.
+ */
+export function lensHeld(display: readonly [number, number, number], hold: number, braking = 0): [number, number, number] {
   const [r0, g, b] = display, r = Math.max(r0, .01), s = THREE.MathUtils.smoothstep;
   const amber = (1 - s(b / r, .12, .2)) * s(g / r, .42, .5) * (1 - s(g / r, .75, .85));
-  const lens = s(r0 - b, .12, .3) * (1 - s(g / r, .9, .97)) * (1 - amber) * hold;
+  const lens = s(r0 - b, .12, .3) * (1 - s(g / r, .9, .97)) * (1 - amber) * hold * (1 - THREE.MathUtils.clamp(braking, 0, 1));
   return [r0, g + (Math.min(g, r0 * .2) - g) * lens, b + (Math.min(b, r0 * .16) - b) * lens];
+}
+/**
+ * Round 27: the export's cabin test (layerFeature, mirrored for tests) on a grid of features (`at(x, y)`: -1 off the car,
+ * else its feature; y up) for a dark painted cell at (x, y): glass within 12 cells left, right and above.
+ */
+export function cabinThroughGlass(at: (x: number, y: number) => number, x: number, y: number): boolean {
+  const find = (dx: number, dy: number) => {
+    for (let i = 1; i <= 12; i++) {
+      const f = at(x + dx * i, y + dy * i);
+      if (f < 0) return false;
+      if (f === 3) return true;
+    }
+    return false;
+  };
+  return find(0, 1) && find(-1, 0) && find(1, 0);
+}
+/** Round 27 (review 6): the least cosine between a speck's normal and its neighbours' mean for the despeckle to take it. */
+export const DESPECKLE_NORMAL = .98;
+/** A despeckle neighbour: its luminance, whether it is its car's unmarked plain paint like the cell's, and its normal. */
+export interface SpeckNeighbour { readonly lum: number; readonly paint: boolean; readonly normal: readonly [number, number, number] }
+/**
+ * Round 27: the export's despeckle (layerDespeckled, mirrored for tests): the index of the neighbour whose colour a cell
+ * of luminance `lum` and normal `normal` takes, or -1 when it is left.
+ */
+export function despeckled(lum: number, normal: readonly [number, number, number], neighbours: readonly SpeckNeighbour[]): number {
+  if (neighbours.length !== 8 || neighbours.some(n => !n.paint)) return -1;
+  const around = [0, 0, 0];
+  for (const n of neighbours) for (let i = 0; i < 3; i++) around[i]! += n.normal[i]!;
+  const length = (v: readonly number[]) => Math.hypot(v[0]!, v[1]!, v[2]!);
+  if (length(normal) < .5 || length(around) < .5) return -1;
+  if ((normal[0] * around[0]! + normal[1] * around[1]! + normal[2] * around[2]!) / (length(normal) * length(around)) < DESPECKLE_NORMAL) return -1;
+  let best = -1, bestGap = Infinity, up = 0, down = 0;
+  for (const [i, n] of neighbours.entries()) {
+    if (n.lum > lum * 1.18 + .015) up++;
+    else if (n.lum < lum / 1.18 - .015) down++;
+    else continue;
+    if (Math.abs(n.lum - lum) < bestGap) { bestGap = Math.abs(n.lum - lum); best = i; }
+  }
+  return up === 8 || down === 8 ? best : -1;
 }
 /** Round 27: the street lamps' warm catch on a dark paint's line (cars.darkLine), relative to its level. */
 export const DARK_LINE_TINT = [1, .84, .6] as const;
@@ -860,29 +902,34 @@ bool layerSamePaint(vec3 a, vec3 b) {
   return dot(ca, cb) > .85 * length(ca) * length(cb);
 }
 /**
- * Round 27 (cars.despeckle): a painted cell whose same-paint neighbours (of eight; at least five, unmarked) mostly (3 in 4)
- * lie across the light from it, brighter or darker by a sixth, takes the nearest of their colours.
+ * Round 27 (cars.despeckle): a lone painted speck (a crown shadow's single sample) takes the nearest of its neighbours'
+ * colours: all eight neighbours its car's unmarked paint, no feature, the same paint, every one across the light from it
+ * (brighter or darker by a sixth), and its normal with theirs (DESPECKLE_NORMAL). A cell next to a feature, on a panel
+ * line (two of its neighbours as dark), or at a change of normal (a door handle, a crease) is left (despeckled(),
+ * mirrored for tests).
  */
 vec3 layerDespeckled(ivec2 cell, int id, vec3 display) {
   float l = layerLum(display);
-  int n = 0, up = 0, down = 0;
-  vec3 upBest = display, downBest = display;
+  int up = 0, down = 0;
+  vec3 upBest = display, downBest = display, around = vec3(0.);
   float upGap = 1e9, downGap = 1e9;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     if (x == 0 && y == 0) continue;
     ivec2 c = artClamp(cell + ivec2(x, y));
-    if (artCarId(c) != id || artCarKind(c) != 1 || artCarFeature(c) != 0) continue;
+    if (artCarId(c) != id || artCarKind(c) != 1 || artCarFeature(c) != 0) return display;
     vec4 m = texelFetch(marks, c, 0);
-    if (m.r > .5 || m.g > .3 || m.b > .5) continue;
+    if (m.r > .5 || m.g > .3 || m.b > .5) return display;
     vec3 d = texelFetch(image, c, 0).rgb;
-    if (!layerSamePaint(d, display)) continue;
+    if (!layerSamePaint(d, display)) return display;
+    around += texelFetch(normals, c, 0).xyz;
     float k = layerLum(d);
-    n++;
     if (k > l * 1.18 + .015) { up++; if (k - l < upGap) { upGap = k - l; upBest = d; } }
     else if (k < l / 1.18 - .015) { down++; if (l - k < downGap) { downGap = l - k; downBest = d; } }
   }
-  if (n >= 5 && up * 4 >= n * 3) return upBest;
-  if (n >= 5 && down * 4 >= n * 3) return downBest;
+  vec3 own = texelFetch(normals, cell, 0).xyz;
+  if (dot(own, own) < .25 || dot(around, around) < .25 || dot(normalize(own), normalize(around)) < ${DESPECKLE_NORMAL}) return display;
+  if (up == 8) return upBest;
+  if (down == 8) return downBest;
   return display;
 }
 float layerCarDepthOf(int id) {
@@ -909,14 +956,22 @@ float glassDepth(ivec2 cell, int id) {
   return best;
 }
 /**
- * Round 27: the car feature the export treats a cell as. A dark body cell with the car's cabin glass (feature 3) both
- * left and right of it in its row within a few cells is the cabin seen through the rear screen (the seats, the
- * headrests, the driver: forward of the cabin box the mask reads), so it takes the glass's tone, sky and beads; by day it
- * stood as a dark hole in the screen's reflection, at night the pale body's lift lit it.
+ * Round 27: the car feature the export treats a cell as. A dark body cell with the car's cabin glass (feature 3) left,
+ * right and above it within a few cells is the cabin seen through the rear screen (the seats, the headrests, the driver:
+ * forward of the cabin box the mask reads), so it takes the glass's tone, sky and beads; by day it stood as a dark hole
+ * in the screen's reflection, at night the pale body's lift lit it. A pillar between the side glass and the screen has
+ * the roof above it, not glass: it stays the body (cabinThroughGlass, mirrored for tests).
  */
 int layerFeature(ivec2 cell, int id, int kind, vec3 display) {
   int feature = artCarFeature(cell);
   if (feature != 0 || kind != 1 || dot(display, vec3(.2126, .7152, .0722)) >= .25) return feature;
+  bool above = false;
+  for (int i = 1; i <= 12; i++) {
+    ivec2 c = cell + ivec2(0, i);
+    if (artCarId(c) != id) break;
+    if (artCarFeature(c) == 3) { above = true; break; }
+  }
+  if (!above) return feature;
   bool left = false, right = false;
   for (int i = 1; i <= 12; i++) {
     ivec2 c = cell - ivec2(i, 0);
@@ -946,11 +1001,13 @@ void layerMain() {
     if (own.r <= .5 && own.g <= .3 && own.b <= .5) { display = layerDespeckled(cell, id, display); radiance = layerRadiance(display); }
   }
   if (id > 0 && layerLensHold > 0. && artCarFeature(cell) == 1) {
-    // Round 27 (cars.lensHold): by day the lens keeps its red where the key washed it toward orange-white.
+    // Round 27 (cars.lensHold): by day the lens keeps its red where the key washed it toward orange-white; a braking
+    // car's lit lens is left (its bulb's warm-white core is the lamp's).
     float r = max(display.r, .01);
     float amber = (1. - smoothstep(.12, .2, display.b / r)) * smoothstep(.42, .5, display.g / r) * (1. - smoothstep(.75, .85, display.g / r));
     float lens = smoothstep(.12, .3, display.r - display.b) * (1. - smoothstep(.9, .97, display.g / r)) * (1. - amber);
-    display = mix(display, vec3(display.r, min(display.g, display.r * .2), min(display.b, display.r * .16)), lens * layerLensHold);
+    display = mix(display, vec3(display.r, min(display.g, display.r * .2), min(display.b, display.r * .16)),
+      lens * layerLensHold * (1. - clamp(layerBrake(id), 0., 1.)));
     radiance = layerRadiance(display);
   }
   // Round 27: a glass cell over what lies beyond the car (kind 2: a street figure, another car's far side) never takes
