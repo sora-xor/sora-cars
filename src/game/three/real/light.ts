@@ -4,6 +4,7 @@ import { realLight } from './light-state';
 import { realLightFrame, realRoadWetness, whiteBalance, type RealLightFrame, type RealLightInput, type Rgb } from './light-moods';
 import { RealSky, SUN_CAP } from './light-sky';
 import { RealHalos } from './light-halos';
+import { CONE_SIGMA, RealLampCones } from './light-cones';
 import { RAIN_LIGHTS, RealRain, type RainLight } from './rain';
 import { RealStars } from './light-stars';
 import { StaticShadowCasters } from './light-casters';
@@ -53,6 +54,8 @@ export const lightOptions = realOptions('light', {
   exposure: 1, lamps: 1, shops: 1, windows: 1, fog: 1, fill: 1, environment: 1,
   /** Lamp halos and cores in wet air (real/light-halos.ts), 0 off. */
   halos: 1,
+  /** The lit wet air in each street lamp's cone (real/light-cones.ts), its scattering a multiple of CONE_SIGMA; 0 off. */
+  cones: 1,
   /** 0 neutral white balance (WYSIWYG through any tone map), 1 the mood's photographic white balance. */
   whiteBalance: 0,
   /** 1: every lamp pool and shop spill drawn by the analytic street-pools field; 0: as three.js spot lights (A/B, cost). */
@@ -234,6 +237,7 @@ export function realPatchHolders(): number { return patchHolders; }
 export class RealLighting {
   readonly sky: RealSky;
   readonly halos = new RealHalos();
+  readonly cones = new RealLampCones();
   readonly rain = new RealRain();
   readonly stars = new RealStars();
   /** The scene's fog while the real rig draws: haze and ground mist (real/light-fog.ts). */
@@ -266,7 +270,7 @@ export class RealLighting {
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
     this.sky = new RealSky(renderer);
-    scene.add(this.halos.mesh, this.rain.mesh, this.stars.mesh);
+    scene.add(this.halos.mesh, this.cones.mesh, this.rain.mesh, this.stars.mesh);
     // With the visible sky (layer 1: the race camera's, not the reflection probe's).
     this.stars.mesh.layers.set(1);
     if (isRealPicture()) this.holdPatches();
@@ -294,7 +298,7 @@ export class RealLighting {
 
   apply(input: RealLightApply, targets: RealLightTargets): void {
     const o = lightOptions;
-    this.halos.mesh.visible = false;
+    this.halos.mesh.visible = false; this.cones.mesh.visible = false;
     this.rainLightCount = 0;
     if (!(o.rig > 0)) return;
     const { scene, keyLight, fill, fog } = targets;
@@ -413,6 +417,12 @@ export class RealLighting {
     if (targets.camera instanceof THREE.PerspectiveCamera) this.halos.setResolution(input.height, targets.camera.fov);
     if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lampIntensity,
       frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon, undefined, this.air.mist > 0 && scene.fog === this.air ? -this.air.far : 0);
+    // The wet air lit in each lamp's cone: as the halos, the mood's wet air (its halo share) scatters it.
+    this.cones.mesh.visible = this.halos.mesh.visible && o.cones > 0;
+    if (this.cones.mesh.visible) this.cones.update(targets.lampHeads, this.scratch, lampIntensity, CONE_SIGMA * o.cones * frame.lampHalo,
+      cone > 0 ? cone : Math.PI / 3, cone > 0 ? -Math.min(streetLampProfile.value.x, 0) : 0,
+      (streetLampProfile.value.z + streetLampProfile.value.w) / 2, frame.fogDensity * o.fog,
+      this.air.mist > 0 && scene.fog === this.air ? -this.air.far : 0);
 
     // The lights the rain catches: the nearest lamp lenses, the head lamps' beams, the shop fronts, then the farther
     // lamps. The first LIGHT_BOXES also get drops of their own (rain.ts): the drizzle in the nearest lamps' light, the
@@ -534,7 +544,8 @@ export class RealLighting {
    */
   release(scene: THREE.Scene, hdr: THREE.Texture | null, paintedSky: { setEnabled(enabled: boolean): void }): void {
     this.casters.release(); this.skyView.release(); realFogUniforms.soraFogToward.value.w = 0;
-    this.halos.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false; this.frame = null;
+    this.halos.mesh.visible = false; this.cones.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false;
+    this.frame = null;
     streetLampProfile.value.x = 0;
     this.worldSky.background = this.worldSky.environment = null;
     if (this.farLamps) { this.farLamps.visible = true; this.farLamps = null; }
@@ -556,7 +567,7 @@ export class RealLighting {
   }
 
   dispose(): void {
-    this.casters.release(); this.skyView.release(); this.sky.dispose(); this.halos.dispose(); this.rain.dispose(); this.stars.dispose();
+    this.casters.release(); this.skyView.release(); this.sky.dispose(); this.halos.dispose(); this.cones.dispose(); this.rain.dispose(); this.stars.dispose();
     if (this.holdsPatches) {
       this.holdsPatches = false;
       if (--patchHolders === 0) { uninstallRealFog(); uninstallSkyView(); }

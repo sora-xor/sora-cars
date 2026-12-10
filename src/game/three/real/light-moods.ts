@@ -322,8 +322,10 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
     cloud: 1, rain: 1, alto: 0, cirrus: 0, key: 0.0, fill: 0.018, fillSky: [0.55, 0.62, 0.8], fillGround: [0.36, 0.34, 0.33],
     // The deck: a dark blue-grey ceiling in banks over black rooflines, lifting into the city's lit haze at the horizon
     // (the target's sky samples (21, 28, 37) between banks, (38, 46, 59) on them and (41, 48, 59) over the far blocks:
-    // through the pipeline about .029/.048/.052 red); it also feeds the environment, the facades' sky light.
-    skyGain: 0, overcast: [0.046, 0.054, 0.076], cityGlow: [0.018, 0.021, 0.025],
+    // through the pipeline about .029/.048/.052 red); it also feeds the environment, the facades' sky light. Round 27:
+    // a violet-blue deck lit from below in a warmer, pinker glow (the mock-ups' rainy nights; the grey deck read as a
+    // black sky on the sheets), the hero's zenith sRGB (31, 34, 39) to (39, 35, 46), over the far blocks (52, 48, 68).
+    skyGain: 0, overcast: [0.04, 0.05, 0.092], cityGlow: [0.032, 0.022, 0.03],
     // The air brought forward: about 80%, 57%, 19% through 50, 100, 200 m of street in the rain (haze x1.5, mist x1.6).
     fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 420, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     // The street is lit by its rooms, fronts and signs, the lamps its accents (m1b): more upper rooms lit (CITY's real
