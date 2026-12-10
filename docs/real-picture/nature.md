@@ -514,6 +514,94 @@ triangles before, 1.19M after, most likely the pond edges' review fix planting f
 `tokyo:1:0.3` 22.2/22.4, 22.2/22.5, 21.7/22.2, 25.1/23.7 (522 draws before, 518 after, 1.24M and 1.23M triangles).
 The machine drifted by more than any change; neither frame shows a cost that can be told from it.
 
+## Round 27, fifth pass
+
+Sheets in `output/r27/nature/p5/` (BEFORE is the integrate tip 26652bf with pass 4, on its own server).
+
+*The warm-up.* FRAME's compile log (`scratchpad/tools/compilelog.mjs`: two laps a course, dry and in the rain, every
+program created inside a draw after GO) finds none after GO on Irohazaka, Nara, Aizu and Kyoto (`p5/compile/*.json`,
+`log` empty). The whole fallen leaves (`r27-fallen-leaves`), the leaves in the air (`r27-air-leaves`) and the bark with
+its twig rule (`r26-street-bark-v7`) are among the programs compiled in the countdown on all four. The leaves' and the
+air's meshes are made when a course with fallen leaves is set and are in the scene, drawn with no instances, when the
+warm-up runs (`compileAsync` walks hidden objects as well); the kerb weeds and the moat's oaks and maples use the ground
+cover's and the street trees' programs, already warmed.
+
+*The open carriageway* (`nature-leaves.ts`). Between the drifts the asphalt had about half the leaves of the
+paintings. The scatter now tries 30 places a station (was 14), heaps them by a 2-D value noise (1.1 m along, .9 m across,
+`leafHeap`), so they lie in small clusters rather than even noise, and strews more under a wood on either side (half as
+many again under two). For a few metres downwind of each drift (`TAIL_LAG` 3 m behind it in travel) a tail of up to ten
+leaves blows out across the lane. A third of the scattered and tail leaves are larger, up to half as large again
+(`LARGE_SHARE` .3, `LARGE_MOST` 1.5: the paintings exaggerate, not 2-3 times). The wheel tracks keep 7% of the lane's
+leaves (the dip was to 15%). Per metre of open road (`tests/real-picture-nature-leaves.test.ts`): 9.5 to 19.7 leaves
+on a 3.6 m one-way road, 10.0 to 21.3 on a two-way; 27.7 under a wood; the leaves' cluster index (variance over mean
+of a metre's count) 1.0 to 1.86; the most in a chunk at a 12 m hairpin 1975 of 2400 slots (`LEAF_PER_CHUNK` 2100 to
+2400). Near the car the road is clearly strewn in heaps of whole leaves; beyond about 15 m the LOD keep share still thins
+them, and the far half of Irohazaka 0:0.45 stays sparser than the mock-up.
+
+*Leaves in the air* (`nature-air.ts`, one instanced draw of up to 218 leaves). Falling: in 3 m cells from 4 m behind
+the player to 32 m ahead, up to ten leaves a cell, each a deterministic function of the cell, its slot and an 11 s
+round, kept by the crowns over the cell (a wood .5 a side, else .3) and the stretch's fall; it starts 2.5-7.5 m up,
+sways, drifts and tumbles about its own axis, lit by the key (MeshStandard, both faces, the underside a little
+brighter), and rests flat on the road for .7 s, shrinking, or stops at the verge. None within 1.8 m of the camera, fading
+in to twice that (the cabin camera's face stays clear). Thrown: a car from 10 m behind the player to 30 m ahead (its speed from its progress over time, so time-based) above
+15 m/s with its outer wheels on a drift deep enough (`leafFall * leafDrift` at least .36) throws three leaves every .12 s
+up and back on a dragged arc; they settle within 1.9 s. It reads only the cars' progress and lateral offset; nothing
+is allocated per frame (the pose of a cell is cached when it enters the window). The falling leaves are subtle at the
+chase camera: about 50 in the air, a dozen or so specks visible at 1080p (0.12% of pixels in an air-only diff). The swirl
+is a small puff behind the wheel, visible in the diff and as two or three tumbling leaves in the frame
+(`p5/sheet-9-swirl-and-diff.png`); kept, as it does not read as noise.
+
+*Twigs* (FRAME's trace of the "dashed line" in Irohazaka's sky). A limb thinner than a world pixel broke into crawling
+dashes as the overhead cables did. Each bark vertex now carries its tube's radius and polygon (`natureBarkRadius`);
+under a pixel across at its depth it grows along its normal to one pixel (`barkThin.pixels`, `twigPixels`), and under a
+fifth of a pixel as modelled it narrows to nothing over the next tenth (`barkThin.cut`), so a far tree's finest tips go
+and no crown of them turns to a dark mat. The sugi's side branches at Irohazaka 0:0.5 are unbroken lines frame to frame
+where they were dots that changed every frame (`p5/sheet-twigs-strip-off-on.png`, crowns hidden). The few horizontal
+dashes still at that frame's top left are not bark: hiding the bark leaves them, hiding the conifer crowns takes the
+black ones and the mountain crowns the red one (`p5/twigs/`); they are crown cards seen nearly edge-on.
+
+*Kyoto's pavements.* The town streets (`nikko`, `town`, `office` districts) keep Kanda's kerb row in the real picture
+(`REAL_KERB_ROWS`, `realKerbRow`): a young zelkova every 16 m in a planting strip of clipped azalea and box, where
+Shijō and Gion were bare paving (0:0.262). The canal side at 0.5:0.453 is unchanged: the canal's wall stands at the
+rail, so neither the second maple row (over the water) nor a tree on the bank 1.4 m out is clear to plant; the box
+hedges along the pipe rails and the moss in the walls' joints were not done.
+
+*Moving strips* (the share of road pixels going up then down by more than 24 over three frames, `pops.mjs`, 0.46 m a
+frame): Irohazaka 0:0.45 8.9% before, 9.6% after; Nara 0:0.5 8.0%, 8.7%; no pops. The measure rose by 0.7 points at
+both with the doubled near leaves and the leaves in the air.
+
+*Cost* (1080p, 600 frames, median paired GPU ms [95% bootstrap]; this machine's noise is wide):
+
+| change | scene | a-b | null |
+|---|---|---|---|
+| leaves in the air against none | `irohazaka-1986:0:0.45` | -0.22 [-4.88, 5.13] | -0.43 |
+| leaves in the air against none | `nara-1986:0:0.5` | 0.32 [-1.71, 2.13] | 0.26 |
+| whole leaves against the squares, pass 5 / base | `irohazaka-1986:0:0.45` | 0.39 / -0.66 | -0.43 / -0.31 |
+| whole leaves against the squares, pass 5 / base | `nara-1986:0:0.5` | 0.58 / -0.03 | 0.26 / 0.35 |
+| twigs a pixel across against as modelled | `irohazaka-1986:0:0.45` | -0.43 [-4.95, 5.10] | -0.43 |
+| all the leaves against the ladder's half | `irohazaka-1986:0:0.45` / `nara-1986:0:0.5` | 0.04 / 0.40 | -0.43 / 0.26 |
+
+By the medians the denser scatter adds some 0.6 ms at Nara and 1 ms at Irohazaka over pass 4's leaves, which the noise
+cannot bound; the air adds nothing measurable (one draw, at most 218 instances); the twig rule nothing. The ladder's
+leaf step (rungs 2 and below: `LEAF_RUNG_SHARE` halves both the road's whole leaves and the leaves in the air) covers
+them.
+
+The leaves in the air are drawn whole every frame (all 218 slots, the empty ones folded to a point, as the road's
+leaves are), so a frame's triangles do not depend on the clock: the switch proof compares a fresh world's triangles
+with a rebuilt one's drawn at another moment, and their varying count would have differed there.
+
+*Whole frames*, the pass-4 base (26652bf) against this pass, run base, pass 5, base, pass 5 (600 frames each, median
+GPU ms of the two halves): the hero `tokyo:0:0.95` in the rain 16.15/14.91, 15.39/15.01, 14.93/15.67, 15.18/15.17
+(352 draws and 1.22M triangles both); `irohazaka-1986:0:0.45` 17.86/17.76, 16.93/17.54, 21.19/20.23, 26.10/26.70
+(the machine drifted upward through the four; 499 draws before, 501 after; 5.05M and 5.07M triangles);
+`kyoto-1986:0:0.262` 15.12/15.05, 14.80/14.85, 14.54/14.44, 14.85/14.65 (282 draws both; 0.99M and 1.01M triangles,
+the kerb row's trees and planters).
+
+*Switch proof*: at `tokyo:0:0.95` it passes. At `irohazaka-1986:0:0.3` it fails with 18 violations, every one a
+rebuilt or switched real world drawing one call and 12 triangles fewer than the fresh load; the pass-4 base (26652bf)
+fails the same way with the same script (`p5/switch-base/`), so it is not this pass's; switched worlds equal rebuilt
+ones (0% of pixels over 12).
+
 ## Switching picture
 
 The world is made for one picture family: the real picture chooses its trees, flora, water and passes as the world is
@@ -536,7 +624,8 @@ the city wall's and far lights' uniforms, none of them nature's).
 `floor`, `litterTone`, `litterColour`, `blossomLamp`, `blossomFill`, `blossomAlbedo`, `blossomSpill`, `blossomRose`, `spill`, `spillInside`,
 `floraLamps`, `leafColour`, `crownShade`, `cardEdge`; round 27: `mapleColour`, `floorFresh`, `streetAutumn`, `farAutumn`,
 `farCedar`; pass 3: `streetUnderLight`, `farBroad`; pass 4: `roadLeaves` (the share of the whole fallen leaves; 0 brings
-back the city's squares), `roadLeafTone`.
+back the city's squares), `roadLeafTone`; pass 5: `airLeaves` (the share of the leaves in the air, falling and thrown;
+0 none), `twigPixels` (the narrowest a limb is drawn, in world pixels; 0 every limb as modelled).
 
 ## Cost
 
@@ -612,4 +701,5 @@ cards, 280 core), 390 mid and 210 far.
 `tests/real-picture-nature-flowering.test.ts`, `tests/real-picture-nature-litter.test.ts`,
 `tests/real-picture-nature-forest.test.ts`, `tests/real-picture-nature-ground.test.ts`, `tests/real-picture-nature-pond.test.ts`,
 `tests/real-picture-nature-farland.test.ts`, `tests/real-picture-nature-ready.test.ts`; round 27 pass 4:
-`real/nature-leaves.ts`, `tests/real-picture-nature-leaves.test.ts`.
+`real/nature-leaves.ts`, `tests/real-picture-nature-leaves.test.ts`; pass 5: `real/nature-air.ts`,
+`tests/real-picture-nature-air.test.ts`.
