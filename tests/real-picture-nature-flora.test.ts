@@ -68,7 +68,8 @@ test('real picture: the period city\'s maples and cedars are the photographed tr
     const height = mesh.boundingBox!.max.y - mesh.boundingBox!.min.y;
     // A maple's crown (every colour variant's) tops out at the painted 6.5 m tree's height, its leaves 3.8 m deep or more.
     if (/maple crown/.test(mesh.name)) assert.ok(height > 3.8 && height < 7.5 && mesh.boundingBox!.max.y > 5.9 && mesh.boundingBox!.max.y < 7.5, `maple ${height}, top ${mesh.boundingBox!.max.y}`);
-    if (/sugi crown/.test(mesh.name)) assert.ok(height > 18 && height < 26, `sugi ${height}`);
+    // A cedar tops out at 20-26 m, its crown over the upper two thirds of the trunk (round 27: a bare lower trunk).
+    if (/sugi crown/.test(mesh.name)) assert.ok(height > 12 && mesh.boundingBox!.max.y > 20 && mesh.boundingBox!.max.y < 26, `sugi ${height}, top ${mesh.boundingBox!.max.y}`);
   }
   // A crimson maple turns its photographs redder than a gold one (instance colour on the crown).
   const maples = trees.filter(mesh => mesh.name === 'Period flora r26 maple crown');

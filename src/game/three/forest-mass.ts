@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { cityGroundLights } from './period-city/materials';
 import { isRealPicture } from './graphics';
-import { natureMaterials, realForestTemplates } from './real/nature-trees';
+import { realForestTemplates } from './real/nature-trees';
 
 /**
  * Graphics round 25 (forest): the wooded roads' forest, massed. The cutscene paintings of Hakone, Nikko and Irohazaka
@@ -417,7 +417,7 @@ export class ForestMass {
     // Round 26: the real picture plants photographed trees (real/nature-trees.ts): mizunara oak, sugi and, in autumn,
     // maples, each three levels of bark and leaf-cluster cards, the bark drawn with its crown's instance matrices.
     const real = isRealPicture() ? realForestTemplates() : null;
-    const material = real ? natureMaterials('mountain').foliage : forestMaterial();
+    const material = real ? null : forestMaterial();
     // Broadleaf near, broadleaf far, sugi near, sugi far.
     // Three levels of detail each: the close crowns' outlines stay round where a lump is a dozen art cells across.
     const geometries = real ? real.map(t => t.leaves) : [broadleaf(2), broadleaf(1), broadleaf(0), sugi(16, 9), sugi(11, 8), sugi(6, 5)];
@@ -426,7 +426,7 @@ export class ForestMass {
       const lamp = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.DynamicDrawUsage);
       geometry.setAttribute('forestTint', tint); geometry.setAttribute('forestLamp', lamp);
       this.tints.push(tint); this.lamps.push(lamp);
-      const mesh = new THREE.InstancedMesh(geometry, material, CAPACITY);
+      const mesh = new THREE.InstancedMesh(geometry, real ? real[i]!.materials.foliage : material!, CAPACITY);
       mesh.name = `Forest mass ${['broadleaf close', 'broadleaf near', 'broadleaf far', 'sugi close', 'sugi near', 'sugi far', 'maple close', 'maple near', 'maple far'][i]}`;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       // Culled tree by tree along the road; no shadow of their own (the crowns' grey carries their shade).
@@ -434,7 +434,7 @@ export class ForestMass {
       mesh.count = 0;
       this.group.add(mesh);
       if (real) {
-        const { bark: barkMaterial, depth } = natureMaterials('mountain');
+        const { bark: barkMaterial, depth } = real[i]!.materials;
         mesh.customDepthMaterial = depth;
         const bark = new THREE.InstancedMesh(real[i]!.bark, barkMaterial, CAPACITY);
         bark.instanceMatrix = mesh.instanceMatrix;

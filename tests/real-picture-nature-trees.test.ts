@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { buildStreetTree, createRealStreetTree, natureMaterials, natureOptions, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, treeVariants, updateRealNature } from '../src/game/three/real/nature-trees';
+import { buildStreetTree, CONIFER, createRealStreetTree, natureAtlasOf, natureMaterials, natureOptions, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, treeVariants, updateRealNature } from '../src/game/three/real/nature-trees';
 import { setPicture } from '../src/game/three/graphics';
 import { realLeafCarpet } from '../src/game/three/real/nature-terrain';
 
@@ -184,24 +184,41 @@ test('trees: a maple is mostly its own colour, its variants differ, darker insid
   assert.deepEqual(dominant, [0, 1, 2], 'crimson, scarlet and orange trees');
 });
 
-test('trees: a sugi crown has an opaque core of dense needles inside its sprays (critique 2 C5)', () => {
+test('trees: a sugi is a full cone of drooping tufts round a dense core, solid against the sky at every level (round 27)', () => {
+  assert.equal(natureAtlasOf('sugi'), 'conifer', 'its tufts and core are the conifer atlas\'s');
+  const [u0, v0, u1, v1] = CONIFER.sugiPatch;
+  const inPatch = (u: number, v: number) => u >= u0 - 1e-4 && u <= u1 + 1e-4 && v >= v0 - 1e-4 && v <= v1 + 1e-4;
   for (const level of [0, 1, 2] as const) {
     const { leaves } = buildStreetTree('sugi', 7, level), uv = leaves.getAttribute('uv'), position = leaves.getAttribute('position');
-    const inWindow = (i: number) => Math.abs(uv.getX(i) - .5569) <= .003 && Math.abs(uv.getY(i) - .9119) <= .003;
-    const core: { y: number; r: number }[] = [];
-    for (let i = 0; i < uv.count; i++) if (inWindow(i)) core.push({ y: position.getY(i), r: Math.hypot(position.getX(i), position.getZ(i)) });
-    assert.ok(core.length >= [74, 32, 22][level]!, `level ${level}: ${core.length} core vertices`);
-    // Inside the inner sprays (the whorls reach 2.95 m at the crown's foot, the inner sprays 45% of that), well short of them.
-    const widest = Math.max(...core.map(v => v.r));
-    assert.ok(widest < 1.3, `core ${widest.toFixed(2)} m wide`);
-    // Drawn in to a point at its foot (no flat underside below the lowest sprays) and clear of the crown's lowest whorls.
-    const lowest = Math.min(...core.map(v => v.y)), foot = core.filter(v => v.y < lowest + 1.2);
-    assert.ok(foot.every(v => v.r < .6), `foot ${Math.max(...foot.map(v => v.r)).toFixed(2)} m wide`);
-    assert.ok(lowest > 8, `core from ${lowest.toFixed(1)} m (the crown from 6-7.2 m)`);
-    // Last in the index (drawn behind the sprays in front of it), from userData.coreFrom.
     const index = leaves.getIndex()!, from = leaves.userData.coreFrom as number;
-    assert.ok(from > 0 && from < index.count);
-    for (let k = from; k < index.count; k++) assert.ok(inWindow(index.getX(k)), `index ${k} is not the core's`);
+    assert.ok(from > 0 && from < index.count, 'the core is last in the index');
+    const core = new Set<number>();
+    for (let k = from; k < index.count; k++) core.add(index.getX(k));
+    for (const i of core) assert.ok(inPatch(uv.getX(i), uv.getY(i)), `level ${level}: core vertex ${i} is not on the dense patch`);
+    // The tufts' reach by height: a cone, widest low and drawn in to the spire, at least 2.2 m out at its widest.
+    const tufts: { y: number; r: number }[] = [];
+    for (let i = 0; i < position.count; i++) if (!core.has(i)) tufts.push({ y: position.getY(i), r: Math.hypot(position.getX(i), position.getZ(i)) });
+    const low = Math.min(...tufts.map(v => v.y)), high = Math.max(...tufts.map(v => v.y));
+    const reach = (a: number, b: number) => Math.max(...tufts.filter(v => v.y >= low + a * (high - low) && v.y < low + b * (high - low)).map(v => v.r));
+    const [bottom, middle, top] = [reach(0, .33), reach(.33, .66), reach(.66, 1)];
+    assert.ok(bottom >= 2.2 && bottom > middle && middle > top * 1.3, `level ${level}: reach ${bottom.toFixed(2)} / ${middle.toFixed(2)} / ${top.toFixed(2)} m`);
+    // Solid against the sky: a level sightline through the crown from a quarter to three quarters of the way up, from any
+    // side, meets the core (no pole showing between strips of sprays), and the core is wide at mid crown.
+    const coreOnly = leaves.clone(); coreOnly.setDrawRange(from, Infinity);
+    const mesh = new THREE.Mesh(coreOnly, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    const ray = new THREE.Raycaster(), origin = new THREE.Vector3(), toward = new THREE.Vector3();
+    let widestAtMiddle = 0;
+    for (const f of [.25, .35, .45, .6, .75]) for (let a = 0; a < 16; a++) {
+      const angle = a / 16 * Math.PI * 2, y = low + f * (high - low);
+      origin.set(Math.cos(angle) * 12, y, Math.sin(angle) * 12); toward.set(-Math.cos(angle), 0, -Math.sin(angle));
+      ray.set(origin, toward); ray.far = 12;
+      const hit = ray.intersectObject(mesh)[0];
+      assert.ok(hit, `level ${level}: a sightline at ${(f * 100).toFixed(0)}% of the crown, ${(angle * 180 / Math.PI).toFixed(0)} deg, misses the core`);
+      if (f === .45) widestAtMiddle = Math.max(widestAtMiddle, 12 - hit.distance);
+    }
+    // The tufts' cards reach a card's width past their branch tips; the core stands under the branches' inner half.
+    const there = reach(.4, .5);
+    assert.ok(widestAtMiddle > .28 * there, `level ${level}: core ${widestAtMiddle.toFixed(2)} m against the tufts' ${there.toFixed(2)} m`);
   }
 });
 
