@@ -197,14 +197,16 @@ export class PondEdges {
   }
 
   /**
-   * Once a frame: every 15th, if the city's water meshes changed (a cell built or dropped), plants their edges anew
-   * (the edges are found across cells, so a seam between two cells' water takes nothing once both are in).
+   * Once a frame: every 15th, if the city's water meshes shown changed (a cell built, dropped, shown or hidden), plants
+   * their edges anew (the edges are found across cells, so a seam between two cells' water takes nothing once both are
+   * in). Only shown water counts (sixth pass, FRAME's trace): a world rebuilt on a running page keeps the cells it
+   * streamed earlier, hidden, and planting their edges too drew 11,304 more triangles than a fresh world at tokyo:1:0.6.
    */
   update(): void {
     const site = this.site;
     if (!site || ++site.frame % 15) return;
     signatureWater = site.water; signatureSum = 0;
-    site.root.traverse(signatureVisit);
+    site.root.traverseVisible(signatureVisit);
     signatureWater = null;
     if (signatureSum === site.signature) return;
     site.signature = signatureSum;
@@ -244,11 +246,11 @@ export class PondEdges {
   }
 }
 
-/** The water triangles (world positions) of every mesh under `root` drawn with `water`. */
+/** The water triangles (world positions) of every shown mesh under `root` drawn with `water` (a hidden cell's are not). */
 export function waterTriangles(root: THREE.Object3D, water: THREE.Material): Float32Array {
   const out: number[] = [], v = new THREE.Vector3();
   root.updateMatrixWorld(true);
-  root.traverse(object => {
+  root.traverseVisible(object => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !mesh.geometry) return;
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
