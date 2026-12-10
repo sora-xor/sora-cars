@@ -7,7 +7,8 @@ import type { CarLayer as CarLayerContract, CarLayerModule, CarLayerOutput as Ca
 import { CarContactShadows } from './car-shadows';
 import { realFrame, realLight, type RealEmitter } from './frame';
 import { realLight as realLightState } from './light-state';
-import { DETAIL_VIEW } from '../detail-levels';
+import { DETAIL_VIEW, detailLevels } from '../detail-levels';
+import { isRealPicture } from '../graphics';
 import { periodCityAttachments } from '../period-city/attachments';
 import { censusOf } from './scene-census';
 import { realOptions } from './options';
@@ -304,6 +305,8 @@ export const CARS_DEFAULTS = {
    * the tail's old .013 left the night mist invisible on the wet road, output/r27/cars/pass2/spray).
    */
   sprayLamp: 6,
+  /** Round 27 (third pass): two-sided transparent lamp covers in one pass (singlePassCover; 0 three's two passes). */
+  coverSingle: 1,
   /** Round 27: the wet spray as one continuous plume behind each rear tyre (driving-effects.ts PLUME; 0 the puffs). */
   plume: 1,
   /**
@@ -629,6 +632,41 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
   carRearPlate: 1,
   sceneSamples: 4,
 };
+
+/** Round 27 (CARS): the real picture's tyre shadow draws its geometry's coarsest detail level; the full range after. */
+export function coarseTyreShadow(mesh: THREE.Mesh): void {
+  const before = mesh.onBeforeShadow, after = mesh.onAfterShadow;
+  mesh.onBeforeShadow = function (renderer, object, camera, shadowCamera, geometry, material, group) {
+    before.call(this, renderer, object, camera, shadowCamera, geometry, material, group);
+    const levels = detailLevels(geometry);
+    if (!isRealPicture() || !levels || levels.length < 2) return;
+    const coarse = levels[levels.length - 1]!;
+    geometry.drawRange.start = coarse.start; geometry.drawRange.count = coarse.count;
+  };
+  mesh.onAfterShadow = function (renderer, object, camera, shadowCamera, geometry, material, group) {
+    const full = detailLevels(geometry)?.[0];
+    if (full && isRealPicture()) { geometry.drawRange.start = full.start; geometry.drawRange.count = full.count; }
+    after.call(this, renderer, object, camera, shadowCamera, geometry, material, group);
+  };
+}
+
+/**
+ * Round 27 (cars.coverSingle, third pass): a two-sided transparent lamp cover draws in one pass in the real picture (three
+ * draws such a material twice, back faces then front, each with its program's setup: the car layer's draw count). Set
+ * per draw, so the other pictures keep their two passes.
+ */
+const coversHooked = new WeakSet<THREE.Mesh>();
+export function singlePassCover(mesh: THREE.Mesh): void {
+  const material = mesh.material as THREE.Material;
+  if (coversHooked.has(mesh) || Array.isArray(mesh.material) || !material || !material.transparent || material.side !== THREE.DoubleSide
+    || !/LampCover/.test(material.name)) return;
+  coversHooked.add(mesh);
+  const before = mesh.onBeforeRender;
+  mesh.onBeforeRender = function (renderer, scene, camera, geometry, drawn, group) {
+    before.call(this, renderer, scene, camera, geometry, drawn, group);
+    drawn.forceSinglePass = isRealPicture() && carsOptions.coverSingle > 0;
+  };
+}
 
 /** GLSL for the export stage: the finished cell back to scene-linear HDR, lamps given real radiance (exported for tests). */
 /**
@@ -1409,6 +1447,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     parts = [];
     for (const mover of [...movers, ...parkedMovers]) mover.traverse(object => {
       if ((object as THREE.Mesh).isMesh && !ALWAYS_DRAWN.test(object.name)) parts.push({ mesh: object as THREE.Mesh, mover });
+      if ((object as THREE.Mesh).isMesh) singlePassCover(object as THREE.Mesh);
     });
   }
   /** Hide the movers' parts smaller than `cells` art cells (radius) seen by `camera`; pushes them to `hidden`. */

@@ -322,3 +322,41 @@ test('item 3: an approaching figure\'s whole-texel size never jumps a level in o
   // Most of the way the figure stands at a level's size exactly (a texel to a cell).
   assert.ok(WHOLE_BLEND <= .2 && held > 300, `${held} steps at a level's size`);
 });
+
+test('item 4: in the real picture a lamp cover draws in one pass and a tyre\'s sun shadow from its coarsest level; the old pictures as before', async () => {
+  const { coarseTyreShadow, singlePassCover } = await import('../src/game/three/real/car-layer');
+  const { addDetailLevels, detailLevels } = await import('../src/game/three/detail-levels');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  const before = getPicture();
+  try {
+    const cover = new THREE.MeshPhysicalMaterial({ name: 'LampCovers', transparent: true, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(), cover);
+    singlePassCover(mesh);
+    const draw = () => { mesh.onBeforeRender({} as THREE.WebGLRenderer, new THREE.Scene(), new THREE.Camera(), mesh.geometry, cover, null as never); return cover.forceSinglePass; };
+    setPicture('real'); assert.equal(draw(), true);
+    setPicture('pixel'); assert.equal(draw(), false);
+    setPicture('clean'); assert.equal(draw(), false);
+    // An opaque or one-sided material is left alone.
+    const glass = new THREE.MeshStandardMaterial({ name: 'Windows', transparent: true });
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(), glass);
+    singlePassCover(pane); setPicture('real');
+    pane.onBeforeRender({} as THREE.WebGLRenderer, new THREE.Scene(), new THREE.Camera(), pane.geometry, glass, null as never);
+    assert.equal(glass.forceSinglePass, false);
+
+    const tyre = new THREE.TorusGeometry(.3, .1, 24, 64);
+    assert.ok(await addDetailLevels(tyre));
+    const levels = detailLevels(tyre)!, wheel = new THREE.Mesh(tyre, new THREE.MeshStandardMaterial({ name: 'TireMaterial' }));
+    coarseTyreShadow(wheel);
+    const shadow = () => {
+      wheel.onBeforeShadow({} as THREE.WebGLRenderer, new THREE.Scene(), new THREE.Camera(), new THREE.Camera(), tyre, wheel.material as THREE.Material, null as never);
+      const range = { ...tyre.drawRange };
+      wheel.onAfterShadow({} as THREE.WebGLRenderer, new THREE.Scene(), new THREE.Camera(), new THREE.Camera(), tyre, wheel.material as THREE.Material, null as never);
+      return range;
+    };
+    setPicture('real');
+    assert.deepEqual(shadow(), { start: levels.at(-1)!.start, count: levels.at(-1)!.count });
+    assert.deepEqual({ ...tyre.drawRange }, { start: levels[0]!.start, count: levels[0]!.count }, 'the full range after');
+    setPicture('pixel');
+    assert.deepEqual(shadow(), { start: levels[0]!.start, count: levels[0]!.count });
+  } finally { setPicture(before); }
+});
