@@ -31,6 +31,13 @@ export const realLight = {
   /** The ground mist's density at the ground (1/m; scale height 6 m, real/light-fog.ts airTransmittance). */
   mist: 0,
   lamps: { colour: new THREE.Color(1, 0.56, 0.2), intensity: 900, halo: 1 },
+  /**
+   * The key light (the sun or the moon) as lit this frame (round 27, for CARS' layer): its colour at unit luminance, its
+   * intensity (three's DirectionalLight, scene-linear before the exposure) and the unit direction toward it (world).
+   */
+  key: { colour: new THREE.Color(1, 1, 1), intensity: 0, direction: new THREE.Vector3(0, 1, 0) },
+  /** The hemisphere fill as lit this frame: its sky and ground colours and intensity (scene-linear before the exposure). */
+  fill: { sky: new THREE.Color(1, 1, 1), ground: new THREE.Color(1, 1, 1), intensity: 0 },
   /** Increments every frame the real picture's light is applied (consumers can tell a stale snapshot). */
   frame: 0,
 };

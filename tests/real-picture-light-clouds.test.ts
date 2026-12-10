@@ -3,7 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { cloudSunlight, realLightFrame, type RealLightInput } from '../src/game/three/real/light-moods';
 import { gaussianPrefilter, RealSky } from '../src/game/three/real/light-sky';
-import { SKY_GLSL } from '../src/game/three/real/light-sky-glsl';
+import { CLOUD_LUT, SKY_GLSL } from '../src/game/three/real/light-sky-glsl';
 
 const deg = Math.PI / 180;
 const day: RealLightInput = { daylight: 1, sunElevation: .5, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 0 };
@@ -117,4 +117,58 @@ test('round 27 light: the sky\'s PMREM is prefiltered by three\'s Gaussian chain
   assert.equal(renderer.autoClear, true, 'auto clear put back');
   // Unknown internals: left as three made them.
   assert.equal(gaussianPrefilter({} as unknown as THREE.PMREMGenerator), false);
+});
+
+test('round 27 light pass 3: the grad holds back the visible sky only; the environment\'s light is the sky\'s own', () => {
+  const sky = new RealSky({ domElement: {} } as unknown as THREE.WebGLRenderer);
+  const s = sky as unknown as Record<string, unknown>;
+  const seen: string[] = [];
+  s.drawing = (draw: (renderer: unknown) => void) => draw({ setRenderTarget() {}, render() { seen.push(`face ${sky.uniforms.skyHold.value}`); } });
+  (s.cubeCamera as { update: () => void }).update = () => { seen.push(`cube ${sky.uniforms.skyHold.value}`); };
+  (s.environmentCamera as { update: () => void }).update = () => { seen.push(`env ${sky.uniforms.skyHold.value}`); };
+  s.filterEnvironment = () => { s.environmentTarget ??= { texture: new THREE.Texture(), dispose() {} }; };
+  try {
+    const frame = realLightFrame(dusk);
+    sky.hold = 1.5;
+    sky.update(frame, light, 0, true, 0); sky.render();
+    assert.deepEqual(seen, ['cube 1.5', 'env 0']);
+    // A new hold alone redraws (spread over frames): the background's faces held, the environment's not.
+    seen.length = 0; sky.hold = 1;
+    assert.equal(sky.update(frame, light, 0, false, 10), true);
+    for (let i = 0; i < 20; i++) sky.render();
+    assert.deepEqual(seen, [...new Array(6).fill('face 1'), ...new Array(6).fill('face 0')]);
+  } finally { sky.dispose(); }
+});
+
+test('round 27 light pass 3: each cloud takes the sun at its own elevation, so the clouds over the set sun glow on', () => {
+  const sky = new RealSky({ domElement: {} } as unknown as THREE.WebGLRenderer);
+  try {
+    const lut = sky.uniforms.skyCloudLut.value as THREE.DataTexture;
+    const { width, from, to } = CLOUD_LUT;
+    assert.equal(lut.image.width, width); assert.equal(lut.image.height, 3);
+    const data = lut.image.data as Uint16Array;
+    const at = (row: number, elevation: number) => {
+      const i = Math.round((elevation - from) / (to - from) * (width - 1));
+      return THREE.DataUtils.fromHalfFloat(data[(row * width + i) * 4]!);
+    };
+    // Aizu's dusk, the sun 2.5 degrees down: the altocumulus overhead is in the Earth's shadow, 200 km toward the sun
+    // (its sun 1.8 degrees higher) lit red.
+    const overhead = -2.5 * deg, toward = overhead + 200 / 6360;
+    assert.ok(at(1, overhead) < 0.01, `overhead ${at(1, overhead)}`);
+    assert.ok(at(1, toward) > 0.05, `toward the sun ${at(1, toward)}`);
+    assert.ok(Math.abs(at(1, toward) - cloudSunlight(toward, 4500)[0]) < 0.02, 'the lookup is the layer\'s light');
+    // Drawn by the sun's own elevation through dusk; under the moon, the uniforms (the moon's light).
+    sky.update(realLightFrame(dusk), new THREE.Vector3(Math.cos(-3 * deg), Math.sin(-3 * deg), 0), 0, true, 0);
+    assert.ok(sky.uniforms.skyCloudSun.value.x > 0 && Math.abs(sky.uniforms.skyCloudSun.value.y + 3 * deg) < 1e-6);
+    sky.update(realLightFrame({ ...day, daylight: 0.1, sunElevation: 0.6 }), light, 0, true, 1);
+    assert.equal(sky.uniforms.skyCloudSun.value.x, 0);
+  } finally { sky.dispose(); }
+});
+
+test('round 27 light pass 3: a raining deck by day hangs in deeper banks down toward the far roofs', () => {
+  // (No WebGL here: the shader's deck, by its source.) Rain by day deepens the banks' swing from .28 to .7 of the deck's
+  // mean and brings them down to about 6 degrees; the night's lit murk is the night's own.
+  assert.match(SKY_GLSL, /float wetDay = skyLayers\.z \* \(1\. - night\);/);
+  assert.match(SKY_GLSL, /1\. \+ mix\(\.28, \.7, wetDay\) \* \(1\. - 2\. \* bank\)/);
+  assert.match(SKY_GLSL, /smoothstep\(\.02, mix\(\.25, \.1, wetDay\), eh\)/);
 });

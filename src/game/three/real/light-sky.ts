@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { cloudSunlight, fillSkyLut, SKY_LUT, type RealLightFrame, type Rgb } from './light-moods';
-import { SKY_GLSL } from './light-sky-glsl';
+import { cloudSunlight, fillSkyLut, SKY_HOLD, SKY_LUT, type RealLightFrame, type Rgb } from './light-moods';
+import { CLOUD_LUT, SKY_GLSL } from './light-sky-glsl';
 
 /**
  * The real picture's sky (round 26, LIGHT): one radiance function, drawn three ways from the same numbers so what is
@@ -42,9 +42,19 @@ const CLOUD_ALBEDO = 0.85;
 const LAYER_HEIGHTS = [1500, 4500, 10000] as const;
 /**
  * The drawn-state entries: the light's direction (3), the clear sky's gain, the deck (3), the glow (3), the sun's disc,
- * its cap, the broken switch, then the altocumulus, the cirrus, the rain under the deck and the night's deck.
+ * its cap, the broken switch, then the altocumulus, the cirrus, the rain under the deck and the night's deck, the
+ * graduated filter's hold and the altocumulus kept toward the horizon.
  */
-const STATE = 17;
+const STATE = 19;
+/**
+ * The graduated filter (round 27 pass 3, `RealSky.hold`): from nothing at this sine of the elevation (the horizon band,
+ * about 1 degree) to its whole hold at this one (about 13 degrees: the frame's upper sky), as a photographer's
+ * soft-edged grad. A twilight grad also keeps the sky's colour (a deep blue-violet, not the pale grey a held-back sky
+ * reads as): the whole sky's saturation raised by HOLD_SATURATION (the horizon band's orange too, which the wet road
+ * mirrors) and the held sky tinted toward violet (HOLD_TINT, unit luminance), at the hold's share of SKY_HOLD.
+ */
+const HOLD_FROM = 0.018, HOLD_TO = 0.22, HOLD_SATURATION = 0.35;
+const HOLD_TINT = [1.04, 0.93, 1.16].map(c => c / (0.2126 * 1.04 + 0.7152 * 0.93 + 0.0722 * 1.16));
 /** The low layers' wind (m/s along WIND) at drift 1; the high layers' at twice it (light-sky-glsl.ts skyDrift). */
 const WIND = [0.8, 0.6] as const;
 /**
@@ -116,7 +126,21 @@ export class RealSky {
     skySunMid: { value: new THREE.Vector3() },
     skySunHigh: { value: new THREE.Vector3() },
     skyDrift: { value: new THREE.Vector4() },
+    skyCloudLut: { value: null as THREE.Texture | null },
+    skyCloudSun: { value: new THREE.Vector2() },
+    skyThin: { value: 1 },
+    /** The graduated filter's hold (stops; the background's draws only: the environment's light is the sky's own). */
+    skyHold: { value: 0 },
   };
+  /** The sun's light on a cloud by its own sun's elevation, per layer (CLOUD_LUT; fixed: made once). */
+  private readonly cloudLut: THREE.DataTexture;
+  /**
+   * The graduated filter's hold on the visible sky (stops, `RealLightFrame.skyHold`): set before `update`, drawn with the
+   * background from its next rebuild.
+   */
+  hold = 0;
+  /** The hold drawn into the background cubes (the last accepted state's). */
+  private drawnHold = 0;
   /**
    * The visible background (and the probe's sky) and the one a spread rebuild draws into: they swap when it ends, with
    * the environment filtered in the same frame, so what is seen and what lights it change together.
@@ -188,12 +212,36 @@ export class RealSky {
     this.lut.name = 'Real sky scatter'; this.lut.colorSpace = THREE.NoColorSpace;
     this.lut.minFilter = this.lut.magFilter = THREE.LinearFilter;
     this.lut.wrapS = this.lut.wrapT = THREE.ClampToEdgeWrapping;
+    const cloud = new Uint16Array(CLOUD_LUT.width * 3 * 4);
+    LAYER_HEIGHTS.forEach((height, row) => {
+      for (let i = 0; i < CLOUD_LUT.width; i++) {
+        const t = cloudSunlight(CLOUD_LUT.from + (CLOUD_LUT.to - CLOUD_LUT.from) * i / (CLOUD_LUT.width - 1), height);
+        const o = (row * CLOUD_LUT.width + i) * 4;
+        for (let c = 0; c < 3; c++) cloud[o + c] = THREE.DataUtils.toHalfFloat(t[c]!);
+        cloud[o + 3] = THREE.DataUtils.toHalfFloat(1);
+      }
+    });
+    this.cloudLut = new THREE.DataTexture(cloud, CLOUD_LUT.width, 3, THREE.RGBAFormat, THREE.HalfFloatType);
+    this.cloudLut.name = 'Real sky cloud sunlight'; this.cloudLut.colorSpace = THREE.NoColorSpace;
+    this.cloudLut.minFilter = this.cloudLut.magFilter = THREE.LinearFilter;
+    this.cloudLut.wrapS = this.cloudLut.wrapT = THREE.ClampToEdgeWrapping;
+    this.cloudLut.needsUpdate = true;
+    this.uniforms.skyCloudLut.value = this.cloudLut;
     this.material = new THREE.ShaderMaterial({
       name: 'Real sky cube', uniforms: this.uniforms, side: THREE.BackSide,
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
       fragmentShader: `${SKY_GLSL}
 varying vec3 vDir;
-void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
+uniform float skyHold;
+void main() {
+  vec3 dir = normalize(vDir), c = realSky(dir);
+  // The graduated filter (the background's draws only): the sky held back above the horizon band, its colour kept.
+  // Its colour over the whole sky (the horizon band's orange too, which the wet road mirrors), the violet with the hold.
+  float g = smoothstep(${HOLD_FROM.toFixed(3)}, ${HOLD_TO.toFixed(3)}, dir.y), share = clamp(skyHold / ${SKY_HOLD.toFixed(3)}, 0., 1.);
+  float y = dot(c, vec3(.2126, .7152, .0722));
+  c = max(mix(vec3(y), c, 1. + ${HOLD_SATURATION.toFixed(3)} * share), 0.) * mix(vec3(1.), vec3(${HOLD_TINT.map(c => c.toFixed(4)).join(', ')}), g * share);
+  gl_FragColor = vec4(c * exp2(-skyHold * g), 1.);
+}`,
       depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false, fog: false,
     });
     const box = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), this.material);
@@ -242,6 +290,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     }
     n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap; n[12] = this.broken;
     n[13] = frame.alto; n[14] = frame.cirrus; n[15] = frame.rain; n[16] = frame.night;
+    n[17] = Math.max(this.hold, 0); n[18] = frame.altoHorizon;
     // (A whole draw still queued takes the newer state whole too.)
     const atOnce = force || this.immediate || !this.environmentTarget || Number.isFinite(this.whole);
     let step = atOnce || this.drawn[11] !== n[11] || this.drawn[12] !== n[12] ? Infinity : 0;
@@ -255,7 +304,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       step = Number.isFinite(d) ? Math.max(step, d) : Infinity;
     }
     if (!(step >= REBUILD_LARGE || (step >= REBUILD_STEP && now - this.lastBuild >= REBUILD_GAP))) return this.pending;
-    this.drawn.set(n); this.lastBuild = now;
+    this.drawn.set(n); this.lastBuild = now; this.drawnHold = n[17]!;
     const elevation = Math.asin(THREE.MathUtils.clamp(light.y, -1, 1));
     // The scatter lookup only where a clear sky or the sun shows it.
     const lookup = shown && !(Math.abs(elevation - this.lutElevation) < .009);
@@ -269,6 +318,9 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     u.skyCityGlow.value.fromArray(frame.cityGlow as unknown as number[]);
     // The cloud layers: the altocumulus field, the cirrus, rain's scud under the deck, the deck lit from below at night.
     u.skyLayers.value.set(frame.alto, frame.cirrus, frame.rain, frame.night);
+    u.skyThin.value = frame.altoHorizon;
+    // Each cloud's own sun (the lookup by its elevation there) under the sun; the moon's light the uniforms' below.
+    u.skyCloudSun.value.set(frame.moon || !shown ? 0 : CLOUD_SUN * frame.skyGain * CLOUD_ALBEDO / Math.PI, elevation);
     // A white cloud's lit side at each layer's height: the sun's light after the air's slant to it (a sunset's red, then
     // the Earth's shadow), or the moon's (the key's own) at night, times a cloud's albedo over pi.
     LAYER_HEIGHTS.forEach((height, i) => {
@@ -435,7 +487,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
   private drawCube(index: number, sun: number): void {
     this.beginCube(sun);
     this.drawing(renderer => {
-      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun);
+      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun); this.uniforms.skyHold.value = this.drawnHold;
       this.cubeCamera.renderTarget = this.cubes[index]!;
       this.cubeCamera.update(renderer, this.scene);
     });
@@ -452,7 +504,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
   /** One face of the environment's source (a spread rebuild; its cube camera's faces are placed by its first update). */
   private drawEnvironmentFace(face: number): void {
     this.drawing(renderer => {
-      this.uniforms.skySun.value.set(0, 0, 0);
+      this.uniforms.skySun.value.set(0, 0, 0); this.uniforms.skyHold.value = 0;
       renderer.setRenderTarget(this.environmentSource, face);
       renderer.render(this.scene, this.environmentCamera.children[face] as THREE.Camera);
     });
@@ -465,7 +517,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
   private drawFace(index: number, face: number, from: number, to: number, sun: number): void {
     const target = this.cubes[index]!, y = Math.round(from * CUBE);
     this.drawing(renderer => {
-      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun);
+      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun); this.uniforms.skyHold.value = this.drawnHold;
       target.scissor.set(0, y, CUBE, Math.round(to * CUBE) - y); target.scissorTest = true;
       try {
         renderer.setRenderTarget(target, face);
@@ -478,7 +530,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
 
   /** The environment's source: the same sky without the sun's disc (the shadow-casting key carries its light). */
   private drawEnvironmentSource(): void {
-    this.drawing(renderer => { this.uniforms.skySun.value.set(0, 0, 0); this.environmentCamera.update(renderer, this.scene); });
+    this.drawing(renderer => { this.uniforms.skySun.value.set(0, 0, 0); this.uniforms.skyHold.value = 0; this.environmentCamera.update(renderer, this.scene); });
   }
 
   /** The image-based light: the environment's source filtered (PMREM) into the environment target, in place. */
@@ -491,7 +543,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
 
   dispose(): void {
     this.renderer.domElement.removeEventListener?.('webglcontextrestored', this.restored);
-    this.lut.dispose(); for (const cube of this.cubes) cube.dispose(); this.environmentSource.dispose(); this.environmentTarget?.dispose();
+    this.lut.dispose(); this.cloudLut.dispose(); for (const cube of this.cubes) cube.dispose(); this.environmentSource.dispose(); this.environmentTarget?.dispose();
     this.pmrem.dispose(); this.material.dispose();
   }
 }

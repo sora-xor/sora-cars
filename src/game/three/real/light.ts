@@ -99,6 +99,11 @@ export const lightOptions = realOptions('light', {
   /** Broken cloud below half cover (1: cumulus by day, lit undersides at dusk), or the even blend toward the deck (0; A/B). */
   clouds: 1,
   /**
+   * The graduated filter over the sky at dusk and twilight (multiplier on the mood's hold, `RealLightFrame.skyHold`; 0
+   * none, A/B): the visible sky held back above its horizon band against a street exposed for its lamps.
+   */
+  skyHold: 1,
+  /**
    * The clouds' drift: the low clouds' wind in m/s (the altocumulus and cirrus twice it), the hidden sky cube drawn again
    * a face a frame (real/light-sky.ts); 0 holds the sky still.
    */
@@ -334,7 +339,7 @@ export class RealLighting {
       this.skyDirection.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
       this.sky.sunCap = Math.max(o.sunDisc, 0); this.sky.broken = o.clouds > 0 ? 1 : 0;
-      this.sky.clock = input.time; this.sky.drift = Math.max(o.drift, 0);
+      this.sky.clock = input.time; this.sky.drift = Math.max(o.drift, 0); this.sky.hold = frame.skyHold * Math.max(o.skyHold, 0);
       this.sky.update(frame, this.skyDirection, sunVisible);
       // The first sky is drawn now (the scene's environment exists before any program compiles, and no race frame is
       // timed yet); every later rebuild's GPU work waits for `drawSky`, inside the timed frame.
@@ -389,7 +394,7 @@ export class RealLighting {
     for (const [i, light] of targets.headLights.entries()) {
       const own = this.saved.heads[i];
       if (own?.light !== light) continue;
-      light.intensity = o.headLamps > 0 ? o.headLamps * Math.max(frame.lampLevel, HEAD_LAMP_DAY) : own.intensity;
+      light.intensity = o.headLamps > 0 ? o.headLamps * Math.max(frame.headLamps, HEAD_LAMP_DAY) : own.intensity;
     }
     // Shop fronts: warm incandescent spill on their pavement (their placement and cone stay world.ts's).
     for (const light of targets.shopLights) {
@@ -413,14 +418,16 @@ export class RealLighting {
 
     // Halos round the lamp heads in the wet air. They are the lamps seen down the street, so world.ts's far beacons
     // (a second glowing point on each head) stay hidden while the halos draw.
-    this.halos.mesh.visible = o.halos > 0 && frame.lampHalo > 0 && lampIntensity > 0;
+    // (Their glow at the lens: through the golden hours the lamps glow but throw no light of their own.)
+    const lens = frame.lampLens * o.lamps;
+    this.halos.mesh.visible = o.halos > 0 && frame.lampHalo > 0 && lens > 0;
     this.farLamps = targets.farLamps;
     targets.farLamps.visible = !(o.halos > 0);
     if (targets.camera instanceof THREE.PerspectiveCamera) this.halos.setResolution(input.height, targets.camera.fov);
-    if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lampIntensity,
+    if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lens,
       frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon, undefined, this.air.mist > 0 && scene.fog === this.air ? -this.air.far : 0);
     // The wet air lit in each lamp's cone: as the halos, the mood's wet air (its halo share) scatters it.
-    this.cones.mesh.visible = this.halos.mesh.visible && o.cones > 0;
+    this.cones.mesh.visible = this.halos.mesh.visible && o.cones > 0 && lampIntensity > 0;
     if (this.cones.mesh.visible) this.cones.update(targets.lampHeads, this.scratch, lampIntensity, CONE_SIGMA * o.cones * frame.lampHalo,
       cone > 0 ? cone : Math.PI / 3, cone > 0 ? -Math.min(streetLampProfile.value.x, 0) : 0,
       (streetLampProfile.value.z + streetLampProfile.value.w) / 2, frame.fogDensity * o.fog,
@@ -462,6 +469,9 @@ export class RealLighting {
     // Publish.
     const white = o.whiteBalance > 0 ? frame.white : whiteBalance(6500);
     realLight.exposure = frame.exposure * o.exposure;
+    realLight.key.colour.copy(keyLight.color); realLight.key.intensity = keyLight.intensity;
+    realLight.key.direction.subVectors(keyLight.position, keyLight.target.position).normalize();
+    realLight.fill.sky.copy(fill.color); realLight.fill.ground.copy(fill.groundColor); realLight.fill.intensity = fill.intensity;
     realLight.white.set(white[0], white[1], white[2]).lerp(UNIT, 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
     realLight.bloom = Math.min(1, frame.bloom);
     // The photograph's road: world.ts's damp at the hour's share (a clear moonlit night's road is dry), wet by any rain.
