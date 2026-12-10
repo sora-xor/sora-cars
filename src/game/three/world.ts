@@ -79,7 +79,7 @@ import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
 import { createRaceGovernor, type RaceGovernor } from './race-governor';
-import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realNatureTexturesLoading, setStreetSpecies, updateRealNature } from './real/nature-trees';
 import { decorateRealWater } from './real/nature-water';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
@@ -2629,7 +2629,7 @@ export class RaceWorld {
       return image && image.complete !== false && (image.naturalWidth ?? image.width) > 0 && (image.naturalHeight ?? image.height) > 0;
     }) ? 'detailed' : 'loading';
     const assetsReady = ['sceneryAsset', 'carAsset', 'understoryAsset', 'lightingAsset', 'groundAsset']
-      .every(key => this.output.dataset[key] === 'detailed');
+      .every(key => this.output.dataset[key] === 'detailed') && !realNatureTexturesLoading();
     if (!assetsReady) return;
     if (!this.spotWarmups.has(this.warmSpotLayout)) {
       const layout = this.warmSpotLayout;

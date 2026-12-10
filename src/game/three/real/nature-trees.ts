@@ -1031,10 +1031,20 @@ type NatureMaterials = { foliage: THREE.MeshStandardMaterial; bark: THREE.MeshSt
 const shared = new Map<NatureAtlas, NatureMaterials>();
 let barkShared: { bark: THREE.MeshStandardMaterial; barkDepth: THREE.MeshDepthMaterial } | null = null;
 
+/** Atlas images still downloading (round 27: the world waits for them before it warms its shaders and captures the
+ * cars' reflections, which drew the conifer atlas's first sugi untextured on one build and textured on the next). */
+let naturePending = 0;
+/** Whether any of the real picture's tree atlases is still loading. */
+export function realNatureTexturesLoading(): boolean {
+  return naturePending > 0;
+}
+
 function loadTexture(file: string, colour: boolean, repeat: boolean, round = 'r26'): THREE.Texture {
   // Outside a browser (tests) a 1-texel stand-in.
+  const done = () => { naturePending = Math.max(0, naturePending - 1); };
+  if (typeof document !== 'undefined') naturePending++;
   const texture = typeof document === 'undefined' ? new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
-    : new THREE.TextureLoader().load(`${BASE}assets/${round}/nature/${file}`);
+    : new THREE.TextureLoader().load(`${BASE}assets/${round}/nature/${file}`, done, undefined, done);
   texture.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.anisotropy = 8;
   if (repeat) texture.wrapS = texture.wrapT = THREE.RepeatWrapping;

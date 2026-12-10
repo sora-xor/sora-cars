@@ -228,6 +228,13 @@ frees the old one's GPU context (`getRaceWorld`); a switch between the pixel and
 module-level material and template caches that the real picture changes (`periodCityMaterials`, the period city's
 flora templates and materials) are kept per picture.
 
+Round 27: the world counts the tree atlases still downloading (`realNatureTexturesLoading`) among the assets it waits for
+before it warms its shaders and captures the cars' reflections. With the new conifer atlas the switch proof at
+`irohazaka-1986:0:0.45` found a real world built after a switch 80 to 140 pixels off the rebuilt one, all on the red car's
+roof (its reflection captured before the sugi's atlas had arrived); with the wait the proof's failures are exactly the
+base build's (`output/r27/nature/switch-ready/` against `switch-base/`: the program counts of a fresh page's live drive and
+the city wall's and far lights' uniforms, none of them nature's).
+
 ## Live switches
 
 `window.__soraReal.configure('nature', { ... })`: `lampLeaves`, `lampGain`, `translucency`, `crownDark`, `spotShare`,
