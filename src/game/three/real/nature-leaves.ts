@@ -40,7 +40,7 @@ export interface LeafSite {
 }
 
 /** Metres of road per stretch, stretches held, and the most leaves a stretch can hold. */
-export const LEAF_CHUNK = 6, LEAF_SLOTS = 32, LEAF_PER_CHUNK = 2100;
+export const LEAF_CHUNK = 6, LEAF_SLOTS = 32, LEAF_PER_CHUNK = 2400;
 /** The window kept round the camera (m of progress behind, ahead). */
 export const LEAF_BEHIND = 30, LEAF_AHEAD = 140;
 /** Stations along a stretch, every STEP m. */
@@ -58,7 +58,7 @@ const LIFT = .013, LAYER = .0028, LAYERS = 4;
 /** Floats a leaf takes in a stretch's plan: x, y, z, normal x, y, z, yaw, size, kind, hash, r, g, b. */
 export const LEAF_STRIDE = 13;
 
-function hash(a: number, b: number, c: number): number {
+export function hash(a: number, b: number, c: number): number {
   let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 1274126177);
   h = Math.imul(h ^ h >>> 13, 1103515245);
   return ((h ^ h >>> 16) >>> 0) / 4294967296;
@@ -68,12 +68,32 @@ function along(p: number, size: number, seed: number): number {
   const g = p / size, i = Math.floor(g), f = g - i, s = f * f * (3 - 2 * f);
   return hash(i, seed, 7) * (1 - s) + hash(i + 1, seed, 7) * s;
 }
+/**
+ * Round 27, fifth pass: where the scatter lies in little heaps (0 bare to 1 a heap): smooth value noise over the road
+ * on a lattice of HEAP_ALONG by HEAP_ACROSS metres, its upper part only, so leaves gather in clusters a metre or so
+ * across with bare asphalt between, as they come down and the traffic's draught pushes them together.
+ */
+export const HEAP_ALONG = 1.1, HEAP_ACROSS = .9;
+export function leafHeap(p: number, x: number): number {
+  const gp = p / HEAP_ALONG, gx = x / HEAP_ACROSS, ip = Math.floor(gp), ix = Math.floor(gx);
+  const fp = gp - ip, fx = gx - ix, sp = fp * fp * (3 - 2 * fp), sx = fx * fx * (3 - 2 * fx);
+  const near = hash(ip, ix, 71) * (1 - sp) + hash(ip + 1, ix, 71) * sp, far = hash(ip, ix + 1, 71) * (1 - sp) + hash(ip + 1, ix + 1, 71) * sp;
+  return THREE.MathUtils.smoothstep(near * (1 - sx) + far * sx, .4, .75);
+}
+/** The scatter's tries a station, the tail's lag behind a drift (m, the wind running with the road), the larger leaves' share and most. */
+export const SCATTER_TRIES = 30, TAIL_LAG = 3, LARGE_SHARE = .3, LARGE_MOST = 1.5;
 
 /** Leaf colours (linear): the maples' crimson to gold, then a browned one; zelkova and beech; ginkgo. */
-const MAPLE: readonly (readonly number[])[] = [[.55, .02, .015], [.72, .045, .015], [.85, .11, .02], [.9, .22, .03], [.88, .36, .04], [.8, .5, .06]];
+export const MAPLE: readonly (readonly number[])[] = [[.55, .02, .015], [.72, .045, .015], [.85, .11, .02], [.9, .22, .03], [.88, .36, .04], [.8, .5, .06]];
 const MAPLE_BROWN = [.34, .12, .035];
-const OVATE: readonly (readonly number[])[] = [[.6, .2, .04], [.7, .32, .05], [.52, .25, .07], [.36, .14, .05]];
-const GINKGO: readonly (readonly number[])[] = [[.82, .62, .07], [.86, .72, .18]];
+export const OVATE: readonly (readonly number[])[] = [[.6, .2, .04], [.7, .32, .05], [.52, .25, .07], [.36, .14, .05]];
+export const GINKGO: readonly (readonly number[])[] = [[.82, .62, .07], [.86, .72, .18]];
+/** How much has fallen at `p` (patches tens of metres long as the trees above turn): .5 to 1. */
+export function leafFall(p: number): number { return .5 + .5 * along(p, 23, 3); }
+/** Whether the leaves at `p` run red (0) or gold (1). */
+export function leafGold(p: number): number { return along(p, 31, 5); }
+/** How deep a kerb's drift lies at `p` on `side` (-1, 1), before a hairpin deepens it: .3 to 1. */
+export function leafDrift(p: number, side: number): number { return .3 + .7 * along(p, 9, side + 11); }
 /** Leaf kinds (the shader's shapes). */
 export const LEAF_MAPLE = 0, LEAF_GINKGO = 1, LEAF_OVATE = 2;
 
@@ -86,7 +106,7 @@ export function leafAcross(x: number, half: number, oneWay = false): number {
   const a = Math.abs(x);
   const inner = oneWay ? .4725 * half : .5 * (.08 + .48 * half), outer = oneWay ? inner : .5 * (.48 + .945) * half;
   const fromLane = Math.min(Math.abs(a - inner), Math.abs(a - outer));
-  const track = 1 - .85 * Math.exp(-(((fromLane - .82) / .32) ** 2));
+  const track = 1 - .93 * Math.exp(-(((fromLane - .82) / .32) ** 2));
   const crown = 1 + .35 * Math.exp(-((a / .5) ** 2));
   const edge = 1 + .9 * THREE.MathUtils.smoothstep(a, .62 * half, half);
   return THREE.MathUtils.clamp(.5 * track * crown * edge, 0, 1);
@@ -128,7 +148,7 @@ export function planLeafChunk(site: LeafSite, chunk: number, out: Float32Array):
     const grade = ty / (Math.hypot(tx, tz) || 1);
     const bend = leafBend(site, p), hairpin = 1 - THREE.MathUtils.smoothstep(bend.radius, 14, 60);
     // Patches as the trees above turn: how much has fallen here, and whether the leaves run red or gold.
-    const fall = .5 + .5 * along(p, 23, 3), gold = along(p, 31, 5);
+    const fall = leafFall(p), gold = leafGold(p);
     const leaf = (k: number, x: number, y: number, side: number, size: number, level: boolean) => {
       if (n >= LEAF_PER_CHUNK) return;
       const r = hash(station, k, 41), wood = site.cover?.(p, side < 0 ? -1 : 1) === 'wood';
@@ -147,20 +167,34 @@ export function planLeafChunk(site: LeafSite, chunk: number, out: Float32Array):
       out[o + 10] = colour[0]!; out[o + 11] = colour[1]!; out[o + 12] = colour[2]!;
     };
     const size = (k: number) => .055 + .04 * hash(station, k, 67);
-    // The scatter across the carriageway.
-    for (let k = 0; k < 14; k++) {
+    // Round 27, fifth pass: a share of the scatter larger (to LARGE_MOST times), as the paintings draw them.
+    const larger = (k: number) => hash(station, k, 71) < LARGE_SHARE ? 1 + (LARGE_MOST - 1) * (.3 + .7 * hash(station, k, 73)) : 1;
+    // The scatter across the carriageway: in heaps (leafHeap), thicker under the densest crowns (a wood each side).
+    const crowns = (site.cover?.(p, -1) === 'wood' ? .5 : 0) + (site.cover?.(p, 1) === 'wood' ? .5 : 0);
+    for (let k = 0; k < SCATTER_TRIES; k++) {
       const x = (hash(station, k, 13) * 2 - 1) * (half - .1);
-      if (hash(station, k, 11) < fall * leafAcross(x, half, oneWay) * .75) leaf(k, x, at.y + LIFT, x, size(k), false);
+      if (hash(station, k, 11) < fall * leafAcross(x, half, oneWay) * (.15 + 2.1 * leafHeap(p, x)) * (1 + .5 * crowns) * .75)
+        leaf(k, x, at.y + LIFT, x, size(k) * larger(k), false);
     }
     for (const side of [-1, 1] as const) {
       const base = side < 0 ? 100 : 200;
       // The drift in the gutter, packed against the kerb's face; on the inside of a hairpin deeper, reaching into the lane.
       const inner = side === bend.inner ? hairpin : 0, reach = .75 + 1.5 * inner;
-      const drift = (.3 + .7 * along(p, 9, side + 11)) * (1 + 1.2 * inner);
+      const drift = leafDrift(p, side) * (1 + 1.2 * inner);
       for (let k = base; k < base + 40; k++) {
         if (hash(station, k, 23) > fall * drift * .8) continue;
         const u = hash(station, k, 29), x = side * (half + KERB - .05 - reach * u * u);
         leaf(k, x, at.y + LIFT, side, size(k), false);
+      }
+      // Blown on from the drift (fifth pass): a few metres past where it lay thick, a tail of leaves into the lane, in
+      // heaps, the wheel tracks still swept.
+      const upwind = leafDrift(p - TAIL_LAG, side) * (1 + 1.2 * inner);
+      const tail = THREE.MathUtils.smoothstep(upwind, .6, 1.1);
+      if (tail > 0) for (let k = base + 70; k < base + 80; k++) {
+        if (hash(station, k, 23) > fall * tail * .6) continue;
+        const x = side * (half - .45 - 2.4 * hash(station, k, 29) ** 1.4);
+        if (hash(station, k, 31) > leafAcross(x, half, oneWay) * (.5 + leafHeap(p, x))) continue;
+        leaf(k, x, at.y + LIFT, side, size(k) * larger(k), false);
       }
       // The kerb's walkway, drifted toward its far edge (the foot of the rail or the wall beyond).
       for (let k = base + 50; k < base + 55; k++) {
@@ -183,7 +217,7 @@ export function planLeafChunk(site: LeafSite, chunk: number, out: Float32Array):
 }
 
 /** The leaves' outlines (in a leaf's own frame, -1..1, the stalk toward -y): how far inside (x) and from the midrib (y). */
-const LEAF_SHAPES_GLSL = /* glsl */ `
+export const LEAF_SHAPES_GLSL = /* glsl */ `
 ${MAPLE_LEAF_GLSL}
 // A ginkgo fan: a wedge of about ninety degrees from the stalk's end, its far edge waved and notched in the middle.
 vec2 leafGinkgo(vec2 p) {

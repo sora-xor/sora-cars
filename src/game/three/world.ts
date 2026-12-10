@@ -2563,7 +2563,7 @@ export class RaceWorld {
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
     this.updateWorldGi(mood, lampIntensity, windowGain);
-    this.groundCover.place(player.p, this.camera.position); this.pondEdges.update();
+    this.groundCover.place(player.p, this.camera.position, time, cars); this.pondEdges.update();
     // Off the period city the course's own lamps (the window LIGHT lights) light the crowns.
     if (isRealPicture()) updateRealNature(time, this.camera, this.giLampHeads.length ? this.giLampHeads : this.realLenses, mood.lamp, THREE.MathUtils.smoothstep(this.periodCity.night, .3, .65)
       * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), realWetness, !this.giLampHeads.length);

@@ -24,6 +24,8 @@ export const litterOptions = realOptions('nature', {
   roadLeaves: 1,
   /** Brightness of those leaves (linear, against their palette). */
   roadLeafTone: 1,
+  /** Round 27, fifth pass: the share of the leaves in the air (falling under the crowns, lifted behind a car; 0 none). */
+  airLeaves: 1,
 });
 
 const litterUniforms = {
@@ -38,6 +40,9 @@ export const roadLeafUniforms = {
   natureRoadLeaves: { value: 1 },
   natureRoadLeafTone: { value: 1 },
 };
+
+/** The share of the leaves in the air drawn (real/nature-air.ts): the option, halved on the rungs that halve the road's. */
+export const airLeafShare = { value: 1 };
 
 /** Whether a course has its whole leaves laid (set by `RoadLeaves.setCourse`). */
 export const roadLeavesLaid = { value: false };
@@ -55,6 +60,7 @@ export function updateRealLitter(): void {
   const rung = realGroundSlope().uniforms.soraRealPocketRung?.value ?? 1;
   roadLeafUniforms.natureRoadLeaves.value = THREE.MathUtils.clamp(litterOptions.roadLeaves!, 0, 1) * (rung > 0 ? 1 : LEAF_RUNG_SHARE);
   roadLeafUniforms.natureRoadLeafTone.value = THREE.MathUtils.clamp(litterOptions.roadLeafTone!, 0, 2);
+  airLeafShare.value = THREE.MathUtils.clamp(litterOptions.airLeaves!, 0, 1) * (rung > 0 ? 1 : LEAF_RUNG_SHARE);
   litterUniforms.natureCityLeaves.value = roadLeavesLaid.value && roadLeafUniforms.natureRoadLeaves.value > 0 ? 0 : 1;
 }
 
