@@ -1737,6 +1737,17 @@ export function setRealMoatCurbTree(group: THREE.Object3D, variant: number, autu
   group.scale.setScalar(MOAT_CURB_SCALE + variant % 3 * .15);
 }
 
+/**
+ * Round 27, fifth pass: the routes whose town pavements keep the kerb row in the real picture as Kanda's do (world.ts's
+ * street trees: a young zelkova every 16 m in a planting strip of clipped azalea and box, KERB_BED_LENGTH long), and the
+ * districts that count as town there. Kyoto's Gion, Shijo and Sanjo pavements and its office streets were bare paving.
+ */
+export const REAL_KERB_ROWS: Readonly<Record<string, readonly string[]>> = { 'kyoto-1986': ['nikko', 'town', 'office'] };
+/** Whether a street tree at a district of a route (its id; none for the arcade's) stands in the kerb row in the real picture. */
+export function realKerbRow(route: string | undefined, district: string | undefined): boolean {
+  return !!route && !!district && !!REAL_KERB_ROWS[route]?.includes(district);
+}
+
 export function setStreetSpecies(group: THREE.Object3D, species: TreeKind, planter: number | null = null): void {
   const trees = group.children.filter(child => child.userData.streetSpecies);
   const has = trees.some(child => child.userData.streetSpecies === species);

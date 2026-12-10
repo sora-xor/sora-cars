@@ -424,3 +424,14 @@ test('trees: the palace moat\'s curb trees are the sunrise repaint\'s broad spre
   const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
   assert.match(world, /if \(isRealPicture\(\) && !far && open\.district === 'moat'\) setRealMoatCurbTree\(tree, variant, this\.momiji && !course\.storySummer\);/);
 });
+
+test('trees (fifth pass): Kyoto\'s town pavements keep the kerb row in the real picture, zelkova in azalea strips', async () => {
+  const { realKerbRow } = await import('../src/game/three/real/nature-trees');
+  assert.equal(realKerbRow('kyoto-1986', 'nikko'), true, 'Gion and Shijo');
+  assert.equal(realKerbRow('kyoto-1986', 'office'), true);
+  assert.equal(realKerbRow('kyoto-1986', 'moat'), false, 'not on the canal side');
+  assert.equal(realKerbRow('tokyo-1986', 'office'), false, 'only the routes asked for');
+  assert.equal(realKerbRow(undefined, 'town'), false);
+  const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.match(world, /const kerb = district === 'kanda' \|\| \(isRealPicture\(\) && realKerbRow\(typeof course\.key === 'number' \? undefined : \(course\.key as CompiledStreetTrack\)\.id, district\)\);/);
+});

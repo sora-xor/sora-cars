@@ -82,7 +82,7 @@ import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
 import { createRaceGovernor, type RaceGovernor } from './race-governor';
-import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realNatureTexturesLoading, setRealMoatCurbTree, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realKerbRow, realNatureTexturesLoading, setRealMoatCurbTree, setStreetSpecies, updateRealNature } from './real/nature-trees';
 import { GROUND_FROM, GroundCover } from './real/nature-ground';
 import { decorateRealFarAutumn } from './real/nature-farland';
 import { PondEdges, pondShore } from './real/nature-pond';
@@ -1785,7 +1785,7 @@ export class RaceWorld {
       const district = this.periodDistrictAt?.(p, side as -1 | 1);
       // Kanda's pavements keep a row of young street trees at the kerb (the
       // user's rain-night target), clear of the shopping-street lamps every 16 m.
-      const kerb = district === 'kanda';
+      const kerb = district === 'kanda' || (isRealPicture() && realKerbRow(typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id, district));
       place(tree, p, side, kerb ? 1.15 : 2.55, false);
       if (isRealPicture()) setStreetSpecies(tree, kerb ? 'keyaki' : 'ginkgo', kerb ? -station * 2.39996 : null);
       tree.scale.setScalar((kerb ? .66 : .62) + modulo(station * 5, 3) * .05);
