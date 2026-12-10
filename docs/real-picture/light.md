@@ -285,7 +285,7 @@ p4final/histogram.txt against p4base/ (pass 3 merged).
   2. The golden hours' lamp lens (`realLight.lamps.lens`, cd as `intensity`): the lamps' glow at the lens, what their
      halos draw. scenery.ts's real lens reads it (one line); through the golden hours `intensity` (the light thrown) is
      0, so the lens had been dark inside its own halo (sheets/pass4-golden-lens-crop.png). CARS' glass glints
-     (car-layer.ts `glassLampHeads`) still read `intensity`: the coordinator switches them at integration.
+     (car-layer.ts `glassLampHeads`) read `lens` too since integration.
   3. A hold-only change (`light-sky.ts`): the background cube is drawn again and the environment kept (no environment
      faces, filter or blend; it never reads the hold), so the hold's steps through dusk cost six cube faces each, not
      twelve and the filter.
@@ -351,7 +351,9 @@ without its change).
 - Found, not LIGHT's: under rain by day at Tokyo 1:0.3425 the white car reads slate-blue on a fresh load and cream
   after another scene in the same session; with CARS' `bodyFloor` 0 the switched car is slate too, so the body floor
   is what a fresh load lacks there (p5/rain-white-car-fresh-vs-switched.png: fresh at 240 settle frames, switched,
-  fresh, pass 5's start switched, dry fresh; car-layer.ts's level points need the plan's body boxes).
+  fresh, pass 5's start switched, dry fresh; car-layer.ts's level points need the plan's body boxes). CARS' fourth
+  pass found the cause elsewhere and fixed it: the car's reflection probe kept the sky from before the mood's rebuild
+  (cars.md, "Round 27, fourth pass").
 - Switch proof: tokyo:0:0.95 passes. tokyo:1:0.6 fails on triangles only, every rebuilt or switched real world
   11,304 short of a fresh real load (1,043,630 against 1,054,934; no pixel over 12), and fails the same with LIGHT's
   four files as at the pass's start (1,043,550 against 1,054,854): older than pass 5 and not its light
@@ -362,8 +364,8 @@ Paired at 1080p, GPU (the moods themselves add no draw): the cumulus cleared at 
 scene); the grads on, Tokyo 1:0.3 in rain, 200 pairs, .30 saved [-.53, .95] (null -.10 [-.45, .30]) (perf/p5-*).
 
 **Not done this round**: penumbra widening with the caster's distance, the sunlit walls' warm bounce into shade (the
-ground's bounce is in the hemisphere at golden), the street canyon's eaves (tried, above), crowns and side streets, the
-inns' amber screens (CITY's), and the crowns' cached shadow pose between redraws (round 26's 0.95% of pixels, leaf
+ground's bounce is in the hemisphere at golden), the street canyon's eaves (tried, above), crowns and side streets,
+and the crowns' cached shadow pose between redraws (round 26's 0.95% of pixels, leaf
 dapples, stands).
 
 ## Units

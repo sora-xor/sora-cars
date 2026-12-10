@@ -116,7 +116,7 @@ passes it when `isRealPicture()`), everything else behind `isRealPicture()` or i
   room's light the fog took is given back as forward-scattered glow, so far offices read as lit floors in the rain.
 - **Shop light by trade** (shop-light.ts `POOL_HUES`, `tradeHue`; buildings.ts `bayPools`): a real front's pavement pool in
   its trade's colour (cool white, tungsten, lantern red, green-white, pink, showroom white), carried in the pool's red in
-  twos; other pictures' pools unchanged. LIGHT's shop spots still have one colour and dominate at the start.
+  twos; other pictures' pools unchanged. LIGHT's shop spots take the same trade colours since integration (below).
 
 Tests: `npx tsx --test tests/real-picture-city-r27.test.ts` (the blocks and their lots, the glass offices' glazing and late
 panes, the boutique tiles, crowd shares and thinning, furnishing and glow switches, back-row rise, far tower clusters clear
@@ -159,8 +159,8 @@ Every switch lives in `realCity` (real/city.ts); build-time ones rebuild with th
 - **Cost** (live `furnishPx` 12): an office's furniture only behind panes 12 px or more on their shorter side.
 - **Shop light colour** (buildings.ts `CityFixture.hue`, shop-light.ts `tradeLightColour`): every shop fixture carries
   its trade's hue (`tradeHue`, the pools' colours); `tradeLightColour(hue, base, out)` tints a light's colour at the same
-  luminance. world.ts does not read it yet (LIGHT's file): the shop spots are listed from `nearestFixtures` and coloured
-  in real/light.ts from `frame.shopColour`.
+  luminance. Wired at integration: world.ts carries each fixture's hue onto its shop spot (`userData.tradeHue`) and
+  real/light.ts tints `frame.shopColour` with it (`tradeLightColour`; hue 0 keeps the mood's own colour).
 
 Paired GPU costs (M1 Ultra, 1080p, shared GPU): every live part at once (`all2`, with the furniture saving) -0.13 ms
 [-0.38, 0.29] at the night hero (tokyo:0:0.95, rain), +0.14 [-0.06, 0.35] by day (nara-1986:0:0.05), +0.14 [-0.06, 0.34]
