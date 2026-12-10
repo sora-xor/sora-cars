@@ -15,7 +15,7 @@ function straight(half = 3.6): LeafSite {
 /** The leaves drawn: their positions and sizes. */
 function drawn(air: AirLeaves) {
   const mesh = air.mesh!, m = new THREE.Matrix4(), position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
-  return Array.from({ length: mesh.count }, (_, i) => { mesh.getMatrixAt(i, m); m.decompose(position, quaternion, scale); return { ...position, size: scale.x }; });
+  return Array.from({ length: air.leaves }, (_, i) => { mesh.getMatrixAt(i, m); m.decompose(position, quaternion, scale); return { ...position, size: scale.x }; });
 }
 
 test('air: none without a course; falling under the crowns, the same leaves at a moment however the clock got there', () => {
@@ -26,7 +26,9 @@ test('air: none without a course; falling under the crowns, the same leaves at a
   air.setCourse(straight());
   // Made and drawn (with no leaf) at once, so the course's warm-up compiles it.
   assert.equal(air.mesh!.visible, true);
-  assert.equal(air.mesh!.count, 0);
+  assert.equal(air.leaves, 0);
+  // Always drawn whole, whatever the clock (the switch proof's triangles): every slot, the empty ones folded to a point.
+  assert.equal(air.mesh!.count, AIR_SLOTS);
   const camera = new THREE.Vector3(0, 3, 93);
   air.update(100, camera, 40);
   const now = drawn(air);
@@ -46,6 +48,9 @@ test('air: none without a course; falling under the crowns, the same leaves at a
   air.update(100, camera, 40.5);
   const later = drawn(air);
   assert.ok(later.length > 10 && later.some((leaf, i) => now[i] && leaf.y < now[i]!.y - .2), 'sinking');
+  assert.equal(air.mesh!.count, AIR_SLOTS);
+  const matrices = air.mesh!.instanceMatrix.array;
+  for (let i = air.leaves * 16; i < AIR_SLOTS * 16; i++) assert.equal(matrices[i], 0, 'an empty slot is a point');
 });
 
 test('air: none in the cabin camera\'s face, fewer on the ladder\'s lower rungs and with the option off', () => {
@@ -62,7 +67,7 @@ test('air: none in the cabin camera\'s face, fewer on the ladder\'s lower rungs 
   airLeafShare.value = .5;
   let half = 0;
   try {
-    for (let t = 0; t < 60; t += .25) { air.update(102, new THREE.Vector3(.8, .9, 104), t); half += air.mesh!.count; }
+    for (let t = 0; t < 60; t += .25) { air.update(102, new THREE.Vector3(.8, .9, 104), t); half += air.leaves; }
   } finally { airLeafShare.value = 1; }
   assert.ok(half < .7 * total && half > .3 * total, `${half} on the rung against ${total}`);
   airLeafShare.value = 0;
@@ -85,12 +90,12 @@ test('air: a car crossing a deep drift at speed lifts a swirl that settles withi
     for (let t = 10; t < 10.4; t += 1 / 60) {
       const car = { p: p + (t - 10.2) * speed, lateral };
       air.update(p - 5, camera, t, [car]); calm.update(p - 5, camera, t, []);
-      most = Math.max(most, air.mesh!.count - calm.mesh!.count);
+      most = Math.max(most, air.leaves - calm.leaves);
     }
     let after = 0;
     for (let t = 10.4; t < 10.4 + SWIRL_LIFE + .1; t += 1 / 60) {
       air.update(p - 5, camera, t, [{ p: 2000, lateral }]); calm.update(p - 5, camera, t, []);
-      after = air.mesh!.count - calm.mesh!.count;
+      after = air.leaves - calm.leaves;
     }
     return { most, after };
   };

@@ -106,6 +106,9 @@ export class AirLeaves {
 
   /** The instanced mesh, once a course with leaves has made it. */
   get mesh(): THREE.InstancedMesh | null { return this.built; }
+  /** The leaves in the air this frame: the mesh's first slots; the rest are folded to a point. */
+  get leaves(): number { return this.live; }
+  private live = 0;
 
   private build(): THREE.InstancedMesh {
     const card = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
@@ -116,8 +119,11 @@ export class AirLeaves {
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(AIR_SLOTS * 3), 3).setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true;
-    // Drawn (with no leaf) from the start, so the course's warm-up compiles it as the race draws it.
-    mesh.count = 0;
+    // Drawn from the start, so the course's warm-up compiles it as the race draws it, and always whole: every slot,
+    // those with no leaf folded to a point, so a frame's draw is the same size whatever the clock (the switch proof
+    // compares a fresh world's triangles with a rebuilt one's, drawn at another moment).
+    mesh.instanceMatrix.array.fill(0);
+    mesh.count = AIR_SLOTS;
     this.group.add(mesh);
     return mesh;
   }
@@ -130,7 +136,7 @@ export class AirLeaves {
     this.carP.fill(NaN); this.carT.fill(NaN); this.carSpeed.fill(0); this.carThrown.fill(-1e9);
     if (!this.site && !this.built) return;
     const mesh = this.built ?? this.build();
-    mesh.count = 0;
+    this.fold(mesh, 0);
     mesh.visible = !!this.site;
   }
 
@@ -139,7 +145,7 @@ export class AirLeaves {
     const site = this.site, mesh = this.built;
     if (!mesh) return;
     mesh.visible = !!site && airLeafShare.value > 0;
-    if (!site || !mesh.visible) { mesh.count = 0; return; }
+    if (!site || !mesh.visible) { this.fold(mesh, 0); return; }
     const share = airLeafShare.value;
     let n = 0;
     // Falling, cell by cell through the window.
@@ -152,12 +158,19 @@ export class AirLeaves {
     // Lifted behind the cars crossing a drift.
     for (let c = 0; c < cars.length && c < CARS; c++) this.follow(c, cars[c]!, time, progress);
     for (let s = 0; s < AIR_SWIRLS; s++) n = this.swirling(mesh, n, s, time, camera);
-    mesh.count = n;
     if (n) {
-      mesh.instanceMatrix.addUpdateRange(0, n * 16); mesh.instanceMatrix.needsUpdate = true;
       mesh.instanceColor!.addUpdateRange(0, n * 3); mesh.instanceColor!.needsUpdate = true;
       this.shapes!.addUpdateRange(0, n * 2); this.shapes!.needsUpdate = true;
     }
+    this.fold(mesh, n);
+  }
+
+  /** The first `n` slots hold this frame's leaves: those past them that held one last frame fold to a point. */
+  private fold(mesh: THREE.InstancedMesh, n: number): void {
+    const was = this.live, upto = Math.max(n, was);
+    if (was > n) mesh.instanceMatrix.array.fill(0, n * 16, was * 16);
+    if (upto) { mesh.instanceMatrix.addUpdateRange(0, upto * 16); mesh.instanceMatrix.needsUpdate = true; }
+    this.live = n;
   }
 
   /** The cell at window index k (wrapped on a circuit; null past a road's ends), its pose cached. */
