@@ -78,3 +78,16 @@ test('the output: halation from the near glare, a one-step dither, and neither n
   assert.match(pass, /output\.uniforms\.dither!\.value = Math\.max\(0, pipelineOptions\.dither\);/);
 });
 
+test('item 4: the coupe\'s cabin and brakes receive the sun\'s shadow but cast none (the period bodies\' interiors cast none)', () => {
+  const car = readFileSync(new URL('../src/game/three/asset-car.ts', import.meta.url), 'utf8');
+  const enclosed = car.match(/const ENCLOSED_SHADOW = (\/.+\/);/);
+  assert.ok(enclosed, 'the enclosed surfaces are named');
+  const pattern = new Function(`return ${enclosed![1]}`)() as RegExp;
+  for (const name of ['Interior', 'InteriorPlastic', 'InteriorPlastic2', 'Seatbelt', 'SteeringWheel', 'BrakeCaliper', 'Brake_Disc']) assert.ok(pattern.test(name), name);
+  for (const name of ['Primary', 'Secondary', 'Trim1', 'Trim2', 'TireMaterial', 'RimMaterial', 'Mirror', 'Shadow', 'LicensePlate']) assert.ok(!pattern.test(name), name);
+  const make = car.slice(car.indexOf("mesh.castShadow = castsCoupeShadow(material.name); mesh.receiveShadow = mesh.castShadow;"));
+  // After receiveShadow is decided (they keep receiving), before the shadow index hooks and the opacity list (a car
+  // fading back in must not turn their casting on again).
+  const off = make.indexOf('if (ENCLOSED_SHADOW.test(material.name)) mesh.castShadow = false;');
+  assert.ok(off > 0 && off < make.indexOf('if (mesh.castShadow && surface.shadowIndex)') && off < make.indexOf('if (mesh.castShadow) shadowMeshes.push(mesh);'));
+});
