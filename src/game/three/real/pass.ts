@@ -707,7 +707,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       aoReprojection(aoViewProjection, camera.matrixWorld, traceUniforms.aoToHistory!.value as THREE.Matrix4);
       const p = camera.projectionMatrix.elements;
       (traceUniforms.aoProjection!.value as THREE.Vector4).set(p[0]!, p[5]!, p[8]!, p[9]!);
-      (traceUniforms.aoParams!.value as THREE.Vector4).set(Math.max(0.05, pipelineOptions.aoRadius), Math.max(0, pipelineOptions.aoIntensity),
+      (traceUniforms.aoParams!.value as THREE.Vector4).set(Math.max(0.05, pipelineOptions.aoRadius), Math.max(0, pipelineOptions.aoIntensity * (realLight().ao ?? 1)),
         Math.max(0, pipelineOptions.aoBias), (frame * 0.618034) % 1);
       traceUniforms.aoMaxPixels!.value = Math.max(2, pipelineOptions.aoMaxPixels);
       (traceUniforms.aoState!.value as THREE.Vector4).set(aoOn ? 1 : 0, aoValid ? 1 : 0, THREE.MathUtils.clamp(pipelineOptions.aoBlend, 0.02, 1),

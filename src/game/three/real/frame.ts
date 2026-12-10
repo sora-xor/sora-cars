@@ -74,7 +74,7 @@ export function releaseRealFrame(camera: THREE.Camera): void {
  * - bloom: 0..1 share of glare for the mood (rain and mist more); scales the pipeline's base bloom strength.
  * - haze: the mood's fog colour (for others; the pass does not use it).
  */
-export interface RealLight { exposure: number; white: THREE.Vector3; bloom: number; haze: THREE.Color }
+export interface RealLight { exposure: number; white: THREE.Vector3; bloom: number; haze: THREE.Color; /** The mood's weight on the ambient occlusion (round 27, LIGHT; 1 as tuned). */ ao?: number }
 
 const defaultLight: RealLight = { exposure: 1, white: new THREE.Vector3(1, 1, 1), bloom: 0.5, haze: new THREE.Color('#1a1c24') };
 let light: RealLight = defaultLight;
