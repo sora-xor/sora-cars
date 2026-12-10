@@ -11,13 +11,15 @@ const golden: RealLightInput = { daylight: 1, sunElevation: 30 * deg, night: 'mo
 test('a golden hour lights the photograph from a low warm sun, the camera opened up for it', () => {
   const low = realLightFrame(golden), noon = realLightFrame({ ...golden, golden: 0 });
   assert.ok(Math.abs(low.skyElevation - GOLDEN_SUN) < 1e-9, 'the sky draws the golden sun, not world.ts\'s 30 degrees');
-  assert.ok(GOLDEN_SUN < 10 * deg && GOLDEN_SUN > 2 * deg);
+  assert.ok(GOLDEN_SUN < 6 * deg && GOLDEN_SUN >= 1 * deg);
   // Through the low sun's long air the key turns orange: red well over blue, far more than at 30 degrees.
   const warmth = (c: readonly number[]) => c[0]! / c[2]!;
   assert.ok(warmth(low.keyColour) > 3, `low key r/b ${warmth(low.keyColour)}`);
   assert.ok(warmth(low.keyColour) > 2 * warmth(noon.keyColour));
-  // A stop more exposure (the sun on level ground gives a third of its 30-degree light); dawn keeps its own.
-  assert.ok(Math.abs(low.exposure / noon.exposure - 2) < 1e-9);
+  // A little more exposure, metered for the sky and the sunlit faces (a stop washed the sky white: pass 2), its air
+  // clearer and its shade lit blue by more of the sky's fill; dawn keeps its own exposure.
+  assert.ok(low.exposure / noon.exposure > 1.2 && low.exposure / noon.exposure < 1.5);
+  assert.ok(low.fogDensity < 0.7 * noon.fogDensity && low.fillIntensity > 2 * noon.fillIntensity);
   assert.equal(realLightFrame({ ...golden, golden: 0, dawn: 1 }).exposure, noon.exposure);
 });
 
@@ -45,4 +47,17 @@ test('the real key is aimed at the golden sun (no lower than 10 degrees) on worl
   const before = keyLight.position.clone();
   aim.call(self, keyLight, worldDirection, 30 * deg, 1);
   assert.ok(keyLight.position.equals(before));
+});
+
+test('the blue hour opens the camera as the set sun sinks; rain by day darkens it and switches the lamps on', () => {
+  const city: RealLightInput = { daylight: 1, sunElevation: 30 * deg, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 1 };
+  // Just after sunset (the sky toward the sun still bright cream) hardly; four and a half degrees down a stop more.
+  const sunset = realLightFrame({ ...city, daylight: 0.6 }), deep = realLightFrame({ ...city, daylight: 0.32 });
+  assert.ok(deep.skyElevation < -4.5 * deg && sunset.skyElevation > -1 * deg);
+  assert.ok(deep.exposure > 1.7, `deep blue hour ${deep.exposure}`);
+  assert.ok(sunset.exposure < 1.35, `just after sunset ${sunset.exposure}`);
+  const day = realLightFrame(city), wet = realLightFrame({ ...city, weather: 1 });
+  assert.ok(wet.exposure < 0.7 * day.exposure);
+  assert.equal(day.lampIntensity, 0);
+  assert.ok(wet.lampIntensity > 100 && wet.lampLevel > 0.3 && wet.lampHalo > 0);
 });

@@ -462,6 +462,9 @@ export class RealLighting {
     // Publish.
     const white = o.whiteBalance > 0 ? frame.white : whiteBalance(6500);
     realLight.exposure = frame.exposure * o.exposure;
+    realLight.key.colour.copy(keyLight.color); realLight.key.intensity = keyLight.intensity;
+    realLight.key.direction.subVectors(keyLight.position, keyLight.target.position).normalize();
+    realLight.fill.sky.copy(fill.color); realLight.fill.ground.copy(fill.groundColor); realLight.fill.intensity = fill.intensity;
     realLight.white.set(white[0], white[1], white[2]).lerp(UNIT, 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
     realLight.bloom = Math.min(1, frame.bloom);
     // The photograph's road: world.ts's damp at the hour's share (a clear moonlit night's road is dry), wet by any rain.

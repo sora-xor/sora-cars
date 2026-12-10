@@ -5,6 +5,14 @@ import { CONE_SIGMA, CONE_SKIRT_AIR, RealLampCones } from '../src/game/three/rea
 import { MAX_HALOS } from '../src/game/three/real/light-halos';
 import { lightOptions } from '../src/game/three/real/light';
 import { realLightFrame, type RealLightInput } from '../src/game/three/real/light-moods';
+import { realLight } from '../src/game/three/real/light-state';
+
+test('the published light names the key and the fill for the car layer', () => {
+  assert.ok(realLight.key.colour instanceof THREE.Color && realLight.key.direction instanceof THREE.Vector3);
+  assert.equal(typeof realLight.key.intensity, 'number');
+  assert.ok(realLight.fill.sky instanceof THREE.Color && realLight.fill.ground instanceof THREE.Color);
+  assert.equal(typeof realLight.fill.intensity, 'number');
+});
 
 test('lamp cones: the wet air scatters the lamp\'s intensity over 4 pi, the pool\'s cone over a quarter of its skirt', () => {
   const cones = new RealLampCones();
@@ -34,11 +42,13 @@ test('lamp cones: on by default, and the rain\'s wet air lights them several tim
   assert.ok(rain.lampHalo > 2.5 * dusk.lampHalo, `rain ${rain.lampHalo} dusk ${dusk.lampHalo}`);
 });
 
-test('the rainy night\'s sky: a violet-blue deck lit from below in a warmer, pinker city glow', () => {
+test('the rainy night\'s sky: a violet-blue deck lit from below in an orange-pink city glow, bright enough to read', () => {
   const f = realLightFrame({ daylight: 0, sunElevation: -.5, night: 'city', weather: 1, golden: 0, dawn: 0, lampsOn: 1 });
   const [r, g, b] = f.overcast, [gr, gg, gb] = f.cityGlow;
   assert.ok(b > 1.7 * r && b > 1.5 * g, `deck ${f.overcast}`);
-  assert.ok(gr > gg && gb > gg, `glow ${f.cityGlow}`);
+  assert.ok(gr > 1.5 * gg && gb > 0.8 * gg, `glow ${f.cityGlow}`);
+  // Lit: the deck's zenith brighter than round 26's near-black (.046, .054, .076), the glow some three times its.
+  assert.ok(b > 0.1 && gr > 0.06, `deck ${f.overcast} glow ${f.cityGlow}`);
 });
 
 test('rain reads only the first lightCount of the reused light pool (no slice a frame)', async () => {
