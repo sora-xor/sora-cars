@@ -165,6 +165,8 @@ export function createRoadsideInfrastructure(poses: RoadPose[], urban: boolean,
     const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', vertices);
     geometry.setAttribute('uv', uvs); geometry.computeVertexNormals();
     geometry.setAttribute('roadEdge', new THREE.Float32BufferAttribute(edges, 1));
+    // Round 27 (ROAD), the real picture: which side of the road, for the kerb's period paint (real/road.ts).
+    if (isRealPicture()) geometry.setAttribute('roadSide', new THREE.Float32BufferAttribute(new Float32Array(count).fill(side), 1));
     const mesh = new THREE.Mesh(geometry, material); mesh.name = name; mesh.castShadow = mesh.receiveShadow = true; group.add(mesh);
   };
   for (const side of [-1, 1]) {
