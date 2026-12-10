@@ -25,6 +25,7 @@ export class CarFleet {
   private readonly drivers: THREE.Group[] = [];
   private fetching = 0;
   private driversFailed = false;
+  private disposed = false;
 
   constructor(private readonly scene: THREE.Scene, private readonly decals: CarDecals) {}
 
@@ -69,10 +70,20 @@ export class CarFleet {
     if (!this.loading.has(job)) {
       this.loading.add(job);
       void loadDetailedCar(build, this.decals, slot)
-        .then(model => { this.finished.set(job, model); }, error => console.error('A built hachiroku failed to load.', error))
+        .then(model => { if (this.disposed) model.dispose?.(); else this.finished.set(job, model); }, error => console.error('A built hachiroku failed to load.', error))
         .finally(() => this.loading.delete(job));
     }
     return null;
+  }
+
+  /**
+   * The world is gone (round 27): every car the fleet made or holds lets go of its materials (asset-car.ts's night
+   * registries kept them, and the cars with them), and a car still loading is released when it arrives.
+   */
+  dispose(): void {
+    this.disposed = true;
+    for (const model of new Set([...this.stock, ...this.built, ...this.finished.values()])) model.dispose?.();
+    this.stock = []; this.built.clear(); this.finished.clear();
   }
 
   private topUp(): void {

@@ -1,4 +1,4 @@
-# The real picture: pipeline (round 26)
+# The real picture: pipeline (rounds 26-27)
 
 The real picture (`?picture=real`) draws a photorealistic world with the cars kept as pixel art on purpose. This
 section covers the frame the pipeline builds around every other area's work: `src/game/three/real/pass.ts` and its
@@ -10,11 +10,11 @@ parts, `car-fallback.ts`, and the contracts other areas use).
 | # | Stage | Target | Notes |
 |---|---|---|---|
 | 0 | Shadow maps | three's | Drawn inside a top-level render through a camera that sees nothing (a 1 x 1 frustum 10,000 km ahead, the main camera's layers), with the cars VISIBLE, so they cast into the world; the world and car passes then reuse them (three keeps light state only inside `render()`, so `shadowMap.render` cannot be called on its own). A light that gives no light (intensity x colour 0: Tokyo's overcast night key) keeps its last map undrawn once it has one (`shadowUnlit`, `skipUnlit`); `castShadow` stays, so no program changes, and the first frame it gives light again draws it before any receiver reads it. |
-| 1 | World | RGBA16F + DEPTH24 texture at the largest world `maxWorldPixels` allows (a 4K canvas keeps a ~1080p target), drawn in a scaled viewport from its corner | The scene without the cars (`carLayer.hideForWorld()`), single sample, linear HDR, alpha = 1 - gloss (`gloss.ts`). `realSsrOn` is 1 only during this pass. |
+| 1 | World | RGBA16F + DEPTH24 texture at the largest world `maxWorldPixels` allows (a 4K canvas keeps a ~1080p target), drawn in a scaled viewport from its corner | The scene without the cars (`carLayer.hideForWorld()`), single sample, linear HDR, alpha = 1 - gloss (`gloss.ts`). `realSsrOn` is 1 only during this pass, and so is the ambient occlusion's strength (`real/ao.ts`, round 27: the last frame's estimate, reprojected, on the indirect light only; see below). |
 | 2 | Car layer | CARS' `real/car-layer.ts` (picked up by `import.meta.glob`), else `car-fallback.ts` | Unjittered camera, art grid of whole output pixels, premultiplied HDR + coverage, smooth radiance for the trace; GLSL `carLayerAt` / `carLayerDistanceAt` (/ `carLayerRadianceAt`). Preparation calls only the layer's own `prepare`. |
 | 3+4 | World anti-aliasing and car composite | output size, one pass | `aa` 1 (default): FXAA-class edge filter on display-referred luma, combined with the upscale from the world viewport, inside the car composite. `aa` 2: temporal upscaling first (Halton jitter, depth reprojection, YCoCg variance clip, Catmull-Rom history; the two output-size histories are allocated on the first temporal frame and stay 1 x 1 otherwise). Then the nearest art cells, depth-tested per output pixel against the world (a rail in front cuts a cell); depth is read where the (jittered) world shows each pixel. |
-| 5 | Reflections | output / a whole divisor, at most `ssrRows` (720) rows (½ at 1080p and 1440p, ¼ at 4K) | Trace buffer (radiance of world + the cars' smooth radiance, nearest car of each texel's output footprint, combined view distance); one ray per wet receiver (perspective-correct march, half the steps on rough films, bisection, a recheck at the refined point; car texels launch none); the ground's slope from ROAD's `soraRealGroundSlope(world, footprint, gloss)` bends the receiver's own depth normal (level within 3.6 degrees); Fresnel (F0 .02) applied once, mixed by the hit's confidence (edge, distance and toward-camera fades; open sky only where the ray leaves over sky) with the miss light: the local street probe (`reflections.ts`, sphere-parallax lookup about the followed car) or else `scene.environment`. The trace stores the car-or-world decision as the distance's sign (negative: a car shows there by CARS's `carLayerInFront`, tested per output pixel against that pixel's world depth); the march reads it (no ray from a car texel; a hit on one is a car hit) and never re-decides it. Car hits are flagged (negative alpha). Then a three-level vertical-only pyramid (H/4, H/16, H/64 of the trace; skipped when `stretch` is 0); the composite takes the receiver's own reflection as a receiver-weighted bilinear of its 2 x 2 trace texels and picks the level from the image-space footprint (film roughness, receiver-to-hit distance, eye distance), so lamps make long columns down a wet road. The composite writes HDR alpha = 1 - the share of the receiver's reflection that mirrors a lit car lens (see the lamp rule below). |
-| 6 | Late layer | output size, depth rebuilt from world + cars | Objects on `REAL_LATE_LAYER` (4): rain, spray, sparks. After AA and reflections, so they never ghost or mirror twice. Drawn from a scene of their own (`lateScene`): the outermost objects on the layer (found every two seconds, and when the scene gains or loses a child), shown only while they and their ancestors are, held without re-parenting at the world pass's matrices; no lights (none is on that layer), the scene's fog and environment. Preparation still renders the whole scene. |
+| 5 | Reflections | output / a whole divisor, at most `ssrRows` (720) rows (½ at 1080p and 1440p, ¼ at 4K) | Trace buffer (two targets, ping-ponged: the second holds the ambient occlusion estimated in the same pass, round 27; the pass runs whenever the reflections or the occlusion are on) (radiance of world + the cars' smooth radiance, nearest car of each texel's output footprint, combined view distance); one ray per wet receiver (perspective-correct march, half the steps on rough films, bisection, a recheck at the refined point; car texels launch none); the ground's slope from ROAD's `soraRealGroundSlope(world, footprint, gloss)` bends the receiver's own depth normal (level within 3.6 degrees); Fresnel (F0 .02) applied once, mixed by the hit's confidence (edge, distance and toward-camera fades; open sky only where the ray leaves over sky) with the miss light: the local street probe (`reflections.ts`, sphere-parallax lookup about the followed car) or else `scene.environment`. The trace stores the car-or-world decision as the distance's sign (negative: a car shows there by CARS's `carLayerInFront`, tested per output pixel against that pixel's world depth); the march reads it (no ray from a car texel; a hit on one is a car hit) and never re-decides it. Car hits are flagged (negative alpha). Then a three-level vertical-only pyramid (H/4, H/16, H/64 of the trace; skipped when `stretch` is 0); the composite takes the receiver's own reflection as a receiver-weighted bilinear of its 2 x 2 trace texels and picks the level from the image-space footprint (film roughness, receiver-to-hit distance, eye distance), so lamps make long columns down a wet road. The composite writes HDR alpha = 1 - the share of the receiver's reflection that mirrors a lit car lens (see the lamp rule below). |
+| 6 | Late layer | output size, depth rebuilt from world + cars | Objects on `REAL_LATE_LAYER` (4): rain, spray, sparks. After AA and reflections, so they never ghost or mirror twice. Drawn from a scene of their own (`lateScene`): the outermost objects on the layer (from the scene census, and a full census when the scene gains or loses a child), shown only while they and their ancestors are, held without re-parenting at the world pass's matrices; no lights (none is on that layer), the scene's fog and environment. Preparation still renders the whole scene. |
 | 7 | Bloom | six levels from the output / a whole divisor nearest `bloomRows` (540) rows | A down chain only: 13 taps (Karis average and the soft knee `bloomKnee` on the first level, whose taps spread when it skips octaves). No up chain: the output samples the levels bicubically (B-spline, four bilinear taps), a core lobe (levels 0-2) and a wide lobe (3-5, `bloomWide` x the core). Over the pixel cars (in front of the world) only level 0 (`carGlare` 0): a lamp's haze lies on the street around a car, never over its cells. |
 | 8 | Output | canvas | The lens's veiling glare (`veil` x the frame's mean light from the smallest bloom level, added evenly and without colour; not over the pixel cars), exposure x white balance (LIGHT's `useRealLight`) x `exposure`, the grade (`REAL_GRADE_GLSL`: `contrast` about mid grey on Rec. 709 luminance, colour ratios kept, and `saturation` about luminance; `realGradeInverse` undoes it exactly for the car layer's export), the chroma toe (below `chromaToe` the darks lose their colour toward black, the cars excepted), one tone map (ACES default; Neutral, AgX), sRGB, film grain (`grain`: a 256 x 256 tile of Gaussian noise blurred to clumps 2-3 px across, the channels 90% shared, fetched at a new offset each frame, strongest in the low mid-tones and nearly absent in black and the highlights; `grainClump` 0: the old per-pixel white noise), vignette. |
 
@@ -34,12 +34,27 @@ stays.
   floats only: clean. No float targets: the 2D renderer. The race canvas's `data-drawable-pictures` lists the result.
 - Switching: road and city materials, the light rig and the warm-up are built for one picture family, so a Settings
   change between real and not real disposes the canvas's world and builds a fresh one (`getRaceWorld`), as a fresh load
-  would; pixel and clean share a world.
+  would; pixel and clean share a world. Round 27 removed the last in-place family switch (`useRoadPicture`'s rail
+  half; review 2 #9): a world keeps the family it was built with, and `setCourse` with the same course does nothing.
+- Disposal (round 27, review 2 #8): a disposed world disposes its cars (`CarFleet.dispose`: stock, built and finished
+  cars once each, a car still loading when it arrives), so they leave `asset-car.ts`'s night registries, and
+  `releaseRendererHolds(scene)` (`shader-warmup.ts`) dispatches dispose on every material, geometry, texture and
+  instanced mesh of its scene before the renderer goes: three's own dispose listeners on module-level assets kept each
+  disposed world's renderer reachable. The objects stay usable; the next renderer uploads and compiles its own.
+- The opt-in frame governor (`race-governor.ts`, pixel picture only) lets its steps go on a frame drawn without the
+  pixel pass (`leave()`, Codex review 3 #8): back from clean it starts at full quality, as on a new course.
 - Start-up: a pixel or clean world never creates the real pass or the real light rig (`RaceWorld.real` and the rig are
   created on first real use).
 - Warm-up: `prepare` runs the exact frame with each draw replaced by an asynchronous compile of what that draw can show
   (the meshes, points, lines and sprites on its camera's layers, without the cars, which the car layer prepares), with
-  the scene's lights for that camera.
+  the scene's lights for that camera. Round 27: one hidden hazard tree (`userData.soraWarm`, finished like the first
+  street tree in every picture) stands in the scene so its programs compile and its 13.7 MB of textures upload with the
+  course; in the real picture no other tree wears its materials, and the first hazard in range stalled the race 53-389
+  ms (now 14 ms). `materialTextures` counts a `soraWarm` subtree although it is hidden.
+- Start-up (round 27 re-measure, this M1 Ultra, dev server, other leads' servers running): time to a ready race, two
+  loads each after a cold one: clean 6.40 / 6.04 / 6.15 s, pixel 6.35 / 6.41 / 6.26 s (cold 8.9 and 8.3 s;
+  `output/r27/frame/startup/`). Clean is no slower than pixel now; round 26's +0.9 s against its base was not re-run
+  against a pre-26 build (that needs a second build and server).
 - Proofs: `scripts/real-picture-switch.mjs` (`mask`: hides the float extensions from `getExtension`; `switch`: a
   switched frame against the destination picture drawn in the same page, `--to rebuild,real,pixel`; `startup`: the old
   pictures' ready time and program/draw counts against another build; `proof`: fresh loads of each picture, each
@@ -102,7 +117,9 @@ stays.
 See `pipelineOptions` in `real/pass.ts`: `scale` (0 = dynamic: the default for players; automated browsers get 1),
 `maxWorldPixels`, `aa`, `feedback`, `ssr`, `ssrRows`, `bloomRows`, `ssrSteps`, `ssrDistance`, `stretch`, `gatherRough`, `gatherSharp`, `bloom`, `carGlare`,
 `bloomWide`, `bloomKnee`, `cars`, `tone`, `exposure`, `contrast`, `saturation`, `veil`, `chromaToe`, `probe`, `carRadiance`, `grain`,
-`grainClump`, `vignette`, and `debug` (1 gloss, 2 reflections alone, 3 ray results: green hit, blue a lit car lens, red miss; 4 ownership: red lamp share, green gloss), `lampRadiance`,
+`grainClump`, `vignette`, `halation`, `dither`, and `debug` (1 gloss, 2 reflections alone, 3 ray results: green hit, blue a lit car lens, red miss; 4 ownership: red lamp share, green gloss; 5 the ambient occlusion, white open), `lampRadiance`,
+the ambient occlusion's `ao` (strength, 0 off), `aoRadius` (m), `aoIntensity`, `aoBias` (m per m of distance), `aoBlend` (the new estimate's share
+of the running blend) and `aoMaxPixels` (widest reach, trace texels),
 `lensKnee` / `lensCeiling` (a traced car cell's light, hue kept), and the CPU switches: `probeEvery` (2: the local
 probe renders a face every second frame in the real picture), `shadowCasters` (1: the shadow maps from the cached
 shadow-casting lights inside an empty render; 0 walks the whole world for a camera that sees nothing, for A/B) and
@@ -119,17 +136,18 @@ context drops the timer until the restored one, frame intervals meanwhile, revie
 (Safari). The ladder's job is holding a 60 Hz frame: 8 ms is the
 full-quality design target on the M4 Max, not a downshift threshold, so the thresholds below stay. Automated browsers (`navigator.webdriver`: captures, the perf harness) keep `scale: 1`.
 
-| Rung | World scale (linear, within the 1080p cap) | Reflection steps | Modelled cost |
-|---|---|---|---|
-| 1 | 1.0 | 28 | 1.00 |
-| 2 | 0.9 | 28 | 0.89 |
-| 3 | 0.8 | 24 | 0.77 |
-| 4 | 0.7 | 20 | 0.67 |
-| 5 | 0.6 | 16 | 0.57 |
-| 6 | 0.5 | 12 | 0.49 |
-| 7 | 0.5 | reflections off | 0.40 |
+| Rung | World scale (linear, within the 1080p cap) | Reflection steps | Ambient occlusion | Modelled cost |
+|---|---|---|---|---|
+| 1 | 1.0 | 28 | on | 1.00 |
+| 2 | 1.0 | 28 | off | 0.96 |
+| 3 | 0.9 | 28 | off | 0.85 |
+| 4 | 0.8 | 24 | off | 0.74 |
+| 5 | 0.7 | 20 | off | 0.64 |
+| 6 | 0.6 | 16 | off | 0.55 |
+| 7 | 0.5 | 12 | off | 0.47 |
+| 8 | 0.5 | reflections off | off | 0.38 |
 
-- What drops first: the world's resolution (the world pass, its anti-aliasing input and its depth), 10% linear per
+- What drops first (round 27): the ambient occlusion. Then the world's resolution (the world pass, its anti-aliasing input and its depth), 10% linear per
   rung; from rung 3 also the reflection march's steps; last the reflections themselves (the materials then keep their
   environment specular). The car layer, the reflection trace, bloom and the output stay at their output-anchored sizes:
   the pixel cars and the HUD never change resolution.
@@ -138,7 +156,7 @@ full-quality design target on the M4 Max, not a downshift threshold, so the thre
 - Up (GPU timer): after 120 consecutive frames whose cost predicted one rung up (measured cost x the rungs' modelled
   ratio) stays under 82% of the budget (13.7 ms). Up (frame intervals): after 120 frames on budget it probes one rung
   up; a probe that drops frames goes back and doubles the wait before the next.
-- The model (`rungCost`: 60% of the frame scales with world pixels, 15% with reflection steps) is a little optimistic:
+- The model (`rungCost`: 60% of the frame scales with world pixels, 15% with reflection steps, the occlusion 4%) is a little optimistic:
   on the merged tree at 1080p world 75% saved 1.83 ms of 8.7 ms (about 48% of the frame scales with world pixels), so a
   frame far over budget may take two steps where one was predicted.
 - On an M4 Max the 1080p frame is about 8.2-10.5 ms GPU at night in the rain (tokyo:0:0.95, the null floor's medians on
@@ -183,15 +201,72 @@ the local probe 2.9, scene matrices 1.3, world pass 1.9, shadow pass 1.7 (0.9 of
 about 1.5, late layer 0.3, all fullscreen passes 0.4, the 2D hand-off 0.04. Cuts in: probe face every second frame
 (real picture), shadow maps without the walk, the instanced batches as rigid scenery (`RaceWorld.rigidBatches`).
 
-## Not shipped: ambient occlusion (round 26)
+Round 27 (the night drive's tail, `output/r27/frame/tail/`): on this shared GPU the timer is not a pacing measure, so
+the tail was attributed on the CPU side, per frame, with GL upload and compile wrappers, traversal stacks and sampled
+allocations. Found and removed: the hazard tree's mid-race compile and texture upload (above), and the real pass's
+whole-scene walks (2.0-3.4 ms each: the shadow lights' and casters' scan every 120 frames, the late roots' every two
+seconds). `real/scene-census.ts` replaces them: one walk of the scene shared by the shadow lights, the static casters
+and the late roots, spread over frames (at least 512 objects or 1/90 of the last walk's count a frame; a new scene, a
+newly static light, a new top-level child or preparation walk it whole at once), its lists swapped in place with no
+allocation. Left for their owners: CARS's `car-layer.ts` hide plan and LIGHT's `light-casters.ts`
+`StaticShadowCasters.mark` still walk the whole scene (11 times each in a 1500-frame drive; a frame with two reaches
+11-14 ms of CPU), and about 280 KB a frame is allocated, most of it three's uniform setters boxing numbers, then
+CITY's period-city geometry (44 KB), `detail-levels.ts levelForView` (8 KB), `tree-batch.ts` (7.8 KB), `people.ts` (7 KB),
+`world.ts` poses, LIGHT's mood mix and the car layer's finish.
 
-A depth-only occlusion on the world's ambient light (half resolution, eight samples about the depth normal, a
-depth-aware blur, read a frame late through reprojection) cost 2.4-3.0 ms GPU at 1080p (nara-1986:0:0.5 2.43
-[1.06, 3.00], tokyo:1:0.9 2.99 [0.93, 3.40], paired, null within +-0.3) against a 0.4 ms budget. The materials'
-lookups were free (passes drawn, lookups off: -0.24 / -0.23 ms); moving the three passes to the end of the frame still
-cost 2.59 ms, and an eighth of the rows saved nothing: a fixed cost of the passes on ANGLE Metal, not shading. Dropped.
-The attempt is in `refs/archive/r26-pipeline-ao-attempt` (951a7baf) and `output/r26/pipeline/ao-dropped/` (v2 patch:
-per-vertex reprojection, early fetch, ping-pong outputs, alpha-cut materials excluded, picture-conditional compile).
+## Final grade additions (round 27)
+
+- Halation (`halation`, 3): the 1/4 and 1/8 bloom levels the core glare reads anyway, again in the emulsion's red (linear
+  1, .3, .12) at that share of the core's strength, scaled by the glare's spread (0 over the pixel cars): a warm rim
+  about lamps and bright signs at night; by day nothing visible. No new lookups; paired GPU at the hero -0.30 [-1.50,
+  1.43] ms (no measurable cost).
+- Dither (`dither`, 1): a triangular dither of one 8-bit step after the curve, new each frame. The grain fades to nothing
+  in black, so a dry night sky still quantized in rings (longest flat run in the sky 14 -> 9 px).
+- The grain (both kinds) and the dither leave the pixel cars' cells alone, as the veil and the chroma toe do: their
+  finished colours stay exact.
+- Sheets: `output/r27/frame/grade/` (`sheet-hero.png`, `sheet-hero-crop.png`: before, halation 2, halation 4).
+
+## Car sun shadows (round 27, item 4)
+
+The cars are the only moving casters at dawn and by day (Tokyo's night key gives no light, so its map is kept). At
+Tokyo dawn they drew 238 shadow draws and 385k triangles: tyres 85k, interior plastic 57k, trim 43k, rims 41k, interior
+40k. The coupe's cabin and brakes (`ENCLOSED_SHADOW` in `asset-car.ts`) lie inside the body's and wheels' own shadow:
+they keep receiving it but cast none (the period bodies' interiors already cast none): 147 draws, 228k triangles, frames
+unchanged beyond frame-to-frame noise. On this M1 Ultra with other leads' GPU work the paired saving is not resolvable
+(-0.02 [-0.46, 0.27] ms; every car shadow off -0.05 [-0.33, 0.34]): the round-26 0.7-0.9 ms is the static map's
+redraws in a drive more than the cars. The shadow map's texel is 6.8 cm (104 m over 1536), so a car's footprint is
+the same 62 x 24 texels at any distance: a distance LOD buys nothing; a coarser shadow index for the tyres and rims
+(CARS's `shadow-indices.bin`) is the next step.
+
+## Ambient occlusion (round 27)
+
+`real/ao.ts`. The world's sky and ambient light (three's `reflectedLight.indirectDiffuse`, the clearcoat's and sheen's
+indirect light, the environment's specular through three's `computeSpecularOcclusion`) loses what nearby geometry hides:
+walls meeting pavements, eaves and canopies over walls, window reveals, crowns over trunks, a kerb's foot. Never the
+sun's or a lamp's light (direct light is untouched), so a lamp-lit wet road at night keeps its light.
+
+- Estimate: inside the reflection trace pass (no pass of its own: round 26 measured a fixed 2.4-3.0 ms for three
+  added passes on ANGLE Metal, see `refs/archive/r26-pipeline-ao-attempt`). Each trace texel (half the output at 1080p)
+  takes 6 samples of the scalable ambient obscurance estimator (McGuire et al. 2012) on a spiral about its depth normal,
+  `aoRadius` metres wide (at most `aoMaxPixels` trace texels), turned per texel (interleaved gradient noise) and per
+  frame; the world depth is read at whole texels (a half-size texel's centre falls between two world texels, and a
+  nearest lookup there drew rows of false occlusion on flat ground). It blends with the other target's estimate
+  reprojected by the camera (`aoBlend` 0.2 the new share; a texel whose stored distance disagrees starts afresh) and
+  writes occlusion and view distance into the trace's second target.
+- Use: the next frame's world pass, in every opaque lit built-in program (three's `aomap` chunks are patched while a real
+  pass lives, counted by `holdRealAo`, as LIGHT patches fog and light; the pixel and clean pictures compile three's
+  stock chunks). A depth-aware bilinear lookup of the map at the fragment's place in the map's frame; strength 0 outside
+  the world pass (probe, car layer, shadow maps). The uniforms are shared through `ShaderLib` (each value clones to
+  itself); the map is a `THREE.ExternalTexture` around the trace target's GL texture, because three will not clone a
+  render target's texture. One frame late is invisible: the world pass holds no cars, so its depth moves only with the
+  camera. The cars are not occluders here (CARS's contact shadows and the baked AE86 visibility on the road do that).
+- Texture units: a material whose fragment stage already binds 16 textures (ANGLE's limit) defines `SORA_NO_REAL_AO`;
+  the real road needed none of that: its scanned metalness map is dropped (its metalness is 0 and real/road.ts sets
+  the metalness itself), which frees the unit.
+- Cost (paired, 1080p, ao off against on): tokyo:0:0.95 rain 1 0.19 [-0.06, 0.40] (250 pairs; another run 0.36 [-0.19,
+  0.76]); nara-1986:0:0.5 0.21 [-0.45, 0.65]. Frame throughput with vsync off: no change (the frame is CPU bound on the
+  M1 Ultra). The ladder drops it first.
+- Evidence: `output/r27/frame/ao/` (`v2/` night and day, `v3/` radius sheets, `strip/` motion, `perf/`).
 
 ## Measuring
 

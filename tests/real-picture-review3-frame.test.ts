@@ -203,7 +203,8 @@ function passRenderer(timer = false) {
 /** The world's linear scale and whether the reflections ran, read from the targets the last frame drew. */
 function rungOf(drawn: readonly THREE.WebGLRenderTarget[], outputWidth: number) {
   const world = drawn.find(target => target.texture.name === 'SORA real world HDR')!;
-  return { scale: world.viewport.z / outputWidth, reflections: drawn.some(target => target.texture.name === 'SORA real reflection trace buffer') };
+  // The reflections' own target (round 27: the trace buffer also runs for the ambient occlusion alone).
+  return { scale: world.viewport.z / outputWidth, reflections: drawn.some(target => target.texture.name === 'SORA real reflections') };
 }
 
 test('review 3 #17: a new course (its preparation) and a new output size start the quality ladder at full quality', async t => {
@@ -376,13 +377,14 @@ test('review 3 #15: a plant taken off the static layer keeps casting in the movi
     plant.layers.disable(REAL_STATIC_CASTER_LAYER); light.shadow.needsUpdate = true;
     const after = Array.from({ length: 5 }, frame);
     assert.deepEqual(after, [true, true, true, true, true], 'no longer static: it casts in the moving draw from the next frame');
-    // The list is found again without it within two seconds; it keeps casting.
+    // The list is found again without it (round 27: the census walks a share of the scene a frame); it keeps casting.
     for (let i = 0; i < 121; i++) assert.equal(frame(), true);
-    // Marked static again: in both maps until the list is found again (the same depth twice, merged LessEqual: the map
-    // is what it would be), then held out of the moving draw.
+    // Marked static again: in both maps until the census finds it (the same depth twice, merged LessEqual: the map is
+    // what it would be), then held out of the moving draw: this small scene's walk takes a frame.
     markStaticCaster(plant); light.shadow.needsUpdate = true;
-    assert.equal(frame(), true);
-    for (let i = 0; i < 120; i++) frame();
-    assert.equal(frame(), false, 'found again within two seconds');
+    let held = 0;
+    for (let i = 0; i < 100 && held === 0; i++) if (!frame()) held = i + 1;
+    assert.ok(held > 0 && held <= 2, `found again within a walk (frame ${held})`);
+    for (let i = 0; i < 10; i++) assert.equal(frame(), false, 'and held out from then on');
   } finally { pass.dispose(); plant.geometry.dispose(); plant.material.dispose(); }
 });

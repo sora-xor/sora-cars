@@ -156,6 +156,12 @@ let templatePromise: Promise<Template> | undefined;
 /** Surfaces under 1,500 triangles keep one level: simplifying them saves nothing a frame would notice. */
 const CAR_DETAIL_MIN_INDICES = 4500;
 const castsCoupeShadow = (material: string) => material !== 'Windows' && material !== 'LampCovers';
+/**
+ * Round 27 (FRAME): surfaces inside the body's and the wheels' own shadow. They receive the sun's shadow but cast none
+ * (as the period bodies' interiors: period-cars/model.ts): a fifth of the cars' shadow draws and a third of their
+ * shadow triangles, with frames unchanged beyond the frame-to-frame noise (output/r27/frame/shadows).
+ */
+const ENCLOSED_SHADOW = /^(Interior|InteriorPlastic2?|Seatbelt|SteeringWheel|BrakeCaliper|Brake_Disc)$/;
 
 async function loadShadowIndices(): Promise<Map<string, ShadowIndices>> {
   const directory = `${import.meta.env.BASE_URL}assets/models/sora-ae86/`;
@@ -552,6 +558,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     mesh.name = `Detailed coupe ${material.name}`;
     mesh.userData.shadowKey = `${surface.wheel}:${surface.fixed}:${surface.headlight}:${material.name}`;
     mesh.castShadow = castsCoupeShadow(material.name); mesh.receiveShadow = mesh.castShadow;
+    if (ENCLOSED_SHADOW.test(material.name)) mesh.castShadow = false;
     if (mesh.castShadow && surface.shadowIndex) {
       let beautyIndex = surface.geometry.index!;
       mesh.userData.shadowIndexCount = surface.shadowIndex.count;
