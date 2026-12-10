@@ -98,6 +98,17 @@ test('fifth pass: the shown parked cars draw in one draw per material group, how
   }
 });
 
+test('fifth pass: the parked batches that compile to one program draw one after another, the paint\'s after the shared parts\'', async () => {
+  const { batchOrder } = await import('../src/game/three/real/parked-cars');
+  // As at Nara: the bodies' parts, a plate with its texture, the bodies' parts that cast no shadow, the other plate.
+  const plate = new THREE.Texture();
+  const body = () => new THREE.MeshStandardMaterial({ color: '#202020' }), lettered = () => new THREE.MeshStandardMaterial({ map: plate });
+  const group = (tint: 'paint' | 'lower' | null, material: THREE.Material, first: number) =>
+    ({ tint, first, name: (material as THREE.MeshStandardMaterial).map ? 'plate' : tint ?? 'body', parts: [{ kind: 'saloon' as const, part: { geometry: new THREE.BufferGeometry(), material, role: tint ?? 'shared' as const, shadow: true, order: 0 } }] });
+  const groups = [group(null, body(), 1), group(null, lettered(), 2), group(null, body(), 3), group(null, lettered(), 4), group('paint', body(), 5)];
+  assert.deepEqual(batchOrder(groups).map(g => `${g.name}${g.first}`), ['body1', 'body3', 'plate2', 'plate4', 'paint5']);
+});
+
 test('fifth pass: no parked car is drawn when none is in the last frame\'s view; one in it is', async () => {
   const { ParkedCars, parkedCars } = await import('../src/game/three/real/parked-cars');
   const parked = new ParkedCars();

@@ -228,13 +228,43 @@ const WHITE = new THREE.Color(1, 1, 1);
 const STAND_IN_OPAQUE = new THREE.MeshBasicMaterial({ name: 'SORA parked stand-in', visible: false });
 const STAND_IN_GLASS = new THREE.MeshBasicMaterial({ name: 'SORA parked stand-in glass', visible: false, transparent: true });
 
+type PartGroup = { tint: 'paint' | 'lower' | null; parts: { kind: ParkedKind; part: KindPart }[] };
+/** Whether a group's parts differ in colour (a shared group's: a tinted one's is its car's) or in finish. */
+function variety(group: PartGroup): { varyColour: boolean; varyFinish: boolean } {
+  const all = group.parts.map(entry => entry.part.material as THREE.MeshStandardMaterial), first = all[0]!;
+  return {
+    varyColour: group.tint === null && all.some(m => !m.color.equals(first.color)),
+    varyFinish: all.some(m => m.roughness !== first.roughness || m.metalness !== first.metalness),
+  };
+}
+/** What a group's batch compiles to: its material's program, with the colours and finishes it carries on its vertices. */
+function programOf(group: PartGroup): string {
+  const material = group.parts[0]!.part.material as THREE.MeshStandardMaterial & Record<string, unknown>, { varyColour, varyFinish } = variety(group);
+  return [programKey(material), group.tint ?? '', varyColour, varyFinish, ...MAPS.map(name => material[name] ? name : '')].join('|');
+}
+
+/**
+ * The order the batches are made in, so their materials' ids (three's sort key for opaque draws) draw them in it: the
+ * shared parts' batches first, then the paint's, then the lower tone's (as a car's own paint copies, made after its kind's
+ * parts, drew). Fifth pass: among them the batches that compile to one program follow each other (in the order of its
+ * first part), so the draws switch program as seldom as they can. Exported for tests.
+ */
+export function batchOrder<T extends PartGroup & { first: number }>(groups: readonly T[]): T[] {
+  const programs = new Map<string, number>();
+  for (const group of [...groups].sort((a, b) => a.first - b.first)) {
+    const program = programOf(group);
+    if (!programs.has(program)) programs.set(program, group.first);
+  }
+  const tint = (group: PartGroup) => group.tint === 'paint' ? 1 : group.tint === 'lower' ? 2 : 0;
+  return [...groups].sort((a, b) => tint(a) - tint(b) || programs.get(programOf(a))! - programs.get(programOf(b))! || a.first - b.first);
+}
+
 /** One material group's batch: each kind's parts in it merged (in the order they drew), on a copy of the group's material. */
-function buildBatch(group: { tint: 'paint' | 'lower' | null; parts: { kind: ParkedKind; part: KindPart }[] }): Batch {
+function buildBatch(group: PartGroup): Batch {
   const first = group.parts[0]!.part.material as THREE.MeshStandardMaterial;
   const shared = group.tint === null;
   const all = group.parts.map(entry => entry.part.material as THREE.MeshStandardMaterial);
-  const varyColour = shared && all.some(m => !m.color.equals(first.color));
-  const varyFinish = shared && all.some(m => m.roughness !== first.roughness || m.metalness !== first.metalness);
+  const { varyColour, varyFinish } = variety(group);
   // The roughness (green) and metalness (blue) of each finish, one texel apiece, read by the parts' second uv.
   const finishes: [number, number][] = [];
   const finishOf = (m: THREE.MeshStandardMaterial) => {
@@ -457,10 +487,7 @@ export class ParkedCars {
       group.parts.push({ kind, part });
       group.first = Math.min(group.first, idOf(part.material));
     }
-    // Opaque draws sort by material id: the shared parts' batches first, then the paint's, then the lower tone's (as a
-    // car's own paint copies, made after its kind's parts, drew).
-    const rank = (group: { tint: 'paint' | 'lower' | null; first: number }) => (group.tint === 'paint' ? 1e9 : group.tint === 'lower' ? 2e9 : 0) + group.first;
-    for (const group of [...groups.values()].sort((a, b) => rank(a) - rank(b))) {
+    for (const group of batchOrder([...groups.values()])) {
       const batch = buildBatch(group);
       this.batches.push(batch);
       this.drawn.add(batch.mesh);
