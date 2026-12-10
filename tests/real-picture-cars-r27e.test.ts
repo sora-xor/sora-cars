@@ -109,6 +109,22 @@ test('fifth pass: the parked batches that compile to one program draw one after 
   assert.deepEqual(batchOrder(groups).map(g => `${g.name}${g.first}`), ['body1', 'body3', 'plate2', 'plate4', 'paint5']);
 });
 
+test('fifth pass: in the old pictures (no city) the parked cars make no three object beyond their group', async () => {
+  // A three object made takes four of Math.random's numbers for its uuid: one more would move every later draw on them.
+  const { ParkedCars } = await import('../src/game/three/real/parked-cars');
+  const random = Math.random;
+  let calls = 0;
+  Math.random = () => { calls++; return random(); };
+  try {
+    const parked = new ParkedCars();
+    parked.update(null, 0); parked.update(null, 120);
+    assert.equal(calls, 4, 'only the group\'s uuid');
+    parked.dispose();
+  } finally {
+    Math.random = random;
+  }
+});
+
 test('fifth pass: no parked car is drawn when none is in the last frame\'s view; one in it is', async () => {
   const { ParkedCars, parkedCars } = await import('../src/game/three/real/parked-cars');
   const parked = new ParkedCars();

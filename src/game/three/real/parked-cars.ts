@@ -225,8 +225,15 @@ function reversed(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
 
 const WHITE = new THREE.Color(1, 1, 1);
 /** A stand-in's measured meshes: never drawn (no layer), their geometries the boxes. */
-const STAND_IN_OPAQUE = new THREE.MeshBasicMaterial({ name: 'SORA parked stand-in', visible: false });
-const STAND_IN_GLASS = new THREE.MeshBasicMaterial({ name: 'SORA parked stand-in glass', visible: false, transparent: true });
+let standIns: readonly [THREE.Material, THREE.Material] | null = null;
+/**
+ * Made at the first stand-in, not at load: a three object made takes four of Math.random's numbers for its uuid, and the
+ * old pictures (no parked car) must draw from the same numbers as before.
+ */
+const standInMaterials = () => standIns ??= [
+  new THREE.MeshBasicMaterial({ name: 'SORA parked stand-in', visible: false }),
+  new THREE.MeshBasicMaterial({ name: 'SORA parked stand-in glass', visible: false, transparent: true }),
+];
 
 type PartGroup = { tint: 'paint' | 'lower' | null; parts: { kind: ParkedKind; part: KindPart }[] };
 /** Whether a group's parts differ in colour (a shared group's: a tinted one's is its car's) or in finish. */
@@ -336,8 +343,11 @@ function buildBatch(group: PartGroup): Batch {
 export class ParkedCars {
   /** Holds the stand-ins and the batches (`drawn`; the group itself stays visible). */
   readonly group = new THREE.Group();
-  /** The batches: what draws the shown cars (parkedCars.drawn; hidden while none is shown). */
-  private readonly drawn = new THREE.Group();
+  /**
+   * The batches: what draws the shown cars (parkedCars.drawn; hidden while none is shown). Made with the first batches,
+   * so the old pictures (no parked car) make no three object more than before (standInMaterials).
+   */
+  private drawn: THREE.Group | null = null;
   private batches: Batch[] = [];
   private readonly templates = new Map<ParkedKind, KindTemplate>();
   /** Each slot's stand-in per kind it has shown. */
@@ -358,9 +368,16 @@ export class ParkedCars {
 
   constructor() {
     this.group.name = 'SORA real parked cars';
-    this.drawn.name = 'SORA real parked cars (drawn)'; this.drawn.visible = false; this.drawn.matrixAutoUpdate = false;
-    this.group.add(this.drawn);
-    parkedCars.drawn = this.drawn;
+  }
+
+  private drawnGroup(): THREE.Group {
+    if (!this.drawn) {
+      const drawn = this.drawn = new THREE.Group();
+      drawn.name = 'SORA real parked cars (drawn)'; drawn.visible = false; drawn.matrixAutoUpdate = false;
+      this.group.add(drawn);
+      parkedCars.drawn = drawn;
+    }
+    return this.drawn;
   }
 
   /** The course's parked cars near `progress` (the player's); `layout` null (another picture, no city) hides them all. */
@@ -413,7 +430,7 @@ export class ParkedCars {
     if (moved) for (const batch of this.batches) this.bound(batch);
     let any = false;
     for (const batch of this.batches) any ||= batch.mesh.visible;
-    this.drawn.visible = any && parkedCars.ladder && parkedCars.wanted;
+    if (this.drawn) this.drawn.visible = any && parkedCars.ladder && parkedCars.wanted;
   }
 
   /** A batch's bounds round its drawn instances (three culls the batch by them); hidden while it draws none. */
@@ -465,7 +482,8 @@ export class ParkedCars {
     const template = this.templates.get(kind)!;
     const group = new THREE.Group(); group.name = `SORA parked ${kind} ${slot}`;
     group.matrixAutoUpdate = false;
-    for (const [geometry, material] of [[template.boxes[0], STAND_IN_OPAQUE], [template.boxes[1], STAND_IN_GLASS]] as const) {
+    const [opaque, glass] = standInMaterials();
+    for (const [geometry, material] of [[template.boxes[0], opaque], [template.boxes[1], glass]] as const) {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.layers.disableAll(); mesh.matrixAutoUpdate = false;
       group.add(mesh);
@@ -490,7 +508,7 @@ export class ParkedCars {
     for (const group of batchOrder([...groups.values()])) {
       const batch = buildBatch(group);
       this.batches.push(batch);
-      this.drawn.add(batch.mesh);
+      this.drawnGroup().add(batch.mesh);
     }
   }
 
@@ -499,11 +517,11 @@ export class ParkedCars {
       batch.release();
       const material = batch.mesh.material as THREE.Material, at = parkedCars.paints.indexOf(material as THREE.MeshStandardMaterial);
       if (at >= 0) parkedCars.paints.splice(at, 1);
-      this.drawn.remove(batch.mesh);
+      this.drawn?.remove(batch.mesh);
       batch.mesh.dispose(); material.dispose(); batch.texture?.dispose();
     }
     this.batches = [];
-    this.drawn.visible = false;
+    if (this.drawn) this.drawn.visible = false;
   }
 
   dispose(): void {
@@ -515,7 +533,7 @@ export class ParkedCars {
     }
     this.templates.clear();
     for (let i = 0; i < PARKED_SLOTS; i++) { parkedCars.objects[i] = null; parkedCars.colours[i] = null; }
-    if (parkedCars.drawn === this.drawn) parkedCars.drawn = null;
+    if (this.drawn && parkedCars.drawn === this.drawn) parkedCars.drawn = null;
     parkedCars.version++;
   }
 }
