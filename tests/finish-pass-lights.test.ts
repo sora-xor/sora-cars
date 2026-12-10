@@ -198,7 +198,8 @@ test('round lamps deepen toward their limb, and a canopy’s underside is a warm
   assert.ok(materials.includes('if (vLampAnimation.x > 1.5 && vLampAnimation.y < .5) {') && materials.includes('export const lampLimb = { value: .85 };'));
   // The shopping streets' globes wear a dark cap and collar; no canopy keeps the flat cream sheet.
   assert.ok(street.includes("b.cylinder('metal', x + dx, 3.93, z, .235, .07, 10); b.cylinder('metal', x + dx, 3.49, z, .12, .06, 10, false);"));
-  assert.ok(!/flat\('lamp', [^;]*, -1\)/.test(landmarks + buildings) && (landmarks + buildings).split('b.soffit(').length === 12);
+  // (13: round 27's glass office adds its entrance canopy's soffit, buildings.ts glassOffice.)
+  assert.ok(!/flat\('lamp', [^;]*, -1\)/.test(landmarks + buildings) && (landmarks + buildings).split('b.soffit(').length === 13);
 });
 
 test('fallen leaves are cut into maple leaves near the camera and stay diamonds far off, without shadows', async () => {

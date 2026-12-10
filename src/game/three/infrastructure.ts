@@ -5,6 +5,7 @@ import { decorateWorldGi } from './world-gi';
 import { scannedSurface } from './surfaces';
 import { isRealPicture } from './graphics';
 import { decorateRealCover, REAL_COVERS } from './real/road';
+import { decorateRealRail } from './rail-finish';
 
 type RoadPose = { x: number; y: number; z: number; heading: number; width: number; p: number };
 
@@ -231,4 +232,71 @@ export function guardrailGeometry(rolled = isRealPicture()): THREE.BufferGeometr
   rolledGeometry.computeVertexNormals();
   geometry.dispose(); if (flat !== geometry) flat.dispose(); welded.dispose();
   return rolledGeometry;
+}
+
+/**
+ * Districts whose kerb takes the pale pipe rail (歩行者防護柵) in the real picture: shopping streets, offices and
+ * homes, where it keeps people off the road; the steel W-beam stays on fast and open roads (forest, park, moat,
+ * harbour, the mountain climb) and on the arcade courses (no district).
+ */
+const PIPE_RAIL_DISTRICTS: ReadonlySet<string> = new Set(['kanda', 'town', 'nikko', 'onsen', 'residential', 'office', 'government']);
+export function pedestrianRail(district: string | undefined): boolean { return district !== undefined && PIPE_RAIL_DISTRICTS.has(district); }
+
+/** The pipe rail's two rails, one metre along local Z (the W-beam's frame: origin 0.7 m above the road): 48 mm pipes at
+ * 0.8 and 0.45 m. Its post: a 60 mm pipe from the ground to a cap at 0.85 m, centred as the W-beam's post (0.43 m). */
+export function pedestrianRailGeometry(): THREE.BufferGeometry {
+  const pipe = (y: number) => new THREE.CylinderGeometry(.024, .024, 1, 7, 1, true).rotateX(Math.PI / 2).translate(0, y, 0);
+  const parts = [pipe(.1), pipe(-.25)];
+  const geometry = mergeGeometries(parts)!;
+  for (const part of parts) part.dispose();
+  return geometry;
+}
+export function pedestrianPostGeometry(): THREE.BufferGeometry {
+  const post = new THREE.CylinderGeometry(.03, .03, .84, 7, 1, true);
+  const cap = new THREE.SphereGeometry(.032, 7, 3, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, .42, 0);
+  const geometry = mergeGeometries([post.toNonIndexed(), cap.toNonIndexed()])!;
+  post.dispose(); cap.dispose();
+  return geometry;
+}
+
+/**
+ * The real picture's pedestrian pipe rails (round 27, ROAD): the shopping streets' pale painted rail on the kerb where
+ * the W-beam stood, posts every 2.5 m. Visual only, as the W-beam: the road's collision is unchanged, so the rail runs
+ * on without gaps at shop doors or crossings (a gap would show a way off the road the cars cannot take). `finish`
+ * adds the world's lighting decorators (the W-beam's). Filled each frame between begin() and end(), allocating nothing.
+ */
+export class PedestrianRails {
+  readonly material = new THREE.MeshStandardMaterial({ color: '#cfccc2', roughness: .45, metalness: 0 });
+  readonly rails: THREE.InstancedMesh;
+  readonly posts: THREE.InstancedMesh;
+  private railCount = 0; private postCount = 0;
+  private readonly scratch = new THREE.Object3D();
+  constructor(capacity: number, finish: (material: THREE.MeshStandardMaterial) => void) {
+    finish(this.material);
+    decorateRealRail(this.material, 'paint');
+    this.rails = new THREE.InstancedMesh(pedestrianRailGeometry(), this.material, capacity);
+    this.posts = new THREE.InstancedMesh(pedestrianPostGeometry(), this.material, capacity * 2);
+    for (const mesh of [this.rails, this.posts]) {
+      mesh.name = 'Pedestrian pipe rails'; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
+      mesh.count = 0; mesh.visible = false; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    }
+  }
+  begin(): void { this.railCount = this.postCount = 0; }
+  /** One 5 m run from start to end (points at rail height, 0.7 m above the road), its posts at start and halfway. */
+  add(start: THREE.Vector3, end: THREE.Vector3, heading: number): void {
+    if (this.railCount >= this.rails.instanceMatrix.count) return;
+    const s = this.scratch;
+    s.position.copy(start).lerp(end, .5); s.lookAt(end); s.scale.set(1, 1, start.distanceTo(end));
+    s.updateMatrix(); this.rails.setMatrixAt(this.railCount++, s.matrix);
+    s.rotation.set(0, heading, 0); s.scale.set(1, 1, 1);
+    for (let k = 0; k < 2; k++) {
+      s.position.copy(start).lerp(end, .5 * k); s.position.y -= .27;
+      s.updateMatrix(); this.posts.setMatrixAt(this.postCount++, s.matrix);
+    }
+  }
+  end(): void {
+    this.rails.count = this.railCount; this.posts.count = this.postCount;
+    this.rails.visible = this.railCount > 0; this.posts.visible = this.postCount > 0;
+    this.rails.instanceMatrix.needsUpdate = this.posts.instanceMatrix.needsUpdate = true;
+  }
 }

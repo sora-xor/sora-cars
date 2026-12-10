@@ -15,7 +15,7 @@ import { windowSuites } from './window-suites';
 import { PeriodPeople, type PeopleLook } from './people';
 import { buildOpenGround } from './open-ground';
 import { PeriodSky } from './sky';
-import { PeriodSkyline, snowLineCut, type PeriodDistant } from './skyline';
+import { PeriodSkyline, realCityTowers, snowLineCut, type PeriodDistant } from './skyline';
 import { buildStreet, streetCrossings } from './street';
 import { setAutumnFoliage } from '../autumn-foliage';
 import { floraMeshes, floraTreeMeshes } from './flora';
@@ -276,14 +276,17 @@ export class PeriodCity {
     readonly distant?: readonly PeriodDistant[]; readonly snow?: number; readonly signs?: SignPools | null }): void {
     this.clear();
     this.pictureMaterials();
-    this.layout = createPeriodCityLayout(course, options);
+    this.layout = createPeriodCityLayout(course, isRealPicture() ? { ...options, real: true } : options);
     setAutumnFoliage(this.layout.street.autumn ? 1 : 0);
     this.snow = options.snow ?? 0; this.signs = options.signs ?? null;
     this.group.add(this.people.mesh, this.people.shadows);
     this.sky = new PeriodSky(this.layout, this.emblemUrl); this.group.add(this.sky.group);
     if (options.origin || options.distant?.length) {
-      this.skylineFrom = { origin: options.origin ?? null, distant: options.distant, late: isRealPicture() ? this.layout.street.lateRooms ?? null : null };
-      this.skyline = new PeriodSkyline(options.origin ?? null, options.distant, this.skylineFrom.late); this.group.add(this.skyline.group);
+      // Round 27 (CITY): the real picture's far office towers round the circuit (the street plan's realTowers).
+      const towers = isRealPicture() && this.layout.street.realTowers ? realCityTowers(course, this.layout.street.realTowers) : [];
+      const distant = towers.length ? [...options.distant ?? [], ...towers] : options.distant;
+      this.skylineFrom = { origin: options.origin ?? null, distant, late: isRealPicture() ? this.layout.street.lateRooms ?? null : null };
+      this.skyline = new PeriodSkyline(options.origin ?? null, distant, this.skylineFrom.late); this.group.add(this.skyline.group);
     }
     this.group.userData.periodCityStats = { lots: this.layout.lots.length, ...this.layout.stats };
   }

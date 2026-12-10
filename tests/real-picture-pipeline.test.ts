@@ -104,7 +104,10 @@ test('reflection shader: three\'s cube-UV chunk and the ground slope stay separa
 });
 
 test('quality ladder: full frame first, cost falls on every rung, reflections off last; the controller walks it both ways', () => {
-  assert.deepEqual(QUALITY_LADDER[0], { scale: 1, ssrSteps: 28 });
+  assert.deepEqual(QUALITY_LADDER[0], { scale: 1, ssrSteps: 28, ao: true });
+  // Round 27: the ambient occlusion is the first thing the ladder drops, at full world scale; no later rung has it.
+  assert.deepEqual(QUALITY_LADDER[1], { scale: 1, ssrSteps: 28, ao: false });
+  assert.ok(QUALITY_LADDER.slice(1).every(rung => !rung.ao));
   assert.equal(rungCost(QUALITY_LADDER[0]!), 1);
   const costs = QUALITY_LADDER.map(rung => rungCost(rung));
   for (let i = 1; i < costs.length; i++) assert.ok(costs[i]! < costs[i - 1]!, `rung ${i} is cheaper than rung ${i - 1}`);
