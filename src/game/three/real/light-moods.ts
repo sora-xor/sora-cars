@@ -269,8 +269,18 @@ export interface RealLightFrame {
   readonly mist: number;
   /** Street-lamp pools: colour (unit luminance), intensity (cd at the pool spot) and the lens/halo gain. */
   readonly lampColour: Rgb; readonly lampIntensity: number; readonly lampHalo: number;
+  /**
+   * The lamps' glow at the lens (cd, as `lampIntensity`): their halos. Through the golden hours the lamps come on and
+   * glow, but the light they throw (`lampIntensity`: pools, spill, head lamps) is lost in the sun's (round 27 pass 3).
+   */
+  readonly lampLens: number;
   /** The lamps' level against the course's night (0 by day .. 1 at night): their bounce light (world-gi.ts) follows it. */
   readonly lampLevel: number;
+  /**
+   * The player's head lamps as a share of their night beam: the lamps' level from dusk to night, a little under a raining
+   * deck by day (the beam lost in the daylight but for its glints on the wet road), none in the sun.
+   */
+  readonly headLamps: number;
   /** Shop-front spill (cd per fixture) and colour. */
   readonly shopColour: Rgb; readonly shopIntensity: number;
   /**
@@ -396,8 +406,15 @@ const DAY_KEY: MoodKey = {
 export const GOLDEN_SUN = 2 * Math.PI / 180;
 /** The golden hours' air: clear evening air, the haze thinned by this share (pass 1's read milky over the far land). */
 const GOLDEN_CLEAR_AIR = 0.45;
-/** The golden hours' shade: the blue sky's fill raised by this share, so the shade falls blue, not black. */
-const GOLDEN_SHADE_FILL = 1.5;
+/**
+ * The golden hours' shade (pass 3): the hemisphere fill at GOLDEN_FILL, its sky a clear evening's blue and its ground the
+ * sunlit ground's warm bounce (the key's colour at GOLDEN_BOUNCE of its luminance), so the shade falls blue with its
+ * texture, not black. The key's colour is normalised and its strength the table's, so a 2-degree sun stands some ten
+ * times too strong against its own sky (the air passes .08 of its light at 2 degrees, .76 at 30), the sun's shade
+ * crushed six stops under its light (pass 2: 9-14% of Irohazaka's pixels under 2%): the fill is the sky light a real
+ * sunset's shade has, about a fifth of the sun's on a wall turned away (2.6 / 4.6, the sky's own .1 of it).
+ */
+const GOLDEN_FILL = 1.4, GOLDEN_FILL_SKY: Rgb = [0.5, 0.66, 1], GOLDEN_BOUNCE = 0.55;
 /**
  * The camera opened up for the golden hours' low sun, metered for the sky and the sunlit faces (their highlights kept;
  * the shade falls): a third of a stop more than the day's (pass 1's full stop washed the sky white).
@@ -410,9 +427,16 @@ const GOLDEN_EXPOSURE = 0.35;
  * 2.3 scene-linear, white): the full stop only from 4 degrees down.
  */
 const TWILIGHT_EXPOSURE = 1;
-/** Rain by day: a darker, cooler exposure under the deck (its white sky), the lamps and head lamps switched on. */
-const RAIN_DAY_EXPOSURE = 0.35, RAIN_DAY_LAMPS = 0.35, RAIN_DAY_HALO = 0.4;
-/** The street lamps' share of their night light and halo through the golden hours (on as the sun sets). */
+/**
+ * Rain by day: a darker, cooler exposure under the deck (its white sky), the street lamps switched on (a share of their
+ * night light and halo) and the head lamps at a share of their night beam (pass 2's .35 left a pool round the car).
+ */
+const RAIN_DAY_EXPOSURE = 0.35, RAIN_DAY_LAMPS = 0.35, RAIN_DAY_HALO = 0.4, RAIN_DAY_HEAD = 0.03;
+/**
+ * The street lamps' glow at the lens through the golden hours (on as the sun sets: a share of their night intensity)
+ * and its halo. Only the lens: a sunlit road shows no lamp's pool (pass 2 also threw the light, and the head lamps at
+ * this share left a milky pool round the car).
+ */
 const GOLDEN_LAMPS = 0.2, GOLDEN_HALO = 0.2;
 
 /** A low sun's altocumulus cover and cirrus (golden hours and dawn). */
@@ -521,8 +545,9 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   // Blue hour: the sun just under (or on) the horizon before night falls; rain by day: the deck's dark street.
   const blueHour = moon ? 0 : (1 - smoothstep(-4.5 * DEG, 0.5 * DEG, skyElevation)) * (1 - night);
   const rainDay = rain * (1 - night);
-  // Lamps on by day: under a raining deck, and minutes before sunset (the golden hours: the lamps come on as the sun sets).
-  const lampsDay = Math.max(RAIN_DAY_LAMPS * rainDay, GOLDEN_LAMPS * golden) * nightKey.lampIntensity;
+  // Lamps on by day under a raining deck; minutes before sunset (the golden hours) they glow at the lens only.
+  const lampsDay = RAIN_DAY_LAMPS * rainDay * nightKey.lampIntensity;
+  const lampLight = Math.max(key.lampIntensity * lampsOn, lampsDay);
   const kelvin = key.kelvin + 700 * golden + 400 * dawn;
   // A low sun's sky (a late route's golden hours, a spring dawn): a mackerel field of altocumulus and high cirrus, the
   // clouds that catch its colour (the courses' mock-ups paint every evening and morning so).
@@ -531,16 +556,19 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     night, cloud, rain, skyElevation, moon,
     alto: lerp(key.alto, LOW_SUN_ALTO, lowSun), cirrus: lerp(key.cirrus, LOW_SUN_CIRRUS, lowSun),
     keyColour, keyIntensity: keyIntensity * (1 + 0.25 * golden),
-    fillSky: key.fillSky, fillGround: key.fillGround,
+    fillSky: lerp3(key.fillSky, GOLDEN_FILL_SKY, golden),
+    fillGround: lerp3(key.fillGround, [keyColour[0] * GOLDEN_BOUNCE, keyColour[1] * GOLDEN_BOUNCE, keyColour[2] * GOLDEN_BOUNCE], golden),
     // An overcast deck lights everything evenly: the fill rises as the key falls under it (by day).
-    fillIntensity: key.fill * (1 + 1.2 * cloud * (1 - night)) * (1 + GOLDEN_SHADE_FILL * golden),
+    fillIntensity: lerp(key.fill * (1 + 1.2 * cloud * (1 - night)), GOLDEN_FILL, golden),
     // Under the moon (until the sky turns, MOON_UNTIL) the sky is the night's: the dusk's gain belongs to the set sun's
     // twilight (Kyoto's blue hour at daylight .22 drew a moonlit sky as bright as day).
     skyGain: moon ? nightKey.skyGain : key.skyGain, overcast: key.overcast, cityGlow: key.cityGlow,
     environment: 1,
     fogColour: [0, 0, 0], fogDensity, mist,
-    lampColour: lampColour(key.lamp), lampIntensity: Math.max(key.lampIntensity * lampsOn, lampsDay),
+    lampColour: lampColour(key.lamp), lampIntensity: lampLight,
+    lampLens: Math.max(lampLight, GOLDEN_LAMPS * golden * nightKey.lampIntensity),
     lampLevel: nightKey.lampIntensity > 0 ? Math.max(key.lampIntensity, lampsDay) / nightKey.lampIntensity : 0,
+    headLamps: Math.max(nightKey.lampIntensity > 0 ? key.lampIntensity / nightKey.lampIntensity : 0, RAIN_DAY_HEAD * rainDay),
     // The halo's gain (its light also scales with the lamp's intensity, which carries lampsOn: applied once).
     lampHalo: Math.max(key.halo, RAIN_DAY_HALO * rainDay, GOLDEN_HALO * golden) * (1 + (RAIN.halo - 1) * rain),
     shopColour: lampColour('incandescent'), shopIntensity: key.shop,

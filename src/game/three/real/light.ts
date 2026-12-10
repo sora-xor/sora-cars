@@ -389,7 +389,7 @@ export class RealLighting {
     for (const [i, light] of targets.headLights.entries()) {
       const own = this.saved.heads[i];
       if (own?.light !== light) continue;
-      light.intensity = o.headLamps > 0 ? o.headLamps * Math.max(frame.lampLevel, HEAD_LAMP_DAY) : own.intensity;
+      light.intensity = o.headLamps > 0 ? o.headLamps * Math.max(frame.headLamps, HEAD_LAMP_DAY) : own.intensity;
     }
     // Shop fronts: warm incandescent spill on their pavement (their placement and cone stay world.ts's).
     for (const light of targets.shopLights) {
@@ -413,14 +413,16 @@ export class RealLighting {
 
     // Halos round the lamp heads in the wet air. They are the lamps seen down the street, so world.ts's far beacons
     // (a second glowing point on each head) stay hidden while the halos draw.
-    this.halos.mesh.visible = o.halos > 0 && frame.lampHalo > 0 && lampIntensity > 0;
+    // (Their glow at the lens: through the golden hours the lamps glow but throw no light of their own.)
+    const lens = frame.lampLens * o.lamps;
+    this.halos.mesh.visible = o.halos > 0 && frame.lampHalo > 0 && lens > 0;
     this.farLamps = targets.farLamps;
     targets.farLamps.visible = !(o.halos > 0);
     if (targets.camera instanceof THREE.PerspectiveCamera) this.halos.setResolution(input.height, targets.camera.fov);
-    if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lampIntensity,
+    if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lens,
       frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon, undefined, this.air.mist > 0 && scene.fog === this.air ? -this.air.far : 0);
     // The wet air lit in each lamp's cone: as the halos, the mood's wet air (its halo share) scatters it.
-    this.cones.mesh.visible = this.halos.mesh.visible && o.cones > 0;
+    this.cones.mesh.visible = this.halos.mesh.visible && o.cones > 0 && lampIntensity > 0;
     if (this.cones.mesh.visible) this.cones.update(targets.lampHeads, this.scratch, lampIntensity, CONE_SIGMA * o.cones * frame.lampHalo,
       cone > 0 ? cone : Math.PI / 3, cone > 0 ? -Math.min(streetLampProfile.value.x, 0) : 0,
       (streetLampProfile.value.z + streetLampProfile.value.w) / 2, frame.fogDensity * o.fog,

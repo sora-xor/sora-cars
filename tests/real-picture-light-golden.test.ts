@@ -23,6 +23,19 @@ test('a golden hour lights the photograph from a low warm sun, the camera opened
   assert.equal(realLightFrame({ ...golden, golden: 0, dawn: 1 }).exposure, noon.exposure);
 });
 
+test('a golden hour\'s lamps glow at the lens and throw no light; its shade takes the sky\'s blue and the ground\'s warm bounce', () => {
+  const low = realLightFrame(golden), noon = realLightFrame({ ...golden, golden: 0 });
+  // Pass 2 threw a fifth of the night's light: the head lamps' pool lay milky round the car on a sunlit road.
+  assert.equal(low.lampIntensity, 0, 'no pools, spill or crowns lit by the lamps in the sun');
+  assert.equal(low.headLamps, 0, 'no head-lamp pool');
+  assert.ok(low.lampLens > 50 && low.lampHalo > 0, 'the lamps still glow at the lens');
+  // The shade: a sunset's sky light against a normalised key (pass 2's crushed 9-14% of Irohazaka under 2%).
+  assert.ok(low.fillIntensity > 0.4 * low.keyIntensity, `fill ${low.fillIntensity} against key ${low.keyIntensity}`);
+  assert.ok(low.fillIntensity > 10 * noon.fillIntensity);
+  assert.ok(low.fillSky[2] > 1.4 * low.fillSky[0], 'a blue sky above the shade');
+  assert.ok(low.fillGround[0] > 3 * low.fillGround[2], `the sunlit ground's amber below: ${low.fillGround}`);
+});
+
 test('the real key is aimed at the golden sun (no lower than 10 degrees) on world.ts\'s azimuth, snapped to its shadow texels', () => {
   const keyLight = new THREE.DirectionalLight();
   keyLight.shadow.camera.left = -40; keyLight.shadow.camera.right = 40; keyLight.shadow.camera.top = 40; keyLight.shadow.camera.bottom = -40;
@@ -60,4 +73,6 @@ test('the blue hour opens the camera as the set sun sinks; rain by day darkens i
   assert.ok(wet.exposure < 0.7 * day.exposure);
   assert.equal(day.lampIntensity, 0);
   assert.ok(wet.lampIntensity > 100 && wet.lampLevel > 0.3 && wet.lampHalo > 0);
+  // The head lamps on, their beam lost in the daylight (pass 2's third of the night beam left a pool round the car).
+  assert.ok(wet.headLamps > 0 && wet.headLamps < 0.05, `wet day head lamps ${wet.headLamps}`);
 });
