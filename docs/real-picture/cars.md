@@ -237,6 +237,11 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   pixel car). More puffs the faster the car; none under 14 m/s, none from a parked car. On a dawn (world.ts passes its
   `dawn`) an idling car (under 3 m/s) breathes a faint exhaust wisp behind it (`EXHAUST`). Still soft separate puffs
   rather than one sheet of mist.
+- **Street people in whole texels** (period-city/people.ts, real picture only). A crisp figure in the car layer is drawn
+  at its ladder level's own size, one texel to one art cell (it was resampled up to 19% either way, so texels were
+  dropped or doubled), its foot on the grid. A figure therefore grows in the ladder's steps (about 1.4x) as the car
+  nears it, as period sprite games did. `world.periodCity.people.wholeTexels`: 2 (default), 1 the foot snap only, 0 as
+  round 26. Umbrella rims keep their light.
 
 ## Options (`window.__soraReal.configure('cars', {...})`)
 

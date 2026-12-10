@@ -343,6 +343,11 @@ export class PeriodPeople {
   private readonly canopy = { value: 0 };
   /** Scene pixels to an art cell (0: no art grid), and the render target's size. */
   private readonly art = { value: new THREE.Vector3(0, 1, 1) };
+  /**
+   * Round 27 (CARS): 1 in the real picture's car layer: a crisp figure is drawn at its ladder level's own size, one texel
+   * to an art cell exactly (up to 19% larger or smaller than it stands), its foot on the grid, so it reads as pixel art.
+   */
+  private readonly whole = { value: 0 };
   private readonly bufferSize = new THREE.Vector2();
   private readonly atlas: THREE.Texture;
   /** What stands in for an image the look does not draw from: the map while a ladder draws, the ladder while the atlas does (it has no image and is never uploaded). */
@@ -422,9 +427,9 @@ export class PeriodPeople {
       shader.uniforms.spriteLadderA = this.ladderA; shader.uniforms.spriteLadderB = this.ladderB;
       shader.uniforms.spriteLevels = this.levelPlaces; shader.uniforms.spriteBlocks = this.levelBlocks; shader.uniforms.spritePalette = this.palettePlace;
       shader.uniforms.spriteLook = this.lookA; shader.uniforms.spriteShade = this.lookB; shader.uniforms.spriteShop = this.shopRim; shader.uniforms.spriteCanopy = this.canopy;
-      shader.uniforms.spriteArt = this.art;
+      shader.uniforms.spriteArt = this.art; shader.uniforms.spriteWhole = this.whole;
       shader.vertexShader = shader.vertexShader
-        .replace('void main() {', /* glsl */ `uniform float spriteTime; uniform vec4 spriteLook; uniform vec3 spriteArt;
+        .replace('void main() {', /* glsl */ `uniform float spriteTime; uniform vec4 spriteLook; uniform vec3 spriteArt; uniform float spriteWhole;
 attribute vec4 spriteA; attribute vec4 spriteB;
 // The ladder: the frame's cell (texel origin and size) at the level chosen for the figure's size on screen; the row,
 // +1 or -1 for a mirrored profile, the frame's width in cells and the figure's height in art cells; 1 for a person.
@@ -486,6 +491,8 @@ void main() {`)
             if (miss < least) { least = miss; level = k; }
           }
           vec4 at = spriteLevels[level]; vec3 blocks = spriteBlocks[level];
+          // Round 27: whole texels (the real picture's car layer): the figure at its level's size, a texel to a cell.
+          if (spriteWhole > 1.5 && spriteLook.x > .5 && spriteArt.x > 0. && cells > 0.) transformed *= at.w / cells;
           float block = floor((spriteA.x + .5) / blocks.x);
           vSpriteCell = vec4(at.x + block * blocks.y + column * at.z, at.y + (spriteA.x - block * blocks.x) * at.w, at.z * wide, at.w);
           vSpriteTexture = blocks.z;
@@ -605,6 +612,9 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     // The size of whatever is being drawn into, for the figure's height in art cells.
     this.mesh.onBeforeRender = renderer => {
+      this.whole.value = isRealPicture() && this.look.crisp >= .5 ? this.wholeTexels : 0;
+      // (Whole texels set the foot on the art grid too.)
+      this.lookA.value.z = this.whole.value > .5 ? 1 : this.look.snap;
       const target = renderer.getRenderTarget();
       if (target) this.art.value.set(this.art.value.x, target.width, target.height);
       else { renderer.getDrawingBufferSize(this.bufferSize); this.art.value.set(this.art.value.x, this.bufferSize.x, this.bufferSize.y); }
@@ -710,6 +720,8 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
 
   /** Scene pixels to an art cell while the pixel-art pass draws the race (0 otherwise): sprites then sample by art cell. */
   setArtCell(pixels: number): void { this.art.value.x = Math.max(0, pixels); }
+  /** Round 27 (CARS): whole texels in the real picture (`whole`); false leaves the figures as round 26 drew them. */
+  wholeTexels = 2;
 
   /** The row to draw `row` from: its repainted row with the ladder; a row the image in use does not hold falls back to `plain`. */
   private rowFor(row: number, plain: number): number {

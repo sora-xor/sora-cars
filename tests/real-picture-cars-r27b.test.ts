@@ -139,3 +139,31 @@ test('on a cold dawn an idling car breathes exhaust, a moving one none; the stre
     effects.dispose();
   } finally { setPicture(before); }
 });
+
+test('in the real picture a crisp street figure is drawn a texel to an art cell, its foot on the grid; the old pictures as before', async () => {
+  const { PeriodPeople } = await import('../src/game/three/period-city/people');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  const people = new PeriodPeople(undefined, 'ladder.png');
+  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} as Record<string, THREE.IUniform> } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  const material = people.mesh.material as THREE.Material;
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const renderer = { getRenderTarget: () => ({ width: 640, height: 360 }) } as unknown as THREE.WebGLRenderer;
+  const draw = () => {
+    people.mesh.onBeforeRender(renderer, new THREE.Scene(), new THREE.Camera(), people.mesh.geometry, material, null as never);
+    return shader.uniforms.spriteWhole!.value as number;
+  };
+  const before = getPicture();
+  try {
+    const snap = () => (shader.uniforms.spriteLook!.value as THREE.Vector4).z;
+    setPicture('real'); assert.equal(draw(), 2); assert.equal(snap(), 1);
+    people.wholeTexels = 0; assert.equal(draw(), 0); assert.equal(snap(), 0); people.wholeTexels = 2;
+    setPicture('pixel'); assert.equal(draw(), 0); assert.equal(snap(), 0);
+    setPicture('clean'); assert.equal(draw(), 0);
+  } finally { setPicture(before); }
+  // The figure scaled to its ladder level's cell height in art cells (after that level is chosen), its foot set on the grid.
+  const v = shader.vertexShader, level = v.indexOf('vec4 at = spriteLevels[level];');
+  const scale = v.indexOf('if (spriteWhole > 1.5 && spriteLook.x > .5 && spriteArt.x > 0. && cells > 0.) transformed *= at.w / cells;');
+  assert.ok(level > 0 && scale > level);
+  assert.ok(v.includes('if (spriteLook.z > .5 && spriteArt.x > 0. && spriteFoot.w > 0.) {'));
+});
