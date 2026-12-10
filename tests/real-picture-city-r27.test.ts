@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { setPicture } from '../src/game/three/graphics';
+import { buildLot } from '../src/game/three/period-city/buildings';
+import { CityMeshBuilder, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
+import { createPeriodCityLayout, TOKYO_1986_STREET, type PeriodLot, type PeriodStreetPlan } from '../src/game/three/period-city/layout';
+import { REAL_CROWD_SHARE, realCrowdShare, thinCrowd } from '../src/game/three/period-city/people';
+import { shopTileIndex, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
+import { ladderRow } from '../src/game/three/period-city/street-sprites';
+
+// Round 27 (CITY): the real picture's Tokyo start between glass-walled offices (the owner's decision), and pavements that
+// hold what a rainy 1986 evening would.
+
+const straight = [0, 1200].map(p => ({ p, x: 0, y: 0, z: p, heading: 0, width: 5.4 }));
+const course = { length: 1200, circuit: false, poses: straight };
+const plan: PeriodStreetPlan = { footbridges: [], guides: [], realBlocks: [
+  { from: 400, to: 446, side: 1, typology: 'office', style: 'glass-boutique', storeys: 9, depth: 12 },
+  { from: 700, to: 735, side: -1, typology: 'office', style: 'glass-shops', storeys: 8, depth: 12 },
+] };
+const layout = (real: boolean, street = plan) => createPeriodCityLayout(course, { groundHeightAt: () => 0, districtAt: () => 'kanda', street, real });
+const key = (lot: PeriodLot) => `${lot.id} ${lot.typology} ${lot.x.toFixed(3)} ${lot.z.toFixed(3)} ${lot.width.toFixed(3)} ${lot.storeys}`;
+
+test('a planned block stands over the frontage lots that give way to it, in the real picture only; every other lot as before', () => {
+  const pixel = layout(false), none = layout(false, { footbridges: [], guides: [] }), real = layout(true);
+  assert.deepEqual(pixel.lots.map(key), none.lots.map(key), 'outside the real picture the plan changes nothing');
+  assert.ok(pixel.lots.every(lot => !lot.style));
+  const blocks = real.lots.filter(lot => lot.style);
+  assert.deepEqual(blocks.map(lot => lot.style), ['glass-boutique', 'glass-shops']);
+  for (const block of plan.realBlocks!) {
+    const built = blocks.find(lot => lot.style === block.style)!;
+    const gave = pixel.lots.filter(lot => lot.row === 1 && lot.side === block.side && lot.p >= block.from && lot.p < block.to);
+    assert.ok(gave.length >= 2, `${gave.length} lots give way to the ${block.style}`);
+    const from = Math.min(...gave.map(lot => lot.p - lot.width / 2)), to = Math.max(...gave.map(lot => lot.p + lot.width / 2));
+    assert.ok(Math.abs(built.p - (from + to) / 2) < 1e-6 && Math.abs(built.width - (to - from)) < 1e-6, 'over the extent of the lots it replaces');
+    assert.equal(built.typology, block.typology); assert.equal(built.storeys, block.storeys); assert.equal(built.row, 1); assert.equal(built.side, block.side);
+    assert.ok(Math.abs(built.clearance - 3.4) < 1e-9, 'on the frontage line');
+  }
+  // Every lot but those that gave way stands exactly where it stood (ids, places, shapes).
+  const gaveWay = new Set(pixel.lots.filter(lot => lot.row === 1 && plan.realBlocks!.some(b => b.side === lot.side && lot.p >= b.from && lot.p < b.to)).map(key));
+  assert.deepEqual(real.lots.filter(lot => !lot.style).map(key), pixel.lots.map(key).filter(item => !gaveWay.has(item)));
+});
+
+test('Tokyo\'s start has its two glass-walled blocks in the plan', () => {
+  const blocks = TOKYO_1986_STREET.realBlocks ?? [];
+  assert.deepEqual(blocks.map(block => [block.side, block.style]), [[1, 'glass-boutique'], [-1, 'glass-shops']]);
+  for (const block of blocks) assert.ok(block.from < 6662 + 20 && block.to > 6662 + 20, 'beside the hero frame (the car stands at 0.95 of the lap, 6662 m)');
+});
+
+function build(lot: PeriodLot, lateRooms: readonly [number, number] | null = [.6, 1]): Map<CityMaterialKey, THREE.BufferGeometry> {
+  setPicture('real');
+  try {
+    const builder = new CityMeshBuilder(0, 0);
+    builder.lateRooms = lateRooms;
+    buildLot(builder, lot, []);
+    return builder.finish();
+  } finally { setPicture('pixel'); }
+}
+
+test('the glass-walled office glazes most of its floors, works late, and shows the boutique bay after bay at the street', () => {
+  const block = layout(true).lots.find(lot => lot.style === 'glass-boutique')!;
+  const geometries = build({ ...block, x: 0, z: 0, yaw: 0, base: 0, rise: 0 });
+  // The street face above the ground floor: glass against wall.
+  const area = (name: CityMaterialKey) => {
+    const geometry = geometries.get(name)!, position = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
+    let sum = 0;
+    for (let i = 0; i + 3 < position.count; i += 4) {
+      if (normal.getZ(i) > -.5) continue;
+      const a = new THREE.Vector3().fromBufferAttribute(position, i), c = new THREE.Vector3().fromBufferAttribute(position, i + 2);
+      if (Math.min(a.y, c.y) > 6 && Math.max(a.y, c.y) < 30) sum += Math.abs(a.x - c.x) * Math.abs(a.y - c.y);
+    }
+    return sum;
+  };
+  const glazed = area('glass') / (area('glass') + area('wall'));
+  assert.ok(glazed > .6, `${(glazed * 100).toFixed(0)}% of the upper street face is glass`);
+  const window = geometries.get('glass')!.getAttribute('cityWindow');
+  let offices = 0, late = 0;
+  for (let i = 0; i < window.count; i++) if (window.getY(i) === WINDOW_KIND.office) { offices++; if (window.getX(i) < 0) late++; }
+  assert.ok(offices > 300, `${offices / 4} office panes`);
+  assert.ok(late / offices > .9, 'its floors work late (a late seed on every upper pane)');
+  // The boutique: the shop faces at the street show the mannequins' hall.
+  const [u0, , u1] = shopTilePrint(shopTileIndex('mannequins'));
+  const uv = geometries.get('shop')!.getAttribute('uv');
+  let boutique = 0;
+  for (let i = 0; i < uv.count; i++) if (uv.getX(i) >= Math.min(u0, u1) - 1e-3 && uv.getX(i) <= Math.max(u0, u1) + 1e-3) boutique++;
+  assert.ok(boutique >= 4 * 5, `${boutique / 4} boutique faces`);
+});
+
+test('a rainy evening keeps a handful of Kanda\'s crowd, more by day and on the quiet streets, never none', () => {
+  const night = realCrowdShare('kanda', 1, 1), dry = realCrowdShare('kanda', 1, 0), day = realCrowdShare('kanda', 0, 0);
+  assert.ok(night > .1 && night < .3, `Kanda on a rainy night keeps ${(night * 100).toFixed(0)}%`);
+  assert.ok(dry > night && day > dry && day <= 1, 'more when dry, more again by day');
+  assert.ok(realCrowdShare('town', 1, 1) > night, 'the towns keep more of their thinner crowds');
+  assert.equal(realCrowdShare('kanda', 1, 1, 10), 1, 'a scale of 4 or more keeps everyone');
+  for (const share of Object.values(REAL_CROWD_SHARE)) assert.ok(share! > 0);
+});
+
+test('thinning keeps people who go together together, keeps the animals, and is the same at every visit', () => {
+  const person = ladderRow('salaryman'), cat = ladderRow('calico');
+  const list: { p: number; side: 1 | -1; row: number }[] = [];
+  for (let k = 0; k < 400; k++) {
+    list.push({ p: k * 6 + 1, side: 1, row: person }, { p: k * 6 + 1.3, side: 1, row: person }); // a pair of friends
+    list.push({ p: k * 6 + 4, side: -1, row: person }, { p: k * 6 + 5, side: -1, row: cat });
+  }
+  const kept = thinCrowd(list, 7, () => .3);
+  assert.deepEqual(thinCrowd(list, 7, () => .3), kept, 'deterministic');
+  assert.equal(kept.filter(f => f.row === cat).length, 400, 'every cat stays');
+  for (let k = 0; k < 400; k++) {
+    const a = kept.includes(list[k * 4]!), b = kept.includes(list[k * 4 + 1]!);
+    assert.equal(a, b, 'friends stay or go together');
+  }
+  const people = kept.filter(f => f.row === person).length / 1200;
+  assert.ok(Math.abs(people - .3) < .06, `${(people * 100).toFixed(0)}% of the people kept`);
+  assert.equal(thinCrowd(list, 7, () => 1).length, list.length);
+});

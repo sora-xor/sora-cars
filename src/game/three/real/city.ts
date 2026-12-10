@@ -141,6 +141,9 @@ export const realCity = realOptions('city', {
    * 0.35-1.35), with fewer blinds and curtains drawn shut, so the rooms show; LIGHT's dawn puts out whole floors.
    * 0 today's lit hours (every room by its own seed under LIGHT's share). Live; other courses build no late rooms. */
   lateRooms: 1,
+  /** Round 27: the pavements' crowd against a rainy 1986 evening's (period-city/people.ts realCrowdShare: Kanda keeps about a
+   * quarter of the other pictures' crowd at night, more by day, fewer in the rain); 4 or more keeps everyone. Live. */
+  crowd: 1,
 });
 /** LIGHT's share of upper rooms lit on a city night (light-moods.ts NIGHT_KEYS.city.windowsUpper): a late block's rooms are
  * all lit there and go out in proportion as the share falls (dawn). */
