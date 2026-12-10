@@ -1008,9 +1008,10 @@ function vending(x: Context, px: number, facing = -1): void {
   b.colour.copy(colour(random, BODY)); b.box('metal', px - .5, px + .5, 0, 1.83, -.75 * -facing - .02, -.02, 'b');
   if (isRealPicture()) {
     // Round 26, the real picture: the machine's front is a photographed 1986 drink machine (real/city.ts), lit as a side wall.
-    const front = REAL_VENDING_FRONTS[(hashInts(x.lot.seed, Math.round(px * 10), 26) >>> 0) % REAL_VENDING_FRONTS.length]!;
+    const front = REAL_VENDING_FRONTS[(hashInts(x.lot.seed, Math.round(px * 10), 26) >>> 0) % REAL_VENDING_FRONTS.length]!, body = b.colour.clone();
     b.print = realTilePrint('vending-row', ...front); b.colour.setRGB(2, 1, 0);
     b.front('shop', px - .49, px + .49, .02, 1.81, -.78);
+    realMachineFoot(b, px, px, -.77, body);
     return;
   }
   b.colour.set('#e9f1ff'); b.front('lamp', px - .42, px + .42, .95, 1.7, -.78);
@@ -1028,10 +1029,22 @@ function realMachines(x: Context, px: number, count: number): void {
     b.colour.set(BODY[hash % BODY.length]!); b.box('metal', cx - .5, cx + .5, 0, 1.83, -.77, -.02, 'b');
     b.print = realTilePrint('vending-row', ...REAL_VENDING_FRONTS[(hash >>> 8) % REAL_VENDING_FRONTS.length]!); b.colour.setRGB(2, 1, 0);
     b.front('shop', cx - .49, cx + .49, .02, 1.81, -.78);
+    realMachineFoot(b, cx, cx, -.77, new THREE.Color(BODY[hash % BODY.length]!));
   }
   b.beacon(px, 1.1, -.8, 1.5, 1.6, 1.7, .8 * count);
   b.wallLamp(px, 1.1, -.85, -.5 * count, lot.p);
   frontPool(x, px - count * .51 - .3, px + count * .51 + .3, .55);
+}
+/**
+ * Round 27 (fifth pass), the real picture: what a drink machine's painted steel body lacked against the photographed
+ * front (its only lit face): the lid, a step proud of the cabinet and darker, and its contact shadow on the pavement,
+ * two dark flats a hand's breadth and half that round its foot (the pipeline's occlusion is soft at this size). x0..x1:
+ * the run of machines' centres; z0 the cabinet's front.
+ */
+function realMachineFoot(b: CityMeshBuilder, x0: number, x1: number, z0: number, body: THREE.Color): void {
+  b.colour.copy(body).multiplyScalar(.55); b.box('metal', x0 - .51, x1 + .51, 1.83, 1.87, z0 - .02, -.02, 'b');
+  b.colour.set('#4a4642'); b.flat('metal', x0 - .58, x1 + .58, z0 - .08, -.02, .005);
+  b.colour.set('#242220'); b.flat('metal', x0 - .53, x1 + .53, z0 - .035, -.02, .008);
 }
 /** Round 26, the real picture: a bracket lamp (門灯) on the wall at px, y metres up, z its wall's plane; a far light. */
 function realDoorLamp(x: Context, px: number, y: number, z = 0): void {
@@ -1305,6 +1318,7 @@ function streetFurniture(x: Context, w: number, books: boolean): void {
     // A lit public phone booth under its green roof.
     const z = apron + .1;
     b.colour.set('#8a8e8a'); b.box('metal', px - .45, px + .45, 0, .12, z, z + .9);
+    if (isRealPicture()) { realPhoneBooth(x, px, z); return; }
     b.colour.set('#cfe6da');
     b.front('lamp', px - .42, px + .42, .15, 2.1, z, -1);
     b.side('lamp', px - .45, z + .03, z + .87, .15, 2.1, -1); b.side('lamp', px + .45, z + .03, z + .87, .15, 2.1, 1);
@@ -1324,6 +1338,34 @@ function streetFurniture(x: Context, w: number, books: boolean): void {
       b.colour.set('#3e5a32'); b.box('ground', px + dx - .3, px + dx + .3, .42, .95 + random() * .3, apron + .14, apron + .66);
     }
   }
+}
+
+/**
+ * Round 27 (fifth pass), the real picture: the lit phone booth (電話ボックス) as a booth. The pixel picture's booth is
+ * three lamp faces under the roof, which in the photograph read as a plain glowing white block at dawn and at night, the
+ * first thing the eye found on the moat-road frontage. Here: an aluminium frame with a kick panel and rails, clear glass
+ * (not drawn: the street shows through), the green card phone and its directory on a shelf against the back pane, a
+ * ceiling tube, and the green roof. Only the tube and the back pane are lamp faces (they burn when the street's lamps
+ * do, the pane at a tenth of the tube); no draw from the lot's streams. z: the booth's front (toward the street).
+ */
+export function realPhoneBooth(x: Context, px: number, z: number): void {
+  const { b } = x, x0 = px - .45, x1 = px + .45, z1 = z + .9, top = 2.1, post = .05;
+  b.colour.set('#b4b8b6');
+  for (const fx of [x0, x1 - post]) for (const fz of [z, z1 - post]) b.box('metal', fx, fx + post, .12, top, fz, fz + post, 'b');
+  // The kick panel round all four sides, a rail at the waist on the sides and back, the head rail all round.
+  b.box('metal', x0, x1, .12, .32, z + .01, z1 - .01, 'b');
+  b.box('metal', x0 + .01, x1 - .01, 1.0, 1.04, z + post, z1 - post, 'b');
+  b.box('metal', x0, x1, top - .08, top, z, z1, 'b');
+  // The back pane, lit by the tube (frosted, a little green: the booth's light), and the tube under the roof.
+  b.colour.setRGB(.12, .155, .13); b.front('lamp', x0 + post, x1 - post, .32, top - .08, z1 - .03);
+  b.colour.setRGB(1.5, 1.65, 1.55); b.box('lamp', px - .3, px + .3, top - .13, top - .09, z + .4, z + .48, 't');
+  // The shelf, the green phone on it and the directory hanging under it.
+  b.colour.set('#8e9290'); b.box('metal', px - .3, px + .3, .96, 1.0, z1 - .3, z1 - .03, 'b');
+  b.colour.set('#3c7e4c'); b.box('metal', px - .12, px + .12, 1.0, 1.32, z1 - .2, z1 - .03, 'b');
+  b.colour.set('#2a2c2c'); b.front('metal', px - .08, px + .08, 1.2, 1.27, z1 - .205);
+  b.colour.set('#22242a'); b.box('metal', px - .14, px + .14, .62, .94, z1 - .1, z1 - .04, 'b');
+  // The roof: green, as the pixel picture's.
+  b.colour.set('#3e7a5a'); b.box('metal', px - .48, px + .48, top, top + .25, z - .03, z1 + .03);
 }
 
 /** Where the bars are: neon is thickest in Kanda, the onsen town, the harbour and the backstreets. */

@@ -614,3 +614,40 @@ test('at dusk the paper screens glow amber over the dusk frame\'s exposure, hous
   }
   assert.deepEqual([...moods].sort(), [0, 1, 2], 'lit, dark and figured houses');
 });
+
+// Round 27 (CITY, fifth pass).
+
+test('the real picture\'s phone booth is a booth: a frame, open glass, the phone on its shelf; its back pane and tube its only lamp faces, no lit side walls', () => {
+  const booth = new THREE.Color('#cfe6da');
+  const near = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number, c: THREE.Color) => Math.abs(a.getX(i) - c.r) + Math.abs(a.getY(i) - c.g) + Math.abs(a.getZ(i) - c.b) < .02;
+  const sideLit = (geometries: Map<CityMaterialKey, THREE.BufferGeometry>) => {
+    const lamp = geometries.get('lamp');
+    if (!lamp) return 0;
+    const colour = lamp.getAttribute('color'), normal = lamp.getAttribute('normal');
+    let count = 0;
+    for (let i = 0; i < colour.count; i++) if (near(colour, i, booth) && Math.abs(normal.getX(i)) > .9) count++;
+    return count;
+  };
+  let booths = 0;
+  for (const lot of streetLots('shophouse', 160, { clearance: 4 })) {
+    if (sideLit(buildIn('pixel', lot)) === 0) continue;
+    booths++;
+    const real = buildIn('real', lot);
+    assert.equal(sideLit(real), 0, `${lot.id}: the booth's sides are glass, not lamps`);
+    const colour = real.get('lamp')!.getAttribute('color');
+    for (let i = 0; i < colour.count; i++) assert.ok(!near(colour, i, booth), `${lot.id}: no glowing booth panel`);
+    const metal = real.get('metal')!.getAttribute('color'), phone = new THREE.Color('#3c7e4c');
+    assert.ok(Array.from({ length: metal.count }, (_, i) => i).some(i => near(metal, i, phone)), `${lot.id}: the green phone`);
+  }
+  assert.ok(booths >= 3, `${booths} booths`);
+});
+
+test('the real picture\'s drink machines have a lid and their contact shadow; the photographed front stays their only lit face', () => {
+  const block = placed(layout(true).lots.find(lot => lot.style === 'glass-shops')!);
+  const metal = buildIn('real', block).get('metal')!, position = metal.getAttribute('position'), colour = metal.getAttribute('color');
+  const shadow = new THREE.Color('#242220'), ys: number[] = [];
+  for (let i = 0; i < position.count; i++)
+    if (Math.abs(colour.getX(i) - shadow.r) + Math.abs(colour.getY(i) - shadow.g) + Math.abs(colour.getZ(i) - shadow.b) < .005) ys.push(position.getY(i));
+  // (buildLot stands a lot 10 cm over its base.)
+  assert.ok(ys.length >= 8 && ys.every(y => Math.abs(y - (block.base + block.rise + .1 + .008)) < 1e-5), `${ys.length} contact-shadow corners 8 mm over the pavement`);
+});
