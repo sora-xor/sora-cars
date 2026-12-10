@@ -136,18 +136,20 @@ context drops the timer until the restored one, frame intervals meanwhile, revie
 (Safari). The ladder's job is holding a 60 Hz frame: 8 ms is the
 full-quality design target on the M4 Max, not a downshift threshold, so the thresholds below stay. Automated browsers (`navigator.webdriver`: captures, the perf harness) keep `scale: 1`.
 
-| Rung | World scale (linear, within the 1080p cap) | Reflection steps | Ambient occlusion | Modelled cost |
-|---|---|---|---|---|
-| 1 | 1.0 | 28 | on | 1.00 |
-| 2 | 1.0 | 28 | off | 0.96 |
-| 3 | 0.9 | 28 | off | 0.85 |
-| 4 | 0.8 | 24 | off | 0.74 |
-| 5 | 0.7 | 20 | off | 0.64 |
-| 6 | 0.6 | 16 | off | 0.55 |
-| 7 | 0.5 | 12 | off | 0.47 |
-| 8 | 0.5 | reflections off | off | 0.38 |
+| Rung | World scale (linear, within the 1080p cap) | Reflection steps | Ambient occlusion | Soaked film's pockets (ROAD) | Modelled cost |
+|---|---|---|---|---|---|
+| 1 | 1.0 | 28 | on | on | 1.00 |
+| 2 | 1.0 | 28 | off | on | 0.96 |
+| 3 | 1.0 | 28 | off | off | 0.93 |
+| 4 | 0.9 | 28 | off | off | 0.82 |
+| 5 | 0.8 | 24 | off | off | 0.71 |
+| 6 | 0.7 | 20 | off | off | 0.61 |
+| 7 | 0.6 | 16 | off | off | 0.52 |
+| 8 | 0.5 | 12 | off | off | 0.45 |
+| 9 | 0.5 | reflections off | off | off | 0.36 |
 
-- What drops first (round 27): the ambient occlusion. Then the world's resolution (the world pass, its anti-aliasing input and its depth), 10% linear per
+- What drops first (round 27): the ambient occlusion; then ROAD's soaked-film pockets (road-glsl.ts, ground-detail.ts
+  setRealGroundRung; 3% of the frame in the model), still at full scale. Then the world's resolution (the world pass, its anti-aliasing input and its depth), 10% linear per
   rung; from rung 3 also the reflection march's steps; last the reflections themselves (the materials then keep their
   environment specular). The car layer, the reflection trace, bloom and the output stay at their output-anchored sizes:
   the pixel cars and the HUD never change resolution.
@@ -156,7 +158,7 @@ full-quality design target on the M4 Max, not a downshift threshold, so the thre
 - Up (GPU timer): after 120 consecutive frames whose cost predicted one rung up (measured cost x the rungs' modelled
   ratio) stays under 82% of the budget (13.7 ms). Up (frame intervals): after 120 frames on budget it probes one rung
   up; a probe that drops frames goes back and doubles the wait before the next.
-- The model (`rungCost`: 60% of the frame scales with world pixels, 15% with reflection steps, the occlusion 4%) is a little optimistic:
+- The model (`rungCost`: 60% of the frame scales with world pixels, 15% with reflection steps, the occlusion 4%, the pockets 3%) is a little optimistic:
   on the merged tree at 1080p world 75% saved 1.83 ms of 8.7 ms (about 48% of the frame scales with world pixels), so a
   frame far over budget may take two steps where one was predicted.
 - On an M4 Max the 1080p frame is about 8.2-10.5 ms GPU at night in the rain (tokyo:0:0.95, the null floor's medians on
@@ -309,6 +311,52 @@ sun's or a lamp's light (direct light is untouched), so a lamp-lit wet road at n
   them in the vertex shader until their narrowest width is 1.2 world pixels (`sheet-wires-iroha*.png`). Crown shadows
   on the world under the golden sun are the same with AO off and with the static cache off (`speckle/`): the cars'
   blotches are the car layer's.
+
+## Third pass (round 27): a switched world is a fresh one, and nothing compiles mid-race
+
+- Reset parity. A world rebuilt mid-race (a picture switch, a restart) drew 343 calls at irohazaka-1986:0:0.3 where a
+  fresh load drew 394. The fresh page had come from the start and seeked: the census-driven static marks (second pass)
+  waited for a census walk, so the chunks streamed in at the seek drew through the moving map for ~40 frames. A reset in
+  world.ts (`player.p` jumped, or `lastProgress` unset) now asks the census for a whole walk on the next frame
+  (`requestWhole`), and LIGHT's `StaticShadowCasters` and CARS's `hidePlan` act on it at once; on a streamed change
+  they still wait one walk. Fresh and rebuilt now draw 353 and 353 calls, with the same triangles and programs.
+- The census's counters: `begun` counts walks begun, `walks` is the `begun` number of the last walk completed. A reader
+  that read `begun` at a change holds a walk begun after it once `walks > begun-then`; a walk dropped by a whole walk
+  (`full()`) delays no reader (review 1: `walks++` let each dropped walk cost the readers one more).
+- The pass's frame counter (the AO's turn, the jitter, the grain, the dither) restarts in `resetHistory`: the AO turned
+  by a history-dependent frame put 9.7% of crown pixels more than 12 levels apart between a fresh and a rebuilt world
+  (0.04% with AO off); now 0.03%.
+- The static casters held back from a static light's own map are saved and restored by `holdBackStaticCasters` /
+  `restoreStaticCasters` (shadows.ts), the restore in reverse order: an object listed twice keeps casting (review 2).
+- The switch proof (`scripts/real-picture-switch.mjs`): uniform values no draw reads are not judged (`rcWallLamps` slots
+  its shader skips at `w == 0`, `farPixels` while no object of the material was drawn: it is refitted before each
+  draw); programs are judged by key, not count (a rebuilt or switched world must hold no program its fresh load does
+  not; the fresh load's extras are its history: the period city keeps the chunks it built at the course's start, so
+  Irohazaka's fresh page holds 8 town materials' programs and an awning's shadow program a world rebuilt at 0.3 never
+  builds); `arcade<0-2>` scenes run a practice race.
+- Nothing compiles mid-race (a lap per course in real, dry and rain, programs logged inside draws after GO): 28 before,
+  0 after. The real pass draws its shadow maps inside a render of an empty scene, so three builds them with no lights
+  and `shadowMapEnabled` off; the warm-up compiled its shadow stand-ins against the race scene's lights, programs the
+  real shadow pass never used. `compileFor(..., { lights: false })` compiles them in that state (the course warm-up's
+  and a streamed chunk's, in the real picture). Every parked car kind present waits hidden in the scene from the start
+  (Kyoto's first saloon), and one hazard sign joins the warm hazard tree (its plaster foot, which nothing else wears).
+- Texture units (`programsNearUnitLimit`, reported in development after each course warm-up): the real asphalt's program
+  samples 16 textures with the AO (the fragment stage's limit, the WebGL 2 minimum, so it links on every WebGL 2 GPU,
+  but nothing more fits), "SORA concrete frontage and rear soil" 15, the pixel-art car lines 15. One shadowed light in
+  every mood.
+- A BatchedMesh let go of a disposed world's renderer stays drawable: its matrices, indirect and colour textures are
+  released, not disposed (`releaseRendererHolds`; three 0.186's `BatchedMesh.dispose()` nulls them).
+- Switch proof on the merged tree (`output/r27/frame/p3/proof2/`, `proof3/`): Tokyo 0.95, Irohazaka 0.3, Nara 0.5,
+  Aizu 0.45 and Kyoto 0.262 pass. Arcade 0 passes in real; its pixel and clean rebuilt worlds draw one tree trunk fewer
+  in the shadow map than their fresh loads (980 triangles in `Shadow instances: BezierCurve002_2`; the same calls,
+  frames equal to the switched worlds), so the old pictures' tree shadow selection keeps some history there.
+- Soak (`output/r27/frame/p3/soak/`, a headless page per course): load, race, real → pixel → clean → real three times
+  mid-race, restart, three round trips to another course. No GL error, console error or warning; listeners, intervals
+  and timeouts back to their first counts (a pixel or clean world adds its own context-loss pair while it draws);
+  geometries, textures and programs equal on every return to a course (Irohazaka 453 / 260 / 220 three times) and
+  per picture across the cycles; the heap flat after the first trip. A clean world reached from pixel keeps the pixel
+  pass's programs and the materials' pixel variants (clean 335-363 programs against a fresh clean load's ~157): three
+  releases a material's programs only when it is disposed; bounded, not growing.
 
 ## Measuring
 

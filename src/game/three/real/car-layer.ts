@@ -1291,7 +1291,9 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     return own;
   }
   const planned: PlanKey = { scene: null, children: -1, attachments: -1, inhabitants: -1 };
-  let plans = 0;
+  // FRAME (third pass): the census walk a plan waits for (-1: none), so a plan read from a walk begun before the change
+  // (a streamed chunk's people and lights not in it yet) is made again once a walk begun after it completes.
+  let plans = 0, planWait = -1;
   const layerObjects = () => options.inhabitants > 0 ? [...movers, ...inhabitants, ...extras] : movers;
   // The movers' meshes that may drop out far away (re-read with the plan: a build's kit changes them).
   let parts: { mesh: THREE.Mesh; mover: THREE.Object3D }[] = [];
@@ -1526,8 +1528,10 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     if (lendCheck(camera) || parkedCars.version !== parkedVersion) joinParked();
     const withInhabitants = options.inhabitants > 0 ? 1 : 0;
     const now: PlanKey = { scene, children: scene.children.length, attachments: periodCityAttachments.value, inhabitants: withInhabitants };
-    if (!plan || !planCurrent(planned, now)) {
-      const next = hidePlan(scene, withInhabitants ? [...movers, ...extras] : movers, withInhabitants > 0, compile ? null : censusOf(scene));
+    const census = compile ? null : censusOf(scene), stale = !plan || !planCurrent(planned, now);
+    if (!plan || stale || (census !== null && planWait >= 0 && census.walks > planWait)) {
+      const next = hidePlan(scene, withInhabitants ? [...movers, ...extras] : movers, withInhabitants > 0, census);
+      planWait = stale && census !== null ? census.begun : -1;
       plan = next.hide; inhabitants = next.inhabitants; lights = next.lights; plans++;
       readParts(); readBoxes();
       Object.assign(planned, now);

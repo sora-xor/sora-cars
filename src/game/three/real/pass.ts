@@ -9,7 +9,7 @@ import { realSsrOn } from './gloss';
 import { realGroundSlope, realSoakedTail, setRealGroundRung, updateRealSoakedTail } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
 import { createFrameTimer } from './frame-timer';
-import { createBoxedSignature, createStaticShadowCache, isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticShadowFrames } from './shadows';
+import { createBoxedSignature, createStaticShadowCache, holdBackStaticCasters, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, restoreStaticCasters, staticShadowFrames } from './shadows';
 import { realThinWire } from './thin-wires';
 import { realOptions } from './options';
 import { createScaleController, haltonJitter, QUALITY_LADDER, rungCost, type QualityRung } from './scale';
@@ -440,15 +440,9 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     // layer (LIGHT's stillPlants off) has already left the cached map (review 3 #15: its shadow vanished meanwhile).
     const staticCasters = census.staticCasters;
     for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
-    for (let i = 0; i < staticCasters.length; i++) {
-      const caster = staticCasters[i]!;
-      staticCasting[i] = caster.castShadow;
-      if (isStaticCaster(caster)) caster.castShadow = false;
-    }
+    holdBackStaticCasters(staticCasters, staticCasting);
     this.needsUpdate = shadowWanted;
-    try { draw.call(this, staticLights, scene, shadowView); } finally {
-      for (let i = 0; i < staticCasters.length; i++) staticCasters[i]!.castShadow = staticCasting[i]!;
-    }
+    try { draw.call(this, staticLights, scene, shadowView); } finally { restoreStaticCasters(staticCasters, staticCasting); }
   }
   function renderShadows(scene: THREE.Scene, camera: THREE.Camera): boolean {
     const shadows = renderer.shadowMap;
@@ -613,7 +607,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
 
   function draw(scene: THREE.Scene, camera: THREE.Camera, time: number) {
     camera.updateMatrixWorld();
-    if (compiling || censusNow) { census.full(scene); censusNow = false; } else census.step(scene);
+    // Whole on a reset too (world.ts: a course start or seek; scene-census.ts `wholeWanted`).
+    if (compiling || censusNow || census.wholeWanted) { census.full(scene); censusNow = false; } else census.step(scene);
     const sceneScale = compiling ? maxScale : Math.min(maxScale, updateScale());
     const worldWidth = Math.min(world.width, Math.max(1, Math.round(outputWidth * sceneScale)));
     const worldHeight = Math.min(world.height, Math.max(1, Math.round(outputHeight * sceneScale)));
@@ -836,7 +831,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
       }
     },
     setMovers(objects) { movers = objects; carLayer.setMovers(objects); },
-    resetHistory() { carLayer.resetHistory(); lastFrameAt = -1; historyValid = false; aoValid = false; },
+    // Third pass: the frame count too, so the world after a cut does not depend on how long the pass ran before it.
+    resetHistory() { carLayer.resetHistory(); lastFrameAt = -1; historyValid = false; aoValid = false; frame = 0; },
     dispose() {
       if (disposed) return;
       disposed = true;

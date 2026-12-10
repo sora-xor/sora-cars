@@ -14,6 +14,7 @@ import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } fr
 import { createPixelArtPass } from './pixel-art/pass';
 import { publishRealFrame, releaseRealFrame } from './real/frame';
 import { createRealPass, type RealPass } from './real/pass';
+import { censusOf } from './real/scene-census';
 import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
 import { ParkedCars } from './real/parked-cars';
 import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
@@ -76,7 +77,7 @@ import { SIGN_REGIONS } from './period-city/signs';
 import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, crownThin, crownThinGlsl, crownTranslucencyGlsl, LEAF_HASH_GLSL, leafGrowthGlsl, roadsideLeafGrowth } from './autumn-foliage';
 import { CarFleet, plateTexture, raceNumberTexture } from './period-cars/fleet';
 import { pavingUniforms } from './paving-joints';
-import { compileFor, forWarmSpotLayouts, materialTextures, releaseRendererHolds, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
+import { compileFor, forWarmSpotLayouts, materialTextures, programsNearUnitLimit, releaseRendererHolds, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
@@ -1134,6 +1135,9 @@ export class RaceWorld {
       // picture no other tree wears its materials, so the first hazard in range compiled them mid-race (53-389 ms). Its
       // crown and bark are finished as the first street tree's, in every picture (a pixel world finished them anyway).
       const warmTree = assets.createHazardTree(0); warmTree.visible = false; warmTree.userData.soraWarm = true; this.scene.add(warmTree);
+      // Third pass: and one hazard sign. Its foot is the source plaster, which nothing else wears once the buildings take
+      // their baked clones (architecture-ambient.ts); Kyoto's first sign, 12% into the lap, compiled it mid-race.
+      const warmSign = createSign(this.flag); warmSign.visible = false; warmSign.userData.soraWarm = true; this.scene.add(warmSign);
       for (const root of [this.trees[0], warmTree]) root?.traverse(object => {
         const material = (object as THREE.Mesh).material;
         if (material instanceof THREE.MeshStandardMaterial && /leaves/i.test(material.name)
@@ -1338,7 +1342,7 @@ export class RaceWorld {
       forWarmSpotLayouts(this.warmSpotLayout, this.spotWarmups.keys(), level => this.applyGiSpotLayout(level), () => {
         warming.push(compileFor(this.renderer, this.scene, this.camera, surfaces));
         for (const batch of shadowBatches)
-          warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false }));
+          warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false, lights: !this.realActive }));
       });
     }).catch(error => console.warn('Streamed scenery shader warm-up failed.', error));
   }
@@ -2120,6 +2124,8 @@ export class RaceWorld {
     const player = cars[slot]; if (!player) return;
     const at = poseAt(course, player.p), ahead = poseAt(course, player.p + 20);
     const reset = !Number.isFinite(this.lastProgress) || player.p < this.lastProgress - 5 || Math.abs(player.p - this.lastProgress) > 100;
+    // The real pass's census walks the whole scene after a reset (LIGHT marks the window built whole at once).
+    if (reset) censusOf(this.scene)?.requestWhole();
     const dt = reset ? 1 : clamp(time - this.lastTime, 0, 0.1); this.lastTime = time; this.lastProgress = player.p;
     const speed = this.reduced.matches ? 0 : clamp(player.speed / 78, 0, 1);
     // Paving joints that cross the travel fade at speed, where they would strobe (paving-joints.ts).
@@ -2691,7 +2697,7 @@ export class RaceWorld {
           () => warming.push(this.renderer.compileAsync(this.scene, this.camera)));
         warming.push(this.localCarReflections.prepare(this.scene, carGroups));
         for (const batch of shadowCasterBatches(this.scene))
-          warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false }));
+          warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false, lights: !this.realActive }));
         const slick = new THREE.Mesh(OIL_FILM_SHAPE, this.oilFilm);
         prepareSpotlightEarlyOut(this.renderer, slick);
         // At night the beam shares the posts' steel. Warm the material daybreak will put on the same instances.
@@ -2704,7 +2710,12 @@ export class RaceWorld {
           .prepare(this.scene, this.camera, this.output.width, this.output.height, time));
         if (this.pixelArtActive) warming.push(this.paintedSky.compileArtCells(this.renderer, this.camera, this.scene));
       }, () => materialTextures(this.scene, new THREE.Sphere(this.camera.position.clone(), FIRST_SECONDS_RADIUS)))
-        .then(() => { job.state = 'ready'; })
+        .then(() => {
+          job.state = 'ready';
+          // Development: the programs one sampler from a failed link (shader-warmup.ts programsNearUnitLimit).
+          if (import.meta.env.DEV && this.realActive) for (const near of programsNearUnitLimit(this.renderer.getContext() as WebGL2RenderingContext, this.renderer.info.programs ?? [], 0))
+            console.info(`Real picture: program ${near.name} uses ${near.units} of ${near.max} texture units.`);
+        })
         .catch(error => {
           job.state = 'failed';
           if (this.spotWarmups.get(this.warmSpotLayout) === job) this.output.dataset.shaderAsset = 'failed';

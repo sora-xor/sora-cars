@@ -115,8 +115,10 @@ export class ParkedCars {
     if (layout !== this.layout) {
       this.layout = layout;
       this.spots = layout ? parkedSpots(layout) : [];
-      // Each kind present is built at the course's start, not in a race frame.
-      for (const spot of this.spots) if (!this.templates.has(spot.kind)) this.templates.set(spot.kind, buildTemplate(spot.kind));
+      // Each kind present is built at the course's start, not in a race frame, with one car of it (hidden) in the scene:
+      // the course's shader warm-up compiles its programs (round 27 third pass: Kyoto's first saloon, 13% into the
+      // lap, compiled four mid-race).
+      for (const spot of this.spots) if (!this.templates.has(spot.kind)) { this.templates.set(spot.kind, buildTemplate(spot.kind)); this.instance(0, spot.kind); }
     }
     const wanted = this.wanted;
     if (layout && this.spots.length) wantedSpots(this.spots, layout.course.length, layout.course.circuit, progress, wanted);
