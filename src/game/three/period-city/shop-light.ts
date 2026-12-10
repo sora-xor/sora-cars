@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { CityMeshBuilder } from './geometry';
+import { isRealPicture } from '../graphics';
+import { realGroundUniforms } from '../real/road-glsl';
 
 /**
  * Light pools on the pavement before the lit fronts (graphics round 25, docs/graphics-r25/city.md).
@@ -272,11 +274,22 @@ export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: 
   b.colour.copy(kept); b.print = print;
 }
 
+/**
+ * Round 27 (CITY, third pass), the real picture: how much of a pool soaked pavement takes away (real/city.ts
+ * realCity.poolWet sets it). On wet flags a shop's light is mostly the flags' mirror of the shop (ROAD), with a faint
+ * diffuse remainder in its trade's colour; dry pavements keep the pools. The pixel and clean pictures never fade theirs.
+ */
+export const REAL_POOL_WET = { value: .85 };
+const poolWet = {
+  get value(): number {
+    return isRealPicture() ? THREE.MathUtils.clamp(realGroundUniforms.soraRealWet.value, 0, 1) * THREE.MathUtils.clamp(REAL_POOL_WET.value, 0, 1) : 0;
+  },
+};
 /** The pools' material: added light, after dark only, no depth write, no fog (the pixel-art grade takes the distance), the alpha tag kept. */
 export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
     name: 'period-city-shop-pools',
-    uniforms: { cityNight: night, cityShopPool: shopPoolLight, cityPoolColour: { value: POOL_COLOUR } },
+    uniforms: { cityNight: night, cityShopPool: shopPoolLight, cityPoolColour: { value: POOL_COLOUR }, cityPoolWet: poolWet },
     vertexColors: true,
     vertexShader: /* glsl */ `
       varying vec2 vPoolUv; varying vec3 vPool;
@@ -285,7 +298,7 @@ export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }`,
     fragmentShader: /* glsl */ `
-      uniform float cityNight; uniform vec4 cityShopPool; uniform vec3 cityPoolColour;
+      uniform float cityNight; uniform vec4 cityShopPool; uniform vec3 cityPoolColour; uniform float cityPoolWet;
       varying vec2 vPoolUv; varying vec3 vPool;
       vec3 poolHue(float hue) {
         ${POOL_HUES.slice(1).map((h, i) => `if (hue < ${i + 1}.5) return vec3(${h.map(v => v.toFixed(3)).join(', ')});`).join('\n        ')}
@@ -302,7 +315,8 @@ export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial
         // GFX-CITY-2: a piece on a bend (blue -1 pavement, -2 the curb's face) carries its metres in v.
         float metres = vPool.b < 0. ? vPoolUv.y : vPool.g + vPoolUv.y * vPool.b;
         float fall = exp(-metres / max(cityShopPool.y, .01)) * (vPool.b > 0. || (vPool.b < 0. && vPool.b > -1.5) ? 1. : cityShopPool.w);
-        gl_FragColor = vec4(tint * (cityShopPool.x * level * clamp(cityNight, 0., 1.) * ends * fall), 1.);
+        // Round 27 (third pass): faded by the wet flags in the real picture (cityPoolWet: their wetness x realCity.poolWet).
+        gl_FragColor = vec4(tint * (cityShopPool.x * level * clamp(cityNight, 0., 1.) * ends * fall * (1. - cityPoolWet)), 1.);
       }`,
     // Light added to the colour only: the scene target's alpha tags materials for the pixel pass (water .5, the ground's
     // classes; stages.ts resolve), and r7's additive blend raised it under the pools, so the walk lost its wet mottle.

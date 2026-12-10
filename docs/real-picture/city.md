@@ -167,3 +167,47 @@ Paired GPU costs (M1 Ultra, 1080p, shared GPU): every live part at once (`all2`,
 at Kyoto's dusk; `furnishPx` saves 0.06-0.19 ms at the hero; `shoji` -0.05 [-0.38, 0.27].
 
 Tests: the second-pass block of `tests/real-picture-city-r27.test.ts`.
+
+### Round 27, third pass: a 1986 street by day, the dusk towns' glow
+
+- **The street's palette** (build time `palette` 1; buildings.ts `realPaint`, geometry.ts `RealWallPaint`): each block
+  of flats, offices, tenant buildings, shop-houses, houses and hotels takes a paint by its lot's hash (none of its
+  draws): sprayed stucco in cream, ochre, pale green or faded pink, small square tile in brown or olive, cream tile,
+  exposed concrete (the panels finish, its form-tie holes), pale blue-grey, or (8 %) the grey-white it was built in. The
+  builder hands each wall face to the paint: a pale, greyish face (linear luminance over 0.2, saturation under 0.3) takes
+  the paint's colour at its own brightness (reveals, sills and trims in step) and, over stucco, tile, mosaic or concrete,
+  its finish; brick, boards, metal, coloured cladding, signs and shopfronts keep theirs. The flanks take three quarters
+  of it. The colours sit 1.3 times further from grey than their swatches: under the day's sky light the swatches as
+  picked read as greys a shade warmer than before.
+- **The street's kit** (build time `streetKit` 1, every piece from the lot's own hashes): a steel fire stair down the
+  flank toward oncoming traffic of 45 % of the flats, tenant buildings, offices and hotels of the first three rows (9 m or
+  taller), a landing at every floor with its rail, a flight between; aerials on the far rows' roofs; a steel sign frame
+  with its board on a third of the commercial roofs without a billboard; a futon over the rail of one balcony in six
+  (one in ten on the far rows), the wash on a pole on a third more; a stacked tenant sign on 45 % of the offices off the
+  office district; a town house's lit box sign by the door and a board on its pent roof (the street's own fascia names:
+  invented shops, no brands). +6.4 % of the city's built triangles on Tokyo's plan, no new draws (the chunks' merged
+  meshes).
+- **Timber washed warm** (live `eaveWash` 1.5): toward night a timber front (lapped boards, or a dark brown wall) takes
+  the warm light of its eaves' lamps, lanterns and lit rooms, brightest at the street floor, scaled by LIGHT's street
+  lights; compressed (the square root of the albedo), so near-black boards take nearly as much as pale ones and the grain,
+  balconies and rails read where they stood black.
+- **Noren** (same switch; geometry.ts `REAL_CLOTH_PATTERN`, real builds only): an inn's and a town house's doorway noren
+  glow with the shop's light through the indigo cloth.
+- **Every shop open** (live `shopsOpen` 0.92): toward night at least that share of the shops lit (LIGHT's own share
+  where higher). **Lattice fronts** (live `latticeGlow` 2): an inn's or a teahouse's lattice room twice as bright toward
+  night, its paper lit through the bars.
+- **Curtains by day** (live `dayCurtains` 0.8): a curtain or blind at the glass takes 0.8 of the facade's light (0.55
+  before), and nine flats in ten keep a denser, warm lace (0.66 of the pane, 0.36 before): Nara's upstairs window reads
+  as a sunlit curtain, not a dark pane.
+- **Shop pools on wet flags** (live `poolWet` 0.85; shop-light.ts `REAL_POOL_WET`): the pools fade by ROAD's published
+  wetness (`realGroundUniforms.soraRealWet`) times 0.85, so soaked flags keep a faint remainder in each trade's colour and
+  ROAD's mirror of the shop takes over; dry pavements keep them whole; the pixel and clean pictures never fade them. At
+  the night hero after ROAD's second pass the faded pavement measures as the pavement with no pools at all (the pale band
+  that remains there is not the pools).
+
+Paired GPU costs (M1 Ultra, 1080p, shared GPU, rain 1, 480 frames): every live part at once (`all3`) -0.09 ms [-0.42,
+0.42] at nara-1986:0:0.5; at tokyo:1:0.3 +0.43 [-0.63, 1.41] and +0.27 [-0.91, 1.23] with the null toggle +0.45 [-0.28,
+1.28] in the same run (no cost to tell from the null). The build-time palette and kit cannot be toggled per frame; the
+kit is +6.4 % of the built triangles in the same draws.
+
+Tests: the third-pass block of `tests/real-picture-city-r27.test.ts`.
