@@ -220,6 +220,116 @@ roughness pyramid), three bands of drifting wind ripples filtered by the pixel's
 becomes roughness), and ROAD's rain rings (`real/road-glsl.ts`, the same field the reflection rays bend by). Its
 Fresnel is water's (F0 .02), as the pipeline's reflections take it.
 
+## Round 27, second pass
+
+Judged against the mock-ups for form, density and colour variety (LIGHT sets each course's hour). Sheets under
+`output/r27/nature/` (`sheets-p2/`).
+
+**Ground cover** (`real/nature-ground.ts`, atlas `public/assets/r27/nature/ground-leaves-{color,normal}.webp` from
+`node scripts/build-r27-nature-ground.mjs`, a 2048 px procedural atlas of grass in four turns, sasa, fern, bracken,
+autumn weeds, moss and ivy, a leaf heap and a clipped azalea). Upright tufts of three crossed cards (a tuft lit as a
+mound), planted from 1.9 m past the road's edge (clear of the kerb and the rail) to 14 m, thickest by the road and
+thinning across the bank (the offset is the band's width times a squared random), on the period city's `forest`
+(wood: sasa and ferns over grass) and open districts (`rural`, `park`, `moat`, `shrine`, `temple`, `pond`, `nikko`:
+mostly grass), never where a lot, a building or another leg of the road stands. 79k plants on Irohazaka, planned once
+a course and sorted by progress; each frame (after the camera is placed: `world.ts` beside `updateRealNature`) the
+tufts within the window are laid again once the camera has moved 1.5 m, each shrunk into the ground between 32 and 54 m
+(none appears or vanishes at once), the beyond left to the floor below. No shadow of their own; five instanced draws.
+The canopy photograph laid flat (the first attempt) smeared at grazing angles and is gone.
+
+**The forest floor** (`real/nature-terrain.ts`, `floorFresh` 1): on the autumn routes the litter is the trees' fresh
+fall in stands by species (crimson, scarlet, orange, gold and a cedar russet, noise 13 and 4 m), each leaf speckled,
+darker and varied over 1.3 m, the bare openings small; lawns keep their straw.
+
+**Maples** (`real/nature-trees.ts`): a broader, deeper crown (5.2 m radius against 4, 3.2 m deep, limbs spreading
+lower), 2300 clusters (1400), the flowering pool's maples a size up (x1.12), so the near ones reach over the road; a
+fourth, gold street maple; the forest's maples coloured tree by tree from forest-mass.ts's own tints (crimson,
+vermilion, orange, gold, russet, olive) by moving each tree's cards along the atlas's maple row (`FOREST_TINT_GLSL`,
+the forest's own copy of the crown material, `natureForestFoliage`), so Irohazaka's slopes are red, orange and gold
+among the cedars instead of one crimson. The massed maples carry half the cards, larger (the same cover,
+`MAPLE_MASS_CARDS`): the forest's close level (within 35 m) and the period city's flora maples (hundreds a chunk, at
+the nearest level); the fuller crowns had made Irohazaka's maples 2.2M triangles, and they are now 1.38M (1.36M before
+the pass). The sun through the leaves already takes the
+scene's key (its direction and colour each frame: `directionalLights[0]`), so it follows LIGHT's golden hour and dusk.
+
+**Street trees in autumn** (`streetAutumn` .92): on the momiji routes the ginkgo turn a clear yellow, the zelkova
+rust to orange tree by tree, the plane a yellow-brown, the summer cherry red-orange, each leaf keeping its
+photograph's light and shade at a turned leaf's brightness (Nara's Sarusawa road was lined with summer-green trees).
+
+**Far slopes** (`real/nature-farland.ts`, NATURE's own layer on period-city/far-land.ts's shader; neither that file
+nor LIGHT's light-farland.ts is edited): the near slopes' crowns (far-land.ts's canopy within 3 km) took every crown
+at the land's brightness, so the cedars were as light as the maples (a pastel camouflage of orange and mint); a far
+cedar now keeps .42 of it (`farCedar`), so the slopes read as groves of colour among dark cedars. The wooded ridges
+take stands of turned broadleaves at their own light (`farAutumn` .62, autumn routes). Hand-off to LIGHT: under the
+present haze the ridges past a kilometre are nearly the sky's colour (Irohazaka from 30 m up, `ridge1/sheet3.png`),
+so the stands scarcely show; a shorter haze on the canopy slopes would let them.
+
+**Water** (`real/nature-water.ts`, `real/nature-pond.ts`): `waterWind` .45 (the still air of an autumn evening) and
+the unresolved ripples' roughness .14 (.22): at 1 the ripples too small to draw roughened the whole mirror, and Nara's
+pond and Aizu's moat read as flat grey sheets; now they mirror their banks, trees and lamps. Reeds (tall grass tufts,
+gold in autumn) stand just inside every edge of the water, lily pads (a notched leaf drawn in its shader, waxy dark
+green, yellowing and browning in autumn) float up to 3.7 m out, both in clumps along part of each shore; the edges are
+the water triangles' unshared edges across all the city's cells (a seam between two cells takes nothing), planted
+anew whenever the city streams a water cell in or out (checked every 15th frame without allocating). Two instanced
+draws, culled by the bounds of what they hold: a fresh page keeps the cells of the race before the freeze, and the
+switch proof found its world drawing a far pond's edges that a rebuilt world had not streamed in. The rain rings are
+ROAD's, as before.
+
+**The sugi pays** (`SUGI_DETAIL`): the middle level takes every other branch's tufts, 1.42 times the size (its card
+area about two thirds); within 14 m the core's cutoff rises (gone at 6 m), so a sugi beside the road shows its trunk
+and tufts, not the spindle's flat planes (Irohazaka 0:0.3).
+
+Not done this pass: Tokyo's clipped azalea hedges along the walkways (the moat's azalea mounds and the kerb planters'
+shrubs are round 26's), moss at the retaining walls' feet, more crown mass for Tokyo's and Kyoto's zelkova and ginkgo
+and the lamp light from below on the hero's street trees (both pictures unchanged by this pass), Kyoto's Horikawa
+(not seen from the course's cameras).
+
+### Cost (pass 2)
+
+M1 Ultra, 1920x1080, `real-picture-perf.mjs` under the capture lock (other agents' captures share the GPU), GPU ms
+saved by turning the thing off in the b frames, 95% bootstrap interval, `output/r27/nature/perf-p2/`:
+
+| Change | Scene, frames | Paired cost | Triangles |
+|---|---|---|---|
+| (null) | `nara-1986:0:0.5`, 400 | 0.26 [-0.39, 1.02] | |
+| every sugi, after the saving | `nara-1986:0:0.5`, 400 | 0.42 [-0.10, 1.06] (first pass 0.62 [0.07, 1.06]) | 0.08M |
+| (null) | `irohazaka-1986:0:0.45`, 200 | 0.01 [-1.51, 1.93] | |
+| ground cover | `irohazaka-1986:0:0.45`, 200 | -0.93 [-1.64, 1.57] | about 0.01M |
+| fresh forest floor | `irohazaka-1986:0:0.45`, 200 | 0.30 [-1.51, 1.36] | 0 |
+| far autumn and dark cedars | `irohazaka-1986:0:0.45`, 200 | -0.58 [-1.18, 0.59] | 0 |
+| every maple, before the thin forest close level | `irohazaka-1986:0:0.45`, 200 | 1.70 [-0.92, 3.68] | 2.23M |
+| every maple, the forest's close level thinned | `irohazaka-1986:0:0.45`, 200 | 2.85 [0.99, 4.48] | 2.10M |
+| every maple, the flora's thinned too | `irohazaka-1986:0:0.45`, 200 | 2.44 [0.92, 3.36] | 1.38M |
+| every maple, before the pass (integrate base) | `irohazaka-1986:0:0.45`, 200 | 2.07 [0.51, 3.27] | 1.36M |
+| every maple | `nara-1986:0:0.95`, 200 | 1.74 [1.02, 2.94] | 0.18M |
+| (null) | `nara-1986:0:0.185`, 200 | -0.14 [-0.72, 0.63] | |
+| reeds and lily pads | `nara-1986:0:0.185`, 200 | -0.03 [-0.62, 2.03] | 0.05M |
+| street trees turned | `nara-1986:0:0.185`, 200 | -0.08 [-0.51, 0.51] | 0 |
+| ground cover | `nara-1986:0:0.185`, 200 | 0.12 [-0.34, 0.55] | |
+| ground cover | `tokyo:0:0.95` rain, 60 | -0.28 [-3.51, 2.03] (none in view) | 0 |
+
+The maples' increment (2.44 against 2.07, the same triangles) lies inside the noise of the shared GPU; the four
+legs of the whole frame (integrate base A, this branch B, `perf-p2/abab/`, run A B B A) are dominated by the other
+agents' load (the hero's own null frames ranged 10.9 to 19.4 ms): the hero `tokyo:0:0.95` rain, A 14.72 and 19.40,
+B 14.81 and 10.86 ms, 331 against 333 draws and 1.10M against 1.11M triangles (nothing of the pass in view but two
+small draws); Irohazaka 0:0.45, A 14.69 and 15.46, B 16.55 and 15.69 ms, 473.5 against 498.5 draws, 4.85M against
+4.92M triangles; Nara 0:0.95, A 17.20 and 16.05, B 16.69 and 14.81 ms.
+
+**At speed** (`output/r27/nature/strip-p2/`, Irohazaka 0:0.45, 1280x720, 40 frames at 0.46 m a frame, 100 km/h, the
+share of pixels whose brightness turns back by more than 24 between frames): the crowns (the frame's top 40%) 17.5% on
+the integrate base, 19.2% now (the fuller crowns fill more of the band), 0.1% with the camera still; no pop in either.
+The road under the held crown shadows: 7.7% on the base, 6.5% now, the change from frame to frame smooth (13 to 27%
+without a step), so the held shadows move with the trees and show no stale frame.
+
+**Switch proof** (`output/r27/nature/switch-p2b/`, against the integrate base's own, `switch-intbase/`): no shader
+errors, unlinked programs or undrawn meshes; calls and triangles equal to fresh loads at Irohazaka 0:0.45 (406, 3.90M),
+Nara 0:0.5 and the hero (PASS). The violations left are the program counts of the period city's streamed materials (27
+at Irohazaka against 35 on the base, Nara 23 as in pass 1). The pixel and clean frames match the base's (pixel: no
+pixel differs after a rebuild; clean: 9% by up to 19-25, its own grain, as between two of the base's own frames).
+Between a fresh page's real frame and a rebuilt world's, the crowns differ by more than 12 on 5.5% of the pixels at
+Irohazaka (3.2% on the integrate base; the cause is in a page's history, not found: the rival's plate differs too),
+more crown, more of it.
+
 ## Switching picture
 
 The world is made for one picture family: the real picture chooses its trees, flora, water and passes as the world is
@@ -240,7 +350,8 @@ the city wall's and far lights' uniforms, none of them nature's).
 `window.__soraReal.configure('nature', { ... })`: `lampLeaves`, `lampGain`, `translucency`, `crownDark`, `spotShare`,
 `ambient`, `wind`, `wetSheen`, `leafCutoff`, `treeScale` (build time), `water`, `waterWind`, `waterBody`, `rock`,
 `floor`, `litterTone`, `litterColour`, `blossomLamp`, `blossomFill`, `blossomAlbedo`, `blossomSpill`, `blossomRose`, `spill`, `spillInside`,
-`floraLamps`, `leafColour`, `crownShade`, `cardEdge`.
+`floraLamps`, `leafColour`, `crownShade`, `cardEdge`; round 27: `mapleColour`, `floorFresh`, `streetAutumn`, `farAutumn`,
+`farCedar`.
 
 ## Cost
 
@@ -310,7 +421,9 @@ cards, 280 core), 390 mid and 210 far.
 4,043,772 bytes; `docs/art-prompts/r26-nature.json` "builds" names the command that remakes each) and, round 27,
 `public/assets/r27/nature/conifer-leaves-{color,normal}.webp` (`node scripts/build-r27-nature-conifer.mjs`). Scripts:
 `scripts/build-r26-nature-atlas.mjs`, `build-r26-nature-tile.mjs`, `r26-nature-alpha-levels.mjs`,
-`build-r27-nature-conifer.mjs`. Tests:
+`build-r27-nature-conifer.mjs`; round 27 pass 2: `real/nature-ground.ts`, `real/nature-pond.ts`, `real/nature-farland.ts`,
+`public/assets/r27/nature/ground-leaves-{color,normal}.webp` (`node scripts/build-r27-nature-ground.mjs`). Tests:
 `tests/real-picture-nature-trees.test.ts`, `tests/real-picture-nature-flora.test.ts`,
 `tests/real-picture-nature-flowering.test.ts`, `tests/real-picture-nature-litter.test.ts`,
-`tests/real-picture-nature-forest.test.ts`.
+`tests/real-picture-nature-forest.test.ts`, `tests/real-picture-nature-ground.test.ts`, `tests/real-picture-nature-pond.test.ts`,
+`tests/real-picture-nature-farland.test.ts`, `tests/real-picture-nature-ready.test.ts`.

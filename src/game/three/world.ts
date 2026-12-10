@@ -80,6 +80,9 @@ import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
 import { createRaceGovernor, type RaceGovernor } from './race-governor';
 import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realNatureTexturesLoading, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { GROUND_FROM, GroundCover } from './real/nature-ground';
+import { decorateRealFarAutumn } from './real/nature-farland';
+import { plantRealPondEdges, updateRealPondEdges } from './real/nature-pond';
 import { decorateRealWater } from './real/nature-water';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
@@ -721,6 +724,8 @@ export class RaceWorld {
   private treeBatch?: TreeBatch;
   /** Round 25: the wooded stretches' massed forest (forest-mass.ts); built for the picture the GPU probe chose. */
   private readonly forestMass: ForestMass;
+  /** Round 27, the real picture: grass, sasa, ferns and leaf heaps on the banks (real/nature-ground.ts). */
+  private readonly groundCover = new GroundCover();
   /** The mature trees' shared leaf materials (night canopy light). */
   private readonly foliageMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly vehicleAmbient = new VehicleAmbientOcclusion();
@@ -1011,6 +1016,7 @@ export class RaceWorld {
     // Round 26: the real picture's flowering trees are photographed blossom, maple and summer cherry (real/nature-trees.ts).
     for (let i = 0; i < 40; i++) { const t = isRealPicture() ? createRealFloweringTree(i + 300) : createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
     this.scene.add(this.forestMass.group);
+    this.scene.add(this.groundCover.group);
     // Blossom, not leaf: pale pink without the leaf texture, glowing softly as
     // lit night cherries (夜桜) and as petals backlit by the sunrise.
     this.blossom = new THREE.MeshStandardMaterial({ color: '#ffe1ea', vertexColors: true, roughness: .85,
@@ -1673,6 +1679,13 @@ export class RaceWorld {
       clear: (x, z, radius, p, road) => slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),
       wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,
       season: this.momiji && !course.storySummer ? 'autumn' : 'summer', ...(realMomiji ? course.style === 2 ? { verge: false, density: .35, sugi: .5 } : { verge: false, density: .5 } : {}) } : null);
+    this.groundCover.setCourse(isRealPicture() && this.periodCity.active && districts ? { length: course.length, circuit: course.circuit,
+      from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), season: this.momiji && !course.storySummer ? 'autumn' : 'summer',
+      groundAt: (x, z) => { const h = slope?.heightAt(x, z); return h !== undefined && Number.isFinite(h) ? h : this.cityGround?.(x, z) ?? null; },
+      clear: (x, z, radius, p) => this.periodCity.plantingClear(x, z, radius) && (!slope || slope.clearOfOtherLegs(x, z, p, GROUND_FROM)),
+      cover: (p, side) => { const d = districts(p, side); return d === 'forest' ? 'wood' : ['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'].includes(d) ? 'open' : null; } } : null);
+    if (isRealPicture()) decorateRealFarAutumn(this.scene, this.momiji && !course.storySummer ? 1 : 0);
+    if (isRealPicture()) plantRealPondEdges(this.scene, this.periodCity.group, this.periodCity.active ? this.periodCity.water : undefined, this.momiji && !course.storySummer);
   }
 
   private prepareCityBlocks(): void {
@@ -2527,6 +2540,7 @@ export class RaceWorld {
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
     this.updateWorldGi(mood, lampIntensity, windowGain);
+    this.groundCover.place(player.p, this.camera.position); updateRealPondEdges();
     // Off the period city the course's own lamps (the window LIGHT lights) light the crowns.
     if (isRealPicture()) updateRealNature(time, this.camera, this.giLampHeads.length ? this.giLampHeads : this.realLenses, mood.lamp, THREE.MathUtils.smoothstep(this.periodCity.night, .3, .65)
       * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), realWetness, !this.giLampHeads.length);
