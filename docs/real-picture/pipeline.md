@@ -136,18 +136,20 @@ context drops the timer until the restored one, frame intervals meanwhile, revie
 (Safari). The ladder's job is holding a 60 Hz frame: 8 ms is the
 full-quality design target on the M4 Max, not a downshift threshold, so the thresholds below stay. Automated browsers (`navigator.webdriver`: captures, the perf harness) keep `scale: 1`.
 
-| Rung | World scale (linear, within the 1080p cap) | Reflection steps | Ambient occlusion | Modelled cost |
-|---|---|---|---|---|
-| 1 | 1.0 | 28 | on | 1.00 |
-| 2 | 1.0 | 28 | off | 0.96 |
-| 3 | 0.9 | 28 | off | 0.85 |
-| 4 | 0.8 | 24 | off | 0.74 |
-| 5 | 0.7 | 20 | off | 0.64 |
-| 6 | 0.6 | 16 | off | 0.55 |
-| 7 | 0.5 | 12 | off | 0.47 |
-| 8 | 0.5 | reflections off | off | 0.38 |
+| Rung | World scale (linear, within the 1080p cap) | Reflection steps | Ambient occlusion | Soaked film's pockets (ROAD) | Modelled cost |
+|---|---|---|---|---|---|
+| 1 | 1.0 | 28 | on | on | 1.00 |
+| 2 | 1.0 | 28 | off | on | 0.96 |
+| 3 | 1.0 | 28 | off | off | 0.93 |
+| 4 | 0.9 | 28 | off | off | 0.82 |
+| 5 | 0.8 | 24 | off | off | 0.71 |
+| 6 | 0.7 | 20 | off | off | 0.61 |
+| 7 | 0.6 | 16 | off | off | 0.52 |
+| 8 | 0.5 | 12 | off | off | 0.45 |
+| 9 | 0.5 | reflections off | off | off | 0.36 |
 
-- What drops first (round 27): the ambient occlusion. Then the world's resolution (the world pass, its anti-aliasing input and its depth), 10% linear per
+- What drops first (round 27): the ambient occlusion; then ROAD's soaked-film pockets (road-glsl.ts, ground-detail.ts
+  setRealGroundRung; 3% of the frame in the model), still at full scale. Then the world's resolution (the world pass, its anti-aliasing input and its depth), 10% linear per
   rung; from rung 3 also the reflection march's steps; last the reflections themselves (the materials then keep their
   environment specular). The car layer, the reflection trace, bloom and the output stay at their output-anchored sizes:
   the pixel cars and the HUD never change resolution.
@@ -156,7 +158,7 @@ full-quality design target on the M4 Max, not a downshift threshold, so the thre
 - Up (GPU timer): after 120 consecutive frames whose cost predicted one rung up (measured cost x the rungs' modelled
   ratio) stays under 82% of the budget (13.7 ms). Up (frame intervals): after 120 frames on budget it probes one rung
   up; a probe that drops frames goes back and doubles the wait before the next.
-- The model (`rungCost`: 60% of the frame scales with world pixels, 15% with reflection steps, the occlusion 4%) is a little optimistic:
+- The model (`rungCost`: 60% of the frame scales with world pixels, 15% with reflection steps, the occlusion 4%, the pockets 3%) is a little optimistic:
   on the merged tree at 1080p world 75% saved 1.83 ms of 8.7 ms (about 48% of the frame scales with world pixels), so a
   frame far over budget may take two steps where one was predicted.
 - On an M4 Max the 1080p frame is about 8.2-10.5 ms GPU at night in the rain (tokyo:0:0.95, the null floor's medians on

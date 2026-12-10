@@ -46,8 +46,9 @@ test('second pass: the static map\'s signature counts only what reaches the ligh
   // What the box holds still counts: a rail near the car moved, the near building hidden or moved, its cast off.
   const m = new THREE.Matrix4();
   s.rails.getMatrixAt(90, m); m.elements[12] += 1; s.rails.setMatrixAt(90, m); s.rails.instanceMatrix.needsUpdate = true;
-  const nearRail = (() => { const p = new THREE.Vector3().setFromMatrixPosition(m); return Math.abs(p.z) < 50; })();
-  if (nearRail) assert.notEqual(signature(s.casters, s.scene, s.light), base, 'a rail inside the box moved');
+  // Third pass (review 4): no guard. After the reversal above, index 90 holds the rail at z = -30, inside the box.
+  assert.equal(new THREE.Vector3().setFromMatrixPosition(m).z, -30, 'the moved rail lies inside the box');
+  assert.notEqual(signature(s.casters, s.scene, s.light), base, 'a rail inside the box moved');
   s.fill(-13);
   const again = signature(s.casters, s.scene, s.light);
   s.near.visible = false;
