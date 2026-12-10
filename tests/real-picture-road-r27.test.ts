@@ -373,3 +373,15 @@ test('third pass: a soaked film draws each light down the road as a long column;
   assert.ok(Math.abs(soaked!.x[0]! + .1 - realRoadOptions().missRough) < .01, `soaked ${soaked!.x[0]! + .1}`);
   assert.ok(Math.abs(standing!.x[0]! + .1) < .01 && Math.abs(film!.x[0]! + .1) < .01);
 });
+
+test('third pass: the reflection rays take one octave of pockets (the nearest), the material the cross-fade over a fifth', async () => {
+  const { REAL_GROUND_GLSL } = await import('../src/game/three/real/road-glsl');
+  const ray = REAL_GROUND_GLSL.slice(REAL_GROUND_GLSL.indexOf('vec2 soraRealPocketsRay('));
+  assert.ok(ray.includes('k = floor(lod + .5)'));
+  assert.equal(ray.slice(0, ray.indexOf('\n}')).split('soraRGPocketOctave(').length - 1, 1, 'one cell search per ray');
+  assert.ok(REAL_GROUND_GLSL.includes('vec3(soraRealPocketsRay(xz, footprint, soraRGTravel()), 0.)'));
+  assert.ok(REAL_GROUND_GLSL.includes('float w = smoothstep(.4, .6, t);'));
+  // The pockets still break a soaked film's ray slope into tilts (the 4-argument form is the rays' and the covers').
+  const [soaked, flat] = await slopes([{ gloss: .93, travel: [0, 0], along: 0 }, { gloss: .93, travel: [0, 0], along: 0, pockets: 0 }]);
+  assert.ok(rms(diff(soaked!.x, flat!.x)) > .02);
+});
