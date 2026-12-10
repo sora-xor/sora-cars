@@ -248,6 +248,13 @@ const realSills = () => isRealPicture() && realCity.deepSills > 0;
 const realFlush = () => isRealPicture() && realCity.reveals > 0;
 /** Round 27 (second pass), the real picture: an inn's rooms behind paper screens (realCity.shoji; build time). */
 const realShoji = () => isRealPicture() && realCity.shoji > 0;
+/** Round 27 (fourth pass), the real picture: a paper-screened house's mood at dusk (REAL_HOUSE_MOOD), by its own hash:
+ * most lit, a quarter dark, one in seven with a figure on a screen. */
+function realShojiMood(lot: PeriodLot): number {
+  if (!realShoji()) return 0;
+  const roll = (hashInts(lot.seed, 27, 421) >>> 0) % 100;
+  return roll < 24 ? 1 : roll < 38 ? 2 : 0;
+}
 /** Round 27 (second pass), the real picture: more of the period's wall kit (air conditioners; realCity.wallKit; build time). */
 const realWallKit = () => isRealPicture() && realCity.wallKit > 0;
 /** Round 27 (third pass), the real picture: the street's kit on more of the city: fire stairs, roof kit, laundry and
@@ -2753,7 +2760,8 @@ export function buildLot(b: CityMeshBuilder, lot: PeriodLot, fixtures: CityFixtu
     toward: lot.side < 0 ? -1 : 1, fixtures, shop: null, tile: -1, pavement: null, fascia: '', road, bays: [], openings: [] };
   b.pattern = WALL_PATTERN.plain;
   b.paint = realPaint(lot);
-  try { BUILDERS[lot.typology](x); } finally { b.paint = null; }
+  b.shojiMood = realShojiMood(lot);
+  try { BUILDERS[lot.typology](x); } finally { b.paint = null; b.shojiMood = 0; }
   b.pattern = WALL_PATTERN.plain;
   b.kit(() => { realStreetSigns(x); realStreetClutter(x); });
   b.pattern = WALL_PATTERN.plain;

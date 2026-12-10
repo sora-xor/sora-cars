@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { setPicture, type Picture } from '../src/game/three/graphics';
 import { buildLot, realPaint, type CityFixture } from '../src/game/three/period-city/buildings';
-import { CityMeshBuilder, REAL_CLOTH_PATTERN, REAL_FLUSH_PANE, REAL_SHOJI_PANE, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
+import { CityMeshBuilder, REAL_CLOTH_PATTERN, REAL_FLUSH_PANE, REAL_HOUSE_MOOD, REAL_SHOJI_PANE, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { createPeriodCityLayout, TOKYO_1986_STREET, type PeriodLot, type PeriodStreetPlan } from '../src/game/three/period-city/layout';
 import { REAL_CROWD_SHARE, realCrowdShare, thinCrowd } from '../src/game/three/period-city/people';
 import { shopTileIndex, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
@@ -587,4 +587,30 @@ test('Tokyo\'s dawn frontage: the real picture builds shop-houses and tenant bui
   assert.deepEqual(pixel.lots.map(key), createPeriodCityLayout(course, { groundHeightAt: () => 0, districtAt: p => p > 280 && p < 440 ? 'park' : 'kanda', street: { footbridges: [], guides: [] } }).lots.map(key), 'the other pictures never read it');
   const plan = TOKYO_1986_STREET.realFrontage ?? [];
   assert.ok(plan.some(run => run.side === -1 && run.from <= 2045 && run.to >= 2160), 'in front of the National Theatre and the Supreme Court');
+});
+
+test('at dusk the paper screens glow amber over the dusk frame\'s exposure, house by house (dark, lit, a figure), and more rooms are lit before the sky is dark', () => {
+  const defaults = realOptionDefaults().city!;
+  assert.equal(defaults.duskPaper, 1); assert.equal(defaults.duskRooms, 1.4);
+  const glass = physical();
+  realGlassShader(glass, glassUniforms(), { texture: null, ready: { value: 0 } });
+  const fs = glass.fragmentShader;
+  assert.ok(fs.includes('float rcMood = floor(vRcWindow.y / 32.), rcKindMood = vRcWindow.y - 32. * rcMood;'), 'the mood under the kind');
+  assert.ok(fs.includes('glow *= mix(vec3(1.), vec3(1.1, .8, .5) * rcOpt13.x / max(rcOpt13.z, 1.), rcDusk);'), 'over the exposure, deeper amber');
+  assert.ok(fs.includes('float rcDusk = clamp(cityNight, 0., 1.) * (1. - clamp(rcSky.w, 0., 1.));'), 'only before LIGHT\'s night');
+  assert.ok(fs.includes('* (kind > .5 ? rcOpt6.y : rcOpt6.x) * dusk ? 1. : 0.;'), 'the dusk share of lit rooms');
+  assert.ok(fs.includes('rcGlossOut *= 1. - .7 * rcDusk;'), 'the glass over paper dull at dusk');
+  assert.equal(vec4(glass, 'rcOpt13')[0], 1); assert.equal(vec4(glass, 'rcOpt13')[1], 1.4);
+  configureReal('city', { duskPaper: 0, duskRooms: 1 });
+  try { assert.deepEqual(vec4(glass, 'rcOpt13').slice(0, 2), [0, 1], 'live switches'); } finally { configureReal('city', { duskPaper: 1, duskRooms: 1.4 }); }
+  // The moods ride on the screens' panes in the real build only, by each house's own hash; the pane kinds under them as before.
+  const moods = new Set<number>();
+  for (const lot of streetLots('ryokan', 24)) {
+    const real = kinds(buildIn('real', lot)), pixel = kinds(buildIn('pixel', lot));
+    assert.deepEqual(real.map(k => k % REAL_FLUSH_PANE), pixel, 'the same panes and kinds');
+    const marks = new Set(real.filter(k => k >= REAL_SHOJI_PANE).map(k => Math.floor(k / REAL_HOUSE_MOOD)));
+    assert.ok(marks.size <= 1, 'one mood a house');
+    for (const mood of marks) moods.add(mood);
+  }
+  assert.deepEqual([...moods].sort(), [0, 1, 2], 'lit, dark and figured houses');
 });

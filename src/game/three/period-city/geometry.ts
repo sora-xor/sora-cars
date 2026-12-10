@@ -35,6 +35,10 @@ export const REAL_FLUSH_PANE = 8;
 /** Round 27 (CITY), the real picture: added to a pane's kind where paper screens (障子) stand behind its glass (an inn's,
  * a town house's upper rooms): the real glass draws them, glowing when the room is lit. */
 export const REAL_SHOJI_PANE = 16;
+/** Round 27 (CITY, fourth pass), the real picture: a paper-screened pane's house mood, in multiples of this over its kind
+ * (CityMeshBuilder.shojiMood): 0 its rooms lit toward dusk, 1 a dark house (a lamp in one room in six), 2 lit with a
+ * figure's shadow on some screens. */
+export const REAL_HOUSE_MOOD = 32;
 /**
  * A hall's glazing carries its own size to the glass shader in the fraction of its kind (under a half, so every test
  * of the kind still holds): how many bays about 1.15 m wide its mullions divide it into (1-40) and its height in half
@@ -118,6 +122,8 @@ export class CityMeshBuilder {
   flush = false;
   /** Round 27, the real picture's builds only: paper screens stand behind the glass built meanwhile (REAL_SHOJI_PANE). */
   shoji = false;
+  /** Round 27 (fourth pass), the real picture's builds only: the house mood of the paper screens built meanwhile (REAL_HOUSE_MOOD). */
+  shojiMood = 0;
   /** Current wall finish (WALL_PATTERN), drawn on wall faces. */
   pattern: number = WALL_PATTERN.plain;
   /** Round 27 (CITY, third pass), the real picture's builds only: the current lot's wall paint, or null (as built). */
@@ -244,7 +250,7 @@ export class CityMeshBuilder {
     // A flat face carries one normal, colour, window and finish for all of its corners.
     stream.normals.push(nx, normal[1], nz);
     stream.colors.push(r, g, bl);
-    if (key === 'glass') stream.windows.push(this.window[0], kind + (this.flush ? REAL_FLUSH_PANE : 0) + (this.shoji ? REAL_SHOJI_PANE : 0));
+    if (key === 'glass') stream.windows.push(this.window[0], kind + (this.flush ? REAL_FLUSH_PANE : 0) + (this.shoji ? REAL_SHOJI_PANE + REAL_HOUSE_MOOD * this.shojiMood : 0));
     if (key === 'wall') stream.patterns.push(pattern);
     for (let index = 0; index < corners; index++) {
       const p = points[index]!;
