@@ -29,6 +29,26 @@ export const REAL_ROAD_DEFAULTS = {
   film: 1,
   /** Dry asphalt albedo multiplier on the 3 m scan (linear mean about .10 before it). */
   albedo: .82,
+  /**
+   * Round 27, fifth pass: the dry road's own lift over `albedo` (none under a complete film, so a soaked road keeps
+   * `wetAlbedo` exactly). Aged, sun-bleached asphalt is .10-.18; the scan at .82 gave .093 (.08 in the oiled lane
+   * centres), a black strip beside the mock-ups' mid warm grey. 1.4 puts dry asphalt near .13, a touch warmer (the
+   * bleached binder shows its aggregate); `mountainAge` lifts the old mountain roads (the zone row's mountain
+   * stretches) a further 12%, to about .15, and `paintWear` takes their paint down from fresh (.62) to worn (.53).
+   */
+  dryLift: 1.4, mountainAge: 1.12, paintWear: .86,
+  /**
+   * The scan's own ambient occlusion (its aoMap, mean .72) on a dry road, as a share (1 at a soaked road's wetness): on
+   * a flat road it doubled PIPELINE's occlusion and took 30% off every bit of fill light the road gets in shade.
+   */
+  dryAo: .45,
+  /** `paintGlow`'s share by day (1 at night, by LIGHT's night share): the sky-glow floor glared on sunlit lines. */
+  dayGlow: .15,
+  /**
+   * The low sun's warm bounce onto the road (a share of the key's irradiance, by day only, falling to none at night):
+   * sunlit trunks, walls and verges throw it back onto the asphalt in shade. LIGHT's fill is the sky's.
+   */
+  bounce: .08,
   /** Water film reflectance at normal incidence (F0). */
   filmF0: .02,
   /**
@@ -107,6 +127,16 @@ export const REAL_ROAD_DEFAULTS = {
   sheen: 2,
   sheenRough: .3,
   /**
+   * Round 27, fifth pass: soaked paint stays legible. A marking stands a millimetre or two proud of the asphalt and
+   * sheds its water, so it carries a thin, smooth film over a bright base: under the film it keeps `paintSoakedBase`
+   * of its albedo (it was .84) and takes `paintSheen` of the road's sheen (the rough share of the asphalt's film, which
+   * on the paint lifted the road and the lettering alike until the バス box vanished under the sky). Its mirror and the
+   * lamp-wide lobe are unchanged, so the night's columns still cross the lines. Its film is thin over a rough bead
+   * surface: `paintSoakedRough` .35 (it was .1, a mirror like the asphalt's), so the paint takes the overcast sky's
+   * average, not the same mirror image as the road beside it, and stays out of the pockets' soaked band.
+   */
+  paintSoakedBase: 1, paintSheen: 0, paintSoakedRough: .35,
+  /**
    * The sheen's soft ceiling (scene-linear luminance of the environment it reads): the night's dim glow passes whole, a
    * bright day or dawn sky (which the pipeline's mirror already returns in full) adds almost nothing on top.
    */
@@ -178,6 +208,14 @@ const asphaltUniforms = {
   soraRealPaintGlowSoaked: { value: REAL_ROAD_DEFAULTS.paintGlowSoaked },
   soraRealSparkleGain: { value: REAL_ROAD_DEFAULTS.sparkle },
   soraRealWetAlbedo: { value: REAL_ROAD_DEFAULTS.wetAlbedo },
+  soraRealDryLift: { value: REAL_ROAD_DEFAULTS.dryLift },
+  soraRealMountainAge: { value: REAL_ROAD_DEFAULTS.mountainAge },
+  soraRealPaintWear: { value: REAL_ROAD_DEFAULTS.paintWear },
+  soraRealPaintSoakedBase: { value: REAL_ROAD_DEFAULTS.paintSoakedBase },
+  soraRealPaintSheen: { value: REAL_ROAD_DEFAULTS.paintSheen },
+  soraRealPaintSoakedRough: { value: REAL_ROAD_DEFAULTS.paintSoakedRough },
+  soraRealBounce: { value: new THREE.Vector3() },
+  soraRealAoShare: { value: 1 },
   soraRealGlintGain: { value: REAL_ROAD_DEFAULTS.glints },
   soraRealRidgeGlint: { value: REAL_ROAD_DEFAULTS.ridges },
   soraRealLampMirror: { value: REAL_ROAD_DEFAULTS.lampMirror },
@@ -221,6 +259,12 @@ export function realRoadOptions(): RealRoadOptions {
     realGroundUniforms.soraRealPocketGain.value = Math.max(0, values.pockets);
     realGroundUniforms.soraRealPocketTail.value = Math.max(0, values.pocketTail);
     asphaltUniforms.soraRealWetAlbedo.value = Math.max(0, values.wetAlbedo);
+    asphaltUniforms.soraRealDryLift.value = Math.max(0, values.dryLift);
+    asphaltUniforms.soraRealMountainAge.value = Math.max(0, values.mountainAge);
+    asphaltUniforms.soraRealPaintWear.value = Math.max(0, values.paintWear);
+    asphaltUniforms.soraRealPaintSoakedBase.value = Math.max(0, values.paintSoakedBase);
+    asphaltUniforms.soraRealPaintSheen.value = Math.max(0, values.paintSheen);
+    asphaltUniforms.soraRealPaintSoakedRough.value = THREE.MathUtils.clamp(values.paintSoakedRough, .03, 1);
     asphaltUniforms.soraRealGlintGain.value = Math.max(0, values.glints);
     asphaltUniforms.soraRealRidgeGlint.value = Math.max(0, values.ridges);
     asphaltUniforms.soraRealLampMirror.value = Math.max(1e-3, values.lampMirror);
@@ -374,6 +418,15 @@ export function updateRealGround(wetness: number, rain: number, time: number): v
   realGroundUniforms.soraRealRain.value = falling;
   // Wrapped well before float precision suffers; ring cells re-seed per period, so the wrap is invisible.
   realGroundUniforms.soraRealTime.value = Number.isFinite(time) ? time % 4096 : 0;
+  // Round 27, fifth pass: by day the sky-glow floor on the paint falls to `dayGlow` of itself, the key's warm bounce
+  // lights the road (none at night), and the scan's occlusion eases on a dry road. No allocation.
+  const light = realLight() as { night?: unknown; key?: { colour?: THREE.Color; intensity?: unknown } };
+  const night = typeof light.night === 'number' ? clamp(light.night) : 1;
+  asphaltUniforms.soraRealPaintGlow.value = Math.max(0, o.paintGlow) * (o.dayGlow + (1 - o.dayGlow) * night);
+  const keyGain = typeof light.key?.intensity === 'number' && light.key.colour ? Math.max(0, light.key.intensity) * Math.max(0, o.bounce) * (1 - night) : 0;
+  if (keyGain > 0) asphaltUniforms.soraRealBounce.value.set(light.key!.colour!.r, light.key!.colour!.g, light.key!.colour!.b).multiplyScalar(keyGain);
+  else asphaltUniforms.soraRealBounce.value.set(0, 0, 0);
+  asphaltUniforms.soraRealAoShare.value = Math.max(0, o.dryAo) + (1 - Math.max(0, o.dryAo)) * THREE.MathUtils.smoothstep(realGroundUniforms.soraRealWet.value, .3, .9);
 }
 
 /** Chains a decorator onto a material's existing hooks and cache key. */
@@ -436,6 +489,14 @@ vec3 soraRealDebugBands = vec3(0.);
 vec2 soraRealDebugSlope = vec2(0.);
 uniform float soraRealPaintRetro;
 uniform float soraRealPaintGlow;
+uniform float soraRealDryLift;
+uniform float soraRealMountainAge;
+uniform float soraRealPaintWear;
+uniform float soraRealPaintSoakedBase;
+uniform float soraRealPaintSheen;
+uniform float soraRealPaintSoakedRough;
+uniform vec3 soraRealBounce;
+uniform float soraRealAoShare;
 uniform float soraRealPaintRetroSoaked;
 uniform float soraRealPaintGlowSoaked;
 /** The paint here (0-1) and its retro-reflected colour (the paint's, blunted under a film); set before the lights. */
@@ -676,7 +737,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // Albedo: the scan near-black when wet (porous asphalt), oil drip lines in the lanes, lighter tyre tracks. Bare
       // aggregate on a damp road is darker too (water held in its pores), without the film's shine.
       vec3 sAlbedo = sScan * soraRealAlbedo * vec3(.97, .98, 1.02);
-      sAlbedo *= (1. - .22 * sOil) * (1. + .14 * sRut * (1. - sCover)) * mix(1., .72, smoothstep(.05, .5, sWet) * (1. - sCover));
+      sAlbedo *= (1. - .22 * sOil) * (1. + .3 * sRut * (1. - sCover)) * mix(1., .72, smoothstep(.05, .5, sWet) * (1. - sCover));
       // The stone tops between the pockets stand out of the water: wet grey stone against the black-filled voids.
       sAlbedo *= 1. + 1.4 * sTops;
       sDry = mix(sDry, .8 + .1 * sScanRough, smoothstep(.05, .5, sWet) * .5);
@@ -877,12 +938,15 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       soraRealGlowGain = mix(soraRealPaintGlow, soraRealPaintGlowSoaked, sSoaked);
       // Paint stands 2-3 mm proud: standing water parts round it and its film is thinner and rougher.
       sPool *= 1. - .85 * sMarked;
-      sAlbedo = mix(sAlbedo * mix(1., soraRealWetAlbedo, sCover) * mix(1., .78, sPool), sPaintColour * mix(1., .84, sCover), sMarked);
+      // Fifth pass: the dry road's lift (aged, bleached, warmer; more on the old mountain roads), none under a film.
+      vec3 sDryLift = soraRealDryLift * (sZone.z > .5 ? soraRealMountainAge : 1.) * mix(vec3(1.), vec3(1.03, 1., .95), clamp((soraRealDryLift - 1.) * 2.5, 0., 1.));
+      sAlbedo = mix(sAlbedo * mix(sDryLift, vec3(soraRealWetAlbedo), sCover) * mix(1., .78, sPool),
+        sPaintColour * mix(sZone.z > .5 ? soraRealPaintWear : 1., soraRealPaintSoakedBase, sCover), sMarked);
       float sRough = mix(mix(sDry, sFilmRough, sCover), sPoolRough, sPool);
       // Wet paint: a damp film's .3; soaked (round 27, fourth pass), at the soaked band's foot (gloss .9), so the pockets
       // and the long columns run over the lettering and lines at half strength and the paint keeps its colour (at the
       // film's own .075 a white sky washed the yellow out).
-      sRough = mix(sRough, mix(.55, mix(.3, soraRealPeriodPaint > .5 ? .1 : .3, sSoaked), sCover), sMarked);
+      sRough = mix(sRough, mix(.55, mix(.3, soraRealPeriodPaint > .5 ? soraRealPaintSoakedRough : .3, sSoaked), sCover), sMarked);
       float sMetal = 0.;
       // Round 27, fourth pass: cat's-eyes on the mountain roads' centre line, every 8 m (cast body, amber glass at each end).
       if (sZone.z > .5) {
@@ -1033,7 +1097,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // The lamps' lobe on the soaked film's pockets and on standing water (soraRealPaintDirect): the water's own
       // roughness, the lamp's lens (a 1986 mercury head, about 2.4 cm a metre of its distance) and the slope the pixel
       // does not resolve (soraRealPockets' dish across it, and in motion what the frame's travel took).
-      soraRealSheenShare = max(sCover * sSoaked, sPool);
+      soraRealSheenShare = max(sCover * sSoaked, sPool) * mix(1., soraRealPaintSheen, sPainted);
       soraRealFilmLobe = soraRealFilmLobeGain * max(sCover * sSoaked * (1. - sTops), sPool) * (1. - clamp(sMarked - .85 * sSoaked * sPainted * soraRealPeriodPaint, 0., 1.));
       soraRealFilmAlpha = sqrt(pow(sRough * sRough, 2.) + ${(LAMP_LOBE * LAMP_LOBE).toFixed(6)} + sPocketLost * sPocketLost);
       roughnessFactor = sRough;
@@ -1064,7 +1128,8 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
     fragment = replace(fragment, 'void main() {', PAINT_RETRO, 'before', 'real asphalt');
     // The sky glow on the paint alone: a lane line reads as a pale band with no lamp in reach.
     fragment = replace(fragment, '#include <lights_fragment_end>', /* glsl */ `
-      reflectedLight.indirectDiffuse += soraRealGlowGain * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);`, 'before', 'real asphalt');
+      reflectedLight.indirectDiffuse += soraRealGlowGain * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);
+      reflectedLight.indirectDiffuse += soraRealBounce * BRDF_Lambert(material.diffuseColor);`, 'before', 'real asphalt');
     // The soaked road's sheen (after the pipeline's gloss rule has taken the mirror's share of the environment away).
     fragment = replace(fragment, '#include <aomap_fragment>', /* glsl */ `
       #if defined( USE_ENVMAP ) && defined( STANDARD )
@@ -1074,7 +1139,12 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         sSheen /= 1. + dot(sSheen, vec3(.2126, .7152, .0722)) / soraRealSheenCap;
         reflectedLight.indirectSpecular += soraRealSheenGain * soraRealSheenShare * sSheenF * sSheen;
       }
-      #endif`, 'before', 'real asphalt');
+      #endif
+      // Fifth pass: the scan's own occlusion at \`dryAo\` of itself on a dry road (all of it soaked); a macro, not a
+      // material setting, so no list of materials is kept. Undefined right after the chunk (FRAME's AO does not read it).
+      #define aoMapIntensity (aoMapIntensity * soraRealAoShare)`, 'before', 'real asphalt');
+    fragment = replace(fragment, '#include <aomap_fragment>', /* glsl */ `
+      #undef aoMapIntensity`, 'after', 'real asphalt');
     fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_DEBUG + ASPHALT_DEBUG, 'after', 'real asphalt');
     shader.vertexShader = vertex; shader.fragmentShader = fragment;
   });
