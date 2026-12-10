@@ -125,6 +125,14 @@ export function buildVan(m: BodyMaterials): THREE.Group {
     b.add(block(.04, .1, .1, side * (half + .05), 1.25, nose - .2), m.trim);
   }
   b.add(screen(half - .07, belt + .02, nose - .06, roof - .1, nose - .3), m.glass, false);
+  // A wagon's three side windows behind the front doors (a bare panel side read as a wall), its rubbing strip low.
+  for (const side of [1, -1]) {
+    for (const [z0, z1] of [[1.1, .3], [.18, -.62], [-.74, -1.86]] as const) {
+      b.add(side_pane(side, half + .003, belt + .1, roof - .2, z0, z1), m.interior, false);
+      b.add(side_pane(side, half + .006, belt + .1, roof - .2, z0, z1), m.glass, false);
+    }
+    b.add(block(.03, .07, 3.9, side * (half + .015), .64, -.05), m.trim);
+  }
   // The rear doors' two windows over a dark back.
   for (const side of [1, -1]) b.add(block(.6, .42, .02, side * .4, 1.5, tail - .005), m.glass, false);
   b.add(block(2 * half - .2, .5, .03, 0, 1.5, tail + .03), m.interior, false);

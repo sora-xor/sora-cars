@@ -762,6 +762,7 @@ uniform float layerDespeckle;    // round 27: 1 by day (cars.despeckle), 0 at ni
 uniform float layerLensHold;     // round 27: the lens's red hold by day (cars.lensHold x day)
 uniform vec4 layerDarkLine;      // round 27: rgb the display level a dark paint's lamp line adds (cars.darkLine x night), w 1 on
 uniform float layerParked;       // round 27 (third pass): 1 merges the parked cars' own layer (below) by depth
+uniform float layerCabinGlass;   // round 27: 1 reads the cabin seen through a race car's rear screen as glass (layerFeature); 0 parked cars
 uniform sampler2D layerParkedColour;
 uniform sampler2D layerParkedRadiance;
 uniform sampler2D layerParkedDepth;
@@ -964,7 +965,7 @@ float glassDepth(ivec2 cell, int id) {
  */
 int layerFeature(ivec2 cell, int id, int kind, vec3 display) {
   int feature = artCarFeature(cell);
-  if (feature != 0 || kind != 1 || dot(display, vec3(.2126, .7152, .0722)) >= .25) return feature;
+  if (feature != 0 || kind != 1 || layerCabinGlass < .5 || dot(display, vec3(.2126, .7152, .0722)) >= .25) return feature;
   bool above = false;
   for (int i = 1; i <= 12; i++) {
     ivec2 c = cell + ivec2(0, i);
@@ -1261,7 +1262,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerBeads: { value: new THREE.Vector4() },
     layerBeadLevel: { value: 1 },
     layerToLocal: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Matrix4()) },
-    layerParked: { value: 0 }, layerParkedColour: { value: null as THREE.Texture | null },
+    layerParked: { value: 0 }, layerCabinGlass: { value: 1 }, layerParkedColour: { value: null as THREE.Texture | null },
     layerParkedRadiance: { value: null as THREE.Texture | null }, layerParkedDepth: { value: null as THREE.Texture | null },
   };
   let exportMaterial: THREE.RawShaderMaterial | null = null;
@@ -1307,7 +1308,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerPale: { value: slotVectors() }, layerWarm: { value: slotVectors() }, layerDeep: { value: slotVectors() },
     layerCarDepth: { value: slotVectors() }, layerInhabitants: { value: 0 },
     layerToLocal: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Matrix4()) },
-    layerParked: { value: 0 }, layerParkedColour: { value: noParked }, layerParkedRadiance: { value: noParked }, layerParkedDepth: { value: noParked },
+    // A van's or a wagon's dark panel between its side windows is body, not a cabin seen through glass.
+    layerParked: { value: 0 }, layerCabinGlass: { value: 0 }, layerParkedColour: { value: noParked }, layerParkedRadiance: { value: noParked }, layerParkedDepth: { value: noParked },
   };
   let parkedExportMaterial: THREE.RawShaderMaterial | null = null;
   parkedPass.insertStage({
