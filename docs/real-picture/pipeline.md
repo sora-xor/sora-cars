@@ -358,6 +358,50 @@ sun's or a lamp's light (direct light is untouched), so a lamp-lit wet road at n
   pass's programs and the materials' pixel variants (clean 335-363 programs against a fresh clean load's ~157): three
   releases a material's programs only when it is disposed; bounded, not growing.
 
+## Fourth pass (round 27): three traces
+
+- A difference the old pictures already had: arcade 0's pixel and clean worlds rebuilt mid-race draw one tree trunk
+  fewer in the shadow map than a fresh load (`Shadow instances: BezierCurve002_2`, 41820 → 40840 triangles, the same 2
+  calls; tree-batch.ts `TreeBatch.update`). Base c69e000 shows the same 980 triangles in the same mesh, in pixel and
+  in clean (`output/r27/frame/p4/base-arcade/`). It is not from this round, and the old-picture code stays as it is.
+  The base build also failed 20 more checks there: tree_small_02's programs kept from the other family after a
+  switch. This round fixed those; the merged tree has only the 10 trunk checks (`p4/merged-arcade/`). The base's and
+  the merged tree's rebuilt pixel frames are equal (0 pixels differ). The merged pixel frame draws 156,604 fewer
+  shadow-depth triangles than base: the detailed coupe's interior, brakes and steering wheel no longer cast.
+- LIGHT's re-arm in `StaticShadowCasters.update` (light-casters.ts, `waitingFor = counted && again ? census.begun :
+  -1`) keeps the reset contract:
+  - A reset (`wholeWanted`) still marks at once from a whole walk.
+  - A reset clears both the wait and a queued re-arm.
+  - A streamed change waits one walk.
+  - A change that arrives during a wait is marked after one more walk, begun after the first marks. That walk can
+    start later than the second change, so the marks may come one walk later than needed, never earlier.
+  - Pinned in real-picture-reset-parity.test.ts. That test fails if a reset keeps the re-arm.
+- The hero's pale left pavement (tokyo:0:0.95 in rain). It comes from the kerb cover itself, not from this pass.
+  - Light measured from the world HDR target, on the cover's own pixels:
+    - about 70% is direct diffuse: the five shop spots aimed at the pavement and the street lamps, through
+      street-pools.ts's physical gather;
+    - about 30% is world-GI shop spill and fill;
+    - 3-6% is direct specular.
+  - Its wet albedo is 0.054, three times the soaked asphalt's 0.018. The spill's albedo floor (0.06,
+    infrastructure.ts) holds the spill against any wet darkening.
+  - The pixel picture's wet-paving pool dim (road-finish.ts) would cut it, but it is off in real with the road finish
+    (world.ts `useRoadPicture`).
+  - These do not write it:
+    - the reflection composite (its rays on the band hit, debug 3, and the band stays pale with SSR off);
+    - AO;
+    - fog and mist;
+    - exposure.
+  - These add little: CITY's pools (2%), lamp cones (8%) and bloom.
+  - Routed to ROAD. Sheets: `output/r27/frame/p4/sheet-1a-band-suspects.png`, `sheet-1b-band-terms.png`,
+    `sheet-1c-band-fix.png`.
+- The dashed line at Irohazaka 0.5 (second pass):
+  - It belongs to the flora, not the cables: with the trees hidden the sky there is clean.
+  - On the merged tree the new maple crown covers that spot.
+  - With the crowns hidden, the bark's twig tips break into dashes: cylinders thinner than a pixel, in a world target
+    with no MSAA, the same as the cables were.
+  - A few still show past the crowns at the frame's top left (`p4/sheet-2a-iroha-dash-place.png`,
+    `sheet-2b-iroha-twigs.png`). Routed to NATURE (real/nature-trees.ts).
+
 ## Measuring
 
 `scripts/real-picture-perf.mjs` (paired in-page GPU timing, a b b a every drawn frame, each frame's WebGL draw and the
