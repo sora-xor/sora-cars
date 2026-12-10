@@ -228,3 +228,13 @@ test('fifth pass: the switch proof starts every world\'s sky over before its fro
   assert.match(ground, /camera\.distanceToSquared\(this\.last\) < RELAY \* RELAY\) return;/);
   assert.match(settle, /const cover = getRaceWorld\(canvas\)\.groundCover;[\s\S]*cover\.last\.set\(Infinity, 0, 0\);[\s\S]*for \(let i = 0; i < 24; i\+\+\) draw\(\);/);
 });
+
+test('fifth pass: a proof draws the same number of frames in every world before the frozen ones, more than any world needs to be ready', () => {
+  const proof = readFileSync(new URL('../scripts/real-picture-switch.mjs', import.meta.url), 'utf8');
+  // The pixel picture's frame depends on how many frames a world has drawn; worlds were ready after 7 to 34.
+  const frames = Number(/const PROOF_FRAMES = (\d+);/.exec(proof)?.[1]);
+  assert.ok(frames >= 50, `proof frames before the freeze: ${frames}`);
+  assert.match(proof, /const framesBefore = cfg\.frames !== '' \? \+cfg\.frames : cfg\.mode === 'proof' \? PROOF_FRAMES : 0;/);
+  assert.match(proof, /\}, \[scene, cfg\.raw, cfg\.views, framesBefore, given\]\);/);
+  assert.match(proof, /while \(tries < frames\) \{ draw\(\); tries\+\+;/);
+});
