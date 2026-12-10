@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
 
 // Round 27 (CARS), second pass: the cars under the integrated light, and the parked cars.
 
@@ -103,4 +104,38 @@ test('parked cars borrow the hidden or far race slots, nearest first, and keep t
   // No parked cars: every slot goes back to its race car.
   assert.equal(lendSlots(back, [-1], lent), true);
   assert.deepEqual(lent, new Array(8).fill(-1));
+});
+
+test('on a cold dawn an idling car breathes exhaust, a moving one none; the street lamps reach the mist', async () => {
+
+  const { createDrivingEffects, EXHAUST } = await import('../src/game/three/driving-effects');
+  const { getPicture, setPicture } = await import('../src/game/three/graphics');
+  const { publishRealFrame } = await import('../src/game/three/real/frame');
+  const before = getPicture();
+  try {
+    setPicture('real');
+    const scene = new THREE.Scene(), effects = createDrivingEffects(scene);
+    const puffs = scene.children.find(child => child.name === 'Tyre smoke in world space') as THREE.Mesh;
+    const exhaustPuffs = () => Array.from((puffs.geometry.getAttribute('motion') as THREE.BufferAttribute).array as Float32Array)
+      .filter((seed, i) => i % 4 === 3 && seed > EXHAUST.seed).length;
+    const car = (speed: number) => ({ rearTyres: [new THREE.Vector3(.7, 0, -1.1), new THREE.Vector3(-.7, 0, -1.1)], heading: 0, speed,
+      slip: 0, braking: false, visible: true });
+    const light = new THREE.Color(.5, .5, .5);
+    // A lamp head at full candela: its level (times the gain) reaches the mist's uniforms.
+    publishRealFrame({ camera: null, view: 'chase', time: 0, cars: [], playerSlot: 0, rain: 0, wetness: 0, night: 1, reset: false },
+      [{ lens: new THREE.Vector3(4, 6, 0) }], new THREE.Color(1, .7, .4), 620);
+    effects.setPainted(false); effects.setRealSpray(true, light, .5, 0, 6);
+    const lamps = (puffs.material as THREE.ShaderMaterial).uniforms.sprayLamps!.value as THREE.Vector4[];
+    assert.equal(lamps[0]!.w, 6);
+    // No dawn: no exhaust.
+    for (let t = 1; t < 3; t += 1 / 30) effects.update([car(0)], t, false, false, 0);
+    assert.equal(exhaustPuffs(), 0);
+    // A cold dawn: the moving car makes none, the idling one breathes.
+    effects.setRealSpray(true, light, .5, 1, 6);
+    for (let t = 3; t < 5; t += 1 / 30) effects.update([car(30)], t, false, false, 0);
+    assert.equal(exhaustPuffs(), 0);
+    for (let t = 5; t < 7; t += 1 / 30) effects.update([car(0)], t, false, false, 0);
+    assert.ok(exhaustPuffs() > 5, `${exhaustPuffs()} exhaust puffs`);
+    effects.dispose();
+  } finally { setPicture(before); }
 });

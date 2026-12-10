@@ -283,7 +283,12 @@ export const CARS_DEFAULTS = {
   streakGlowDry: .05,
   /** Soft real spray from the rear tyres on wet roads (driving-effects.ts), its light at night and by day, and the tail
    * lamps' red glow on it near the car (a share of the lamp radiance). */
-  spray: 1, sprayNight: .05, sprayDay: .55, sprayTail: .013,
+  spray: 1, sprayNight: .05, sprayDay: .55, sprayTail: .04,
+  /**
+   * Round 27: the nearest street lamps' gold on the mist and the dawn exhaust (a lamp at full candela, a metre off; 1 and
+   * the tail's old .013 left the night mist invisible on the wet road, output/r27/cars/pass2/spray).
+   */
+  sprayLamp: 6,
 };
 export type CarsOptions = typeof CARS_DEFAULTS;
 export const carsOptions: CarsOptions = realOptions('cars', { ...CARS_DEFAULTS });

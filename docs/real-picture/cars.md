@@ -231,6 +231,12 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   (lines and glints: 211 of WebGL 2's 224 vectors at 8, 15 a slot), so a parked car borrows a race slot whose car is
   hidden or more than 260 m away (back under 220 m), nearest first (`lendSlots`). At a race's start that is one to
   three; a parked car without a slot is not drawn. The old pictures draw none.
+- **Spray and exhaust** (driving-effects.ts, the real programs only). The wet-road mist now catches the four nearest
+  street lamps gold (`sprayLamp` 6; at 1 the night mist was invisible) and the tail lamps red near the car (`sprayTail`
+  .04), its puffs taller so they join behind the car, and it shows only once clear of the car's tail (never over the
+  pixel car). More puffs the faster the car; none under 14 m/s, none from a parked car. On a dawn (world.ts passes its
+  `dawn`) an idling car (under 3 m/s) breathes a faint exhaust wisp behind it (`EXHAUST`). Still soft separate puffs
+  rather than one sheet of mist.
 
 ## Options (`window.__soraReal.configure('cars', {...})`)
 

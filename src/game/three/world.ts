@@ -2443,7 +2443,7 @@ export class RaceWorld {
     if (reset) this.effects.reset();
     // Round 25 (cars): painted smoke and (carFxSpray) wet-road spray, fed the road's wetness.
     this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);
-    if (this.realActive) this.effects.setRealSpray(carsOptions.spray > 0, realSprayLight(1 - dusk, this.scratchColor), lampRadiance(1 - dusk, 0) * carsOptions.sprayTail);
+    if (this.realActive) this.effects.setRealSpray(carsOptions.spray > 0, realSprayLight(1 - dusk, this.scratchColor), lampRadiance(1 - dusk, 0) * carsOptions.sprayTail, dawn, carsOptions.sprayLamp);
     this.effects.update(cars.map((car, i) => {
       const cp = poseAt(course, car.p), heading = cp.heading + car.yaw;
       const contacts = (this.cars[i]?.group.userData.rearTyreContacts ?? [[0.7, 0, -1.13], [-0.7, 0, -1.13]]) as number[][];
