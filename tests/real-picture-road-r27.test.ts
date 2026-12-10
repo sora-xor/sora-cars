@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as THREE from 'three';
 
 /**
  * Round 27 ROAD: the soaked film's pockets, run in WebGL2 (headless Chromium) through ROAD's own GLSL
@@ -133,4 +134,36 @@ test('rain rings stay on the soaked road at the target\'s 63 km/h and fade only 
   // Round 26 had none left above about 50 km/h: the stills (taken at speed) showed a soaked road without one ring.
   assert.ok(target > .6 * standing, `rings at 63 km/h ${target} against ${standing} standing`);
   assert.ok(race < .5 * standing, `rings at 250 km/h ${race}: what a frame's travel smears is roughness`);
+});
+
+/** The real asphalt's fragment program as three compiles it (outside the real picture the decorators still compose). */
+async function asphaltFragment(): Promise<string> {
+  const { decorateRealAsphalt } = await import('../src/game/three/real/road');
+  const { decorateRoadFinish } = await import('../src/game/three/road-finish');
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  return shader.fragmentShader;
+}
+
+test('a wet manhole cover and drain grate go dark with the road and sit in it (seam, collar), not a pale disc on black', async () => {
+  const { REAL_ROAD_DEFAULTS } = await import('../src/game/three/real/road');
+  const f = await asphaltFragment();
+  // Under a full film each decal keeps at most twice the share of its albedo the asphalt keeps (round 26: .7 and .75
+  // against the asphalt's .21, so the cover read as a dry disc).
+  const wet = (sampler: string) => {
+    const at = f.indexOf(`textureGrad(${sampler}`);
+    const found = /sTex \* mix\(1\., ([\d.]+), sCover\)/.exec(f.slice(at, at + 1400));
+    assert.ok(at > 0 && found, sampler);
+    return Number(found[1]);
+  };
+  for (const sampler of ['soraRealManhole', 'soraRealGrate']) assert.ok(wet(sampler) <= 2 * REAL_ROAD_DEFAULTS.wetAlbedo, `${sampler} keeps ${wet(sampler)}`);
+  // The cover's joint with its frame is a dark seam filtered by the pixel, and the asphalt laid round it a darker collar.
+  assert.ok(f.includes('float sSeam = 1. - .8 * soraRealBand(sR, .309, .318, sRimF);'));
+  assert.ok(/float sCollar = .+sR\)/.test(f) && f.includes('sAlbedo *= 1. - .3 * sCollar;'));
+  // The cover's recesses take the film's lobe (only its studs and rim count as dry metal).
+  assert.ok(f.includes('sMarked = max(sMarked, sIn * .6 * sRaised);'));
 });

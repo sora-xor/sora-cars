@@ -633,17 +633,27 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         // The rim's footprint along the radius (both screen axes), and the bounds widened by half of it.
         vec2 sRadial = sD / max(sR, 1e-4);
         float sRimF = clamp(abs(dot(sRoadDx, sRadial)) + abs(dot(sRoadDy, sRadial)), 1e-4, .3);
+        // Its collar: the 12 cm of asphalt laid round the frame when it was set, newer, finer and darker than the road.
+        float sCollar = (1. - smoothstep(.43, .45 + sRimF, sR)) * step(.3, sR);
+        if (sCollar > 0.) {
+          sAlbedo *= 1. - .3 * sCollar;
+          sRough = mix(sRough, sRough * mix(.85, .9, sCover), sCollar);
+        }
         if (sR < .318 + .5 * sRimF) {
           vec3 sTex = textureGrad(soraRealManhole, sD / .653 + .5, sRoadDx / .653, sRoadDy / .653).rgb;
           float sIn = 1. - smoothstep(.318 - .5 * sRimF, .318 + .5 * sRimF, sR);
           float sLum = dot(sTex, vec3(.3, .55, .15));
           // Studs and rim polished by tyres; water stands only in the recesses.
           float sRaised = smoothstep(.06, .16, sLum);
-          sAlbedo = mix(sAlbedo, sTex * mix(1., .7, sCover), sIn);
-          sRough = mix(sRough, mix(mix(.62, .4, sRaised), mix(.22, .3, sRaised), sCover), sIn);
+          // Wet cast iron goes near black like the asphalt round it (round 26 kept .7 of it: a pale dry disc on a
+          // black road); the frame's joint is a dark seam a few millimetres wide, filtered by the pixel.
+          float sSeam = 1. - .8 * soraRealBand(sR, .309, .318, sRimF);
+          sAlbedo = mix(sAlbedo, sTex * mix(1., .3, sCover) * sSeam, sIn);
+          sRough = mix(sRough, mix(mix(.62, .4, sRaised), mix(.12, .3, sRaised), sCover), sIn);
           sMetal = mix(sMetal, .35 * sRaised, sIn);
           sPool *= 1. - sIn;
-          sMarked = max(sMarked, sIn * .6);
+          // The recesses hold water as the film does (its mirror and pockets); only the studs and rim are dry metal.
+          sMarked = max(sMarked, sIn * .6 * sRaised);
           soraRealPaintMask *= 1. - sIn; soraRealRetro *= 1. - sIn;
         }
       }
@@ -659,7 +669,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
           vec3 sTex = textureGrad(soraRealGrate, vec2(sG.x, 1. - sG.y), sGDx, sGDy).rgb;
           float sBar = smoothstep(.07, .2, dot(sTex, vec3(.3, .55, .15)));
           float sIn = soraRealBand(sG.x, 0., 1., sFy / .92) * soraRealBand(sG.y, 0., 1., sFx / .46);
-          sAlbedo = mix(sAlbedo, sTex * mix(1., .75, sCover), sIn);
+          sAlbedo = mix(sAlbedo, sTex * mix(1., .4, sCover), sIn);
           sRough = mix(sRough, mix(mix(.9, .5, sBar), mix(.9, .28, sBar), sCover), sIn);
           sMetal = mix(sMetal, .55 * sBar, sIn);
           sPool *= 1. - sIn;
