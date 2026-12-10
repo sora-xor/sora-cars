@@ -160,6 +160,12 @@ export const CARS_DEFAULTS = {
    * nara-1986:0:0.5). Sheets: output/r27/cars/glass.
    */
   plateWarm: 1, paneWarm: 1, glassSky: 2.5,
+  /**
+   * Round 27: a deep coloured paint's body lift at full night (deepLivery's share; its darker cells, never the ink),
+   * faded in as the body tone. 1: none (the star-night blue read black under the sodium lamps). 2 keeps a navy and a
+   * wine; 3 and more turned the blue's highlights grey-lavender (output/r27/cars/lineup/deep.png).
+   */
+  deepLift: 2,
   /** 1 draws the pavement people, cats and bikes in the layer (crisp cells), 0 leaves them to the world pass. */
   inhabitants: 1,
   /** Search reach (cells) for the body around a car's glass, which takes the body's depth. */
@@ -369,9 +375,9 @@ export function carLift(night: number, options: Pick<CarsOptions, 'lift' | 'lift
  * over the night's last half (as the rain beads): identity at dusk, dawn and by day. Pure.
  */
 export function layerBodyTone(night: number, options: Pick<CarsOptions, 'bodyLift' | 'bodyWarm' | 'plateLift' | 'paneLift' | 'lensDeep'>
-  & Partial<Pick<CarsOptions, 'plateWarm' | 'paneWarm'>> = CARS_DEFAULTS):
+  & Partial<Pick<CarsOptions, 'plateWarm' | 'paneWarm' | 'deepLift'>> = CARS_DEFAULTS):
   { body: number; tint: [number, number, number]; plate: number; pane: number; lens: number;
-    plateTint: [number, number, number]; paneTint: [number, number, number] } {
+    plateTint: [number, number, number]; paneTint: [number, number, number]; deep: number } {
   const n = THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
   const t = THREE.MathUtils.clamp((n - .5) / .5, 0, 1), w = t * t * (3 - 2 * t);
   const value = (v: number, fallback: number, max: number) => Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, max) : fallback;
@@ -382,6 +388,7 @@ export function layerBodyTone(night: number, options: Pick<CarsOptions, 'bodyLif
     body: lerp(1, value(options.bodyLift, 1, 4), w), tint: [r / luminance, 1 / luminance, b / luminance],
     plate: lerp(1, value(options.plateLift, 1, 1), w), pane: lerp(1, value(options.paneLift, 1, 1), w), lens: value(options.lensDeep, 0, 1) * n,
     plateTint: towards(PLATE_WARM, value(options.plateWarm ?? 0, 0, 2) * w), paneTint: towards(PANE_WARM, value(options.paneWarm ?? 0, 0, 2) * w),
+    deep: lerp(1, value(options.deepLift ?? 1, 1, 8), w),
   };
 }
 
@@ -426,6 +433,21 @@ export function warmLivery(hex: string): number {
 }
 /** warmLivery's ramp of linear red minus blue: silver (#b6babf -.05) none, pearl (#efe8de .13) and cream (.16) all. */
 export const WARM_LIVERY = [0, .1] as const;
+/**
+ * Round 27: how deep and coloured a livery is (0 .. 1): dark by linear luminance (DEEP_LIVERY) and strongly coloured
+ * (linear chroma over DEEP_CHROMA): the star-night blue, the red-sky wine, the aurora green. Under the sodium lamps the
+ * palette took them to black (the blue hibari's boot 5, 5, 11 at tokyo:0:0.95); black and gunmetal stay black. Pure
+ * apart from a scratch colour.
+ */
+export function deepLivery(hex: string): number {
+  paleColour.set(0, 0, 0);
+  try { paleColour.set(hex); } catch { return 0; }
+  const { r, g, b } = paleColour, peak = Math.max(r, g, b);
+  const luminance = .2126 * r + .7152 * g + .0722 * b, chroma = peak > 0 ? (peak - Math.min(r, g, b)) / peak : 0;
+  return (1 - THREE.MathUtils.smoothstep(luminance, DEEP_LIVERY[0], DEEP_LIVERY[1])) * THREE.MathUtils.smoothstep(chroma, DEEP_CHROMA[0], DEEP_CHROMA[1]);
+}
+/** deepLivery's ramps: linear luminance (#22305a .03 all, the reds .2 none) and linear chroma (black .33 none, blue .84 all). */
+export const DEEP_LIVERY = [.04, .12] as const, DEEP_CHROMA = [.45, .7] as const;
 
 /** The real spray's light (linear rgb on the mist) for the hour, into `out`; pure. */
 export function realSprayLight(night: number, out: THREE.Color, options: Pick<CarsOptions, 'sprayNight' | 'sprayDay'> = carsOptions): THREE.Color {
@@ -588,6 +610,8 @@ uniform vec4 layerLamp;          // x tail radiance, y brake radiance (both at t
 uniform vec4 layerBraking[2];    // per mover slot (8): braking 0/1
 uniform vec4 layerPale[2];       // per mover slot (8): how pale its livery is (paleLivery: the body tone's share)
 uniform vec4 layerWarm[2];       // per mover slot (8): how warm its paint is (warmLivery: the tone's tint's share)
+uniform vec4 layerDeep[2];       // round 27, per mover slot (8): how deep and coloured its paint is (deepLivery)
+uniform float layerDeepLift;     // round 27: a deep paint's body lift at this hour (cars.deepLift faded in at night)
 uniform vec4 layerCarDepth[2];   // per mover slot (8): the view depth of the car's box centre (m; 0 unknown)
 uniform float layerLampReflect;  // the lamps' radiance for the reflections over the lens's finished radiance
 uniform float layerLampMirror;   // the lens cells as the trace mirrors them while the streak owns their light
@@ -674,6 +698,12 @@ float layerWarmOf(int id) {
   int k = slot - (slot / 4) * 4;
   return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
 }
+float layerDeepOf(int id) {
+  int slot = clamp(id - 1, 0, 7);
+  vec4 v = layerDeep[slot / 4];
+  int k = slot - (slot / 4) * 4;
+  return k == 0 ? v.x : k == 1 ? v.y : k == 2 ? v.z : v.w;
+}
 float layerCarDepthOf(int id) {
   int slot = clamp(id - 1, 0, 7);
   vec4 v = layerCarDepth[slot / 4];
@@ -754,6 +784,11 @@ void main() {
       float saturation = (peak - min(display.r, min(display.g, display.b))) / max(peak, .04);
       float pale = layerPaleOf(id) * (1. - smoothstep(.45, .7, saturation));
       bodyLift = mix(1., layerBody.x, pale);
+      // Round 27: a deep coloured paint's own lift (cars.deepLift), its darker cells only and never the ink, so its hue
+      // stays under the sodium lamps where the palette took it to black.
+      float deep = layerDeepOf(id) * (1. - smoothstep(.15, .3, dot(display, vec3(.2126, .7152, .0722))))
+        * step(texelFetch(marks, cell, 0).r, .5);
+      bodyLift *= mix(1., layerDeepLift, deep);
       lift *= bodyLift * mix(vec3(1.), layerBody.yzw, pale * layerWarmOf(id));
     } else if (feature == 2 || feature == 3) {
       // Critique 3 D (cars.plateLift, paneLift): the plate's background and the rear glass's dark pane take their own
@@ -916,6 +951,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerBraking: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerPale: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerWarm: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+    layerDeep: { value: [new THREE.Vector4(), new THREE.Vector4()] }, layerDeepLift: { value: 1 },
     layerCarDepth: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     layerGlassReach: { value: 40 },
     layerInhabitants: { value: 1 },
@@ -1130,6 +1166,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
         pass.setMoverColour(i, inputs.colours[i]!); lastColours[i] = inputs.colours[i]!;
         exportUniforms.layerPale.value[i >> 2]!.setComponent(i & 3, paleLivery(inputs.colours[i]!));
         exportUniforms.layerWarm.value[i >> 2]!.setComponent(i & 3, warmLivery(inputs.colours[i]!));
+        exportUniforms.layerDeep.value[i >> 2]!.setComponent(i & 3, deepLivery(inputs.colours[i]!));
       }
     }
     pass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.intensity, glassHeads));
@@ -1148,6 +1185,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     const sky = glassSkyShare(n, options);
     exportUniforms.layerGlassSky.value.set(realLightState.haze.r, realLightState.haze.g, realLightState.haze.b, sky);
     exportUniforms.layerBody.value.set(tone.body, ...tone.tint);
+    exportUniforms.layerDeepLift.value = tone.deep;
     exportUniforms.layerLampMirror.value = Math.max(0, options.lampMirror);
     exportUniforms.layerGlassReach.value = Math.max(1, Math.min(64, Math.round(options.glassDepthReach)));
     exportUniforms.layerInhabitants.value = options.inhabitants > 0 ? 1 : 0;

@@ -184,3 +184,14 @@ test('a car with a front and a rear plate gets its rear plate\'s box in the real
   features.update(false);
   assert.ok(features.plateMin[0]!.z < -1.9 && features.plateMax[0]!.z > 1.9, 'the union runs the length of the car');
 });
+
+test('a deep coloured paint keeps its hue at night; black, gunmetal and the pale paints take no deep lift', async () => {
+  const { deepLivery, layerBodyTone } = await import('../src/game/three/real/car-layer');
+  for (const hex of ['#22305a', '#71202e']) assert.ok(deepLivery(hex) > .9, `${hex} ${deepLivery(hex)}`);
+  assert.ok(deepLivery('#265341') > .5, 'the aurora green');
+  for (const hex of ['#1d1d24', '#555a64', '#efe8de', '#e04a30', '#b6babf', 'not a colour']) assert.equal(deepLivery(hex), 0, hex);
+  assert.equal(layerBodyTone(.5).deep, 1, 'dusk and day: none');
+  assert.equal(layerBodyTone(1).deep, CARS_DEFAULTS.deepLift);
+  assert.ok(CARS_DEFAULTS.deepLift > 1);
+  assert.equal(layerBodyTone(1, { ...CARS_DEFAULTS, deepLift: NaN }).deep, 1);
+});

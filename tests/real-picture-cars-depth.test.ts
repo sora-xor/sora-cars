@@ -355,3 +355,17 @@ test('the cabin seen through the rear screen (dark body cells between the glass)
   for (const x of [2, 3]) assert.ok(Math.abs(ratio(x) - .5) < 1e-3, `the seat at ${x} takes the pane's share: ${ratio(x)}`);
   for (const x of [6, 7]) assert.ok(Math.abs(ratio(x) - 1) < 1e-3, `the trim at ${x} keeps the body's: ${ratio(x)}`);
 });
+
+test('a deep coloured paint\'s darker body cells take its own lift; its ink and its bright cells keep theirs (round 27)', { timeout: 120_000 }, async () => {
+  const width = 6, height = 2;
+  const cell = (x: number, display: [number, number, number], marks?: [number, number, number]): Cell =>
+    ({ x, y: 0, id: 1, kind: 1, feature: 0, depth: 10, sky: 0, display, marks });
+  const dark = cell(0, [.02, .02, .045]), ink = cell(1, [.02, .02, .03], [1, 0, 0]), bright = cell(2, [.8, .8, .82]);
+  const night = { layerLift: [3], layerBeads: [0, 0, .03, 0], layerPartLift: [1, 1, 0], layerDeep: [1, 0, 0, 0, 0, 0, 0, 0] };
+  const plain = (await exportAndComposite([dark, ink, bright], width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], { ...night, layerDeepLift: [1] })).colour;
+  const deep = (await exportAndComposite([dark, ink, bright], width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], { ...night, layerDeepLift: [2] })).colour;
+  const ratio = (part: Cell) => deep[part.x * 4 + 2]! / plain[part.x * 4 + 2]!;
+  assert.ok(Math.abs(ratio(dark) - 2) < 1e-3, `the dark paint cell: ${ratio(dark)}`);
+  assert.ok(Math.abs(ratio(ink) - 1) < 1e-3, `the ink: ${ratio(ink)}`);
+  assert.ok(Math.abs(ratio(bright) - 1) < 1e-3, `a bright cell: ${ratio(bright)}`);
+});
