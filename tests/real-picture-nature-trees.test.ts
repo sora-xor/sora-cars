@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { buildStreetTree, CONIFER, createRealStreetTree, forestTintShift, natureAtlasOf, natureForestFoliage, natureMaterials, natureOptions, natureUniforms, NATURE_LAMPS, setStreetSpecies, STREET_SPECIES, STREET_TREE_LOD, realForestTemplates, treeVariants, updateRealNature } from '../src/game/three/real/nature-trees';
 import { setPicture } from '../src/game/three/graphics';
 import { realLeafCarpet } from '../src/game/three/real/nature-terrain';
+import { decorateRealFarAutumn } from '../src/game/three/real/nature-farland';
 
 const triangles = (g: THREE.BufferGeometry) => g.index!.count / 3;
 const finite = (g: THREE.BufferGeometry) => Object.values(g.attributes).every(a => Array.from(a.array as Float32Array).every(Number.isFinite));
@@ -324,4 +325,24 @@ test('trees: a hillside of forest maples is red, orange and gold tree by tree, n
     if (!sugi) assert.match(t.materials.foliage.customProgramCacheKey(), /-forest/);
   }
   assert.notEqual(natureForestFoliage('mountain'), natureMaterials('mountain').foliage, 'the street maples keep the plain one');
+});
+
+test('trees: on an autumn route the street ginkgo and zelkova turn, in summer they keep their green (round 27)', () => {
+  const camera = new THREE.PerspectiveCamera();
+  decorateRealFarAutumn(new THREE.Group(), 1);
+  updateRealNature(3, camera, [], new THREE.Color(1, 1, 1), 0, 0);
+  assert.ok(natureUniforms.natureStreetAutumn.value > .8, 'turned');
+  decorateRealFarAutumn(new THREE.Group(), 0);
+  updateRealNature(3, camera, [], new THREE.Color(1, 1, 1), 0, 0);
+  assert.equal(natureUniforms.natureStreetAutumn.value, 0, 'summer green');
+  // The street atlas's crowns take the turn (its own define); the mountain maples do not.
+  const compile = (atlas: 'street' | 'mountain') => {
+    const shader = { uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.standard.uniforms), vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader, defines: {} as Record<string, string> } as unknown as THREE.WebGLProgramParametersWithUniforms;
+    natureMaterials(atlas).foliage.onBeforeCompile(shader, null as unknown as THREE.WebGLRenderer);
+    return shader as unknown as { defines: Record<string, string>; fragmentShader: string };
+  };
+  const street = compile('street'), mountain = compile('mountain');
+  assert.ok('NATURE_STREET' in street.defines && street.fragmentShader.includes('natureStreetAutumn'));
+  assert.ok(!('NATURE_STREET' in mountain.defines));
 });

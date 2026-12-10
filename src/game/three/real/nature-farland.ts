@@ -46,6 +46,9 @@ export const FAR_AUTUMN_GLSL = /* glsl */ `
 
 const decorated = new WeakSet<THREE.ShaderMaterial>();
 
+/** The route's autumn share (1 on the momiji routes), as the world last set it: the street trees turn by it too. */
+export function realRouteAutumn(): number { return routeAutumn; }
+
 /** Pulls the live option into the uniform (once a frame, from updateRealNature). */
 export function updateRealFarAutumn(): void {
   farAutumnUniforms.natureFarAutumn.value = routeAutumn * THREE.MathUtils.clamp(farAutumnOptions.farAutumn!, 0, 1);

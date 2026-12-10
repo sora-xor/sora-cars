@@ -8,7 +8,7 @@ import { updateRealWater } from './nature-water';
 import { updateRealTerrain } from './nature-terrain';
 import { decorateWorldGi, GI_EMITTERS, GI_SHOPS, shareWorldGiUniforms, WORLD_GI_GLSL, worldGi } from '../world-gi';
 import { updateRealLitter } from './nature-litter';
-import { updateRealFarAutumn } from './nature-farland';
+import { realRouteAutumn, updateRealFarAutumn } from './nature-farland';
 import { streetLampProfile } from '../street-pools';
 
 /**
@@ -113,6 +113,12 @@ export const natureOptions = realOptions('nature', {
    * the rest). At .78 Irohazaka's crimson and orange maples read dusty rose against the target's deep reds.
    */
   mapleColour: 1,
+  /**
+   * Round 27: on the autumn routes (Nara, Irohazaka's town end, every momiji route) the street trees turn as the maples
+   * do: the ginkgo a clear yellow, the zelkova (keyaki) rust to orange tree by tree, the plane a yellow-brown, the summer
+   * cherry red-orange (0 keeps their summer green). The route's season comes from nature-farland.ts's route share.
+   */
+  streetAutumn: .92,
   /**
    * By day the crown shades its own inside and far side from the sun: the sun's light on a leaf falls with the depth of
    * crown between it and the sun (0: evenly lit cards, 1: full self-shading).
@@ -820,6 +826,7 @@ export const natureUniforms = {
   natureLampProfile: streetLampProfile,
   natureLeafColour: { value: .78 }, natureMapleColour: { value: 1 },
   natureCrownShade: { value: 1 },
+  natureStreetAutumn: { value: 0 },
 };
 
 /** Wind (template frame, before instancing): a slow sway growing with height, and a small leaf flutter. Shared by the
@@ -900,7 +907,7 @@ uniform float natureBlossomLamp, natureBlossomFill, natureBlossomAlbedo, natureB
 uniform vec4 natureLamps[${NATURE_LAMPS}];
 uniform vec3 natureLampColour;
 uniform vec2 natureFloraLamp, natureLampCone;
-uniform float natureLeafColour, natureMapleColour, natureCrownShade;
+uniform float natureLeafColour, natureMapleColour, natureCrownShade, natureStreetAutumn;
 uniform vec4 natureLampProfile;`;
 
 /**
@@ -1136,14 +1143,14 @@ export function natureMaterials(atlas: NatureAtlas = 'street'): NatureMaterials 
   foliage.name = `r26-${atlas}-crown`;
   foliage.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, natureUniforms);
-    shader.defines = { ...shader.defines, NATURE_LEAVES: '', ...(atlas === 'blossom' ? { NATURE_PETALS: '' } : {}), ...(atlas === 'conifer' ? { NATURE_NEEDLES: '' } : {}), ...(atlas === 'mountain' ? { NATURE_MAPLES: '' } : {}) };
+    shader.defines = { ...shader.defines, NATURE_LEAVES: '', ...(atlas === 'blossom' ? { NATURE_PETALS: '' } : {}), ...(atlas === 'conifer' ? { NATURE_NEEDLES: '' } : {}), ...(atlas === 'mountain' ? { NATURE_MAPLES: '' } : {}), ...(atlas === 'street' ? { NATURE_STREET: '' } : {}) };
     // The street's bounce light (world-gi.ts): pale petals take its fill as the walls do, so a cherry away from a lamp
     // still reads as dim pale blossom; leaves take the lamp heads' and shop fronts' spill and the night fill.
     shareWorldGiUniforms(shader);
     shader.uniforms.soraGiEmitters = worldGi.emitters;
     shader.fragmentShader = shader.fragmentShader.replace('void main() {', `${WORLD_GI_GLSL}\nvoid main() {`);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nattribute vec4 natureCrown;\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;\nvarying float vNatureDeep;`)
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nattribute vec4 natureCrown;\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;\nvarying float vNatureDeep;\nvarying float vNatureTree;`)
       .replace('void main() {', `${WORLD_GI_GLSL}\n${SPILL_GLSL}\n${FOREST_TINT_PARS_GLSL}\nvoid main() {`)
       .replace('#include <color_vertex>', `#include <color_vertex>\n${FOREST_TINT_GLSL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WIND_GLSL}`)
@@ -1151,6 +1158,7 @@ export function natureMaterials(atlas: NatureAtlas = 'street'): NatureMaterials 
   {
 ${WORLD_GLSL}
     vec3 natureCrownWorld = (natureModel * vec4(natureCrown.xyz, 1.)).xyz;
+    vNatureTree = fract(sin(dot(floor(natureCrownWorld.xz * 2.), vec2(12.9898, 78.233))) * 43758.5453);
     // The crown's ellipsoid (packCrown): horizontal radius, scaled as the tree is, and its flatness.
     float natureCrownRadius = floor(natureCrown.w) * .01 * (length(natureModel[0].xyz) + length(natureModel[1].xyz) + length(natureModel[2].xyz)) / 3.;
     float natureAspect = fract(natureCrown.w) * 10.;
@@ -1172,7 +1180,7 @@ ${WORLD_GLSL}
     vNatureSpillToward = (viewMatrix * vec4(natureSpillToward, 0.)).xyz;
   }`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;\nvarying float vNatureDeep;`)
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;\nvarying float vNatureShell;\nvarying vec3 vNatureSpill;\nvarying vec3 vNatureSpillToward;\nvarying vec4 vNatureCrownAt;\nvarying float vNatureDeep;\nvarying float vNatureTree;`)
       .replace('#include <alphatest_fragment>', alphaGlsl(atlas, true))
       .replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${SPOT_GLSL('vNatureShell')}`)
       .replace('#include <lights_fragment_begin>', '#define getSpotLightInfo( a, b, c ) natureSpotInfo( a, b, c )\n#include <lights_fragment_begin>\n#undef getSpotLightInfo')
@@ -1198,6 +1206,19 @@ ${WORLD_GLSL}
     if (vMapUv.y > .5 && vMapUv.y < .75) natureKeep = natureMapleColour;
   #endif
   diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722))), diffuseColor.rgb, natureKeep);
+  #ifdef NATURE_STREET
+    // Autumn (streetAutumn): each leaf keeps its photograph's light and shade, in its species' turned colour and the
+    // brightness of a turned leaf (a yellow ginkgo leaf reflects two to three times what a green one does). The shrubs'
+    // cells (row 3, right) stay evergreen.
+    if (natureStreetAutumn > 0. && (vMapUv.y > .25 || vMapUv.x < .5)) {
+      float natureGrey = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722));
+      vec4 natureTurn = vMapUv.y > .75 ? vec4(.7, .42, .035, 2.4)
+        : vMapUv.y > .5 ? vec4(mix(vec3(.5, .085, .03), vec3(.64, .26, .045), vNatureTree), 1.7)
+        : vMapUv.y > .25 ? vec4(.5, .34, .1, 1.6) : vec4(.56, .13, .05, 1.6);
+      vec3 natureTurned = natureTurn.rgb * (natureGrey * natureTurn.a / dot(natureTurn.rgb, vec3(.2126, .7152, .0722)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, min(natureTurned, vec3(.85)), natureStreetAutumn * mix(.9, 1., fract(vNatureTree * 7.31)));
+    }
+  #endif
 #endif`)
       // The sky's and the city glow's light: the crown's inside sees little of it, and at night the crowns stand dark
       // against the sky (natureAmbient), lit where a lamp reaches them.
@@ -1792,6 +1813,7 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   barkSpill.value = Math.max(0, o.barkSpill!);
   u.natureSpill.value = Math.max(0, o.spill!); u.natureSpillInside.value = THREE.MathUtils.clamp(o.spillInside!, 0, 1);
   // The plants take the lamps as the road does: LIGHT's candela (or the tuned level's), its pools' cone.
+  u.natureStreetAutumn.value = realRouteAutumn() * THREE.MathUtils.clamp(o.streetAutumn!, 0, 1);
   u.natureLeafColour.value = THREE.MathUtils.clamp(o.leafColour!, 0, 1.5); u.natureMapleColour.value = THREE.MathUtils.clamp(o.mapleColour!, 0, 1.5); u.natureCrownShade.value = THREE.MathUtils.clamp(o.crownShade!, 0, 1);
   u.natureFloraLamp.value.set(Math.max(0, level) * NATURE_LAMP_CD * Math.max(0, o.floraLamps!), Math.max(o.lampGain!, 1e-3));
   const cone = (lightValues.lampCone ?? 0) > 0 && !((lightValues.lampFloor ?? 0) > 0) ? THREE.MathUtils.degToRad(Math.min(lightValues.lampCone!, 89)) : 0;
