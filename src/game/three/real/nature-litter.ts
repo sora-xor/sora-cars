@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { isRealPicture } from '../graphics';
 import { decorateRealGloss } from './gloss';
+import { realGroundSlope } from './ground-detail';
 import { natureUniforms } from './nature-trees';
 import { realOptions } from './options';
 
@@ -16,17 +17,45 @@ export const litterOptions = realOptions('nature', {
   litterTone: .62,
   /** Share of the colour kept (the rest goes to its grey). */
   litterColour: .8,
+  /**
+   * Round 27, fourth pass: the share of the whole fallen leaves laid on the autumn roads (real/nature-leaves.ts). While
+   * any lie, the period city's leaf squares are hidden (they would double them); 0 shows the squares again.
+   */
+  roadLeaves: 1,
+  /** Brightness of those leaves (linear, against their palette). */
+  roadLeafTone: 1,
 });
 
 const litterUniforms = {
   natureLitterTone: { value: .62 },
   natureLitterColour: { value: .8 },
+  /** 1 while the period city's leaf squares are drawn, 0 while the whole leaves replace them. */
+  natureCityLeaves: { value: 1 },
 };
+
+/** The whole leaves' uniforms (real/nature-leaves.ts), kept here so one update pulls every leaf option. */
+export const roadLeafUniforms = {
+  natureRoadLeaves: { value: 1 },
+  natureRoadLeafTone: { value: 1 },
+};
+
+/** Whether a course has its whole leaves laid (set by `RoadLeaves.setCourse`). */
+export const roadLeavesLaid = { value: false };
+
+/**
+ * The share of the whole leaves kept on the quality ladder's rungs from the one that drops the soaked film's pockets
+ * on (scale.ts; ROAD's `soraRealPocketRung` is 0 there): half, each leaf going as the far ones do (its own draw).
+ */
+export const LEAF_RUNG_SHARE = .5;
 
 /** Pulls the live options into the uniforms (once a frame, from `updateRealNature`). */
 export function updateRealLitter(): void {
   litterUniforms.natureLitterTone.value = THREE.MathUtils.clamp(litterOptions.litterTone!, 0, 1.5);
   litterUniforms.natureLitterColour.value = THREE.MathUtils.clamp(litterOptions.litterColour!, 0, 1);
+  const rung = realGroundSlope().uniforms.soraRealPocketRung?.value ?? 1;
+  roadLeafUniforms.natureRoadLeaves.value = THREE.MathUtils.clamp(litterOptions.roadLeaves!, 0, 1) * (rung > 0 ? 1 : LEAF_RUNG_SHARE);
+  roadLeafUniforms.natureRoadLeafTone.value = THREE.MathUtils.clamp(litterOptions.roadLeafTone!, 0, 2);
+  litterUniforms.natureCityLeaves.value = roadLeavesLaid.value && roadLeafUniforms.natureRoadLeaves.value > 0 ? 0 : 1;
 }
 
 /**
@@ -131,15 +160,19 @@ export function decorateRealLitter(material: THREE.Material | undefined): boolea
   material.onBeforeCompile = function (shader, renderer) {
     previous.call(this, shader, renderer);
     Object.assign(shader.uniforms, litterUniforms, { natureWet: natureUniforms.natureWet });
-    if (!shader.fragmentShader.includes('mapleLeaf(') || !shader.fragmentShader.includes('#include <roughnessmap_fragment>')
+    if (!shader.vertexShader.includes('#include <begin_vertex>') || !shader.fragmentShader.includes('mapleLeaf(') || !shader.fragmentShader.includes('#include <roughnessmap_fragment>')
       || !shader.fragmentShader.includes('#include <color_fragment>') || !shader.fragmentShader.includes('varying vec2 vLeaf;'))
       throw new Error('decorateRealLitter: not the period city\'s fallen-leaf material');
+    // Round 27, fourth pass: folded to a point (nothing drawn) while the whole leaves lie in their place.
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'uniform float natureCityLeaves;\nvoid main() {')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed *= natureCityLeaves;');
     shader.fragmentShader = shader.fragmentShader
       .replace('void main() {', `${LITTER_FUNCTIONS_GLSL}\nvoid main() {`)
       .replace('#include <color_fragment>', `${LITTER_BEFORE_GLSL}\n#include <color_fragment>`)
       .replace('#include <roughnessmap_fragment>', `${LITTER_GLSL}\n#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, .3, natureWet);`);
   };
-  material.customProgramCacheKey = () => `${baseKey()}:r26-nature-litter-v4`;
+  material.customProgramCacheKey = () => `${baseKey()}:r26-nature-litter-v5`;
   // A wet leaf is glossy as the wet road round it is, a little less (its film is thinner).
   decorateRealGloss(material, '.55 * natureWet');
   material.needsUpdate = true;

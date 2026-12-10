@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoadLeaves } from './nature-leaves';
 import { GROUND, natureMaterials, packCrown } from './nature-trees';
 
 /**
@@ -27,6 +28,9 @@ export interface GroundSite {
   /** What grows beside the road at a progress and side: a wood's floor, open grass, or nothing (pavement, buildings). */
   readonly cover: (p: number, side: -1 | 1) => GroundCoverKind | null;
   readonly season: GroundSeason;
+  /** The autumn stretches (progress, m) where fallen leaves lie on the road (real/nature-leaves.ts), and whether its lanes are one-way. */
+  readonly litter?: readonly (readonly [number, number])[];
+  readonly oneWay?: boolean;
 }
 
 /** Floats per planned plant: x, y, z, yaw, height (m), template, tint r, g, b, progress. */
@@ -137,6 +141,8 @@ export function groundFade(d: number): number {
 
 export class GroundCover {
   readonly group = new THREE.Group();
+  /** The fallen leaves on the autumn roads (round 27, fourth pass), laid with the verges. */
+  readonly leaves = new RoadLeaves();
   private meshes: THREE.InstancedMesh[] = [];
   private plan: Float32Array = new Float32Array(0);
   private season: GroundSeason | null = null;
@@ -152,13 +158,14 @@ export class GroundCover {
   private circuit = false;
   private length = 0;
 
-  constructor() { this.group.name = 'Round 27 ground cover'; }
+  constructor() { this.group.name = 'Round 27 ground cover'; this.group.add(this.leaves.mesh); }
 
   /** Plans a course's ground cover (null clears it). */
   setCourse(site: GroundSite | null): void {
     this.plan = site ? planGroundCover(site) : new Float32Array(0);
     this.circuit = !!site?.circuit; this.length = site?.length ?? 0;
     this.last.set(Infinity, 0, 0);
+    this.leaves.setCourse(site && site.season === 'autumn' && site.litter?.length ? { ...site, ranges: site.litter } : null);
     if (!site) { for (const mesh of this.meshes) mesh.count = 0; return; }
     if (this.season !== site.season) {
       for (const mesh of this.meshes) { this.group.remove(mesh); mesh.geometry.dispose(); mesh.dispose(); }
@@ -182,6 +189,7 @@ export class GroundCover {
    * counts on across laps: the window is taken at its place on the loop, in two runs where it crosses the start.
    */
   place(progress: number, camera: THREE.Vector3): void {
+    this.leaves.place(progress);
     const n = this.plan.length / GROUND_STRIDE;
     if (!n || !this.meshes.length || camera.distanceToSquared(this.last) < RELAY * RELAY) return;
     this.last.copy(camera);

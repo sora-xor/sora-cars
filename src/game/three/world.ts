@@ -59,7 +59,7 @@ import { ArchitectureAmbient } from './architecture-ambient';
 import { CityGardenBatch, createCityGardens, type CityGardenLayout } from './city-gardens';
 import { decorateRoadFinish, shareSpecularLimits, type RoadFinish } from './road-finish';
 import { StreetPoolField } from './street-pools';
-import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, setRealRoadCrossings, setRealRoadMarks, updateRealGround } from './real/road';
+import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, realRoadOneWay, setRealRoadCrossings, setRealRoadMarks, updateRealGround } from './real/road';
 import { buildRealRoadFurniture } from './real/road-furniture';
 import { decorateRealRail, RAIL_STEEL, railDayShare, setRailBeam } from './rail-finish';
 import { attachShopfront, setShopfrontGlow, shopfrontReady } from './shopfronts';
@@ -1022,6 +1022,7 @@ export class RaceWorld {
     for (let i = 0; i < 40; i++) { const t = isRealPicture() ? createRealFloweringTree(i + 300) : createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
     this.scene.add(this.forestMass.group);
     this.scene.add(this.groundCover.group);
+    if (isRealPicture()) this.groundCover.leaves.decorate(material => { this.vehicleAmbient.decorate(material); this.streetPools.decorate(material); });
     // Blossom, not leaf: pale pink without the leaf texture, glowing softly as
     // lit night cherries (夜桜) and as petals backlit by the sunrise.
     this.blossom = new THREE.MeshStandardMaterial({ color: '#ffe1ea', vertexColors: true, roughness: .85,
@@ -1695,7 +1696,8 @@ export class RaceWorld {
       from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), season: this.momiji && !course.storySummer ? 'autumn' : 'summer',
       groundAt: (x, z) => { const h = slope?.heightAt(x, z); return h !== undefined && Number.isFinite(h) ? h : this.cityGround?.(x, z) ?? null; },
       clear: (x, z, radius, p) => this.periodCity.plantingClear(x, z, radius) && (!slope || slope.clearOfOtherLegs(x, z, p, GROUND_FROM)),
-      cover: (p, side) => { const d = districts(p, side); return d === 'forest' ? 'wood' : ['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'].includes(d) ? 'open' : null; } } : null);
+      cover: (p, side) => { const d = districts(p, side); return d === 'forest' ? 'wood' : ['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'].includes(d) ? 'open' : null; },
+      litter: scene?.street?.litter, oneWay: realRoadOneWay(typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id) } : null);
     if (isRealPicture()) decorateRealFarAutumn(this.scene, this.momiji && !course.storySummer ? 1 : 0);
     if (isRealPicture()) this.pondEdges.plant(this.scene, this.periodCity.group, this.periodCity.active ? this.periodCity.water : undefined, this.momiji && !course.storySummer, pondShore(course.poses, this.periodDistrictAt, scene?.street?.canals));
   }

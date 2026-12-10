@@ -38,7 +38,7 @@ test('real picture: fallen leaves lie at true size in small drifts, dull, curled
   assert.match(shader.fragmentShader, /roughnessFactor = mix\(roughnessFactor, \.3, natureWet\)/);
   // The gloss channel (PIPELINE's helper) carries the wet film.
   assert.match(shader.fragmentShader, /soraRealGloss = clamp\(float\(\.55 \* natureWet\)/);
-  assert.match(real.customProgramCacheKey(), /test-leaves:r26-nature-litter-v4/);
+  assert.match(real.customProgramCacheKey(), /test-leaves:r26-nature-litter-v5/);
   const frag = shader.fragmentShader;
   // Each painted square is a drift of small leaves: two grids of four cells across it (critique 2 E1), and the city's
   // own cut is disarmed (its leaf frame a point inside the leaf, its shape the diamond) before it runs, re-armed after.
