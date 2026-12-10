@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { fillSkyLut, SKY_LUT, type RealLightFrame, type Rgb } from './light-moods';
+import { cloudSunlight, fillSkyLut, SKY_LUT, type RealLightFrame, type Rgb } from './light-moods';
+import { SKY_GLSL } from './light-sky-glsl';
 
 /**
  * The real picture's sky (round 26, LIGHT): one radiance function, drawn three ways from the same numbers so what is
@@ -29,81 +30,70 @@ const SPREAD_ROWS = 8;
 export const SUN_CAP = 40;
 /** The lookup row of the haze's upper half: (12 / 31)^2 x 90 degrees, about 13.5 degrees up. */
 const HAZE_ROW = 12;
+/**
+ * The sun's light at the top of the air in the sky lookup's scale, per unit of its gain: the day's key (2.6) over its
+ * gain (10). A cloud layer takes this times the air's transmittance to its height (cloudSunlight), so the sky's own
+ * light and a cloud's agree at every hour (at dusk the gain carries the camera's four stops).
+ */
+const CLOUD_SUN = 0.26;
+/** A cloud's albedo (its lit side's radiance is the light on it x this / pi). */
+const CLOUD_ALBEDO = 0.85;
+/** The cloud layers' heights (m): cumulus, altocumulus, cirrus (light-sky-glsl.ts). */
+const LAYER_HEIGHTS = [1500, 4500, 10000] as const;
+/**
+ * The drawn-state entries: the light's direction (3), the clear sky's gain, the deck (3), the glow (3), the sun's disc,
+ * its cap, the broken switch, then the altocumulus, the cirrus, the rain under the deck and the night's deck.
+ */
+const STATE = 17;
+/** The low layers' wind (m/s along WIND) at drift 1; the high layers' at twice it (light-sky-glsl.ts skyDrift). */
+const WIND = [0.8, 0.6] as const;
+/**
+ * A drift redraw's steps, one a frame: [cube face, first row, last row] (rows as shares of the face from the bottom of its
+ * viewport: the side faces' world up is up in the WebGL cube camera). Each about half a face. The sky only: the -Y face
+ * and the side faces below 0.44 (under -4.9 degrees at their corners) are land, which the drift does not move.
+ */
+const DRIFT_STRIPS: readonly (readonly [number, number, number])[] = [
+  [2, 0, 0.5], [2, 0.5, 1], [0, 0.44, 1], [1, 0.44, 1], [4, 0.44, 1], [5, 0.44, 1],
+];
+/** The whole cube in half faces (the first drift redraw after a new state, whose hidden cube holds the old land). */
+const WHOLE_STRIPS: readonly (readonly [number, number, number])[] = [0, 1, 2, 3, 4, 5].flatMap(face =>
+  [[face, 0, 0.5], [face, 0.5, 1]] as const);
 
-const SKY_GLSL = /* glsl */ `
-uniform sampler2D skyLut;
-uniform vec3 skyLight;        // unit direction toward the key (sun or moon)
-uniform float skyGain;        // the scatter lookup's gain (per unit source irradiance)
-uniform vec3 skyOvercast;     // CIE overcast zenith radiance
-uniform vec3 skyCityGlow;     // the city's light under the deck and in the low haze
-uniform float skyCloud;       // 0 clear .. 1 overcast
-uniform vec3 skySun;          // the sun's disc radiance (0 when hidden)
-uniform vec3 skyGround;       // below the horizon: the far ground's radiance
-uniform vec3 skyCloudLight;   // the key's light on a white cloud's lit side (radiance), 0 with no key
-uniform float skyBroken;      // 1 broken cloud below half cover, 0 an even blend toward the deck (A/B)
-const float SKY_PI = 3.14159265;
-float skyHash(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float skyNoise(vec3 x) {
-  vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
-  return mix(mix(mix(skyHash(i), skyHash(i + vec3(1, 0, 0)), f.x), mix(skyHash(i + vec3(0, 1, 0)), skyHash(i + vec3(1, 1, 0)), f.x), f.y),
-    mix(mix(skyHash(i + vec3(0, 0, 1)), skyHash(i + vec3(1, 0, 1)), f.x), mix(skyHash(i + vec3(0, 1, 1)), skyHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+
+/** three's PMREM internals the Gaussian prefilter uses (three r0.186's PMREMGenerator). */
+interface PmremInternals {
+  _applyPMREM?: (target: THREE.WebGLRenderTarget) => void;
+  _blur?: (target: THREE.WebGLRenderTarget, lodIn: number, lodOut: number, sigma: number) => void;
+  _lodMeshes?: readonly unknown[]; _sizeLods?: readonly number[]; _lodMax?: number; _renderer?: THREE.WebGLRenderer;
 }
-// The deck's banks: four octaves of value noise over the cloud base (rotated between octaves, no grid), 0..1.
-float skyBanks(vec2 p) {
-  float s = 0., a = .5;
-  for (int i = 0; i < 4; i++) { s += a * skyNoise(vec3(p, float(i) * 7.13)); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= .5; }
-  return s / .9375;
+/** three's least PMREM level (2^4 texels) and the blur of its extra rough levels (radians; r0.15x's chain). */
+const PMREM_LOD_MIN = 4;
+const PMREM_EXTRA_SIGMA = [0.125, 0.215, 0.35, 0.446, 0.526, 0.582] as const;
+
+/**
+ * The sky's PMREM prefiltered by three's Gaussian chain (each level the last one blurred by two passes of 20 samples, the
+ * blur the materials' roughness-to-level mapping was made for) in place of its GGX importance sampling (256 samples a
+ * texel and a copy pass per level: 25-35 ms a rebuild on the M1 here, a dropped frame every rebuild of a dawn). A smooth
+ * sky loses nothing to it. Left as three made it (false) when its internals are not the ones expected.
+ */
+export function gaussianPrefilter(pmrem: THREE.PMREMGenerator): boolean {
+  const p = pmrem as unknown as PmremInternals;
+  if (typeof p._applyPMREM !== 'function' || typeof p._blur !== 'function') return false;
+  p._applyPMREM = function (this: PmremInternals, target: THREE.WebGLRenderTarget): void {
+    const renderer = this._renderer!, lodMax = this._lodMax!, sizes = this._sizeLods!, n = this._lodMeshes!.length;
+    const sigma = (i: number) => i === 0 ? 0
+      : i > lodMax - PMREM_LOD_MIN ? PMREM_EXTRA_SIGMA[Math.min(i - lodMax + PMREM_LOD_MIN - 1, PMREM_EXTRA_SIGMA.length - 1)]!
+      : 1 / sizes[i]!;
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    try {
+      for (let i = 1; i < n; i++) this._blur!(target, i - 1, i, Math.sqrt(Math.max(sigma(i) ** 2 - sigma(i - 1) ** 2, 0)));
+    } finally {
+      renderer.autoClear = autoClear;
+    }
+  };
+  return true;
 }
-vec3 realSky(vec3 dir) {
-  float e = asin(clamp(dir.y, -1., 1.)), eh = max(e, 0.);
-  vec2 a = normalize(dir.xz + vec2(1e-6, 0.)), l = normalize(skyLight.xz + vec2(1e-6, 0.));
-  float az = acos(clamp(dot(a, l), -1., 1.));
-  float v = sqrt(eh / (SKY_PI * .5));
-  vec2 uv = vec2(az / SKY_PI * ${(SKY_LUT.width - 1).toFixed(1)} / ${SKY_LUT.width.toFixed(1)} + ${(0.5 / SKY_LUT.width).toFixed(6)},
-    v * ${(SKY_LUT.height - 1).toFixed(1)} / ${SKY_LUT.height.toFixed(1)} + ${(0.5 / SKY_LUT.height).toFixed(6)});
-  vec3 clear = texture2D(skyLut, uv).rgb * skyGain;
-  // CIE standard overcast: the zenith three times the horizon. The deck's underside in soft lighter and darker banks
-  // (thicker, lower cloud takes more of the light: the day's from above, the city's from below at night), about 1.9 to 1
-  // as the target's rainy night samples, its mean the deck's own; the banks melt into an even haze toward the horizon.
-  float cie = (1. + 2. * sin(eh)) / 3.;
-  vec2 deck = dir.xz / max(dir.y + .12, .12);
-  float body = mix(1., .7 + .6 * smoothstep(.3, .75, skyBanks(deck * .8)), smoothstep(.02, .25, eh));
-  vec3 over = skyOvercast * cie * body;
-  // The city's light: a dome low over the horizon on a clear night; under cloud the whole deck's underside, rising into
-  // the lit haze over the far blocks (about five times the zenith's at the horizon).
-  vec3 glow = skyCityGlow * (exp(-eh / .1) * (1. - skyCloud) + skyCloud * (.4 + 1.6 * exp(-eh / .15)) * body);
-  // Cloud cover up to about half is broken cloud over the clear sky (below); from there the deck closes over it.
-  float deckShare = mix(skyCloud, smoothstep(.5, .95, skyCloud), skyBroken);
-  vec3 sky = mix(clear, over, deckShare) + glow;
-  // Broken cloud (cumulus a kilometre or two up) covering about its cover of the sky: the deck's noise on its own layer,
-  // cut at the share it covers, soft edged. A cloud's lit side takes the key's light (white by day, the moon's at
-  // night), brighter toward the light (forward scattering) and on its thin edges; its base and shaded side the low
-  // sky's light toward the sun (warm undersides at dusk and dawn, when the sun is below the clouds), greyer where thick.
-  // Toward the horizon the clouds crowd together and fade into the haze.
-  float cover = skyCloud * (1. - deckShare) * skyBroken, density = 0.;
-  if (cover > .005 && dir.y > 0.) {
-    vec2 layer = dir.xz / (dir.y + .06) * .55 + vec2(11.3, 4.7);
-    float n = skyBanks(layer) * .75 + .25 * skyNoise(vec3(layer * 6.1, 3.3));
-    float cut = .5 + .18 * (1. - 2. * cover);
-    float thick = smoothstep(cut, cut + .22, n);
-    density = smoothstep(cut - .03, cut + .07, n) * smoothstep(.01, .1, eh);
-    float toward = dot(normalize(dir), skyLight);
-    // The base's light: the sky's own (about twice its zenith's radiance) by day; with the sun low or set, its light
-    // from below the clouds, the horizon's glow toward it (warm at dusk and dawn).
-    vec3 zenithSky = texture2D(skyLut, vec2(${(0.5 / SKY_LUT.width).toFixed(6)}, ${(1 - 0.5 / SKY_LUT.height).toFixed(6)})).rgb * skyGain;
-    vec3 towardSun = texture2D(skyLut, vec2(${(0.5 / SKY_LUT.width).toFixed(6)}, ${(0.5 / SKY_LUT.height).toFixed(6)})).rgb * skyGain;
-    vec3 under = mix(zenithSky * 2., towardSun * .8, 1. - smoothstep(-.02, .2, skyLight.y));
-    vec3 cloud = skyCloudLight * (.55 + .45 * smoothstep(-.2, 1., toward)) * (1. - .45 * thick)
-      + under * (1. - .4 * thick) + glow;
-    sky = mix(sky, cloud, density);
-  }
-  // The sun's disc (0.53 degrees across: its edge from 0.24 to 0.29 degrees off centre) with a little limb darkening.
-  float c = dot(dir, skyLight);
-  sky += skySun * smoothstep(.999987, .999991, c) * (1. - deckShare) * (1. - density);
-  // Below the horizon: the haze thickens into the far ground (smoothstep's edges in order: GLSL ES leaves e0 > e1 undefined).
-  // Bounded under the half float's 65504 (the day sun's disc).
-  return min(mix(sky, skyGround, 1. - smoothstep(-.06, 0., e)), vec3(6e4));
-}`;
 
 export class RealSky {
   private lutData = new Float32Array(SKY_LUT.width * SKY_LUT.height * 4);
@@ -120,8 +110,12 @@ export class RealSky {
     skyCloud: { value: 1 },
     skySun: { value: new THREE.Vector3() },
     skyGround: { value: new THREE.Vector3() },
-    skyCloudLight: { value: new THREE.Vector3() },
     skyBroken: { value: 1 },
+    skyLayers: { value: new THREE.Vector4() },
+    skySunLow: { value: new THREE.Vector3() },
+    skySunMid: { value: new THREE.Vector3() },
+    skySunHigh: { value: new THREE.Vector3() },
+    skyDrift: { value: new THREE.Vector4() },
   };
   /**
    * The visible background (and the probe's sky) and the one a spread rebuild draws into: they swap when it ends, with
@@ -144,11 +138,11 @@ export class RealSky {
   private readonly material: THREE.ShaderMaterial;
   private lutElevation = NaN;
   /** The last drawn state (what is seen, or a spread rebuild's goal): rebuild when it moves by a visible step. */
-  private readonly drawn = new Float32Array(13).fill(NaN);
-  private readonly next = new Float32Array(13);
+  private readonly drawn = new Float32Array(STATE).fill(NaN);
+  private readonly next = new Float32Array(STATE);
   private lastBuild = -Infinity;
   /** A rebuild in progress (null: none): its step, the lookup row it has reached, the light's elevation, the sun's disc. */
-  private build: { stage: number; row: number; elevation: number; sun: number } | null = null;
+  private build: { stage: number; row: number; elevation: number; sun: number; face: number } | null = null;
   /** A whole draw queued for `render` (the sun's disc it draws; NaN: none). */
   private whole = NaN;
   /** The frame a spread rebuild started from (the far ground is set again from it once its lookup is complete). */
@@ -165,6 +159,22 @@ export class RealSky {
   sunCap = SUN_CAP;
   /** Broken cloud below half cover (1), or the even blend toward the deck (0; A/B). */
   broken = 1;
+  /** The race's clock (s): the clouds' drift is drawn for it. */
+  clock = 0;
+  /** The low clouds' wind (m/s; the high ones' twice it): 0 holds the sky still (no redraws for it). */
+  drift = 0;
+  /** The camera's ground position (m, world x and z): the clouds are drawn for it (they pass overhead as it moves). */
+  readonly origin = new THREE.Vector2();
+  /** A drift redraw under way: the hidden cube's next face, the clock and the place it is drawn for (face -1: none). */
+  private readonly drifting = { face: -1, clock: 0, x: 0, z: 0 };
+  /** The sun's disc, the clock and the place the visible cube was last drawn with; whether the sky shows any cloud. */
+  private drawnSun = 0;
+  private drawnClock = NaN;
+  private readonly drawnOrigin = new THREE.Vector2(NaN, NaN);
+  private cloudy = false;
+  /** Whether the seen and the hidden cube were drawn whole for the current state (the hidden one: its land too). */
+  private frontWhole = false;
+  private hiddenWhole = false;
   /**
    * A restored WebGL context keeps the cubes' and the environment's targets but not what was drawn into them (three
    * re-creates them empty): forget the drawn state and any spread rebuild, so the next update draws them all at once.
@@ -194,6 +204,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     this.environmentCamera = new THREE.CubeCamera(0.1, 10, this.environmentSource);
     this.environmentSource.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.pmrem = new THREE.PMREMGenerator(renderer);
+    gaussianPrefilter(this.pmrem);
   }
 
   /** The visible background (and the probe's sky). */
@@ -218,6 +229,9 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
    */
   update(frame: RealLightFrame, light: THREE.Vector3, sunVisible: number, force = false, now = performance.now() / 1000): boolean {
     if (this.build && !force) { this.advanceLookup(); return true; }
+    // Cloud to drift: broken cloud under an open sky (a closed deck's slow banks are left still: the rain's night, the
+    // dearest frame, pays nothing for them).
+    this.cloudy = (frame.cloud > .005 || frame.alto > .005 || frame.cirrus > .005) && frame.cloud < .95;
     const n = this.next, clear = frame.skyGain * (1 - frame.cloud);
     // What is seen: the clear sky's gain and the light's direction where it shows, the deck, the glow, the sun's disc.
     const shown = clear > 0 || sunVisible > 0 ? 1 : 0;
@@ -227,13 +241,17 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       n[7 + c] = frame.cityGlow[c]! * (1 + frame.cloud);
     }
     n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap; n[12] = this.broken;
+    n[13] = frame.alto; n[14] = frame.cirrus; n[15] = frame.rain; n[16] = frame.night;
     // (A whole draw still queued takes the newer state whole too.)
     const atOnce = force || this.immediate || !this.environmentTarget || Number.isFinite(this.whole);
     let step = atOnce || this.drawn[11] !== n[11] || this.drawn[12] !== n[12] ? Infinity : 0;
-    for (let i = 0; i < 12 && step < Infinity; i++) {
+    for (let i = 0; i < STATE && step < Infinity; i++) {
+      if (i === 11 || i === 12) continue;
       const a = this.drawn[i]!, b = n[i]!;
-      // The direction in radians-ish (a hundredth is the visible step), the radiances relative.
-      const d = i < 3 ? Math.abs(a - b) / .01 * REBUILD_STEP : Math.abs(a - b) / Math.max(Math.abs(b), Math.abs(a), 1e-6);
+      // The direction in radians-ish (a hundredth is the visible step), the radiances relative, the cloud layers' covers
+      // and shares absolute (a quarter is a large step).
+      const d = i < 3 ? Math.abs(a - b) / .01 * REBUILD_STEP : i >= 13 ? Math.abs(a - b) / .25 * REBUILD_LARGE
+        : Math.abs(a - b) / Math.max(Math.abs(b), Math.abs(a), 1e-6);
       step = Number.isFinite(d) ? Math.max(step, d) : Infinity;
     }
     if (!(step >= REBUILD_LARGE || (step >= REBUILD_STEP && now - this.lastBuild >= REBUILD_GAP))) return this.pending;
@@ -249,9 +267,21 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
     u.skyBroken.value = this.broken > 0 ? 1 : 0;
     u.skyOvercast.value.fromArray(frame.overcast as unknown as number[]);
     u.skyCityGlow.value.fromArray(frame.cityGlow as unknown as number[]);
-    // A white cloud's lit side under the key: its irradiance times a cloud's albedo (.8) over pi, in the scene's units.
-    const cloudLight = frame.keyIntensity * .8 / Math.PI;
-    u.skyCloudLight.value.set(frame.keyColour[0] * cloudLight, frame.keyColour[1] * cloudLight, frame.keyColour[2] * cloudLight);
+    // The cloud layers: the altocumulus field, the cirrus, rain's scud under the deck, the deck lit from below at night.
+    u.skyLayers.value.set(frame.alto, frame.cirrus, frame.rain, frame.night);
+    // A white cloud's lit side at each layer's height: the sun's light after the air's slant to it (a sunset's red, then
+    // the Earth's shadow), or the moon's (the key's own) at night, times a cloud's albedo over pi.
+    LAYER_HEIGHTS.forEach((height, i) => {
+      const target = i === 0 ? u.skySunLow.value : i === 1 ? u.skySunMid.value : u.skySunHigh.value;
+      if (frame.moon) {
+        const k = frame.keyIntensity * CLOUD_ALBEDO / Math.PI;
+        target.set(frame.keyColour[0] * k, frame.keyColour[1] * k, frame.keyColour[2] * k);
+        return;
+      }
+      const t = cloudSunlight(elevation, height), k = shown ? CLOUD_SUN * frame.skyGain * CLOUD_ALBEDO / Math.PI : 0;
+      target.set(t[0] * k, t[1] * k, t[2] * k);
+    });
+    this.setDrift(this.clock);
     // The sun's disc: about 1.2e5 times the clear sky beside it by day, clipped (`sunCap`); kept under half-float range.
     // Drawn into the background only, after the environment is filtered without it.
     const disc = frame.skyGain * 600, sun = (this.sunCap > 0 ? Math.min(disc, this.sunCap) : disc) * sunVisible;
@@ -264,7 +294,7 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       return true;
     }
     this.whole = NaN;
-    this.build = { stage: lookup ? 0 : 1, row: 0, elevation, sun };
+    this.build = { stage: lookup ? 0 : 1, row: 0, elevation, sun, face: 0 };
     // The far ground below the horizon (from the lookup in use: a new lookup sets it again when it is complete).
     this.ground(frame);
     this.groundFrame = frame;
@@ -293,8 +323,9 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
    * The sky's GPU work for this frame (Codex review 3 #16): what `update` queued, drawn here, after the race's frame timer
    * has begun (`RealLighting.drawSky`, called by world.ts after the pass's `beginFrame`), so the quality ladder sees a
    * rebuild's cost. A whole draw (the first, a forced one, after a restored context) draws both cubes and the filter;
-   * a spread rebuild one of its steps a frame: the hidden background cube, the environment's source, then the filter
-   * and the swap. Returns true when a rebuild finished this frame (the visible sky and its light changed).
+   * a spread rebuild one of its steps a frame: the hidden background cube a face a frame, the environment's source a
+   * face a frame (each render pass of a cube here costs the frame about a millisecond, six in one frame 7 ms), then the
+   * filter and the swap. Returns true when a rebuild finished this frame (the visible sky and its light changed).
    */
   render(): boolean {
     if (Number.isFinite(this.whole)) {
@@ -305,12 +336,59 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
       return true;
     }
     const b = this.build;
-    if (!b || b.stage === 0) return false;
-    if (b.stage === 1) { this.drawCube(1 - this.front, b.sun); b.stage = 2; return false; }
-    if (b.stage === 2) { this.drawEnvironmentSource(); b.stage = 3; return false; }
+    if (!b) return this.driftStep();
+    if (b.stage === 0) return false;
+    if (b.stage === 1) {
+      if (b.face === 0) this.beginCube(b.sun);
+      this.setDrift(this.drawnClock, this.drawnOrigin.x, this.drawnOrigin.y);
+      this.drawFace(1 - this.front, b.face, 0, 1, b.sun);
+      if (++b.face === 6) { b.stage = 2; b.face = 0; }
+      return false;
+    }
+    if (b.stage === 2) {
+      this.setDrift(this.drawnClock, this.drawnOrigin.x, this.drawnOrigin.y);
+      this.drawEnvironmentFace(b.face);
+      if (++b.face === 6) b.stage = 3;
+      return false;
+    }
     this.filterEnvironment(); this.front = 1 - this.front; this.build = null; this.groundFrame = null;
     this.generations++;
     return true;
+  }
+
+  /**
+   * The clouds' drift: with nothing else to draw and cloud in the sky, the hidden background cube is drawn again one face
+   * a frame for the clock at the redraw's start, and swapped in once whole (every sixth frame: the clouds move a few
+   * hundredths of a degree a swap). The environment keeps its light (the drift changes nothing it shows). True on a swap.
+   */
+  private driftStep(): boolean {
+    const d = this.drifting;
+    if (!(this.drift > 0) || !this.cloudy || !this.environmentTarget) { d.face = -1; return false; }
+    // The hidden cube's land (below the horizon) is the last rebuild's when it was drawn whole for this state; else (just
+    // after a rebuild's swap) the whole of it is drawn once.
+    const strips = this.hiddenWhole ? DRIFT_STRIPS : WHOLE_STRIPS;
+    if (d.face < 0) {
+      // A still clock and camera (a paused race, a capture) need no redraw.
+      if (this.clock === this.drawnClock && this.origin.equals(this.drawnOrigin)) return false;
+      d.face = 0; d.clock = this.clock; d.x = this.origin.x; d.z = this.origin.y;
+    }
+    this.setDrift(d.clock, d.x, d.z);
+    const strip = strips[d.face]!;
+    this.drawFace(1 - this.front, strip[0], strip[1], strip[2], this.drawnSun);
+    if (++d.face < strips.length) return false;
+    d.face = -1; this.front = 1 - this.front; this.drawnClock = d.clock; this.drawnOrigin.set(d.x, d.z);
+    // The cube now hidden was seen whole: its land is this state's if it was drawn whole for it.
+    this.hiddenWhole = this.frontWhole; this.frontWhole = true;
+    return true;
+  }
+
+  /**
+   * The layers' offset (km) for a clock (s) and the camera's place (m): the low clouds' wind, the high ones' twice it, and
+   * the camera's own travel under them all.
+   */
+  private setDrift(clock: number, x = this.origin.x, z = this.origin.y): void {
+    const low = this.drift * clock / 1000, ox = x / 1000, oz = z / 1000;
+    this.uniforms.skyDrift.value.set(WIND[0] * low + ox, WIND[1] * low + oz, 2 * WIND[0] * low + ox, 2 * WIND[1] * low + oz);
   }
 
   /** The lookup's half-float copy, uploaded on its next use. */
@@ -355,10 +433,46 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
 
   /** The visible sky (with the sun's disc) into background cube `index`. */
   private drawCube(index: number, sun: number): void {
+    this.beginCube(sun);
     this.drawing(renderer => {
       this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun);
       this.cubeCamera.renderTarget = this.cubes[index]!;
       this.cubeCamera.update(renderer, this.scene);
+    });
+  }
+
+  /** A new state's cube: its sun, clock and place (the drift's), and the other cube's land now the old state's. */
+  private beginCube(sun: number): void {
+    this.drawnSun = sun; this.drawnClock = this.clock; this.drawnOrigin.copy(this.origin); this.drifting.face = -1;
+    // (A spread rebuild's swap makes the cube drawn now the seen one.)
+    this.frontWhole = true; this.hiddenWhole = false;
+    this.setDrift(this.clock);
+  }
+
+  /** One face of the environment's source (a spread rebuild; its cube camera's faces are placed by its first update). */
+  private drawEnvironmentFace(face: number): void {
+    this.drawing(renderer => {
+      this.uniforms.skySun.value.set(0, 0, 0);
+      renderer.setRenderTarget(this.environmentSource, face);
+      renderer.render(this.scene, this.environmentCamera.children[face] as THREE.Camera);
+    });
+  }
+
+  /**
+   * Rows `from`..`to` (shares of the face from the bottom of its viewport) of one face of background cube `index` (a
+   * drift redraw or a spread rebuild; the cube camera's faces are placed by its first update).
+   */
+  private drawFace(index: number, face: number, from: number, to: number, sun: number): void {
+    const target = this.cubes[index]!, y = Math.round(from * CUBE);
+    this.drawing(renderer => {
+      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun);
+      target.scissor.set(0, y, CUBE, Math.round(to * CUBE) - y); target.scissorTest = true;
+      try {
+        renderer.setRenderTarget(target, face);
+        renderer.render(this.scene, this.cubeCamera.children[face] as THREE.Camera);
+      } finally {
+        target.scissor.set(0, 0, CUBE, CUBE); target.scissorTest = false;
+      }
     });
   }
 

@@ -10,12 +10,16 @@ import { setPicture } from '../src/game/three/graphics';
 /** A sky whose GPU steps are recorded instead of drawn (nothing here has a WebGL context). */
 function recordingSky(sky: RealSky, calls: string[]): void {
   const s = sky as unknown as Record<string, unknown>;
-  s.drawCube = () => { calls.push('cube'); };
+  s.drawCube = (_index: number, sun: number) => { (s.beginCube as (sun: number) => void).call(sky, sun); calls.push('cube'); };
   s.drawEnvironmentSource = () => { calls.push('source'); };
+  s.drawFace = (_index: number, face: number, from: number, to: number) => { calls.push(from === 0 && to === 1 ? 'face' : `strip ${face}`); };
+  s.drawEnvironmentFace = () => { calls.push('envface'); };
   s.filterEnvironment = () => { calls.push('filter'); s.environmentTarget ??= { texture: new THREE.Texture(), dispose() {} }; };
 }
 const day: RealLightInput = { daylight: 1, sunElevation: .5, night: 'city', weather: 0, golden: 0, dawn: 0, lampsOn: 0 };
 const light = new THREE.Vector3(.4, .8, .2).normalize();
+/** A spread rebuild's GPU steps after its lookup, one a frame. */
+const SPREAD = [...Array(6).fill('face'), ...Array(6).fill('envface'), 'filter'];
 
 test('round 27 light (review 3 #16): a sky rebuild\'s GPU work is drawn by render(), never by update()', () => {
   const calls: string[] = [];
@@ -39,8 +43,8 @@ test('round 27 light (review 3 #16): a sky rebuild\'s GPU work is drawn by rende
       assert.ok(calls.length - before <= 1, 'a spread rebuild draws one step a frame');
     }
     assert.ok(finished, 'the rebuild finished');
-    assert.deepEqual(calls, ['cube', 'source', 'filter'], 'the hidden cube, the environment source, then the filter');
-    assert.ok(frames >= 3, 'spread over frames');
+    assert.deepEqual(calls, [...SPREAD], 'the hidden cube a face a frame, the environment source a face a frame, then the filter');
+    assert.equal(frames >= SPREAD.length, true, 'spread over frames');
     calls.length = 0;
     assert.equal(sky.render(), false, 'nothing left to draw');
     sky.update(rain, light, 1, false, 20);
@@ -82,7 +86,7 @@ test('round 27 light (review 3 #16): apply draws only the first sky; drawSky dra
     }
     assert.notEqual(scene.background, first, 'the finished rebuild swaps the visible sky');
     assert.equal(scene.background, lighting.sky.background.texture);
-    assert.deepEqual(calls, ['cube', 'source', 'filter']);
+    assert.deepEqual(calls, [...SPREAD]);
   } finally {
     lighting.dispose();
     setPicture('pixel');

@@ -91,6 +91,11 @@ export const lightOptions = realOptions('light', {
   /** Broken cloud below half cover (1: cumulus by day, lit undersides at dusk), or the even blend toward the deck (0; A/B). */
   clouds: 1,
   /**
+   * The clouds' drift: the low clouds' wind in m/s (the altocumulus and cirrus twice it), the hidden sky cube drawn again
+   * a face a frame (real/light-sky.ts); 0 holds the sky still.
+   */
+  drift: 6,
+  /**
    * The key's shadows (0..1; -1 leaves world.ts's): full, as a photograph's, since the real sky's own light is what fills
    * them. world.ts opens them to .55-.88 in a late-day route's golden hours for the painted art, which has no sky light.
    */
@@ -316,6 +321,7 @@ export class RealLighting {
       this.skyDirection.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
       this.sky.sunCap = Math.max(o.sunDisc, 0); this.sky.broken = o.clouds > 0 ? 1 : 0;
+      this.sky.clock = input.time; this.sky.drift = Math.max(o.drift, 0);
       this.sky.update(frame, this.skyDirection, sunVisible);
       // The first sky is drawn now (the scene's environment exists before any program compiles, and no race frame is
       // timed yet); every later rebuild's GPU work waits for `drawSky`, inside the timed frame.
@@ -485,6 +491,8 @@ export class RealLighting {
     const frame = this.frame, o = lightOptions;
     // The mist lies on the ground under the camera: the chase view's 2.5 m, the bumper's, the aerial view's 42.
     this.air.cameraHeight = camera.position.y - roadHeight;
+    // The clouds stand over the land: they pass overhead as the car drives (drawn by the sky's drift redraws).
+    this.sky.origin.set(camera.position.x, camera.position.z);
     const clear = frame && o.sky > 0 ? (1 - frame.cloud) * frame.night : 0;
     this.stars.update(camera, clear * clear * STARS * o.stars, this.moonDirection, frame?.moon ? clear * MOON * o.stars : 0,
       (frame?.fogDensity ?? 0) * 60);
