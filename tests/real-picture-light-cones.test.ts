@@ -40,3 +40,16 @@ test('the rainy night\'s sky: a violet-blue deck lit from below in a warmer, pin
   assert.ok(b > 1.7 * r && b > 1.5 * g, `deck ${f.overcast}`);
   assert.ok(gr > gg && gb > gg, `glow ${f.cityGlow}`);
 });
+
+test('rain reads only the first lightCount of the reused light pool (no slice a frame)', async () => {
+  const { RealRain } = await import('../src/game/three/real/rain');
+  const rain = new RealRain();
+  const pool = Array.from({ length: 6 }, (_, i) => ({ position: new THREE.Vector3(i, 8, 0), colour: new THREE.Color(1, .7, .4),
+    intensity: 400, direction: new THREE.Vector3(0, -1, 0), cone: .5 }));
+  const camera = new THREE.PerspectiveCamera(50, 16 / 9, .1, 1000);
+  rain.update(camera, 1920, 1080, 0, 1 / 60, 1, new THREE.Vector3(), pool, new THREE.Color(), 0, 1, false, true, 2);
+  assert.equal(rain.uniforms.rainLightCount.value, 2);
+  rain.update(camera, 1920, 1080, 0, 1 / 60, 1, new THREE.Vector3(), pool, new THREE.Color(), 0, 1, false, true);
+  assert.equal(rain.uniforms.rainLightCount.value, 6);
+  rain.dispose();
+});

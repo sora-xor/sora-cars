@@ -30,6 +30,8 @@ import { streetLampProfile } from '../street-pools';
 const HEAD_LAMP_CD = 1500, HEAD_LAMP_DAY = 3e-4;
 /** The key's direction is held until the sun turns this far (radians, about 0.1 degree): a turn redraws the cache. */
 const KEY_TURN = .002;
+/** White (the neutral white balance the mood's is mixed toward). */
+const UNIT = new THREE.Vector3(1, 1, 1);
 /** The lowest the real key is aimed (rad): 10 degrees (the shadow map's texels stretch six times along the light). */
 const KEY_LOWEST = 10 * Math.PI / 180;
 /**
@@ -460,7 +462,7 @@ export class RealLighting {
     // Publish.
     const white = o.whiteBalance > 0 ? frame.white : whiteBalance(6500);
     realLight.exposure = frame.exposure * o.exposure;
-    realLight.white.set(white[0], white[1], white[2]).lerp(new THREE.Vector3(1, 1, 1), 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
+    realLight.white.set(white[0], white[1], white[2]).lerp(UNIT, 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
     realLight.bloom = Math.min(1, frame.bloom);
     // The photograph's road: world.ts's damp at the hour's share (a clear moonlit night's road is dry), wet by any rain.
     // world.ts hands it to ROAD's film and CARS' lamp tracks in the real picture.
@@ -534,8 +536,8 @@ export class RealLighting {
     this.stars.update(camera, clear * clear * STARS * o.stars, this.moonDirection, frame?.moon ? clear * MOON * o.stars : 0,
       (frame?.fogDensity ?? 0) * 60);
     const amount = frame && o.rig > 0 && o.rainDraw > 0 ? frame.rain : 0;
-    this.rain.update(camera, width, height, this.rainTime, dt, amount, this.wind, this.rainLights.slice(0, this.rainLightCount),
-      this.rainAmbient, (frame?.fogDensity ?? 0) * o.fog, RAIN_GAIN * o.rainGain, still, reset);
+    this.rain.update(camera, width, height, this.rainTime, dt, amount, this.wind, this.rainLights,
+      this.rainAmbient, (frame?.fogDensity ?? 0) * o.fog, RAIN_GAIN * o.rainGain, still, reset, this.rainLightCount);
   }
 
   /**
