@@ -86,12 +86,29 @@ export const REAL_ROAD_DEFAULTS = {
    */
   pockets: 1,
   /**
+   * The pockets' steep tail (round 27, second pass; 0 the first pass's even tilts): the cells tilted furthest tilt up
+   * to 1 + this times as far, so every light up the street leaves a long broken streak down the road.
+   */
+  pocketTail: 4,
+  /**
    * The most a lamp's mirror image in the soaked film or standing water reaches (scene-linear radiance, hue kept): about
    * the lamp lens LIGHT draws (~40) times water's reflectance at the race camera's angle to the road (~.15).
    */
   lampMirror: 6,
   /** 1: lamps on the soaked film and standing water through the short-tailed lamp-wide lobe; 0 the plain GGX (A/B). */
   filmLobe: 1,
+  /**
+   * The soaked road's sheen (round 27, second pass): the street's environment seen through the water's rough share
+   * (the stone tops' wet faces, roughness sheenRough), with water's Fresnel, on top of the pipeline's mirror: the gaps
+   * between the streaks carry the sky's and the street's glow, the far road brightens toward the vanishing point.
+   */
+  sheen: 2,
+  sheenRough: .3,
+  /**
+   * The sheen's soft ceiling (scene-linear luminance of the environment it reads): the night's dim glow passes whole, a
+   * bright day or dawn sky (which the pipeline's mirror already returns in full) adds almost nothing on top.
+   */
+  sheenCap: .05,
   /** Extra wetness (−1 … 1) on top of the game's, for A/B captures. */
   wetBias: 0,
   /**
@@ -145,6 +162,9 @@ const asphaltUniforms = {
   soraRealRidgeGlint: { value: REAL_ROAD_DEFAULTS.ridges },
   soraRealLampMirror: { value: REAL_ROAD_DEFAULTS.lampMirror },
   soraRealFilmLobeGain: { value: REAL_ROAD_DEFAULTS.filmLobe },
+  soraRealSheenGain: { value: REAL_ROAD_DEFAULTS.sheen },
+  soraRealSheenRough: { value: REAL_ROAD_DEFAULTS.sheenRough },
+  soraRealSheenCap: { value: REAL_ROAD_DEFAULTS.sheenCap },
   /** Made on first real use (decorateRealAsphalt): the pixel and clean pictures never build it. */
   soraRealFacets: { value: null as THREE.DataTexture | null },
 };
@@ -177,11 +197,15 @@ export function realRoadOptions(): RealRoadOptions {
     realGroundUniforms.soraRealDenseGain.value = Math.max(0, Math.min(1, values.dense));
     realGroundUniforms.soraRealMotion.value = Math.max(0, Math.min(1, values.motion));
     realGroundUniforms.soraRealPocketGain.value = Math.max(0, values.pockets);
+    realGroundUniforms.soraRealPocketTail.value = Math.max(0, values.pocketTail);
     asphaltUniforms.soraRealWetAlbedo.value = Math.max(0, values.wetAlbedo);
     asphaltUniforms.soraRealGlintGain.value = Math.max(0, values.glints);
     asphaltUniforms.soraRealRidgeGlint.value = Math.max(0, values.ridges);
     asphaltUniforms.soraRealLampMirror.value = Math.max(1e-3, values.lampMirror);
     asphaltUniforms.soraRealFilmLobeGain.value = Math.max(0, Math.min(1, values.filmLobe));
+    asphaltUniforms.soraRealSheenGain.value = Math.max(0, values.sheen);
+    asphaltUniforms.soraRealSheenRough.value = Math.max(.02, Math.min(1, values.sheenRough));
+    asphaltUniforms.soraRealSheenCap.value = Math.max(1e-3, values.sheenCap);
     asphaltUniforms.soraRealFilm.value = values.film;
     asphaltUniforms.soraRealAlbedo.value = values.albedo;
     asphaltUniforms.soraRealFilmF0.value = values.filmF0;
@@ -341,6 +365,11 @@ float soraRealFilmLobe = 0.;
 float soraRealFilmAlpha = .02;
 uniform float soraRealLampMirror;
 uniform float soraRealFilmLobeGain;
+uniform float soraRealSheenGain;
+uniform float soraRealSheenRough;
+uniform float soraRealSheenCap;
+/** The share of the pixel under soaked film or standing water (the sheen's). */
+float soraRealSheenShare = 0.;
 /**
  * The facets' share in a pixel's footprint (uv in facet cells / 512; travel the frame's, in the same units): the one
  * implicit read; moving, its spread about the mean narrows as averaging it over the stones the camera crosses within
@@ -363,19 +392,29 @@ float soraRealFacetShare(vec2 uv, vec2 travel) {
  * the stones' sparkle (soraRealSparkle) and their glints (soraRealGlint). Inserted before main, after any earlier wrapper.
  */
 const PAINT_RETRO = /* glsl */ `
+/** A directional light's (the sun's, the moon's): three hands RE_Direct its very direction uniform, so it compares equal. */
+bool soraRealSkyLight(const in vec3 direction) {
+#if NUM_DIR_LIGHTS > 0
+  for (int i = 0; i < NUM_DIR_LIGHTS; i++) if (directionalLights[i].direction == direction) return true;
+#endif
+  return false;
+}
 void soraRealPaintDirect(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal,
     const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material,
     inout ReflectedLight reflectedLight) {
   vec3 specularBefore = reflectedLight.directSpecular;
   // All film (most of a soaked road): the lamp's lobe below replaces GGX whole, so RE_Direct is skipped and only its
   // diffuse is added (as three's, with the same Fresnel share taken off).
-  bool filmOnly = soraRealFilmLobe >= 1.;
+  // The sun keeps GGX: a lamp's lens is small and its glare a lie, while a low sun's long glare across a wet road is
+  // the picture (it still breaks over the pockets' normals).
+  float filmLobe = soraRealSkyLight(directLight.direction) ? 0. : soraRealFilmLobe;
+  bool filmOnly = filmLobe >= 1.;
   if (!filmOnly) RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
   vec3 specularAdded = reflectedLight.directSpecular - specularBefore;
   // Soaked film and standing water: a lamp's mirror image through a short-tailed lobe (Beckmann) as wide as the lamp's
   // lens and the slopes the pixel does not resolve (soraRealFilmAlpha), in place of GGX, whose long tail laid a
   // smooth glare round every lamp a thousand times over white and hid the pockets' fragments under it.
-  if (soraRealFilmLobe > 0.) {
+  if (filmLobe > 0.) {
     vec3 filmHalf = normalize(directLight.direction + geometryViewDir);
     float filmNL = saturate(dot(geometryNormal, directLight.direction)), filmNV = saturate(dot(geometryNormal, geometryViewDir));
     float filmNH = saturate(dot(geometryNormal, filmHalf)), filmA2 = soraRealFilmAlpha * soraRealFilmAlpha, filmH2 = max(filmNH * filmNH, 1e-4);
@@ -388,7 +427,7 @@ void soraRealPaintDirect(const in IncidentLight directLight, const in vec3 geome
     // near mirror is tens of times the lens LIGHT draws, and its bright core would swallow the fragments around it.
     float filmPeak = max(filmSpecular.r, max(filmSpecular.g, filmSpecular.b));
     if (filmPeak > 0.) filmSpecular *= soraRealLampMirror * (1. - exp(-filmPeak / soraRealLampMirror)) / filmPeak;
-    specularAdded = mix(specularAdded, filmSpecular, soraRealFilmLobe);
+    specularAdded = mix(specularAdded, filmSpecular, filmLobe);
   }
   reflectedLight.directSpecular = specularBefore + specularAdded * soraRealSparkle;
   // The glinting stone tops: small mirrors tilted a little at random (a lobe of roughness .2 about the surface, wider
@@ -744,6 +783,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // The lamps' lobe on the soaked film's pockets and on standing water (soraRealPaintDirect): the water's own
       // roughness, the lamp's lens (a 1986 mercury head, about 2.4 cm a metre of its distance) and the slope the pixel
       // does not resolve (soraRealPockets' dish across it, and in motion what the frame's travel took).
+      soraRealSheenShare = max(sCover * sSoaked, sPool);
       soraRealFilmLobe = soraRealFilmLobeGain * max(sCover * sSoaked * (1. - sTops), sPool) * (1. - sMarked);
       soraRealFilmAlpha = sqrt(pow(sRough * sRough, 2.) + ${(LAMP_LOBE * LAMP_LOBE).toFixed(6)} + sPocketLost * sPocketLost);
       roughnessFactor = sRough;
@@ -775,6 +815,16 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
     // The sky glow on the paint alone: a lane line reads as a pale band with no lamp in reach.
     fragment = replace(fragment, '#include <lights_fragment_end>', /* glsl */ `
       reflectedLight.indirectDiffuse += soraRealGlowGain * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);`, 'before', 'real asphalt');
+    // The soaked road's sheen (after the pipeline's gloss rule has taken the mirror's share of the environment away).
+    fragment = replace(fragment, '#include <aomap_fragment>', /* glsl */ `
+      #if defined( USE_ENVMAP ) && defined( STANDARD )
+      if (soraRealSheenShare > 0. && soraRealSheenGain > 0.) {
+        float sSheenF = .02 + .98 * pow(1. - saturate(dot(geometryNormal, geometryViewDir)), 5.);
+        vec3 sSheen = getIBLRadiance(geometryViewDir, geometryNormal, soraRealSheenRough);
+        sSheen /= 1. + dot(sSheen, vec3(.2126, .7152, .0722)) / soraRealSheenCap;
+        reflectedLight.indirectSpecular += soraRealSheenGain * soraRealSheenShare * sSheenF * sSheen;
+      }
+      #endif`, 'before', 'real asphalt');
     fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_DEBUG + ASPHALT_DEBUG, 'after', 'real asphalt');
     shader.vertexShader = vertex; shader.fragmentShader = fragment;
   });
@@ -949,7 +999,10 @@ function SLABS_GLSL(kind: 'kerb' | 'urban'): string {
 /** The road's covers by kind (concrete gutter, granite kerb and concrete flags). */
 export const REAL_COVERS = {
   // Running water along the gutter; wet granite and concrete flags hold a film that mirrors the shop lights.
-  gutter: { dry: .85, wet: .22, darken: .55, albedo: .8, key: 'gutter' },
-  kerb: { dry: .82, wet: .2, darken: .58, albedo: .78, key: 'kerb', tactile: true, slabs: 'kerb' },
-  paving: { dry: .9, wet: .2, darken: .55, key: 'paving', slabs: 'urban' },
+  // Round 27 (second pass): soaked, the flags go dark (concrete drinks rain: about a third of its dry albedo) and hold a
+  // smooth film (roughness .11: gloss .89, just under the soaked asphalt's pocket band, so neither they nor the
+  // reflection rays pay for pockets there; the flags' own tilts break the mirror flag by flag) with the film's rings.
+  gutter: { dry: .85, wet: .11, darken: .45, albedo: .8, key: 'gutter' },
+  kerb: { dry: .82, wet: .11, darken: .36, albedo: .78, key: 'kerb', tactile: true, slabs: 'kerb' },
+  paving: { dry: .9, wet: .11, darken: .36, key: 'paving', slabs: 'urban' },
 } as const satisfies Record<string, RealCover>;

@@ -86,6 +86,10 @@ export const realGroundUniforms = {
   soraRealDenseGain: { value: 1 },
   /** The soaked film's pockets (option pockets: 0 flat, 1 authored). */
   soraRealPocketGain: { value: 1 },
+  /** The pockets' steep tail (option pocketTail): the share of cells tilted far, the stone tops' wet faces. */
+  soraRealPocketTail: { value: 4 },
+  /** The quality ladder's say (ground-detail.ts setRealGroundRung): 0 on the rungs that drop the pockets. */
+  soraRealPocketRung: { value: 1 },
   /** The camera's travel over the ground per 30 Hz simulation tick (m, world XZ): the very uniform world.ts sets. */
   soraRealTravel: pavingUniforms.soraPavingTravel,
   soraRealMotion: { value: 1 },
@@ -112,6 +116,8 @@ uniform float soraRealPuddleGain;
 uniform float soraRealFineGain;
 uniform float soraRealDenseGain;
 uniform float soraRealPocketGain;
+uniform float soraRealPocketTail;
+uniform float soraRealPocketRung;
 uniform vec2 soraRealTravel;
 uniform float soraRealMotion;
 
@@ -309,6 +315,16 @@ float soraRealWaterLevel() {
  * the dish's, which runs linearly across the cell, so a lamp lands on a point of the cell or misses it) and, in .z,
  * the distance to the cell's rim in cell units (where the stone tops between the pockets stand).
  */
+/**
+ * A pocket's tilt: most lie within a few degrees of level, a tail tilts far (up to 1 + soraRealPocketTail times as much:
+ * the stone tops' wet faces), so a light far up the street lands on scattered pockets all the way down the road toward
+ * the eye, a long broken streak under every lamp, window and sign, not a short column under each.
+ */
+vec2 soraRGPocketTilt(vec2 cell) {
+  vec2 v = soraRGHash2(cell) * 2. - 1.;
+  float m2 = dot(v, v) * .5;
+  return ${POCKET_TILT.toFixed(4)} * v * (1. + soraRealPocketTail * m2 * m2 * m2 * m2);
+}
 vec3 soraRGPocketOctave(vec2 xz, float c, float seed, vec2 axis, float stretch) {
   // Cells drawn long along the camera's travel (axis) by stretch: in motion a pixel stays on one pocket over the frame.
   vec2 q = vec2(dot(xz, axis) / stretch, dot(xz, vec2(-axis.y, axis.x))) / c, id = floor(q), f = q - id;
@@ -325,11 +341,11 @@ vec3 soraRGPocketOctave(vec2 xz, float c, float seed, vec2 axis, float stretch) 
     else if (dd < d2) { d2 = dd; cell2 = id + o; toCentre2 = p; }
   }
   vec2 dish = vec2(${POCKET_DISH.toFixed(4)} / stretch, ${POCKET_DISH.toFixed(4)});
-  vec2 local = ${POCKET_TILT.toFixed(4)} * (soraRGHash2(cell + seed + 3.1) * 2. - 1.) - dish * toCentre;
+  vec2 local = soraRGPocketTilt(cell + seed + 3.1) - dish * toCentre;
   // The water's surface is continuous: across the rim between two pockets its slope runs from one's to the other's.
   float rim = sqrt(d2) - sqrt(d1);
   if (rim < .18) {
-    vec2 local2 = ${POCKET_TILT.toFixed(4)} * (soraRGHash2(cell2 + seed + 3.1) * 2. - 1.) - dish * toCentre2;
+    vec2 local2 = soraRGPocketTilt(cell2 + seed + 3.1) - dish * toCentre2;
     local = mix(.5 * (local + local2), local, smoothstep(0., .18, rim));
   }
   return vec3(axis * local.x + vec2(-axis.y, axis.x) * local.y, rim);
@@ -347,7 +363,7 @@ vec3 soraRGPocketOctave(vec2 xz, float c, float seed, vec2 axis, float stretch) 
 vec3 soraRealPockets(vec2 xz, float footprint, vec2 travel, out float lost) {
   float lod = log2(max(footprint * 3., ${POCKET_CELL}) / ${POCKET_CELL}), k = floor(lod), t = lod - k;
   // Up to 1.6 m cells (about 200 m off at 1080p); past that the far road is roughness.
-  float gain = (1. - smoothstep(5., 6., lod)) * soraRealPocketGain;
+  float gain = (1. - smoothstep(5., 6., lod)) * soraRealPocketGain * soraRealPocketRung;
   lost = 0.;
   if (gain <= 0.) return vec3(0.);
   float c0 = ${POCKET_CELL} * exp2(k), moving = length(travel);

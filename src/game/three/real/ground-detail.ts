@@ -24,5 +24,14 @@ export function setRealGroundSlope(glsl: string, uniforms: Record<string, THREE.
   slope.glsl = glsl; slope.uniforms = uniforms; slope.version++;
 }
 
+/**
+ * The quality ladder's rung for the ground (scale.ts): a rung with `pockets: false` drops the soaked film's pockets
+ * (road-glsl.ts soraRealPocketRung) from the materials and the reflection rays alike. Per frame, allocating nothing.
+ */
+export function setRealGroundRung(rung: { readonly pockets?: false }): void {
+  const uniform = slope.uniforms.soraRealPocketRung;
+  if (uniform) uniform.value = rung.pockets === false ? 0 : 1;
+}
+
 /** The registered ground slope (flat until ROAD registers). */
 export function realGroundSlope(): Readonly<GroundSlope> { return slope; }
