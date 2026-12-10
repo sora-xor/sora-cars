@@ -665,3 +665,23 @@ test('seventh pass: wet joints read as darker grooves (less of the film\'s mirro
   resetReal('road');
   assert.equal(uniforms.soraRealCoverSoak!.value, 1);
 });
+
+test('seventh pass: with LIGHT\'s warm golden-hour fill, the road\'s own bounce is a small warm lift (a twenty-fifth of the key), not a brown cast', async () => {
+  const { decorateRealAsphalt, updateRealGround } = await import('../src/game/three/real/road');
+  const { useRealLight, realLight } = await import('../src/game/three/real/frame');
+  const { decorateRoadFinish } = await import('../src/game/three/road-finish');
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const previous = realLight();
+  try {
+    // A low sun of intensity 1: at .08 of it the shaded road at Irohazaka 0:0.3 went brown once LIGHT warmed its fill.
+    useRealLight({ ...previous, night: 0, key: { colour: new THREE.Color(1, .7, .4), intensity: 1 } } as typeof previous);
+    updateRealGround(0, 0, 0);
+    const bounce = shader.uniforms.soraRealBounce!.value as THREE.Vector3;
+    assert.ok(bounce.x > .02 && bounce.x <= .05, `warm bounce ${bounce.x.toFixed(3)} of the key`);
+  } finally { useRealLight(previous); updateRealGround(0, 0, 0); }
+});

@@ -46,9 +46,11 @@ export const REAL_ROAD_DEFAULTS = {
   dayGlow: .15,
   /**
    * The low sun's warm bounce onto the road (a share of the key's irradiance, by day only, falling to none at night):
-   * sunlit trunks, walls and verges throw it back onto the asphalt in shade. LIGHT's fill is the sky's.
+   * sunlit trunks, walls and verges throw it back onto the asphalt in shade. LIGHT's fill is the sky's. Seventh pass:
+   * .04 (was .08): LIGHT's fifth pass warms the golden-hour fill itself (its ground term), and at .08 the shaded road
+   * at Irohazaka 0:0.3 went brown (sRGB 103/88/82 against .04's 94/84/80 and none's neutral 85/79/79).
    */
-  bounce: .08,
+  bounce: .04,
   /** Water film reflectance at normal incidence (F0). */
   filmF0: .02,
   /**
