@@ -126,6 +126,14 @@ export const pipelineOptions = realOptions('pipeline', {
    * in trace texels (half the output's).
    */
   ao: 1, aoRadius: 1.6, aoIntensity: 1.5, aoBias: 0.002, aoBlend: 0.2, aoMaxPixels: 48,
+  /**
+   * Round 27: film halation, the near glare's light again in the emulsion's red (linear 1, .3, .12) at this share of
+   * the core glare's strength: a warm rim about lamps and bright sky edges; 0 = none. Needs bloom. Costs nothing new
+   * (the near levels are read once for both).
+   */
+  halation: 3,
+  /** Round 27: triangular dither of this many 8-bit steps after the curve (night skies banded in rings); 0 = none. */
+  dither: 1,
   /** Fine grain amplitude (display units) and vignette depth. */
   grain: 0.012,
   /** 1: film grain in clumps about 2-3 px across, strongest in the low mid-tones (critique 2 B9); 0: the old per-pixel
@@ -256,6 +264,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     worldDepth: { value: worldDepth }, worldRect: { value: worldRect }, projection: { value: projection }, depthJitter: { value: depthJitter },
     ...Object.fromEntries(bloomDown.map((target, i) => [`bloom${i}`, { value: target.texture }])),
     exposure: { value: exposure }, contrast: { value: 1 }, saturation: { value: 1 }, tone: { value: 1 }, grain: { value: 0 }, grainClump: { value: 0 }, grainTexture: { value: grainTexture }, grainOffset: { value: grainOffset }, grainUnit: { value: 255 / GRAIN_BYTES_PER_UNIT }, vignette: { value: 0 }, veil: { value: 0 }, chromaToe: { value: 0 }, frame: { value: 0 },
+    halation: { value: 0 }, dither: { value: 0 },
     resolution: { value: outputSize }, toneMappingExposure: { value: 1 },
   };
   const output = fullscreenMaterial('SORA real output', outputFragment(carModule.CAR_LAYER_GLSL), outputUniforms);
@@ -739,6 +748,8 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     outputUniforms.carGlare!.value = THREE.MathUtils.clamp(pipelineOptions.carGlare, 0, 1);
     if (compiling || glare > 0) drawBloom(glare);
     else { output.uniforms.bloomCore!.value = 0; output.uniforms.bloomWide!.value = 0; }
+    output.uniforms.halation!.value = Math.max(0, pipelineOptions.halation) * output.uniforms.bloomCore!.value;
+    output.uniforms.dither!.value = Math.max(0, pipelineOptions.dither);
     exposure.copy(light.white).multiplyScalar(light.exposure * pipelineOptions.exposure);
     output.uniforms.tone!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.tone, 0, 2));
     output.uniforms.contrast!.value = THREE.MathUtils.clamp(pipelineOptions.contrast, 0.5, 2);

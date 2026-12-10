@@ -106,7 +106,8 @@ vec3 realGradeInverse(vec3 c, float contrast, float saturation) {
 
 /**
  * The output: glare, exposure, grade, the one tone map, grain. Over the pixel cars (in front of the world) the glare is
- * the narrow lobe's first level only: a lamp's wide haze lies on the street around a car, never over its cells.
+ * the narrow lobe's first level only: a lamp's wide haze lies on the street around a car, never over its cells, and
+ * neither the halation, the grain nor the dither touches their cells (round 27: their finished colours stay exact).
  */
 export function outputFragment(carLayerGlsl: string): string {
   return COMMON + carLayerGlsl + REAL_GRADE_GLSL + THREE.ShaderChunk.tonemapping_pars_fragment + /* glsl */ `
@@ -125,6 +126,11 @@ uniform sampler2D bloom5;
 // Strength of the core (1/2 .. 1/8) and wide (1/16 .. 1/64) levels, normalized, times the bloom strength.
 uniform float bloomCore;
 uniform float bloomWide;
+// Film halation (round 27): the near glare's light (1/4 and 1/8 levels) again in the emulsion's red, this strong.
+uniform float halation;
+const vec3 halationTint = vec3(1.0, 0.3, 0.12);
+// One 8-bit step of triangular dither after the curve (round 27: the night sky's dark gradients band without it).
+uniform float dither;
 uniform vec3 exposure;
 uniform float contrast;
 uniform float saturation;
@@ -157,13 +163,19 @@ void main() {
   float flare = 0.0;
   bool glows = bloomCore > 0.0 || bloomWide > 0.0;
   // Where a pixel car shows: the glare narrows there, and the veil and the chroma toe leave its finished colours alone.
-  float carZ = (glows && (carGlare < 1.0 || veil > 0.0)) || chromaToe > 0.0 ? carLayerDistanceAt(gl_FragCoord.xy) : 0.0;
+  float carZ = (glows && (carGlare < 1.0 || veil > 0.0)) || chromaToe > 0.0 || grain > 0.0 || dither > 0.0
+    ? carLayerDistanceAt(gl_FragCoord.xy) : 0.0;
   float onCar = carLayerInFront(carZ, viewDistance(textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r, projection)) ? 1.0 : 0.0;
   if (glows) {
     glare = bloomCore * textureLod(bloom0, vUv, 0.0).rgb;
     float spread = mix(1.0, carGlare, onCar);
-    if (spread > 0.0) glare += spread * (bloomCore * (bicubic(bloom1, vUv) + bicubic(bloom2, vUv))
-      + bloomWide * (bicubic(bloom3, vUv) + bicubic(bloom4, vUv) + bicubic(bloom5, vUv)));
+    if (spread > 0.0) {
+      vec3 near = bicubic(bloom1, vUv) + bicubic(bloom2, vUv);
+      glare += spread * (bloomCore * near + bloomWide * (bicubic(bloom3, vUv) + bicubic(bloom4, vUv) + bicubic(bloom5, vUv)));
+      // Halation: light through the emulsion, back off the film base, into the red layer: a warm rim a few pixels wide
+      // about each bright lamp and sky edge, never on the pixel cars (spread 0 over them by default).
+      glare += spread * halation * realGradeLuma(near) * halationTint;
+    }
     // The lens's veiling glare: the frame's light (its smallest bloom level, nine taps for its mean), scattered evenly
     // and without colour; the pixel cars keep their finished colours.
     if (veil > 0.0) {
@@ -192,12 +204,18 @@ void main() {
     ivec2 at = ivec2(mod(gl_FragCoord.xy + grainOffset, vec2(textureSize(grainTexture, 0))));
     vec3 clump = texelFetch(grainTexture, at, 0).rgb * grainUnit - 128.0 / 255.0 * grainUnit;
     float l = lumaOf(colour);
-    colour += clump * (0.41 * grain * smoothstep(0.0, 0.2, l) * (1.0 - smoothstep(0.4, 0.95, l)));
+    colour += clump * (0.41 * grain * smoothstep(0.0, 0.2, l) * (1.0 - smoothstep(0.4, 0.95, l))) * (1.0 - onCar);
   } else {
     // Fine luminance grain, strongest in the mid tones, new each frame (per-pixel white noise).
     float noise = hash(gl_FragCoord.xy + vec2(frame * 37.0, frame * 17.0)) + hash(gl_FragCoord.xy * 1.37 + frame) - 1.0;
     float mid = 4.0 * lumaOf(colour) * (1.0 - lumaOf(colour));
-    colour += noise * grain * (0.25 + 0.75 * mid);
+    colour += noise * grain * (0.25 + 0.75 * mid) * (1.0 - onCar);
+  }
+  // The grain fades to nothing in black, so the dark sky's slow gradients still quantized into rings: a triangular
+  // dither of one 8-bit step, new each frame, breaks them up (invisible as noise; not on the pixel cars).
+  if (dither > 0.0) {
+    vec2 seed = gl_FragCoord.xy + vec2(frame * 5.3, frame * 11.7);
+    colour += dither * (1.0 - onCar) * (hash(seed * 0.71) + hash(seed * 1.13 + 19.0) - 1.0) / 255.0;
   }
   fragColor = vec4(colour, 1.0);
 }

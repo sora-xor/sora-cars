@@ -57,3 +57,24 @@ test('review 2 #8: a disposed world\'s renderer is let go by the shared material
   assert.equal(mesh.material, material); assert.equal(material.map, map);
 });
 
+
+test('the output: halation from the near glare, a one-step dither, and neither nor the grain on the pixel cars', () => {
+  const glsl = readFileSync(new URL('../src/game/three/real/pipeline-glsl.ts', import.meta.url), 'utf8');
+  const pass = readFileSync(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
+  const output = glsl.slice(glsl.indexOf('export function outputFragment'), glsl.indexOf('The reflection trace buffer at'));
+  // Halation reuses the near levels the core glare reads (no new lookups), in the emulsion's red, scaled by the spread
+  // that is 0 over the pixel cars.
+  assert.match(output, /vec3 near = bicubic\(bloom1, vUv\) \+ bicubic\(bloom2, vUv\);/);
+  assert.match(output, /glare \+= spread \* halation \* realGradeLuma\(near\) \* halationTint;/);
+  assert.equal(output.split('bicubic(bloom1').length - 1, 1, 'the 1/4 level is read once');
+  // The car mask is found whenever grain or dither draws, and both leave the car cells alone.
+  assert.match(output, /\|\| grain > 0\.0 \|\| dither > 0\.0/);
+  assert.equal(output.match(/\* \(1\.0 - onCar\)/g)?.length, 5, 'the veil, the chroma toe, both grains and the dither');
+  assert.match(output, /colour \+= dither \* \(1\.0 - onCar\) \* \(hash\(seed \* 0\.71\) \+ hash\(seed \* 1\.13 \+ 19\.0\) - 1\.0\) \/ 255\.0;/);
+  // The options, and their uniforms set each frame (halation follows the core glare's strength; no bloom, none).
+  assert.match(pass, /\n  halation: 3,\n/);
+  assert.match(pass, /\n  dither: 1,\n/);
+  assert.match(pass, /output\.uniforms\.halation!\.value = Math\.max\(0, pipelineOptions\.halation\) \* output\.uniforms\.bloomCore!\.value;/);
+  assert.match(pass, /output\.uniforms\.dither!\.value = Math\.max\(0, pipelineOptions\.dither\);/);
+});
+
