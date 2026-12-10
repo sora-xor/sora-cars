@@ -238,8 +238,8 @@ p4final/histogram.txt against p4base/ (pass 3 merged).
   150 pairs: a fade frame -.05 ms [-.53, .32] (perf/pass4-fade5); it runs only for the twelve frames after a rebuild.
 - AO at golden (`GOLDEN_AO` .25; `aoWeight`). The light publishes `realLight.ao` (1 as tuned; .25 at golden);
   pass.ts multiplies its `aoIntensity` by it (one line; frame.ts's `RealLight` takes an optional `ao`). Under 2% luma:
-  irohazaka 0.5:0.45 2.4% to .8%, 0:0.3 4.4% to 1.8%, nara 0.5:0.05 1.4% to .8%, 0:0.5 1.7% to .5%; the crowns keep
-  their depth (weights .5, .3 and .2 tried: .5 left 0:0.3 at 2.8%).
+  irohazaka 0.5:0.45 2.4% to 1.4%, 0:0.3 4.4% to 1.5%, nara 0.5:0.05 1.4% to .5%, 0:0.5 1.7% to .4% (on the merged
+  build, 8c07046); the crowns keep their depth (weights .5, .3 and .2 tried: .5 left 0:0.3 at 2.8%).
 - Aizu's set sun ahead (`REAL_SUN_AZIMUTH`, `realSunAzimuth` in real/light.ts). The real sky takes the route's own sun
   bearing (Aizu 1.74 rad, the chapter-0 straight's heading) while the sun is within 0.9 degree under the horizon,
   easing back to world.ts's by 2.3 degrees under, so chapter 0.5 (the sun 2.5 degrees under, lap 0.118, whose glow
@@ -251,7 +251,7 @@ p4final/histogram.txt against p4base/ (pass 3 merged).
   light under full floodlighting and its wash fades out by 14 m, so at blue hour Kyoto's 24 m great torii stood black
   against a lit sky. The floodlights now go at 1 - .75 x blue hour of the signs' level (`frame.flood`); the torii
   reads vermilion. The sky's bounce (the hemisphere fill and the world fill's share) rises by 2 x blue hour: the
-  riverbank's crowns and stone lift. Kyoto 0.5:0.453 under 2% luma 2.3% to 1.2%. The rest stands: the lower halves of
+  riverbank's crowns and stone lift. Kyoto 0.5:0.453 under 2% luma 2.3% to 1.0%. The rest stands: the lower halves of
   the Kyoto and Aizu streets are now brighter than the mock-ups (lower-half mean luma .44-.50 against .28-.34), and
   every stretch has lamps (world.ts's 22 m on both sides); the riverbank tree nearest the camera stands outside their
   spill.
@@ -264,8 +264,40 @@ p4final/histogram.txt against p4base/ (pass 3 merged).
   average (the strip under an awning is a metre wide and the sky light there small against the shops' and lamps'), and
   before a 0.9 m clearance it darkened the awnings themselves. Patch kept: output/r27/light/eaves-tried.patch.
 
+- The rainy city night (after the coordinator's look at the merged build: the sky a lilac sheet from horizon to zenith,
+  its haze lifting the far street, the moat wall and the wet road). The deck blue (.035, .06, .15), the glow sodium
+  (.05, .028, .01) and kept low: at night a tenth of it (was .4) stays over the deck's height
+  (`light-sky-glsl.ts`), the night scud takes it near the horizon only (it laid an orange-brown sheet over the deck
+  when lit by it to the zenith), and the haze takes half of it (`RealSky.horizon`). sRGB at 0:0.3 (pass 3, now; the
+  owner's photograph real-target-v1.png): zenith (69, 53, 69), (26, 28, 43); (28, 36, 45); the low sky over the far
+  blocks (127, 95, 89), (90, 70, 63); the far road's darkest fifth 51, 37 (the photograph's near road 20). The towers
+  stay silhouetted. What lifts the far road now: with the environment at 0 its mean falls a further 15 levels at 0:0.3
+  (100 to 85) and 24 at 0:0.62 (89 to 65), and the lamps' streaks and the film's sheen stay (sheets/
+  pass4-night-road-crop.png: PASS-3 | NOW | NOW with environment 0): the sky's part is the dark blue deck the wet road
+  mirrors through the environment; the rest is ROAD's reflection and film. Sheet: sheets/pass4-night.png (BEFORE |
+  PASS-3 | NOW | the photograph); sheets/pass4-rain.png.
+- The independent review's five findings in LIGHT's files (tests/real-picture-light-review.test.ts; each fails
+  without its fix):
+  1. The static marks under a stream of chunks (`light-casters.ts`): a change seen while waiting for a census walk had
+     restarted the wait, so with a chunk every 80 m at speed the marks never came and every new chunk cast as a moving
+     caster. A change while waiting now leaves the wait as it is and is waited for again once the marks are made (the
+     census's contract: `walks` passes the begun-count read at the change once a walk begun after it completes).
+  2. The golden hours' lamp lens (`realLight.lamps.lens`, cd as `intensity`): the lamps' glow at the lens, what their
+     halos draw. scenery.ts's real lens reads it (one line); through the golden hours `intensity` (the light thrown) is
+     0, so the lens had been dark inside its own halo (sheets/pass4-golden-lens-crop.png). CARS' glass glints
+     (car-layer.ts `glassLampHeads`) still read `intensity`: the coordinator switches them at integration.
+  3. A hold-only change (`light-sky.ts`): the background cube is drawn again and the environment kept (no environment
+     faces, filter or blend; it never reads the hold), so the hold's steps through dusk cost six cube faces each, not
+     twelve and the filter.
+  4. The light frame's garbage (`light-moods.ts`): its two key mixes write into reused records, the light's
+     transmittance, the golden bounce and the white balance's working colours into scratch; the frame copies the
+     colours it hands out (it stays pure: 810 inputs give frames identical to before). About 10-12.8 kB a frame to
+     3.6-4.9 kB, the rest the frame record itself.
+  5. The sky shader's notes give the altocumulus 4.5 km and the cirrus 10 km, as drawn.
+
 Exposure per mood after pass 4: unchanged from pass 3 (aizu 0:0.45 1.85, kyoto 0.5:0.453 3.01, the golden routes
-2.3-2.4). Paired at the hero, 150 pairs: the round's light work (cones, drift, key aim, hold, fade) -.07 ms [-.31, .22];
+2.3-2.4). Paired at the hero, 150 pairs: the round's light work (cones, drift, key aim, hold, fade) -.07 ms [-.31, .22]
+(on the merged build with the night's sky, 0.00 [-.57, .47]; the night's change is uniforms only);
 the AO weight at Irohazaka 0:0.3 -.39 [-1.27, 1.13] (a uniform; within the noise).
 
 **Not done this round**: penumbra widening with the caster's distance, the sunlit walls' warm bounce into shade (the
