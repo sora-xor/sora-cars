@@ -57,6 +57,11 @@ function geometryBytes(object: THREE.Object3D): number {
   return bytes;
 }
 const SHADOWLESS: ReadonlySet<CityMaterialKey> = new Set(['glass', 'lamp', 'sign', 'water', 'neon', 'flag', 'leaf']);
+/**
+ * The painted shop fronts' level (shopArt) a failed download of their atlas set aside, null if none (review 3 #14). The
+ * atlas is the pixel and clean pictures' alone: a real-picture city gets the level back, theirs set it aside again.
+ */
+let shopArtSetAside: number | null = null;
 
 /**
  * The 1986 city along a street course (docs/period-city.md). The layout is
@@ -115,7 +120,7 @@ export class PeriodCity {
    */
   get shopArt(): number { return shopArt.value; }
   set shopArt(value: number) {
-    const next = shopTilesFailed.value ? 0 : Math.max(0, Math.min(2, Math.round(value)));
+    const next = shopTilesFailed.value && !isRealPicture() ? 0 : Math.max(0, Math.min(2, Math.round(value)));
     if (next === shopArt.value) return;
     shopArt.value = next;
     this.rebuild();
@@ -307,8 +312,12 @@ export class PeriodCity {
    */
   update(progress: number, immediate = false, budget = 1): void {
     const layout = this.layout; if (!layout) return;
-    // The shop-front atlas could not be loaded: build without it from here on, and again what was built with it.
-    if (shopTilesFailed.value && shopArt.value > 0) { shopArt.value = 0; for (const chunk of this.chunks.values()) this.dispose(chunk); this.chunks.clear(); this.warmNext = null; immediate = true; }
+    // The painted shop-front atlas (the pixel and clean pictures') could not be loaded: build without it from here on,
+    // and again what was built with it. Review 3 #14: the real picture's photographed fronts do not use it, so its city
+    // builds at the level the failure set aside.
+    const real = isRealPicture(), paintedFailed = shopTilesFailed.value && !real;
+    if (paintedFailed && shopArt.value > 0) { shopArtSetAside = shopArt.value; shopArt.value = 0; for (const chunk of this.chunks.values()) this.dispose(chunk); this.chunks.clear(); this.warmNext = null; immediate = true; }
+    else if (!paintedFailed && shopArtSetAside !== null) { shopArt.value = shopArtSetAside; shopArtSetAside = null; for (const chunk of this.chunks.values()) this.dispose(chunk); this.chunks.clear(); this.warmNext = null; immediate = true; }
     this.frame++;
     const wanted = periodCityChunksNear(layout, progress);
     const { course } = layout;
@@ -321,12 +330,13 @@ export class PeriodCity {
     // Round 26, the real picture: a chunk still far ahead streams in, `realCity.streamMs` of building per frame (a lot
     // or one material's geometry at a time), its warm-up the next frame, then its objects shown `streamMB` a frame. A
     // course start, a seek and a chunk near the car are built whole at once, as in the other pictures.
-    const stream = !immediate && isRealPicture() && realCity.streamMs > 0;
+    const stream = !immediate && real && realCity.streamMs > 0;
     if (!stream || this.pending?.layout !== layout) this.pending = null;
     const warm = this.warmNext;
     this.warmNext = null;
     if (warm) this.chunkBuilt?.(warm);
-    if (!warm || immediate || !isRealPicture()) this.reveal(distance, immediate || !isRealPicture());
+    // Only the real picture streams, so only its chunks have objects still hidden (review 3 #13: no walk in the others).
+    if (real && (!warm || immediate)) this.reveal(distance, immediate);
     let built = 0, sliced = warm !== null; // A warm-up's frame builds nothing more far ahead.
     for (const key of wanted) {
       let chunk = this.chunks.get(key);
@@ -370,7 +380,8 @@ export class PeriodCity {
   placeSkyline(camera: THREE.Vector3, daylight: number): void {
     this.skyline?.update(camera, daylight);
     this.sky?.update(camera, this.progress, this.time, cityNight.value);
-    this.placeWallLamps(camera);
+    // The slots light the real picture's walls alone (review 3 #13: the others leave them as they are).
+    if (isRealPicture()) this.placeWallLamps(camera);
   }
 
   /**
@@ -381,7 +392,7 @@ export class PeriodCity {
   private placeWallLamps(camera: THREE.Vector3): void {
     const slots = realWallLamps.value, best = this.wallLampScores;
     let used = 0;
-    if (isRealPicture() && realCity.wallLamps > 0) {
+    if (realCity.wallLamps > 0) {
       const ahead = this.progress + 12, length = this.layout?.course.length ?? 0, circuit = !!this.layout?.course.circuit;
       for (const chunk of this.chunks.values()) {
         const lamps = chunk.wallLamps; if (!lamps || !chunk.group.visible) continue;

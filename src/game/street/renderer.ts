@@ -176,6 +176,8 @@ export class StreetRaceRenderer {
   readonly #reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   #width = 960;
   #height = 540;
+  /** The backing-pixel cap (three/real/canvas.ts, the picture's) the canvas was last sized for. */
+  #maxPixels = 0;
   #focal = 500;
   #fogColor = '#9298aa';
   #wet = false;
@@ -220,7 +222,8 @@ export class StreetRaceRenderer {
     // All projection, input and HUD dimensions remain in the original 540-unit space.
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const requestedScale = Math.max(1, rect.height * dpr / this.#height);
-    const scale = Math.min(requestedScale, Math.sqrt(raceCanvasMaxPixels() / (this.#width * this.#height)));
+    this.#maxPixels = raceCanvasMaxPixels();
+    const scale = Math.min(requestedScale, Math.sqrt(this.#maxPixels / (this.#width * this.#height)));
     this.#canvas.width = Math.round(this.#width * scale);
     this.#canvas.height = Math.round(this.#height * scale);
     this.#ctx.imageSmoothingEnabled = true;
@@ -228,6 +231,9 @@ export class StreetRaceRenderer {
   }
 
   draw(track: CompiledStreetTrack, state: StreetRenderState, options: StreetRenderOptions, time: number): void {
+    // The picture's cap moved (Settings -> Picture, or the GPU probe drew another picture than the one asked for): the
+    // backing store is sized for it now, not at the next resize (review 3 #9, as in the Arcade renderer).
+    if (raceCanvasMaxPixels() !== this.#maxPixels) this.resize();
     const ctx = this.#ctx, w = this.#width, h = this.#height, player = state.cars[options.playerSlot];
     // The arcade and street views share this canvas and can reset its state on resize.
     ctx.setTransform(this.#canvas.width / w, 0, 0, this.#canvas.height / h, 0, 0);

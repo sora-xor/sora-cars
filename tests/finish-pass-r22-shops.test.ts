@@ -338,7 +338,7 @@ test('round twenty-two shops: by day the fronts are the daylight painting, by ni
   assert.ok(materials.includes('day = new ManagedTextureLoader().load(dayUrl, () => { shopDayLoaded.value = 1; settleDay(); }, undefined, () => settleDay());'));
   assert.ok(materials.includes('material.userData.ready = Promise.all([night, dayReady]).then(() => undefined);'));
   assert.ok(index.includes('get shopDay(): THREE.Vector4 { return shopTileDay.value; }'));
-  assert.ok(index.includes('const next = shopTilesFailed.value ? 0 : Math.max(0, Math.min(2, Math.round(value)));'));
+  assert.ok(index.includes('const next = shopTilesFailed.value && !isRealPicture() ? 0 : Math.max(0, Math.min(2, Math.round(value)));'));
   // The third pair: the second showed a 1988 game on the game centre's left screen (review of round 22).
   assert.ok(world.includes("asset('r22/shops/shopfronts-v3-night.webp'), asset('r21/people/street-people-ladder-v1.png'), asset('r22/shops/shopfronts-v3-day.webp'),"));
   assert.ok(script.includes('const lossless = join(scratch, `shopfronts-v3-${name}.png`), out = join(OUT, `shopfronts-v3-${name}.webp`);'));

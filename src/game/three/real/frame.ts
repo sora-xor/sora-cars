@@ -56,6 +56,16 @@ export function publishRealFrame(values: Omit<RealFrame, 'serial' | 'lamps'>, la
 }
 
 /**
+ * Lets go of the frame published with `camera`, when its world is disposed (review 3 #5): the frame's camera and car
+ * groups, and through the groups' parents the whole scene, stayed reachable after a switch to pixel or clean.
+ */
+export function releaseRealFrame(camera: THREE.Camera): void {
+  if (realFrame.camera !== camera) return;
+  Object.assign(realFrame, { camera: null, cars: [], reset: true });
+  lamps.length = 0;
+}
+
+/**
  * Per-mood light inputs of the finish (LIGHT owns the values; the pipeline reads them every frame).
  * - exposure: linear multiplier on scene-linear HDR before the tone map.
  * - white: per-channel white-balance multipliers.

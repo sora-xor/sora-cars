@@ -6,6 +6,9 @@ import { realOptions } from './real/options';
 
 /** The real picture's probe cadence (real/pass.ts registers `pipeline.probeEvery`); other pictures ignore it. */
 const pipelineValues = realOptions('pipeline', {}) as Partial<Record<'probeEvery', number>>;
+/** The real picture rests between capture steps only while the capture would still finish within this share of the
+ * influence radius (a margin for uneven frame times and acceleration). */
+const REST_REACH = 0.75;
 
 export interface LocalReflectionOptions {
   /** 128 resolves nearby architecture at the cars' authored paint/glass roughness. */
@@ -72,6 +75,8 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
   pmrem.compileCubemapShader();
   let filtered: THREE.WebGLRenderTarget | null = null;
   let disposed = false, face = -1, generations = 0, lastStart = -Infinity, rested = 0;
+  /** The real picture's measured travel per update: calls since the capture began, metres from its position per call. */
+  let captureCalls = 0, stride = 0;
   let sourceScene: THREE.Scene | null = null;
   let sourceEnvironment: THREE.Texture | null = null;
   let sourceGiWorld = 1;
@@ -186,6 +191,23 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
     bindings.clear();
   }
 
+  /**
+   * The real picture's steps per capture step during a capture (`pipeline.probeEvery`; review 3 #3). Moving out of the
+   * influence radius before the filter discards every unfinished face, and at racing speed on a slower machine (the one
+   * the quality ladder serves) a resting capture never finished: 225 km/h at 30 fps published nothing in 300 frames. So
+   * a step rests only while the capture, at the travel per call measured since it began (else the last capture's),
+   * would still be filtered within REST_REACH of the radius; otherwise it steps on every call, as the other pictures do.
+   */
+  function realCadence(position: THREE.Vector3): number {
+    const every = Math.max(1, Math.round(pipelineValues.probeEvery ?? 1));
+    if (every === 1) return every;
+    const travelled = capturedPosition.distanceTo(position), calls = captureCalls++;
+    if (calls > 0) stride = travelled / calls;
+    // The call that would filter if this one rests: the rest of this step's wait, then a full wait per later step.
+    const filterCall = every - rested - 1 + (6 - face) * every;
+    return travelled + filterCall * stride <= REST_REACH * Math.sqrt(influenceRadiusSq) ? every : 1;
+  }
+
   // The real picture's reflections take this probe for rays that miss on screen (real/frame.ts).
   const published: { texture: THREE.Texture; position: THREE.Vector3; radius: number } = {
     texture: cube.texture, position: publishedPosition, radius: Math.sqrt(influenceRadiusSq),
@@ -217,7 +239,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
       if (face < 0 && (generations === 0 || !Number.isFinite(publishedPosition.x)
         || time - lastStart >= interval || publishedPosition.distanceToSquared(position) >= updateDistanceSq)) {
         capturedPosition.copy(position); camera.position.copy(position); camera.updateMatrixWorld(true);
-        lastStart = time; face = 0;
+        lastStart = time; face = 0; captureCalls = 0;
         captureLods = [];
         // Not inside the cars (hidden while a face is drawn) nor the tree batch's source trees (nothing in them draws:
         // the batch places its own instances for each face), which hold most of the scene's LODs.
@@ -229,8 +251,9 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
         gather(scene);
       }
       // The real picture renders a face (or filters) on every `probeEvery`-th call of a capture: the probe's face render,
-      // its capture state and the filter were 2.9 ms of CPU a frame while driving (output/r26/perf/pipe-cpu-h.txt).
-      const every = face >= 0 && isRealPicture() ? Math.max(1, Math.round(pipelineValues.probeEvery ?? 1)) : 1;
+      // its capture state and the filter were 2.9 ms of CPU a frame while driving (output/r26/perf/pipe-cpu-h.txt); fast
+      // enough to leave the capture radius first, it steps on every call (realCadence).
+      const every = face >= 0 && isRealPicture() ? realCadence(position) : 1;
       if (every > 1 && ++rested < every) { bindCars(cars); return result('idle'); }
       rested = 0;
       if (face === 6) {

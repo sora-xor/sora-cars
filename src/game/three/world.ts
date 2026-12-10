@@ -12,7 +12,7 @@ import { createCarModel, type CarModel } from './car';
 import { createBuilding, createApartment, createTree, createStreetLamp, createSign, setFloweringCrown, setSignGlow, setWindowLights } from './scenery';
 import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } from './cinematic';
 import { createPixelArtPass } from './pixel-art/pass';
-import { publishRealFrame } from './real/frame';
+import { publishRealFrame, releaseRealFrame } from './real/frame';
 import { createRealPass, type RealPass } from './real/pass';
 import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
 import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
@@ -22,7 +22,7 @@ import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { scannedSurface, scannedSurfacesReady } from './surfaces';
-import { getPixelFinish, isRealPicture, setDrawablePictures } from './graphics';
+import { getPicture, getPixelFinish, isRealPicture, setDrawablePictures } from './graphics';
 import { picturesFor, probeLayouts } from './picture-support';
 import { CAR_DETAIL, loadDetailedCarFleet, setDetailedCarNight } from './asset-car';
 import { soraEmblemTexture, soraStripTexture } from './sora-emblem';
@@ -489,8 +489,13 @@ const ARCADE_MOODS: readonly RaceMood[] = [
 const TOKYO_MOOD: RaceMood = { daylight: null, night: 'city', stars: 1.5, sunTurn: SUNRISE_TURN, damp: DAMP_ROAD_WETNESS,
   lamp: new THREE.Color('#ffb065'), lampIntensity: 620, lampCone: LAMP_POOL };
 const worlds = new WeakMap<HTMLCanvasElement, RaceWorld | null>();
-/** The picture family (real or not) a canvas's world last failed to build for: its cached null stands for that one. */
+/**
+ * The picture family (real or not) a canvas's world last failed to build for: its cached null stands for that one. The
+ * family asked for, not the one drawn (review 3 #10): a probe that found no drawable picture (a lost context) leaves
+ * every picture compared as not real, which kept the null for every later choice.
+ */
 const failedFamilies = new WeakMap<HTMLCanvasElement, boolean>();
+const requestedReal = () => getPicture() === 'real';
 const streetCourses = new WeakMap<CompiledStreetTrack, Course>();
 const summerStreetCourses = new WeakMap<CompiledStreetTrack, Course>();
 const streetscapes = new WeakMap<Course, StreetscapeLayout>();
@@ -714,8 +719,8 @@ export class RaceWorld {
   /** A switchback route's single hillside, which also places its trees. */
   private slope: SlopeTerrain | null = null;
   private treeBatch?: TreeBatch;
-  /** Round 25: the wooded stretches' massed forest (forest-mass.ts). */
-  private readonly forestMass = new ForestMass();
+  /** Round 25: the wooded stretches' massed forest (forest-mass.ts); built for the picture the GPU probe chose. */
+  private readonly forestMass: ForestMass;
   /** The mature trees' shared leaf materials (night canopy light). */
   private readonly foliageMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly vehicleAmbient = new VehicleAmbientOcclusion();
@@ -808,10 +813,10 @@ export class RaceWorld {
   private roadAmbientDim = 0;
   private readonly scratchColor = new THREE.Color();
   private readonly scratch = new THREE.Object3D();
-  /** Wet-road reflections of the cars' tail lamps. */
-  private readonly tailStreaks = new TailStreaks();
+  /** Wet-road reflections of the cars' tail lamps; built for the picture the GPU probe chose. */
+  private readonly tailStreaks: TailStreaks;
   /** The street lamps' heads as glowing points down the street (period-city/far-lights.ts). */
-  private readonly lampFarLights = new MovingFarLights(40);
+  private readonly lampFarLights: MovingFarLights;
   /** Lamp windows through the roadside crowns (LAMP_WINDOWS): false for A/B captures. */
   lampWindowsOn = true;
   /** Dusk on the autumn crowns (autumn-foliage.ts crownDusk): false for A/B captures. */
@@ -899,6 +904,10 @@ export class RaceWorld {
       this.renderer.dispose(); this.renderer.forceContextLoss();
       throw new Error(`No race picture can render here: framebuffer layouts ${JSON.stringify(layouts)}`);
     }
+    // Review 3 #4: the forest and the tail lamps choose their picture when they are made, so they wait for the probe
+    // (as field initializers, a cold ?picture=real on a GPU without it built the real ones). The far lamps come after
+    // them as before: three breaks draw-order ties by creation order, so pixel and clean draw what they drew.
+    this.forestMass = new ForestMass(); this.tailStreaks = new TailStreaks(); this.lampFarLights = new MovingFarLights(40);
     this.realPicture = isRealPicture();
     installSpotlightEarlyOut(this.renderer);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -953,15 +962,8 @@ export class RaceWorld {
     this.vehicleAmbient.decorate(this.oilFilm);
     this.scene.background = new THREE.Color('#202449');
     output.dataset.lightingAsset = 'loading';
-    new HDRLoader().load(asset('lighting/qwantani-dusk.hdr'), texture => {
-      this.lightingTarget = createDuskEnvironment(this.renderer, texture);
-      texture.dispose();
-      this.scene.environment = this.lightingTarget.texture; this.scene.environmentIntensity = 0.36;
-      this.scene.background = this.lightingTarget.texture; this.scene.backgroundIntensity = 0.12;
-      // draw() keeps the HDR's warm band behind the key light every frame.
-      this.scene.backgroundRotation.y = this.scene.environmentRotation.y = HDR_WARM_BAND_ANGLE - KEY_AZIMUTH;
-      output.dataset.lightingAsset = 'detailed';
-    }, undefined, error => { output.dataset.lightingAsset = 'failed'; console.error('Dusk lighting failed to load.', error); });
+    new HDRLoader().load(asset('lighting/qwantani-dusk.hdr'), texture => this.lightingLoaded(texture),
+      undefined, error => this.loadFailed('lightingAsset', 'Dusk lighting failed to load.', error));
     this.scene.fog = this.fog;
     // The real picture draws with its own air (haze and ground mist), in place before the shader warm-up compiles.
     if (isRealPicture() && lightOptions.rig > 0) this.realLighting.useAir(this.scene);
@@ -1101,12 +1103,12 @@ export class RaceWorld {
     output.dataset.renderer = 'webgl-3d'; output.dataset.carAsset = 'loading';
     output.dataset.sceneryAsset = 'loading';
     output.dataset.understoryAsset = 'loading';
-    void createUnderstory({ maxPlants: 7000 }).then(field => {
-      this.understory = field; this.scene.add(field.group); this.sceneryCell = NaN;
-      output.dataset.understoryAsset = 'detailed';
-    }).catch(error => { output.dataset.understoryAsset = 'failed'; console.error('Forest understory failed to load.', error); });
+    void createUnderstory({ maxPlants: 7000 }).then(field => this.understoryLoaded(field))
+      .catch(error => this.loadFailed('understoryAsset', 'Forest understory failed to load.', error));
     void Promise.all([loadDetailedScenery(), loadShopProps(), scannedSurfacesReady(),
       this.architectureAmbient.apply([...this.buildings, ...this.apartments]), this.periodCity.artReady()]).then(async ([assets, props]) => {
+      // Round 26 review 3 #1: nothing for a world disposed while it loaded (and again after the await below).
+      if (this.disposed) return;
       this.trees.forEach((tree, i) => {
         // Round 26: the real picture plants 1986 Tokyo's street species (real/nature-trees.ts).
         const pine = isRealPicture() ? createRealStreetTree(i) : assets.createMatureTree(i);
@@ -1158,40 +1160,77 @@ export class RaceWorld {
         attachShopfront(building, index % 4, this.flag);
       });
       await shopfrontReady();
-      this.cityBatch = new CityBlockBatch({ buildings: this.buildings.slice(0, 4), apartments: this.apartments.slice(0, 2) });
-      this.scene.add(this.cityBatch.group); this.holdRigid(this.cityBatch.group);
-      // Once the props are attached, placement moves each complete model as one rigid body.
-      // Include every LOD and hidden part when taking its initial world transform.
-      for (const group of [...this.buildings, ...this.apartments, ...this.trees, ...this.forest, ...this.woodland, ...this.sakura, ...this.lamps]) {
-        group.updateMatrixWorld(true);
-        this.rigidScenery.set(group, group.matrixWorld.clone());
-      }
-      this.prepareCityBlocks();
-      this.sceneryCell = NaN;
-      output.dataset.sceneryAsset = 'detailed';
-    }).catch(error => { output.dataset.sceneryAsset = 'failed'; console.error('Detailed roadside assets failed to load.', error); });
+      this.sceneryPlaced();
+    }).catch(error => this.loadFailed('sceneryAsset', 'Detailed roadside assets failed to load.', error));
     const emblemUrl = asset('branding/sora-emblem-source.png');
     // A wide white ring round the roof and bonnet emblems, so the exact emblem's red disc reads on a red car's roof
     // seen at the chase camera's low angle (refine round 4; the garage's part viewer keeps the thin ring).
     const carEmblem = soraEmblemTexture(emblemUrl, 512, .3), carStrip = soraStripTexture(emblemUrl);
-    const carFleet = this.carFleet = new CarFleet(this.scene, { flag: this.flag, emblem: carEmblem, strip: carStrip, plate: plateTexture(), number: raceNumberTexture });
-    void loadDetailedCarFleet(this.flag, carEmblem, carStrip).then(fleet => {
-      const geometry = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();
-      for (const model of this.cars) {
-        this.scene.remove(model.group);
-        model.group.traverse(object => {
-          if (!(object instanceof THREE.Mesh)) return;
-          geometry.add(object.geometry);
-          for (const material of Array.isArray(object.material) ? object.material : [object.material]) materials.add(material);
-        });
-      }
-      geometry.forEach(g => g.dispose()); materials.forEach(m => m.dispose());
-      this.cars.splice(0, this.cars.length, ...fleet);
-      for (const model of fleet) this.scene.add(model.group);
-      carFleet.setStock(fleet);
-      this.pixelArt.setMovers(this.cars.map(model => model.group)); this.realPass?.setMovers(this.cars.map(model => model.group));
-      output.dataset.carAsset = 'detailed';
-    }).catch(error => { output.dataset.carAsset = 'failed'; console.error('Detailed vehicle asset failed to load.', error); });
+    this.carFleet = new CarFleet(this.scene, { flag: this.flag, emblem: carEmblem, strip: carStrip, plate: plateTexture(), number: raceNumberTexture });
+    void loadDetailedCarFleet(this.flag, carEmblem, carStrip).then(fleet => this.carFleetLoaded(fleet))
+      .catch(error => this.loadFailed('carAsset', 'Detailed vehicle asset failed to load.', error));
+  }
+
+  // Round 26 review 3 #1: a Picture change across families disposes a world while it loads (getRaceWorld). Its loaders'
+  // callbacks had captured the shared canvas, so a dead world reported its readiness as the next world's and filtered
+  // its HDR with its lost renderer. Each now checks that the world is live (after every await) and releases a late result.
+
+  private lightingLoaded(texture: THREE.DataTexture): void {
+    if (this.disposed) { texture.dispose(); return; }
+    this.lightingTarget = createDuskEnvironment(this.renderer, texture);
+    texture.dispose();
+    this.scene.environment = this.lightingTarget.texture; this.scene.environmentIntensity = 0.36;
+    this.scene.background = this.lightingTarget.texture; this.scene.backgroundIntensity = 0.12;
+    // draw() keeps the HDR's warm band behind the key light every frame.
+    this.scene.backgroundRotation.y = this.scene.environmentRotation.y = HDR_WARM_BAND_ANGLE - KEY_AZIMUTH;
+    this.output.dataset.lightingAsset = 'detailed';
+  }
+
+  private understoryLoaded(field: UnderstoryField): void {
+    if (this.disposed) { field.dispose(); return; }
+    this.understory = field; this.scene.add(field.group); this.sceneryCell = NaN;
+    this.output.dataset.understoryAsset = 'detailed';
+  }
+
+  /** The roadside scenery is attached and its shop fronts drawn: the city blocks' batch, the rigid bodies, readiness. */
+  private sceneryPlaced(): void {
+    if (this.disposed) return;
+    this.cityBatch = new CityBlockBatch({ buildings: this.buildings.slice(0, 4), apartments: this.apartments.slice(0, 2) });
+    this.scene.add(this.cityBatch.group); this.holdRigid(this.cityBatch.group);
+    // Once the props are attached, placement moves each complete model as one rigid body.
+    // Include every LOD and hidden part when taking its initial world transform.
+    for (const group of [...this.buildings, ...this.apartments, ...this.trees, ...this.forest, ...this.woodland, ...this.sakura, ...this.lamps]) {
+      group.updateMatrixWorld(true);
+      this.rigidScenery.set(group, group.matrixWorld.clone());
+    }
+    this.prepareCityBlocks();
+    this.sceneryCell = NaN;
+    this.output.dataset.sceneryAsset = 'detailed';
+  }
+
+  private carFleetLoaded(fleet: CarModel[]): void {
+    // A dead world's cars would stay in the night registry (asset-car.ts carNight) for ever.
+    if (this.disposed) { for (const model of fleet) model.dispose?.(); return; }
+    const geometry = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();
+    for (const model of this.cars) {
+      this.scene.remove(model.group);
+      model.group.traverse(object => {
+        if (!(object instanceof THREE.Mesh)) return;
+        geometry.add(object.geometry);
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) materials.add(material);
+      });
+    }
+    geometry.forEach(g => g.dispose()); materials.forEach(m => m.dispose());
+    this.cars.splice(0, this.cars.length, ...fleet);
+    for (const model of fleet) this.scene.add(model.group);
+    this.carFleet!.setStock(fleet);
+    this.pixelArt.setMovers(this.cars.map(model => model.group)); this.realPass?.setMovers(this.cars.map(model => model.group));
+    this.output.dataset.carAsset = 'detailed';
+  }
+
+  private loadFailed(key: 'lightingAsset' | 'understoryAsset' | 'sceneryAsset' | 'carAsset', what: string, error: unknown): void {
+    if (!this.disposed) this.output.dataset[key] = 'failed';
+    console.error(what, error);
   }
 
   /** Fixed-state comparison between procedural visible sky and HDR backdrop. */
@@ -1248,7 +1287,8 @@ export class RaceWorld {
     // compileAsync tracks material.currentProgram. A later reflection/shadow
     // variant can replace that pointer while an earlier variant still links.
     // Wait on every actual program before a first-use info-log query can block.
-    await waitForShaderPrograms(programs as unknown as ReadyShaderProgram[]);
+    await waitForShaderPrograms(programs as unknown as ReadyShaderProgram[], () => generation !== this.warmGeneration);
+    if (generation !== this.warmGeneration) return;
     const tasks: (() => void)[] = [...programs.map(program => () => {
       // This idle slice can run after the owning course and its last material have been disposed.
       if (program.usedTimes > 0) program.getUniforms();
@@ -1319,16 +1359,20 @@ export class RaceWorld {
 
   /**
    * Lets go of this world's GPU context and of the shared output canvas (getRaceWorld then builds a fresh one). Loading
-   * callbacks still in flight write their readiness to a detached canvas, never the next world's.
+   * callbacks still in flight release what they bring and write no readiness (review 3 #1), and anything else still
+   * holding `output` writes to a detached canvas, never the next world's.
    */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     (this as unknown as { output: HTMLCanvasElement }).output = document.createElement('canvas');
+    // Review 3 #2: its warm-up stops, whatever its lost context still links.
+    this.invalidateShaderWarmup();
     // A real world's light rig changed values every world shares (the bounce fill, the shop pools, the lamp profile, the
     // published camera): put them back as switching away in place does (real/light.ts release), or the next world,
     // pixel or clean, draws its walls and pavements under the real picture's light.
     this.realRig?.release(this.scene, null, this.paintedSky);
+    releaseRealFrame(this.camera);
     try { this.localCarReflections.dispose(); this.realPass?.dispose(); this.realRig?.dispose(); } finally {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
@@ -1592,8 +1636,10 @@ export class RaceWorld {
     // The period city builds its own lot edges; its Arcade forests and the
     // classic city keep their boundary walls.
     const districts = this.periodDistrictAt;
+    // The hillside's ground, for the real picture's boundary wall: only the spans it holds up (critique 3's E2).
     const infrastructure = createRoadsideInfrastructure(course.poses, course.style === 3, !this.periodCity.active
-      || (course.style !== 3 && !!districts && ((p: number, side: number) => districts(p, side < 0 ? -1 : 1) === 'forest')));
+      || (course.style !== 3 && !!districts && ((p: number, side: number) => districts(p, side < 0 ? -1 : 1) === 'forest')),
+      this.slope?.heightAt);
     // Kerbs and sidewalks too: under the low sunrise their rough concrete
     // otherwise scatters one smooth cream glare band along the shoulder,
     // where sunrise-wide's roadside stays diffuse (faint warm speckle).
@@ -2453,7 +2499,11 @@ export class RaceWorld {
     }
     this.camera.updateProjectionMatrix();
     this.periodCity.placeSkyline(this.camera.position, daylight);
-    if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterCamera(this.camera, this.output.width, this.output.height, dt, reset, this.reduced.matches, at.y);
+    // Review 3 #20: lookAt turned the camera after its world matrix was last made; the stars and the moon read it.
+    if (isRealPicture() && lightOptions.rig > 0) {
+      this.camera.updateMatrixWorld();
+      this.realLighting.afterCamera(this.camera, this.output.width, this.output.height, dt, reset, this.reduced.matches, at.y);
+    }
     // Everything is placed for this frame: the one matrix update every render below uses.
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
@@ -2673,13 +2723,13 @@ export function getRaceWorld(canvas: HTMLCanvasElement): RaceWorld | null {
   if (cached && cached.realPicture !== isRealPicture()) { cached.dispose(); worlds.delete(canvas); }
   // Round 26 review 2 #5: a world that failed to build for one family is built again for the other (switching back to
   // a family that built before must not keep the compatibility renderer); for the same family the failure stands.
-  else if (cached === null && failedFamilies.get(canvas) !== isRealPicture()) worlds.delete(canvas);
+  else if (cached === null && failedFamilies.get(canvas) !== requestedReal()) worlds.delete(canvas);
   else if (worlds.has(canvas)) return cached!;
   let world: RaceWorld | null = null;
   try { world = new RaceWorld(canvas); failedFamilies.delete(canvas); }
   catch (error) {
     console.warn('3D renderer unavailable; using the compatibility renderer.', error); canvas.dataset.renderer = 'canvas-compatibility';
-    failedFamilies.set(canvas, isRealPicture());
+    failedFamilies.set(canvas, requestedReal());
   }
   worlds.set(canvas, world); return world;
 }

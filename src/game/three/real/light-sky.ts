@@ -92,7 +92,7 @@ vec3 realSky(vec3 dir) {
     // from below the clouds, the horizon's glow toward it (warm at dusk and dawn).
     vec3 zenithSky = texture2D(skyLut, vec2(${(0.5 / SKY_LUT.width).toFixed(6)}, ${(1 - 0.5 / SKY_LUT.height).toFixed(6)})).rgb * skyGain;
     vec3 towardSun = texture2D(skyLut, vec2(${(0.5 / SKY_LUT.width).toFixed(6)}, ${(0.5 / SKY_LUT.height).toFixed(6)})).rgb * skyGain;
-    vec3 under = mix(zenithSky * 2., towardSun * .8, smoothstep(.2, -.02, skyLight.y));
+    vec3 under = mix(zenithSky * 2., towardSun * .8, 1. - smoothstep(-.02, .2, skyLight.y));
     vec3 cloud = skyCloudLight * (.55 + .45 * smoothstep(-.2, 1., toward)) * (1. - .45 * thick)
       + under * (1. - .4 * thick) + glow;
     sky = mix(sky, cloud, density);
@@ -198,6 +198,10 @@ void main() { gl_FragColor = vec4(realSky(normalize(vDir)), 1.); }`,
   get background(): THREE.WebGLCubeRenderTarget { return this.cubes[this.front]!; }
   /** The filtered environment (null until the first update). */
   get environment(): THREE.Texture | null { return this.environmentTarget?.texture ?? null; }
+  /** Whether a scene's background or environment is one of the sky's own (either cube, or the filtered environment). */
+  owns(value: unknown): boolean {
+    return value !== null && (this.cubes.some(cube => cube.texture === value) || value === this.environmentTarget?.texture);
+  }
   /** True while a spread rebuild is under way (inspection). */
   get building(): boolean { return this.build !== null; }
 

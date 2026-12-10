@@ -17,6 +17,13 @@ export const MAX_HALOS = 40;
  * wider in metres) and never under HALO_WIDE.
  */
 const HALO_REACH = 2.6, HALO_REACH_MAX = 7, LENS_RADIUS = 0.2, HALO_ANGLE = 0.022, HALO_WIDE = 0.9;
+/**
+ * The wide glow past HALO_WIDE (lamps beyond about 41 m): its coefficient times (HALO_WIDE / width) to this power. At 2
+ * its energy is held as it widens (its radiance falls with the area it spreads over), so the overlapping skirts of a far
+ * row of lamps no longer sum into one orange band (critique 3's B7, tokyo:0:0.62); the lens and the tight shell keep
+ * theirs, and nearer lamps are unchanged. 0 holds the coefficient, its radiance (the merged round's halos).
+ */
+export const HALO_SKIRT_FALL = 2;
 /** The street lamp's intensity (cd) at which the lens and halo take their authored radiance. */
 const LAMP_REFERENCE = 500;
 /**
@@ -41,6 +48,7 @@ export class RealHalos {
     haloMist: { value: 0 },
     haloAir: { value: new THREE.Color() },
     haloPixels: { value: 800 },
+    haloSkirtFall: { value: HALO_SKIRT_FALL },
   };
   readonly mesh: THREE.Mesh;
 
@@ -56,9 +64,9 @@ export class RealHalos {
       transparent: true, depthWrite: false, depthTest: true, ...ADD_LIGHT_KEEP_ALPHA, fog: false, toneMapped: false,
       vertexShader: /* glsl */ `
         attribute vec4 haloAt;
-        uniform float haloPixels, haloFog, haloMist;
+        uniform float haloPixels, haloFog, haloMist, haloSkirtFall;
         varying vec2 vOffset;
-        varying float vWeight, vCore, vDistance, vWide, vReach, vThrough;
+        varying float vWeight, vCore, vDistance, vWide, vSkirt, vReach, vThrough;
         void main() {
           vec4 view = viewMatrix * vec4(haloAt.xyz, 1.);
           float distance = length(view.xyz);
@@ -69,6 +77,7 @@ export class RealHalos {
           float pixelMetres = max(-view.z, .1) / haloPixels;
           vCore = max(${LENS_RADIUS.toFixed(3)}, .75 * pixelMetres);
           vWide = max(${HALO_WIDE.toFixed(2)}, distance * ${HALO_ANGLE.toFixed(3)});
+          vSkirt = pow(${HALO_WIDE.toFixed(2)} / vWide, haloSkirtFall);
           float reach = clamp(max(vWide * 3., vCore * 3.), ${HALO_REACH.toFixed(2)}, ${HALO_REACH_MAX.toFixed(1)});
           vReach = reach;
           vOffset = position.xy * reach;
@@ -84,14 +93,15 @@ export class RealHalos {
         uniform vec3 haloColour, haloAir;
         uniform float haloCore, haloGain;
         varying vec2 vOffset;
-        varying float vWeight, vCore, vDistance, vWide, vReach, vThrough;
+        varying float vWeight, vCore, vDistance, vWide, vSkirt, vReach, vThrough;
         void main() {
           float r = length(vOffset);
           // The lens: a disc of constant radiance whose energy is kept as it widens to a pixel and a half.
           float lens = (1. - smoothstep(vCore * .7, vCore, r)) * haloCore * pow(${LENS_RADIUS.toFixed(3)} / vCore, 2.);
-          // The wet air's forward scatter: a tight bright shell and a soft wider glow (its radiance held as it widens with
-          // the lamp's distance: the scatter round a far lamp gathers over a longer path), gone by the reach.
-          float shell = exp(-r / .32) * .8 + exp(-r / vWide) * .24;
+          // The wet air's forward scatter: a tight bright shell and a soft wider glow, gone by the reach. The glow widens
+          // with the lamp's distance (the droplets' forward lobe holds its angle), its radiance falling as it does
+          // (vSkirt), so the overlapping skirts of a far row do not pile into a band.
+          float shell = exp(-r / .32) * .8 + exp(-r / vWide) * .24 * vSkirt;
           shell *= 1. - smoothstep(vReach * .6, vReach, r);
           // Lens: white-hot (the sodium's colour saturates toward white), the halo the lamp's own colour.
           vec3 hot = mix(haloColour, vec3(1.), .35);
