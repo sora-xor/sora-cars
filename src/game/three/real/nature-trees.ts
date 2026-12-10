@@ -531,7 +531,7 @@ export function sugiCrownRadius(t: number, widest: number): number {
 }
 
 /** The sugi's level-of-detail ladder: tuft card size over the nearest level's, every n-th branch kept, its tufts. */
-const SUGI_DETAIL = [{ size: 1, every: 1, inner: true, top: true }, { size: 1.22, every: 1, inner: false, top: false },
+const SUGI_DETAIL = [{ size: 1, every: 1, inner: true, top: true }, { size: 1.42, every: 2, inner: false, top: false },
   { size: 1.6, every: 2, inner: false, top: false }] as const;
 /** A sugi tuft's colour over the photographs' (the sprays shot in flat light read a lighter, yellower green). */
 const SUGI_TONE = [.8, .9, .84] as const;
@@ -885,6 +885,14 @@ const EDGE_ON_GLSL = /* glsl */ `
       float natureSee = abs(dot(natureFace, vViewPosition)) * inversesqrt(max(dot(natureFace, natureFace) * dot(vViewPosition, vViewPosition), 1e-12));
       natureCut = mix(1.01, natureCut, smoothstep(.12, .36, natureSee));
     }`;
+/**
+ * Round 27 (coordinator pass 2 item 5): the sugi's core is a solid for the crown seen from 15 m and more; under a tree
+ * beside the road (Irohazaka 0:0.3) its spindle read as flat textured planes with hard edges among the tufts. Within
+ * 14 m it thins away (its cutoff rises with nearness, gone at 6 m), leaving the trunk and the tufts round it as a sugi's
+ * underside looks. Its shadow keeps it (the depth programs do not take this).
+ */
+const CORE_NEAR_GLSL = /* glsl */ `
+    if (vMapUv.x > .75 && vMapUv.y > .5 && vMapUv.y < .75) natureCut = mix(1.01, natureCut, smoothstep(6., 14., length(vViewPosition)));`;
 const alphaGlsl = (atlas: NatureAtlas, defer = false) => /* glsl */ `
   bool natureDrop = false;
   {
@@ -894,7 +902,7 @@ const alphaGlsl = (atlas: NatureAtlas, defer = false) => /* glsl */ `
     float natureLod = log2(max(max(natureMajor * .125, natureMinor), 1e-4));
     float natureCut = natureCutoff;
 ${MIP_CUTOFF[atlas].map((cut, i) => `    natureCut = mix(natureCut, natureCutoff * ${(cut / .5).toFixed(3)}, clamp(natureLod - ${(4 + i).toFixed(1)}, 0., 1.));`).join('\n')}
-    float natureAlpha = diffuseColor.a;${atlas === 'mountain' ? CARD_EDGE_GLSL : ''}${atlas === 'conifer' && defer ? EDGE_ON_GLSL : ''}
+    float natureAlpha = diffuseColor.a;${atlas === 'mountain' ? CARD_EDGE_GLSL : ''}${atlas === 'conifer' && defer ? EDGE_ON_GLSL + CORE_NEAR_GLSL : ''}
     natureDrop = natureAlpha < natureCut;
   }
   ${defer ? '' : 'if (natureDrop) discard;'}`;

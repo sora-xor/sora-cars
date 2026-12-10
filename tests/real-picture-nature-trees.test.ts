@@ -346,3 +346,14 @@ test('trees: on an autumn route the street ginkgo and zelkova turn, in summer th
   assert.ok('NATURE_STREET' in street.defines && street.fragmentShader.includes('natureStreetAutumn'));
   assert.ok(!('NATURE_STREET' in mountain.defines));
 });
+
+test('trees: the sugi pays its way (round 27 pass 2): a lighter middle level, and its core thins away close to the eye', () => {
+  const tufts = (level: 0 | 1 | 2) => buildStreetTree('sugi', 7, level).leaves.index!.count / 3;
+  // The core is 280, 128 and 72 triangles; the middle level's tufts at most a third of the near level's.
+  assert.ok(tufts(1) - 128 <= (tufts(0) - 280) / 3, `${tufts(0)} near, ${tufts(1)} mid`);
+  const shader = { uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.standard.uniforms), vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader, defines: {} as Record<string, string> } as unknown as THREE.WebGLProgramParametersWithUniforms;
+  natureMaterials('conifer').foliage.onBeforeCompile(shader, null as unknown as THREE.WebGLRenderer);
+  // Within 14 m the core's cutoff rises (gone at 6 m); the shadow program keeps it.
+  assert.match((shader as unknown as { fragmentShader: string }).fragmentShader, /natureCut = mix\(1\.01, natureCut, smoothstep\(6\., 14\., length\(vViewPosition\)\)\)/);
+});
