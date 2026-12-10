@@ -35,8 +35,10 @@ export interface LocalCarReflections {
    * Position is the centre of the followed car, at its glazing height (about 1.1 m).
    * Each call renders at most ONE cubemap face, or filters an already complete cube.
    * Changing giWorld restarts capture even at a fixed pose and time.
+   * Round 27 (CARS): `sky` (the real picture's; undefined in the others) moves on whenever the real sky's light changes
+   * in place (a rebuild swapped in, its cross-fade over): a capture begins again at once, the last one bound meanwhile.
    */
-  update(scene: THREE.Scene, cars: readonly THREE.Object3D[], position: THREE.Vector3, time: number, trees?: TreeBatch, giWorld?: number): LocalReflectionUpdate;
+  update(scene: THREE.Scene, cars: readonly THREE.Object3D[], position: THREE.Vector3, time: number, trees?: TreeBatch, giWorld?: number, sky?: number): LocalReflectionUpdate;
   /** Discard the old location after changing courses, without reallocating targets. */
   invalidate(): void;
   /**
@@ -80,6 +82,13 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
   let sourceScene: THREE.Scene | null = null;
   let sourceEnvironment: THREE.Texture | null = null;
   let sourceGiWorld = 1;
+  /**
+   * Round 27 (CARS): the real sky's state at the last capture's start. Its rebuilds relight the street through the one
+   * environment texture (never a new one), so a probe captured while one was spread over frames or fading in held the
+   * old sky until the clock or the car moved, which a still frame never does: a white car read near black under Tokyo's
+   * rainy dawn on a fresh load (the day body floor fades out on cells that dark) and cream once another scene was shot.
+   */
+  let sourceSky: number | undefined;
   /** The scene's LODs, gathered once per six-face capture rather than by walking the whole scene every face. */
   let captureLods: THREE.LOD[] = [];
   const capturedPosition = new THREE.Vector3(Infinity, Infinity, Infinity);
@@ -228,7 +237,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
       });
       await Promise.all(pending);
     },
-    update(scene, cars, position, time, trees, giWorld = 1) {
+    update(scene, cars, position, time, trees, giWorld = 1, sky) {
       const result = (stage: LocalReflectionUpdate['stage'], renderedFace = -1): LocalReflectionUpdate =>
         ({ stage, face: renderedFace, ready: Number.isFinite(publishedPosition.x), generations });
       if (disposed || !Number.isFinite(position.lengthSq()) || !Number.isFinite(time)) return result('idle');
@@ -236,6 +245,7 @@ export function createLocalCarReflections(renderer: THREE.WebGLRenderer, options
         || face >= 0 && capturedPosition.distanceToSquared(position) > influenceRadiusSq) {
         invalidate(); sourceScene = scene; sourceEnvironment = scene.environment; sourceGiWorld = giWorld;
       }
+      if (sky !== undefined && sky !== sourceSky) { sourceSky = sky; face = -1; lastStart = -Infinity; }
       if (face < 0 && (generations === 0 || !Number.isFinite(publishedPosition.x)
         || time - lastStart >= interval || publishedPosition.distanceToSquared(position) >= updateDistanceSq)) {
         capturedPosition.copy(position); camera.position.copy(position); camera.updateMatrixWorld(true);
