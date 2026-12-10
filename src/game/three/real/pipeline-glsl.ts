@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REAL_AO_ESTIMATE_GLSL, REAL_AO_LOOKUP_GLSL } from './ao';
 
 /**
  * Fragment shaders of the real picture's pipeline (GLSL 3, see `fullscreen.ts` for the header). Conventions:
@@ -220,12 +221,29 @@ uniform vec2 projection;
 uniform vec2 outputSize;
 uniform vec2 traceSize;
 uniform float carRadianceOn;
-out vec4 fragColor;
+// Round 27 ambient occlusion (real/ao.ts): the estimate rides on this pass (it reads the world's depth already).
+uniform sampler2D aoHistory;
+uniform mat4 aoToHistory;    // this view -> the history's clip
+uniform vec4 aoState;        // x estimate on, y history valid, z the new estimate's share, w sky distance (m)
+layout(location = 0) out vec4 fragColor;
+layout(location = 1) out vec4 aoColour;
+` + REAL_AO_LOOKUP_GLSL + REAL_AO_ESTIMATE_GLSL + /* glsl */ `
 void main() {
   // Trace texel centres are the march's convention (uv = fragment / trace size; odd output sizes included).
   vec2 uv = gl_FragCoord.xy / traceSize;
   vec3 radiance = textureLod(composed, uv, 0.0).rgb;
   float worldZ = viewDistance(textureLod(worldDepth, depthUv(uv, worldRect, depthJitter), 0.0).r, projection);
+  // The world's occlusion (r, 1 open) and its view distance (g) here, blended with the last frame's where it agrees.
+  float ao = 1.0;
+  float aoZ = aoDistance(uv);
+  if (aoState.x > 0.5 && aoZ < aoState.w) {
+    ao = soraAoEstimate(uv, aoZ, gl_FragCoord.xy);
+    if (aoState.y > 0.5) {
+      float past = soraAoLookup(aoHistory, aoToHistory * vec4(aoView(uv, aoZ), 1.0), 1.0 / traceSize, -1.0);
+      if (past >= 0.0) ao = mix(past, ao, aoState.z);
+    }
+  }
+  aoColour = vec4(ao, aoZ, 0.0, 1.0);
   // The nearest car cell among the output pixels this texel covers (carSpan x carSpan, the trace's divisor), so
   // one-cell lamps and rails stay hittable.
   // Output pixel centres inside this texel: [ceil(start - .5), ceil(end - .5)) per axis (odd sizes included).
@@ -491,6 +509,8 @@ uniform float reflections;
 uniform float stretch;
 uniform float maxDistance;
 uniform int debugView;
+uniform sampler2D aoDebug;      // debug 5: the world's ambient occlusion (r), x aoDebugScale (1 / the frame's exposure)
+uniform float aoDebugScale;
 out vec4 fragColor;
 vec4 levelAt(int i, vec2 uv) {
 ${picks}
@@ -541,6 +561,8 @@ void main() {
   }
   // Debug 4: ownership: red = the trace's lamp share (streaks blended by DST_ALPHA give way), green = gloss.
   if (debugView == 4) colour = vec3(carShare, gloss, 0.0) * 0.5;
+  // Debug 5: the ambient occlusion the next world pass reads (white open, black closed).
+  if (debugView == 5) colour = vec3(textureLod(aoDebug, vUv, 0.0).r) * aoDebugScale;
   // Alpha: 1 - the share of this receiver's reflection that mirrors a car's lit lens. Late-layer lamp reflections
   // (tail streaks) blend as src x DST_ALPHA + dst, so each receiver gets a lamp's light from one owner: the trace where
   // it saw the lens, the analytic streak elsewhere (the dark body's mirror image never hides a streak).

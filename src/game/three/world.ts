@@ -1415,7 +1415,8 @@ export class RaceWorld {
     this.roadReal = real;
     this.roadFinish.setEnabled(!real);
     if (real && !this.roadMaterials.real) {
-      const road = new THREE.MeshStandardMaterial({ ...scannedSurface('asphalt_02'), normalScale: new THREE.Vector2(0.55, 0.55), color: ROAD_ALBEDO, roughness: 0.88, metalness: 0 });
+      // No metalness map (metalness 0 scales it to nothing): its texture unit carries the ambient occlusion (real/ao.ts).
+      const road = new THREE.MeshStandardMaterial({ ...scannedSurface('asphalt_02'), metalnessMap: null, normalScale: new THREE.Vector2(0.55, 0.55), color: ROAD_ALBEDO, roughness: 0.88, metalness: 0 });
       this.vehicleAmbient.decorate(road);
       decorateRoadFinish(road).setEnabled(false);
       this.streetPools.decorate(road);

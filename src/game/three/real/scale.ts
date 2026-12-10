@@ -85,24 +85,27 @@ export function createScaleController(options: Partial<ScaleOptions> = {}): Scal
 }
 
 /**
- * The real picture's quality ladder for slow GPUs (used while `pipeline.scale` is 0): the world's linear scale (of the
- * ~1080p-capped world) first, then fewer reflection steps, and last the reflections off (the materials then keep their
- * environment specular). Rung 0 is the full frame.
+ * The real picture's quality ladder for slow GPUs (used while `pipeline.scale` is 0): the ambient occlusion first (round
+ * 27), then the world's linear scale (of the ~1080p-capped world), then fewer reflection steps, and last the reflections
+ * off (the materials then keep their environment specular). Rung 0 is the full frame.
  */
-export interface QualityRung { readonly scale: number; readonly ssrSteps: number }
+export interface QualityRung { readonly scale: number; readonly ssrSteps: number; readonly ao: boolean }
 
 export const QUALITY_LADDER: readonly QualityRung[] = [
-  { scale: 1, ssrSteps: 28 }, { scale: 0.9, ssrSteps: 28 }, { scale: 0.8, ssrSteps: 24 }, { scale: 0.7, ssrSteps: 20 },
-  { scale: 0.6, ssrSteps: 16 }, { scale: 0.5, ssrSteps: 12 }, { scale: 0.5, ssrSteps: 0 },
+  { scale: 1, ssrSteps: 28, ao: true }, { scale: 1, ssrSteps: 28, ao: false }, { scale: 0.9, ssrSteps: 28, ao: false },
+  { scale: 0.8, ssrSteps: 24, ao: false }, { scale: 0.7, ssrSteps: 20, ao: false }, { scale: 0.6, ssrSteps: 16, ao: false },
+  { scale: 0.5, ssrSteps: 12, ao: false }, { scale: 0.5, ssrSteps: 0, ao: false },
 ];
 
 /**
  * A rung's GPU cost relative to the full frame (1): `world` share scales with the world's pixels, `reflections` share
- * with the march steps (a third of it, trace buffer and blur, fixed while reflections are on), the rest is fixed.
+ * with the march steps (a third of it, trace buffer and blur, fixed while reflections are on), `ao` is the occlusion's
+ * share (its estimate in the trace pass and the world's lookups), the rest is fixed.
  */
-export function rungCost(rung: QualityRung, shares: { world: number; reflections: number } = { world: 0.6, reflections: 0.15 }): number {
+export function rungCost(rung: QualityRung, shares: { world: number; reflections: number; ao?: number } = { world: 0.6, reflections: 0.15, ao: 0.04 }): number {
   const reflections = rung.ssrSteps > 0 ? shares.reflections * (1 / 3 + (2 / 3) * rung.ssrSteps / QUALITY_LADDER[0]!.ssrSteps) : 0;
-  return 1 - shares.world - shares.reflections + shares.world * rung.scale ** 2 + reflections;
+  const ao = shares.ao ?? 0;
+  return (1 - shares.world - shares.reflections + shares.world * rung.scale ** 2 + reflections + (rung.ao ? ao : 0)) / (1 + ao);
 }
 
 function halton(n: number, base: number): number { let f = 1, r = 0; while (n > 0) { f /= base; r += f * (n % base); n = Math.floor(n / base); } return r; }
