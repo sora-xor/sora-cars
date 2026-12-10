@@ -5,7 +5,7 @@ import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, ro
 import { boxIndex, COMMON_VERTICAL_SIGNS, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_COUNTS, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
   verticalIndex, verticalWord, verticalWordSlice, vneonIndex, type PrintRect, type SignPools } from './signs';
 import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-signs';
-import { poolBays, poolKerb, poolRuns, shopPool, shopPools, type PoolRoad } from './shop-light';
+import { poolBays, poolKerb, poolRuns, shopPool, shopPools, tradeHue, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { isRealPicture } from '../graphics';
 import { REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_VENDING_FRONTS, realCity, realTilePrint } from '../real/city';
@@ -824,7 +824,7 @@ function paintShop(x: Context, title: string, set: ShopTileSet = 'showa'): void 
   x.tile = shopTiles(x, bay.x0, bay.x1, bay.top, SHOP_ART_Z, title, shut ? 'showa' : timber, (lot.seed % 997) / 997 * .2, 1, 0, shut ? shopTileIndex('shutter') : -1);
   // Round 25: every lit painted front lays its pool, a closed bay lit as a trade front included (review of round 25).
   // GFX-CITY-2 (poolBays): bay by bay, none before a shutter tile, the open bays beside it lit (merged-round review).
-  if (poolBays.value > 0) for (const run of poolRuns(x.bays.map(item => ({ ...item, level: SHUT_TILES.has(SHOP_TILES[item.tile]!.id) ? 0 : 1 })))) frontPool(x, run.x0, run.x1, run.level);
+  if (poolBays.value > 0) bayPools(x, tile => SHUT_TILES.has(SHOP_TILES[tile]!.id) ? 0 : 1);
   else if (!shut) frontPool(x, bay.x0, bay.x1, 1);
 }
 /** The painted tiles that show a closed front: no light on the pavement before them. */
@@ -950,7 +950,21 @@ function shopLife(x: Context, w: number, shopTop: number | null, eave = Infinity
  * Round 25 (shop-light.ts): a lit front's warm pool on the pavement before it, out to the kerb, on the frontage only
  * (not on a plinth or a slope, whose pavement tilts away under a flat pool). `level`: 1 a shop's light.
  */
-function frontPool(x: Context, x0: number, x1: number, level: number): void {
+/**
+ * Round 27 (CITY): a front's bays' pools, run by run (poolRuns); in the real picture each run one trade's light colour
+ * (shop-light.ts tradeHue), so a pharmacy's cool white, an izakaya's red and a greengrocer's green-white each lie on the
+ * pavement before their own bays. Elsewhere exactly the runs as before.
+ */
+function bayPools(x: Context, levelOf: (tile: number) => number): void {
+  if (!isRealPicture()) { for (const run of poolRuns(x.bays.map(item => ({ ...item, level: levelOf(item.tile) })))) frontPool(x, run.x0, run.x1, run.level); return; }
+  const hues = new Map<number, { x0: number; x1: number; level: number }[]>();
+  for (const item of x.bays) {
+    const hue = tradeHue(SHOP_TILES[item.tile]?.id ?? ''), list = hues.get(hue) ?? [];
+    list.push({ x0: item.x0, x1: item.x1, level: levelOf(item.tile) }); hues.set(hue, list);
+  }
+  for (const [hue, spans] of hues) for (const run of poolRuns(spans)) frontPool(x, run.x0, run.x1, run.level, hue);
+}
+function frontPool(x: Context, x0: number, x1: number, level: number, hue = 0): void {
   const { lot } = x;
   if (shopPools.value <= 0 || lot.row !== 1 || x.detail !== 2 || lot.clearance < 2 || lot.rise > .08) return;
   // The lot's frame stands 0.1 m over its highest grade (lot.base + lot.rise; the urban ground), which lies 0.08 m below
@@ -959,13 +973,13 @@ function frontPool(x: Context, x0: number, x1: number, level: number): void {
   // under it at the uphill end (review of round 25: laid for the downhill end, a third of the lots buried their walk light).
   // GFX-CITY-2 (level 2): laid on the drawn kerb where the builder knows the road (shop-light.ts poolKerb).
   const road = x.road;
-  shopPool(x.b, x0, x1, lot.clearance, -.02, level, road && shopPools.value > 1 ? poolKerb(road, lot) : undefined);
+  shopPool(x.b, x0, x1, lot.clearance, -.02, level, road && shopPools.value > 1 ? poolKerb(road, lot) : undefined, hue);
 }
 /** A painted traditional front's pool: a shop's light, a lit lattice's (a teahouse, a home) softer, none before a shutter. */
 function paintedPool(x: Context, x0: number, x1: number): void {
   const level = (tile: number) => SHOP_TILES[tile]!.id === 'shutter' ? 0 : SHOP_ROOM_KINDS[tile] === 1 ? 1 : SHOP_TILES[tile]!.lattice ? .4 : 0;
   // GFX-CITY-2 (poolBays): bay by bay, each run of lit bays at its brightest bay's light; before, the first tile's for the whole front.
-  if (poolBays.value > 0) { for (const run of poolRuns(x.bays.map(item => ({ ...item, level: level(item.tile) })))) frontPool(x, run.x0, run.x1, run.level); return; }
+  if (poolBays.value > 0) { bayPools(x, level); return; }
   if (x.tile < 0 || SHOP_TILES[x.tile]!.id === 'shutter') return;
   frontPool(x, x0, x1, level(x.tile));
 }
@@ -1576,8 +1590,8 @@ function glassOffice(x: Context): void {
       frontPool(x, g0, g1, .6);
     } else {
       shopTiles(x, g0, g1, fascia, .4, '', boutique ? 'lobby' : 'showa', lit, 1, 60 + i, boutique ? BOUTIQUE_TILE : -1, true);
-      if (boutique) for (const bay of x.bays) frontPool(x, bay.x0, bay.x1, 1);
-      else for (const run of poolRuns(x.bays.map(item => ({ ...item, level: SHUT_TILES.has(SHOP_TILES[item.tile]!.id) ? 0 : 1 })))) frontPool(x, run.x0, run.x1, run.level);
+      if (boutique) for (const bay of x.bays) frontPool(x, bay.x0, bay.x1, 1, tradeHue('mannequins'));
+      else bayPools(x, tile => SHUT_TILES.has(SHOP_TILES[tile]!.id) ? 0 : 1);
       // A small lit name board over each shop.
       if (!boutique && x.detail === 2) {
         const word = boardWord(x, pickSign(b.signs, 'vertical', extra));

@@ -8,6 +8,7 @@ import { createPeriodCityLayout, TOKYO_1986_STREET, type PeriodLot, type PeriodS
 import { REAL_CROWD_SHARE, realCrowdShare, thinCrowd } from '../src/game/three/period-city/people';
 import { shopTileIndex, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
 import { realCityTowers } from '../src/game/three/period-city/skyline';
+import { POOL_HUES, shopPool, shopPoolMaterial, tradeHue } from '../src/game/three/period-city/shop-light';
 import { ladderRow } from '../src/game/three/period-city/street-sprites';
 import { realCity, realGlassShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
@@ -198,4 +199,20 @@ test('a lit window gives back the light the wet air took, as forward-scattered g
   assert.equal(opt(), .7);
   configureReal('city', { windowGlow: 0 });
   try { assert.equal(opt(), 0); } finally { configureReal('city', { windowGlow: .7 }); }
+});
+
+test('a real shop\'s pavement pool carries its trade\'s light colour; every other pool as before', () => {
+  assert.equal(tradeHue('pharmacy'), 1); assert.equal(tradeHue('yakitori'), 3); assert.equal(tradeHue('greengrocer'), 4);
+  assert.equal(tradeHue('snack'), 5); assert.equal(tradeHue('mannequins'), 6); assert.equal(tradeHue('no-such-front'), 0);
+  const reds = (hue?: number) => {
+    const b = new CityMeshBuilder(0, 0); b.frame(0, 0, 0, 0);
+    shopPool(b, -2, 2, 3.4, -.02, .8, undefined, hue);
+    const colour = b.finish().get('pool')!.getAttribute('color');
+    return Array.from({ length: colour.count }, (_, i) => colour.getX(i));
+  };
+  assert.ok(reds().every(r => Math.abs(r - .8) < 1e-6), 'no hue: the level alone, as before');
+  assert.ok(reds(4).every(r => Math.abs(r - 8.8) < 1e-5), 'hue 4: the level in red\'s twos');
+  const fs = shopPoolMaterial({ value: 1 }).fragmentShader;
+  assert.ok(fs.includes('float hue = floor(vPool.r * .5), level = vPool.r - hue * 2.;') && fs.includes('vec3 tint = hue < .5 ? cityPoolColour : cityPoolColour * poolHue(hue);'));
+  assert.equal(POOL_HUES.length, 7);
 });
