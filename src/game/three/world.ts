@@ -2663,6 +2663,7 @@ export class RaceWorld {
     // it afresh at full quality; after a scene preparation (new materials or lamp layout) it warms its levels again.
     if (this.pixelArtActive) (this.frameGovernor ??= createRaceGovernor(this.pixelArt))
       .begin(performance.now(), this.course, this.warmGeneration * 4 + this.warmSpotLayout, this.governorIdle);
+    else this.frameGovernor?.leave();
     // Build a nearby radiance probe from the actual road, shops and sky. One
     // cube face is captured per frame, then roughness-filtered for all nearby
     // car paint and glass before the display-resolution pixel regions form.
