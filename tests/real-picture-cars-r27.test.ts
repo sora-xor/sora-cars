@@ -195,3 +195,14 @@ test('a deep coloured paint keeps its hue at night; black, gunmetal and the pale
   assert.ok(CARS_DEFAULTS.deepLift > 1);
   assert.equal(layerBodyTone(1, { ...CARS_DEFAULTS, deepLift: NaN }).deep, 1);
 });
+
+test('lamp tracks by day keep the streakDay share of their light; at night all of it', async () => {
+  const { realStreakGain } = await import('../src/game/three/tail-streaks');
+  const at = (night: number, streakDay: number) => realStreakGain(night, false, false, { ...CARS_DEFAULTS, streakDay });
+  const d = CARS_DEFAULTS.streakDay;
+  assert.ok(d > 0 && d < 1);
+  assert.ok(Math.abs(at(0, d) / at(0, 1) - d) < 1e-9, 'noon: the share');
+  assert.equal(at(1, d), at(1, 1), 'night: all of it');
+  assert.ok(at(.5, d) / at(.5, 1) > d && at(.5, d) / at(.5, 1) < 1, 'between');
+  assert.ok(Number.isFinite(at(NaN, NaN)));
+});
