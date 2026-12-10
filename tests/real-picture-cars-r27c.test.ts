@@ -302,3 +302,23 @@ test('item 2: in the rain the real picture throws one plume per rear tyre in a r
     assert.ok(puffs.inSpray > 10);
   } finally { setPicture(before); carsOptions.plume = plumeBefore; }
 });
+
+test('item 3: an approaching figure\'s whole-texel size never jumps a level in one step; away from a change it is its level\'s', async () => {
+  const { wholeFigureCells, WHOLE_BLEND } = await import('../src/game/three/period-city/people');
+  const { SPRITE_LADDER_UNITS } = await import('../src/game/three/period-city/street-sprites');
+  const { PeriodPeople } = await import('../src/game/three/period-city/people');
+  assert.equal(new PeriodPeople(undefined, 'ladder.png').wholeTexels, 3);
+  const levels: number[] = [...SPRITE_LADDER_UNITS];
+  let worst2 = 1, worst3 = 1, held = 0;
+  // From 40 m to 4 m a figure grows from about 4 to 40 cells: steps of 0.5% (a frame at racing speed is far more).
+  for (let cells = 3.5; cells < 46; cells *= 1.005) {
+    const a2 = wholeFigureCells(levels, cells, 0, 2), b2 = wholeFigureCells(levels, cells * 1.005, 0, 2);
+    const a3 = wholeFigureCells(levels, cells, 0, 3), b3 = wholeFigureCells(levels, cells * 1.005, 0, 3);
+    worst2 = Math.max(worst2, b2 / a2); worst3 = Math.max(worst3, b3 / a3);
+    if (levels.includes(a3)) held++;
+  }
+  assert.ok(worst2 > 1.3, `whole texels 2 jump by a level (${worst2.toFixed(2)})`);
+  assert.ok(worst3 < 1.06, `blended: at most ${worst3.toFixed(3)} per step`);
+  // Most of the way the figure stands at a level's size exactly (a texel to a cell).
+  assert.ok(WHOLE_BLEND <= .2 && held > 300, `${held} steps at a level's size`);
+});

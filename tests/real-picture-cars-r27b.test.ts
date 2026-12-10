@@ -140,14 +140,14 @@ test('in the real picture a crisp street figure is drawn a texel to an art cell,
     assert.notEqual(material.customProgramCacheKey(), pixelKey);
     assert.equal(shader.uniforms.spriteWhole!.value, 0);
     const snap = () => (shader.uniforms.spriteLook!.value as THREE.Vector4).z;
-    assert.equal(draw(), 2); assert.equal(snap(), 1); assert.equal(shader.uniforms.spriteWhole!.value, 2);
-    people.wholeTexels = 0; assert.equal(draw(), 0); assert.equal(snap(), 0); people.wholeTexels = 2;
+    assert.equal(draw(), 3); assert.equal(snap(), 1); assert.equal(shader.uniforms.spriteWhole!.value, 3);
+    people.wholeTexels = 0; assert.equal(draw(), 0); assert.equal(snap(), 0); people.wholeTexels = 3;
     setPicture('pixel'); assert.equal(draw(), 0); assert.equal(snap(), 0);
     setPicture('clean'); assert.equal(draw(), 0);
   } finally { setPicture(before); }
   // The figure scaled to its ladder level's cell height in art cells (after that level is chosen), its foot set on the grid.
   const v = shader.vertexShader, level = v.indexOf('vec4 at = spriteLevels[level];');
-  const scale = v.indexOf('if (spriteWhole > 1.5 && spriteLook.x > .5 && spriteArt.x > 0. && cells > 0.) transformed *= at.w / cells;');
+  const scale = v.indexOf('transformed *= wholeSize / cells;');
   assert.ok(level > 0 && scale > level);
   assert.ok(v.includes('if (spriteLook.z > .5 && spriteArt.x > 0. && spriteFoot.w > 0.) {'));
 });
