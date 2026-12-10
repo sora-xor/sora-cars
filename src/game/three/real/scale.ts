@@ -89,7 +89,7 @@ export function createScaleController(options: Partial<ScaleOptions> = {}): Scal
  * 27), then the world's linear scale (of the ~1080p-capped world), then fewer reflection steps, and last the reflections
  * off (the materials then keep their environment specular). Rung 0 is the full frame. Round 27 (CARS): the parked cars'
  * own car-layer pass goes with the occlusion (`parked: false`, parked-spots.ts setParkedRung): a second pixel-art pass,
- * about 1 ms of frame at Kanda by night.
+ * about 9 ms of GPU frame at Kanda by night (a pixel-art pass's render costs about the same whatever it draws).
  */
 export interface QualityRung { readonly scale: number; readonly ssrSteps: number; readonly ao: boolean; readonly pockets?: false; readonly parked?: false }
 

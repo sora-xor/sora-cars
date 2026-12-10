@@ -257,8 +257,10 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   depth. No lamps lit, no streaks, spray or motion blur. Race slots are never lent any more, so a racer
   is never drawn smooth in the world pass and never wears a parked car's paint. The cabin-glass rule in layerFeature is
   off for parked cars (`layerCabinGlass` 0): a van's dark side panel stays body. Quality ladder: rung 1 and lower drop
-  the parked pass with the occlusion (`parked: false` in real/scale.ts; it costs about 0.8 ms at the hero, over the
-  0.3 ms line). The old pictures draw no parked cars.
+  the parked pass with the occlusion (`parked: false` in real/scale.ts). Cost: about 9 ms of GPU frame at the hero
+  (perf tool, still camera: 16.5 ms off, 25 ms on). Nearly all of it is the second pass's render, which costs about as
+  much as the race pass whatever it draws; the merge in the race export costs nothing measurable. An earlier
+  wall-clock probe gave 0.8 ms and was wrong. The old pictures draw no parked cars.
 - **Bodies** (real/parked-bodies.ts): kei truck with a drop-side bed, delivery van (a wagon with three side windows a
   side and a rubbing strip), scooter / cub, besides the taxi, saloon, hatch, kei and coupe (the race bodies repainted).
   Work paints for the trucks and vans, five scooter paints.
