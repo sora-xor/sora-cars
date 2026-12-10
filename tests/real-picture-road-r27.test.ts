@@ -199,3 +199,34 @@ test('the Second Irohazaka is painted one way uphill in the real picture: two la
   const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
   assert.ok(world.includes("setRealRoadCrossings(this.periodCity.active ? this.periodCity.zebraCrossings() : [], typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id);"));
 });
+
+test('shopping streets take a pale pipe rail in the real picture, posts every 2.5 m; open roads keep the W-beam', async () => {
+  const { pedestrianRail, PedestrianRails } = await import('../src/game/three/infrastructure');
+  for (const district of ['kanda', 'town', 'nikko', 'onsen', 'residential', 'office', 'government']) assert.equal(pedestrianRail(district), true, district);
+  for (const district of ['forest', 'park', 'moat', 'harbour', 'rural', undefined]) assert.equal(pedestrianRail(district), false, String(district));
+  let finished = 0;
+  const rails = new PedestrianRails(4, () => { finished++; });
+  assert.equal(finished, 1, 'the world\'s lighting decorators, once');
+  assert.ok(rails.material.customProgramCacheKey().endsWith(':sora-real-rail-paint-v1'), 'painted, not zinc');
+  assert.equal(rails.rails.visible, false, 'nothing until a frame adds runs');
+  rails.begin();
+  for (let i = 0; i < 3; i++) rails.add(new THREE.Vector3(0, .7, -5 * i), new THREE.Vector3(0, .7, -5 * i - 5), 0);
+  rails.end();
+  assert.equal(rails.rails.count, 3); assert.equal(rails.posts.count, 6);
+  // A run's rail spans it; its posts stand on the ground at its start and halfway, their caps at the top pipe.
+  const m = new THREE.Matrix4(), at = new THREE.Vector3();
+  rails.posts.getMatrixAt(1, m); at.setFromMatrixPosition(m);
+  assert.ok(Math.abs(at.z + 2.5) < 1e-6 && Math.abs(at.y - .43) < 1e-6, `post at ${at.toArray()}`);
+  rails.rails.getMatrixAt(0, m); const scale = new THREE.Vector3(); m.decompose(at, new THREE.Quaternion(), scale);
+  assert.ok(Math.abs(scale.z - 5) < 1e-6 && Math.abs(at.z + 2.5) < 1e-6);
+  // Never more than its capacity; an empty frame hides it (a Settings switch to pixel adds none).
+  rails.begin();
+  for (let i = 0; i < 9; i++) rails.add(new THREE.Vector3(0, .7, -5 * i), new THREE.Vector3(0, .7, -5 * i - 5), 0);
+  rails.end();
+  assert.equal(rails.rails.count, 4); assert.equal(rails.posts.count, 8);
+  rails.begin(); rails.end();
+  assert.equal(rails.rails.visible, false); assert.equal(rails.posts.visible, false);
+  // The world puts a run there only in the real picture, on a pipe-rail district, in place of that run's W-beam.
+  const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.ok(world.includes('if (this.roadReal && pedestrianRail(this.periodDistrictAt?.(p, side as -1 | 1))) {'));
+});
