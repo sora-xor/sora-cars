@@ -69,6 +69,28 @@ test('second pass: the static map\'s signature counts only what reaches the ligh
   assert.notEqual(signature(s.casters, s.scene, s.light), stepped, 'now inside the stepped box');
 });
 
+test('second pass: an unchanged frame re-judges no caster (four numbers read a caster, no instance walked)', () => {
+  const s = street(), signature = createBoxedSignature();
+  const base = signature(s.casters, s.scene, s.light);
+  const native = THREE.Matrix4.prototype.multiplyMatrices, nativeApply = THREE.Vector3.prototype.applyMatrix4;
+  let multiplies = 0, applies = 0;
+  THREE.Matrix4.prototype.multiplyMatrices = function (a, b) { multiplies++; return native.call(this, a, b); };
+  THREE.Vector3.prototype.applyMatrix4 = function (m) { applies++; return nativeApply.call(this, m); };
+  try {
+    for (let i = 0; i < 3; i++) assert.equal(signature(s.casters, s.scene, s.light), base);
+    assert.equal(multiplies, 0, 'no batch instance re-walked');
+    assert.equal(applies, 0, 'no caster re-placed in the box');
+    s.fill(-13);
+    signature(s.casters, s.scene, s.light);
+    assert.ok(multiplies > 0, 'a rewritten batch is walked again');
+  } finally {
+    THREE.Matrix4.prototype.multiplyMatrices = native; THREE.Vector3.prototype.applyMatrix4 = nativeApply;
+  }
+  const source = readFileSync(new URL('../src/game/three/real/shadows.ts', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('export function createBoxedSignature'), source.indexOf('export function staticShadowFrames'));
+  assert.ok(!/\.some\(|for \(const k of \[/.test(body), 'no closure or array made per frame');
+});
+
 test('second pass: the real pass judges its static map by the boxed signature', () => {
   const pass = readFileSync(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
   assert.ok(pass.includes('boxedSignature = createBoxedSignature()'));
