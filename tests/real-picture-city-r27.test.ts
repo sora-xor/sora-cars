@@ -216,3 +216,14 @@ test('a real shop\'s pavement pool carries its trade\'s light colour; every othe
   assert.ok(fs.includes('float hue = floor(vPool.r * .5), level = vPool.r - hue * 2.;') && fs.includes('vec3 tint = hue < .5 ? cityPoolColour : cityPoolColour * poolHue(hue);'));
   assert.equal(POOL_HUES.length, 7);
 });
+
+test('the glass office over shops sets its glowing drink machines out where the start\'s camera sees them, not at the corner', () => {
+  const block = layout(true).lots.find(lot => lot.style === 'glass-shops')!;
+  const geometries = build({ ...block, x: 0, z: 0, yaw: 0, base: 0, rise: 0 });
+  // The machines' bodies: 1 m wide, 1.83 m tall metal boxes standing on the pavement (z < 0).
+  const metal = geometries.get('metal')!, position = metal.getAttribute('position');
+  const tops: number[] = [];
+  for (let i = 0; i < position.count; i++) if (Math.abs(position.getZ(i) + .77) < .01 && position.getY(i) > 1.7 && position.getY(i) < 2.1) tops.push(position.getX(i));
+  assert.ok(tops.length >= 4, `${tops.length} machine corners`);
+  for (const x of tops) assert.ok(Math.abs(x) < block.width / 2 - 5, `a machine ${Math.abs(x).toFixed(1)} m from the middle of a ${block.width.toFixed(1)} m front`);
+});

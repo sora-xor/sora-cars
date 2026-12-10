@@ -1615,7 +1615,7 @@ function glassOffice(x: Context): void {
     if (boutique) {
       bicycle(b, end - toward * 2.2, -.45, new THREE.Color('#2a2a2e'));
       b.colour.set('#8a8c88'); b.box('metal', end - toward * 3.4 - .3, end - toward * 3.4 + .3, 0, 1.25, -.4, -.05, 'b');
-    } else realMachines(x, end - toward * 1.6, 2);
+    } else realMachines(x, end - toward * 7.4, 2);
   }
   // The company's name across the top, the roof's plant and tank, and red aviation lights on the corners.
   b.print = printSlice(signPrint('board', pickSign(b.signs, 'board', random)), .45, 1); b.colour.set('#ffffff');
