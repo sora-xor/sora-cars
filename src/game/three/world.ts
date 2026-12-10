@@ -2675,6 +2675,8 @@ export class RaceWorld {
     // The real picture's quality ladder times the frame's GPU work from here (probe, sky, world, cars, post), after its
     // CPU work above (round 26 review 2 #12: begun before it, the GPU's wait for that work counted as frame time).
     if (isRealPicture()) this.real.beginFrame();
+    // Round 27 (light, Codex review 3 #16): the sky's GPU work (a rebuild's cubes and filter) inside the timed frame.
+    if (isRealPicture()) this.realRig?.drawSky(this.scene);
     // The batch's source trees draw nothing in any pass: out of the probe's, the shadow map's and the beauty pass's
     // scene walks until the frame is drawn (TreeBatch.hideSources), and back even if a step throws.
     let skyCells = false;
