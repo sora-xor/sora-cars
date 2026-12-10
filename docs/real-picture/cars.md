@@ -332,6 +332,86 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   already holds the mock-up's two saloons. Cars that register at game scale need set-back forecourts (CITY) or lay-bys
   (ROAD).
 
+## Round 27, fifth pass (output/r27/cars/pass5)
+
+- **What the parked cars cost.** Each shown car drew its 11 to 20 meshes in every pass that saw it: the race pass, the
+  sun's shadow map and the reflection probe's face. Each draw is about five GL calls plus three's own work (setProgram,
+  projectObject, the matrix uploads). That cost CPU on the main thread, which is what bounds this machine's frame. The
+  shadow map and the probe drew every shown car, also those behind the camera or long passed.
+- **One draw per material for all of them** (parked-cars.ts). At the course's start the parts of every kind it parks are
+  grouped by material (program, maps, settings, side). Each group is merged per kind into one `THREE.BatchedMesh` with a
+  slot for each of the six cars: ten batches at Nara, Tokyo and Aizu (all eight kinds). A car's paint and lower tone
+  are its slot's colour; the night glow multiplies the emissive by that colour (`|sora-parked-glow-v1`). Parts with their
+  own roughness or metalness read them from a small finishes texture. Double-sided opaque parts are merged as both faces,
+  one-sided. Matrices are set once when a car arrives; the batches and stand-ins keep them (`matrixAutoUpdate` false).
+  An opaque batch skips three's per-pass instance cull, sort and draw-list upload (`perObjectFrustumCulled` and
+  `sortObjects` false): its shown cars are already only those in view. The glass batches still sort by distance.
+- **Stand-ins in the slots.** `parkedCars.objects` hold each shown car's stand-in: its frame, its tyre contacts (for the
+  contact shadow) and two boxes (body and glass) that the car layer measures to mark the car's cells. They draw nothing.
+  Only the slots' stand-ins are in the scene, so the frame's matrix walk visits at most six of them and the batches.
+  `parkedCars.drawn` holds the batches. The race pass draws it once as scenery; the world pass never draws it.
+- **None drawn when none is in view.** The car layer keeps each frame's view (`parkedCars.view`). The next frame shows
+  only the cars whose bounding sphere, widened by `PARKED_VIEW_MARGIN` (6 m), is in it. The margin covers a low sun's
+  shadow, a car's image in a race car's paint, and the camera's turn in one frame. With none in view the batches are
+  hidden, so the shadow map, the probe and the race pass draw nothing for them. `parked` 0 now draws none anywhere:
+  before, the shadow map and the probe still drew them.
+- **The old pictures make nothing more.** The batches' group and the stand-ins' two materials are made with the first
+  batches, not at load: each three object made takes four of Math.random's numbers for its uuid, and the pixel and clean
+  pictures (no parked car) should draw from the same numbers as before. A course with parked cars makes them at its
+  start. Captures of the pixel and clean pictures at Nara and Tokyo night (`old/`) differ between before and after by no
+  more than two captures of the old code do (pixel: 0-1914 px at Nara, 347-8941 at Tokyo, on lit signs and a race
+  car's highlight; clean: 2-4% of pixels, up to 152 levels between two of the old code, 16-18 between before and after
+  taken one after the other). The switch proof at Tokyo passes (`switch/`).
+- **Program order.** The batches are made so that those compiling to one program follow each other in three's
+  material-id sort (`batchOrder`): at Nara the two body batches and the two plate batches draw together, five program
+  switches a pass instead of seven.
+- **Draws and GL calls** (deterministic; the parked cars as shipped minus none placed). Draws in the frame that ends a
+  block (`renderer.info`), before -> after: Nara standing +55 -> +8, moving +108 -> 0 (its cars shown but out of view:
+  the old code still drew them in the shadow map and the probe); Tokyo dawn 1:0.3 +65 -> +8 and +56 -> +8; Aizu +62 ->
+  +8 and +83 -> +9; the hero (Tokyo night rain 0:0.9) +110 -> +9 and +92 -> +9. GL calls a frame moving through the
+  first 40-50 m: Nara 405 -> 261, dawn 599 -> 271, Aizu 660 -> 332, the hero 911 -> 318. What is left is the batches'
+  own setup: each batch draw binds its matrix, order and colour textures and, on a program switch, the lights' uniforms
+  (about 30 calls a draw against 8 for a part that shared its neighbour's program). In view at Nara the layer draws 7
+  batches a frame, the probe 1.9 and the sun's shadow 0.4; at the hero 9 and 2.5.
+- **Unthrottled frame time** (`timing/final2.txt`: frames back to back, ABBA on one page, 3 blocks each; ms saved by
+  placing no parked car; load average at the start of each run). These swing 1-3 ms between blocks of one state, so
+  they do not show whether the 0.3 ms target is met; the draws and GL calls above are what the change is judged by.
+
+  | scene | load | before standing | before moving | after standing | after moving |
+  |---|---|---|---|---|---|
+  | Nara 0:0.5 | 220 / 209 | 0.36 | 2.87 | 1.30 | 2.17 |
+  | Tokyo dawn 1:0.3 | 206 / 180 | 1.77 | 1.84 | 0.53 | 0.18 |
+  | Aizu 0:0.45 | 185 / 144 | -0.42 | 1.45 | -3.01 | 0.39 |
+  | hero 0:0.9 rain | 115 / 117 | 2.68 | -2.39 | 0.20 | -0.28 |
+
+  The car layer's own render time for the parked cars fell in those runs from 1.3-1.7 ms to 0.4-0.7 ms or less at
+  Aizu, the hero and dawn. At Nara moving it stayed about 0.5 ms there; a later profile there gave 0.15 ms for the
+  layer, 0.53 ms of frame, and no parked-car function above the noise (`timing/prof-nara-after.txt`, load 305).
+- **FRAME's question.** The scene census walks the parked cars only within its shared step, now at most six stand-ins
+  of three objects each plus the batches' group (before: about 320 meshes). They are not static shadow casters, so the
+  static-shadow signature and `sphereIn` never see them. Nothing of theirs updates a matrix in a frame.
+- **Why Nara cost four times the hero.** Not the number of cars: Nara plans 172 spots and shows 0.8 cars on average
+  over the 240 m from 0:0.5 (4 at most; none in view on 89 of 121 steps), the hero 147 spots and 6 shown, 5.3 in view.
+  Before this pass the hero's parked cars made more GL calls a frame than Nara's (911 against 405). Nara's drive starts
+  with 3-4 cars beside the camera and passes them, so they leave the view while still shown: the old code drew them in
+  the shadow map and the probe all the same. Under the load other agents made (load average 60-1000 through this
+  pass) the wall times swing 1-3 ms between rounds, so I could not confirm the 4x itself (`timing/`).
+- **Plume.** At the hero moving in rain, the driving effects' whole update is 0.012 ms a frame with the plume on and
+  off; its sprites add no draw (one instanced draw holds every puff). The frame medians, 9.84 on and 9.86 ms off, are
+  inside the blocks' 8.3-11.4 ms spread (ABBA, 6 blocks of 120 frames each, load 112-119; `timing/plume.txt`). Nothing
+  to cut.
+- **Look unchanged at game scale.** Before and after differ in under 0.04% of pixels at Nara, Tokyo night and Aizu, and
+  0.5% at Kyoto, nearly all by 1 to 15 levels. 3 to 27 pixels a scene differ by more: single cells on a parked body, or
+  a race car's paint where a parked car behind the camera no longer reflects, a step of the palette each. Two captures
+  of the old code agree exactly at Nara and within 5 levels at Kyoto and Aizu. Tokyo's dawn moves its light over the
+  whole frame between two captures of the same code (13-35% of pixels), so it says nothing either way there (`ident/`,
+  `sheet-identity-game-scale.png`, zoomed `sheet-identity-zoom.png`).
+- **Left.** 7-9 batch draws a frame where cars are in view, each about 30 GL calls. Next, in order of what they would
+  save: merge each cast/no-cast pair of batches (a no-cast part would then cast: a small shadow change); leave the
+  parked cars out of the probe (their images in the race cars' paint would go); one program for the opaque parts. The
+  cull uses the previous frame's view, so after a camera cut a car can be missing for one frame. The 0.3 ms target
+  needs a quiet machine to confirm.
+
 ## Options (`window.__soraReal.configure('cars', {...})`)
 
 See `CARS_DEFAULTS` in car-layer.ts: gridRows, supersample, msaa, lodCells, snap, reuseMatrices, ownScene, lampTail,
