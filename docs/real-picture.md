@@ -119,7 +119,8 @@ Against the target photograph (night rain, Tokyo):
 Daylight:
 
 - It reads as a good game picture, not yet as a photograph. There is no ambient occlusion: the screen-space pass cost
-  2.4–3.0 ms at any resolution against a 0.4 ms budget and was dropped (kept on `claude/r26-pipeline-ao-attempt`).
+  2.4–3.0 ms at any resolution against a 0.4 ms budget and was dropped. The experiment is archived at
+  `refs/archive/r26-pipeline-ao-attempt`.
 - Sun shadows cost 0.7–0.9 ms against a 0.3 ms target; a car shadow level of detail would cut about half.
 - Tree crowns' shadows keep the last step's levels and wind pose between redraws of the static shadow map.
 - The street canyon's sky share ignores eaves, canopies, crowns and side streets.
@@ -156,5 +157,5 @@ ones are fixed with tests that failed first. Left:
   left because a change would alter their programs.
 
 Owner decisions: whether `real` becomes the default picture (it is opt-in; `pixel` stays the default), glass-walled
-offices and a boutique on the Shibuya lots, parked cars in the real picture, the umbrella crowd's density, the car
-cell size (470 rows; the critic suggested 360), and deleting the unused `public/assets/r26/city/shops-v1.webp`.
+offices and a boutique on the Shibuya lots, parked cars in the real picture, the umbrella crowd's density, and the car
+cell size (470 rows; the critic suggested 360).

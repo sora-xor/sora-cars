@@ -6936,9 +6936,9 @@ Checks: the type check passes. The unit suite passes 1258 of 1259 on the round's
 
 Merged into master on December 8 at the owner's word. Not pushed. Making `real` the default picture waits for the owner.
 
-### After the merge: Codex's review and critique, fixed on the branch
+### After the merge: fixes from Codex's review and critique
 
-Codex's review of the merged round (`output/r26/codex/review3/answer.md`) and its critique of the final frames (`output/r26/codex/critique3/answer.md`) went to five Opus 5.5 (xhigh) agents, one per area: the frame, the cars, the world's lifecycle, the look, and the rest. Their work is merged on `claude/r26-integrate`. It is not in master.
+Codex's review of the merged round (`output/r26/codex/review3/answer.md`) and its critique of the final frames (`output/r26/codex/critique3/answer.md`) went to five Opus 5.5 (xhigh) agents, one per area: the frame, the cars, the world's lifecycle, the look, and the rest. Their fixes are merged into `master`.
 
 - **Review:** all 7 medium findings and 12 of the 14 low ones are fixed, each with a test that fails before its fix. Left are #8 (the governor, the December 7 work) and the sky half of #16. What the agents found and did not fix is in the doc's known gaps.
 - **Look:** six small changes from the critique, each adopted on a before/after sheet (`output/r26/fix/look/`). Soaked lane paint no longer glows, street people take a third of the night lift, wide lamp halos lose energy with their width, the Tokyo verge has no shrubs, the lamp lens follows the lamps' brightness, and the Irohazaka roadside wall is built only where the ground holds it.

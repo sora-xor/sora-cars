@@ -1,5 +1,5 @@
 // Build the real picture's city atlases (round 26, CITY; src/game/three/real/city.ts):
-//  - public/assets/r26/city/shops-v1.webp: photographic shop interiors, tile for tile in the order of the pixel
+//  - public/assets/r26/city/shops-v2.webp: photographic shop interiors, tile for tile in the order of the pixel
 //    picture's shop fronts (SHOP_TILES; same SHOP_TILE_GRID, so every print rectangle the city builds holds), from the
 //    generated sheets art/r26-city/r26-shops-{a..h}-v1.png. A sheet not generated yet takes `FALLBACK`'s tiles.
 //  - public/assets/r26/city/rooms-v1.webp: the back walls of the rooms behind the windows, a clean 4 x 4 grid (cells of
@@ -7,8 +7,8 @@
 //  - public/assets/r26/city/mannequins-v1.webp: the boutique's dressed mannequins as cut-outs with alpha, one row of
 //    MANNEQUINS.cells cells (feet on the cell's bottom edge, the figure's full height filling it), from
 //    art/r26-city/r26-mannequins-v1.png (four figures on a transparent ground).
-// shops-v2 is shops-v1 with sheet f (the harbour sheds) generated; v1 stays as it was (new files only).
-// Prompts and sources: docs/art-prompts/r26-city.json. New files only: no earlier atlas is touched.
+// shops-v2 includes sheet f (the harbour sheds), which was missing from the earlier atlas.
+// Prompts and sources: docs/art-prompts/r26-city.json.
 //
 // usage: npx tsx scripts/build-r26-city.ts [directory for the lossless PNGs]   (needs cwebp on the PATH)
 import { execFileSync } from 'node:child_process';

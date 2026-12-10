@@ -190,7 +190,7 @@ depth-aware blur, read a frame late through reprojection) cost 2.4-3.0 ms GPU at
 [1.06, 3.00], tokyo:1:0.9 2.99 [0.93, 3.40], paired, null within +-0.3) against a 0.4 ms budget. The materials'
 lookups were free (passes drawn, lookups off: -0.24 / -0.23 ms); moving the three passes to the end of the frame still
 cost 2.59 ms, and an eighth of the rows saved nothing: a fixed cost of the passes on ANGLE Metal, not shading. Dropped.
-The attempt: branch `claude/r26-pipeline-ao-attempt` (951a7baf) and `output/r26/pipeline/ao-dropped/` (v2 patch:
+The attempt is in `refs/archive/r26-pipeline-ao-attempt` (951a7baf) and `output/r26/pipeline/ao-dropped/` (v2 patch:
 per-vertex reprojection, early fetch, ping-pong outputs, alpha-cut materials excluded, picture-conditional compile).
 
 ## Measuring
