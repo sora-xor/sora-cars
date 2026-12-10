@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type CityMeshBuilder, type CityMaterialKey, type Vec3, type WallSpill, HALL_PLAIN, WALL_PATTERN, wallSpillReach, WINDOW_KIND } from './geometry';
+import { type CityMeshBuilder, type CityMaterialKey, type RealWallPaint, type Vec3, type WallSpill, HALL_PLAIN, REAL_CLOTH_PATTERN, WALL_PATTERN, wallSpillReach, WINDOW_KIND } from './geometry';
 import { hashInts, seeded, type PeriodDistrict, type PeriodLot, type PeriodTypology } from './layout';
 import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, rooftopNeon, verticalNeon, vneonFor, windowNeon } from './nightlife';
 import { boxIndex, COMMON_VERTICAL_SIGNS, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_COUNTS, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
@@ -248,6 +248,152 @@ const realFlush = () => isRealPicture() && realCity.reveals > 0;
 const realShoji = () => isRealPicture() && realCity.shoji > 0;
 /** Round 27 (second pass), the real picture: more of the period's wall kit (air conditioners; realCity.wallKit; build time). */
 const realWallKit = () => isRealPicture() && realCity.wallKit > 0;
+/** Round 27 (third pass), the real picture: the street's kit on more of the city: fire stairs, roof kit, laundry and
+ * futons, signs (realCity.streetKit; build time). Every piece from the lot's own hashes: its streams are as before. */
+const realStreetKit = () => isRealPicture() && realCity.streetKit > 0;
+/** Round 27 (third pass), the real picture: a doorway's noren marked as cloth (geometry.ts REAL_CLOTH_PATTERN), to glow with
+ * the shop's light through it toward night (real/city.ts, realCity.eaveWash); else the finish as before. */
+const norenCloth = (pattern: number) => realStreetKit() ? REAL_CLOTH_PATTERN : pattern;
+
+/**
+ * Round 27 (CITY, third pass), the real picture: a 1986 street's palette. Each block of flats, offices, tenant buildings,
+ * shop-houses and houses takes a paint by its lot's hash (none of its draws): sprayed stucco in cream, ochre, pale green
+ * or faded pink, small square tile in brown or olive, cream 二丁掛け tile, exposed concrete with its form-tie holes, or the
+ * grey-white it was built in. The paint takes a pale, greyish wall's colour (its reveals, sills and trims in step, each
+ * at its own brightness) and its finish over stucco, tile or concrete; the flanks (the faces a street seen along it
+ * shows most of a block) most of its colour. Coloured cladding, brick, timber, metal, signs and shopfronts keep their own.
+ */
+const REAL_PAINTS: readonly { readonly share: number; readonly colour: string | null; readonly pattern: number }[] = [
+  { share: 8, colour: null, pattern: WALL_PATTERN.plain },
+  { share: 14, colour: '#dbbf98', pattern: WALL_PATTERN.plain },
+  { share: 13, colour: '#c98d5e', pattern: WALL_PATTERN.plain },
+  { share: 12, colour: '#7a5646', pattern: WALL_PATTERN.mosaic },
+  { share: 8, colour: '#8c8963', pattern: WALL_PATTERN.mosaic },
+  { share: 9, colour: '#d4b894', pattern: WALL_PATTERN.tile },
+  { share: 9, colour: '#a3b896', pattern: WALL_PATTERN.plain },
+  { share: 12, colour: '#d6a08f', pattern: WALL_PATTERN.plain },
+  { share: 10, colour: '#a39f95', pattern: WALL_PATTERN.panels },
+  { share: 5, colour: '#a8b6bc', pattern: WALL_PATTERN.plain },
+];
+/** The linear luminance of a pale wall (TILE_LIGHT's #e4dccb): a wall this bright takes the paint's own colour. */
+const REAL_PAINT_WHITE = .7;
+/** A paint's colour this much further from its grey (linear): under the day's blue sky light the paints as picked read
+ * as greys a shade warmer than before (the 1986 street's cream, ochre and pink read at about their swatches with it). */
+const REAL_PAINT_CHROMA = 1.3;
+const PAINTED_TYPOLOGIES: ReadonlySet<PeriodTypology> = new Set(['shophouse', 'zakkyo', 'office', 'mansion', 'house', 'hotel']);
+class RealPaint implements RealWallPaint {
+  private readonly r: number; private readonly g: number; private readonly b: number;
+  constructor(colour: THREE.Color, private readonly pattern: number, private readonly strength: number) {
+    const y = .2126 * colour.r + .7152 * colour.g + .0722 * colour.b, more = (c: number) => Math.max(0, y + (c - y) * REAL_PAINT_CHROMA);
+    this.r = more(colour.r); this.g = more(colour.g); this.b = more(colour.b);
+  }
+  wall(r: number, g: number, b: number, pattern: number, front: boolean, out: number[]): number {
+    const y = .2126 * r + .7152 * g + .0722 * b, hi = Math.max(r, g, b), lo = Math.min(r, g, b);
+    if (y < .2 || hi <= 0 || (hi - lo) / hi > .3) { out[0] = r; out[1] = g; out[2] = b; return pattern; }
+    const k = front ? this.strength : this.strength * .75, scale = y / REAL_PAINT_WHITE;
+    out[0] = Math.min(1, r + (this.r * scale - r) * k); out[1] = Math.min(1, g + (this.g * scale - g) * k); out[2] = Math.min(1, b + (this.b * scale - b) * k);
+    return REPAINTED_FINISHES.has(pattern) ? this.pattern : pattern;
+  }
+}
+/** The finishes a paint replaces with its own (stucco, tile, mosaic, concrete); brick, boards and metal keep theirs. */
+const REPAINTED_FINISHES: ReadonlySet<number> = new Set([WALL_PATTERN.plain, WALL_PATTERN.tile, WALL_PATTERN.mosaic, WALL_PATTERN.panels]);
+/** Round 27 (third pass): the lot's paint in the real picture (realCity.palette; build time), or null (as built). */
+export function realPaint(lot: PeriodLot): RealWallPaint | null {
+  if (!isRealPicture() || realCity.palette <= 0 || lot.style || !PAINTED_TYPOLOGIES.has(lot.typology)) return null;
+  let pick = (hashInts(lot.seed, 27, 307) >>> 0) % 100;
+  for (const paint of REAL_PAINTS) {
+    if (pick < paint.share) return paint.colour ? new RealPaint(new THREE.Color(paint.colour), paint.pattern, Math.min(1, realCity.palette)) : null;
+    pick -= paint.share;
+  }
+  return null;
+}
+
+const FIRE_STAIRS: ReadonlySet<PeriodTypology> = new Set(['mansion', 'zakkyo', 'office', 'hotel']);
+const STAIR_STEEL = ['#5d6a62', '#7b4334', '#c9c4b4', '#4f5a66', '#8a8e86'];
+/**
+ * Round 27 (third pass), the real picture: a steel fire stair (外階段) down the flank toward oncoming traffic of nearly
+ * half the flats, tenant buildings and offices of the first three rows: a landing at every floor with its rail and posts,
+ * a flight between them (stringer and handrail), zigzagging down to the ground.
+ */
+function realFireStair(x: Context, w: number, d: number, h: number): void {
+  const { b, lot, toward } = x;
+  if (!realStreetKit() || lot.row > 3 || h < 9 || d < 7 || !FIRE_STAIRS.has(lot.typology) || (hashInts(lot.seed, 27, 313) >>> 0) % 100 >= 45) return;
+  const own = seeded(hashInts(lot.seed, 27, 317)), s = toward, px = s * w / 2, against = s > 0 ? 'l' : 'r';
+  const storeys = Math.max(2, lot.storeys), floor = h / storeys, zc = Math.min(d - 1.7, d * (.45 + own() * .25)), z0 = zc - 1.4, z1 = zc + 1.4;
+  const at = (k: number) => px + s * k, lo = (a: number, c: number) => Math.min(at(a), at(c)), hi = (a: number, c: number) => Math.max(at(a), at(c));
+  const paint = b.paint; b.paint = null;
+  b.colour.set(STAIR_STEEL[Math.floor(own() * STAIR_STEEL.length)]!);
+  for (let k = 1; k < storeys; k++) {
+    const y = k * floor;
+    b.box('metal', lo(0, 1.3), hi(0, 1.3), y - .1, y, z0, z1, against);
+    b.box('metal', lo(1.25, 1.3), hi(1.25, 1.3), y + .95, y + 1, z0, z1, against);
+    for (const z of [z0, z1]) b.box('metal', lo(1.24, 1.3), hi(1.24, 1.3), y, y + .95, z - .03, z + .03, against);
+    // The flight up to this landing from the one below, its outer stringer and handrail.
+    const za = k % 2 ? z0 + .25 : z1 - .25, zb = k % 2 ? z1 - .25 : z0 + .25, xs = at(1.31), y0 = y - floor;
+    for (const [lift, depth] of [[0, .3], [.9, .05]] as const)
+      b.face('metal', [[xs, y0 + lift, za], [xs, y0 + lift + depth, za], [xs, y + lift + depth, zb], [xs, y + lift, zb]], [s, 0, 0]);
+  }
+  b.paint = paint;
+}
+
+/**
+ * Round 27 (third pass), the real picture: the far rows' roofs take aerials too, and a third of the commercial roofs
+ * with no billboard a steel sign frame (屋上看板) with its board toward the street.
+ */
+const SIGN_FRAMES: ReadonlySet<PeriodTypology> = new Set(['zakkyo', 'office', 'hotel', 'shophouse', 'mansion']);
+function realRoofKit(x: Context, w: number, d: number, h: number, billboard: boolean): void {
+  const { b, lot, detail } = x;
+  if (!realStreetKit()) return;
+  const own = seeded(hashInts(lot.seed, 27, 331));
+  b.colour.set('#2e2e32');
+  if (!detail && own() < .7) for (let i = 0, n = 1 + Math.floor(own() * 2); i < n; i++) {
+    const ax = (own() - .5) * (w - 1), az = d * (.3 + own() * .6), tall = 2 + own() * 2.5;
+    b.box('metal', ax - .04, ax + .04, h, h + tall, az - .04, az + .04);
+    for (let k = 0; k < 2; k++) b.box('metal', ax - .55 + k * .15, ax + .55 - k * .15, h + tall - .3 - k * .4, h + tall - .25 - k * .4, az - .03, az + .03);
+  }
+  if (billboard || !SIGN_FRAMES.has(lot.typology) || h < 8 || w < 5 || lot.row > 3 || own() >= .35) return;
+  const bw = Math.min(w * .7, 8), bh = Math.max(1.3, bw / 2.8), lift = .9 + own() * .6, z = Math.min(1.6, d * .2);
+  for (const px of [-bw / 2 + .3, 0, bw / 2 - .3]) b.box('metal', px - .06, px + .06, h, h + lift + bh, z + .05, z + .17);
+  b.box('metal', -bw / 2, bw / 2, h + lift - .1, h + lift, z + .03, z + .19);
+  b.box('metal', -bw / 2 + .3, bw / 2 - .3, h + .5, h + .56, z + .08, z + .14);
+  b.print = signPrint('board', pickSign(b.signs, 'board', own)); b.colour.set('#ffffff');
+  b.front('sign', -bw / 2 + .05, bw / 2 - .05, h + lift, h + lift + bh, z);
+}
+
+const FUTONS = ['#f2ece0', '#e8c8c0', '#c8d4e8', '#f0e0b0', '#d8e8d0', '#e0a890'];
+/** Round 27 (third pass), the real picture: a flat's balcony airing a futon over its front, or its wash on a pole. */
+function realBalcony(x: Context, ux0: number, ux1: number, dx: number, y0: number, depth: number, floor: number, unit: number): void {
+  if (!realStreetKit()) return;
+  const { b, lot, detail } = x, hash = (hashInts(lot.seed, floor, unit, 347) >>> 0) % 100;
+  const paint = b.paint; b.paint = null;
+  if (hash < (detail ? 16 : 10)) {
+    b.colour.set(FUTONS[(hash * 7 + unit) % FUTONS.length]!);
+    const fx = dx + .2 + (hash % 3) * .3;
+    b.box('metal', fx, Math.min(fx + 1.5, ux1 - .2), y0 + .42, y0 + 1.12, -depth - .1, -depth - .02, 'k');
+  } else if (detail && hash < 50) {
+    b.colour.set('#b8b8b4'); b.box('metal', ux0 + .3, ux1 - .3, y0 + 2, y0 + 2.03, -depth * .55 - .015, -depth * .55 + .015);
+    const n = 3 + hash % 4;
+    for (let i = 0; i < n; i++) {
+      const cx = ux0 + .5 + (ux1 - ux0 - 1) * (i + .5) / n, cw = .28 + ((hash >> i) % 3) * .1, ch = .45 + ((hash + i) % 3) * .15;
+      b.colour.set(LAUNDRY[(hash + i * 3) % LAUNDRY.length]!); b.front('metal', cx - cw / 2, cx + cw / 2, y0 + 2 - ch, y0 + 1.98, -depth * .55);
+    }
+  }
+  b.paint = paint;
+}
+
+/** Round 27 (third pass), the real picture: a town house's period signs: a lit box sign (行灯) by the door and a board
+ * standing on the pent roof (屋根看板), from the street's own fascia names. */
+function realTownSigns(x: Context, w: number, ground: number): void {
+  if (!realStreetKit() || !x.detail) return;
+  const own = seeded(hashInts(x.lot.seed, 27, 353)), { b, toward } = x;
+  if (own() < .55) boxSign({ ...x, extra: own }, toward * (w / 2 - .45), ground - 1.6);
+  if (own() < .5 && w > 4) {
+    const bw = Math.min(w * .55, 2.6), y0 = ground + .02, y1 = ground + .52, z = -.56;
+    b.colour.set('#3a2a1e'); b.box('metal', -bw / 2 - .06, bw / 2 + .06, y0 - .05, y1 + .05, z, z + .08, 'k');
+    b.print = signPrint('fascia', pickSign(b.signs, 'fascia', own)); b.colour.set('#ffffff');
+    b.front('sign', -bw / 2, bw / 2, y0, y1, z - .01);
+  }
+}
 /**
  * Round 27 (second pass), the real picture: a flank window's sill, a hand's breadth out from the wall under it (its shadow
  * line by day), on the frontage's and the second row's flanks (realCity.reveals; build time). `px` is the flank's plane.
@@ -280,6 +426,7 @@ function shell(x: Context, f: Facade, w: number, d: number, h: number, roof = tr
   }
   if (detail === 2) tinSigns(x, w, d, h);
   if (detail === 2 && shopArt.value > 0) flankReturn(x, w, d, h);
+  realFireStair(x, w, d, h);
   if (!flankWindows || h < 7) return;
   // A low block's flanks take a grid of their own, floor by floor (lowFlankGrid), in place of the stair and toilet windows.
   const low = h < 10 && LOW_FLANK_GRID.has(x.lot.typology);
@@ -476,6 +623,7 @@ function rooftop(x: Context, w: number, d: number, h: number, options: { billboa
     for (let k = 0; k < 3; k++) b.box('metal', ax - .5 + k * .1, ax + .5 - k * .1, h + tall - .3 - k * .35, h + tall - .26 - k * .35, az - .02, az + .02, 'b');
   }
   if (options.billboard !== undefined) billboard(x, w, d, h, options.billboard, toward);
+  realRoofKit(x, w, d, h, options.billboard !== undefined);
 }
 
 /** A lit rooftop billboard on a steel stand, turned to face approaching drivers or the street. */
@@ -1490,8 +1638,9 @@ function machiya(x: Context): void {
   }
   // A noren split in three panels across the doorway, and the lantern beside it (the painted front hangs its own).
   if (random() < .45 && !painted) {
-    b.colour.set('#2e3d5c');
+    b.colour.set('#2e3d5c'); const pattern = b.pattern; b.pattern = norenCloth(pattern);
     for (const [p0, p1] of [[-.7, -.25], [-.23, .23], [.25, .7]] as const) b.front('wall', p0, p1, ground - 1.25, ground - .35, -.05);
+    b.pattern = pattern;
     b.box('metal', -.78, .78, ground - .37, ground - .33, -.08, -.04, 'b');
   }
   if (detail === 2 && random() < .5) {
@@ -1500,6 +1649,7 @@ function machiya(x: Context): void {
     // Round 26, the real picture: the lantern lights the pavement before the door.
     if (realStreetLights()) { frontPool(x, w / 2 - 1.8, w / 2 - .05, .3); b.wallLamp(w / 2 - .6, ground - .73, -.3, .45, x.lot.p); }
   }
+  realTownSigns(x, w, ground);
   streetFurniture(x, w, false);
   shopLife(x, w, null, ground - .2);
 }
@@ -1722,6 +1872,10 @@ function office(x: Context): void {
   }
   const tower = random() < .6, tank = random() < .5, board = random() < .3 ? pickSign(x.b.signs, 'board', random) : undefined, { extra, toward } = x;
   rooftop(x, w, d, h, { tower, tank, billboard: board !== undefined && extra() < .35 ? SORA_BOARDS[Math.floor(extra() * SORA_BOARDS.length)]! : board });
+  // Round 27 (third pass), the real picture: off the office district most tenant offices hang a stacked sign (袖看板) up
+  // their front, a panel to a floor's tenant.
+  if (realStreetKit() && lot.district !== 'office' && storeys >= 3 && (hashInts(lot.seed, 27, 337) >>> 0) % 100 < 45)
+    verticalSign({ ...x, random: seeded(hashInts(lot.seed, 27, 341)) }, toward * (w / 2 - .5), ground + .3, Math.min(h - .4, ground + .3 + storey * Math.min(4, storeys - 1)), 1.05, Math.min(4, storeys - 1));
   // A SORA banner hung down the front; red lights blinking on the tall roofs.
   if (detail && h > 15 && extra() < .2) hangingBanner(b, -toward * (w / 2 - 1.4), h - .5, 1.5, SORA_NOBORI[Math.floor(extra() * SORA_NOBORI.length)]!, extra);
   if (h > 28) for (const s of [-1, 1]) aviationLight(b, s * (w / 2 - .4), h + 1.5, .4, extra());
@@ -1773,6 +1927,7 @@ function mansion(x: Context): number {
       if (detail && random() < .55) acUnit(x, ux1 - .7, y0 + .12, -.1);
       if (detail && extra() < .6) balconyPlants(x, ux0 + .2, ux1 - 1.2, y0, depth);
       if (detail === 2 && random() < .18) { b.colour.copy(colour(random, ['#f4f0e8', '#f0c8d8', '#c8dcf4', '#f4e4b0'])); b.front('wall', dx + .3, dx + 1.6, y0 + .55, y0 + 1.15, -depth - .08); }
+      realBalcony(x, ux0, ux1, dx, y0, depth, floor, u);
     }
     // The slab and its front: solid parapet or railing.
     b.colour.copy(f.trim); b.box('wall', -w / 2, w / 2, y0 - .18, y0, -depth, 0, 'k');
@@ -2078,7 +2233,7 @@ function ryokan(x: Context): void {
   b.front('glass', door - 1.4, door + 1.4, 0, ground - .5, .5);
   b.colour.copy(shade(timber, .8));
   b.side('wall', door - 1.4, 0, .5, 0, ground - .5, 1); b.side('wall', door + 1.4, 0, .5, 0, ground - .5, -1); b.flat('wall', door - 1.4, door + 1.4, 0, .5, ground - .5, -1);
-  b.colour.set('#2e3d5c'); b.front('wall', door - 1.3, door + 1.3, ground - 1.3, ground - .55, -.04);
+  { const pattern = b.pattern; b.pattern = norenCloth(pattern); b.colour.set('#2e3d5c'); b.front('wall', door - 1.3, door + 1.3, ground - 1.3, ground - .55, -.04); b.pattern = pattern; }
   lanterns(x, door, ground - .55, 1.75);
   b.colour.set('#3e4248'); b.gableRoof('roof', -w / 2, w / 2, 0, d, h, 2.4 + random() * .6, 1.1);
   b.colour.copy(plaster); b.gableEnds('wall', -w / 2, w / 2, 0, d, h, 2.4);
@@ -2380,6 +2535,7 @@ export function buildLot(b: CityMeshBuilder, lot: PeriodLot, fixtures: CityFixtu
   const x: Context = { b, lot, random, extra: seeded(lot.seed ^ 0x2f6b1d3c), detail: lot.row === 1 ? 2 : lot.row === 2 ? 1 : 0,
     toward: lot.side < 0 ? -1 : 1, fixtures, shop: null, tile: -1, pavement: null, fascia: '', road, bays: [] };
   b.pattern = WALL_PATTERN.plain;
-  BUILDERS[lot.typology](x);
+  b.paint = realPaint(lot);
+  try { BUILDERS[lot.typology](x); } finally { b.paint = null; }
   b.pattern = WALL_PATTERN.plain;
 }

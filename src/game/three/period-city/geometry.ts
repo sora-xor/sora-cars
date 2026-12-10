@@ -16,6 +16,13 @@ export type Vec3 = readonly [number, number, number];
 const SNOWY: ReadonlySet<CityMaterialKey> = new Set(['wall', 'stone', 'roof', 'metal', 'ground', 'floodlit', 'tsuiji']);
 const SNOW = new THREE.Color('#e6eaf4');
 /**
+ * Round 27 (CITY, third pass), the real picture's builds only: a lot's own paint for its walls (buildings.ts realPaint):
+ * given a wall face's colour (linear), finish and whether it faces the street (or the back) rather than along it, it
+ * writes the colour to build into `out` and returns the finish.
+ */
+export interface RealWallPaint { wall(r: number, g: number, b: number, pattern: number, front: boolean, out: number[]): number }
+const PAINTED = [0, 0, 0];
+/**
  * Lit-window classes (materials.ts): residential, office, shop, never lit, dim ground-floor lobbies, and the
  * blazing halls of pachinko parlours and stations (lit flat, with no room behind the glass).
  */
@@ -88,6 +95,9 @@ export function spillReach(spill: WallSpill, x: number, y: number): readonly [nu
 export const WALL_PATTERN = { plain: 0, tile: 1, brick: 2, seams: 3, panels: 4, mosaic: 5, siding: 6,
   /** Painted corrugated iron: the seams' ribs, plus lap lines and rust (its fraction marks it; the shader rounds it to seams). */
   sheet: 3.25 } as const;
+/** Round 27 (CITY, third pass), the real picture's builds only: a cloth hung in a doorway (a noren), plain to the finish (the
+ * shader rounds it to plain), its negative fraction marking it to glow with the shop's light behind it toward night. */
+export const REAL_CLOTH_PATTERN = -.25;
 
 /**
  * Building-local primitives written straight into per-material vertex streams.
@@ -108,6 +118,8 @@ export class CityMeshBuilder {
   shoji = false;
   /** Current wall finish (WALL_PATTERN), drawn on wall faces. */
   pattern: number = WALL_PATTERN.plain;
+  /** Round 27 (CITY, third pass), the real picture's builds only: the current lot's wall paint, or null (as built). */
+  paint: RealWallPaint | null = null;
   /** The lit opening the wall faces built meanwhile glow with (round 23), or null: an ordinary wall. */
   spill: WallSpill | null = null;
   /** Round 26, the real picture: a wall corner below its opening carries its place in the spill negated, so the real wall
@@ -192,7 +204,11 @@ export class CityMeshBuilder {
     const nx = normal[0] * this.c + normal[2] * this.s, nz = -normal[0] * this.s + normal[2] * this.c;
     const ax = Math.abs(normal[0]), ay = Math.abs(normal[1]), az = Math.abs(normal[2]);
     const horizontal = ay > Math.max(ax, az), uAxis = !horizontal && ax > az ? 2 : 0, vAxis = horizontal ? 2 : 1;
-    let r = this.colour.r, g = this.colour.g, bl = this.colour.b, kind = this.window[1];
+    let r = this.colour.r, g = this.colour.g, bl = this.colour.b, kind = this.window[1], pattern = this.pattern;
+    if (key === 'wall' && this.paint) {
+      pattern = this.paint.wall(r, g, bl, pattern, az >= ax && az >= ay, PAINTED);
+      r = PAINTED[0]!; g = PAINTED[1]!; bl = PAINTED[2]!;
+    }
     if (key === 'glass' && kind === WINDOW_KIND.hall && points.length === 4) {
       const [p0, p1, p2] = points as [Vec3, Vec3, Vec3];
       kind += hallGlazing(Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]), Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]));
@@ -205,7 +221,7 @@ export class CityMeshBuilder {
     stream.normals.push(nx, normal[1], nz);
     stream.colors.push(r, g, bl);
     if (key === 'glass') stream.windows.push(this.window[0], kind + (this.flush ? REAL_FLUSH_PANE : 0) + (this.shoji ? REAL_SHOJI_PANE : 0));
-    if (key === 'wall') stream.patterns.push(this.pattern);
+    if (key === 'wall') stream.patterns.push(pattern);
     for (let index = 0; index < corners; index++) {
       const p = points[index]!;
       stream.positions.push(this.ox + p[0] * this.c + p[2] * this.s, this.oy + p[1], this.oz - p[0] * this.s + p[2] * this.c);
