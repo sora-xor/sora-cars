@@ -327,7 +327,8 @@ Nara 0:0.5 and the hero (PASS). The violations left are the program counts of th
 at Irohazaka against 35 on the base, Nara 23 as in pass 1). The pixel and clean frames match the base's (pixel: no
 pixel differs after a rebuild; clean: 9% by up to 19-25, its own grain, as between two of the base's own frames).
 Between a fresh page's real frame and a rebuilt world's, the crowns differ by more than 12 on 5.5% of the pixels at
-Irohazaka (3.2% on the integrate base: the held crown shadows and the cars of a page's history), more crown, more of it.
+Irohazaka (3.2% on the integrate base; the cause is in a page's history, not found: the rival's plate differs too),
+more crown, more of it.
 
 ## Switching picture
 
