@@ -596,6 +596,188 @@ controller (`ladder-before/`):
     (up to 1.06 ms at Nara), against at most 0.25 ms for the AO and 0.18 ms for the pockets. Halving the leaves could
     join the parked cars on rung 1 (it rides with the pockets on rung 2 now, nature-litter.ts:60-63).
 
+## Sixth pass (round 27): FRAME's own bookkeeping, the ladder, the unnamed gap, Irohazaka
+
+### The static shadow bookkeeping (shadows.ts, scene-census.ts, pass.ts)
+
+- **Before**: every frame the boxed signature read every static caster (1791 at dawn): a WeakMap entry, its matrix, its
+  cast flag and its parents. The pass then held all of them back from the moving map and restored them.
+- **Now**: each caster keeps its world spheres and share until it moves.
+  - Every caster is judged only when the light's frame moves, when the census list changes with other casters, or
+    just before the cached map is drawn (`settle`).
+  - A frame in between reads only the `held` casters: those within 8 m of the box, and any never culled.
+  - Only those are held back. Three culls the rest in the moving map. It also draws there any caster that comes into
+    the box between judgements (Kyoto's relocated parked cars), so that shadow shows at once.
+  - LIGHT's held tree copies (on the static layer alone) are read only when near, and never held back.
+  - A `THREE.BatchedMesh` (the period city's flora) is placed by its own bounding sphere, as three's culling places it.
+    Its geometry's sphere is a template's at the origin. Irohazaka's identity strips caught it: three drew three
+    "Period flora leaves" into the moving map as well, and a few pixels on the car changed.
+  - The frame key is kept in its own array.
+- **The census**: its least share falls from 512 objects a frame to 128 (Tokyo's 15.7k in 90 frames, as meant).
+  - A reader that starts a wait (reads `begun`) drops the walk under way, unless another reader waits for it. The walks
+    then go at a 30th of the scene a frame until one begun after the read completes.
+  - A first version dropped the walk on every read. The car layer's plan, stale every frame while chunks stream in,
+    would then have stopped every walk (a test now reads `begun` every frame and needs a walk every 31 frames).
+- **Cost**: FRAME's bookkeeping at dawn in motion went from 0.534 to 0.134 ms a frame (CPU profile over 1170 frames;
+  the census's start-up walk is 0.007 of it). Three's own shadow walk (`renderObject`, `intersectsObject`, about
+  0.25 ms) is outside this.
+- **Identity** (strips against the integrate tip, 25 frames rolling 0.46 m, every 4th kept):
+  - Aizu is identical. Nara matches the tip's own capture-to-capture noise.
+  - The hero (rain), Irohazaka and dawn differ in a few pixels on and about the hero car, which the census's new timing
+    shifts: the hero by up to 8 in at most 131 pixels.
+  - After a 900-frame settle the hero is identical (one pixel by 1), and so is Irohazaka. Dawn then differs only in a
+    patch of the sky at the top, where two captures of the tip differ by up to 65, and by 1-2 on the car's roof.
+
+### The ladder (scale.ts)
+
+The rule and the new order are under "Frame budget and slow GPUs" above. Governed drives (`pipeline.scale` 0, the
+fifth pass's harness, 1200 frames, rung/world height recorded each frame). The machine was shared with other
+sessions' simulators and renders throughout (load average 200-900), so the intervals are slower than the fifth pass's;
+what the drives show is where the ladder stops:
+
+| Scene | Rungs drawn (frames of 1200) | Lowest world height | Interval p50 | Fifth pass |
+|---|---|---|---|---|
+| irohazaka 0.3 | 0: 153, 1: 997, 2: 50 | 1080 | 24.6 ms | rung 7 (540 rows) for 76% of frames, 20.7 ms |
+| irohazaka 0.45 | 0: 864, 1: 122, 2: 214 | 1080 | 16.9 ms | rung 7 (540 rows) for 83% of frames, 17.1 ms |
+| tokyo:1:0.3 | 0: 923, 1: 251, 2: 26 | 1080 | 16.7 ms | rung 0 throughout, 16.7 ms |
+
+- Irohazaka 0.3 steps to rung 1 at frame 153 and tries rung 2 at frames 180 and 825 (24 and 26 frames each). Each
+  time the frames are no cheaper, so it goes back to rung 1 and holds, 600 frames and then 1200. It no longer drops to
+  half resolution.
+- Irohazaka 0.45 holds rung 0 for 864 frames, at full resolution and the fifth pass's interval. It then steps to rungs
+  1 and 2 in the drive's last third, whose CPU median rose to 19.5 ms (the other sessions' load; 8.7 ms in the third
+  before).
+- Dawn began the drive on rung 1, having stepped down while the page stood before the drive. It tried rung 2 for 26
+  frames and came back, then climbed to rung 0 at frame 277 and stayed there.
+
+### Uploads, matrices and draws: counted against base (dawn, tokyo:1:0.3, frames rolling 0.46 m)
+
+The counts are of GL calls made, wrapped in the page (`uniforms-eval`, `progs-eval`, `unicost-eval`). They do not
+depend on the machine's load.
+
+| Per frame | base c69e000 | tip + sixth pass |
+|---|---|---|
+| draws | 556 | 594 |
+| program switches | 140-145 | 174-179 |
+| `uniformMatrix4fv` calls (modelView / model / projection / view) | 608 (266 / 170 / 74 / 69) | 849 (334 / 255 / 90 / 85) |
+| time inside `uniformMatrix4fv`, frames back to back | 0.17 ms (0.28 µs a call) | 0.24 ms (0.28 µs a call) |
+| time inside the uniform calls and `useProgram` | 0.38 ms | 0.53 ms |
+
+- **The uniform uploads cost about +0.15 ms, not +0.6.** A call costs the same in both trees (0.28 µs inside a frame,
+  0.08 µs alone). The CPU profile's `uniformMatrix4fv` (0.06 → 0.47 ms) counted the main thread waiting there for the
+  GPU in frames drawn back to back.
+- **Where the extra calls come from:**
+  - Most are the parked cars' GLB materials (CARS): `Shadow` 15 switches a frame, `Trim1` 9, `LicensePlate` 8,
+    `Primary` 9 (base 5), `Secondary` 4, `Windows` 2. That is about 70 more draws (`ParkedLens` 14, `Shadow`,
+    `LicensePlate`, `Interior` 7 each, ...).
+  - The program switches and the per-object matrices follow those draws: `modelMatrix` is uploaded for every draw whose
+    program reads it.
+  - A shared uniform block would not remove the per-object matrices. Three's own camera and light uniforms cannot go
+    in one without patching three's shader chunks.
+  - FRAME's own AO uniforms (`soraRealAoReproject`, 53 a frame) cost about 0.015 ms.
+- **Other draws added:**
+  - CITY's far towers: `period-skyline-lights` and `-silhouettes`, 19 draws each against 7 (skyline.ts:383, one group
+    of two meshes per tower cluster, placed about the camera every frame). CITY's neon (+3.7) and awnings (+3.6).
+  - NATURE's: conifer crowns +11 and ground cover +9, against mountain crowns −11.
+  - Three's depth draws of the race coupes fell by 104.
+- **The matrix walk** (world.ts `updateSceneMatrices`, 0.47 ms of the dawn profile against base's 0.31):
+  - 400 of about 470 top-level roots are already rigid (skipped while they stay put). The rest, 2.6-2.9k objects a
+    frame, take 0.16-0.19 ms warm.
+  - 1.8k of them are the eight race coupes' models (CARS: 225 nodes each, 49 meshes, walked while hidden too).
+  - Then the period city's group (CITY, 300-500), the real parked cars (CARS, 133-305) and LIGHT's held copies (111,
+    already `matrixAutoUpdate` off).
+  - `matrixWorldAutoUpdate = false` would not help: three r186 still walks the children and composes their matrices.
+    The lever is fewer nodes: static GLB nodes baked or set `matrixAutoUpdate = false` by CARS, and CITY's static chunk
+    groups made rigid.
+- **The pixel-art chain (CARS' car layer) costs more CPU than base's, but not because of its size.** Measured at dawn:
+  - CPU: 1.31 ms a frame at base (960×540) and 2.22 ms at the tip (640×360), with everything the car layer calls
+    (CPU profiles, frames back to back).
+  - The car scene's own render goes from 0.70 to 1.26 ms. The art stages after it go from 0.17 to 0.38 ms: new passes
+    for lines, glints and the finish light.
+  - Draws in the car scene: 105 at base and 158 now; program switches 54 and 75; uniform calls 440 and 672.
+  - At Irohazaka 0.3 the car scene's draws are the same as base's (95 and 91), so it is what dawn's car layer draws
+    there, not the resolution. CARS, real/car-layer.ts `draw` (line 1751).
+- **Merging static meshes into fewer draws: not done.**
+  - CITY's largest added group is the far towers. They are placed about the camera every frame, so they are not
+    static.
+  - The rest are a few draws each, under different materials. Merging them changes their draw order and culling, so it
+    would need each owner's look checked.
+  - The merges belong with the owners: CARS' parked-car GLB materials (about 70 draws), CITY's skyline.ts:383 (+24),
+    neon and awnings (+7), NATURE's crowns and ground cover (+20).
+
+### Hiding one group at a time (unthrottled frames standing, three runs ABA, the median)
+
+Each top-level group of the scene is hidden in every render of the world scene (world, shadows, probe), or a frame
+stage is turned off. Measured at 22:21-22:25, load average 250-400. The three runs of the shipped frame differ by up to
+1.5 ms, and so does hiding a coupe that the world never draws. **Only savings above 1.5 ms mean something.**
+
+| Saving, ms (shipped frame) | dawn (9.2) | hero, rain (7.8) | Aizu 0.45 (11.0) | Nara 0.5 (15.3) | Irohazaka 0.3 (6.7) | Owner |
+|---|---|---|---|---|---|---|
+| pixel-art car layer off (`cars` 0) | **4.8** | **2.3** | **5.8** | **7.3** | **2.3** | CARS |
+| ground: urban ground tiles and kerbs; Aizu's forest banks; Nara's and Irohazaka's switchback hillside (64-170 meshes) | **3.1** | **2.5** | **4.0** | **6.5** | 0.9 | ROAD |
+| period city (chunks, flora, far towers) | **1.9** | **1.6** | -2.0 | **8.9** | 0.1 | CITY |
+| instanced trees (beauty and shadow batches) | 0.5 | 0.9 | **2.1** | 1.3 | 0.8 | NATURE |
+| LIGHT's held shadow copies of the trees | -0.6 | 0.1 | **1.6** | 0.1 | 0.0 | LIGHT |
+| parked cars | -0.1 | 0.3 | -1.4 | 1.4 | - | CARS |
+| ground cover, fallen leaves, leaves in the air | -0.3 | 0.1 | 0.7 | 1.3 | -0.7 | NATURE |
+| understory, forest mass, pond edges | - | - | 1.4 (pond) | 1.4, 0.3 | -0.1, 0.3 | NATURE |
+| SSR off | 0.3 | 1.3 | **1.6** | 0.6 | 1.3 | FRAME |
+| bloom off | 0.4 | 0.9 | **1.7** | **1.6** | 1.1 | FRAME |
+| AA off | -0.1 | 0.6 | **1.6** | 0.8 | 0.8 | FRAME |
+| shadows off | 0.0 | 0.8 | 1.5 | 0.6 | 0.8 | LIGHT |
+
+- **The pixel-art car layer is the largest named cost everywhere**: 2.3-7.3 ms of an unthrottled frame. Its CPU at dawn
+  is +0.9 ms on base (above), and its GPU cost grows with the screen it covers.
+- **ROAD's ground** comes next in town (2.5-6.5 ms).
+  - It is 54-56 `Urban ground` tiles and two kerbs: 64 draws and 199k triangles at dawn. Aizu adds 100 forest-bank
+    pieces, Nara 36 hillside pieces.
+  - Hiding it saves more than its draws cost on the CPU, so much of that is its fragment shading across the frame.
+- **CITY's period city** costs 8.9 ms at Nara, and 1.6-1.9 ms in Tokyo.
+- **FRAME's own stages** (SSR, bloom, AA) cost about 1.5 ms each at Aizu and less elsewhere. Their CPU is a few passes
+  each; they shrink with the ladder's scale.
+
+### Irohazaka moving against standing (CPU profiles, 960 frames back to back, 0:0.3 and 0:0.45)
+
+The machine's load was 250-500, so every figure runs high, but moving and standing were profiled back to back:
+
+- Unthrottled frame, standing → moving: 7.85 → 10.24 ms at 0.3, 7.80 → 10.69 ms at 0.45.
+- Main-thread CPU p50: 6.6 → 9.3 ms at 0.3, 7.0 → 10.1 ms at 0.45.
+
+What moving adds (ms a frame):
+
+| Cost added by moving | 0.3 | 0.45 | Owner, place |
+|---|---|---|---|
+| three's per-render cull and sort of every instance in a `BatchedMesh` (the period flora's leaves: 17 batches, 20.7k instances; each render of each batch walks them all) | 0.61 → 1.41 | 0.88 → 2.38 | CITY, period-city/flora.ts:650-676 |
+| the cars' reflection probe redrawing faces (reflections.ts `update` → tree-batch.ts `renderReflectionFace` → a world render) | +0.52 | +0.70 | CARS (probe), tree-batch.ts:167 |
+| the static shadow cache redrawn (about every 8 frames, 116-173 draws each) | +0.28 | +0.38 | FRAME, pass.ts `drawStaticDue` |
+| the boxed signature judging every caster when the light steps | +0.11 | +0.11 | FRAME, shadows.ts `judgeAll` |
+| fallen leaves laid out per chunk (`place`, `planLeafChunk`) | +0.23 | +0.27 | NATURE, nature-leaves.ts:405-436 |
+| ground cover laid out again every 1.5 m: all five meshes, every plant in 190 m, matrices and colours uploaded whole | +0.21 | +0.19 | NATURE, nature-ground.ts:225-244 (`RELAY` 1.5) |
+| tree batches refilled (`update`, `appendTree`) | +0.07 | +0.21 | NATURE, tree-batch.ts:128 |
+| terrain heights and scenery placement (`ground`, `heightAt`, `placeScenery`, `groundAt`) | +0.32 | +0.32 | ROAD and NATURE, terrain.ts:685/739, world.ts:2268/2300 |
+| undergrowth patches | +0.09 | +0.05 | NATURE, undergrowth.ts:138 |
+| the key light and the sky view | +0.09 | +0.04 | LIGHT, light.ts:318, light-skyview.ts:241 |
+
+- **The largest is three's `BatchedMesh` culling (CITY).** Counted inside the page (`batched-eval`):
+  - At 0.3, onBeforeRender runs 9 times a frame moving and takes 1.85 ms, plus 0.09 ms in the shadow maps.
+  - At 0.45, 11 times: 2.10 ms plus 0.17 ms.
+  - With `perObjectFrustumCulled` and `sortObjects` off on those batches, it takes 0.37 ms and 0.51 ms: about 1.6 ms
+    saved a frame. Then every instance of a shown chunk is drawn in every render. That is GPU work, and CITY's call.
+  - Dawn has 220 such instances, so it is negligible there.
+- **The static shadow cache redraws:** 29 in 240 moving frames at both places, and 27 at dawn.
+  - 21-22 of them come when the key light steps (about every 11 frames, 5 m). The other 7-8 come when casters stream
+    into the light's box.
+  - A redraw walks the whole scene in three's shadow walk and draws 116 (0.3) or 173 (0.45) casters.
+  - Avoiding the light-step redraws would need the cached map shifted by whole texels as the box steps, drawing only
+    the uncovered edge. That is a larger change, proposed for a later round.
+- **Per metre, FRAME's share is about 0.4-0.5 ms** of the 2.4-2.9 ms. Most of the rest is CITY's culling (0.8-1.5 ms),
+  the probe (0.5-0.7) and NATURE's relays (0.6-0.7).
+- **No far-forest triangle budget on the ladder.**
+  - Hiding Irohazaka's understory (1.55M triangles) or forest mass (0.21M) saves nothing measurable unthrottled.
+  - The fifth pass's drop to 540 rows did not shorten the paced interval either.
+  - So the frame is not held up by triangles or by pixels. The paced interval (20-25 ms) is about the main thread's CPU
+    plus the GPU process's work on the draws. The CPU above is the lever.
+
 ## Measuring
 
 `scripts/real-picture-perf.mjs` (paired in-page GPU timing, a b b a every drawn frame, each frame's WebGL draw and the
