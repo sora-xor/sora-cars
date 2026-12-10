@@ -435,3 +435,43 @@ test('trees (fifth pass): Kyoto\'s town pavements keep the kerb row in the real 
   const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
   assert.match(world, /const kerb = district === 'kanda' \|\| \(isRealPicture\(\) && realKerbRow\(typeof course\.key === 'number' \? undefined : \(course\.key as CompiledStreetTrack\)\.id, district\)\);/);
 });
+
+test('trees (fifth pass): twigs are drawn at least a world pixel across, the finest tips go, not dashes (FRAME\'s trace)', async () => {
+  const { barkThin } = await import('../src/game/three/real/nature-trees');
+  const { realThinWire } = await import('../src/game/three/real/thin-wires');
+  const { bark } = buildStreetTree('keyaki', 3, 0);
+  const radius = bark.getAttribute('natureBarkRadius'), position = bark.getAttribute('position'), normal = bark.getAttribute('normal');
+  assert.ok(radius, 'each bark vertex knows its limb\'s radius');
+  assert.equal(radius.count, position.count);
+  let least = Infinity, most = 0, onAxis = 0, pairs = 0;
+  for (let i = 0; i < radius.count; i++) {
+    const r = radius.getX(i), share = radius.getY(i);
+    least = Math.min(least, r); most = Math.max(most, r);
+    assert.ok(share >= .5 - 1e-6 && share < 1, 'the polygon\'s inscribed share, cos(pi / sides)');
+    // Less its normal times its radius, a vertex lies on its limb's axis: the same point as the ring's next vertex.
+    if (i + 1 < radius.count && Math.abs(radius.getX(i + 1) - r) < 1e-9) {
+      pairs++;
+      const ax = position.getX(i) - normal.getX(i) * r, bx = position.getX(i + 1) - normal.getX(i + 1) * r;
+      const ay = position.getY(i) - normal.getY(i) * r, by = position.getY(i + 1) - normal.getY(i + 1) * r;
+      if (Math.hypot(ax - bx, ay - by) < 1e-4) onAxis++;
+    }
+  }
+  assert.ok(least < .03 && most > .2, `twigs and a trunk (${least}, ${most})`);
+  assert.ok(onAxis === pairs && pairs > radius.count * .6, `the radius is the one the vertex was built at (${onAxis} of ${pairs})`);
+  // The bark program widens what falls under a pixel before the wind moves it, at the world target's height.
+  const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader, defines: {} as Record<string, string> };
+  natureMaterials('street').bark.onBeforeCompile(shader as never, undefined as never);
+  assert.match(shader.vertexShader, /attribute vec2 natureBarkRadius;/);
+  const grow = shader.vertexShader.indexOf('natureBarkPixels * smoothstep(natureBarkCut'), wind = shader.vertexShader.indexOf('natureWind');
+  assert.ok(grow > shader.vertexShader.indexOf('#include <begin_vertex>') && grow < shader.vertexShader.lastIndexOf('natureWind') && wind > 0);
+  assert.equal(shader.uniforms.soraWireHeight, realThinWire.height);
+  assert.equal(shader.uniforms.natureBarkPixels, barkThin.pixels);
+  // The live switch: 0 draws every limb as modelled.
+  natureOptions.twigPixels = 0;
+  updateRealNature(0, new THREE.PerspectiveCamera(), [], new THREE.Color(), 0, 0);
+  assert.equal(barkThin.pixels.value, 0);
+  natureOptions.twigPixels = 1;
+  updateRealNature(0, new THREE.PerspectiveCamera(), [], new THREE.Color(), 0, 0);
+  assert.equal(barkThin.pixels.value, 1);
+});

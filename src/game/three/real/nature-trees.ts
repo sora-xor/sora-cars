@@ -10,6 +10,7 @@ import { decorateWorldGi, GI_EMITTERS, GI_SHOPS, shareWorldGiUniforms, WORLD_GI_
 import { updateRealLitter } from './nature-litter';
 import { realRouteAutumn, updateRealFarAutumn } from './nature-farland';
 import { streetLampProfile } from '../street-pools';
+import { realThinWire } from './thin-wires';
 
 /**
  * Round 26 (NATURE), the real picture's street trees: the species 1986 Tokyo planted along its streets, built as
@@ -130,6 +131,8 @@ export const natureOptions = realOptions('nature', {
    * crown between it and the sun (0: evenly lit cards, 1: full self-shading).
    */
   crownShade: 1,
+  /** Round 27 pass 5: the narrowest a twig is drawn, in world pixels (`barkThin`; 0: every limb as modelled). */
+  twigPixels: 1,
 });
 /** LIGHT's live switches (the lamp pools' cone, penumbra): read, never written. */
 const lightValues = realOptions<Record<string, number>>('light', {});
@@ -149,6 +152,8 @@ class Streams {
   readonly position: number[] = []; readonly normal: number[] = []; readonly uv: number[] = []; readonly color: number[] = [];
   /** Leaves: crown centre (template frame) and radius, for the lamp lobe and the dark interior. */
   readonly crown: number[] = [];
+  /** Bark: the tube's radius at the vertex (template metres) and its polygon's inscribed share, cos(pi / sides). */
+  readonly barkRadius: number[] = [];
   readonly index: number[] = [];
   get count(): number { return this.position.length / 3; }
   geometry(leaves: boolean): THREE.BufferGeometry {
@@ -158,6 +163,7 @@ class Streams {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.color, 3));
     if (leaves) g.setAttribute('natureCrown', new THREE.Float32BufferAttribute(this.crown, 4));
+    else if (this.barkRadius.length === this.count * 2) g.setAttribute('natureBarkRadius', new THREE.Float32BufferAttribute(this.barkRadius, 2));
     g.setIndex(this.index); g.computeBoundingBox(); g.computeBoundingSphere();
     return g;
   }
@@ -193,6 +199,7 @@ function tube(s: Streams, points: readonly V3[], radii: readonly number[], sides
       const foot = .62 + .38 * Math.min(1, Math.max(0, points[i]!.y / 3));
       s.color.push(tint[0] * shade * foot, tint[1] * shade * foot, tint[2] * shade * foot);
       s.crown.push(0, 0, 0, 0);
+      s.barkRadius.push(r, Math.cos(Math.PI / sides));
     }
   }
   for (let i = 0; i < points.length - 1; i++) for (let k = 0; k < sides; k++) {
@@ -1522,6 +1529,39 @@ export function realFloraCell(row: number, column: number): readonly [number, nu
 /** Bark's own share of the lamps (`barkSpill`). */
 const barkSpill = { value: .5 };
 
+/**
+ * Round 27, fifth pass (FRAME's trace of Irohazaka's "dashed line" in the sky): twigs at least a world pixel across.
+ * The world target has no MSAA, so a twig thinner than a pixel is drawn only where a pixel centre falls inside it, and
+ * breaks into dashes that crawl as the car moves, as the overhead cables did (thin-wires.ts). Each bark vertex knows its
+ * tube's radius (`natureBarkRadius`): where the limb's narrowest width across is under `pixels` world pixels at its depth
+ * it grows along its normal to that width, a one-pixel line as a painter draws a bare twig; where it would be under
+ * `cut` pixels as modelled (too little of the twig in the pixel to darken it) it narrows to nothing over the next half of
+ * `cut`, so a far tree's finest tips go and its limbs stay, and no crown of them turns to a dark mat. Near, every limb
+ * is drawn as modelled. Shadows keep the modelled radius (barkDepth). `pixels` 0 draws every limb as modelled.
+ */
+export const barkThin = { pixels: { value: 1 }, cut: { value: .2 } };
+const BARK_THIN_GLSL = `
+  {
+    vec2 natureTube = natureBarkRadius;
+    if (natureTube.x > 0. && natureBarkPixels > 0.) {
+#ifdef USE_INSTANCING
+      mat4 natureView = modelViewMatrix * instanceMatrix;
+#else
+      mat4 natureView = modelViewMatrix;
+#endif
+      float natureScale = length(natureView[0].xyz);
+      float natureDepth = max(-(natureView * vec4(transformed, 1.)).z, 1e-3);
+      float naturePixel = 2. * natureDepth / (projectionMatrix[1][1] * soraWireHeight);
+      // Its narrowest width across as modelled, in world pixels.
+      float natureWide = 2. * natureTube.x * natureTube.y * natureScale / naturePixel;
+      if (natureWide < natureBarkPixels) {
+        float natureDrawn = natureBarkPixels * smoothstep(natureBarkCut, natureBarkCut * 1.5, natureWide);
+        float natureTo = .5 * natureDrawn * naturePixel / (natureTube.y * natureScale);
+        transformed += normalize(objectNormal) * (natureTo - natureTube.x);
+      }
+    }
+  }`;
+
 /** The bark every tree shares: the generated bark tile, tinted per species by vertex colour. */
 function barkMaterials(barkMap: THREE.Texture, barkNormal: THREE.Texture) {
   const bark = new THREE.MeshStandardMaterial({ map: barkMap, normalMap: barkNormal, normalScale: new THREE.Vector2(1.2, 1.2), vertexColors: true,
@@ -1530,9 +1570,13 @@ function barkMaterials(barkMap: THREE.Texture, barkNormal: THREE.Texture) {
   bark.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, natureUniforms);
     shader.uniforms.natureBarkSpill = barkSpill;
+    shader.uniforms.soraWireHeight = realThinWire.height;
+    shader.uniforms.natureBarkPixels = barkThin.pixels;
+    shader.uniforms.natureBarkCut = barkThin.cut;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${WIND_GLSL}`)
+      .replace('#include <common>', `#include <common>\n${UNIFORMS_GLSL}\n${LAMP_GLSL}\nvarying vec3 vNatureLamp;\nvarying vec3 vNatureToward;
+attribute vec2 natureBarkRadius;\nuniform float soraWireHeight;\nuniform float natureBarkPixels;\nuniform float natureBarkCut;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>${BARK_THIN_GLSL}\n${WIND_GLSL}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
   {
 ${WORLD_GLSL}
@@ -1563,7 +1607,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.2126, 
   }
 #include <opaque_fragment>`);
   };
-  bark.customProgramCacheKey = () => 'r26-street-bark-v6';
+  bark.customProgramCacheKey = () => 'r26-street-bark-v7';
   // The street's spill on the trunks and limbs, as on the ground beside them (world-gi.ts at LIGHT's levels), the lamps'
   // at bark's own share (`barkSpill`'s default).
   decorateWorldGi(bark, { fill: 1.2, shops: 1, lamps: .5, wrap: .4, key: 'r26-bark-spill-v2' });
@@ -1880,6 +1924,7 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   lightSeen = realLight.frame;
   if (live) { colour = realLight.lamps.colour; level = realLight.lamps.intensity / NATURE_LAMP_CD; wet = Math.max(realLight.wet, realLight.rain); }
   updateRealWater(); updateRealTerrain(); updateRealLitter(); updateRealFarAutumn();
+  barkThin.pixels.value = Math.max(0, o.twigPixels!);
   u.natureTime.value = time; u.natureWind.value = o.wind!; u.natureWet.value = THREE.MathUtils.clamp(wet, 0, 1);
   u.natureTranslucency.value = o.translucency!; u.natureCrownDark.value = o.crownDark!; u.natureWetSheen.value = o.wetSheen!;
   u.natureCutoff.value = o.leafCutoff!; u.natureCardEdge.value = THREE.MathUtils.clamp(o.cardEdge!, 0, 1); u.natureSpotShare.value = o.spotShare!; u.natureAmbient.value = o.ambient!;
