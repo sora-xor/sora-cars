@@ -294,6 +294,10 @@ function buildBatch(group: { tint: 'paint' | 'lower' | null; parts: { kind: Park
   // The bounds are the shown instances' (ParkedCars.bound); a hidden one never widens them.
   mesh.boundingBox = new THREE.Box3(); mesh.boundingSphere = new THREE.Sphere();
   mesh.visible = false; mesh.matrixAutoUpdate = false;
+  // An opaque batch draws its shown cars (those in view: ParkedCars.cull) in every pass as they stand, so three skips its
+  // walk of the instances, the sort and the upload of their order in each pass until a car comes or goes. The glass
+  // still sorts its cars by distance, as three sorted their own meshes.
+  if (!material.transparent) { mesh.perObjectFrustumCulled = false; mesh.sortObjects = false; }
   const release = shared ? () => {} : carNight([material], []);
   if (!shared) { parkedCars.paints.push(material); glowFrom(material, parkedCars.glow); }
   return { mesh, ids, tint: group.tint, texture, release };

@@ -86,6 +86,13 @@ test('fifth pass: the shown parked cars draw in one draw per material group, how
     const batches = walked.filter(object => (object as THREE.BatchedMesh).isBatchedMesh).length;
     assert.ok(walked.length <= 2 + batches + 3 * nowShown, `${walked.length} objects walked for ${nowShown} cars and ${batches} batches`);
     for (const object of walked) if (object !== parked.group) assert.equal(object.matrixAutoUpdate, false, `${object.name} matrix kept`);
+    // An opaque batch does no work of its own in a pass while no car comes or goes (its draw list and its upload kept).
+    const opaque = walked.find(object => (object as THREE.BatchedMesh).isBatchedMesh && !((object as THREE.Mesh).material as THREE.Material).transparent) as THREE.BatchedMesh;
+    const camera = new THREE.PerspectiveCamera(), list = opaque as unknown as { _indirectTexture: THREE.DataTexture };
+    opaque.onBeforeRender(null as never, null as never, camera, opaque.geometry, opaque.material as THREE.Material, null as never);
+    const version = list._indirectTexture.version;
+    opaque.onBeforeRender(null as never, null as never, camera, opaque.geometry, opaque.material as THREE.Material, null as never);
+    assert.equal(list._indirectTexture.version, version, `${opaque.name} re-uploads its draw list in every pass`);
   } finally {
     parked.dispose();
   }
