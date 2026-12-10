@@ -183,6 +183,15 @@ const TRADE_HUE: Readonly<Record<string, number>> = {
 };
 /** A shop front's light colour on the pavement (POOL_HUES index) by its tile's id; 0 the common colour. */
 export function tradeHue(id: string): number { return TRADE_HUE[id] ?? 0; }
+/**
+ * Round 27 (CITY): a shop fixture's light colour (buildings.ts CityFixture.hue): the common colour `base` (linear) turned to
+ * the trade's (POOL_HUES), at base's own luminance, so a chemist's cool tubes are no brighter than a noodle bar's lamps.
+ */
+export function tradeLightColour(hue: number | undefined, base: THREE.Color, out: THREE.Color): THREE.Color {
+  const h = POOL_HUES[hue ?? 0] ?? POOL_HUES[0]!, luminance = (r: number, g: number, b: number) => .2126 * r + .7152 * g + .0722 * b;
+  const r = base.r * h[0], g = base.g * h[1], b = base.b * h[2], k = luminance(base.r, base.g, base.b) / Math.max(luminance(r, g, b), 1e-6);
+  return out.setRGB(r * k, g * k, b * k, THREE.LinearSRGBColorSpace);
+}
 /** A front's pool reaches this far past each end of its opening (m); a front set back further than POOL_DEEPEST (m) has none. */
 export const POOL_OVERHANG = .9, POOL_DEEPEST = 8;
 /**

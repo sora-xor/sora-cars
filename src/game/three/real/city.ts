@@ -5,7 +5,7 @@ import { shareWorldGiUniforms, worldGi, WORLD_GI_GLSL } from '../world-gi';
 import { SHOP_ROOM_DECLARATIONS, SHOP_ROOM_TRACE, SHOP_ROOM_KINDS } from '../period-city/shop-rooms';
 import { SHOP_TILE_GRID, SHOP_TILES, shopTileIndex } from '../period-city/shop-tiles';
 import { signPrint } from '../period-city/signs';
-import type { CityMaterialKey } from '../period-city/geometry';
+import { REAL_FLUSH_PANE, REAL_SHOJI_PANE, type CityMaterialKey } from '../period-city/geometry';
 import { decorateRealGloss } from './gloss';
 import { realLight } from './light-state';
 import { realOptions } from './options';
@@ -150,6 +150,46 @@ export const realCity = realOptions('city', {
   /** Round 27: the share of a lit window's light the night's wet air gives back as forward-scattered glow (the far
    * offices' lit floors through the rain; 0 = the fog's plain mix, round 26). Live. */
   windowGlow: .7,
+  /** Round 27 (second pass): rooms by day. A room behind glass takes the daylight falling in from its window, bright for
+   * the first metres and fading toward the back (its albedo's share of the facade's light times this, by its depth), an
+   * office's fittings burn as the working day's do, and an open shop's lamps light its goods in proportion to the sky's
+   * light at its front (more under cloud). 0 round 26's day rooms (a flat share of the albedo, shops dark). Live. */
+  dayRooms: 1,
+  /** Round 27 (second pass): an open shop's own lamps by day, against the sky's light falling on its front. Live. */
+  dayShops: 1.6,
+  /** Round 27 (second pass): the window glass's share for the pipeline's traced reflections by day (glassGloss at night);
+   * the rest of its reflection is its own environment's. Live (with dayRooms on). */
+  dayGlassGloss: .2,
+  /** Round 27 (second pass): the openings' depth. Panes built flush (a flank's grid, a distant row's windows) are marked
+   * (geometry.ts REAL_FLUSH_PANE) and draw their reveals to `revealDepth` (soffit, jambs and sill as rendered faces); every
+   * pane takes its opening's shade by day (the sun past the lintel and jambs) and mirrors the soffit, not the sky, where
+   * its reflection meets it; the frontage's and second row's flank windows get sills. Build time (the marks, the sills)
+   * and live (the drawing); 0 round 26's flat panes. */
+  reveals: 1,
+  /** Round 27 (second pass): how deep a flush pane's drawn opening is (m). Live. */
+  revealDepth: .14,
+  /** Round 27 (second pass): a late block's offices (the start's, Tokyo's towers) lit warm as the target's floors: most a
+   * deep warm white behind amber-tinted blinds, a few cool; 0 round 26's tube colours. Live. */
+  warmFloors: 1,
+  /** Round 27 (second pass): the wall's foot where it meets the pavement, darker in its last 30 cm (the contact shade
+   * ambient occlusion's half metre leaves faint by day). 0 off. Live. */
+  wallFoot: 1,
+  /** Round 27 (second pass, cost): an office's furniture (furnish) only behind panes whose shorter side spans this many
+   * pixels or more; a smaller pane shows its room's walls, ceiling and fittings alone (the furniture is under a few pixels
+   * there). 0 everywhere. Live. */
+  furnishPx: 12,
+  /** Round 27 (second pass): the period's wall kit on more of the city: an air conditioner (its pipe up into the wall, its
+   * drain hose) under two in five flats' upper windows and one in six offices', on the second row as on the frontage
+   * (round 26: one in five and one in twelve, the frontage only). Build time. */
+  wallKit: 1,
+  /** Round 27 (second pass): the far towers' lit floors by day, a share of their twilight level (1 as before): lost in the
+   * glass's reflection of the sky, not orange stamps on the walls. Live. */
+  skylineDay: .2,
+  /** Round 27 (second pass): an inn's rooms (ryokan, Kyoto's, Nara's and the onsen towns') and a town house's upper rooms
+   * behind its lattice or glazed windows (machiya) behind paper screens (障子):
+   * panels of paper on a timber lattice inside the glass, glowing warm with the room's lamp, one in four slid aside; pale
+   * paper by day. Build time (the panes' mark) and live (the drawing). */
+  shoji: 1,
 });
 /** LIGHT's share of upper rooms lit on a city night (light-moods.ts NIGHT_KEYS.city.windowsUpper): a late block's rooms are
  * all lit there and go out in proportion as the share falls (dawn). */
@@ -178,7 +218,9 @@ export function realSkyline(walls: THREE.Color, lights: THREE.Color, daylight: n
   const haze = realLight.haze;
   walls.setRGB(THREE.MathUtils.lerp(walls.r, haze.r * .8 + .004, night), THREE.MathUtils.lerp(walls.g, haze.g * .8 + .005, night),
     THREE.MathUtils.lerp(walls.b, haze.b * .8 + .007, night));
-  lights.multiplyScalar(realCity.skylineLights);
+  // (Round 27, second pass, realCity.skylineDay: by day a far tower's lit floors are lost in its glass's reflection of the
+  // sky; at the pixel picture's day level they stood as orange stamps on its walls.)
+  lights.multiplyScalar(realCity.skylineLights * THREE.MathUtils.lerp(1, realCity.skylineDay, THREE.MathUtils.smoothstep(daylight, .45, 1)));
 }
 
 /**
@@ -229,7 +271,11 @@ const options5 = { value: new THREE.Vector4() };
 const options6 = { value: new THREE.Vector4() };
 const options7 = { value: new THREE.Vector4() };
 const options8 = { value: new THREE.Vector4() };
-const options9 = { value: new THREE.Vector4() };
+/** (w: LIGHT's cloud, 0 clear .. 1 overcast, read at upload: the day's shop lamps show more under cloud.) */
+const options9Value = new THREE.Vector4();
+const options9 = { get value(): THREE.Vector4 { options9Value.w = THREE.MathUtils.clamp(realLight.cloud, 0, 1); return options9Value; } };
+const options10 = { value: new THREE.Vector4() };
+const options11 = { value: new THREE.Vector4() };
 /** What wet glaze mirrors above the rooflines at night: LIGHT's haze (the lit cloud deck and the air) and, in w, how far
  * into the night it is (LIGHT's night, 0 day .. 1 night); read at upload. */
 const skyValue = new THREE.Vector4();
@@ -245,7 +291,9 @@ function syncOptions(): void {
   options6.value.set(realCity.homeLit, realCity.officeLit, realCity.wallSplash, realCity.tileTilt);
   options7.value.set(realCity.glassFaces, realCity.stucco, realCity.wallLamps, realCity.furnish);
   options8.value.set(realCity.fillShape, realCity.roomSpill, realCity.tileSheen, realCity.lateRooms);
-  options9.value.set(realCity.windowGlow, 0, 0, 0);
+  options9Value.set(realCity.windowGlow, realCity.dayRooms, realCity.dayShops, THREE.MathUtils.clamp(realLight.cloud, 0, 1));
+  options10.value.set(realCity.dayGlassGloss, realCity.reveals, realCity.revealDepth, 0);
+  options11.value.set(realCity.wallFoot, realCity.warmFloors, realCity.furnishPx, realCity.shoji);
 }
 syncOptions();
 realOptions('city', {}, syncOptions);
@@ -253,9 +301,9 @@ realOptions('city', {}, syncOptions);
 /** Each real city material's gloss for the pipeline (PIPELINE's decorateRealGloss; `rcGlossOut` set in its main). */
 export const REAL_CITY_GLOSS = 'rcOpt3.w > .5 ? rcGlossOut : 0.';
 
-const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec4 rcOpt5; uniform vec4 rcOpt6; uniform vec4 rcOpt7; uniform vec4 rcOpt8; uniform vec4 rcOpt9; uniform vec2 rcWeather; uniform vec4 rcSky;\n';
+const UNIFORMS_GLSL = 'uniform vec4 rcOpt; uniform vec4 rcOpt2; uniform vec4 rcOpt3; uniform vec4 rcOpt4; uniform vec4 rcOpt5; uniform vec4 rcOpt6; uniform vec4 rcOpt7; uniform vec4 rcOpt8; uniform vec4 rcOpt9; uniform vec4 rcOpt10; uniform vec4 rcOpt11; uniform vec2 rcWeather; uniform vec4 rcSky;\n';
 function shareOptions(shader: RealShader): void {
-  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcOpt5 = options5; shader.uniforms.rcOpt6 = options6; shader.uniforms.rcOpt7 = options7; shader.uniforms.rcOpt8 = options8; shader.uniforms.rcOpt9 = options9; shader.uniforms.rcWeather = weather;
+  shader.uniforms.rcOpt = options; shader.uniforms.rcOpt2 = options2; shader.uniforms.rcOpt3 = options3; shader.uniforms.rcOpt4 = options4; shader.uniforms.rcOpt5 = options5; shader.uniforms.rcOpt6 = options6; shader.uniforms.rcOpt7 = options7; shader.uniforms.rcOpt8 = options8; shader.uniforms.rcOpt9 = options9; shader.uniforms.rcOpt10 = options10; shader.uniforms.rcOpt11 = options11; shader.uniforms.rcWeather = weather;
   shader.uniforms.rcSky = sky;
 }
 
@@ -379,6 +427,8 @@ if (rcUpright > .5) {
     rcStreak = max(rcStreak, rcSillGrime);
   }
   diffuseColor.rgb *= 1. - .3 * foot - .16 * rcStreak * (1. - rcFin.glazed * .5);
+  // Round 27 (second pass, rcOpt11.x: realCity.wallFoot): the contact shade where the wall meets the ground.
+  diffuseColor.rgb *= 1. - .32 * rcOpt11.x * (1. - smoothstep(0., .3, rcM.y)) * (1. - smoothstep(.05, .2, rcFw.y));
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.62, .6, .58), rcSillGrime * (1. - rcFin.glazed * .4));
 }
 // Wet: porous surfaces darken; everything gains a film, more in the streaks and on flat ledges, and most at the foot of
@@ -532,7 +582,7 @@ export function realGlassShader(shader: RealShader, u: CityUniformSet, rooms: { 
       + 'uniform vec4 cityWindows; uniform float cityNight; uniform float cityLobbyShare; uniform vec3 cityWindowLook; uniform float cityUpperGain;\n'
       + 'uniform sampler2D rcRooms; uniform float rcRoomsReady;\nvarying vec2 vRcWindow; varying vec2 vRcPane;\n'
       + u.windowLitGlsl + RC_COMMON_GLSL + RC_ROOM_GLSL + RC_UPPER_LIT_GLSL
-      + '\nvoid main() {\n  float rcGlossOut = 0.; vec3 rcGlow = vec3(0.);')
+      + '\nvoid main() {\n  float rcGlossOut = 0.; vec3 rcGlow = vec3(0.); vec3 rcDayLamp = vec3(0.); float rcReveal = 0., rcSunIn = 1., rcSkyIn = 1.;')
     .replace('#include <fog_fragment>', /* glsl */ `#include <fog_fragment>
 #ifdef USE_FOG
 // Round 27 (CITY, realCity.windowGlow): a lit window seen through the wet air loses little of its light: rain and mist
@@ -551,7 +601,10 @@ vec2 rcDims = max(vec2(length(rcT), length(rcB)), vec2(.05));
 vec3 rcTn = rcT / rcDims.x, rcBn = rcB / rcDims.y, rcN = normalize(cross(rcTn, rcBn));
 rcN *= dot(rcN, rcP) > 0. ? 1. : -1.;
 float rcMpp = max(length(rcPx), length(rcPy));
-float rcSeed = rcRoomSeed(vRcWindow.x), rcKind = vRcWindow.y, rcLate = rcRoomLate(vRcWindow.x);
+// (Round 27, second pass: a pane's kind carries REAL_SHOJI_PANE and REAL_FLUSH_PANE, geometry.ts.)
+float rcShoji = step(${REAL_SHOJI_PANE - .5}, vRcWindow.y), rcKindFlush = vRcWindow.y - ${REAL_SHOJI_PANE}. * rcShoji;
+float rcFlush = step(${REAL_FLUSH_PANE - .5}, rcKindFlush);
+float rcSeed = rcRoomSeed(vRcWindow.x), rcKind = rcKindFlush - ${REAL_FLUSH_PANE}. * rcFlush, rcLate = rcRoomLate(vRcWindow.x);
 // Old float glass: each pane a hair off true, so the street's reflection breaks from pane to pane.
 {
   float w1 = fract(rcSeed * 71.3 + .2) - .5, w2 = fract(rcSeed * 37.9 + .7) - .5;
@@ -563,9 +616,18 @@ float rcSeed = rcRoomSeed(vRcWindow.x), rcKind = vRcWindow.y, rcLate = rcRoomLat
 if (rcOpt7.x > 1.5) {
   vec2 rcEdge = min(vRcPane, 1. - vRcPane) * rcDims;
   float rcFaces = 2. / (1. + rcFresnel(.04, abs(dot(normalize(normal), normalize(vViewPosition)))));
-  float rcGlassPart = step(.045, min(rcEdge.x, rcEdge.y));
+  float rcGlassPart = step(.045, min(rcEdge.x, rcEdge.y)) * (1. - rcReveal);
   reflectedLight.indirectSpecular *= mix(1., rcFaces, rcGlassPart); reflectedLight.directSpecular *= mix(1., rcFaces, rcGlassPart);
-}`)
+}
+// Round 27 (second pass, realCity.reveals): the opening's own shade. By day the sun reaches the glass (and a drawn reveal)
+// only past the lintel and the jambs; the glass mirrors the sky only where its reflected ray leaves the opening, the
+// soffit or a jamb (darker than the sky) where it does not.
+reflectedLight.directDiffuse *= rcSunIn; reflectedLight.directSpecular *= rcSunIn;
+reflectedLight.indirectSpecular *= mix(.3, 1., rcSkyIn);
+#if defined( RE_IndirectDiffuse )
+// Round 27 (second pass, rcOpt9.y): by day an office's fittings (and a lobby's) burn against the sky's light on the pane.
+reflectedLight.indirectDiffuse += rcDayLamp * (irradiance + iblIrradiance) * RECIPROCAL_PI;
+#endif`)
     .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
 {
   float hall = step(4.5, rcKind), lobby = step(3.5, rcKind) * (1. - hall), dark = step(2.5, rcKind) * step(rcKind, 3.5);
@@ -573,11 +635,48 @@ if (rcOpt7.x > 1.5) {
   vec2 pane = vRcPane;
   vec3 d = normalize(rcP);
   vec3 dir = vec3(dot(d, rcTn), dot(d, rcBn), max(dot(d, rcN), .03));
+  // Round 27 (second pass, rcOpt10.y: realCity.reveals): the opening's depth. A flush pane (a flank's grid, a distant
+  // row's windows) draws its reveals itself: the eye's ray from the wall's plane meets the glass rcOpt10.z deeper, or a
+  // reveal on the way (the soffit, a jamb, the sill), a plain rendered face lit by the scene's own lights. Every pane then
+  // takes its opening's shade (rcSunIn, rcSkyIn: its depth, built or drawn, 16 cm where built).
+  vec3 rcRevealAt = vec3(0.), rcRevealN = vec3(0.);
+  if (rcOpt10.y > 0.) {
+    float depthM = rcFlush > .5 ? rcOpt10.z : .16;
+    vec2 at0 = clamp(pane, 0., 1.) * rcDims;
+    vec2 glassAt = at0;
+    if (rcFlush > .5) {
+      float tg = depthM / dir.z;
+      float tx = dir.x > 1e-4 ? (rcDims.x - at0.x) / dir.x : dir.x < -1e-4 ? -at0.x / dir.x : 1e9;
+      float ty = dir.y > 1e-4 ? (rcDims.y - at0.y) / dir.y : dir.y < -1e-4 ? -at0.y / dir.y : 1e9;
+      float th = min(tx, ty);
+      if (th < tg) {
+        rcReveal = 1.;
+        rcRevealN = tx < ty ? (dir.x > 0. ? -rcTn : rcTn) : (dir.y > 0. ? -rcBn : rcBn);
+        rcRevealAt = vec3(at0 + dir.xy * th, dir.z * th);
+      } else { glassAt = at0 + dir.xy * tg; pane = glassAt / rcDims; }
+    }
+    vec2 soft = max(fwidth(at0) * 1.5, vec2(.01));
+    // The reflected ray leaves the opening (the eye's ray mirrored in the glass: across by the same run again).
+    vec2 exitAt = glassAt + dir.xy * (depthM / dir.z);
+    vec2 sky2 = smoothstep(-soft, soft, exitAt) * smoothstep(-soft, soft, rcDims - exitAt);
+    rcSkyIn = rcReveal > .5 ? 1. : sky2.x * sky2.y;
+#if NUM_DIR_LIGHTS > 0
+    // The key light (the sun by day; none of this at night, when it is the moon and the spots light the fronts).
+    vec3 toKey = directionalLights[0].direction;
+    vec3 kp = vec3(dot(toKey, rcTn), dot(toKey, rcBn), -dot(toKey, rcN));
+    vec3 lit = rcReveal > .5 ? rcRevealAt : vec3(glassAt, depthM);
+    vec2 sunAt = lit.xy + kp.xy * (lit.z / max(kp.z, .02));
+    vec2 sun2 = smoothstep(-vec2(.02), vec2(.02), sunAt) * smoothstep(-vec2(.02), vec2(.02), rcDims - sunAt);
+    rcSunIn = mix(1., kp.z > .02 ? sun2.x * sun2.y : 1., 1. - clamp(cityNight, 0., 1.));
+#endif
+  }
   vec3 o = vec3(clamp(pane, 0., 1.) * rcDims, 0.);
   float dist = length(rcP);
   // The room's light: lit by suite (cityWindowLit, window-suites.ts), at the ladder's level, in a real lamp colour.
   // The real picture's share of upper rooms (suites stay whole: the seed decides), the same decision as their spill.
   float lit = dark > .5 ? 0. : rcRoomLit(vRcWindow.x, rcKind);
+  // (Round 27, second pass, realCity.shoji: an inn's guests are in by dusk: four rooms in five lit toward night.)
+  if (rcShoji > .5 && rcOpt11.w > 0.) lit = max(lit, step(fract(rcSeed * 71.3 + .19), .8 * clamp(cityNight * 1.5, 0., 1.)));
   float level = 1.;
   float h = fract(rcSeed * 911.71 + .57), tv = fract(rcSeed * 13.71 + .11);
   vec3 colour;
@@ -586,10 +685,19 @@ if (rcOpt7.x > 1.5) {
   if (rcKind > .5 && rcKind < 1.5) colour = h < .4 ? vec3(1., .78, .52) : h < .62 ? vec3(1., .88, .7) : h < .74 ? vec3(1., .68, .4) : h < .86 ? vec3(.96, .96, .9) : h < .95 ? vec3(.86, .93, 1.) : vec3(.86, 1., .84);
   else if (rcKind < .5) colour = tv < cityWindows.z * .5 ? vec3(.42, .55, 1.) * .6 : h < .3 ? vec3(.95, .96, 1.) : vec3(1., .68, .4);
   else colour = vec3(1., .84, .62);
+  // Round 27 (second pass, rcOpt11.y: realCity.warmFloors): a late block's offices (the start's and Tokyo's towers) burn
+  // as the target's floors do: most a deep warm white (old tubes behind amber-tinted blinds), a few cooler, the rest a
+  // pale warm; floors share a hue more often than not (the floor's seed carries most of a pane's).
+  bool rcWarm = rcOpt11.y > 0. && rcLate > .5 && rcKind > .5 && rcKind < 1.5;
+  if (rcWarm) colour = h < .62 ? vec3(1., .54, .24) : h < .82 ? vec3(1., .68, .4) : h < .93 ? vec3(.92, .94, .96) : vec3(.8, .9, 1.);
+  // (realCity.shoji: an inn's lamps behind paper, warm.)
+  if (rcShoji > .5 && rcOpt11.w > 0.) colour = h < .8 ? vec3(1., .66, .36) : vec3(1., .78, .52);
   if (lobby < .5 && hall < .5 && rcKind < 1.5) level = cityWindowLadder(rcSeed, rcKind, colour).w;
   if (hall > .5) level = 1.4;
   // A late block's rooms burn evenly (realCity.lateRooms): none at the ladder's dim rung, a narrower spread.
   level = rcLate > .5 ? max(level, .75) * (.9 + .4 * fract(rcSeed * 1371.3 + .41)) : level * (.35 + fract(rcSeed * 1371.3 + .41));
+  // (realCity.shoji: an inn's rooms lit alike, a lamp behind each screen.)
+  if (rcShoji > .5 && rcOpt11.w > 0.) level = .85 + .3 * fract(rcSeed * 1371.3 + .41);
   vec3 light = colour * level * lit * cityWindows.y * rcOpt.x * (lobby < .5 && rcKind < 1.5 ? cityUpperGain : 1.);
   // A room under a few pixels (its pane's shorter side) is a flat glow with its ceiling lamp's gradient, the traced room's
   // mean; a dark room at night shows nothing of itself either way. Between 5 and 9 pixels the two cross-fade.
@@ -608,13 +716,17 @@ if (rcOpt7.x > 1.5) {
   // in .02 (not .15); a home's curtains drawn shut in .08 (not .2), the rest drawn back to the sides.
   if (rcLate > .5 && (rcKind > .5 ? treat >= .32 && treat < .45 : treat >= .08 && treat < .2)) treat = rcKind > .5 ? .5 : .26 + (treat - .08) * 4.3;
   vec2 fwM = fwidth(pane) * rcDims;
+  if (rcShoji > .5 && rcOpt11.w > 0.) treat = .9;
+  // Round 27 (second pass): the share of the pixel that is a treatment hanging at the glass (blinds, curtains, frosted
+  // glass), lit by day straight through the pane, not by the light that reaches the room's depth.
+  float atGlass = 0.;
   // Round 27 (furnish): more offices' blinds part drawn, each lowered its own way (a tenth to two thirds of the pane).
   bool rcBlinds = rcOpt7.w > 0. ? treat < .58 && !(rcLate > .5 && treat >= .5) : treat < .45;
   if (rcKind > .5 && rcKind < 1.5 && rcBlinds) {
     float lowered = rcOpt7.w > 0. ? (treat < .03 ? 0. : .35 + .55 * fract(treat * 17.3)) : treat < .15 ? .45 : treat < .3 ? .7 : 0.;
     if (pane.y > lowered) {
       float gap = rcJoint(pane.y * rcDims.y, .025, .007, fwM.y * 1.3);
-      vec3 slat = vec3(.62, .62, .6);
+      vec3 slat = rcWarm && h < .8 ? vec3(.7, .55, .36) : vec3(.62, .62, .6);
       vec3 blind = slat * (light * .3 * mix(.75, 1.1, pane.y) + .02);
       if (rcOpt7.w > 0.) {
         // Round 27 (furnish): the slats glow with the room behind them (light passes and bounces between them), a pale
@@ -622,7 +734,7 @@ if (rcOpt7.x > 1.5) {
         float rail = 1. - smoothstep(.0, max(fwM.y * 1.5, .01), pane.y * rcDims.y - lowered * rcDims.y - .035);
         blind = slat * light * (.5 + .25 * pane.y) * (1. - .55 * rail) + .01;
       }
-      room = mix(blind, room, gap * .8); alb = mix(slat * .5, alb, gap);
+      room = mix(blind, room, gap * .8); alb = mix(slat * .5, alb, gap); atGlass = 1. - gap;
     }
   } else if (rcKind < .5 && treat >= .26 && treat < .78) {
     // Most homes: curtains drawn back to the sides, backlit where they hang, the room between them.
@@ -631,7 +743,7 @@ if (rcOpt7.x > 1.5) {
     float folds = .8 + .2 * sin(pane.x * rcDims.x * 30. + rcSeed * 40.) * (1. - smoothstep(.02, .06, fwM.x));
     float hang = max(1. - smoothstep(wL - fwidth(pane.x), wL, pane.x), smoothstep(1. - wR, 1. - wR + fwidth(pane.x), pane.x));
     room = mix(room, fabric * light * .28 * folds * mix(.7, 1.1, pane.y) + room * .06, hang);
-    alb = mix(alb, fabric * .5, hang);
+    alb = mix(alb, fabric * .5, hang); atGlass = hang;
   } else if (rcKind < .5 && treat < .26) {
     if (treat < .2) {
       vec3 fabric = cloth < .5 ? vec3(.95, .82, .62) : cloth < .8 ? vec3(.86, .6, .5) : vec3(.72, .78, .6);
@@ -639,14 +751,45 @@ if (rcOpt7.x > 1.5) {
       float open = 1. - smoothstep(.0, .05, abs(pane.x - .35 - cloth * .3) - .06);
       // Backlit cloth: the lamp's glow through it brighter toward the top, the room's shapes faintly behind.
       room = mix(fabric * light * .3 * folds * mix(.7, 1.1, pane.y) + room * .08, room, open * .7);
-      alb = mix(fabric * .5, alb, open * .7);
+      alb = mix(fabric * .5, alb, open * .7); atGlass = 1. - open * .7;
     } else {
       // Frosted glass: the room's light diffused, a soft bright patch where the lamp hangs.
       vec2 lampAt = vec2(.5 + (cloth - .5) * .4, .8);
-      room = light * (.18 + .3 * exp(-6. * dot(pane - lampAt, pane - lampAt))) + room * .05; alb = vec3(.5);
+      room = light * (.18 + .3 * exp(-6. * dot(pane - lampAt, pane - lampAt))) + room * .05; alb = vec3(.5); atGlass = 1.;
     }
   }
+  // Round 27 (second pass, rcOpt11.w: realCity.shoji): an inn's room behind paper screens: sliding panels of paper on a
+  // timber lattice (kumiko, 28 x 22 cm) a hand inside the glass, glowing with the room's lamp (the paper diffuses it
+  // whole), one panel in four slid aside; by day pale paper in the daylight.
+  if (rcShoji > .5 && rcOpt11.w > 0.) {
+    float panel = floor(pane.x * 2.), slid = step(fract(rcSeed * 41.7 + panel * .37), .25);
+    vec2 cellM = vec2(.28, .22), fromBar = abs(fract(pane * rcDims / cellM) - .5) * cellM;
+    float bar = max(1. - smoothstep(.008, .008 + max(fwM.x, 1e-4), fromBar.x), 1. - smoothstep(.008, .008 + max(fwM.y, 1e-4), fromBar.y));
+    bar = mix(bar, .28, smoothstep(.02, .06, max(fwM.x, fwM.y)));
+    float paperShare = (1. - slid) * (1. - bar);
+    vec3 paper = vec3(.9, .76, .52);
+    room = mix(room, paper * light * 1.6 * mix(.85, 1.05, pane.y), paperShare) * (1. - bar * (1. - slid) * .9);
+    alb = mix(mix(alb, paper * .5, 1. - slid), vec3(.1, .07, .045), bar * (1. - slid));
+    atGlass = 1. - slid;
+  }
+  // Round 27 (second pass, dayRooms): by day most flats keep a lace curtain (レースカーテン) drawn across the glass between
+  // their curtains, a pale sheer that hides the room and catches the daylight; drawn back toward evening.
+  if (rcOpt9.y > 0. && rcKind < .5 && rcShoji < .5 && treat >= .26 && fract(rcSeed * 97.3 + .41) < .7) {
+    float sheer = .36 * (1. - clamp(cityNight, 0., 1.)) * (1. - atGlass);
+    float weave = 1. - .1 * (1. - smoothstep(.01, .03, fwM.x)) * step(.5, fract(pane.x * rcDims.x * 9.));
+    alb = mix(alb, vec3(.62, .62, .6) * weave, sheer); atGlass += sheer;
+  }
   if (lit < .5) room += alb * vec3(.006, .007, .01);
+  // Round 27 (second pass, rcOpt9.y: realCity.dayRooms): by day the room is lit through its window, bright for the first
+  // metres (the floor, the desks and the sill by the glass) and fading toward the back; an untraced (small) room its mean.
+  // Most offices' and lobbies' fittings are on through the working day.
+  float dayIn = 1.;
+  if (rcOpt9.y > 0.) {
+    float traced = near > 0. ? mix(.45, 1.6, exp(-rcHitZ / 2.3)) : .95;
+    dayIn = rcOpt9.y * mix(.95, traced, near);
+    if ((rcKind > .5 && rcKind < 1.5 || lobby > .5) && fract(rcSeed * 57.31 + .23) < .82)
+      rcDayLamp = colour * rcHitLamp * near * .45 * rcOpt9.y * (1. + rcOpt9.w);
+  }
   // The pane's sash: an aluminium band round the glass (5 cm), its depth in its shade.
   vec2 fromEdge = min(pane, 1. - pane) * rcDims;
   float sashW = .045;
@@ -656,11 +799,25 @@ if (rcOpt7.x > 1.5) {
   vec3 tint = mix(vec3(1.), clamp(vColor.rgb * 2.2, 0., 1.), .25);
   totalEmissiveRadiance += room * tint * (1. - fres) * (1. - sash);
   rcGlow = room * tint * (1. - fres) * (1. - sash) * clamp(cityNight, 0., 1.);
-  // By day the room is the pane's albedo, lit by the facade's own light, darker than the street.
-  diffuseColor.rgb = mix(alb * rcOpt3.z * (1. - clamp(cityNight, 0., 1.)) * (1. - fres), vec3(.5, .51, .52), sash);
+  rcDayLamp *= tint * (1. - fres) * (1. - sash) * (1. - clamp(cityNight, 0., 1.));
+  // By day the room is the pane's albedo, lit by the facade's own light, darker than the street; (round 27, dayRooms) a
+  // blind or a curtain at the glass takes half the facade's light.
+  vec3 dayAlb = rcOpt9.y > 0. ? mix(alb * rcOpt3.z * dayIn, alb * .55 * rcOpt9.y, clamp(atGlass, 0., 1.)) : alb * rcOpt3.z;
+  diffuseColor.rgb = mix(dayAlb * (1. - clamp(cityNight, 0., 1.)) * (1. - fres), vec3(.5, .51, .52), sash);
   metalnessFactor = mix(0., .9, sash);
   roughnessFactor = mix(roughnessFactor, .45, sash);
-  rcGlossOut = mix(rcOpt2.x, .15, sash);
+  // Round 27 (second pass, realCity.dayGlassGloss): by day the pane mirrors the sky and the street through its own
+  // environment (the real sky, the canyon's frontage where the reflected ray meets it: LIGHT's sky view, both faces of the
+  // glass), not the pipeline's trace: its fallback for the rays that leave the screen upward (most of a facade's) is
+  // darker than the sky they meet, so by day every upper window stood as a dark stamp. At night as before.
+  rcGlossOut = mix(mix(rcOpt2.x, rcOpt9.y > 0. ? rcOpt10.x : rcOpt2.x, 1. - clamp(cityNight, 0., 1.)), .15, sash);
+  if (rcReveal > .5) {
+    // A drawn reveal: rendered plaster in the scene's light, the room's own light on it when lit.
+    vec3 plaster = vec3(.44, .43, .41) * (rcRevealN == rcBn ? 1.08 : 1.);
+    diffuseColor.rgb = plaster; metalnessFactor = 0.; roughnessFactor = .85; rcGlossOut = 0.;
+    normal = rcRevealN;
+    totalEmissiveRadiance = plaster * light * .35; rcGlow = vec3(0.); rcDayLamp = vec3(0.);
+  }
   if (rcOpt5.x > .5) {
     vec3 dbg = rcKind < .5 ? vec3(1., .1, .1) : rcKind < 1.5 ? vec3(.1, 1., .1) : rcKind < 2.5 ? vec3(.2, .3, 1.) : rcKind < 3.5 ? vec3(.3) : rcKind < 4.5 ? vec3(1., 1., .1) : vec3(1., .1, 1.);
     totalEmissiveRadiance = dbg * (lit > .5 ? 1. : .1); diffuseColor.rgb = vec3(0.);
@@ -849,10 +1006,19 @@ vec3 rsRadiance = pow(rsRoom, vec3(1.5)) * mix(.03, 1., rsLit) * rcOpt.y
   * (rsFlat > .5 ? (rsShut > .5 ? .06 : .25 + 1.1 * rsKey) * cityWindows.y : max(cityWindows.y, rsDay * .35));
 float rsNv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
 float rsFres = rsFlat > .5 ? 0. : rcFresnel(.04, rsNv);
+// Round 27 (second pass, rcOpt9.y/z: realCity.dayRooms, dayShops): by day an open shop keeps its lamps on (a shop's seed,
+// not the night's share), its goods lit against the sky's light on its front (more under cloud, rcOpt9.w); a side wall's
+// lamps and machines likewise at their own share; a shutter stays shut.
+vec3 rsDayLamp = vec3(0.);
+if (rcOpt9.y > 0. && rsDay > 0. && rsShut < .5 && vColor.r - 2. * rsWall < .19)
+  // (The photograph as albedo, not its night radiance's curve: a dark trade's shelves and counter show by day.)
+  rsDayLamp = (rsFlat > .5 ? pow(rsRoom, vec3(1.5)) * (.25 + 1.1 * rsKey) : rsRoom * (1. - rsFrame) * (1. - rsFres)) * rcOpt9.z * (1. + rcOpt9.w) * rsDay;
 rcGlossOut = rsFlat > .5 ? .06 + .25 * rcWeather.x * rcOpt2.z : mix(rcOpt2.x, rsTimber > .5 ? .05 : .2, rsFrame);
 diffuseColor.rgb += rsRoom * rcOpt3.z * rsDay * (1. - rsFrame) * (1. - rsFres) * (1. - rsFlat);`)
     .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n  roughnessFactor = rsFlat > .5 ? mix(.6, .3, rcWeather.x * rcOpt2.z) : mix(.04, rsTimber > .5 ? .7 : .38, rsFrame);'
       + ' metalnessFactor = rsFlat > .5 ? 0. : mix(0., rsTimber > .5 ? 0. : .9, rsFrame);')
+    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n#if defined( RE_IndirectDiffuse )\n'
+      + 'reflectedLight.indirectDiffuse += rsDayLamp * (irradiance + iblIrradiance) * RECIPROCAL_PI;\n#endif')
     .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
 totalEmissiveRadiance += rsRadiance * (1. - rsFrame) * (1. - rsFres);
 if (rcOpt5.x > .5) { totalEmissiveRadiance = rsFlat > .5 ? vec3(.5, .3, 0.) : vec3(.6, .2, 1.) * .6; diffuseColor.rgb = vec3(0.); }`);

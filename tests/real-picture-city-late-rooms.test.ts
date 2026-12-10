@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { setPicture } from '../src/game/three/graphics';
 import { buildLot } from '../src/game/three/period-city/buildings';
-import { CityMeshBuilder, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
+import { CityMeshBuilder, REAL_FLUSH_PANE, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { ARCADE_1986_STREET, TOKYO_1986_STREET, type PeriodDistrict, type PeriodLot, type PeriodTypology } from '../src/game/three/period-city/layout';
 import { PeriodSkyline } from '../src/game/three/period-city/skyline';
 import { streetScene } from '../src/game/three/period-city/street-scenes';
@@ -74,7 +74,8 @@ test('only Tokyo works late; its rooms carry the rank, the ground floor, shops a
   let late = 0, upper = 0;
   for (let i = 0; i < now.count; i++) {
     assert.equal(now.getY(i), was.getY(i), 'kinds unchanged');
-    const kind = was.getY(i), decoded = lateRoomDecode(now.getX(i));
+    // (Round 27: a real pane's kind may carry its flush or paper-screen mark, multiples of REAL_FLUSH_PANE.)
+    const kind = was.getY(i) % REAL_FLUSH_PANE, decoded = lateRoomDecode(now.getX(i));
     assert.ok(Math.abs(decoded.seed - Math.min(.999, was.getX(i))) < 2e-5, 'the room keeps its own seed');
     if (decoded.rank !== undefined) {
       late++;

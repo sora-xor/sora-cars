@@ -19,8 +19,13 @@ const art22 = () => shopArt.value >= 2;
 
 export { wallSpillReach } from './geometry';
 
-/** A shop light the race can assign to one of its spot lights (world space). */
-export interface CityFixture { readonly position: THREE.Vector3; readonly target: THREE.Vector3 }
+/**
+ * A shop light the race can assign to one of its spot lights (world space). Round 27 (CITY): `hue`, the trade's own light
+ * colour (shop-light.ts POOL_HUES index, as the front's pool on the pavement takes it; 0 or none the common warm light):
+ * shop-light.ts tradeLightColour turns it into the light's colour at the common colour's luminance. Data only: nothing in
+ * the city reads it (world.ts's shop spots may, at integration).
+ */
+export interface CityFixture { readonly position: THREE.Vector3; readonly target: THREE.Vector3; hue?: number }
 type Random = () => number;
 interface Facade { wall: THREE.Color; reveal: THREE.Color; trim: THREE.Color; flank: THREE.Color; frame: THREE.Color; glass: THREE.Color; kind: number; weathered?: boolean }
 interface Context {
@@ -33,7 +38,7 @@ interface Context {
   readonly toward: -1 | 1;
   readonly fixtures: CityFixture[];
   /** Round 21: a shop opening waiting for its painted front (shopfront leaves it; paintShop hangs the tiles once the fascia's trade is known). */
-  shop: { readonly x0: number; readonly x1: number; readonly top: number; readonly open: boolean } | null;
+  shop: { readonly x0: number; readonly x1: number; readonly top: number; readonly open: boolean; readonly fixture?: CityFixture } | null;
   /** Round 21: the painted front's first tile (shop-tiles.ts), or -1: the lanterns at its door carry that trade's word. */
   tile: number;
   /** Round 25: the stretch of the frontage (local X) the pavement furniture took, or null (kerbBoards stands clear of it). */
@@ -110,7 +115,9 @@ function opening(x: Context, f: Facade, x0: number, x1: number, y0: number, y1: 
     b.spill = null;
   }
   b.window = [seed, kind]; b.colour.copy(f.glass);
+  b.flush = !detail && realFlush();
   b.front('glass', x0, x1, y0, y1, recess);
+  b.flush = false;
   if (!detail) return;
   b.colour.copy(f.frame);
   for (let i = 1; i <= mullions; i++) {
@@ -209,7 +216,11 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
           ? lateRoomSeed(lit, lateRoomRank(x.lot.seed, 0, lateFloorKey(ws, wh), column, columns.length), late) : lit, room);
         // An air conditioner under some upper windows of the frontage, as the cutscenes hang them under nearly every
         // flat's window (refine round 4); chosen by a hash of the lot, floor and window, so no draw from its streams.
-        if (x.detail === 2 && floor > 0 && c - a > 1 && (hashInts(x.lot.seed, floor, column, 61) >>> 0) % 100 < (f.kind === WINDOW_KIND.office ? 8 : 22))
+        // (Round 27, second pass, the real picture's realCity.wallKit: on the second row too, under two in five flats'
+        // windows and one in six offices'.)
+        const kit = realWallKit();
+        if ((kit ? x.detail > 0 : x.detail === 2) && floor > 0 && c - a > 1
+          && (hashInts(x.lot.seed, floor, column, 61) >>> 0) % 100 < (f.kind === WINDOW_KIND.office ? kit ? 17 : 8 : kit ? 40 : 22))
           acUnit(x, (a + c) / 2 + ((hashInts(x.lot.seed, floor, column, 67) >>> 0) % 2 ? .25 : -.25), ws - .68, -.02);
         if (x.detail && f.weathered && random() < .4) {
           // Rain streaks run down 1980s concrete and tile below the sills.
@@ -230,6 +241,23 @@ function windowRows(x: Context, f: Facade, x0: number, x1: number, floors: reado
 const realBands = () => isRealPicture() && realCity.windowBands > 0;
 /** Round 26, the real picture: deeper window sills (realCity.deepSills; build time). */
 const realSills = () => isRealPicture() && realCity.deepSills > 0;
+/** Round 27 (second pass), the real picture: flush panes marked for the real glass, which draws their reveals
+ * (realCity.reveals; build time). */
+const realFlush = () => isRealPicture() && realCity.reveals > 0;
+/** Round 27 (second pass), the real picture: an inn's rooms behind paper screens (realCity.shoji; build time). */
+const realShoji = () => isRealPicture() && realCity.shoji > 0;
+/** Round 27 (second pass), the real picture: more of the period's wall kit (air conditioners; realCity.wallKit; build time). */
+const realWallKit = () => isRealPicture() && realCity.wallKit > 0;
+/**
+ * Round 27 (second pass), the real picture: a flank window's sill, a hand's breadth out from the wall under it (its shadow
+ * line by day), on the frontage's and the second row's flanks (realCity.reveals; build time). `px` is the flank's plane.
+ */
+function flankSill(x: Context, f: Facade, px: number, z0: number, z1: number, y: number): void {
+  if (!x.detail || !realFlush()) return;
+  const out = Math.sign(px) * .09;
+  x.b.colour.copy(f.trim);
+  x.b.box('wall', Math.min(px, px + out), Math.max(px, px + out), y - .07, y, z0 - .06, z1 + .06, px > 0 ? 'l' : 'r');
+}
 const evenColumns = (x0: number, x1: number, count: number, width: number) =>
   Array.from({ length: count }, (_, i) => [x0 + (x1 - x0) * (i + .5) / count, width] as const);
 const levels = (ground: number, storey: number, storeys: number) => Array.from({ length: storeys + 1 }, (_, i) => i === 0 ? 0 : ground + (i - 1) * storey);
@@ -277,7 +305,8 @@ function shell(x: Context, f: Facade, w: number, d: number, h: number, roof = tr
       const z = d * (.2 + random() * .6), y = 3 + random() * (h - 5), seed = random();
       if (low) continue;
       b.window = [seed, f.kind]; b.colour.copy(f.glass);
-      b.side('glass', s * (w / 2 + .02), z - .4, z + .4, y, y + 1.1, s);
+      b.flush = realFlush(); b.side('glass', s * (w / 2 + .02), z - .4, z + .4, y, y + 1.1, s); b.flush = false;
+      flankSill(x, f, s * w / 2, z - .4, z + .4, y);
     }
   }
   flankGrid(x, f, w, d, h, advertised, detail === 1 ? 1 : .7);
@@ -309,7 +338,8 @@ function lowFlankGrid(x: Context, f: Facade, w: number, d: number, h: number, ke
       if ((keep < 1 && draw() > keep) || top - y < .9) continue;
       b.window = [late >= 0 ? lateRoomSeed(seed, lateRoomRank(lot.seed, 403 + s, lateFloorKey(y, top), i, columns), late) : seed, f.kind];
       b.colour.copy(f.glass);
-      b.side('glass', s * (w / 2 + .035), z - .65, z + .65, y, top, s);
+      b.flush = realFlush(); b.side('glass', s * (w / 2 + .035), z - .65, z + .65, y, top, s); b.flush = false;
+      flankSill(x, f, s * w / 2, z - .65, z + .65, y);
     }
   }
 }
@@ -393,7 +423,8 @@ function flankGrid(x: Context, f: Facade, w: number, d: number, h: number, board
         if (own && z + .7 > board!.z0 - .4 && z - .7 < board!.z1 + .4 && y + 1.4 > board!.y0 - .5 && y < board!.y1 + .5) continue;
         b.window = [late >= 0 ? lateRoomSeed(seed, lateRoomRank(x.lot.seed, 407 + s, lateFloorKey(y, y + 1.4), i, columns), late) : seed, f.kind];
         b.colour.copy(f.glass);
-        b.side('glass', s * (w / 2 + .035), z - .7, z + .7, y, y + 1.4, s);
+        b.flush = realFlush(); b.side('glass', s * (w / 2 + .035), z - .7, z + .7, y, y + 1.4, s); b.flush = false;
+        flankSill(x, f, s * w / 2, z - .7, z + .7, y);
       }
     }
   }
@@ -822,6 +853,8 @@ function paintShop(x: Context, title: string, set: ShopTileSet = 'showa'): void 
   // Kyoto's, Nara's, Aizu's and the post towns' shop-houses are often timber fronts.
   const timber = set === 'showa' && x.b.signs !== null && hashInts(lot.seed, 2021, 19) % 100 < 45 ? 'trad' : set;
   x.tile = shopTiles(x, bay.x0, bay.x1, bay.top, SHOP_ART_Z, title, shut ? 'showa' : timber, (lot.seed % 997) / 997 * .2, 1, 0, shut ? shopTileIndex('shutter') : -1);
+  // Round 27: the front's light takes its trade's colour (the first tile's, as its pool does).
+  if (bay.fixture) bay.fixture.hue = tradeHue(SHOP_TILES[x.tile]!.id);
   // Round 25: every lit painted front lays its pool, a closed bay lit as a trade front included (review of round 25).
   // GFX-CITY-2 (poolBays): bay by bay, none before a shutter tile, the open bays beside it lit (merged-round review).
   if (poolBays.value > 0) bayPools(x, tile => SHUT_TILES.has(SHOP_TILES[tile]!.id) ? 0 : 1);
@@ -843,8 +876,10 @@ function shopfront(x: Context, x0: number, x1: number, top: number, open: boolea
     if (open && b.windowSpill) b.spill = wallSpill((lot.seed % 997) / 997 * .2, WINDOW_KIND.shop, x0, x1, 0, top);
     b.side('wall', x0, 0, SHOP_ART_Z, 0, top, 1); b.side('wall', x1, 0, SHOP_ART_Z, 0, top, -1); b.flat('wall', x0, x1, 0, SHOP_ART_Z, top, -1);
     b.spill = null;
-    x.shop = { x0, x1, top, open };
-    if (open) fixtures.push({ position: x.b.world(new THREE.Vector3((x0 + x1) / 2, top - .3, -.6)), target: x.b.world(new THREE.Vector3((x0 + x1) / 2, .2, -2.4)) });
+    const fixture: CityFixture | undefined = open
+      ? { position: x.b.world(new THREE.Vector3((x0 + x1) / 2, top - .3, -.6)), target: x.b.world(new THREE.Vector3((x0 + x1) / 2, .2, -2.4)), hue: 0 } : undefined;
+    x.shop = fixture ? { x0, x1, top, open, fixture } : { x0, x1, top, open };
+    if (fixture) fixtures.push(fixture);
     return;
   }
   b.colour.set('#3a3632');
@@ -1425,7 +1460,7 @@ function machiya(x: Context): void {
     b.colour.copy(plaster); wallAround(b, -w / 2, w / 2, y0, y1, [[h0, h1, hy0, hy1]]);
     if (detail) { b.colour.copy(shade(wood, .85)); reveals(b, h0, h1, hy0, hy1, .3); }
     b.window = [seeds[0]!, WINDOW_KIND.home]; b.colour.set('#7a6a52');
-    b.front('glass', h0, h1, hy0, hy1, .3);
+    b.shoji = realShoji(); b.front('glass', h0, h1, hy0, hy1, .3); b.shoji = false;
     if (detail) {
       b.colour.copy(wood);
       for (let px = h0 + .06; px < h1 - .04; px += .095) b.box('metal', px, px + .035, hy0, hy1, -.02, .04, 'bkt');
@@ -1443,7 +1478,7 @@ function machiya(x: Context): void {
     holes.forEach(([h0, h1, hy0, hy1], i) => {
       if (detail) { b.colour.copy(shade(plaster, .78)); reveals(b, h0, h1, hy0, hy1, .16); }
       b.window = [seeds[i]!, WINDOW_KIND.home]; b.colour.copy(f.glass);
-      b.front('glass', h0, h1, hy0, hy1, .16);
+      b.shoji = realShoji(); b.front('glass', h0, h1, hy0, hy1, .16); b.shoji = false;
       if (detail) { b.colour.copy(f.frame); b.box('metal', (h0 + h1) / 2 - .025, (h0 + h1) / 2 + .025, hy0, hy1, .1, .14, 'bkt'); }
     });
     if (detail) {
@@ -1601,7 +1636,8 @@ function glassOffice(x: Context): void {
         }
       }
     }
-    x.fixtures.push({ position: b.world(new THREE.Vector3(mid, fascia - .3, -.6)), target: b.world(new THREE.Vector3(mid, .2, -2.4)) });
+    x.fixtures.push({ position: b.world(new THREE.Vector3(mid, fascia - .3, -.6)), target: b.world(new THREE.Vector3(mid, .2, -2.4)),
+      hue: boutique && i === near ? 0 : tradeHue(SHOP_TILES[x.bays[0]?.tile ?? -1]?.id ?? '') });
   }
   if (x.detail === 2 && lot.clearance >= 2.6) {
     // The pavement line: a planter of clipped shrubs before a pier, a bicycle by the entrance, a grey meter cabinet.
@@ -1965,7 +2001,7 @@ function ryokan(x: Context): void {
     for (let i = 0; i < rooms; i++) {
       const z = .6 + (d - 1.2) * (i + .5) / rooms, half = Math.min(1.1, (d - 1.2) / rooms / 2 - .35);
       b.window = [floorSeed * .25 + sideStream() * .75, WINDOW_KIND.home]; b.colour.copy(f.glass);
-      b.side('glass', px, z - half, z + half, sill, head, s);
+      b.shoji = realShoji(); b.side('glass', px, z - half, z + half, sill, head, s); b.shoji = false;
     }
     if (!detail) continue;
     b.colour.copy(timber);
@@ -1987,7 +2023,7 @@ function ryokan(x: Context): void {
       const g0 = -w / 2 + w * i / bays + .11, g1 = -w / 2 + w * (i + 1) / bays - .11;
       if (detail) { b.colour.copy(shade(timber, .8)); reveals(b, g0, g1, sill, head, .28); }
       b.window = [seeds[i]!, WINDOW_KIND.home]; b.colour.copy(f.glass);
-      b.front('glass', g0, g1, sill, head, .28);
+      b.shoji = realShoji(); b.front('glass', g0, g1, sill, head, .28); b.shoji = false;
       if (detail) {
         b.colour.copy(timber);
         for (const m of [1 / 3, 1 / 2, 2 / 3]) { const mx = g0 + (g1 - g0) * m; b.box('metal', mx - .03, mx + .03, sill, head, .2, .26, 'bkt'); }
