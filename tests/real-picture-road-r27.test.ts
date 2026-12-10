@@ -243,3 +243,18 @@ test('by day the kerb strip is dusty and its edge line dusted over, the wheel tr
   // Polished tracks: smoother and paler than round 26's (-.1 roughness, +7% albedo).
   assert.ok(f.includes('float sDry = .6 + .32 * sScanRough - .18 * sRut;') && f.includes('(1. + .14 * sRut * (1. - sCover))'));
 });
+
+test('on a soaked road a lamp goes through the lamp-wide lobe alone: GGX is not computed and then thrown away', async () => {
+  const { REAL_ROAD_DEFAULTS } = await import('../src/game/three/real/road');
+  const f = await asphaltFragment();
+  const wrapper = f.slice(f.indexOf('void soraRealPaintDirect('), f.indexOf('void main() {'));
+  // Where the pixel is all film the wrapper skips RE_Direct and adds three's diffuse (with its Fresnel share) itself.
+  assert.ok(wrapper.includes('bool filmOnly = soraRealFilmLobe >= 1.;'));
+  assert.ok(wrapper.includes('if (!filmOnly) RE_Direct('));
+  assert.ok(wrapper.includes('if (filmOnly) reflectedLight.directDiffuse += filmNL * directLight.color * BRDF_Lambert(material.diffuseContribution)'));
+  // The lobe is short-tailed (Beckmann), softly capped at the lamp's mirror brightness, and has an A/B switch.
+  assert.ok(wrapper.includes('float filmD = exp((filmH2 - 1.) / (filmA2 * filmH2)) / (PI * filmA2 * filmH2 * filmH2);'));
+  assert.ok(wrapper.includes('filmSpecular *= soraRealLampMirror * (1. - exp(-filmPeak / soraRealLampMirror)) / filmPeak;'));
+  assert.ok(f.includes('soraRealFilmLobe = soraRealFilmLobeGain * max(sCover * sSoaked * (1. - sTops), sPool) * (1. - sMarked);'));
+  assert.equal(REAL_ROAD_DEFAULTS.filmLobe, 1);
+});

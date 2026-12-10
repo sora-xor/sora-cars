@@ -245,15 +245,15 @@ export function pedestrianRail(district: string | undefined): boolean { return d
 /** The pipe rail's two rails, one metre along local Z (the W-beam's frame: origin 0.7 m above the road): 48 mm pipes at
  * 0.8 and 0.45 m. Its post: a 60 mm pipe from the ground to a cap at 0.85 m, centred as the W-beam's post (0.43 m). */
 export function pedestrianRailGeometry(): THREE.BufferGeometry {
-  const pipe = (y: number) => new THREE.CylinderGeometry(.024, .024, 1, 10, 1, true).rotateX(Math.PI / 2).translate(0, y, 0);
+  const pipe = (y: number) => new THREE.CylinderGeometry(.024, .024, 1, 7, 1, true).rotateX(Math.PI / 2).translate(0, y, 0);
   const parts = [pipe(.1), pipe(-.25)];
   const geometry = mergeGeometries(parts)!;
   for (const part of parts) part.dispose();
   return geometry;
 }
 export function pedestrianPostGeometry(): THREE.BufferGeometry {
-  const post = new THREE.CylinderGeometry(.03, .03, .84, 10);
-  const cap = new THREE.SphereGeometry(.032, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, .42, 0);
+  const post = new THREE.CylinderGeometry(.03, .03, .84, 7, 1, true);
+  const cap = new THREE.SphereGeometry(.032, 7, 3, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, .42, 0);
   const geometry = mergeGeometries([post.toNonIndexed(), cap.toNonIndexed()])!;
   post.dispose(); cap.dispose();
   return geometry;

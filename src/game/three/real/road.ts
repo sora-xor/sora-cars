@@ -90,6 +90,8 @@ export const REAL_ROAD_DEFAULTS = {
    * the lamp lens LIGHT draws (~40) times water's reflectance at the race camera's angle to the road (~.15).
    */
   lampMirror: 6,
+  /** 1: lamps on the soaked film and standing water through the short-tailed lamp-wide lobe; 0 the plain GGX (A/B). */
+  filmLobe: 1,
   /** Extra wetness (−1 … 1) on top of the game's, for A/B captures. */
   wetBias: 0,
   /**
@@ -142,6 +144,7 @@ const asphaltUniforms = {
   soraRealGlintGain: { value: REAL_ROAD_DEFAULTS.glints },
   soraRealRidgeGlint: { value: REAL_ROAD_DEFAULTS.ridges },
   soraRealLampMirror: { value: REAL_ROAD_DEFAULTS.lampMirror },
+  soraRealFilmLobeGain: { value: REAL_ROAD_DEFAULTS.filmLobe },
   /** Made on first real use (decorateRealAsphalt): the pixel and clean pictures never build it. */
   soraRealFacets: { value: null as THREE.DataTexture | null },
 };
@@ -178,6 +181,7 @@ export function realRoadOptions(): RealRoadOptions {
     asphaltUniforms.soraRealGlintGain.value = Math.max(0, values.glints);
     asphaltUniforms.soraRealRidgeGlint.value = Math.max(0, values.ridges);
     asphaltUniforms.soraRealLampMirror.value = Math.max(1e-3, values.lampMirror);
+    asphaltUniforms.soraRealFilmLobeGain.value = Math.max(0, Math.min(1, values.filmLobe));
     asphaltUniforms.soraRealFilm.value = values.film;
     asphaltUniforms.soraRealAlbedo.value = values.albedo;
     asphaltUniforms.soraRealFilmF0.value = values.filmF0;
@@ -336,6 +340,7 @@ float soraRealGlint = 0.;
 float soraRealFilmLobe = 0.;
 float soraRealFilmAlpha = .02;
 uniform float soraRealLampMirror;
+uniform float soraRealFilmLobeGain;
 /**
  * The facets' share in a pixel's footprint (uv in facet cells / 512; travel the frame's, in the same units): the one
  * implicit read; moving, its spread about the mean narrows as averaging it over the stones the camera crosses within
@@ -362,7 +367,10 @@ void soraRealPaintDirect(const in IncidentLight directLight, const in vec3 geome
     const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material,
     inout ReflectedLight reflectedLight) {
   vec3 specularBefore = reflectedLight.directSpecular;
-  RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+  // All film (most of a soaked road): the lamp's lobe below replaces GGX whole, so RE_Direct is skipped and only its
+  // diffuse is added (as three's, with the same Fresnel share taken off).
+  bool filmOnly = soraRealFilmLobe >= 1.;
+  if (!filmOnly) RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
   vec3 specularAdded = reflectedLight.directSpecular - specularBefore;
   // Soaked film and standing water: a lamp's mirror image through a short-tailed lobe (Beckmann) as wide as the lamp's
   // lens and the slopes the pixel does not resolve (soraRealFilmAlpha), in place of GGX, whose long tail laid a
@@ -374,6 +382,8 @@ void soraRealPaintDirect(const in IncidentLight directLight, const in vec3 geome
     float filmD = exp((filmH2 - 1.) / (filmA2 * filmH2)) / (PI * filmA2 * filmH2 * filmH2);
     vec3 filmF = F_Schlick(material.specularColorBlended, material.specularF90, saturate(dot(geometryViewDir, filmHalf)));
     vec3 filmSpecular = filmNL * directLight.color * filmF * (V_GGX_SmithCorrelated(soraRealFilmAlpha, filmNL, filmNV) * filmD);
+    if (filmOnly) reflectedLight.directDiffuse += filmNL * directLight.color * BRDF_Lambert(material.diffuseContribution)
+      * (1. - F_Schlick(material.specularColor, material.specularF90, saturate(dot(geometryViewDir, filmHalf))));
     // No brighter than the lamp's own lens seen in water (soraRealLampMirror, hue kept): a point light's peak in a
     // near mirror is tens of times the lens LIGHT draws, and its bright core would swallow the fragments around it.
     float filmPeak = max(filmSpecular.r, max(filmSpecular.g, filmSpecular.b));
@@ -734,7 +744,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // The lamps' lobe on the soaked film's pockets and on standing water (soraRealPaintDirect): the water's own
       // roughness, the lamp's lens (a 1986 mercury head, about 2.4 cm a metre of its distance) and the slope the pixel
       // does not resolve (soraRealPockets' dish across it, and in motion what the frame's travel took).
-      soraRealFilmLobe = max(sCover * sSoaked * (1. - sTops), sPool) * (1. - sMarked);
+      soraRealFilmLobe = soraRealFilmLobeGain * max(sCover * sSoaked * (1. - sTops), sPool) * (1. - sMarked);
       soraRealFilmAlpha = sqrt(pow(sRough * sRough, 2.) + ${(LAMP_LOBE * LAMP_LOBE).toFixed(6)} + sPocketLost * sPocketLost);
       roughnessFactor = sRough;
       metalnessFactor = sMetal;
