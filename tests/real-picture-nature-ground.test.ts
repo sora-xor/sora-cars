@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { FADE_FROM, FADE_TO, GROUND_FROM, GROUND_REACH, GROUND_STRIDE, groundFade, groundTuft, planGroundCover, type GroundSite } from '../src/game/three/real/nature-ground';
+import { GROUND } from '../src/game/three/real/nature-trees';
+import { REAL_FLOOR_AFTER, terrainOptions } from '../src/game/three/real/nature-terrain';
+
+/** A straight road north along +Z, 6 m from the centre line to each edge; the left side a wood, the right open grass
+ * for its first kilometre and pavement after. */
+const site = (overrides: Partial<GroundSite> = {}): GroundSite => ({
+  length: 2000, circuit: false, from: 0, to: 2000, season: 'autumn',
+  pose: p => ({ x: 0, y: 0, z: p, heading: 0, width: 6 }),
+  groundAt: () => 0, clear: () => true, cover: (p, side) => side < 0 ? 'wood' : p < 1000 ? 'open' : null, ...overrides,
+});
+const plants = (plan: Float32Array) => Array.from({ length: plan.length / GROUND_STRIDE }, (_, i) => ({
+  x: plan[i * GROUND_STRIDE]!, z: plan[i * GROUND_STRIDE + 2]!, height: plan[i * GROUND_STRIDE + 4]!, template: plan[i * GROUND_STRIDE + 5]!, p: plan[i * GROUND_STRIDE + 9]! }));
+
+test('ground cover: thick by the road and thinning across the bank, never on the road, the kerb or the pavement (round 27)', () => {
+  const all = plants(planGroundCover(site()));
+  const beyond = all.map(plant => Math.abs(plant.x) - 6);
+  assert.ok(beyond.every(b => b >= GROUND_FROM - 1e-3 && b <= GROUND_REACH + 1e-3), 'only in the band past the kerb and rail');
+  // Nothing where nothing grows (the right side past 1 km).
+  assert.ok(all.filter(plant => plant.x > 0).every(plant => plant.p < 1000), 'no plant on the pavement');
+  // Thickest near the road: the first metres of the band hold far more plants than the last.
+  const near = beyond.filter(b => b < GROUND_FROM + 3).length, far = beyond.filter(b => b > GROUND_REACH - 3).length;
+  assert.ok(near > far * 2.5, `${near} near against ${far} far`);
+  // Thick enough to read as cover: several plants a metre of road a side in the wood.
+  const wood = all.filter(plant => plant.x < 0).length;
+  assert.ok(wood / 2000 > 4, `${(wood / 2000).toFixed(1)} a metre`);
+  // Sorted by progress (the window is a run of the plan).
+  assert.ok(all.every((plant, i) => !i || all[i - 1]!.p <= plant.p));
+  // The wood's floor is more sasa and fern than grass; open ground mostly grass.
+  const share = (list: typeof all, t: number) => list.filter(plant => plant.template === t).length / list.length;
+  const woods = all.filter(plant => plant.x < 0), open = all.filter(plant => plant.x > 0);
+  assert.ok(share(woods, 0) < .45 && share(woods, 1) + share(woods, 2) > .35, 'the wood: sasa and ferns');
+  assert.ok(share(open, 0) > .6, 'open ground: grass');
+  // No ground, or a lot, takes no plant.
+  assert.equal(planGroundCover(site({ groundAt: () => null })).length, 0);
+  assert.equal(planGroundCover(site({ clear: () => false })).length, 0);
+});
+
+test('ground cover: tufts shrink into the ground with distance (none appears or vanishes at once) and stand on their foot', () => {
+  assert.equal(groundFade(0), 1); assert.equal(groundFade(FADE_FROM), 1); assert.equal(groundFade(FADE_TO), 0);
+  let last = 1;
+  for (let d = 0; d <= FADE_TO + 5; d += .5) { const f = groundFade(d); assert.ok(f <= last + 1e-9); assert.ok(last - f < .05, `a step of ${(last - f).toFixed(3)} at ${d} m`); last = f; }
+  const tuft = groundTuft([GROUND.grass[0], GROUND.sasa[0], GROUND.fern]);
+  const position = tuft.getAttribute('position'), uv = tuft.getAttribute('uv'), normal = tuft.getAttribute('normal');
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < position.count; i++) { minY = Math.min(minY, position.getY(i)); maxY = Math.max(maxY, position.getY(i)); assert.ok(normal.getY(i) > .7, 'lit as a mound'); }
+  assert.equal(minY, 0); assert.equal(maxY, 1);
+  // The cards' feet take their cells' bottom edges (each plant grows from its cell's bottom centre).
+  for (let i = 0; i < position.count; i++) if (position.getY(i) === 0) assert.ok([GROUND.grass[0]![1], GROUND.sasa[0]![1], GROUND.fern[1]].some(v => Math.abs(uv.getY(i) - v) < 1e-6));
+  assert.equal(tuft.index!.count / 3, 6, 'three crossed cards');
+});
+
+test('ground cover: the world plants it in the real picture only, beside its wooded and open roads, and lays it every frame', async () => {
+  const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.match(world, /this\.groundCover\.setCourse\(isRealPicture\(\) && this\.periodCity\.active && districts \?/);
+  assert.match(world, /this\.groundCover\.place\(player\.p, this\.camera\.position\);\n    \/\/ Off the period city/);
+  assert.match(world, /d === 'forest' \? 'wood' : \['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'\]\.includes\(d\) \? 'open' : null/);
+});
+
+test('terrain: the autumn forest floor is the trees\' fresh fallen leaves in stands by species, small bare openings (round 27)', () => {
+  assert.equal(terrainOptions.floorFresh, 1);
+  assert.match(REAL_FLOOR_AFTER, /natureFloorFresh \* natureFloor/);
+  // A lawn keeps its straw; the bare patches shrink with the fresh floor.
+  assert.match(REAL_FLOOR_AFTER, /\(1\. - lawned\)/);
+  assert.match(REAL_FLOOR_AFTER, /mix\(\.36, \.2, natureFloorFresh\)/);
+});

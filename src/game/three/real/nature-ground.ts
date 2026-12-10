@@ -38,7 +38,7 @@ const STEP = .7, TRIES = 7;
 /** The band planted: from just past the kerb's walkway and guard rail to REACH metres beyond the road's edge. */
 export const GROUND_FROM = 1.9, GROUND_REACH = 14;
 /** Each tuft shrinks into the ground between these distances from the camera (m). */
-export const FADE_FROM = 42, FADE_TO = 66;
+export const FADE_FROM = 32, FADE_TO = 54;
 /** The progress window kept (m behind, m ahead), and the camera travel (m) before the instances are laid again. */
 const BEHIND = 40, AHEAD = 150, RELAY = 1.5;
 const CAPACITY = 6000;
