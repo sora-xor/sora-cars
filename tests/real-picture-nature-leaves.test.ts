@@ -6,7 +6,7 @@ import { setPicture } from '../src/game/three/graphics';
 import { realGroundSlope, setRealGroundSlope } from '../src/game/three/real/ground-detail';
 import { LEAF_RUNG_SHARE, litterOptions, roadLeafUniforms, roadLeavesLaid, updateRealLitter } from '../src/game/three/real/nature-litter';
 import {
-  LEAF_CHUNK, LEAF_PER_CHUNK, LEAF_STRIDE, leafAcross, leafBend, planLeafChunk, RoadLeaves, type LeafSite,
+  LEAF_CHUNK, LEAF_PER_CHUNK, LEAF_STRIDE, leafAcross, leafBend, planLeafChunk, RoadLeaves, TAIL_LAG, type LeafSite,
 } from '../src/game/three/real/nature-leaves';
 
 // Round 27, fourth pass: the whole fallen leaves on the autumn roads (real/nature-leaves.ts).
@@ -58,7 +58,7 @@ test('leaves: laid only on the autumn stretches, the same leaves every time, fla
     const a = Math.abs(leaf.x);
     if (a <= 3.5 + .25) assert.ok(leaf.y > .01 && leaf.y < .03, `on the road (${leaf.y} at ${a})`);
     else if (a < 3.5 + 1.6) assert.ok(leaf.y > .19 && leaf.y < .21, `on the walkway (${leaf.y} at ${a})`);
-    assert.ok(leaf.size > .04 && leaf.size < .11, 'a leaf a hand across');
+    assert.ok(leaf.size > .04 && leaf.size <= .095 * 1.5 + 1e-6, `a leaf a hand across, a few half as large again (${leaf.size})`);
   }
   // On a 10% grade each leaf lies on the road at its own place, tilted as the road is.
   const hill = leaves(straight(3.5, .1), 10, 12);
@@ -83,6 +83,48 @@ test('leaves: a drift against each kerb, thin in the wheel tracks, and deepest o
   const inside = round.filter(l => fromCentre(l) < 12 - 3.6 + 2 && fromCentre(l) > 12 - 3.6 - .3).length;
   const outside = round.filter(l => fromCentre(l) > 12 + 3.6 - 2 && fromCentre(l) < 12 + 3.6 + .3).length;
   assert.ok(inside > 1.5 * outside, `the inside's drift (${inside}) against the outside's (${outside})`);
+});
+
+test('leaves (fifth pass): the open carriageway strewn twice as thick, in heaps, a third of them larger, more under a wood and blown on from the drifts, the wheel tracks still swept', () => {
+  const metres = 600, chunks = metres / LEAF_CHUNK;
+  for (const [half, oneWay] of [[3.6, true], [3.5, false]] as const) {
+    const all = leaves(straight(half, 0, [[0, 1000]], oneWay), 0, chunks);
+    const open = all.filter(l => Math.abs(l.x) < half - .8);
+    // The fourth pass laid 9.5 (one-way) and 10.0 (two-way) leaves a metre of road on the open carriageway.
+    const perMetre = open.length / metres, before = oneWay ? 9.5 : 10;
+    assert.ok(perMetre > 1.8 * before && perMetre < 2.6 * before, `${perMetre.toFixed(1)} leaves a metre between the drifts (before ${before})`);
+    // Heaps: counts in half-metre cells vary well beyond even noise's (variance over mean 1).
+    const cells = new Map<string, number>();
+    for (const l of open) { const key = `${Math.floor(l.x / .5)},${Math.floor(l.z / .5)}`; cells.set(key, (cells.get(key) ?? 0) + 1); }
+    const total = Math.floor(2 * (half - .8) / .5) * (metres / .5);
+    let sum = 0, sq = 0; for (const v of cells.values()) { sum += v; sq += v * v; }
+    const mean = sum / total;
+    assert.ok((sq / total - mean * mean) / mean > 1.4, 'in heaps');
+    // A share larger, to half as large again, never more.
+    const large = open.filter(l => l.size > .095 + 1e-6).length / open.length;
+    assert.ok(large > .08 && large < .3, `${(large * 100).toFixed(0)}% larger`);
+    // The wheel tracks nearly clean against the crown between them.
+    const lane = oneWay ? .4725 * half : .5 * (.48 + .945) * half;
+    const per = (a: number, b: number) => all.filter(l => Math.abs(l.x) >= a && Math.abs(l.x) < b).length / (b - a);
+    assert.ok(per(lane - .97, lane - .67) < .2 * per(lane - .15, lane + .15), 'the tracks swept');
+  }
+  // Under a wood each side (the densest crowns) thicker still.
+  const wood = { ...straight(3.6, 0, [[0, 1000]], true), cover: () => 'wood' as const };
+  const inWood = leaves(wood, 0, chunks).filter(l => Math.abs(l.x) < 3.6 - .8).length / metres;
+  assert.ok(inWood > 1.25 * leaves(straight(3.6, 0, [[0, 1000]], true), 0, chunks).filter(l => Math.abs(l.x) < 3.6 - .8).length / metres, 'under a wood');
+  // Blown on from the drift: the lane's outer metre and a half carries more where the drift lay thick TAIL_LAG metres back.
+  const site = straight(3.6, 0, [[0, 1000]], true), out = new Float32Array(LEAF_PER_CHUNK * LEAF_STRIDE);
+  const band = (from: number, to: number) => { let n = 0; for (let c = Math.floor(from / LEAF_CHUNK); c < Math.ceil(to / LEAF_CHUNK); c++) { const count = planLeafChunk(site, c, out); for (let i = 0; i < count; i++) { const x = out[i * LEAF_STRIDE]!, z = out[i * LEAF_STRIDE + 2]!; if (x > 3.6 - 2 && x < 3.6 - .5 && z >= from && z < to) n++; } } return n; };
+  // The drift's own depth along the +x kerb (counted against the kerb) and the tail a lag on, in 3 m bins.
+  const pairs: [number, number][] = [];
+  for (let z = 6; z < 594; z += 3) {
+    let drift = 0; for (let c = Math.floor((z - TAIL_LAG) / LEAF_CHUNK); c <= Math.floor((z - TAIL_LAG + 3) / LEAF_CHUNK); c++) { const count = planLeafChunk(site, c, out); for (let i = 0; i < count; i++) { const x = out[i * LEAF_STRIDE]!, lz = out[i * LEAF_STRIDE + 2]!; if (x > 3.6 && x < 3.85 && lz >= z - TAIL_LAG && lz < z - TAIL_LAG + 3) drift++; } }
+    pairs.push([drift, band(z, z + 3)]);
+  }
+  pairs.sort((a, b) => a[0] - b[0]);
+  const third = Math.floor(pairs.length / 3), thin = pairs.slice(0, third), thick = pairs.slice(-third);
+  const meanOf = (list: [number, number][]) => list.reduce((sum, [, n]) => sum + n, 0) / list.length;
+  assert.ok(meanOf(thick) > 1.5 * meanOf(thin), `downwind of the thick drifts ${meanOf(thick).toFixed(1)} against the thin ${meanOf(thin).toFixed(1)}`);
 });
 
 test('leaves: laid round the camera, the same on a circuit\'s second lap, across its start, and none without a course', () => {
@@ -179,9 +221,9 @@ test('leaves: the world lays them with the verges on the period city\'s autumn s
   assert.match(world, /if \(isRealPicture\(\)\) this\.groundCover\.leaves\.decorate\(material => \{ this\.vehicleAmbient\.decorate\(material\); this\.streetPools\.decorate\(material\); \}\);/);
   assert.match(world, /litter: scene\?\.street\?\.litter, oneWay: realRoadOneWay\(/);
   const ground = await readFile(new URL('../src/game/three/real/nature-ground.ts', import.meta.url), 'utf8');
-  assert.match(ground, /this\.group\.add\(this\.leaves\.group\)/);
-  assert.match(ground, /this\.leaves\.setCourse\(site && site\.season === 'autumn' && site\.litter\?\.length \? \{ \.\.\.site, ranges: site\.litter \} : null\);/);
-  assert.match(ground, /place\(progress: number, camera: THREE\.Vector3\): void \{\n {4}this\.leaves\.place\(progress\);/);
+  assert.match(ground, /this\.group\.add\(this\.leaves\.group, this\.air\.group\)/);
+  assert.match(ground, /const leaves = site && site\.season === 'autumn' && site\.litter\?\.length \? \{ \.\.\.site, ranges: site\.litter \} : null;\n {4}this\.leaves\.setCourse\(leaves\);\n {4}this\.air\.setCourse\(leaves\);/);
+  assert.match(ground, /place\(progress: number, camera: THREE\.Vector3, time = 0, cars: readonly AirCar\[\] = \[\]\): void \{\n {4}this\.leaves\.place\(progress\);\n {4}this\.air\.update\(progress, camera, time, cars\);/);
 });
 
 test('leaves: the quality ladder\'s rungs from the one that drops the soaked film\'s pockets keep half the leaves', () => {
