@@ -144,19 +144,26 @@ test('in the real picture a crisp street figure is drawn a texel to an art cell,
   const { PeriodPeople } = await import('../src/game/three/period-city/people');
   const { getPicture, setPicture } = await import('../src/game/three/graphics');
   const people = new PeriodPeople(undefined, 'ladder.png');
-  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
-    uniforms: {} as Record<string, THREE.IUniform> } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  const program = () => ({ vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} as Record<string, THREE.IUniform> } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0]);
   const material = people.mesh.material as THREE.Material;
-  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const shader = program(), old = program();
   const renderer = { getRenderTarget: () => ({ width: 640, height: 360 }) } as unknown as THREE.WebGLRenderer;
   const draw = () => {
     people.mesh.onBeforeRender(renderer, new THREE.Scene(), new THREE.Camera(), people.mesh.geometry, material, null as never);
-    return shader.uniforms.spriteWhole!.value as number;
+    return people['whole'].value as number;
   };
   const before = getPicture();
   try {
+    // The pixel picture's program keeps its text exactly (an inactive branch moved some of its pixels by a level).
+    setPicture('pixel'); material.onBeforeCompile(old, {} as THREE.WebGLRenderer);
+    assert.ok(!old.vertexShader.includes('spriteWhole') && old.uniforms.spriteWhole === undefined);
+    const pixelKey = material.customProgramCacheKey();
+    setPicture('real'); material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    assert.notEqual(material.customProgramCacheKey(), pixelKey);
+    assert.equal(shader.uniforms.spriteWhole!.value, 0);
     const snap = () => (shader.uniforms.spriteLook!.value as THREE.Vector4).z;
-    setPicture('real'); assert.equal(draw(), 2); assert.equal(snap(), 1);
+    assert.equal(draw(), 2); assert.equal(snap(), 1); assert.equal(shader.uniforms.spriteWhole!.value, 2);
     people.wholeTexels = 0; assert.equal(draw(), 0); assert.equal(snap(), 0); people.wholeTexels = 2;
     setPicture('pixel'); assert.equal(draw(), 0); assert.equal(snap(), 0);
     setPicture('clean'); assert.equal(draw(), 0);
