@@ -12,7 +12,8 @@ import { realCityTowers } from '../src/game/three/period-city/skyline';
 import { POOL_HUES, REAL_POOL_WET, shopPool, shopPoolMaterial, tradeHue, tradeLightColour } from '../src/game/three/period-city/shop-light';
 import { realGroundUniforms } from '../src/game/three/real/road-glsl';
 import { ladderRow } from '../src/game/three/period-city/street-sprites';
-import { REAL_PINK_SIGN, realCity, realGlassShader, realShopShader, realSignShader, realSkyline, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
+import { REAL_PINK_SIGN, realCity, realGlassShader, realNeonOn, realNeonShader, realShopShader, realSignShader, realSkyline, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
+import { realLight } from '../src/game/three/real/light-state';
 import { RC_ROOM_GLSL } from '../src/game/three/real/city-glsl';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 
@@ -685,6 +686,22 @@ test('at dusk nearly every paper screen and more of the homes\' rooms burn, ambe
   assert.deepEqual(vec4(glass, 'rcOpt14').slice(0, 3), [.94, 1.5, 1]);
   configureReal('city', { duskInns: 0, duskGlow: 0, neonDay: 0 });
   try { assert.deepEqual(vec4(glass, 'rcOpt14').slice(0, 3), [0, 0, 0], 'live switches'); } finally { configureReal('city', { duskInns: .94, duskGlow: 1.5, neonDay: 1 }); }
+});
+
+test('neon is off by day in the real picture, grey glass on its box, and comes on with LIGHT\'s street lamps; lanterns at the night\'s level once lit', () => {
+  assert.equal(realNeonOn(0), 0); assert.equal(realNeonOn(96), 0); assert.equal(realNeonOn(200), .5); assert.equal(realNeonOn(300), 1); assert.equal(realNeonOn(420), 1);
+  const neon = physical();
+  neon.fragmentShader = neon.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit; }');
+  realNeonShader(neon);
+  const fs = neon.fragmentShader;
+  assert.ok(fs.includes('totalEmissiveRadiance *= rcOpt14.w;'), 'on with the lamps');
+  assert.ok(fs.includes('diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.05, .05, .055), rcGlass, rcTube), 1. - rcOpt14.w);'), 'grey glass on a dark box by day');
+  assert.ok(fs.includes('totalEmissiveRadiance *= 1. + .45 * rcOpt14.w * (1. - clamp(rcSky.w, 0., 1.));'), 'lanterns at the night\'s level at dusk');
+  const lens = realLight.lamps.lens;
+  try {
+    realLight.lamps.lens = 0; assert.equal(vec4(neon, 'rcOpt14')[3], 0, 'by day');
+    realLight.lamps.lens = 420; assert.equal(vec4(neon, 'rcOpt14')[3], 1, 'at night');
+  } finally { realLight.lamps.lens = lens; }
 });
 
 test('the start\'s glass blocks hang a sleeve on every pier from 3.5 m to 9 m and a lit fascia over each boutique bay; steady neon; all short of the kerb', () => {

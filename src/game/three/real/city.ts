@@ -1269,6 +1269,19 @@ export function realNeonShader(shader: RealShader): void {
     .replace('totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;', /* glsl */ `totalEmissiveRadiance *= flicker * mix(1., dropout, .75) * lit;
         if (vNeon.y < 3.5) {
           totalEmissiveRadiance *= mix(.35, rcOpt4.w, smoothstep(.5, .95, max(emissiveColor.r, max(emissiveColor.g, emissiveColor.b))));
+          // Round 27 (fifth pass, rcOpt14.z: realCity.neonDay): the tubes come on with the street lamps (rcOpt14.w); off,
+          // they are glass, grey-white with a breath of their gas's colour, on their dark painted box, and catch the sky.
+          if (rcOpt14.z > 0.) {
+            // (The print's white cores are the tubes, its coloured halo the glass's edge: a grey-white stroke shading off.)
+            float rcTube = smoothstep(.4, .95, max(emissiveColor.r, max(emissiveColor.g, emissiveColor.b)));
+            vec3 rcGlass = mix(vec3(.62, .63, .62), emissiveColor.rgb, .12) * (.72 + .28 * smoothstep(.55, .95, min(emissiveColor.r, min(emissiveColor.g, emissiveColor.b))));
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.05, .05, .055), rcGlass, rcTube), 1. - rcOpt14.w);
+            totalEmissiveRadiance *= rcOpt14.w;
+            rcGlossOut = mix(.15, mix(.08, .45, rcTube), 1. - rcOpt14.w);
+          }
+        } else if (rcOpt14.z > 0.) {
+          // Lanterns and box signs at the night's level once the lamps are on (cityNight is short of it through dusk).
+          totalEmissiveRadiance *= 1. + .45 * rcOpt14.w * (1. - clamp(rcSky.w, 0., 1.));
         }
         if (rcOpt5.x > .5) { totalEmissiveRadiance = vec3(1.) * (vNeon.y < 3.5 ? 1. : .5); diffuseColor.rgb = vec3(0.); }`);
 }
@@ -1350,7 +1363,7 @@ export function realCityMaterials(base: Readonly<Record<CityMaterialKey, THREE.M
   decorate(base.awning, 'real-awning-v1', realAwningShader);
   decorate(base.roof, 'real-wet-v1', shader => realWetShader(shader, .04, .35));
   decorate(base.stone, 'real-wet-v1', shader => realWetShader(shader, .02, .25));
-  decorate(base.neon, 'real-neon-v1', realNeonShader);
+  decorate(base.neon, 'real-neon-v2', realNeonShader);
   const real = {
     wall: realWall(u),
     glass: realGlass(u, rooms),
