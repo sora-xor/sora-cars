@@ -60,7 +60,7 @@ import { ArchitectureAmbient } from './architecture-ambient';
 import { CityGardenBatch, createCityGardens, type CityGardenLayout } from './city-gardens';
 import { decorateRoadFinish, shareSpecularLimits, type RoadFinish } from './road-finish';
 import { StreetPoolField } from './street-pools';
-import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, setRealRoadCrossings, setRealRoadMarks, updateRealGround } from './real/road';
+import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, realRoadOneWay, setRealRoadCrossings, setRealRoadMarks, updateRealGround } from './real/road';
 import { buildRealRoadFurniture } from './real/road-furniture';
 import { decorateRealRail, RAIL_STEEL, railDayShare, setRailBeam } from './rail-finish';
 import { attachShopfront, setShopfrontGlow, shopfrontReady } from './shopfronts';
@@ -82,10 +82,10 @@ import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
 import { createRaceGovernor, type RaceGovernor } from './race-governor';
-import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realNatureTexturesLoading, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realNatureTexturesLoading, setRealMoatCurbTree, setStreetSpecies, updateRealNature } from './real/nature-trees';
 import { GROUND_FROM, GroundCover } from './real/nature-ground';
 import { decorateRealFarAutumn } from './real/nature-farland';
-import { plantRealPondEdges, updateRealPondEdges } from './real/nature-pond';
+import { PondEdges, pondShore } from './real/nature-pond';
 import { decorateRealWater } from './real/nature-water';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
@@ -729,6 +729,7 @@ export class RaceWorld {
   private readonly forestMass: ForestMass;
   /** Round 27, the real picture: grass, sasa, ferns and leaf heaps on the banks (real/nature-ground.ts). */
   private readonly groundCover = new GroundCover();
+  private readonly pondEdges = new PondEdges();
   /** The mature trees' shared leaf materials (night canopy light). */
   private readonly foliageMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly vehicleAmbient = new VehicleAmbientOcclusion();
@@ -1022,6 +1023,7 @@ export class RaceWorld {
     for (let i = 0; i < 40; i++) { const t = isRealPicture() ? createRealFloweringTree(i + 300) : createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
     this.scene.add(this.forestMass.group);
     this.scene.add(this.groundCover.group);
+    if (isRealPicture()) this.groundCover.leaves.decorate(material => { this.vehicleAmbient.decorate(material); this.streetPools.decorate(material); });
     // Blossom, not leaf: pale pink without the leaf texture, glowing softly as
     // lit night cherries (夜桜) and as petals backlit by the sunrise.
     this.blossom = new THREE.MeshStandardMaterial({ color: '#ffe1ea', vertexColors: true, roughness: .85,
@@ -1698,9 +1700,10 @@ export class RaceWorld {
       from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), season: this.momiji && !course.storySummer ? 'autumn' : 'summer',
       groundAt: (x, z) => { const h = slope?.heightAt(x, z); return h !== undefined && Number.isFinite(h) ? h : this.cityGround?.(x, z) ?? null; },
       clear: (x, z, radius, p) => this.periodCity.plantingClear(x, z, radius) && (!slope || slope.clearOfOtherLegs(x, z, p, GROUND_FROM)),
-      cover: (p, side) => { const d = districts(p, side); return d === 'forest' ? 'wood' : ['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'].includes(d) ? 'open' : null; } } : null);
+      cover: (p, side) => { const d = districts(p, side); return d === 'forest' ? 'wood' : ['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'].includes(d) ? 'open' : null; },
+      litter: scene?.street?.litter, oneWay: realRoadOneWay(typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id) } : null);
     if (isRealPicture()) decorateRealFarAutumn(this.scene, this.momiji && !course.storySummer ? 1 : 0);
-    if (isRealPicture()) plantRealPondEdges(this.scene, this.periodCity.group, this.periodCity.active ? this.periodCity.water : undefined, this.momiji && !course.storySummer);
+    if (isRealPicture()) this.pondEdges.plant(this.scene, this.periodCity.group, this.periodCity.active ? this.periodCity.water : undefined, this.momiji && !course.storySummer, pondShore(course.poses, this.periodDistrictAt, scene?.street?.canals));
   }
 
   private prepareCityBlocks(): void {
@@ -1840,6 +1843,7 @@ export class RaceWorld {
         if (!Number.isFinite(tree.position.y) || !this.slope.clearOfOtherLegs(tree.position.x, tree.position.z, p, 3)) { tree.visible = false; return; }
       }
       tree.scale.setScalar((far ? 1.25 : .9) + variant % 3 * .18);
+      if (isRealPicture() && !far && open.district === 'moat') setRealMoatCurbTree(tree, variant, this.momiji && !course.storySummer);
       tree.rotation.y += station * 2.39996;
       tree.visible = tree.visible && (far || open.district !== 'moat' || variant % 3 !== 1)
         && this.periodCity.plantingClear(tree.position.x, tree.position.z, 3);
@@ -2559,7 +2563,7 @@ export class RaceWorld {
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
     this.updateWorldGi(mood, lampIntensity, windowGain);
-    this.groundCover.place(player.p, this.camera.position); updateRealPondEdges();
+    this.groundCover.place(player.p, this.camera.position); this.pondEdges.update();
     // Off the period city the course's own lamps (the window LIGHT lights) light the crowns.
     if (isRealPicture()) updateRealNature(time, this.camera, this.giLampHeads.length ? this.giLampHeads : this.realLenses, mood.lamp, THREE.MathUtils.smoothstep(this.periodCity.night, .3, .65)
       * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), realWetness, !this.giLampHeads.length);
@@ -2681,7 +2685,7 @@ export class RaceWorld {
       return image && image.complete !== false && (image.naturalWidth ?? image.width) > 0 && (image.naturalHeight ?? image.height) > 0;
     }) ? 'detailed' : 'loading';
     const assetsReady = ['sceneryAsset', 'carAsset', 'understoryAsset', 'lightingAsset', 'groundAsset']
-      .every(key => this.output.dataset[key] === 'detailed') && !realNatureTexturesLoading();
+      .every(key => this.output.dataset[key] === 'detailed') && (!this.realPicture || !realNatureTexturesLoading());
     if (!assetsReady) return;
     if (!this.spotWarmups.has(this.warmSpotLayout)) {
       const layout = this.warmSpotLayout;

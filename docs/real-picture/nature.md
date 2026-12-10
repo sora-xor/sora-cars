@@ -396,6 +396,124 @@ shadow casters see; collapsing 70% of the street crowns' cards in the vertex pro
 saves 0.04 [-0.16, 0.34] ms, so the fuller crowns' own drawing stays under 0.3 ms and no ladder step was added (a rung
 thinning the crowns to 60% was built, measured at 0.04 [-0.20, 0.20] ms and dropped).
 
+## Round 27, fourth pass
+
+Sheets in `output/r27/nature/p4/` (BEFORE is the integrate base eb098fc, or this pass's review commit for Kyoto, Aizu
+and Tokyo dawn: the review fixes change nothing in those views): `sheet-irohazaka.png`, `sheet-nara.png`,
+`sheet-aizu-kyoto.png`, `sheet-tokyo-dawn.png`, the close crops `crops-drifts.png` and `crops-kerb-left.png`, the
+moving strips `strip-irohazaka-1986_0_0.45.png` and `strip-nara-1986_0_0.5.png` (0.46 m a frame, every fourth shown).
+
+**Review fixes** (each with a test that fails without it):
+
+- The ground cover on a circuit's later laps (`GroundCover.place`): the plan is sorted by progress on [0, length) and the
+  window was searched with the raw progress, which counts on across laps, so on Tokyo's second lap every verge plant was
+  gone (instances per mesh at `tokyo:1:1.25`, progress 8767 on a 7013 m loop: 0, 0, 0, 0, 0 before; 216, 12, 17, 29, 28
+  after; `p4/lap2/`). The window is now taken at its place on the loop, in two runs where it crosses the start (as
+  `forest-mass.ts` does); the fallen leaves wrap the same way. The pond edges are planted by shore, not by progress, and
+  far land is drawn in its shader.
+- Reeds and lily pads only on pond, moat and canal shores (`pondShore`): an unshared water edge counts only where the
+  district on that side is a pond or the moat (at its pose or 4 m either way, so a run's real end is planted), or where
+  it runs along a canal within its width; an edge across the road with the same water district both ways is a chunk
+  seam, not a shore. No more pads on Yokohama's quay harbour, Yamashita Park's sea wall, Kyoto's river or Nikko's gorge,
+  nor lines of reeds across the moat at the streamed city's edge (`p4/pond/`).
+- The pads' and reeds' plan stops at its buffers' size (the cap is checked at every push) and `build()` clamps the count.
+- Each world owns its pond planting (`RaceWorld.pondEdges`, like the ground cover): nothing of a disposed real world is
+  walked by the next world's frames.
+- Only a real world waits for the tree atlases (`(!this.realPicture || !realNatureTexturesLoading())`), and a download that
+  never answers stops holding readiness after `NATURE_LOAD_TIMEOUT` (20 s; settles once).
+
+**Fallen leaves on the road** (`real/nature-leaves.ts`, laid by `GroundCover` with the verges, real picture only), on
+the period city's autumn stretches (`street.litter`: Irohazaka, Nara, Aizu and Kyoto, whose street trees are maples;
+none in the summer campaign): whole leaves lying flat, each one card cut by its shader to a maple (the outline the city's
+leaves use), a ginkgo fan or a zelkova or beech oval, 10-17 cm across. Maples for the most part, crimson to gold in
+patches tens of metres long (as the trees above turn), a few browned; more ovals under the woods (a quarter), a ginkgo in
+forty. Across the carriageway (`leafAcross`): few in the wheel tracks (ROAD's ruts, .82 m either side of a lane's middle:
+15% of the most), more on the crown between the lanes, most toward the edges. In the gutter a drift packed against the
+kerb's face (it stands .25 m past the road's edge), thinning 0.75 m into the lane, its depth varying along the road; on
+the inside of a hairpin (the two kerb lines' lengths give the radius, `leafBend`) twice as deep and reaching 2.25 m in.
+On the kerb's walkway, drifted toward its far edge (the rail's or wall's foot); on the open verges and the wood's edge.
+A dry leaf curls (tilted up to 20 degrees off flat, its low edge on the road) so it catches the light as a leaf does; it
+lies on the road's own slope, in one of four layers 3 mm apart (overlapping leaves never fight), with a polygon offset.
+
+Laid by stretches of 6 m (planned when a stretch comes within 30 m behind or 140 m ahead, into one of 32 slots of one
+instanced mesh: nothing allocated per frame, one draw). The densest stretch on the four courses holds 2015 leaves
+(Irohazaka's hairpins; means: Irohazaka 1093, Nara 835, Aizu 253, Kyoto 120), the slot 2100. Far off fewer leaves lie,
+each larger (from 14 m, up to 2.6 times at 36 m; the share kept falls as the square, so the cover holds), each leaving
+leaf shrinking away by its own draw rather than going at once, and all of them shrink to nothing from 52 to 82 m; a leaf
+fills out to a plain oval once it spans only a few pixels, so its lobes do not shimmer.
+
+They replace the period city's leaf squares in the real picture: the squares fold to a point in their vertex program
+while the whole leaves lie (`roadLeaves` 0 brings them back), so nothing is doubled. The mesh and its material are made
+with the first course that has leaves, so a pixel or clean world holds neither (the first switch proof found the leaves'
+material in a pixel world after a real one still bound the real world's wetness).
+
+Against the mock-ups (`sheet-irohazaka.png`, `sheet-nara.png`): the drifts along the kerbs, the rail feet and inside the
+hairpins read as the mock-ups' do, and in the rain they lie dark and glossy under the street's reflections; the open
+carriageway between them carries fewer and smaller leaves than the paintings, whose leaves are drawn two or three times
+a real maple leaf's size all across the asphalt.
+
+*Lit as the road*: the world adds its street lamps' pools and the cars' contact shade (`RoadLeaves.decorate`, with the
+contact shade's world position taken through each leaf's matrix), the sun's shadows fall on them, and they write the
+gloss channel last (PIPELINE's helper).
+
+*In the rain* a leaf lies stuck flat (no curl), darker and deeper in colour (its linear colour to the power 1.3, times
+.55), smooth (roughness .22), and glossy: it writes gloss .9 at full wetness (`.9 * smoothstep(.2, .85, natureWet)`), the
+foot of the soaked film's band (ROAD's long lamp columns are drawn where the gloss lies between about .9 and .97). So a
+long column crossing a leaf runs on over it at half strength, as over ROAD's wet paint, instead of breaking at each leaf,
+and the street's reflections lie over the leaves a little dimmer than over the asphalt. (The city's squares wrote .55
+of the wetness, below the band, so every square cut a hole in the columns.) Dry, a leaf writes no gloss.
+
+*Quality ladder*: from the rung that drops the soaked film's pockets on (ROAD's `soraRealPocketRung` 0) half the leaves
+lie (`LEAF_RUNG_SHARE`), each going as the far ones do.
+
+**Kerb joints** (`planKerbWeeds` in `real/nature-ground.ts`): weeds and grass 16-36 cm high in the gutter against the
+kerb's face and at the foot of the walkway's far edge, along every real road: a little under one a metre in each where
+something grows beside the road, about two in five metres in town.
+
+**The moat's curb trees** (`setRealMoatCurbTree`, one line in world.ts's period trees): the near trees on the moat's
+grass strip were the woods' mix (cedars and oaks) at a woods tree's size; now each is twice that planting (a little
+more every third), every 16 m as before, a third left out as before: an oak in summer, the broad spreading tree over the
+road's edge of Tokyo's sunrise repaint (`tokyo:1:0.3`), and a turned maple on the autumn routes, the row along Aizu's
+castle moat (`aizu-wakamatsu-1986:0:0.45`).
+
+**Not done this pass**: leaves in the air (none fall from the crowns, no swirl behind a car); box hedges along the pipe
+rails; moss, ferns and ivy on the stone and moat walls; Kyoto's sidewalks (planting strips, willows or maples by the
+river) and Nara's and Aizu's verges beyond the kerb weeds and the leaves; the moat's reeds stand at its waterline (the
+pond edges above), 3.2 m below and behind the curb, so the road does not see them.
+
+**Crown flicker**: the 12% target is withdrawn (the rest of the picture changes 14.9% in the same strip). Alpha to coverage
+needs a multisampled world pass (PIPELINE's), as the third pass found.
+
+### Cost (pass 4)
+
+`output/r27/nature/p4/perf/`, paired at 1920x1080 on the M1 Ultra under the capture lock (GPU ms, a - b, 95% bootstrap);
+the frame wandered between 16 and 28 ms that hour and the null toggles read as wide as the changes:
+
+| Change | Scene, frames | Paired cost (null on the same run) | Triangles |
+|---|---|---|---|
+| whole leaves against the city's squares they replace | `nara-1986:0:0.5`, 1600 | 0.29 [-1.74, 1.78] (null 0.29 [-1.09, 1.33]) | +0.14M |
+| whole leaves against no leaves | `nara-1986:0:0.5`, 1600 | 0.48 [-1.53, 1.67] | +0.24M |
+| whole leaves against the city's squares | `irohazaka-1986:0:0.45`, 1600 | 0.34 [-3.00, 4.35] (null -0.85 [-2.47, 1.40]) | +0.19M |
+| whole leaves against no leaves | `irohazaka-1986:0:0.45`, 1600 | 1.09 [-3.25, 4.18] | +0.22M |
+| the moat's curb oaks against none | `tokyo:1:0.3`, 800 | 0.35 [-1.19, 1.30] (null -0.49 [-2.02, 1.12]) | +0.04M, +12 draws |
+
+By the medians the leaves cost 0.3-0.5 ms over no leaves at Nara (0.3 ms over the squares) and up to 1.1 ms in
+Irohazaka's hairpin, which the noise cannot bound below 0.3 ms: hence the ladder step above. Their triangles are every
+slot's cards, the empty ones folded to a point (67k instances, two triangles each); one draw. The CPU work is a
+stretch's plan when it comes into the window (every 6 m of travel, 24 stations), nothing per frame.
+
+*Moving strips* (`p4/strip/`, 0.46 m a frame, the share of road pixels that go up then down by more than 24 over three
+frames, `pops.mjs`): Irohazaka 0:0.45 6.1% before, 8.3% after; Nara 0:0.5 6.4%, 7.8%; no frame jumps (no pops). The
+leaves shrinking away by 44 m instead of 82 m leaves it at 8.3%, and growing them from 10 m instead of 14 m at 8.4%: the
+added change is the near leaves' edges moving, not far leaves sparkling.
+
+The kerb weeds are instances in the ground cover's meshes (no draw added) and were not measured alone. *Whole frames*,
+the integrate base (eb098fc) against this pass, run base, pass 4, base, pass 4 (600 frames each, median GPU ms of the
+two halves): the hero `tokyo:0:0.95` in the rain 22.1/20.6, 17.9/18.1, 17.1/16.6, 15.9/16.2 (352 draws both, 1.21M
+triangles before, 1.19M after, most likely the pond edges' review fix planting fewer reeds; not traced); Tokyo dawn
+`tokyo:1:0.3` 22.2/22.4, 22.2/22.5, 21.7/22.2, 25.1/23.7 (522 draws before, 518 after, 1.24M and 1.23M triangles).
+The machine drifted by more than any change; neither frame shows a cost that can be told from it.
+
 ## Switching picture
 
 The world is made for one picture family: the real picture chooses its trees, flora, water and passes as the world is
@@ -417,7 +535,8 @@ the city wall's and far lights' uniforms, none of them nature's).
 `ambient`, `wind`, `wetSheen`, `leafCutoff`, `treeScale` (build time), `water`, `waterWind`, `waterBody`, `rock`,
 `floor`, `litterTone`, `litterColour`, `blossomLamp`, `blossomFill`, `blossomAlbedo`, `blossomSpill`, `blossomRose`, `spill`, `spillInside`,
 `floraLamps`, `leafColour`, `crownShade`, `cardEdge`; round 27: `mapleColour`, `floorFresh`, `streetAutumn`, `farAutumn`,
-`farCedar`; pass 3: `streetUnderLight`, `farBroad`.
+`farCedar`; pass 3: `streetUnderLight`, `farBroad`; pass 4: `roadLeaves` (the share of the whole fallen leaves; 0 brings
+back the city's squares), `roadLeafTone`.
 
 ## Cost
 
@@ -492,4 +611,5 @@ cards, 280 core), 390 mid and 210 far.
 `tests/real-picture-nature-trees.test.ts`, `tests/real-picture-nature-flora.test.ts`,
 `tests/real-picture-nature-flowering.test.ts`, `tests/real-picture-nature-litter.test.ts`,
 `tests/real-picture-nature-forest.test.ts`, `tests/real-picture-nature-ground.test.ts`, `tests/real-picture-nature-pond.test.ts`,
-`tests/real-picture-nature-farland.test.ts`, `tests/real-picture-nature-ready.test.ts`.
+`tests/real-picture-nature-farland.test.ts`, `tests/real-picture-nature-ready.test.ts`; round 27 pass 4:
+`real/nature-leaves.ts`, `tests/real-picture-nature-leaves.test.ts`.

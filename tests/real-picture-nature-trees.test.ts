@@ -389,3 +389,38 @@ test('trees: the forest\'s close maples carry half the street maple\'s cards, la
   const width = (g: THREE.BufferGeometry) => g.boundingBox!.max.x - g.boundingBox!.min.x;
   assert.ok(Math.abs(width(forest) - width(street)) < width(street) * .2);
 });
+
+test('trees: an atlas that never settles stops holding readiness after its timeout, settles once, and holds only real worlds (review, round 27)', async () => {
+  const trees = await import('../src/game/three/real/nature-trees');
+  const track = (trees as unknown as { trackNatureLoad?: (timeout?: number) => () => void }).trackNatureLoad;
+  assert.equal(typeof track, 'function', 'loads are tracked with a timeout');
+  const idle = trees.realNatureTexturesLoading();
+  const a = track!(5000), b = track!(5000);
+  assert.ok(trees.realNatureTexturesLoading());
+  a(); a();
+  assert.ok(trees.realNatureTexturesLoading(), 'settling one load twice leaves the other loading');
+  b();
+  assert.equal(trees.realNatureTexturesLoading(), idle);
+  track!(15);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(trees.realNatureTexturesLoading(), idle, 'a load that never answers settles at its timeout');
+  // The worlds wait for the atlases in the real picture only.
+  const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.match(world, /\(!this\.realPicture \|\| !realNatureTexturesLoading\(\)\)/);
+});
+
+test('trees: the palace moat\'s curb trees are the sunrise repaint\'s broad spreading broadleaf, at its scale (round 27, fourth pass)', async () => {
+  const { createRealForestTree, MOAT_CURB_SCALE, setRealMoatCurbTree, setStreetSpecies } = await import('../src/game/three/real/nature-trees');
+  const tree = createRealForestTree(7);
+  setStreetSpecies(tree, 'sugi');
+  tree.scale.setScalar(.9);
+  setRealMoatCurbTree(tree, 2);
+  const shown = tree.children.filter(child => child.userData.streetSpecies && child.visible);
+  assert.deepEqual(shown.map(child => child.userData.streetSpecies), ['oak']);
+  assert.ok(tree.scale.x >= MOAT_CURB_SCALE && MOAT_CURB_SCALE >= 1.8, `scale ${tree.scale.x}`);
+  // Aizu's castle moat in autumn: turned maples.
+  setRealMoatCurbTree(tree, 0, true);
+  assert.deepEqual(tree.children.filter(child => child.userData.streetSpecies && child.visible).map(child => child.userData.streetSpecies), ['maple']);
+  const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.match(world, /if \(isRealPicture\(\) && !far && open\.district === 'moat'\) setRealMoatCurbTree\(tree, variant, this\.momiji && !course\.storySummer\);/);
+});

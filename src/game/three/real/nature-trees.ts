@@ -1130,11 +1130,23 @@ let naturePending = 0;
 export function realNatureTexturesLoading(): boolean {
   return naturePending > 0;
 }
+/** How long (ms) an atlas may hold the worlds' readiness before it counts as settled (failed or not). */
+export const NATURE_LOAD_TIMEOUT = 20000;
+/**
+ * Counts one atlas as loading until the returned callback runs (on load or error) or `timeout` ms pass, whichever comes
+ * first, once (review, round 27: a request that never settled held every world's readiness, pixel and clean too).
+ */
+export function trackNatureLoad(timeout = NATURE_LOAD_TIMEOUT): () => void {
+  naturePending++;
+  let settled = false;
+  const done = () => { if (settled) return; settled = true; naturePending = Math.max(0, naturePending - 1); clearTimeout(timer); };
+  const timer = setTimeout(done, timeout);
+  return done;
+}
 
 function loadTexture(file: string, colour: boolean, repeat: boolean, round = 'r26'): THREE.Texture {
   // Outside a browser (tests) a 1-texel stand-in.
-  const done = () => { naturePending = Math.max(0, naturePending - 1); };
-  if (typeof document !== 'undefined') naturePending++;
+  const done = typeof document !== 'undefined' ? trackNatureLoad() : () => {};
   const texture = typeof document === 'undefined' ? new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
     : new THREE.TextureLoader().load(`${BASE}assets/${round}/nature/${file}`, done, undefined, done);
   texture.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -1713,6 +1725,18 @@ export function realForestTemplates(): { bark: THREE.BufferGeometry; leaves: THR
  * Shows one species of a street-tree group (others hidden); a group without it keeps its first. `planter`: the kerb
  * planting box's yaw within the group (so it lies square to the kerb whatever the tree's own turn), or null for none.
  */
+/**
+ * Round 27, fourth pass: the moat's curb trees in the real picture (world.ts's period trees, the near ones on the moat's
+ * grass strip). The woods' mix stood there at a woods tree's size (cedars among them); Tokyo's sunrise repaint has a broad
+ * spreading tree over the road's edge every few tens of metres, and Aizu's castle moat a row of turned maples. An oak (the
+ * woods' broadleaf), or on the autumn routes a maple, MOAT_CURB_SCALE times its planting, a little more every third.
+ */
+export const MOAT_CURB_SCALE = 2;
+export function setRealMoatCurbTree(group: THREE.Object3D, variant: number, autumn = false): void {
+  setStreetSpecies(group, autumn ? 'maple' : 'oak');
+  group.scale.setScalar(MOAT_CURB_SCALE + variant % 3 * .15);
+}
+
 export function setStreetSpecies(group: THREE.Object3D, species: TreeKind, planter: number | null = null): void {
   const trees = group.children.filter(child => child.userData.streetSpecies);
   const has = trees.some(child => child.userData.streetSpecies === species);

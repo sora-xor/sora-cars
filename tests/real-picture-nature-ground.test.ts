@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { FADE_FROM, FADE_TO, GROUND_FROM, GROUND_REACH, GROUND_STRIDE, groundFade, groundTuft, planGroundCover, type GroundSite } from '../src/game/three/real/nature-ground';
+import * as THREE from 'three';
+import { FADE_FROM, FADE_TO, GROUND_FROM, GROUND_REACH, GROUND_STRIDE, GroundCover, groundFade, groundTuft, KERB_FACE, planGroundCover, WALKWAY_FOOT, type GroundSite } from '../src/game/three/real/nature-ground';
 import { GROUND } from '../src/game/three/real/nature-trees';
 import { REAL_FLOOR_AFTER, terrainOptions } from '../src/game/three/real/nature-terrain';
 
@@ -13,10 +14,12 @@ const site = (overrides: Partial<GroundSite> = {}): GroundSite => ({
   groundAt: () => 0, clear: () => true, cover: (p, side) => side < 0 ? 'wood' : p < 1000 ? 'open' : null, ...overrides,
 });
 const plants = (plan: Float32Array) => Array.from({ length: plan.length / GROUND_STRIDE }, (_, i) => ({
-  x: plan[i * GROUND_STRIDE]!, z: plan[i * GROUND_STRIDE + 2]!, height: plan[i * GROUND_STRIDE + 4]!, template: plan[i * GROUND_STRIDE + 5]!, p: plan[i * GROUND_STRIDE + 9]! }));
+  x: plan[i * GROUND_STRIDE]!, y: plan[i * GROUND_STRIDE + 1]!, z: plan[i * GROUND_STRIDE + 2]!, height: plan[i * GROUND_STRIDE + 4]!, template: plan[i * GROUND_STRIDE + 5]!, p: plan[i * GROUND_STRIDE + 9]! }));
+/** The kerb's joints (round 27, fourth pass): the gutter against the kerb's face and the walkway's far foot. */
+const inJoint = (plant: { x: number }) => Math.abs(Math.abs(plant.x) - 6 - (KERB_FACE - .04)) < .01 || Math.abs(Math.abs(plant.x) - 6 - WALKWAY_FOOT) < .01;
 
 test('ground cover: thick by the road and thinning across the bank, never on the road, the kerb or the pavement (round 27)', () => {
-  const all = plants(planGroundCover(site()));
+  const all = plants(planGroundCover(site())).filter(plant => !inJoint(plant));
   const beyond = all.map(plant => Math.abs(plant.x) - 6);
   assert.ok(beyond.every(b => b >= GROUND_FROM - 1e-3 && b <= GROUND_REACH + 1e-3), 'only in the band past the kerb and rail');
   // Nothing where nothing grows (the right side past 1 km).
@@ -35,7 +38,8 @@ test('ground cover: thick by the road and thinning across the bank, never on the
   assert.ok(share(woods, 0) < .45 && share(woods, 1) + share(woods, 2) > .35, 'the wood: sasa and ferns');
   assert.ok(share(open, 0) > .6, 'open ground: grass');
   // No ground, or a lot, takes no plant.
-  assert.equal(planGroundCover(site({ groundAt: () => null })).length, 0);
+  // (Without ground beyond the road only the gutter's weeds stay: they grow on the road's own edge.)
+  assert.ok(plants(planGroundCover(site({ groundAt: () => null }))).every(plant => Math.abs(Math.abs(plant.x) - 6 - (KERB_FACE - .04)) < .01));
   assert.equal(planGroundCover(site({ clear: () => false })).length, 0);
 });
 
@@ -56,8 +60,32 @@ test('ground cover: tufts shrink into the ground with distance (none appears or 
 test('ground cover: the world plants it in the real picture only, beside its wooded and open roads, and lays it every frame', async () => {
   const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
   assert.match(world, /this\.groundCover\.setCourse\(isRealPicture\(\) && this\.periodCity\.active && districts \?/);
-  assert.match(world, /this\.groundCover\.place\(player\.p, this\.camera\.position\);( updateRealPondEdges\(\);)?\n    \/\/ Off the period city/);
+  assert.match(world, /this\.groundCover\.place\(player\.p, this\.camera\.position\); this\.pondEdges\.update\(\);\n    \/\/ Off the period city/);
   assert.match(world, /d === 'forest' \? 'wood' : \['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'\]\.includes\(d\) \? 'open' : null/);
+});
+
+test('ground cover: a circuit\'s later laps and its start keep their plants (progress counts on across laps; review, round 27)', () => {
+  // A ring road 2 km round (Tokyo is a two-lap circuit): the camera 2 m over the road's centre at a progress.
+  const length = 2000, radius = length / (2 * Math.PI);
+  const pose = (p: number) => ({ x: radius * Math.sin(p / radius), y: 0, z: radius * Math.cos(p / radius), heading: p / radius - Math.PI / 2, width: 6 });
+  const cover = new GroundCover();
+  cover.setCourse(site({ length, circuit: true, from: 0, to: length, pose }));
+  // Laid from elsewhere first: the cover only lays again once the camera has moved.
+  const drawn = (progress: number) => {
+    const away = pose(progress + 300), at = pose(progress);
+    cover.place(progress + 300, new THREE.Vector3(away.x, 2, away.z));
+    cover.place(progress, new THREE.Vector3(at.x, 2, at.z));
+    // The plants' meshes (the fallen leaves' group is beside them).
+    return (cover.group.children.filter(child => (child as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh[]).reduce((sum, mesh) => sum + mesh.count, 0);
+  };
+  const middle = drawn(1000);
+  assert.ok(middle > 200, `${middle} tufts mid-lap`);
+  // Lap two: the same window as lap one (it emptied when the progress passed the plan's last plant).
+  assert.equal(drawn(length + 1000), middle, 'lap two keeps its verges');
+  assert.equal(drawn(length + 500), drawn(500));
+  // Ten metres past the line: the forty metres behind it (the plan's end) are laid too.
+  const seam = drawn(length + 10);
+  assert.ok(seam > middle * .9, `${seam} at the line against ${middle} mid-lap`);
 });
 
 test('terrain: the autumn forest floor is the trees\' fresh fallen leaves in stands by species, small bare openings (round 27)', () => {
@@ -66,4 +94,18 @@ test('terrain: the autumn forest floor is the trees\' fresh fallen leaves in sta
   // A lawn keeps its straw; the bare patches shrink with the fresh floor.
   assert.match(REAL_FLOOR_AFTER, /\(1\. - lawned\)/);
   assert.match(REAL_FLOOR_AFTER, /mix\(\.36, \.2, natureFloorFresh\)/);
+});
+
+test('ground cover: weeds and grass in the kerb\'s joints along the whole road, a few in town, small (round 27, fourth pass)', () => {
+  const joints = plants(planGroundCover(site({ pose: p => ({ x: 0, y: 2, z: p, heading: 0, width: 6 }), groundAt: () => 2.1 }))).filter(inJoint);
+  const gutter = joints.filter(plant => Math.abs(plant.x) < 6.5), foot = joints.filter(plant => Math.abs(plant.x) > 6.5);
+  assert.ok(gutter.length > 1000 && foot.length > 1000, `${gutter.length} in the gutter, ${foot.length} at the walkway's foot`);
+  // In the gutter on the road (its height), at the walkway's foot on the ground beyond.
+  assert.ok(gutter.every(plant => Math.abs(plant.y - 2) < .05) && foot.every(plant => Math.abs(plant.y - 2.1) < .05));
+  assert.ok(joints.every(plant => plant.height < .4 && (plant.template === 0 || plant.template === 3)), 'hand-high weeds and grass');
+  // Where something grows beside the road more than in town (the right side past 1 km is pavement).
+  const town = joints.filter(plant => plant.x > 0 && plant.p >= 1000).length, open = joints.filter(plant => plant.x > 0 && plant.p < 1000).length;
+  assert.ok(town > 50 && open > 2 * town, `${open} beside the open grass, ${town} in town`);
+  // None where a lot stands.
+  assert.equal(plants(planGroundCover(site({ clear: () => false }))).length, 0);
 });

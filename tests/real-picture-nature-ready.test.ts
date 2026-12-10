@@ -29,5 +29,6 @@ test('trees: the world waits for the tree atlases to load before it warms its sh
     delete (globalThis as { document?: unknown }).document;
   }
   const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
-  assert.match(world, /\.every\(key => this\.output\.dataset\[key\] === 'detailed'\) && !realNatureTexturesLoading\(\);/);
+  // Review (round 27): only a real world waits for them.
+  assert.match(world, /\.every\(key => this\.output\.dataset\[key\] === 'detailed'\) && \(!this\.realPicture \|\| !realNatureTexturesLoading\(\)\);/);
 });

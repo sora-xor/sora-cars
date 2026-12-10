@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoadLeaves } from './nature-leaves';
 import { GROUND, natureMaterials, packCrown } from './nature-trees';
 
 /**
@@ -27,6 +28,9 @@ export interface GroundSite {
   /** What grows beside the road at a progress and side: a wood's floor, open grass, or nothing (pavement, buildings). */
   readonly cover: (p: number, side: -1 | 1) => GroundCoverKind | null;
   readonly season: GroundSeason;
+  /** The autumn stretches (progress, m) where fallen leaves lie on the road (real/nature-leaves.ts), and whether its lanes are one-way. */
+  readonly litter?: readonly (readonly [number, number])[];
+  readonly oneWay?: boolean;
 }
 
 /** Floats per planned plant: x, y, z, yaw, height (m), template, tint r, g, b, progress. */
@@ -80,10 +84,39 @@ export function planGroundCover(site: GroundSite): Float32Array {
     const shade = .78 + .34 * hash(k, i + 5, side + 17);
     out.push(x, ground - .03, z, hash(i + 3, k, side + 19) * Math.PI * 2, height, template, shade, shade * (.96 + .06 * r1), shade * .92, p);
   }
+  planKerbWeeds(site, out);
   const order = Array.from({ length: out.length / GROUND_STRIDE }, (_, i) => i).sort((a, b) => out[a * GROUND_STRIDE + 9]! - out[b * GROUND_STRIDE + 9]!);
   const plan = new Float32Array(out.length);
   order.forEach((from, to) => { for (let n = 0; n < GROUND_STRIDE; n++) plan[to * GROUND_STRIDE + n] = out[from * GROUND_STRIDE + n]!; });
   return plan;
+}
+
+/**
+ * Round 27, fourth pass: weeds and grass in the kerb's joints (as every repaint's verges have them), along the whole
+ * road: small tufts in the gutter against the kerb's face (it stands KERB_FACE past the road's edge) and at the foot of
+ * the walkway's far edge (WALKWAY_FOOT), a few in town and more where something grows beside the road.
+ */
+export const KERB_FACE = .25, WALKWAY_FOOT = 1.7;
+const KERB_STEP = .9;
+function planKerbWeeds(site: GroundSite, out: number[]): void {
+  const span = site.circuit ? site.length : site.to - site.from, start = site.circuit ? 0 : site.from;
+  const count = Math.floor(span / KERB_STEP);
+  for (const side of [-1, 1] as const) for (let i = 0; i < count; i++) for (let k = 0; k < 2; k++) {
+    const r1 = hash(i, k + 31, side + 5), r2 = hash(k + 37, i, side + 2), r3 = hash(side + 41, k, i), r4 = hash(i, side + 43, k);
+    let p = start + (i + r1) * KERB_STEP;
+    if (site.circuit) p = ((p % site.length) + site.length) % site.length;
+    else if (p < site.from || p > site.to) continue;
+    const kind = site.cover(p, side);
+    if (r2 > (kind ? .7 : .28)) continue;
+    const at = site.pose(p), gutter = k === 0, lateral = side * (at.width + (gutter ? KERB_FACE - .04 : WALKWAY_FOOT));
+    const x = at.x + Math.cos(at.heading) * lateral, z = at.z - Math.sin(at.heading) * lateral;
+    const ground = gutter ? at.y : site.groundAt(x, z);
+    if (ground === null || !Number.isFinite(ground) || !site.clear(x, z, .05, p)) continue;
+    // Weeds mostly, some grass; a hand to a forearm high.
+    const template = r3 < .6 ? 3 : 0, height = .16 + .2 * r4;
+    const shade = .92 + .3 * hash(k, i + 9, side + 47);
+    out.push(x, ground - .02, z, hash(i + 7, k, side + 53) * Math.PI * 2, height, template, shade, shade * (.97 + .05 * r1), shade * .9, p);
+  }
 }
 
 type Cell = readonly [number, number, number, number];
@@ -137,6 +170,8 @@ export function groundFade(d: number): number {
 
 export class GroundCover {
   readonly group = new THREE.Group();
+  /** The fallen leaves on the autumn roads (round 27, fourth pass), laid with the verges. */
+  readonly leaves = new RoadLeaves();
   private meshes: THREE.InstancedMesh[] = [];
   private plan: Float32Array = new Float32Array(0);
   private season: GroundSeason | null = null;
@@ -148,13 +183,18 @@ export class GroundCover {
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly tint = new THREE.Color();
   private readonly counts = new Int32Array(GROUND_TEMPLATES);
+  /** The course's loop (a circuit's progress keeps counting across laps: the window wraps; review, round 27). */
+  private circuit = false;
+  private length = 0;
 
-  constructor() { this.group.name = 'Round 27 ground cover'; }
+  constructor() { this.group.name = 'Round 27 ground cover'; this.group.add(this.leaves.group); }
 
   /** Plans a course's ground cover (null clears it). */
   setCourse(site: GroundSite | null): void {
     this.plan = site ? planGroundCover(site) : new Float32Array(0);
+    this.circuit = !!site?.circuit; this.length = site?.length ?? 0;
     this.last.set(Infinity, 0, 0);
+    this.leaves.setCourse(site && site.season === 'autumn' && site.litter?.length ? { ...site, ranges: site.litter } : null);
     if (!site) { for (const mesh of this.meshes) mesh.count = 0; return; }
     if (this.season !== site.season) {
       for (const mesh of this.meshes) { this.group.remove(mesh); mesh.geometry.dispose(); mesh.dispose(); }
@@ -173,18 +213,40 @@ export class GroundCover {
     }
   }
 
-  /** Lays the tufts near the camera (at `progress` along the road) once it has moved RELAY metres. */
+  /**
+   * Lays the tufts near the camera (at `progress` along the road) once it has moved RELAY metres. A circuit's progress
+   * counts on across laps: the window is taken at its place on the loop, in two runs where it crosses the start.
+   */
   place(progress: number, camera: THREE.Vector3): void {
-    const plan = this.plan, n = plan.length / GROUND_STRIDE;
+    this.leaves.place(progress);
+    const n = this.plan.length / GROUND_STRIDE;
     if (!n || !this.meshes.length || camera.distanceToSquared(this.last) < RELAY * RELAY) return;
     this.last.copy(camera);
-    // The first plant at or past the window's start (the plan is sorted by progress).
-    let lo = 0, hi = n;
-    while (lo < hi) { const mid = (lo + hi) >>> 1; if (plan[mid * GROUND_STRIDE + 9]! < progress - BEHIND) lo = mid + 1; else hi = mid; }
     this.counts.fill(0);
+    if (this.circuit && this.length > 0) {
+      const at = ((progress % this.length) + this.length) % this.length, from = at - BEHIND, to = at + AHEAD;
+      this.lay(Math.max(0, from), Math.min(this.length, to), camera);
+      if (from < 0) this.lay(from + this.length, this.length, camera);
+      if (to > this.length) this.lay(0, to - this.length, camera);
+    } else this.lay(progress - BEHIND, progress + AHEAD, camera);
+    for (let t = 0; t < this.meshes.length; t++) {
+      const mesh = this.meshes[t]!;
+      mesh.count = this.counts[t]!;
+      mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16); mesh.instanceMatrix.needsUpdate = true;
+      const colours = mesh.instanceColor!;
+      colours.clearUpdateRanges(); colours.addUpdateRange(0, mesh.count * 3); colours.needsUpdate = true;
+    }
+  }
+
+  /** Adds the plants whose progress lies in [from, to] (the plan is sorted by progress). */
+  private lay(from: number, to: number, camera: THREE.Vector3): void {
+    const plan = this.plan, n = plan.length / GROUND_STRIDE;
+    // The first plant at or past the run's start.
+    let lo = 0, hi = n;
+    while (lo < hi) { const mid = (lo + hi) >>> 1; if (plan[mid * GROUND_STRIDE + 9]! < from) lo = mid + 1; else hi = mid; }
     for (let i = lo; i < n; i++) {
       const o = i * GROUND_STRIDE;
-      if (plan[o + 9]! > progress + AHEAD) break;
+      if (plan[o + 9]! > to) break;
       const dx = plan[o]! - camera.x, dy = plan[o + 1]! - camera.y, dz = plan[o + 2]! - camera.z;
       const keep = groundFade(Math.sqrt(dx * dx + dy * dy + dz * dz));
       const template = plan[o + 5]!, mesh = this.meshes[template]!, slot = this.counts[template]!;
@@ -196,13 +258,6 @@ export class GroundCover {
       mesh.setMatrixAt(slot, this.matrix.compose(this.position, this.quaternion, this.scale));
       mesh.setColorAt(slot, this.tint.setRGB(plan[o + 6]!, plan[o + 7]!, plan[o + 8]!));
       this.counts[template] = slot + 1;
-    }
-    for (let t = 0; t < this.meshes.length; t++) {
-      const mesh = this.meshes[t]!;
-      mesh.count = this.counts[t]!;
-      mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16); mesh.instanceMatrix.needsUpdate = true;
-      const colours = mesh.instanceColor!;
-      colours.clearUpdateRanges(); colours.addUpdateRange(0, mesh.count * 3); colours.needsUpdate = true;
     }
   }
 }
