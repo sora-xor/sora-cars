@@ -217,11 +217,26 @@ function halfCell(row: number, column: number): Cell {
  * cherry's blossom (Somei-Yoshino clusters); round 27's conifers (sugi tufts composited from the mountain atlas's sugi
  * sprays, and procedural black pine brushes: scripts/build-r27-nature-conifer.mjs).
  */
-export type NatureAtlas = 'street' | 'mountain' | 'blossom' | 'conifer';
-/** Texels across each atlas (cells of 512 in all four). */
-const ATLAS_SIZE: Record<NatureAtlas, number> = { street: 2048, mountain: 2048, blossom: 1024, conifer: 2048 };
-/** Where each atlas's files are (round 26's three, round 27's conifers). */
-const ATLAS_DIR: Record<NatureAtlas, string> = { street: 'r26', mountain: 'r26', blossom: 'r26', conifer: 'r27' };
+export type NatureAtlas = 'street' | 'mountain' | 'blossom' | 'conifer' | 'ground';
+/** Texels across each atlas (cells of 512 in all). */
+const ATLAS_SIZE: Record<NatureAtlas, number> = { street: 2048, mountain: 2048, blossom: 1024, conifer: 2048, ground: 2048 };
+/** Where each atlas's files are (round 26's three, round 27's conifers and ground cover). */
+const ATLAS_DIR: Record<NatureAtlas, string> = { street: 'r26', mountain: 'r26', blossom: 'r26', conifer: 'r27', ground: 'r27' };
+/**
+ * The ground-cover atlas (round 27, scripts/build-r27-nature-ground.mjs), every plant growing from its cell's bottom
+ * centre: grass tufts gold, tawny, turning and green (row 0); kumazasa (1, 0-1), a green fern and rust bracken (1, 2-3);
+ * red and orange weeds (2, 0-1), moss and ivy (2, 2), a heap of fallen maple leaves (2, 3); clipped azalea (3, 0).
+ */
+export const GROUND = {
+  grass: [0, 1, 2, 3].map(c => atlasCell(0, c)),
+  sasa: [0, 1].map(c => atlasCell(1, c)),
+  fern: atlasCell(1, 2),
+  bracken: atlasCell(1, 3),
+  weeds: [0, 1].map(c => atlasCell(2, c)),
+  moss: atlasCell(2, 2),
+  heap: atlasCell(2, 3),
+  azalea: atlasCell(3, 0),
+} as const;
 /**
  * The conifer atlas (round 27): sugi tufts (row 0), wide sugi tiers (row 1, cells 0-1), the sugi spire (1, 2), a dense sugi
  * patch opaque edge to edge (1, 3: the crown's core); black pine pads from the side (row 2), pine brushes end-on (3, 0-1)
@@ -352,7 +367,8 @@ const SHAPES: Record<Exclude<TreeKind, 'sugi' | 'pine'>, SpeciesShape> = {
   oak: { fork: 4.2, leader: false, limbs: [4, 6], angle: [.4, .7], trunkRadius: .3, crown: [8.6, 4.3, 3.6], cards: 300, cardSize: [.8, 1.15], bark: [.75, .74, .72], leaves: [.92, .96, .9], height: 13 },
   beech: { fork: 4.6, leader: false, limbs: [4, 6], angle: [.35, .6], trunkRadius: .26, crown: [9, 4, 3.9], cards: 300, cardSize: [.8, 1.15], bark: [.92, .92, .88], leaves: [1, .96, .9], height: 13.5 },
   // Its clusters a hand of leaves each (cards .38-.58 m across: leaves about 8-11 cm, as an iroha-momiji's; critique 2 C6).
-  maple: { fork: 2.2, leader: false, limbs: [3, 5], angle: [.7, 1.0], trunkRadius: .18, crown: [5.6, 4, 2.6], cards: 1400, cardSize: [.19, .29], bark: [.46, .42, .38], leaves: [1, .9, .8], height: 9,
+  // Round 27: a broad, full dome (the repaints roof the road with them): wider and deeper, its limbs spreading lower.
+  maple: { fork: 2.1, leader: false, limbs: [4, 6], angle: [.8, 1.1], trunkRadius: .2, crown: [5.9, 5.2, 3.2], cards: 2300, cardSize: [.2, .29], bark: [.46, .42, .38], leaves: [1, .9, .8], height: 9.5,
     coarse: [.19, 2.2, .055, 4.1] },
   // An old Somei-Yoshino in full bloom (Chidorigafuchi, Nikko's Sakura Pass): a low fork into a few thick limbs
   // spreading wide, an umbrella of blossom clusters with gaps through it, the dark wet bark of a cherry.
@@ -386,7 +402,7 @@ export function treeVariants(species: TreeKind): number { return species === 'ma
 function mapleCell(variant: number, at: V3, radial: number, height01: number): Cell {
   const exposure = THREE.MathUtils.clamp(.65 * radial + .35 * height01, 0, 1);
   const wander = noise3(at.x / 1.6, at.y / 1.6, at.z / 1.6, 31 + variant) - .5;
-  const step = THREE.MathUtils.clamp(Math.floor((1 - exposure) * 2.4 + wander * .7 + .1), 0, 1);
+  const step = THREE.MathUtils.clamp(Math.floor((1 - exposure) * 2.1 + wander * .7 + .1), 0, 1);
   return LEAF_CELLS.maple[THREE.MathUtils.clamp(MAPLE_BASE[variant % MAPLE_BASE.length]! + step, 0, 3)]!;
 }
 
@@ -772,7 +788,7 @@ const BASE = (typeof import.meta !== 'undefined' && (import.meta as { env?: { BA
 export const NATURE_LAMPS = 16;
 /** Coverage-preserving cutoffs of each atlas's mip levels 5-9 (scripts/r26-nature-alpha-levels.mjs at a .5 cutoff). */
 const MIP_CUTOFF: Record<NatureAtlas, readonly number[]> = { street: [.5, .476, .45, .43, .374], mountain: [.482, .468, .42, .346, .331],
-  blossom: [.5, .5, .495, .437, .4], conifer: [.5, .478, .453, .3, .263] };
+  blossom: [.5, .5, .495, .437, .4], conifer: [.5, .478, .453, .3, .263], ground: [.449, .456, .48, .291, .169] };
 
 /** Shared uniforms of every nature material (one object, so a frame's update reaches every program). */
 export const natureUniforms = {

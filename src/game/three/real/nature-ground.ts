@@ -1,0 +1,208 @@
+import * as THREE from 'three';
+import { GROUND, natureMaterials, packCrown } from './nature-trees';
+
+/**
+ * The real picture's ground cover (round 27, NATURE): grass, kumazasa, ferns, weeds and heaps of fallen leaves on the
+ * banks beside the road, as the repaints plant every verge of Irohazaka, Nara and Aizu. Each plant is a tuft of three
+ * crossed upright cards cut from the ground atlas (`GROUND`, drawn by scripts/build-r27-nature-ground.mjs), standing on
+ * the ground the period city's vegetation stands on, thickest by the road and thinning to the forest floor's carpet
+ * (terrain.ts and real/nature-terrain.ts) farther out.
+ *
+ * Every plant of a course is planned once (`planGroundCover`); the instances near the camera are laid into five
+ * instanced meshes (grass, sasa, ferns, weeds, leaf heaps) when the camera has moved a little, each tuft shrinking into
+ * the ground between FADE_FROM and FADE_TO metres from the camera, so none appears or vanishes at once. They cast no
+ * shadow (the ground's own shade carries them) and sway not at all (a tuft's height is under the leaves' wind).
+ */
+export type GroundCoverKind = 'wood' | 'open';
+export type GroundSeason = 'summer' | 'spring' | 'autumn';
+
+export interface GroundSite {
+  readonly length: number; readonly circuit: boolean;
+  readonly from: number; readonly to: number;
+  readonly pose: (p: number) => { readonly x: number; readonly y: number; readonly z: number; readonly heading: number; readonly width: number };
+  /** Ground height at a world point (null or NaN where there is none). */
+  readonly groundAt: (x: number, z: number) => number | null;
+  /** Whether a plant `radius` m across may stand here (off the lots, the other legs of the road). */
+  readonly clear: (x: number, z: number, radius: number, p: number) => boolean;
+  /** What grows beside the road at a progress and side: a wood's floor, open grass, or nothing (pavement, buildings). */
+  readonly cover: (p: number, side: -1 | 1) => GroundCoverKind | null;
+  readonly season: GroundSeason;
+}
+
+/** Floats per planned plant: x, y, z, yaw, height (m), template, tint r, g, b, progress. */
+export const GROUND_STRIDE = 10;
+/** The templates: grass tufts, kumazasa, ferns, weeds, leaf heaps. */
+export const GROUND_TEMPLATES = 5;
+/** Along-road spacing of the planting stations (m), and plants tried per station and side. */
+const STEP = .7, TRIES = 7;
+/** The band planted: from just past the kerb's walkway and guard rail to REACH metres beyond the road's edge. */
+export const GROUND_FROM = 1.9, GROUND_REACH = 14;
+/** Each tuft shrinks into the ground between these distances from the camera (m). */
+export const FADE_FROM = 42, FADE_TO = 66;
+/** The progress window kept (m behind, m ahead), and the camera travel (m) before the instances are laid again. */
+const BEHIND = 40, AHEAD = 150, RELAY = 1.5;
+const CAPACITY = 6000;
+
+function hash(a: number, b: number, c: number): number {
+  let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 1274126177);
+  h = Math.imul(h ^ h >>> 13, 1103515245);
+  return ((h ^ h >>> 16) >>> 0) / 4294967296;
+}
+
+/** The species mix (cumulative shares of grass, sasa, fern, weeds; the rest heaps) and card heights (m) per template. */
+const MIX: Record<GroundCoverKind, readonly number[]> = { wood: [.34, .64, .8, .93], open: [.72, .76, .82, .93] };
+const HEIGHT: readonly (readonly [number, number])[] = [[.75, 1.15], [.85, 1.25], [.95, 1.4], [.65, .95], [.55, .8]];
+
+/**
+ * Every plant of a course: stations every STEP metres along each side, TRIES plants each, scattered across the band with
+ * most of them near the road; kept where something grows, there is ground and the spot is clear. Sorted by progress.
+ */
+export function planGroundCover(site: GroundSite): Float32Array {
+  const out: number[] = [];
+  const span = site.circuit ? site.length : site.to - site.from, start = site.circuit ? 0 : site.from;
+  const count = Math.floor(span / STEP);
+  for (const side of [-1, 1] as const) for (let i = 0; i < count; i++) for (let k = 0; k < TRIES; k++) {
+    const r1 = hash(i, k, side + 3), r2 = hash(k + 11, i, side), r3 = hash(side + 7, k, i), r4 = hash(i, side + 13, k);
+    let p = start + (i + r1) * STEP;
+    if (site.circuit) p = ((p % site.length) + site.length) % site.length;
+    else if (p < site.from || p > site.to) continue;
+    const kind = site.cover(p, side);
+    if (!kind) continue;
+    // Thickest by the road: the share of the band falls off as the square of a uniform draw.
+    const beyond = GROUND_FROM + (GROUND_REACH - GROUND_FROM) * r2 * r2;
+    const at = site.pose(p), lateral = side * (at.width + beyond);
+    const x = at.x + Math.cos(at.heading) * lateral, z = at.z - Math.sin(at.heading) * lateral;
+    const ground = site.groundAt(x, z);
+    if (ground === null || !Number.isFinite(ground) || !site.clear(x, z, .4, p)) continue;
+    const mix = MIX[kind];
+    const template = r3 < mix[0]! ? 0 : r3 < mix[1]! ? 1 : r3 < mix[2]! ? 2 : r3 < mix[3]! ? 3 : 4;
+    const [lo, hi] = HEIGHT[template]!, height = (lo + (hi - lo) * r4) * (1 - .25 * (beyond - GROUND_FROM) / GROUND_REACH);
+    const shade = .78 + .34 * hash(k, i + 5, side + 17);
+    out.push(x, ground - .03, z, hash(i + 3, k, side + 19) * Math.PI * 2, height, template, shade, shade * (.96 + .06 * r1), shade * .92, p);
+  }
+  const order = Array.from({ length: out.length / GROUND_STRIDE }, (_, i) => i).sort((a, b) => out[a * GROUND_STRIDE + 9]! - out[b * GROUND_STRIDE + 9]!);
+  const plan = new Float32Array(out.length);
+  order.forEach((from, to) => { for (let n = 0; n < GROUND_STRIDE; n++) plan[to * GROUND_STRIDE + n] = out[from * GROUND_STRIDE + n]!; });
+  return plan;
+}
+
+type Cell = readonly [number, number, number, number];
+/** The cells each template's three cards take, by season (grass and ferns turn; the rest keep theirs). */
+function templateCells(season: GroundSeason): readonly (readonly Cell[])[] {
+  const autumn = season === 'autumn';
+  return [
+    autumn ? [GROUND.grass[0], GROUND.grass[1], GROUND.grass[2]] : [GROUND.grass[2], GROUND.grass[3], GROUND.grass[3]],
+    [GROUND.sasa[0], GROUND.sasa[1], GROUND.sasa[0]],
+    autumn ? [GROUND.bracken, GROUND.fern, GROUND.bracken] : [GROUND.fern, GROUND.fern, GROUND.bracken],
+    autumn ? [GROUND.weeds[0], GROUND.weeds[1], GROUND.weeds[0]] : [GROUND.weeds[1], GROUND.grass[3], GROUND.weeds[1]],
+    autumn ? [GROUND.heap, GROUND.heap, GROUND.grass[1]] : [GROUND.moss, GROUND.moss, GROUND.grass[3]],
+  ];
+}
+
+/**
+ * One tuft 1 m tall: three upright square cards crossed at 60 degrees round its foot, their normals leaning up (a tuft
+ * is lit as a mound, not as three panes), the crown's centre low in it so its foot is its dark inside.
+ */
+export function groundTuft(cells: readonly Cell[]): THREE.BufferGeometry {
+  const position: number[] = [], normal: number[] = [], uv: number[] = [], color: number[] = [], crown: number[] = [], index: number[] = [];
+  cells.forEach((cell, q) => {
+    const a = q * Math.PI / 3 + .3, cx = Math.cos(a) * .5, cz = Math.sin(a) * .5, nx = -Math.sin(a), nz = Math.cos(a);
+    const base = position.length / 3;
+    for (const [s, t] of [[-1, 0], [1, 0], [1, 1], [-1, 1]] as const) {
+      position.push(cx * s, t, cz * s);
+      const n = new THREE.Vector3(nx * .45, .9, nz * .45).normalize();
+      normal.push(n.x, n.y, n.z);
+      uv.push(s < 0 ? cell[0] : cell[2], t > 0 ? cell[3] : cell[1]);
+      const shade = .62 + .38 * t;
+      color.push(shade, shade, shade);
+      crown.push(0, .3, 0, packCrown(.5, .45));
+    }
+    index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+  g.setAttribute('natureCrown', new THREE.Float32BufferAttribute(crown, 4));
+  g.setIndex(index);
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** How much of its height a tuft keeps at a distance `d` (m) from the camera. */
+export function groundFade(d: number): number {
+  return 1 - THREE.MathUtils.smoothstep(d, FADE_FROM, FADE_TO);
+}
+
+export class GroundCover {
+  readonly group = new THREE.Group();
+  private meshes: THREE.InstancedMesh[] = [];
+  private plan: Float32Array = new Float32Array(0);
+  private season: GroundSeason | null = null;
+  private readonly last = new THREE.Vector3(Infinity, 0, 0);
+  private readonly matrix = new THREE.Matrix4();
+  private readonly quaternion = new THREE.Quaternion();
+  private readonly position = new THREE.Vector3();
+  private readonly scale = new THREE.Vector3();
+  private readonly up = new THREE.Vector3(0, 1, 0);
+  private readonly tint = new THREE.Color();
+  private readonly counts = new Int32Array(GROUND_TEMPLATES);
+
+  constructor() { this.group.name = 'Round 27 ground cover'; }
+
+  /** Plans a course's ground cover (null clears it). */
+  setCourse(site: GroundSite | null): void {
+    this.plan = site ? planGroundCover(site) : new Float32Array(0);
+    this.last.set(Infinity, 0, 0);
+    if (!site) { for (const mesh of this.meshes) mesh.count = 0; return; }
+    if (this.season !== site.season) {
+      for (const mesh of this.meshes) { this.group.remove(mesh); mesh.geometry.dispose(); mesh.dispose(); }
+      const { foliage, depth } = natureMaterials('ground');
+      this.meshes = templateCells(site.season).map((cells, i) => {
+        const mesh = new THREE.InstancedMesh(groundTuft(cells), foliage, CAPACITY);
+        mesh.name = `Ground cover ${['grass', 'sasa', 'fern', 'weeds', 'leaf heaps'][i]}`;
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3).setUsage(THREE.DynamicDrawUsage);
+        mesh.customDepthMaterial = depth;
+        mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true; mesh.count = 0;
+        this.group.add(mesh);
+        return mesh;
+      });
+      this.season = site.season;
+    }
+  }
+
+  /** Lays the tufts near the camera (at `progress` along the road) once it has moved RELAY metres. */
+  place(progress: number, camera: THREE.Vector3): void {
+    const plan = this.plan, n = plan.length / GROUND_STRIDE;
+    if (!n || !this.meshes.length || camera.distanceToSquared(this.last) < RELAY * RELAY) return;
+    this.last.copy(camera);
+    // The first plant at or past the window's start (the plan is sorted by progress).
+    let lo = 0, hi = n;
+    while (lo < hi) { const mid = (lo + hi) >>> 1; if (plan[mid * GROUND_STRIDE + 9]! < progress - BEHIND) lo = mid + 1; else hi = mid; }
+    this.counts.fill(0);
+    for (let i = lo; i < n; i++) {
+      const o = i * GROUND_STRIDE;
+      if (plan[o + 9]! > progress + AHEAD) break;
+      const dx = plan[o]! - camera.x, dy = plan[o + 1]! - camera.y, dz = plan[o + 2]! - camera.z;
+      const keep = groundFade(Math.sqrt(dx * dx + dy * dy + dz * dz));
+      const template = plan[o + 5]!, mesh = this.meshes[template]!, slot = this.counts[template]!;
+      if (keep <= 0 || slot >= CAPACITY) continue;
+      const height = plan[o + 4]! * keep;
+      this.position.set(plan[o]!, plan[o + 1]!, plan[o + 2]!);
+      this.quaternion.setFromAxisAngle(this.up, plan[o + 3]!);
+      this.scale.set(height, height, height);
+      mesh.setMatrixAt(slot, this.matrix.compose(this.position, this.quaternion, this.scale));
+      mesh.setColorAt(slot, this.tint.setRGB(plan[o + 6]!, plan[o + 7]!, plan[o + 8]!));
+      this.counts[template] = slot + 1;
+    }
+    for (let t = 0; t < this.meshes.length; t++) {
+      const mesh = this.meshes[t]!;
+      mesh.count = this.counts[t]!;
+      mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16); mesh.instanceMatrix.needsUpdate = true;
+      const colours = mesh.instanceColor!;
+      colours.clearUpdateRanges(); colours.addUpdateRange(0, mesh.count * 3); colours.needsUpdate = true;
+    }
+  }
+}
