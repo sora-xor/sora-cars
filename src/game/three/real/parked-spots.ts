@@ -1,25 +1,26 @@
 import type * as THREE from 'three';
-import type { PeriodCityLayout } from '../period-city/layout';
+import type { PeriodCityLayout, PeriodLot, PeriodTypology } from '../period-city/layout';
 import { MAX_MOVERS } from '../pixel-art/surfaces';
 
 /**
  * Round 27 (CARS): where the real picture's parked cars stand (parked-cars.ts builds and shows them) and the registry the
  * car layer reads. Kept free of the car builders so the layer and the tests read it alone.
  *
- * The pixel-art car programs sit at WebGL 2's guaranteed 224 fragment uniform vectors with the race's eight mover slots
- * (15 vectors a slot), so the parked cars get no slots of their own: the car layer lends them the race slots whose car is
- * hidden or far away (lendSlots), nearest parked car first. A parked car without a slot is not drawn.
+ * Third pass: the car layer draws them in a second pass with slots of their own (car-layer.ts), PARKED_SLOTS at once (the
+ * nearest spots); no race car ever gives up its slot.
  */
 export const RACE_SLOTS = MAX_MOVERS;
-/** The parked cars placed at once (the nearest spots); the layer shows as many as it has slots to lend. */
+/** The parked cars placed at once (the nearest spots), each in a slot of the layer's parked pass. */
 export const PARKED_SLOTS = 6;
 
-export type ParkedKind = 'saloon' | 'taxi' | 'hatch' | 'kei' | 'coupe';
+export type ParkedKind = 'saloon' | 'taxi' | 'hatch' | 'kei' | 'coupe' | 'keitruck' | 'van' | 'scooter';
 export interface ParkedSpot {
   /** The lot's progress along the course (m). */
   readonly p: number;
   /** The car's centre on the ground (world) and its heading (rotation.y; its nose looks down (sin, cos)). */
   readonly x: number; readonly y: number; readonly z: number; readonly yaw: number;
+  /** Its nose's tilt down the ground's grade (rotation.x after the heading; radians, + nose down). */
+  readonly pitch: number;
   readonly kind: ParkedKind;
   /** Body colour, and the taxi's second tone below the waist (null: the body's own scheme). */
   readonly paint: string; readonly lower: string | null;
@@ -32,11 +33,18 @@ export const parkedCars = {
   version: 0,
 };
 
+/** The kinds built from the race's period bodies (the rest are parked-bodies.ts's own). */
 export const KIND_BODY = { saloon: 'raimei', taxi: 'raimei', hatch: 'hokuto', kei: 'hibari', coupe: 'mikazuki' } as const;
-/** How often each kind is parked (cumulative draw). */
-const KIND_WEIGHTS: readonly (readonly [ParkedKind, number])[] = [['saloon', 3], ['hatch', 2.6], ['kei', 2.2], ['taxi', 1.4], ['coupe', .8]];
+/** Each kind's footprint: half its width and half its length (m), with the mirrors. */
+export const KIND_SIZE: Readonly<Record<ParkedKind, readonly [number, number]>> = {
+  saloon: [.86, 2.22], taxi: [.86, 2.22], hatch: [.88, 2.2], kei: [.81, 1.86], coupe: [.86, 2.13],
+  keitruck: [.71, 1.6], van: [.85, 2.12], scooter: [.34, .92],
+};
 /** 1980s family paint: white, silver, champagne, navy, maroon, black, cream, pale blue, brown, sage. */
 export const PARKED_PAINTS = ['#e8e4da', '#b9b7b0', '#c8b07a', '#34435f', '#6e2a2c', '#26272b', '#ddd3b8', '#7d93a6', '#5a4636', '#8c9284'] as const;
+/** Work paint: the kei truck's and the van's white, silver, pale blue and cream; the scooters' red, blue, green and cream. */
+export const WORK_PAINTS = ['#ecebe4', '#e6e3d8', '#b9bbb8', '#9fb4c2', '#dcd6c0'] as const;
+export const SCOOTER_PAINTS = ['#b8322c', '#3a5f8f', '#4f7a4a', '#e2dcc6', '#2b2d33'] as const;
 /** Invented taxi companies' two tones (body, below the waist). */
 export const TAXI_LIVERIES = [['#e9dfc2', '#2f5d3a'], ['#efe6d2', '#d9692a'], ['#f2c623', '#26272b'], ['#d8d2c2', '#2c3e6b']] as const;
 
@@ -50,31 +58,145 @@ function hash(a: number, b: number, c: number): number {
 /** The share of bays holding a car, and how many of those are reversed in (nose to the road). */
 export const PARKED_FILL = .6, PARKED_REVERSED = .65;
 
+type Weights = readonly (readonly [ParkedKind, number])[];
+/** What each place holds (relative weights). */
+const CAR_PARK: Weights = [['saloon', 3], ['hatch', 2.4], ['kei', 2], ['van', 1.2], ['keitruck', 1.1], ['taxi', 1], ['coupe', .7], ['scooter', .4]];
+const YARD: Weights = [['kei', 3], ['keitruck', 2.2], ['hatch', 2], ['saloon', 1.5], ['van', 1], ['scooter', 1.4]];
+const FORECOURT: Weights = [['saloon', 3], ['van', 1.6], ['taxi', 1.2], ['hatch', 1], ['coupe', .8]];
+const RANK: Weights = [['taxi', 4], ['saloon', 1]];
+/** Nosed into the gap between two frontage lots (a side lane's mouth, a house's car space). */
+const MOUTH: Weights = [['kei', 3], ['hatch', 2], ['saloon', 2], ['keitruck', 1.6], ['van', 1], ['coupe', .5], ['scooter', 1]];
+/**
+ * The gap between two neighbouring frontage lots that takes a car nosed in from the road (at least `least` metres
+ * across, at most `most`: wider gaps are open ground or a road), and the share of such gaps holding one.
+ */
+export const MOUTHS = { least: 2.6, most: 9, share: .55 } as const;
+const SHOP: Weights = [['scooter', 5], ['keitruck', 1], ['van', .8]];
+function draw(weights: Weights, roll: number): ParkedKind {
+  let total = 0;
+  for (const [, w] of weights) total += w;
+  let at = roll * total;
+  for (const [kind, w] of weights) { if (at < w) return kind; at -= w; }
+  return weights[weights.length - 1]![0];
+}
+function paintOf(kind: ParkedKind, tone: number): { paint: string; lower: string | null } {
+  if (kind === 'taxi') { const livery = TAXI_LIVERIES[Math.floor(tone * TAXI_LIVERIES.length)]!; return { paint: livery[0], lower: livery[1] }; }
+  const list = kind === 'scooter' ? SCOOTER_PAINTS : kind === 'keitruck' || kind === 'van' ? WORK_PAINTS : PARKED_PAINTS;
+  return { paint: list[Math.floor(tone * list.length)]!, lower: null };
+}
+
+/**
+ * Where a frontage lot puts a car before its facade (between the pavement and its front): the place's kinds, the share
+ * of lots holding one, the least clearance (m from the road's edge to the facade) it needs, and the gap from the facade.
+ * Houses park in the yard, offices and hotels on their forecourts (a hotel's or a station's are taxi ranks), shops stand a
+ * scooter or a delivery by the door. A car stands on the ground's grade there, never steeper than FRONT_GRADE.
+ */
+const FRONTS: Partial<Record<PeriodTypology, { weights: Weights; share: number; clearance: number; gap: number }>> = {
+  house: { weights: YARD, share: .5, clearance: 4.4, gap: .5 },
+  mansion: { weights: FORECOURT, share: .3, clearance: 4.4, gap: .6 },
+  office: { weights: FORECOURT, share: .3, clearance: 4.4, gap: .6 },
+  ministry: { weights: FORECOURT, share: .4, clearance: 4.4, gap: 1.2 },
+  hotel: { weights: RANK, share: .6, clearance: 4, gap: .6 },
+  ryokan: { weights: RANK, share: .45, clearance: 4, gap: .6 },
+  station: { weights: RANK, share: .7, clearance: 3.6, gap: .6 },
+  shophouse: { weights: SHOP, share: .22, clearance: 3.2, gap: .2 },
+  machiya: { weights: SHOP, share: .2, clearance: 3.2, gap: .2 },
+  zakkyo: { weights: SHOP, share: .2, clearance: 3.2, gap: .2 },
+  pachinko: { weights: SHOP, share: .35, clearance: 3.2, gap: .2 },
+};
+/** Metres of the clearance left clear on the road's side (the pavement walkers' and the kerb's). */
+export const FRONT_KEEP = 1.6;
+
+/** Lot frame: +x across the frontage, +z into the lot (away from the road), at the facade's front-centre. */
+function place(lot: PeriodLot, cx: number, cz: number, y: number, yaw: number, kind: ParkedKind, tone: number, pitch = 0): ParkedSpot {
+  const c = Math.cos(lot.yaw), s = Math.sin(lot.yaw);
+  return { p: lot.p, x: lot.x + cx * c + cz * s, y, z: lot.z - cx * s + cz * c, yaw: lot.yaw + yaw, pitch, kind, ...paintOf(kind, tone) };
+}
+/** The steepest grade (rise over run) a car stands on before a facade. */
+export const FRONT_GRADE = .08;
+
 /**
  * Every parked car of a period city's course, sorted by progress: the street-front car parks' bays (as buildings.ts lays
- * them: floor(width / 2.5) bays, the car's rear end 0.35 of the depth in) on level lots, each bay filled by its own draw.
+ * them: floor(width / 2.5) bays, the car's rear end 0.35 of the depth in) on level lots, each bay filled by its own draw;
+ * and before the frontage lots' facades (FRONTS), one car each where the lot's hash says so, along the facade, clear of
+ * the kerb's FRONT_KEEP metres.
  */
 export function parkedSpots(layout: PeriodCityLayout): ParkedSpot[] {
   const spots: ParkedSpot[] = [];
   for (const lot of layout.lots) {
-    if (lot.typology !== 'parking' || lot.row !== 1 || lot.rise >= .25 || lot.depth < 8) continue;
-    const bays = Math.max(2, Math.floor(lot.width / 2.5)), c = Math.cos(lot.yaw), s = Math.sin(lot.yaw);
-    for (let i = 0; i < bays; i++) {
-      if (hash(lot.seed, i, 0) >= PARKED_FILL) continue;
-      const draw = hash(lot.seed, i, 1) * KIND_WEIGHTS.reduce((sum, [, w]) => sum + w, 0);
-      let kind: ParkedKind = 'saloon';
-      for (let k = 0, sum = 0; k < KIND_WEIGHTS.length; k++) { sum += KIND_WEIGHTS[k]![1]; if (draw < sum) { kind = KIND_WEIGHTS[k]![0]; break; } }
-      const tone = hash(lot.seed, i, 2);
-      const livery = kind === 'taxi' ? TAXI_LIVERIES[Math.floor(tone * TAXI_LIVERIES.length)]! : null;
-      const reversed = hash(lot.seed, i, 3) < PARKED_REVERSED;
-      // Lot frame: +x across the frontage, +z into the lot (away from the road); the car's centre 2.2 m past its rear end.
-      const cx = -lot.width / 2 + lot.width * (i + .5) / bays + (hash(lot.seed, i, 4) - .5) * .2, cz = lot.depth * .35 + 2.2;
-      spots.push({ p: lot.p, x: lot.x + cx * c + cz * s, y: lot.base + lot.rise, z: lot.z - cx * s + cz * c,
-        yaw: lot.yaw + (reversed ? Math.PI : 0) + (hash(lot.seed, i, 5) - .5) * .06, kind,
-        paint: livery ? livery[0] : PARKED_PAINTS[Math.floor(tone * PARKED_PAINTS.length)]!, lower: livery ? livery[1] : null });
+    if (lot.row !== 1) continue;
+    if (lot.typology === 'parking') {
+      if (lot.depth < 8 || lot.rise >= .25) continue;
+      const bays = Math.max(2, Math.floor(lot.width / 2.5));
+      for (let i = 0; i < bays; i++) {
+        if (hash(lot.seed, i, 0) >= PARKED_FILL) continue;
+        const kind = draw(CAR_PARK, hash(lot.seed, i, 1));
+        const reversed = hash(lot.seed, i, 3) < PARKED_REVERSED;
+        // The car's centre 2.2 m past its rear end (a scooter stands at the bay's head).
+        const cx = -lot.width / 2 + lot.width * (i + .5) / bays + (hash(lot.seed, i, 4) - .5) * .2;
+        const cz = lot.depth * .35 + (kind === 'scooter' ? 1 : 2.2);
+        spots.push(place(lot, cx, cz, lot.base + lot.rise, (reversed ? Math.PI : 0) + (hash(lot.seed, i, 5) - .5) * .06, kind, hash(lot.seed, i, 2)));
+      }
+      continue;
+    }
+    const front = FRONTS[lot.typology];
+    if (!front || lot.clearance < front.clearance || hash(lot.seed, 99, 0) >= front.share) continue;
+    const kind = draw(front.weights, hash(lot.seed, 99, 1));
+    const [half, length] = KIND_SIZE[kind];
+    // Along the facade (nose either way), `gap` off it, never into the kerb's FRONT_KEEP.
+    const off = front.gap + half;
+    if (lot.clearance - off - half < FRONT_KEEP || lot.width < 2 * length + .4) continue;
+    const room = lot.width / 2 - length - .2, roll = hash(lot.seed, 99, 2);
+    // A shop's scooter or delivery stands by one end of the front (clear of its door and its pavement goods).
+    const cx = front.weights === SHOP ? (roll < .5 ? -room : room) : (roll * 2 - 1) * room;
+    const yaw = (hash(lot.seed, 99, 3) < .5 ? Math.PI / 2 : -Math.PI / 2) + (hash(lot.seed, 99, 4) - .5) * .05;
+    // On the ground's grade along the facade (a sloping street: the car's two ends on the ground), never too steep.
+    const spot = place(lot, cx, -off, lot.base, yaw, kind, hash(lot.seed, 99, 5));
+    const ground = layout.groundHeightAt as PeriodCityLayout['groundHeightAt'] | undefined;
+    if (!ground) { if (lot.rise < .25) spots.push(spot); continue; }
+    const ax = Math.sin(spot.yaw) * length, az = Math.cos(spot.yaw) * length;
+    const nose = ground(spot.x + ax, spot.z + az), tail = ground(spot.x - ax, spot.z - az);
+    if (nose === null || tail === null || Math.abs(nose - tail) > 2 * length * FRONT_GRADE) continue;
+    spots.push({ ...spot, y: (nose + tail) / 2, pitch: Math.atan2(tail - nose, 2 * length) });
+  }
+  spots.push(...mouthSpots(layout));
+  return spots.sort((a, b) => a.p - b.p);
+}
+
+/**
+ * Cars nosed into the gaps between neighbouring frontage lots on one side (a side lane's mouth, a house's car space):
+ * across the road's line, the road end FRONT_KEEP clear of the kerb, on the ground's grade (never steeper than
+ * FRONT_GRADE), clear of both lots' walls by MOUTHS' margin.
+ */
+function mouthSpots(layout: PeriodCityLayout): ParkedSpot[] {
+  const spots: ParkedSpot[] = [];
+  const ground = layout.groundHeightAt as PeriodCityLayout['groundHeightAt'] | undefined;
+  if (!ground) return spots;
+  for (const side of [-1, 1]) {
+    const row = layout.lots.filter(lot => lot.row === 1 && lot.side === side).sort((a, b) => a.p - b.p);
+    for (let i = 1; i < row.length; i++) {
+      const a = row[i - 1]!, b = row[i]!;
+      if (hash(a.seed, 77, 0) >= MOUTHS.share || Math.abs(b.p - a.p) > 30) continue;
+      // b in a's frame (+x across a's frontage, +z into the lot).
+      const c = Math.cos(a.yaw), sn = Math.sin(a.yaw), dx = b.x - a.x, dz = b.z - a.z;
+      const bx = dx * c - dz * sn, bz = dx * sn + dz * c;
+      if (Math.abs(bz) > 2.5 || Math.abs(Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw))) > .35) continue;
+      const near = bx > 0 ? a.width / 2 : -a.width / 2, far = bx > 0 ? bx - b.width / 2 : bx + b.width / 2;
+      const gap = Math.abs(far - near);
+      if ((far - near) * Math.sign(bx) < MOUTHS.least || gap > MOUTHS.most) continue;
+      const kind = draw(MOUTH, hash(a.seed, 77, 1));
+      const [half, length] = KIND_SIZE[kind];
+      if (gap < 2 * half + .9) continue;
+      const clearance = Math.min(a.clearance, b.clearance - bz);
+      const cz = -clearance + FRONT_KEEP + length, cx = (near + far) / 2 + (hash(a.seed, 77, 2) - .5) * (gap - 2 * half - .9);
+      const spot = place(a, cx, cz, a.base, hash(a.seed, 77, 3) < .6 ? Math.PI : 0, kind, hash(a.seed, 77, 4));
+      const ax = Math.sin(spot.yaw) * length, az = Math.cos(spot.yaw) * length;
+      const nose = ground(spot.x + ax, spot.z + az), tail = ground(spot.x - ax, spot.z - az);
+      if (nose === null || tail === null || Math.abs(nose - tail) > 2 * length * FRONT_GRADE) continue;
+      spots.push({ ...spot, y: (nose + tail) / 2, pitch: Math.atan2(tail - nose, 2 * length) });
     }
   }
-  return spots.sort((a, b) => a.p - b.p);
+  return spots;
 }
 
 /** How far behind and ahead of the car (m along the course) a parked car is shown. */
@@ -103,31 +225,4 @@ function spotScore(spot: ParkedSpot, length: number, circuit: boolean, progress:
   let ahead = spot.p - progress;
   if (circuit && length > 0) ahead = ((ahead % length) + length * 1.5) % length - length / 2;
   return ahead < 0 ? -2 * ahead : ahead;
-}
-
-/**
- * Which race slots the parked cars borrow. `free[i]`: race slot i may lend (its car missing, hidden or far away);
- * `order`: parked indices nearest first (-1 ends the list); `lent[i]`: the parked index in race slot i (-1 none), updated
- * in place. The nearest parked cars, as many as there are free slots, each keep the slot they hold while it stays free;
- * the rest take the free slots in order. True when any slot changed. Allocation-free.
- */
-export function lendSlots(free: readonly boolean[], order: readonly number[], lent: number[]): boolean {
-  let slots = 0;
-  for (let i = 0; i < lent.length; i++) if (free[i]) slots++;
-  let wanted = 0;
-  while (wanted < order.length && wanted < slots && order[wanted]! >= 0) wanted++;
-  let changed = false;
-  for (let i = 0; i < lent.length; i++) {
-    const k = lent[i]!;
-    if (k < 0) continue;
-    let keep = free[i] === true;
-    if (keep) { keep = false; for (let j = 0; j < wanted; j++) if (order[j] === k) { keep = true; break; } }
-    if (!keep) { lent[i] = -1; changed = true; }
-  }
-  for (let j = 0; j < wanted; j++) {
-    const k = order[j]!;
-    if (lent.includes(k)) continue;
-    for (let i = 0; i < lent.length; i++) if (free[i] && lent[i]! < 0) { lent[i] = k; changed = true; break; }
-  }
-  return changed;
 }

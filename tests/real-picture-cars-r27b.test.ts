@@ -58,7 +58,7 @@ test('parked cars fill car park bays deterministically, clear of the road, and t
     clearance: 3.4, width: 12, depth: 12, storeys: 0, base: 0, rise, footprint: { x: 0, z: 0, yaw: 0, halfX: 6, halfZ: 6 },
   });
   const lots = Array.from({ length: 40 }, (_, i) => lot(`l${i}`, i * 60, i % 2 ? 1 : -1));
-  lots.push(lot('shop', 30, 1, 'shophouse'), lot('slope', 90, 1, 'parking', .4));
+  lots.push(lot('slope', 90, 1, 'parking', .4));
   const layout = { course: { length: 2400, circuit: false, poses: [] }, lots } as never;
   const spots = parkedSpots(layout), again = parkedSpots(layout);
   assert.deepEqual(spots, again);
@@ -66,10 +66,11 @@ test('parked cars fill car park bays deterministically, clear of the road, and t
   assert.ok(spots.every(spot => spot.p % 60 === 0));
   const share = spots.length / (40 * 4);
   assert.ok(Math.abs(share - PARKED_FILL) < .15, `filled ${share}`);
-  // Each in its bay: 0.35 of the depth plus 2.2 m into the lot, beyond the lot's front (which is past the road's edge).
+  // Each in its bay: 0.35 of the depth plus 2.2 m into the lot (a scooter 1 m, at the bay's head), beyond the lot's front
+  // (which is past the road's edge).
   for (const spot of spots) {
     const into = spot.z * Math.sign(spot.z);
-    assert.ok(into > 9 + 12 * .35 + 1.5, `spot at ${spot.z}`);
+    assert.ok(into >= 9 + 12 * .35 + (spot.kind === 'scooter' ? 1 : 2.2) - .11, `spot at ${spot.z}`);
   }
   assert.ok(spots.some(spot => spot.kind === 'taxi' && spot.lower));
   const out = new Array(PARKED_SLOTS).fill(null);
@@ -80,30 +81,6 @@ test('parked cars fill car park bays deterministically, clear of the road, and t
     const score = (p: number) => p < 600 ? 2 * (600 - p) : p - 600;
     assert.ok(score(out[i]!.p) >= score(out[i - 1]!.p));
   }
-});
-
-test('parked cars borrow the hidden or far race slots, nearest first, and keep them while they stay free', async () => {
-  const { MAX_MOVERS } = await import('../src/game/three/pixel-art/surfaces');
-  const { RACE_SLOTS, lendSlots } = await import('../src/game/three/real/parked-spots');
-  // The pixel-art car programs have no uniform room for more slots: the race's slots are all there is.
-  assert.equal(RACE_SLOTS, MAX_MOVERS);
-  const lent = new Array(8).fill(-1);
-  const free = [false, false, true, false, true, false, true, false];
-  // Three free slots, four parked cars: the three nearest (2, 0, 3) take them in slot order.
-  assert.equal(lendSlots(free, [2, 0, 3, 1], lent), true);
-  assert.deepEqual(lent, [-1, -1, 2, -1, 0, -1, 3, -1]);
-  // The order shuffles inside the three: nothing moves.
-  assert.equal(lendSlots(free, [3, 2, 0, 1], lent), false);
-  // Car 1 comes nearer than 0: it takes 0's slot.
-  assert.equal(lendSlots(free, [3, 1, 2, 0], lent), true);
-  assert.deepEqual(lent, [-1, -1, 2, -1, 1, -1, 3, -1]);
-  // A race car comes back for slot 6: two slots, so the farthest shown (2) leaves and the nearest (3) moves to its slot.
-  const back = [false, false, true, false, true, false, false, false];
-  assert.equal(lendSlots(back, [3, 1, 2, 0], lent), true);
-  assert.deepEqual(lent, [-1, -1, 3, -1, 1, -1, -1, -1]);
-  // No parked cars: every slot goes back to its race car.
-  assert.equal(lendSlots(back, [-1], lent), true);
-  assert.deepEqual(lent, new Array(8).fill(-1));
 });
 
 test('on a cold dawn an idling car breathes exhaust, a moving one none; the street lamps reach the mist', async () => {

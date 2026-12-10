@@ -7,17 +7,19 @@ import type { CarModel } from '../car';
 import { BODY_SPECS } from '../period-cars/bodies';
 import { createPeriodCar } from '../period-cars/model';
 import type { PeriodCityLayout } from '../period-city/layout';
+import { buildKeiTruck, buildScooter, buildVan, type BodyMaterials } from './parked-bodies';
 import { KIND_BODY, PARKED_SLOTS, parkedCars, parkedSpots, wantedSpots, type ParkedKind, type ParkedSpot } from './parked-spots';
 
 /**
  * Round 27 (CARS): the real picture's parked cars. The period city's monthly car parks (buildings.ts `parking`: painted
  * bays behind a chain, set back from the kerb) hold period cars of invented marques in civilian paint: family saloons,
- * hatchbacks, small kei cars, now and then a coupe, and taxis in their companies' two tones with the roof sign. They
- * stand in the bays (never on the road: the driven width and the collisions are untouched), most reversed in as Japan
- * parks, lamps off, no driver, no club flag.
+ * hatchbacks, small kei cars, now and then a coupe, kei trucks, delivery vans and taxis in their companies' two tones with
+ * the roof sign; houses park in their yards, offices and hotels on their forecourts (taxis wait at hotels and stations),
+ * shops stand a scooter or a delivery by the door (parked-spots.ts). Never on the road (the driven width and the
+ * collisions are untouched); most reversed into the bays as Japan parks, lamps off, no driver, no club flag.
  *
- * They are pixel art like the race's cars: the car layer draws them in the race's mover slots it can lend (a hidden or far
- * race car's; parked-spots.ts lendSlots, car-layer.ts joinParked), so the
+ * They are pixel art like the race's cars: the car layer draws them in its second pass, in slots of their own
+ * (car-layer.ts), so the
  * same car stages paint, outline and letter them, the street lamps rim them, the rain beads their glass and the contact
  * shadows ground them; the reflections mirror their bodies. Their tail lamps carry no `TailightFrame` material, so the
  * stages and the export see no lamp: nothing glows and no streak is laid (the one owner of a lamp's reflection is
@@ -41,20 +43,46 @@ interface Instance { readonly group: THREE.Group; readonly paint: THREE.MeshStan
 const LAMP_LENSES = new Set(['LampCovers', 'Indicator', 'Reverse']);
 const HOOKS = { dissolve: addDissolve, night: () => () => {} };
 
+/** The kinds a race body builds; the rest (parked-bodies.ts) wear the kei car's materials (its programs). */
+const bodyOf = (kind: ParkedKind) => kind in KIND_BODY ? KIND_BODY[kind as keyof typeof KIND_BODY] : null;
+/** The cream of a scooter's leg shield. */
+const SHIELD = '#e6dfc8';
+
 function kindBuild(kind: ParkedKind): CarBuild {
-  const body = KIND_BODY[kind], build = stockBuild(0, body);
-  // Taxis and the family saloon ride on steel wheels; a taxi's second tone is set per car (the white is a stand-in).
-  return kind === 'taxi' || kind === 'saloon' ? { ...build, wheels: 'steel', wheelColour: 'silver', lower: kind === 'taxi' ? 'white' : build.lower } : build;
+  const body = bodyOf(kind) ?? 'hibari', build = stockBuild(0, body);
+  // Taxis, the family saloon and the work vehicles ride on steel wheels; a taxi's second tone is set per car (the white is a stand-in).
+  const steel = kind === 'taxi' || kind === 'saloon' || !bodyOf(kind);
+  return steel ? { ...build, wheels: 'steel', wheelColour: 'silver', lower: kind === 'taxi' ? 'white' : build.lower } : build;
+}
+
+/** A built car's materials by piece (its meshes are named after them: model.ts `${body} ${piece}`, `Wheel ${piece}`). */
+function materialsOf(group: THREE.Object3D): BodyMaterials {
+  const found: BodyMaterials = {};
+  group.traverse(object => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    const piece = mesh.name.split(' ').at(-1) as keyof BodyMaterials, material = mesh.material as THREE.MeshStandardMaterial;
+    if (piece === 'head') found.headLens ??= material;
+    else if (piece === 'tail') found.tailLens ??= material;
+    else found[piece] ??= material;
+  });
+  return found;
 }
 
 /** Build a kind's car once and merge it (lamps unlit and unnamed for the car stages, no flag, emblem or driver). */
 function buildTemplate(kind: ParkedKind): KindTemplate {
-  const build = kindBuild(kind), model = createPeriodCar(KIND_BODY[kind], build, { plate: plateTexture() }, HOOKS);
-  const group = model.group;
+  const body = bodyOf(kind), build = kindBuild(kind), model = createPeriodCar(body ?? 'hibari', build, { plate: plateTexture() }, HOOKS);
+  let group = model.group;
+  if (!body) {
+    // Third pass: a kei truck, a van or a scooter in the kei car's materials (the donor itself is never shown).
+    const materials = materialsOf(model.group);
+    if (kind === 'scooter') (materials.lower as THREE.MeshStandardMaterial | undefined)?.color.set(SHIELD);
+    group = kind === 'keitruck' ? buildKeiTruck(materials) : kind === 'van' ? buildVan(materials) : buildScooter(materials);
+  }
   if (kind === 'taxi') {
     // The roof sign (andon): a cream box with the company's band, unlit while parked.
     group.updateMatrixWorld(true);
-    const top = new THREE.Box3().setFromObject(group).max.y, cabin = BODY_SPECS[KIND_BODY[kind]].cabin, z = (cabin.roofFront + cabin.roofRear) / 2;
+    const top = new THREE.Box3().setFromObject(group).max.y, cabin = BODY_SPECS[KIND_BODY.taxi].cabin, z = (cabin.roofFront + cabin.roofRear) / 2;
     const sign = new THREE.Mesh(new THREE.BoxGeometry(.46, .17, .2), new THREE.MeshStandardMaterial({ name: 'TaxiSign', color: '#efe7cf', roughness: .5 }));
     sign.position.set(0, top + .08, z); group.add(sign);
     const band = new THREE.Mesh(new THREE.BoxGeometry(.47, .05, .21), new THREE.MeshStandardMaterial({ name: 'TaxiSignBand', color: '#b5262a', roughness: .5 }));
@@ -88,7 +116,9 @@ function buildTemplate(kind: ParkedKind): KindTemplate {
     const name = bucket.material.name;
     parts.push({ geometry, material: bucket.material, role: name === 'Primary' ? 'paint' : name === 'Secondary' ? 'lower' : 'shared', shadow: bucket.shadow, order: bucket.order });
   }
-  return { parts, tyres: (group.userData.tyreContacts as number[][]).map(t => t.slice()), model, lowerFollows: buildColours(build).lower === null };
+  // A scooter's leg shield keeps its cream; a work vehicle is one colour.
+  return { parts, tyres: (group.userData.tyreContacts as number[][]).map(t => t.slice()), model,
+    lowerFollows: kind === 'scooter' ? false : !body || buildColours(build).lower === null };
 }
 
 /** A copy of a paint material that compiles to the same program (three's clone drops the compile hook). */
@@ -143,7 +173,7 @@ export class ParkedCars {
     parkedCars.objects[slot] = null; parkedCars.colours[slot] = null;
     if (!spot) return;
     const instance = this.instance(slot, spot.kind);
-    instance.group.position.set(spot.x, spot.y, spot.z); instance.group.rotation.set(0, spot.yaw, 0);
+    instance.group.position.set(spot.x, spot.y, spot.z); instance.group.rotation.set(spot.pitch ?? 0, spot.yaw, 0, 'YXZ');
     instance.paint.color.set(spot.paint);
     if (spot.lower) instance.lower.color.set(spot.lower);
     else if (this.templates.get(spot.kind)!.lowerFollows) instance.lower.color.set(spot.paint);

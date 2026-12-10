@@ -12,7 +12,7 @@ import { periodCityAttachments } from '../period-city/attachments';
 import { censusOf } from './scene-census';
 import { realOptions } from './options';
 import { REAL_GRADE_GLSL } from './pipeline-glsl';
-import { PARKED_SLOTS, RACE_SLOTS, lendSlots, parkedCars } from './parked-spots';
+import { PARKED_SLOTS, parkedCars } from './parked-spots';
 
 /** A vec4 per four mover slots (the export's per-slot arrays). */
 const slotVectors = () => Array.from({ length: MAX_MOVERS / 4 }, () => new THREE.Vector4());
@@ -304,6 +304,11 @@ export const CARS_DEFAULTS = {
    * the tail's old .013 left the night mist invisible on the wet road, output/r27/cars/pass2/spray).
    */
   sprayLamp: 6,
+  /**
+   * Round 27 (third pass): 1 draws the parked cars (parked-cars.ts) in the layer's second pass, with slots of their own
+   * (they once borrowed the far race cars' slots); 0 draws none (nor their contact shadows).
+   */
+  parked: 1,
 };
 export type CarsOptions = typeof CARS_DEFAULTS;
 export const carsOptions: CarsOptions = realOptions('cars', { ...CARS_DEFAULTS });
@@ -610,7 +615,7 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
   carLampHalo: 0,
   // The nearby lamps (glassLampHeads) light the rear glass's catches, and (critique 2 D) a modest warm edge on the upper
   // surfaces: at .6 the cream roof warms by about 7 levels and its bands stay flat (the pixel picture's candidate 2.4).
-  carRimLamp: .6,
+  carRimLamp: .6, carRimCabin: 1,
   // Critique 2 D: darker rear glass, nearly neutral (the target's reads near black, (37, 30, 40), with a few sharp
   // catches; the pixel picture's .1 / .6 / .04 gave an indigo (37, 40, 82) at tokyo:0:0.95, these (39, 38, 56)). Only
   // the cabin's darker cells (carGlassMax .2): at the pixel picture's .32 the darker remap also took the rear glass's
@@ -662,8 +667,6 @@ export function lensHeld(display: readonly [number, number, number], hold: numbe
   const lens = s(r0 - b, .12, .3) * (1 - s(g / r, .9, .97)) * (1 - amber) * hold;
   return [r0, g + (Math.min(g, r0 * .2) - g) * lens, b + (Math.min(b, r0 * .16) - b) * lens];
 }
-/** Round 27: a race car farther than this from the camera (m) lends its slot to a parked car; nearer than LEND_NEAR it takes it back. */
-export const LEND_FAR = 260, LEND_NEAR = 220;
 /** Round 27: the street lamps' warm catch on a dark paint's line (cars.darkLine), relative to its level. */
 export const DARK_LINE_TINT = [1, .84, .6] as const;
 /** Round 27: the cool grey the rear screen's day sky takes (times the haze's luminance). */
@@ -716,6 +719,10 @@ uniform float layerLevelExposure; // round 27: the exposure the light level is r
 uniform float layerDespeckle;    // round 27: 1 by day (cars.despeckle), 0 at night
 uniform float layerLensHold;     // round 27: the lens's red hold by day (cars.lensHold x day)
 uniform vec4 layerDarkLine;      // round 27: rgb the display level a dark paint's lamp line adds (cars.darkLine x night), w 1 on
+uniform float layerParked;       // round 27 (third pass): 1 merges the parked cars' own layer (below) by depth
+uniform sampler2D layerParkedColour;
+uniform sampler2D layerParkedRadiance;
+uniform sampler2D layerParkedDepth;
 layout(location = 0) out vec4 outColour;
 layout(location = 1) out vec4 outRadiance;
 layout(location = 2) out vec4 outDepth;
@@ -924,7 +931,7 @@ int layerFeature(ivec2 cell, int id, int kind, vec3 display) {
   }
   return right ? 3 : feature;
 }
-void main() {
+void layerMain() {
   ivec2 cell = artCell();
   int id = artCarId(cell);
   vec4 data = texelFetch(resolvedData, cell, 0);
@@ -1087,6 +1094,18 @@ void main() {
   outColour = vec4(radiance, 1.);
   outRadiance = vec4(lit, 1.);
   outDepth = vec4(depth, float(id), float(kind), 1.);
+}
+void main() {
+  layerMain();
+  if (layerParked < .5) return;
+  // Round 27 (third pass): the parked cars' cell where it is nearer than this layer's (their ids follow the race's).
+  ivec2 cell = artCell();
+  vec4 parked = texelFetch(layerParkedDepth, cell, 0);
+  if (parked.x > 0. && (outDepth.x <= 0. || parked.x < outDepth.x)) {
+    outColour = texelFetch(layerParkedColour, cell, 0);
+    outRadiance = texelFetch(layerParkedRadiance, cell, 0);
+    outDepth = vec4(parked.x, parked.y + ${MAX_MOVERS}., parked.zw);
+  }
 }`;
 
 /**
@@ -1151,13 +1170,11 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   let current: CarLayerGrid | null = null;
   const tiles = new LayerTiles();
   let drawsTiles = false;
-  const pass = createPixelArtPass(renderer, {
-    grid: (width, height) => {
-      const next = carLayerGrid(width, height, options.gridRows, options.supersample);
-      return current && sameLayerGrid(current, next) ? current : (current = next);
-    },
-    cells: () => drawsTiles ? tiles : null,
-  });
+  const gridFor = (width: number, height: number) => {
+    const next = carLayerGrid(width, height, options.gridRows, options.supersample);
+    return current && sameLayerGrid(current, next) ? current : (current = next);
+  };
+  const pass = createPixelArtPass(renderer, { grid: gridFor, cells: () => drawsTiles ? tiles : null });
   pass.configure({ ...LAYER_PIXEL_OPTIONS, toneMapping: 'neutral' });
   let msaa = LAYER_PIXEL_OPTIONS.sceneSamples!;
 
@@ -1187,6 +1204,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerBeads: { value: new THREE.Vector4() },
     layerBeadLevel: { value: 1 },
     layerToLocal: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Matrix4()) },
+    layerParked: { value: 0 }, layerParkedColour: { value: null as THREE.Texture | null },
+    layerParkedRadiance: { value: null as THREE.Texture | null }, layerParkedDepth: { value: null as THREE.Texture | null },
   };
   let exportMaterial: THREE.RawShaderMaterial | null = null;
   const exportStage: PixelArtStage = {
@@ -1201,8 +1220,51 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   };
   pass.insertStage(exportStage, pass.stageNames().at(-1)!);
 
+  /*
+   * Round 27 (third pass): the parked cars' own pass. The race's eight mover slots fill the car programs' uniform room
+   * (15 vectors a slot in the car lines; WebGL 2 guarantees 224), so the parked cars (parked-cars.ts) draw in a second
+   * instance of the same pass with slots of their own, and no race car ever gives one up. Same programs (three shares a
+   * program by its source), same grid and camera, the same options; no lamps, streaks or inhabitants. Its export writes
+   * the parked cars' cells to `parkedOutput`; the race export (drawn after it) takes a parked cell where it is nearer.
+   */
+  const parkedTiles = new LayerTiles();
+  let parkedDrawsTiles = false, parkedQuiet = 3;
+  const parkedPass = createPixelArtPass(renderer, { grid: gridFor, cells: () => parkedDrawsTiles ? parkedTiles : null });
+  parkedPass.configure({ ...LAYER_PIXEL_OPTIONS, toneMapping: 'neutral' });
+  const parkedOutput = artTarget(THREE.HalfFloatType, 'SORA real parked car layer', 3);
+  exportUniforms.layerParkedColour.value = parkedOutput.textures[0]!;
+  exportUniforms.layerParkedRadiance.value = parkedOutput.textures[1]!;
+  exportUniforms.layerParkedDepth.value = parkedOutput.textures[2]!;
+  const parkedPointData = new Float32Array(MAX_MOVERS * LEVEL_POINTS.length * 2).fill(-1);
+  const parkedPoints = new THREE.DataTexture(parkedPointData, LEVEL_POINTS.length / 2, MAX_MOVERS, THREE.RGBAFormat, THREE.FloatType);
+  parkedPoints.name = 'SORA real parked car layer light points';
+  parkedPoints.minFilter = parkedPoints.magFilter = THREE.NearestFilter; parkedPoints.generateMipmaps = false;
+  parkedPoints.needsUpdate = true;
+  // The parked export never merges: its merge samplers read an empty texel (never its own target).
+  const noParked = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+  noParked.minFilter = noParked.magFilter = THREE.NearestFilter; noParked.generateMipmaps = false; noParked.needsUpdate = true;
+  // The hour's values are the race export's own uniforms; the slots' are its own.
+  const parkedUniforms: typeof exportUniforms = {
+    ...exportUniforms,
+    layerPoints: { value: parkedPoints }, layerAlbedo: { value: slotVectors() }, layerBraking: { value: slotVectors() },
+    layerPale: { value: slotVectors() }, layerWarm: { value: slotVectors() }, layerDeep: { value: slotVectors() },
+    layerCarDepth: { value: slotVectors() }, layerInhabitants: { value: 0 },
+    layerToLocal: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Matrix4()) },
+    layerParked: { value: 0 }, layerParkedColour: { value: noParked }, layerParkedRadiance: { value: noParked }, layerParkedDepth: { value: noParked },
+  };
+  let parkedExportMaterial: THREE.RawShaderMaterial | null = null;
+  parkedPass.insertStage({
+    name: 'carExport', enabled: true,
+    setSize(grid) { parkedOutput.setSize(grid.artWidth, grid.artHeight); },
+    render(frame: PixelArtFrame) {
+      parkedExportMaterial ??= stageMaterial('SORA real parked car layer export', frame.uniforms, EXPORT_FRAGMENT, parkedUniforms);
+      frame.draw(parkedExportMaterial, parkedOutput);
+    },
+    dispose() { parkedExportMaterial?.dispose(); parkedPoints.dispose(); noParked.dispose(); },
+  }, parkedPass.stageNames().at(-1)!);
+
   // The contact shadows live in the world pass (added to the scene on the first render, placed by hideForWorld).
-  const shadows = new CarContactShadows(MAX_MOVERS);
+  const shadows = new CarContactShadows(MAX_MOVERS + PARKED_SLOTS);
   shadows.mesh.visible = false;
   let shadowScene: THREE.Scene | null = null;
   const attachShadows = (scene: THREE.Scene | null) => {
@@ -1210,64 +1272,37 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     shadowScene?.remove(shadows.mesh); scene.add(shadows.mesh); shadowScene = scene;
   };
   let movers: THREE.Object3D[] = [];
+  const shadowCars: THREE.Object3D[] = [];
   /**
-   * Round 27: the race's cars (world.ts setMovers) hold the slots; a race slot whose car is hidden or far away (beyond
-   * LEND_FAR from the camera, back under LEND_NEAR) is lent to a parked car (parked-cars.ts), the nearest first
-   * (lendSlots). A far race car out of its slot draws in the world pass (a few pixels); a parked car without a slot draws
-   * nowhere. An empty race slot holds `vacant` (never visible, never in a scene). `movers` is both, re-joined on a change.
+   * Round 27 (third pass): the parked cars (parked-cars.ts) in the parked pass's slots, slot k the registry's k (`vacant`
+   * where it is empty: never visible, never in a scene); re-joined when the registry's version moves.
    */
-  let racers: THREE.Object3D[] = [], parkedVersion = -1;
   const vacant = new THREE.Object3D();
   vacant.visible = false;
-  const free: boolean[] = new Array(RACE_SLOTS).fill(false), lent: number[] = new Array(RACE_SLOTS).fill(-1);
-  const order: number[] = new Array(PARKED_SLOTS).fill(-1), orderScore = new Float64Array(PARKED_SLOTS);
-  /** Which race slots lend this frame (allocation-free); true when a slot changed hands. */
-  function lendCheck(camera: THREE.Camera): boolean {
-    const e = camera.matrixWorld.elements, cx = e[12]!, cy = e[13]!, cz = e[14]!;
-    for (let i = 0; i < RACE_SLOTS; i++) {
-      const racer = racers[i];
-      if (!racer || !racer.visible) { free[i] = true; continue; }
-      const m = racer.matrixWorld.elements;
-      free[i] = Math.hypot(m[12]! - cx, m[13]! - cy, m[14]! - cz) > (lent[i]! >= 0 ? LEND_NEAR : LEND_FAR);
-    }
-    // Nearest first; a car behind the camera counts double (it is seen only on a turn).
-    let n = 0;
-    for (let k = 0; k < PARKED_SLOTS; k++) {
-      const object = parkedCars.objects[k];
-      if (!object) continue;
-      const dx = object.position.x - cx, dy = object.position.y - cy, dz = object.position.z - cz;
-      const behind = dx * e[8]! + dy * e[9]! + dz * e[10]! > 0;
-      const score = Math.hypot(dx, dy, dz) * (behind ? 2 : 1);
-      let at = n++;
-      while (at > 0 && score < orderScore[at - 1]!) { order[at] = order[at - 1]!; orderScore[at] = orderScore[at - 1]!; at--; }
-      order[at] = k; orderScore[at] = score;
-    }
-    if (n < PARKED_SLOTS) order[n] = -1;
-    return lendSlots(free, order, lent);
-  }
+  const parkedMovers: THREE.Object3D[] = new Array(PARKED_SLOTS).fill(vacant);
+  let parkedVersion = -1;
   function joinParked() {
     parkedVersion = parkedCars.version;
-    movers = racers.slice();
-    if (lent.some(k => k >= 0)) {
-      while (movers.length < RACE_SLOTS) movers.push(vacant);
-      for (let i = 0; i < RACE_SLOTS; i++) {
-        const k = lent[i]!, object = k >= 0 ? parkedCars.objects[k] : null;
-        if (!object) continue;
-        movers[i] = object;
-        slotColour(i, parkedCars.colours[k] ?? '#808080');
-      }
+    for (let k = 0; k < PARKED_SLOTS; k++) {
+      const object = parkedCars.objects[k];
+      parkedMovers[k] = object ?? vacant;
+      if (object) slotColour(parkedSlots, k, parkedCars.colours[k] ?? '#808080');
     }
-    pass.setMovers(movers);
+    parkedPass.setMovers(parkedMovers);
     readParts(); readBoxes();
   }
+  interface SlotOwner { readonly pass: PixelArtPass; readonly uniforms: typeof exportUniforms; readonly colours: (string | null)[] }
+  const raceSlots: SlotOwner = { pass, uniforms: exportUniforms, colours: [] };
+  const parkedSlots: SlotOwner = { pass: parkedPass, uniforms: parkedUniforms, colours: [] };
   /** The slot's livery: the car stages' ramp and the export's pale, warm and deep shares (on a change only). */
-  function slotColour(i: number, hex: string) {
-    if (lastColours[i] === hex) return;
-    pass.setMoverColour(i, hex); lastColours[i] = hex;
-    exportUniforms.layerAlbedo.value[i >> 2]!.setComponent(i & 3, liveryAlbedo(hex));
-    exportUniforms.layerPale.value[i >> 2]!.setComponent(i & 3, paleLivery(hex));
-    exportUniforms.layerWarm.value[i >> 2]!.setComponent(i & 3, warmLivery(hex));
-    exportUniforms.layerDeep.value[i >> 2]!.setComponent(i & 3, deepLivery(hex));
+  function slotColour(owner: SlotOwner, i: number, hex: string) {
+    if (owner.colours[i] === hex) return;
+    owner.pass.setMoverColour(i, hex); owner.colours[i] = hex;
+    const uniforms = owner.uniforms;
+    uniforms.layerAlbedo.value[i >> 2]!.setComponent(i & 3, liveryAlbedo(hex));
+    uniforms.layerPale.value[i >> 2]!.setComponent(i & 3, paleLivery(hex));
+    uniforms.layerWarm.value[i >> 2]!.setComponent(i & 3, warmLivery(hex));
+    uniforms.layerDeep.value[i >> 2]!.setComponent(i & 3, deepLivery(hex));
   }
   /** The inhabitants the last plan found (tagged `userData.pixelInhabitant`), drawn in the layer while `inhabitants` is on. */
   let inhabitants: THREE.Object3D[] = [];
@@ -1290,6 +1325,19 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     own.environmentRotation.copy(scene.environmentRotation); own.background = null;
     return own;
   }
+  // The parked cars' scene: the shown parked cars and every shown light (a race car's head lamps light them too).
+  const ownParked = new THREE.Scene();
+  ownParked.name = 'SORA real parked car layer (own scene)';
+  ownParked.matrixWorldAutoUpdate = false;
+  const noSkip = new Set<THREE.Object3D>();
+  function fillParked(scene: THREE.Scene): THREE.Scene {
+    ownParked.children.length = 0;
+    for (const object of parkedMovers) if (object.visible) ownParked.children.push(object);
+    if (options.layerLights > 0) for (const light of lights) if (shownIn(light, scene, noSkip)) ownParked.children.push(light);
+    ownParked.fog = scene.fog; ownParked.environment = scene.environment; ownParked.environmentIntensity = scene.environmentIntensity;
+    ownParked.environmentRotation.copy(scene.environmentRotation); ownParked.background = null;
+    return ownParked;
+  }
   const planned: PlanKey = { scene: null, children: -1, attachments: -1, inhabitants: -1 };
   let plans = 0;
   const layerObjects = () => options.inhabitants > 0 ? [...movers, ...inhabitants, ...extras] : movers;
@@ -1298,7 +1346,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const sphere = new THREE.Sphere(), eye = new THREE.Vector3();
   function readParts() {
     parts = [];
-    for (const mover of movers) mover.traverse(object => {
+    for (const mover of [...movers, ...parkedMovers]) mover.traverse(object => {
       if ((object as THREE.Mesh).isMesh && !ALWAYS_DRAWN.test(object.name)) parts.push({ mesh: object as THREE.Mesh, mover });
     });
   }
@@ -1324,7 +1372,6 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const affine = new THREE.Matrix4();
   const anchor = new THREE.Vector3();
   const savedClear = new THREE.Color();
-  let lastColours: string[] = [];
   let lastNight = -1, lastWet = -1, lastRain = -1, lastDaylight = -1;
   const glassHeads: GroundEmitter[] = [];
 
@@ -1335,7 +1382,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const bodyBoxes = new Map<THREE.Object3D, THREE.Box3>(), bodyRelative = new THREE.Matrix4();
   function readBoxes() {
     moverBoxes.clear(); bodyBoxes.clear();
-    for (const mover of movers) {
+    for (const mover of [...movers, ...parkedMovers]) {
+      if (mover === vacant) continue;
       // The parts' frames from the mover's own (a mover added this frame has not been through a render yet).
       mover.updateWorldMatrix(false, true);
       const box = new THREE.Box3(), inverse = new THREE.Matrix4().copy(mover.matrixWorld).invert();
@@ -1365,13 +1413,16 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
    */
   const carCentre = new THREE.Vector3(), levelPoint = new THREE.Vector4();
   function feedCarDepths() {
-    const depths = exportUniforms.layerCarDepth.value;
     viewProjection.multiplyMatrices(layerCamera.projectionMatrix, layerCamera.matrixWorldInverse);
-    // Round 27: each car's light points on the art grid in cells (its light level is read under them).
+    feedDepths(movers, exportUniforms, levelPointData, levelPoints);
+  }
+  /** `list`'s slots' depths and (round 27) light points on the art grid in cells (its light level is read under them). */
+  function feedDepths(list: readonly THREE.Object3D[], uniforms: typeof exportUniforms, pointData: Float32Array, points: THREE.DataTexture) {
+    const depths = uniforms.layerCarDepth.value;
     const per = LEVEL_POINTS.length * 2;
     for (let i = 0; i < MAX_MOVERS; i++) {
-      const mover = movers[i], box = mover?.visible ? bodyBoxes.get(mover) : undefined;
-      if (!box || !current) { levelPointData.fill(-1, i * per, (i + 1) * per); continue; }
+      const mover = list[i], box = mover?.visible ? bodyBoxes.get(mover) : undefined;
+      if (!box || !current) { pointData.fill(-1, i * per, (i + 1) * per); continue; }
       clipFromLocal.multiplyMatrices(viewProjection, mover!.matrixWorld);
       for (let k = 0; k < LEVEL_POINTS.length; k++) {
         const [u, v, w] = LEVEL_POINTS[k]!;
@@ -1379,14 +1430,14 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
           .applyMatrix4(clipFromLocal);
         const at = i * per + k * 2, x = (levelPoint.x / levelPoint.w * .5 + .5) * current.artWidth, y = (levelPoint.y / levelPoint.w * .5 + .5) * current.artHeight;
         const inside = levelPoint.w > 0 && x >= 0 && y >= 0 && x < current.artWidth && y < current.artHeight;
-        levelPointData[at] = inside ? x : -1; levelPointData[at + 1] = inside ? y : -1;
+        pointData[at] = inside ? x : -1; pointData[at + 1] = inside ? y : -1;
       }
     }
-    levelPoints.needsUpdate = true;
+    points.needsUpdate = true;
     for (let i = 0; i < MAX_MOVERS; i++) {
-      const mover = movers[i];
+      const mover = list[i];
       let depth = 0;
-      if (mover) {
+      if (mover && mover !== vacant) {
         const box = moverBoxes.get(mover);
         if (box) box.getCenter(carCentre); else carCentre.set(0, 0, 0);
         carCentre.applyMatrix4(mover.matrixWorld).applyMatrix4(layerCamera.matrixWorldInverse);
@@ -1395,12 +1446,26 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       depths[i >> 2]!.setComponent(i & 3, depth);
     }
   }
-  /** Marks the tiles under `bounds` (NDC) padded by `pad` cells; empties `bounds`. */
-  function markBounds(g: CarLayerGrid, pad: number) {
-    if (bounds.isEmpty()) return;
-    tiles.mark(Math.floor((bounds.min.x * .5 + .5) * g.artWidth) - pad, Math.floor((bounds.min.y * .5 + .5) * g.artHeight) - pad,
-      Math.ceil((bounds.max.x * .5 + .5) * g.artWidth) + pad, Math.ceil((bounds.max.y * .5 + .5) * g.artHeight) + pad);
+  /** Marks the tiles under `bounds` (NDC) padded by `pad` cells into `into`; empties `bounds`. True when on the grid. */
+  function markBounds(g: CarLayerGrid, pad: number, into = tiles): boolean {
+    if (bounds.isEmpty()) return false;
+    const x0 = Math.floor((bounds.min.x * .5 + .5) * g.artWidth) - pad, y0 = Math.floor((bounds.min.y * .5 + .5) * g.artHeight) - pad;
+    const x1 = Math.ceil((bounds.max.x * .5 + .5) * g.artWidth) + pad, y1 = Math.ceil((bounds.max.y * .5 + .5) * g.artHeight) + pad;
+    into.mark(x0, y0, x1, y1);
     bounds.makeEmpty();
+    return x1 > Math.max(0, x0) && y1 > Math.max(0, y0) && x0 < g.artWidth && y0 < g.artHeight;
+  }
+  /** Marks the shown parked cars' tiles into `into`; the count marked on the grid (-1: one could not be bounded). */
+  function markParked(g: CarLayerGrid, pad: number, into: LayerTiles): number {
+    let marked = 0;
+    for (const mover of parkedMovers) {
+      if (!mover.visible) continue;
+      const box = moverBoxes.get(mover);
+      if (!box) return -1;
+      addBoxBounds(bounds, box, clipFromLocal.multiplyMatrices(viewProjection, mover.matrixWorld));
+      if (markBounds(g, pad, into)) marked++;
+    }
+    return marked;
   }
   /** Marks this frame's objects' tiles (each object's projected bounds plus `pad` cells); false when one cannot be bounded. */
   function markObjects(g: CarLayerGrid, pad: number): boolean {
@@ -1445,8 +1510,32 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   function frameCells(g: CarLayerGrid) {
     tiles.resize(g.artWidth, g.artHeight, options.scissorTile);
     tiles.begin();
-    if (!markObjects(g, Math.max(0, Math.round(options.scissorPad)))) tiles.markAll();
+    const pad = Math.max(0, Math.round(options.scissorPad));
+    // The parked cars' cells too (while their pass draws): the race export merges them there.
+    if (!markObjects(g, pad) || (exportUniforms.layerParked.value > 0 && markParked(g, pad, tiles) < 0)) tiles.markAll();
     drawsTiles = tiles.finish(options.scissor > 0);
+  }
+  /**
+   * Draws the parked pass (before the race pass, whose export merges its cells); false when it is idle. It keeps drawing
+   * two frames after its cars leave the frame (its tiles keep three frames' marks), so its target holds no car when it
+   * stops.
+   */
+  function drawParked(scene: THREE.Scene, width: number, height: number, time: number): boolean {
+    const g = current!;
+    let shown = false;
+    for (const mover of parkedMovers) if (mover.visible) { shown = true; break; }
+    if (!shown && parkedQuiet > 2) return false;
+    viewProjection.multiplyMatrices(layerCamera.projectionMatrix, layerCamera.matrixWorldInverse);
+    parkedTiles.resize(g.artWidth, g.artHeight, options.scissorTile);
+    parkedTiles.begin();
+    const marked = markParked(g, Math.max(0, Math.round(options.scissorPad)), parkedTiles);
+    if (marked < 0) parkedTiles.markAll();
+    parkedQuiet = marked !== 0 ? 0 : parkedQuiet + 1;
+    if (parkedQuiet > 2) return false;
+    parkedDrawsTiles = parkedTiles.finish(options.scissor > 0);
+    feedParked();
+    parkedPass.render(fillParked(scene), layerCamera, width, height, time);
+    return true;
   }
 
   function placeCamera(camera: THREE.Camera, width: number, height: number, grid: CarLayerGrid) {
@@ -1473,15 +1562,16 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   }
 
   const bodyTone = layerBodyTone(1);
+  const parkedLast = { night: -1, wet: -1, rain: -1, daylight: -1 };
   function feedInputs() {
     const inputs = carLayerInputs;
     if (inputs.night !== lastNight) { pass.setNight(inputs.night); lastNight = inputs.night; }
     if (inputs.wetness !== lastWet || inputs.rain !== lastRain) { pass.setWetness(inputs.wetness, inputs.rain); lastWet = inputs.wetness; lastRain = inputs.rain; }
     if (inputs.daylight !== lastDaylight) { pass.setDaylight(inputs.daylight); lastDaylight = inputs.daylight; }
-    for (let i = 0; i < inputs.colours.length && i < RACE_SLOTS; i++) if (inputs.colours[i] && lent[i]! < 0) slotColour(i, inputs.colours[i]!);
+    for (let i = 0; i < inputs.colours.length && i < MAX_MOVERS; i++) if (inputs.colours[i]) slotColour(raceSlots, i, inputs.colours[i]!);
     pass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.intensity, glassHeads));
     const braking = exportUniforms.layerBraking.value;
-    for (let i = 0; i < RACE_SLOTS; i++) braking[i >> 2]!.setComponent(i & 3, inputs.braking[i] && lent[i]! < 0 ? 1 : 0);
+    for (let i = 0; i < MAX_MOVERS; i++) braking[i >> 2]!.setComponent(i & 3, inputs.braking[i] ? 1 : 0);
     const n = THREE.MathUtils.clamp(inputs.night, 0, 1);
     // The same levels the streaks and spray read (lampRadiance): tail and brake at this hour.
     exportUniforms.layerLamp.value.set(lampRadiance(n, 0, options), lampRadiance(n, 1, options), Math.max(0, options.lampBulb), 1);
@@ -1510,11 +1600,24 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     exportUniforms.layerBeads.value.set(bodyBeads, glassBeads, Math.max(.005, options.rainBeadSize), Math.max(0, options.bulbLift));
     exportUniforms.layerBeadLevel.value = Math.min(1, Math.max(0, Number.isFinite(options.rainBeadLevel) ? options.rainBeadLevel : 1));
     // The beads' lattice and (round 27) the rear screen's slope by day read each car's own frame.
-    const toLocal = exportUniforms.layerToLocal.value;
+    feedToLocal(movers, exportUniforms.layerToLocal.value);
+  }
+  function feedToLocal(list: readonly THREE.Object3D[], toLocal: THREE.Matrix4[]) {
     for (let i = 0; i < MAX_MOVERS; i++) {
-      const mover = movers[i];
+      const mover = list[i];
       if (mover) toLocal[i]!.copy(mover.matrixWorld).invert(); else toLocal[i]!.identity();
     }
+  }
+  /** The parked pass's inputs: the hour and the wet as the race pass's, its own slots' frames, depths and light points. */
+  function feedParked() {
+    const inputs = carLayerInputs, last = parkedLast;
+    if (inputs.night !== last.night) { parkedPass.setNight(inputs.night); last.night = inputs.night; }
+    if (inputs.wetness !== last.wet || inputs.rain !== last.rain) { parkedPass.setWetness(inputs.wetness, inputs.rain); last.wet = inputs.wetness; last.rain = inputs.rain; }
+    if (inputs.daylight !== last.daylight) { parkedPass.setDaylight(inputs.daylight); last.daylight = inputs.daylight; }
+    // The same lamps as the race pass's (feedInputs).
+    parkedPass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.intensity, glassHeads));
+    feedToLocal(parkedMovers, parkedUniforms.layerToLocal.value);
+    feedDepths(parkedMovers, parkedUniforms, parkedPointData, parkedPoints);
   }
 
   function draw(scene: THREE.Scene, camera: THREE.Camera, width: number, height: number, time: number, compile: boolean): Promise<void> | null {
@@ -1523,7 +1626,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     carLayerInputs.outputHeight = height;
     placeCamera(camera, width, height, current);
     feedInputs();
-    if (lendCheck(camera) || parkedCars.version !== parkedVersion) joinParked();
+    if (parkedCars.version !== parkedVersion) joinParked();
     const withInhabitants = options.inhabitants > 0 ? 1 : 0;
     const now: PlanKey = { scene, children: scene.children.length, attachments: periodCityAttachments.value, inhabitants: withInhabitants };
     if (!plan || !planCurrent(planned, now)) {
@@ -1539,10 +1642,10 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     exportUniforms.layerGrade.value.set(grade.contrast, grade.saturation);
     if (finish.tone !== exportUniforms.layerTone.value) {
       exportUniforms.layerTone.value = finish.tone;
-      pass.configure({ toneMapping: TONE_NAMES[finish.tone] });
+      pass.configure({ toneMapping: TONE_NAMES[finish.tone] }); parkedPass.configure({ toneMapping: TONE_NAMES[finish.tone] });
     }
     const samples = Math.max(0, Math.round(Number.isFinite(options.msaa) ? options.msaa : 4));
-    if (samples !== msaa) { msaa = samples; pass.configure({ sceneSamples: samples }); }
+    if (samples !== msaa) { msaa = samples; pass.configure({ sceneSamples: samples }); parkedPass.configure({ sceneSamples: samples }); }
     const hidden: THREE.Object3D[] = [];
     const background = scene.background;
     const autoShadows = renderer.shadowMap.autoUpdate, shadowsNeeded = renderer.shadowMap.needsUpdate;
@@ -1565,8 +1668,14 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = false;
       renderer.setClearColor(0x000000, 0);
       renderer.toneMappingExposure = finish.finish;
-      if (compile) { tiles.forget(); drawsTiles = false; pending = pass.prepare(scene, layerCamera, width, height, time); }
-      else { frameCells(current); pass.render(target, layerCamera, width, height, time); }
+      if (compile) {
+        tiles.forget(); drawsTiles = false; parkedTiles.forget(); parkedDrawsTiles = false;
+        pending = Promise.all([pass.prepare(scene, layerCamera, width, height, time),
+          parkedPass.prepare(fillParked(scene), layerCamera, width, height, time)]).then(() => undefined);
+      } else {
+        exportUniforms.layerParked.value = options.parked > 0 && drawParked(scene, width, height, time) ? 1 : 0;
+        frameCells(current); pass.render(target, layerCamera, width, height, time);
+      }
     } finally {
       DETAIL_VIEW.heightScale = savedDetail;
       scene.matrixWorldAutoUpdate = autoMatrices;
@@ -1576,25 +1685,28 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       renderer.setClearColor(savedClear, clearAlpha);
       for (const object of hidden) object.visible = true;
       own.children.length = 0; ownSkip.clear(); own.fog = null; own.environment = null;
+      ownParked.children.length = 0; ownParked.fog = null; ownParked.environment = null;
     }
     return pending;
   }
 
   /** Mark the pass's palette lookup dirty (a weight nudged and restored): it is drawn again before its next use. */
   function repaint() {
-    const weight = pass.options().lightnessWeight;
-    pass.configure({ lightnessWeight: weight + 1e-3 });
-    pass.configure({ lightnessWeight: weight });
+    for (const each of [pass, parkedPass]) {
+      const weight = each.options().lightnessWeight;
+      each.configure({ lightnessWeight: weight + 1e-3 });
+      each.configure({ lightnessWeight: weight });
+    }
   }
   // A restored WebGL context recreates the targets empty: the palette lookup and the histories are drawn again
   // (Codex review 1 #6: the lookup stayed marked clean, every car cell read an empty palette).
   const canvas = renderer.domElement as HTMLCanvasElement | undefined;
-  const restored = () => { repaint(); pass.resetHistory(); tiles.forget(); };
+  const restored = () => { repaint(); pass.resetHistory(); tiles.forget(); parkedPass.resetHistory(); parkedTiles.forget(); };
   canvas?.addEventListener?.('webglcontextrestored', restored);
 
   const layer: CarLayer = {
     pass,
-    setMovers(objects) { racers = [...objects]; joinParked(); plan = null; },
+    setMovers(objects) { movers = [...objects]; pass.setMovers(movers); plan = null; },
     setExtras(objects) { extras = [...objects]; plan = null; },
     hideForWorld(reflections) {
       // The contact shadows draw in the world pass only (never in the shadow maps, never in another picture's frame).
@@ -1608,7 +1720,13 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
         * (1 - THREE.MathUtils.clamp(reflections ?? pipelineValues.ssr ?? 0, 0, 1)));
       shadows.setGloss(options.shadowGloss);
       shadows.mesh.visible = shadowScene !== null && shadows.active;
-      if (shadows.mesh.visible) shadows.update(movers);
+      if (shadows.mesh.visible) {
+        // The race's cars, then (round 27) the parked cars.
+        shadowCars.length = 0;
+        for (const mover of movers) shadowCars.push(mover);
+        if (options.parked > 0) for (const mover of parkedMovers) if (mover !== vacant) shadowCars.push(mover);
+        shadows.update(shadowCars);
+      }
       const hidden: THREE.Object3D[] = [];
       for (const object of layerObjects()) if (object.visible) { object.visible = false; hidden.push(object); }
       // Round 27: a parked car the layer has no slot for is drawn nowhere (never as a smooth car in the world pass).
@@ -1637,10 +1755,10 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       // pass's palette lookup written when it never was: mark it dirty again.
       repaint();
     },
-    resetHistory() { pass.resetHistory(); tiles.forget(); },
+    resetHistory() { pass.resetHistory(); tiles.forget(); parkedPass.resetHistory(); parkedTiles.forget(); },
     dispose() {
       canvas?.removeEventListener?.('webglcontextrestored', restored);
-      shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose();
+      shadowScene?.remove(shadows.mesh); shadows.dispose(); pass.dispose(); output.dispose(); parkedPass.dispose(); parkedOutput.dispose();
       // Codex review 3 #5: the handle held the disposed layer and its scene plan (the last real scene) after a switch
       // away; a newer layer's handle stays.
       if (page && page.__soraCarLayer === inspection) delete page.__soraCarLayer;
@@ -1648,7 +1766,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   };
   // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
   const page = typeof window !== 'undefined' ? window as unknown as { __soraCarLayer?: unknown } : null;
-  const inspection = { pass, options, layer, output, exportUniforms, grid: () => current, plans: () => plans, plan: () => plan,
+  const inspection = { pass, options, layer, output, exportUniforms, parkedPass, parkedOutput, parkedUniforms, parkedMovers, grid: () => current, plans: () => plans, plan: () => plan,
     cells: () => drawsTiles ? { count: tiles.count, bounds: tiles.bounds.toArray(), quads: Array.from(tiles.quads.subarray(0, tiles.count * 4)) } : null };
   if (page) page.__soraCarLayer = inspection;
   return layer;
