@@ -1138,6 +1138,9 @@ export class RaceWorld {
       });
       this.scene.add(this.treeBatch.group); this.holdRigid(this.treeBatch.group);
       this.detailedHazardTree = assets.createHazardTree;
+      // Round 27 (FRAME): one hidden hazard tree for the course warm-ups (three compiles hidden objects too): in the real
+      // picture no other tree wears its materials, so the first hazard in range compiled them mid-race (53-389 ms).
+      const warmTree = assets.createHazardTree(0); warmTree.visible = false; warmTree.userData.soraWarm = true; this.scene.add(warmTree);
       for (const [id, old] of this.hazards) {
         if (old.userData.raceHazardKind !== 'tree') continue;
         const tree = assets.createHazardTree(id.length);
