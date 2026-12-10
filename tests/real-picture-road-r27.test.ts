@@ -366,9 +366,18 @@ test('third pass: a soaked film draws each light down the road as a long column;
   assert.ok(compose.includes('/ (1.0 + dot(rt, vec3(0.2126, 0.7152, 0.0722)) / soakedTail.y)'));
   assert.ok(compose.includes('fragColor = vec4(colour, 1.0 - carShare);'));
   assert.ok(reflectFragment(realGroundSlope().glsl).includes('environment(worldPosition, toWorld * ray, max(roughness, soraRealGroundMissRoughness(gloss)))'));
-  // The road's options drive the composite's uniform.
+  // The road's options set the columns; the composite draws them only while the pass redraws the stretch pyramid
+  // (review: with \`stretch\` 0 its longest level is an old frame's, a frozen column).
+  const { updateRealSoakedTail } = await import('../src/game/three/real/ground-detail');
   realRoadOptions();
+  updateRealSoakedTail(true);
   assert.equal(realSoakedTail.value.x, realRoadOptions().soakedTail);
+  updateRealSoakedTail(false);
+  assert.equal(realSoakedTail.value.x, 0, 'no pyramid, no column');
+  assert.equal(realSoakedTail.value.y, realRoadOptions().soakedTailCap);
+  updateRealSoakedTail(true);
+  const pass = readFileSync(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
+  assert.ok(pass.includes('updateRealSoakedTail(pipelineOptions.stretch > 0);'), 'the pass reports whether it drew the pyramid');
   // The miss rule on the GPU: the soaked band only (decoded through the slope helper's byte encoding, offset by .1).
   const [soaked, standing, film] = await slopes([{ gloss: .93, travel: [0, 0], along: 0 }, { gloss: .99, travel: [0, 0], along: 0 },
     { gloss: .8, travel: [0, 0], along: 0 }], 'vec2(soraRealGroundMissRoughness(caseGloss) - .1, 0.)');
@@ -386,4 +395,31 @@ test('third pass: the reflection rays take one octave of pockets (the nearest), 
   // The pockets still break a soaked film's ray slope into tilts (the 4-argument form is the rays' and the covers').
   const [soaked, flat] = await slopes([{ gloss: .93, travel: [0, 0], along: 0 }, { gloss: .93, travel: [0, 0], along: 0, pockets: 0 }]);
   assert.ok(rms(diff(soaked!.x, flat!.x)) > .02);
+});
+
+test('review: the water bands are one set of numbers, behaving as the shaders do (CPU mirrors, GPU parity)', { timeout: 90_000 }, async () => {
+  const { WATER_BANDS, pooledShare, soakedShare, missRoughness, soakedColumn } = await import('../src/game/three/real/ground-detail');
+  const { reflectComposeFragment } = await import('../src/game/three/real/pipeline-glsl');
+  const { REAL_GROUND_GLSL } = await import('../src/game/three/real/road-glsl');
+  const { realRoadOptions } = await import('../src/game/three/real/road');
+  // Behaviour: the soaked band (pockets, columns, the miss rule) holds the soaked asphalt (.9-.97) and nothing else:
+  // not a damp film, not NATURE's calm water (.88), not standing water; standing water from .975.
+  for (const g of [.5, .8, .88, .89, .98, 1]) assert.equal(soakedShare(g), 0, `no pockets at gloss ${g}`);
+  for (const g of [.905, .93, .95, .965]) assert.equal(soakedShare(g), 1, `pockets at gloss ${g}`);
+  assert.equal(pooledShare(.96), 0); assert.equal(pooledShare(.975), 1);
+  // The soaked pavements (gloss .89) stay a hair under the band, so they pay for no pockets.
+  assert.ok(WATER_BANDS.soakedFrom > .89);
+  // The columns are softly capped: however bright the reflected light, a column adds under gain x ceiling.
+  const { soakedTail, soakedTailCap } = realRoadOptions();
+  for (const lum of [.1, 1, 10, 1000]) assert.ok(soakedColumn(.93, lum, soakedTail, soakedTailCap) < soakedTail * soakedTailCap);
+  assert.ok(soakedColumn(.93, .05, soakedTail, soakedTailCap) > .9 * soakedTail * .05, 'a dim reflection passes almost whole');
+  assert.equal(soakedColumn(.99, 10, soakedTail, soakedTailCap), 0, 'standing water draws no column');
+  // Parity: the shaders are built from these numbers (the composite's band reads them) ...
+  const compose = reflectComposeFragment('', 3);
+  assert.ok(compose.includes(`smoothstep(${WATER_BANDS.soakedFrom}, ${WATER_BANDS.soakedFull}, gloss) * (1.0 - smoothstep(${WATER_BANDS.pooledFrom}, ${WATER_BANDS.pooledFull}, gloss))`));
+  assert.ok(!REAL_GROUND_GLSL.includes('.895') || REAL_GROUND_GLSL.includes(String(WATER_BANDS.soakedFrom)));
+  // ... and the GPU's miss rule agrees with the CPU mirror across the band edges (decoded through the slope helper).
+  const glosses = [.85, .9, .91, .95, .972, .99];
+  const got = await slopes(glosses.map(gloss => ({ gloss, travel: [0, 0] as [number, number], along: 0 })), 'vec2(soraRealGroundMissRoughness(caseGloss) - .1, 0.)');
+  glosses.forEach((g, i) => assert.ok(Math.abs(got[i]!.x[0]! + .1 - missRoughness(g, realRoadOptions().missRough)) < .01, `gloss ${g}: ${got[i]!.x[0]! + .1}`));
 });

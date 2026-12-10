@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { REAL_AO_ESTIMATE_GLSL, REAL_AO_LOOKUP_GLSL } from './ao';
+import { bandGlsl as b, WATER_BANDS as W } from './ground-detail';
 
 /**
  * Fragment shaders of the real picture's pipeline (GLSL 3, see `fullscreen.ts` for the header). Conventions:
@@ -580,7 +581,7 @@ void main() {
     // ROAD: a soaked film (gloss .9-.97) also draws every light's reflection down the road through the longest level, a
     // column under each window and sign; softly capped, so the lamps and lenses (their columns are the road's and the
     // cars' own, analytic) add only a faint glow to theirs.
-    float soaked = soakedTail.x * smoothstep(0.895, 0.905, gloss) * (1.0 - smoothstep(0.97, 0.975, gloss));
+    float soaked = soakedTail.x * smoothstep(${b(W.soakedFrom)}, ${b(W.soakedFull)}, gloss) * (1.0 - smoothstep(${b(W.pooledFrom)}, ${b(W.pooledFull)}, gloss));
     if (soaked > 0.0 && (debugView == 0 || debugView == 2)) {
       vec4 t = levelAt(${levels}, vUv);
       vec3 rt = t.rgb / max(t.a, 1e-3);

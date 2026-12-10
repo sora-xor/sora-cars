@@ -3,7 +3,7 @@ import { ManagedTextureLoader } from '../asset-texture-loader';
 import { realOptions } from './options';
 import { REAL_GROUND_GLSL, realGroundNoise, realGroundUniforms, shareRealGroundUniforms } from './road-glsl';
 import { decorateRealGloss } from './gloss';
-import { realSoakedTail, setRealGroundSlope } from './ground-detail';
+import { realSoakedTailSetting, setRealGroundSlope } from './ground-detail';
 import { realLight } from './frame';
 import { KERB_STONE, KERB_STONE_END } from '../paving-joints';
 import { BUS_BOX, planRoadMarks, roadMarkRows, ROAD_WORDS, STOP_BAR, WORD, WORD_LENGTH, type RoadPlan, type RoadPlanInput } from './road-marks';
@@ -228,7 +228,7 @@ export function realRoadOptions(): RealRoadOptions {
     asphaltUniforms.soraRealSheenGain.value = Math.max(0, values.sheen);
     asphaltUniforms.soraRealSheenRough.value = Math.max(.02, Math.min(1, values.sheenRough));
     asphaltUniforms.soraRealSheenCap.value = Math.max(1e-3, values.sheenCap);
-    realSoakedTail.value.set(Math.max(0, values.soakedTail), Math.max(1e-3, values.soakedTailCap));
+    realSoakedTailSetting.set(Math.max(0, values.soakedTail), Math.max(1e-3, values.soakedTailCap));
     realGroundUniforms.soraRealMissRough.value = Math.max(0, Math.min(1, values.missRough));
     crossingUniforms.soraRealOneWay.value = courseOneWay * (values.oneWay > 0 ? 1 : 0);
     markUniforms.soraRealPeriodPaint.value = values.periodPaint > 0 ? 1 : 0;

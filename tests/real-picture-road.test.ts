@@ -131,7 +131,10 @@ test('the shared reflection GLSL exposes the slope PIPELINE bends its rays by', 
   // Registered with PIPELINE's reflection pass (two-argument form) when the road's options are first used.
   realRoadOptions();
   assert.equal(realGroundSlope().glsl, REAL_GROUND_GLSL);
-  assert.ok(/vec2 soraRealGroundSlope\(vec3 world, float footprint\) \{/.test(REAL_GROUND_GLSL));
+  // Review (round 27): the two-argument form guessed gloss .95, inside the soaked band, for any standing water; gone,
+  // so no caller can take its guess for the material's gloss (PIPELINE calls the three-argument form).
+  assert.ok(!/vec2 soraRealGroundSlope\(vec3 world, float footprint\)/.test(REAL_GROUND_GLSL));
+  assert.equal(REAL_GROUND_GLSL.split('vec2 soraRealGroundSlope(').length - 1, 1);
   assert.equal(realGroundSlope().uniforms, realGroundUniforms);
 });
 
