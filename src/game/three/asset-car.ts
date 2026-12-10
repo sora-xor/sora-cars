@@ -3,7 +3,6 @@ import { EMBLEM_ROUGHNESS, EMBLEM_SKY } from './sora-emblem';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { projectCarDecal } from './car-decal';
-import { isRealPicture } from './graphics';
 import { plateTexture } from './car-plates';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CarModel } from './car';
@@ -597,13 +596,6 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
   if (template.strip && strip) {
     stripMaterial = new THREE.MeshStandardMaterial({ map: strip, roughness: 0.35, metalness: 0.02,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    // Round 27 (the real picture only: a world is built for one picture family): at night the club strip catches the
-    // street's light as the roof emblem does (nightEmblems), the target's pale banner across a near-black rear screen;
-    // lit by the scene alone it sank into the dark pane.
-    if (isRealPicture()) {
-      Object.assign(stripMaterial, { emissive: new THREE.Color(0xffffff), emissiveMap: strip, emissiveIntensity: emblemNightGlow.value * nightLevel });
-      nightEmblems.add(stripMaterial);
-    }
     addDissolve(stripMaterial, opacity);
     const banner = new THREE.Mesh(template.strip, stripMaterial); banner.name = 'SORA club strip on the rear window'; body.add(banner);
     if (template.banner && custom?.banner) { const top = new THREE.Mesh(template.banner, stripMaterial); top.name = 'SORA club banner on the windscreen'; body.add(top); }
@@ -763,7 +755,6 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     dispose() {
       for (const material of paint) nightPaint.delete(material);
       if (emblemMaterial) nightEmblems.delete(emblemMaterial);
-      if (stripMaterial) nightEmblems.delete(stripMaterial);
       if (glow) { nightGlows.delete(glow.material); glow.geometry.dispose(); }
       for (const material of [...materials.values(), ...driverMaterials.values(), ...Object.values(kitMaterials ?? {}), flagMaterial, emblemMaterial,
         stripMaterial, numberMaterial, aeroMaterial, flameMaterial, glow?.material]) material?.dispose();

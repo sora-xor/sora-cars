@@ -196,8 +196,9 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
   keeps the glass's depth. The pixel rim light from lamps (`carRimLamp`) never lights the cabin seen through the glass.
   Dark body cells with cabin glass left and right of them (seats, headrests, the driver) are treated as cabin. At night
   the dark pane sits near black (`paneLift` .6, `paneWarm`: median 23, 22, 35 against the target's 26, 24, 37) so its
-  beads stand out; by day it mirrors the sky (LIGHT's haze) by Fresnel at the screen's slope (`glassSky`). The club
-  strip glows faintly at night like the roof emblem (asset-car.ts, real picture only).
+  beads stand out; by day it mirrors the sky (LIGHT's haze) by Fresnel at the screen's slope (`glassSky`). (A faint
+  night glow on the club strip was tried and dropped: decided when the car was built, a car carried over a picture
+  switch kept the other picture's material, and the switch proof failed on it.)
 - **Plate** at night: `plateWarm` toward the target's warm white (214, 197, 176 against 215, 197, 175).
 - **Procedural bodies.** The layer measures the plate box from the rear plate alone (`carRearPlate` 1): the union of
   the front and rear plates ran the car's length, darkening the bumper and outlining the seats behind the glass.
