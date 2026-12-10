@@ -20,6 +20,8 @@ export const realLight = {
   exposure: 1,
   white: new THREE.Vector3(1, 1, 1),
   bloom: 1,
+  /** The mood's weight on the pipeline's ambient occlusion (round 27 pass 4: a quarter through the golden hours; 1 as tuned). */
+  ao: 1,
   rain: 0,
   wet: 0,
   night: 1,

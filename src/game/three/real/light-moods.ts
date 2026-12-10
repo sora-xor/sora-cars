@@ -288,6 +288,11 @@ export interface RealLightFrame {
    * deck by day (the beam lost in the daylight but for its glints on the wet road), none in the sun.
    */
   readonly headLamps: number;
+  /**
+   * The weight of PIPELINE's ambient occlusion for the mood (1 as tuned): a low sun's shade is lit by the open evening
+   * sky and the sunlit ground, which the occlusion's crush took to black (round 27 pass 4; `realLight.ao`).
+   */
+  readonly ao: number;
   /** Shop-front spill (cd per fixture) and colour. */
   readonly shopColour: Rgb; readonly shopIntensity: number;
   /**
@@ -453,6 +458,12 @@ const GOLDEN_LAMPS = 0.2, GOLDEN_HALO = 0.2;
  * opened up HOLD_LIFT stops under it (pass 3: pass 2's dusks were a pale sky over a grey or black street).
  */
 export const SKY_HOLD = 1.5, HOLD_LIFT = 0.5;
+/**
+ * The ambient occlusion's weight through the golden hours (pass 4): at FRAME's 1.5 the shoulders by the rails, the
+ * gutters and the crowns' hearts went black under a 2-degree sun (Irohazaka 0:0.3 4.4% of pixels under 2% luma); at a
+ * quarter 1.6-1.8%, the crowns still dark at heart.
+ */
+const GOLDEN_AO = 0.25;
 
 /** A low sun's altocumulus cover and cirrus (golden hours and dawn). */
 const LOW_SUN_ALTO = 0.62, LOW_SUN_CIRRUS = 0.4;
@@ -588,6 +599,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     lampLens: Math.max(lampLight, GOLDEN_LAMPS * golden * nightKey.lampIntensity), skyHold, altoHorizon: 1 - 0.75 * twilightSky,
     lampLevel: nightKey.lampIntensity > 0 ? Math.max(key.lampIntensity, lampsDay) / nightKey.lampIntensity : 0,
     headLamps: Math.max(nightKey.lampIntensity > 0 ? key.lampIntensity / nightKey.lampIntensity : 0, RAIN_DAY_HEAD * rainDay),
+    ao: lerp(1, GOLDEN_AO, golden),
     // The halo's gain (its light also scales with the lamp's intensity, which carries lampsOn: applied once).
     lampHalo: Math.max(key.halo, RAIN_DAY_HALO * rainDay, GOLDEN_HALO * golden) * (1 + (RAIN.halo - 1) * rain),
     shopColour: lampColour('incandescent'), shopIntensity: key.shop,

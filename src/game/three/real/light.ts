@@ -104,6 +104,13 @@ export const lightOptions = realOptions('light', {
    */
   skyHold: 1,
   /**
+   * A finished sky rebuild (a change of weather, a moving dawn) fades in over twelve frames, the seen sky and the light
+   * it gives together (1), or is swapped in at once (0; A/B).
+   */
+  skyFade: 1,
+  /** The mood's weight on PIPELINE's ambient occlusion (`realLight.ao`; 1 the mood's, 0 the pipeline's own; A/B). */
+  aoWeight: 1,
+  /**
    * The clouds' drift: the low clouds' wind in m/s (the altocumulus and cirrus twice it), the hidden sky cube drawn again
    * a face a frame (real/light-sky.ts); 0 holds the sky still.
    */
@@ -219,6 +226,28 @@ export interface RealLightApply extends RealLightInput {
   readonly time: number;
   /** The output's height in pixels (the halos' smallest lens). */
   readonly height: number;
+  /** The street route's id (world.ts's track), for the real sky's own sun bearing (REAL_SUN_AZIMUTH); absent elsewhere. */
+  readonly route?: string;
+}
+
+/**
+ * The real picture's own sun bearing on a route (world azimuth, rad, atan2(z, x); round 27 pass 4), in place of
+ * world.ts's for the sky (its twilight band, the clouds' light, the haze toward the light, what the wet road mirrors)
+ * while the sun has just set: the bearing holds until the sun is HELD_FROM under the horizon, then eases back to
+ * world.ts's by RETURN_BELOW, so later in the story the sky is the one before. world.ts's key light and the old pictures
+ * keep theirs. Aizu: at chapter 0 its dusk straight (lap 0.45) looks along 1.74 rad and world.ts's sun stood 125
+ * degrees behind it, so the set sun's band lay behind the camera; here it sets ahead. Its chapter 0.5 (the sun 2.5
+ * degrees under, lap 0.118 facing -0.9 rad) keeps world.ts's bearing, whose glow sits ahead of that street.
+ */
+export const REAL_SUN_AZIMUTH: Readonly<Record<string, number>> = { 'aizu-wakamatsu-1986': 1.74 };
+const HELD_FROM = -0.015, RETURN_BELOW = -0.04;
+
+/** The sky's sun bearing (rad) on `route` with the sun at `elevation` (rad), given world.ts's `azimuth`. */
+export function realSunAzimuth(route: string | undefined, azimuth: number, elevation: number): number {
+  const own = route === undefined ? undefined : REAL_SUN_AZIMUTH[route];
+  if (own === undefined) return azimuth;
+  const turn = Math.atan2(Math.sin(own - azimuth), Math.cos(own - azimuth));
+  return azimuth + turn * THREE.MathUtils.smoothstep(elevation, RETURN_BELOW, HELD_FROM);
 }
 
 /** Defaults we override on shared objects, restored by `release`. */
@@ -277,7 +306,7 @@ export class RealLighting {
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
     this.sky = new RealSky(renderer);
-    scene.add(this.halos.mesh, this.cones.mesh, this.rain.mesh, this.stars.mesh);
+    scene.add(this.halos.mesh, this.cones.mesh, this.rain.mesh, this.stars.mesh, this.sky.fadeMesh);
     // With the visible sky (layer 1: the race camera's, not the reflection probe's).
     this.stars.mesh.layers.set(1);
     if (isRealPicture()) this.holdPatches();
@@ -307,6 +336,7 @@ export class RealLighting {
     const o = lightOptions;
     this.halos.mesh.visible = false; this.cones.mesh.visible = false;
     this.rainLightCount = 0;
+    if (!(o.rig > 0) || !(o.sky > 0)) this.sky.stopFade();
     if (!(o.rig > 0)) return;
     const { scene, keyLight, fill, fog } = targets;
     if (!this.saved) this.saved = { giFill: worldGi.fill.value.clone(), paintedSky: false, shopPool: shopPoolLight.value.clone(),
@@ -335,15 +365,17 @@ export class RealLighting {
     // The sky and the light it gives: our own radiance, not the painted sky or the dusk HDRI.
     if (o.sky > 0) {
       // What lights the sky: the key's azimuth at the photograph's own elevation (the sun below the horizon at dusk).
-      const k = input.keyDirection, azimuth = Math.atan2(k.z, k.x), e = frame.skyElevation;
+      const k = input.keyDirection, e = frame.skyElevation;
+      const azimuth = realSunAzimuth(input.route, Math.atan2(k.z, k.x), e);
       this.skyDirection.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
       this.sky.sunCap = Math.max(o.sunDisc, 0); this.sky.broken = o.clouds > 0 ? 1 : 0;
       this.sky.clock = input.time; this.sky.drift = Math.max(o.drift, 0); this.sky.hold = frame.skyHold * Math.max(o.skyHold, 0);
+      this.sky.fade = o.skyFade > 0;
       this.sky.update(frame, this.skyDirection, sunVisible);
       // The first sky is drawn now (the scene's environment exists before any program compiles, and no race frame is
       // timed yet); every later rebuild's GPU work waits for `drawSky`, inside the timed frame.
-      if (!this.sky.environment) this.sky.render();
+      if (!this.sky.environment) { this.sky.render(); this.sky.prepareFade(scene, targets.camera); }
       this.moonDirection.copy(this.skyDirection);
       if (!this.saved.paintedSky) { targets.paintedSky.setEnabled(false); this.saved.paintedSky = true; }
       // world.ts's own background and environment (its dusk HDRI may load after the real sky took over), put back if
@@ -475,6 +507,7 @@ export class RealLighting {
     realLight.fill.sky.copy(fill.color); realLight.fill.ground.copy(fill.groundColor); realLight.fill.intensity = fill.intensity;
     realLight.white.set(white[0], white[1], white[2]).lerp(UNIT, 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
     realLight.bloom = Math.min(1, frame.bloom);
+    realLight.ao = 1 + (frame.ao - 1) * THREE.MathUtils.clamp(o.aoWeight, 0, 1);
     // The photograph's road: world.ts's damp at the hour's share (a clear moonlit night's road is dry), wet by any rain.
     // world.ts hands it to ROAD's film and CARS' lamp tracks in the real picture.
     realLight.rain = frame.rain; realLight.wet = o.dryRoad > 0 ? realRoadWetness(input.wet, input.weather, frame) : Math.max(input.wet, Math.min(1, 1.25 * frame.rain));
@@ -558,6 +591,7 @@ export class RealLighting {
   release(scene: THREE.Scene, hdr: THREE.Texture | null, paintedSky: { setEnabled(enabled: boolean): void }): void {
     this.casters.release(); this.skyView.release(); realFogUniforms.soraFogToward.value.w = 0;
     this.halos.mesh.visible = false; this.cones.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false;
+    this.sky.stopFade();
     this.frame = null;
     streetLampProfile.value.x = 0;
     this.worldSky.background = this.worldSky.environment = null;
@@ -572,7 +606,7 @@ export class RealLighting {
     for (const { light, colour } of this.saved.shops) light.color.copy(colour);
     for (const { light, intensity } of this.saved.heads) light.intensity = intensity;
     // The published camera back to neutral (no real rig is setting it).
-    realLight.exposure = 1; realLight.white.set(1, 1, 1); realLight.bloom = 1;
+    realLight.exposure = 1; realLight.white.set(1, 1, 1); realLight.bloom = 1; realLight.ao = 1;
     if (this.saved.paintedSky) paintedSky.setEnabled(true);
     scene.background = hdr ?? new THREE.Color('#202449');
     scene.environment = hdr;
