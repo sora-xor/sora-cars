@@ -87,3 +87,40 @@ the same step in TypeScript, the reference against LIGHT's city night share); th
 `npx tsx --test tests/real-picture-city-stream.test.ts`: a far chunk streams in by slices, is warmed a frame later and
 shown one object a frame (its geometry the same as a seek builds); a chunk near the car, and every chunk outside the real
 picture, builds and shows whole at once.
+
+## Round 27 (CITY)
+
+All real picture only: the layout's real-only plans take effect through `PeriodCityOptions.real` (period-city/index.ts
+passes it when `isRealPicture()`), everything else behind `isRealPicture()` or in `src/game/three/real/`.
+
+- **The start's glass-walled offices** (owner's decision; layout.ts `PeriodStreetPlan.realBlocks`, buildings.ts
+  `glassOffice`). Two blocks on Tokyo's start straight (p 6652-6698 left, 6656-6694 right) are built whole over the
+  frontage lots drawn there; those lots give way (their ground stays taken, so every other lot is drawn and placed as
+  before). Left: nine floors of glazing between thin mullions over a boutique (granite piers, five bays of the
+  `mannequins` tile, an entrance recess with the lifts tile). Right: eight floors over showa shops with lit name boards
+  and drink machines. Both light 0.94 / 0.82 of their office rooms (`lateRoomsOf`).
+- **Furnished office floors** (city-glsl.ts `rcFurnish`, live `furnish`, 0 = round 26's rooms): desks' rows as boxes
+  with chairs, a run of tall steel cabinets in a third of the rooms, a potted plant by the glass in most, a column behind
+  the pier, a hanging department plate, a schedule board; twin tubes on inverted-Fuji housings with the light pooled round
+  them; after hours most floors lit only over the desks in use (2.5-7.5 m of the floor; a third lit throughout); more
+  blinds part drawn, glowing with the room behind (city.ts glass). +0.1 ms at the hero (inside the noise).
+- **Pavements of a rainy evening** (people.ts `REAL_CROWD_SHARE`, `realCrowdShare`, `thinCrowd`, live `crowd`, >= 4 keeps
+  everyone): each district keeps its share (Kanda 0.3 at night, more by day, 30 % fewer in full rain), by group from the
+  station's hash; animals and the start's fans stay. The stations are cast again when LIGHT's night or rain moves a quarter.
+- **The far street** (layout.ts `realRise`, skyline.ts `realCityTowers`, plan `realTowers`): Tokyo's third and fourth rows'
+  offices rise (half of row 3 to 10-15 floors, two thirds of row 4 to 13-21); at the start straight's end the right-hand
+  back rows become 15-26-floor offices (the hero's vanishing point); 30 clusters of anonymous high-rises round the circuit's
+  outside (never inside: the Palace), each one far object of two draws, lit window bays (3.2 m glass, 0.6 m piers) by the
+  late share, rooftop signs on some, red aviation lights. Every lot stays where it stood.
+- **Windows through the wet air** (city.ts glass, live `windowGlow`, 0.7; 0 = the fog's plain mix): the share of a lit
+  room's light the fog took is given back as forward-scattered glow, so far offices read as lit floors in the rain.
+- **Shop light by trade** (shop-light.ts `POOL_HUES`, `tradeHue`; buildings.ts `bayPools`): a real front's pavement pool in
+  its trade's colour (cool white, tungsten, lantern red, green-white, pink, showroom white), carried in the pool's red in
+  twos; other pictures' pools unchanged. LIGHT's shop spots still have one colour and dominate at the start.
+
+Tests: `npx tsx --test tests/real-picture-city-r27.test.ts` (the blocks and their lots, the glass offices' glazing and late
+panes, the boutique tiles, crowd shares and thinning, furnishing and glow switches, back-row rise, far tower clusters clear
+of the road and outside the loop, pool hues).
+Tools: captures with `scripts/real-picture-shots.mjs`, costs with
+`scripts/real-picture-perf.mjs` (toggles `furnish`, `crowd`, `windowGlow` via `T.real('city', ...)`, the far towers via
+`T.hide(o => o.name === 'real-city-towers')`).

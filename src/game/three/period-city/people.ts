@@ -3,6 +3,8 @@ import { ManagedTextureLoader } from '../asset-texture-loader';
 import { hashInts, poseAt, seeded, type PeriodCityLayout, type PeriodDistrict, type PeriodLocals, type PeriodSide } from './layout';
 import { cityNight } from './materials';
 import { isRealPicture } from '../graphics';
+import { realLight } from '../real/light-state';
+import { realCity } from '../real/city';
 import { streetCrossings } from './street';
 import { SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER1_ROW_COUNT, SPRITE_LADDER_ROWS, SPRITE_LADDER_UNITS, SPRITE_LAYOUT, SPRITE_PIXELS_PER_METRE, SPRITE_ROWS, ladderRow, spriteLadderLayout, spriteRow,
   type SpriteLadderLayout } from './street-sprites';
@@ -30,6 +32,43 @@ const RIDER_BASE_SPEED = 3.4, RIDER_SPEED_RANGE = 1.8;
 const PAVEMENT = { top: .18, edge: 1.67, ground: -.08 } as const;
 /** Fans gather this far either side of the start line. */
 const START_CROWD = 130;
+/**
+ * Round 27 (CITY, the owner's decision): the real picture's pavements hold what a rainy 1986 evening would, never empty.
+ * The share of each district's people who stay out at night: Kanda's shopping street a handful under umbrellas where the
+ * other pictures crowd it shoulder to shoulder, the quieter streets more of their own thinner crowds. By day more of them
+ * (realCrowdShare), fewer in the rain; cats, deer, monkeys and the start's fans stay.
+ */
+export const REAL_CROWD_SHARE: Readonly<Partial<Record<PeriodDistrict, number>>> = { kanda: .3, town: .45, onsen: .42, nikko: .48, residential: .45,
+  office: .36, government: .5, harbour: .5, 'freight-yard': .8, moat: .6, park: .6, shrine: .6, temple: .6, pond: .6 };
+/** The share of a district's people out (REAL_CROWD_SHARE) at LIGHT's `night` (0 day, 1 night) in `rain` (0-1), times `scale`. */
+export function realCrowdShare(district: PeriodDistrict, night: number, rain: number, scale = 1): number {
+  const base = REAL_CROWD_SHARE[district] ?? .6, day = 1 - Math.min(1, Math.max(0, night));
+  return Math.min(1, Math.max(0, base * (1 + .8 * day) * (1 - .3 * Math.min(1, Math.max(0, rain))) * scale));
+}
+/** Sprite rows never thinned: the animals and the gangs' parked bikes. */
+const UNTHINNED: ReadonlySet<number> = new Set(SPRITE_LADDER_ROWS.flatMap((row, i) => /^(calico|orange-tabby|black-cat|monkey|deer|bike-)/.test(row.name) ? [i] : []));
+/**
+ * The figures of a station the real picture keeps (realCrowdShare): people who walk or stand together (friends side by
+ * side, a knot before a shop: next in the list, within a metre along the pavement) stay or go together, by a hash of the
+ * station, side and group, so the same people stay at every visit.
+ */
+export function thinCrowd<T extends { p: number; side: PeriodSide; row: number }>(list: readonly T[], k: number, share: (side: PeriodSide) => number): T[] {
+  const kept: T[] = [];
+  let group = 0, keep = true, last: T | null = null;
+  for (const figure of list) {
+    if (UNTHINNED.has(figure.row)) { kept.push(figure); continue; }
+    if (!last || last.side !== figure.side || Math.abs(figure.p - last.p) > 1) {
+      group++;
+      // (hashInts' low bits follow its last values: mixed once more, as shop-tiles.ts spreads its bays.)
+      let hash = hashInts(2702, k, figure.side, group);
+      hash ^= hash >>> 16; hash = Math.imul(hash, 0x7feb352d); hash ^= hash >>> 15; hash = Math.imul(hash, 0x846ca68b); hash = (hash ^ hash >>> 16) >>> 0;
+      keep = hash / 4294967296 < share(figure.side);
+    }
+    last = figure;
+    if (keep) kept.push(figure);
+  }
+  return kept;
+}
 /** A sprite cell's height in the world. */
 const CELL_HEIGHT = SPRITE_CELL.height / SPRITE_PIXELS_PER_METRE;
 
@@ -322,6 +361,8 @@ export class PeriodPeople {
   /** The renderer's MAX_TEXTURE_SIZE (world.ts sets it): a taller ladder would be rescaled by three.js and its palette indices lost. */
   maxTextureSize = Infinity;
   private readonly cache = new Map<number, Figure[]>();
+  /** Round 27, the real picture: the hour, rain and scale the cached stations were thinned for (LIGHT's, in quarters), or null. */
+  private thin: { night: number; rain: number; scale: number } | null = null;
   private layout: PeriodCityLayout | null = null;
   private firstStation = 0;
   private figureCount = 0;
@@ -860,8 +901,10 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
       }
     });
     if (this.cache.size > 4000) this.cache.clear();
-    this.cache.set(k, list);
-    return list;
+    // Round 27, the real picture: a rainy evening's pavements (realCrowdShare), the start's fans as they are.
+    const shown = this.thin && !fans ? thinCrowd(list, k, side => realCrowdShare(layout.districtAt(k * STATION, side), this.thin!.night, this.thin!.rain, this.thin!.scale)) : list;
+    this.cache.set(k, shown);
+    return shown;
   }
 
   /** Write sprite `n`: its foot at lateral `e` off the course pose `at`, `lift` above the pavement, its frame data and its shadow. */
@@ -883,6 +926,13 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     this.time.value = time;
     if (!layout) { this.mesh.count = this.shadows.count = 0; return; }
     if (layout !== this.layout) { this.clear(); this.layout = layout; }
+    if (isRealPicture()) {
+      // Round 27: the stations are thinned for LIGHT's hour and rain, in quarters; a change casts them again.
+      const night = Math.round(realLight.night * 4) / 4, rain = Math.round(realLight.rain * 4) / 4, scale = realCity.crowd;
+      if (!this.thin || this.thin.night !== night || this.thin.rain !== rain || this.thin.scale !== scale) {
+        this.thin = { night, rain, scale }; this.cache.clear(); this.figureCount = 0; this.firstStation = NaN;
+      }
+    }
     const { course } = layout, stations = Math.ceil(course.length / STATION);
     const first = Math.floor((progress - BEHIND) / STATION);
     // The overlapping prefix stays in the same instance slots while the first station is unchanged.

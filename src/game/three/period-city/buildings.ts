@@ -5,7 +5,7 @@ import { aviationLight, hangingBanner, neonBlade, neonFor, nobori, noboriFor, ro
 import { boxIndex, COMMON_VERTICAL_SIGNS, fasciaTitle, lanternIndex, NEON_COUNTS, neonIndex, neonPrint, pickSign, signIndex, signPrint, printSlice, SIGN_COUNTS, SIGN_REGIONS, SORA_BOARDS, SORA_NOBORI, SORA_VNEON,
   verticalIndex, verticalWord, verticalWordSlice, vneonIndex, type PrintRect, type SignPools } from './signs';
 import { boardSize, kerbSigns, kerbWord, shortWord, tenantWords } from './kerb-signs';
-import { poolBays, poolKerb, poolRuns, shopPool, shopPools, type PoolRoad } from './shop-light';
+import { poolBays, poolKerb, poolRuns, shopPool, shopPools, tradeHue, type PoolRoad } from './shop-light';
 import { SHOP_ROOM_KINDS } from './shop-rooms';
 import { isRealPicture } from '../graphics';
 import { REAL_FLOODLIGHTS, REAL_FLOODLIT_SIGN, REAL_VENDING_FRONTS, realCity, realTilePrint } from '../real/city';
@@ -146,6 +146,8 @@ export function wallSpill(seed: number, kind: number, x0: number, x1: number, y0
 
 /** The block's late share (window-suites.ts lateShare) for a facade of homes or offices in a city that works late, else -1. */
 function lateRoomsOf(x: Context, f: Facade): number {
+  // Round 27: the start's glass-walled offices (realBlocks) work late floor upon floor, as the target's do.
+  if (x.b.lateRooms && x.lot.style && f.kind === WINDOW_KIND.office) return x.lot.style === 'glass-boutique' ? .94 : .82;
   return x.b.lateRooms && (f.kind === WINDOW_KIND.home || f.kind === WINDOW_KIND.office) ? lateShare(x.b.lateRooms, x.lot.seed) : -1;
 }
 
@@ -822,7 +824,7 @@ function paintShop(x: Context, title: string, set: ShopTileSet = 'showa'): void 
   x.tile = shopTiles(x, bay.x0, bay.x1, bay.top, SHOP_ART_Z, title, shut ? 'showa' : timber, (lot.seed % 997) / 997 * .2, 1, 0, shut ? shopTileIndex('shutter') : -1);
   // Round 25: every lit painted front lays its pool, a closed bay lit as a trade front included (review of round 25).
   // GFX-CITY-2 (poolBays): bay by bay, none before a shutter tile, the open bays beside it lit (merged-round review).
-  if (poolBays.value > 0) for (const run of poolRuns(x.bays.map(item => ({ ...item, level: SHUT_TILES.has(SHOP_TILES[item.tile]!.id) ? 0 : 1 })))) frontPool(x, run.x0, run.x1, run.level);
+  if (poolBays.value > 0) bayPools(x, tile => SHUT_TILES.has(SHOP_TILES[tile]!.id) ? 0 : 1);
   else if (!shut) frontPool(x, bay.x0, bay.x1, 1);
 }
 /** The painted tiles that show a closed front: no light on the pavement before them. */
@@ -948,7 +950,21 @@ function shopLife(x: Context, w: number, shopTop: number | null, eave = Infinity
  * Round 25 (shop-light.ts): a lit front's warm pool on the pavement before it, out to the kerb, on the frontage only
  * (not on a plinth or a slope, whose pavement tilts away under a flat pool). `level`: 1 a shop's light.
  */
-function frontPool(x: Context, x0: number, x1: number, level: number): void {
+/**
+ * Round 27 (CITY): a front's bays' pools, run by run (poolRuns); in the real picture each run one trade's light colour
+ * (shop-light.ts tradeHue), so a pharmacy's cool white, an izakaya's red and a greengrocer's green-white each lie on the
+ * pavement before their own bays. Elsewhere exactly the runs as before.
+ */
+function bayPools(x: Context, levelOf: (tile: number) => number): void {
+  if (!isRealPicture()) { for (const run of poolRuns(x.bays.map(item => ({ ...item, level: levelOf(item.tile) })))) frontPool(x, run.x0, run.x1, run.level); return; }
+  const hues = new Map<number, { x0: number; x1: number; level: number }[]>();
+  for (const item of x.bays) {
+    const hue = tradeHue(SHOP_TILES[item.tile]?.id ?? ''), list = hues.get(hue) ?? [];
+    list.push({ x0: item.x0, x1: item.x1, level: levelOf(item.tile) }); hues.set(hue, list);
+  }
+  for (const [hue, spans] of hues) for (const run of poolRuns(spans)) frontPool(x, run.x0, run.x1, run.level, hue);
+}
+function frontPool(x: Context, x0: number, x1: number, level: number, hue = 0): void {
   const { lot } = x;
   if (shopPools.value <= 0 || lot.row !== 1 || x.detail !== 2 || lot.clearance < 2 || lot.rise > .08) return;
   // The lot's frame stands 0.1 m over its highest grade (lot.base + lot.rise; the urban ground), which lies 0.08 m below
@@ -957,13 +973,13 @@ function frontPool(x: Context, x0: number, x1: number, level: number): void {
   // under it at the uphill end (review of round 25: laid for the downhill end, a third of the lots buried their walk light).
   // GFX-CITY-2 (level 2): laid on the drawn kerb where the builder knows the road (shop-light.ts poolKerb).
   const road = x.road;
-  shopPool(x.b, x0, x1, lot.clearance, -.02, level, road && shopPools.value > 1 ? poolKerb(road, lot) : undefined);
+  shopPool(x.b, x0, x1, lot.clearance, -.02, level, road && shopPools.value > 1 ? poolKerb(road, lot) : undefined, hue);
 }
 /** A painted traditional front's pool: a shop's light, a lit lattice's (a teahouse, a home) softer, none before a shutter. */
 function paintedPool(x: Context, x0: number, x1: number): void {
   const level = (tile: number) => SHOP_TILES[tile]!.id === 'shutter' ? 0 : SHOP_ROOM_KINDS[tile] === 1 ? 1 : SHOP_TILES[tile]!.lattice ? .4 : 0;
   // GFX-CITY-2 (poolBays): bay by bay, each run of lit bays at its brightest bay's light; before, the first tile's for the whole front.
-  if (poolBays.value > 0) { for (const run of poolRuns(x.bays.map(item => ({ ...item, level: level(item.tile) })))) frontPool(x, run.x0, run.x1, run.level); return; }
+  if (poolBays.value > 0) { bayPools(x, level); return; }
   if (x.tile < 0 || SHOP_TILES[x.tile]!.id === 'shutter') return;
   frontPool(x, x0, x1, level(x.tile));
 }
@@ -1530,7 +1546,86 @@ function zakkyo(x: Context): void {
   }
 }
 
+/** Round 27: the boutique's photographed hall (shop-tiles.ts 'mannequins'; the real shop shader traces its mannequins). */
+const BOUTIQUE_TILE = shopTileIndex('mannequins');
+/**
+ * Round 27 (CITY; the real picture only, PeriodStreetPlan.realBlocks: the owner's decision): the Tokyo start's glass-walled
+ * offices of the target photograph. Dark glazed tile on narrow piers and spandrels, each floor a row of tall panes into a lit
+ * open-plan office (the glass's interior mapping), over a boutique's plate glass bay after bay with the office's entrance
+ * and its lamp at the end nearest approaching drivers ('glass-boutique'), or over a row of shop fronts with a pair of
+ * drink machines ('glass-shops'). A planter, a bicycle and a meter cabinet at the pavement line. These lots never stand
+ * in the other pictures, so their draws are their own.
+ */
+function glassOffice(x: Context): void {
+  const { b, lot, random, extra, toward } = x, w = lot.width, d = lot.depth, storeys = lot.storeys, boutique = lot.style === 'glass-boutique';
+  const ground = boutique ? 5.4 : 4.6, storey = 3.75, h = ground + storey * (storeys - 1);
+  const wall = new THREE.Color(boutique ? '#4a4744' : '#6a5a50');
+  b.pattern = boutique ? WALL_PATTERN.tile : WALL_PATTERN.mosaic;
+  const f = facade(random, wall, WINDOW_KIND.office);
+  f.frame.set(boutique ? '#2e2d2f' : '#9a9ea2'); f.glass.set('#283038'); f.weathered = !boutique;
+  shell(x, f, w, d, h);
+  parapet(x, shade(wall, .82), w, d, h, 1.1, .3);
+  // The floors: panes about 2.8 m wide between 0.45 m piers, from half a metre over the floor to 0.45 m under the next.
+  const n = Math.max(3, Math.round(w / 3.25));
+  windowRows(x, f, -w / 2, w / 2, levels(ground, storey, storeys).slice(1), evenColumns(-w / 2, w / 2, n, w / n - .45), .5, storey - .45, 1);
+  // A cornice of the same tile over the top floor.
+  b.colour.copy(shade(wall, .9)); b.box('wall', -w / 2 - .15, w / 2 + .15, h - .35, h, -.3, 0, 'bk');
+  // The ground floor: polished granite piers and plinth under a dark fascia; bays of plate glass between them.
+  const fascia = ground - 1.1, bays = Math.max(3, Math.round(w / 4.8)), lit = (lot.seed % 997) / 997 * .2;
+  b.colour.set('#2c2928'); b.front('stone', -w / 2, w / 2, fascia, ground, -.04);
+  b.colour.set('#3b3634');
+  for (let i = 0; i <= bays; i++) { const px = -w / 2 + w * i / bays; b.box('stone', px - .3, px + .3, 0, fascia, -.14, .4, 'bk'); }
+  b.box('stone', -w / 2, w / 2, 0, .24, -.12, .4, 'k');
+  const near = toward > 0 ? bays - 1 : 0;
+  for (let i = 0; i < bays; i++) {
+    const g0 = -w / 2 + w * i / bays + .3, g1 = -w / 2 + w * (i + 1) / bays - .3, mid = (g0 + g1) / 2;
+    if (boutique && i === near) {
+      // The office's entrance: a lift hall behind glass doors set a metre back, a canopy and a bracket lamp on the pier.
+      b.colour.set('#2a2726');
+      b.side('wall', g0, 0, 1.1, .24, fascia, 1); b.side('wall', g1, 0, 1.1, .24, fascia, -1); b.flat('wall', g0, g1, 0, 1.1, fascia, -1);
+      shopTiles(x, g0, g1, fascia, 1.1, '', 'lobby', lit, 1, 80, shopTileIndex('lifts'), true);
+      b.colour.set('#2a2a2c'); b.box('metal', g0 - .2, g1 + .2, fascia - .32, fascia - .14, -1.5, 0, 'k');
+      b.colour.set('#ffe2b0'); b.soffit(g0, g1, -1.4, -.1, fascia - .33);
+      realDoorLamp(x, toward > 0 ? g1 + .3 : g0 - .3, 2.4, -.14);
+      frontPool(x, g0, g1, .6);
+    } else {
+      shopTiles(x, g0, g1, fascia, .4, '', boutique ? 'lobby' : 'showa', lit, 1, 60 + i, boutique ? BOUTIQUE_TILE : -1, true);
+      if (boutique) for (const bay of x.bays) frontPool(x, bay.x0, bay.x1, 1, tradeHue('mannequins'));
+      else bayPools(x, tile => SHUT_TILES.has(SHOP_TILES[tile]!.id) ? 0 : 1);
+      // A small lit name board over each shop.
+      if (!boutique && x.detail === 2) {
+        const word = boardWord(x, pickSign(b.signs, 'vertical', extra));
+        if (word >= 0) {
+          b.print = printSlice(signPrint('vertical', word), .2, .8); b.colour.set('#ffffff');
+          b.front('sign', mid - .9, mid + .9, fascia + .2, fascia + .85, -.06);
+        }
+      }
+    }
+    x.fixtures.push({ position: b.world(new THREE.Vector3(mid, fascia - .3, -.6)), target: b.world(new THREE.Vector3(mid, .2, -2.4)) });
+  }
+  if (x.detail === 2 && lot.clearance >= 2.6) {
+    // The pavement line: a planter of clipped shrubs before a pier, a bicycle by the entrance, a grey meter cabinet.
+    const apron = -.75, pier = (k: number) => -w / 2 + w * k / bays;
+    for (const k of boutique ? [1, bays - 2] : [2]) {
+      if (k <= 0 || k >= bays) continue;
+      b.colour.set('#5a5550'); b.box('stone', pier(k) - .7, pier(k) + .7, 0, .45, apron - .25, apron + .25);
+      b.colour.set('#2e4a2a'); b.box('ground', pier(k) - .66, pier(k) + .66, .45, .95 + random() * .2, apron - .22, apron + .22);
+    }
+    const end = toward > 0 ? w / 2 : -w / 2;
+    if (boutique) {
+      bicycle(b, end - toward * 2.2, -.45, new THREE.Color('#2a2a2e'));
+      b.colour.set('#8a8c88'); b.box('metal', end - toward * 3.4 - .3, end - toward * 3.4 + .3, 0, 1.25, -.4, -.05, 'b');
+    } else realMachines(x, end - toward * 7.4, 2);
+  }
+  // The company's name across the top, the roof's plant and tank, and red aviation lights on the corners.
+  b.print = printSlice(signPrint('board', pickSign(b.signs, 'board', random)), .45, 1); b.colour.set('#ffffff');
+  b.front('sign', -Math.min(w * .5, 10) / 2, Math.min(w * .5, 10) / 2, h - 1.35, h - .45, -.32);
+  rooftop(x, w, d, h, { tank: true, tower: !boutique });
+  if (h > 28) for (const s of [-1, 1]) aviationLight(b, s * (w / 2 - .4), h + 1.3, .4, extra());
+}
+
 function office(x: Context): void {
+  if (x.lot.style) { glassOffice(x); return; }
   const { b, lot, random, detail } = x, w = lot.width, d = lot.depth, storeys = lot.storeys;
   const ground = 4.6 + random() * .8, storey = 3.5 + random() * .3, h = ground + storey * (storeys - 1);
   const style = random(), floors = levels(ground, storey, storeys).slice(1);
