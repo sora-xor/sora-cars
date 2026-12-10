@@ -226,8 +226,9 @@ export function poolKerb(road: PoolRoad, lot: PoolLot): PoolKerb {
  */
 export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: number, road: number, level: number, kerb?: PoolKerb, hue = 0): void {
   if (level <= 0 || clearance > POOL_DEEPEST) return;
-  // Round 27 (CITY, the real picture's builds only): the shop's own light colour (POOL_HUES) rides in red's twos.
-  const code = Math.min(level, 1.99) + 2 * hue;
+  // Round 27 (CITY, the real picture's builds only): the shop's own light colour (POOL_HUES) rides in red's twos; with
+  // none (every pool of the other pictures) red is the level as it was.
+  const code = hue > 0 ? Math.min(level, 1.99) + 2 * hue : level;
   const a = x0 - POOL_OVERHANG, c = x1 + POOL_OVERHANG, k = KERB_PROFILE;
   // GFX-CITY-2: the drawn kerb, where the builder knows the road (level 2).
   const pieces = kerb ? poolKerbPieces(x => kerb.at(x), a, c, clearance, kerb.kinks(a, c)) : null;
@@ -285,11 +286,29 @@ const poolWet = {
     return isRealPicture() ? THREE.MathUtils.clamp(realGroundUniforms.soraRealWet.value, 0, 1) * THREE.MathUtils.clamp(REAL_POOL_WET.value, 0, 1) : 0;
   },
 };
-/** The pools' material: added light, after dark only, no depth write, no fog (the pixel-art grade takes the distance), the alpha tag kept. */
-export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial {
+/** The pixel and clean pictures' pool program, as it stood before round 27 (byte for byte: tests hash it). */
+const POOL_FRAGMENT = /* glsl */ `
+      uniform float cityNight; uniform vec4 cityShopPool; uniform vec3 cityPoolColour;
+      varying vec2 vPoolUv; varying vec3 vPool;
+      void main() {
+        float fade = max(cityShopPool.z, 1e-3);
+        float ends = smoothstep(0., fade, vPoolUv.x) * (1. - smoothstep(1. - fade, 1., vPoolUv.x));
+        // The pavement: brightest at the facade, falling toward the kerb (green the face's start, blue its run, in metres from
+        // the facade). The curb's face (blue 0): the walk's edge light.
+        // GFX-CITY-2: a piece on a bend (blue -1 pavement, -2 the curb's face) carries its metres in v.
+        float metres = vPool.b < 0. ? vPoolUv.y : vPool.g + vPoolUv.y * vPool.b;
+        float fall = exp(-metres / max(cityShopPool.y, .01)) * (vPool.b > 0. || (vPool.b < 0. && vPool.b > -1.5) ? 1. : cityShopPool.w);
+        gl_FragColor = vec4(cityPoolColour * (cityShopPool.x * vPool.r * clamp(cityNight, 0., 1.) * ends * fall), 1.);
+      }`;
+/**
+ * The pools' material: added light, after dark only, no depth write, no fog (the pixel-art grade takes the distance), the
+ * alpha tag kept. Round 27: the real picture's (`real`) reads its shop's light colour and fades on wet flags; the other
+ * pictures' is the material as it stood (program, uniforms and cache key: tests hash the program).
+ */
+export function shopPoolMaterial(night: { value: number }, real = false): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
     name: 'period-city-shop-pools',
-    uniforms: { cityNight: night, cityShopPool: shopPoolLight, cityPoolColour: { value: POOL_COLOUR }, cityPoolWet: poolWet },
+    uniforms: { cityNight: night, cityShopPool: shopPoolLight, cityPoolColour: { value: POOL_COLOUR }, ...(real ? { cityPoolWet: poolWet } : {}) },
     vertexColors: true,
     vertexShader: /* glsl */ `
       varying vec2 vPoolUv; varying vec3 vPool;
@@ -297,7 +316,7 @@ export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial
         vPoolUv = uv; vPool = color;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }`,
-    fragmentShader: /* glsl */ `
+    fragmentShader: !real ? POOL_FRAGMENT : /* glsl */ `
       uniform float cityNight; uniform vec4 cityShopPool; uniform vec3 cityPoolColour; uniform float cityPoolWet;
       varying vec2 vPoolUv; varying vec3 vPool;
       vec3 poolHue(float hue) {
@@ -325,5 +344,7 @@ export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial
     transparent: true, depthWrite: false, fog: false, toneMapped: false,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
+  // (Its own program key in the real picture; the other pictures' material keeps three's own.)
+  if (real) material.customProgramCacheKey = () => 'period-city-shop-pools-real';
   return material;
 }
