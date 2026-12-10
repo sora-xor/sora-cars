@@ -97,7 +97,7 @@ test('review #3: when only the twilight\'s hold moves, the background is drawn a
   const calls: string[] = [];
   const sky = new RealSky({ domElement: {} } as unknown as THREE.WebGLRenderer);
   recordingSky(sky, calls);
-  const dusk: RealLightInput = { daylight: .3, sunElevation: -.02, night: 'town', weather: 0, golden: 0, dawn: 0, lampsOn: 1 };
+  const dusk: RealLightInput = { daylight: .3, sunElevation: -.02, night: 'mountain', weather: 0, golden: 0, dawn: 0, lampsOn: 1 };
   const light = new THREE.Vector3(.9, -.02, .3).normalize();
   const run = (frame: ReturnType<typeof realLightFrame>, time: number) => {
     calls.length = 0;
@@ -123,17 +123,20 @@ test('review #3: when only the twilight\'s hold moves, the background is drawn a
   } finally { sky.dispose(); }
 });
 
+/** The bytes V8 has allocated so far (node 22 and later report it; typed here). */
+const allocated = () => (v8.getHeapStatistics() as unknown as { total_allocated_bytes: number }).total_allocated_bytes;
+
 test('review #4: a light frame allocates little (its mixes reused) and stays pure (no frame shares a colour with another)', () => {
   const inputs: RealLightInput[] = [
     { daylight: 0, sunElevation: -.3, night: 'city', weather: 1, golden: 0, dawn: 0, lampsOn: 1 },
-    { daylight: .3, sunElevation: -.02, night: 'town', weather: 0, golden: 0, dawn: 0, lampsOn: 1 },
+    { daylight: .3, sunElevation: -.02, night: 'mountain', weather: 0, golden: 0, dawn: 0, lampsOn: 1 },
     { daylight: 1, sunElevation: .1, night: 'mountain', weather: 0, golden: 1, dawn: 0, lampsOn: 0 },
   ];
   for (const input of inputs) {
     for (let i = 0; i < 3000; i++) realLightFrame(input);
-    const before = v8.getHeapStatistics().total_allocated_bytes;
+    const before = allocated();
     for (let i = 0; i < 3000; i++) realLightFrame(input);
-    const perFrame = (v8.getHeapStatistics().total_allocated_bytes - before) / 3000;
+    const perFrame = (allocated() - before) / 3000;
     // (Before: some 10-13 kB a frame, two fresh 33-field mixes and their colours; now the frame record itself.)
     assert.ok(perFrame < 7000, `daylight ${input.daylight}: ${perFrame.toFixed(0)} bytes a frame`);
   }
