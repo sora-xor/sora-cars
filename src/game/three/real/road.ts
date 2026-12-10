@@ -80,9 +80,23 @@ export const REAL_ROAD_DEFAULTS = {
   ridges: 3,
   /** 1: in motion every band is averaged along the camera's travel over a frame (0 ignores the travel, for A/B). */
   motion: 1,
+  /**
+   * The soaked film's pockets (0 flat, 1 authored; road-glsl.ts soraRealPockets): water between the aggregate's tops,
+   * each pocket tilted its own way, so a lamp's mirror column breaks into bright fragments over dark ground.
+   */
+  pockets: 1,
+  /**
+   * The most a lamp's mirror image in the soaked film or standing water reaches (scene-linear radiance, hue kept): about
+   * the lamp lens LIGHT draws (~40) times water's reflectance at the race camera's angle to the road (~.15).
+   */
+  lampMirror: 6,
   /** Extra wetness (−1 … 1) on top of the game's, for A/B captures. */
   wetBias: 0,
-  /** 1 draws the ground's gloss (the HDR alpha's 1 - a) as a false colour (red: gloss², green: gloss), for checking the water mask. */
+  /**
+   * 1 draws the ground's gloss (the HDR alpha's 1 - a) as a false colour (red: gloss², green: gloss), for checking the
+   * water mask. On the asphalt: 2 its water bands (red the soaked film's pockets, green standing water, blue the stone
+   * tops), 3 its lamps' specular, 4 its environment specular, 5 its lamps' diffuse, 6 its slope (red x, green z).
+   */
   debugGloss: 0,
 };
 export type RealRoadOptions = typeof REAL_ROAD_DEFAULTS;
@@ -91,6 +105,8 @@ export type RealRoadOptions = typeof REAL_ROAD_DEFAULTS;
 const FACET_CELLS = 512, FACET_SIZE = .007, FACET_SHARE = .25;
 /** A glinting top's light against the film's own lobe (option glints scales it). */
 const GLINT_GAIN = 8;
+/** A street lamp's lens seen in the water (half its angular size: .3-.6 m at 10-15 m), the film lobe's least width. */
+const LAMP_LOBE = .007;
 /**
  * The aggregate's glinting stones as a white-noise mask (1 in FACET_SHARE of the cells), mipmapped: a pixel's filtered
  * read is the share of glinting stones in its own footprint, whose spread narrows as the footprint takes in more
@@ -125,6 +141,7 @@ const asphaltUniforms = {
   soraRealWetAlbedo: { value: REAL_ROAD_DEFAULTS.wetAlbedo },
   soraRealGlintGain: { value: REAL_ROAD_DEFAULTS.glints },
   soraRealRidgeGlint: { value: REAL_ROAD_DEFAULTS.ridges },
+  soraRealLampMirror: { value: REAL_ROAD_DEFAULTS.lampMirror },
   /** Made on first real use (decorateRealAsphalt): the pixel and clean pictures never build it. */
   soraRealFacets: { value: null as THREE.DataTexture | null },
 };
@@ -156,9 +173,11 @@ export function realRoadOptions(): RealRoadOptions {
     realGroundUniforms.soraRealFineGain.value = Math.max(0, values.fine);
     realGroundUniforms.soraRealDenseGain.value = Math.max(0, Math.min(1, values.dense));
     realGroundUniforms.soraRealMotion.value = Math.max(0, Math.min(1, values.motion));
+    realGroundUniforms.soraRealPocketGain.value = Math.max(0, values.pockets);
     asphaltUniforms.soraRealWetAlbedo.value = Math.max(0, values.wetAlbedo);
     asphaltUniforms.soraRealGlintGain.value = Math.max(0, values.glints);
     asphaltUniforms.soraRealRidgeGlint.value = Math.max(0, values.ridges);
+    asphaltUniforms.soraRealLampMirror.value = Math.max(1e-3, values.lampMirror);
     asphaltUniforms.soraRealFilm.value = values.film;
     asphaltUniforms.soraRealAlbedo.value = values.albedo;
     asphaltUniforms.soraRealFilmF0.value = values.filmF0;
@@ -245,6 +264,13 @@ function replace(source: string, anchor: string, text: string, where: 'before' |
 
 /** The gloss as a false colour (option debugGloss). PIPELINE's decorateRealGloss writes the HDR alpha itself. */
 const GLOSS_DEBUG = 'if (soraRealDebugGloss > .5) gl_FragColor.rgb = .04 * vec3(pow(soraRealGroundGloss, 6.), soraRealGroundGloss, .15);';
+/** The asphalt's own debug views (option debugGloss 2-6). */
+const ASPHALT_DEBUG = /* glsl */ `
+if (soraRealDebugGloss > 5.5) gl_FragColor.rgb = .3 * vec3(.5 + 12. * soraRealDebugSlope, 0.);
+else if (soraRealDebugGloss > 4.5) gl_FragColor.rgb = reflectedLight.directDiffuse;
+else if (soraRealDebugGloss > 3.5) gl_FragColor.rgb = reflectedLight.indirectSpecular;
+else if (soraRealDebugGloss > 2.5) gl_FragColor.rgb = reflectedLight.directSpecular;
+else if (soraRealDebugGloss > 1.5) gl_FragColor.rgb = .3 * soraRealDebugBands;`;
 
 const ASPHALT_FRAGMENT = /* glsl */ `
 uniform highp sampler2D soraRealCrossings;
@@ -270,6 +296,9 @@ uniform float soraRealFilmF0;
 uniform float soraRealDebugGloss;
 float soraRealGroundGloss = 0.;
 float soraRealWetCover = 0.;
+/** Option debugGloss 2 and 6: the water bands (the soaked film's pockets, standing water, the stone tops) and the slope. */
+vec3 soraRealDebugBands = vec3(0.);
+vec2 soraRealDebugSlope = vec2(0.);
 uniform float soraRealPaintRetro;
 uniform float soraRealPaintGlow;
 uniform float soraRealPaintRetroSoaked;
@@ -289,6 +318,10 @@ uniform float soraRealRidgeGlint;
 float soraRealSparkle = 1.;
 /** The tilted stone tops' glints here (0 none): their wide lobe's share of each lamp (soraRealPaintDirect). */
 float soraRealGlint = 0.;
+/** The share of the pixel under a soaked film's pockets or standing water, and their lobe's width (Beckmann alpha). */
+float soraRealFilmLobe = 0.;
+float soraRealFilmAlpha = .02;
+uniform float soraRealLampMirror;
 /**
  * The facets' share in a pixel's footprint (uv in facet cells / 512; travel the frame's, in the same units): the one
  * implicit read; moving, its spread about the mean narrows as averaging it over the stones the camera crosses within
@@ -316,7 +349,24 @@ void soraRealPaintDirect(const in IncidentLight directLight, const in vec3 geome
     inout ReflectedLight reflectedLight) {
   vec3 specularBefore = reflectedLight.directSpecular;
   RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
-  reflectedLight.directSpecular = specularBefore + (reflectedLight.directSpecular - specularBefore) * soraRealSparkle;
+  vec3 specularAdded = reflectedLight.directSpecular - specularBefore;
+  // Soaked film and standing water: a lamp's mirror image through a short-tailed lobe (Beckmann) as wide as the lamp's
+  // lens and the slopes the pixel does not resolve (soraRealFilmAlpha), in place of GGX, whose long tail laid a
+  // smooth glare round every lamp a thousand times over white and hid the pockets' fragments under it.
+  if (soraRealFilmLobe > 0.) {
+    vec3 filmHalf = normalize(directLight.direction + geometryViewDir);
+    float filmNL = saturate(dot(geometryNormal, directLight.direction)), filmNV = saturate(dot(geometryNormal, geometryViewDir));
+    float filmNH = saturate(dot(geometryNormal, filmHalf)), filmA2 = soraRealFilmAlpha * soraRealFilmAlpha, filmH2 = max(filmNH * filmNH, 1e-4);
+    float filmD = exp((filmH2 - 1.) / (filmA2 * filmH2)) / (PI * filmA2 * filmH2 * filmH2);
+    vec3 filmF = F_Schlick(material.specularColorBlended, material.specularF90, saturate(dot(geometryViewDir, filmHalf)));
+    vec3 filmSpecular = filmNL * directLight.color * filmF * (V_GGX_SmithCorrelated(soraRealFilmAlpha, filmNL, filmNV) * filmD);
+    // No brighter than the lamp's own lens seen in water (soraRealLampMirror, hue kept): a point light's peak in a
+    // near mirror is tens of times the lens LIGHT draws, and its bright core would swallow the fragments around it.
+    float filmPeak = max(filmSpecular.r, max(filmSpecular.g, filmSpecular.b));
+    if (filmPeak > 0.) filmSpecular *= soraRealLampMirror * (1. - exp(-filmPeak / soraRealLampMirror)) / filmPeak;
+    specularAdded = mix(specularAdded, filmSpecular, soraRealFilmLobe);
+  }
+  reflectedLight.directSpecular = specularBefore + specularAdded * soraRealSparkle;
   // The glinting stone tops: small mirrors tilted a little at random (a lobe of roughness .2 about the surface, wider
   // than the film's), so a lamp's mirror column breaks into points with a few points about it.
   if (soraRealGlint > 0.) {
@@ -458,13 +508,20 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       // PIPELINE's reflections).
       float sDry = .6 + .32 * sScanRough - .1 * sRut;
       float sSoaked = smoothstep(.6, .95, sWet);
-      float sFilmRough = mix(.25 + .2 * sScanRough, .08 + .06 * smoothstep(.55, .95, sScanRough), sSoaked);
-      float sPoolRough = .045 + .025 * sRings.z;
+      // The soaked film is a mosaic of water pockets between the aggregate's tops (road-glsl.ts soraRealPockets): each
+      // pocket a near mirror with its own tilt, the tops between them rough wet stone (close up only).
+      float sPocketLost = 0.;
+      vec3 sPockets = sSoaked > 0. ? soraRealPockets(sW.xz, sFoot, soraRGTravel(), sPocketLost) : vec3(0.);
+      float sTops = sPockets.z * sSoaked * (1. - sPool);
+      float sFilmRough = mix(.25 + .2 * sScanRough, mix(.06 + .03 * smoothstep(.55, .95, sScanRough), .34, sTops), sSoaked);
+      float sPoolRough = .012 + .012 * sRings.z;
 
       // Albedo: the scan near-black when wet (porous asphalt), oil drip lines in the lanes, lighter tyre tracks. Bare
       // aggregate on a damp road is darker too (water held in its pores), without the film's shine.
       vec3 sAlbedo = sScan * soraRealAlbedo * vec3(.97, .98, 1.02);
       sAlbedo *= (1. - .22 * sOil) * (1. + .07 * sRut * (1. - sCover)) * mix(1., .72, smoothstep(.05, .5, sWet) * (1. - sCover));
+      // The stone tops between the pockets stand out of the water: wet grey stone against the black-filled voids.
+      sAlbedo *= 1. + 1.4 * sTops;
       sDry = mix(sDry, .8 + .1 * sScanRough, smoothstep(.05, .5, sWet) * .5);
 
       // Markings: raised, worn thermoplastic in road space, box-filtered over the pixel (no shimmer, no z-fight).
@@ -641,13 +698,22 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
       float sFlat = max(sPool, mix(.7, .94, sSoaked) * sCover);
       float sFar = smoothstep(.015, .06, sFoot);
       sRough = mix(sRough, max(sRough, .55), .6 * sFar * (1. - sFlat));
+      // The lamps' lobe on the soaked film's pockets and on standing water (soraRealPaintDirect): the water's own
+      // roughness, the lamp's lens (a 1986 mercury head, about 2.4 cm a metre of its distance) and the slope the pixel
+      // does not resolve (soraRealPockets' dish across it, and in motion what the frame's travel took).
+      soraRealFilmLobe = max(sCover * sSoaked * (1. - sTops), sPool) * (1. - sMarked);
+      soraRealFilmAlpha = sqrt(pow(sRough * sRough, 2.) + ${(LAMP_LOBE * LAMP_LOBE).toFixed(6)} + sPocketLost * sPocketLost);
       roughnessFactor = sRough;
       metalnessFactor = sMetal;
       soraRealGroundGloss = (1. - sRough) * (1. - .6 * sMetal);
-      soraRealGroundGloss *= 1. - .45 * sBare * sCover * smoothstep(.6, 1.6, sStones);
+      // A thin film's mirror roughens where a pixel holds many tops; a soaked film's tops are its pockets' rims (sTops).
+      soraRealGroundGloss *= 1. - .45 * sBare * sCover * (1. - sSoaked) * smoothstep(.6, 1.6, sStones);
       diffuseColor.rgb = sAlbedo;
       // The water's slope from the gloss (exactly what the reflection pass computes), plus the ruts' and the gutter's.
-      sSlope += soraRealWaterSlope(sRings, sW.xz, sFoot, soraRealGroundGloss);
+      sSlope += soraRealWaterSlope(sRings, sPockets, sW.xz, sFoot, soraRealGroundGloss);
+      soraRealDebugSlope = sSlope;
+      soraRealDebugBands = vec3(smoothstep(.895, .905, soraRealGroundGloss) * (1. - smoothstep(.97, .975, soraRealGroundGloss)),
+        smoothstep(.97, .975, soraRealGroundGloss), sTops);
 
       // Normal: the scan's aggregate, flattened under water, plus the film's undulations and the rings.
       vec3 sGeo = normalize((vec4(nonPerturbedNormal, 0.) * viewMatrix).xyz);
@@ -666,7 +732,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
     // The sky glow on the paint alone: a lane line reads as a pale band with no lamp in reach.
     fragment = replace(fragment, '#include <lights_fragment_end>', /* glsl */ `
       reflectedLight.indirectDiffuse += soraRealGlowGain * soraRealPaintMask * BRDF_Lambert(material.diffuseColor);`, 'before', 'real asphalt');
-    fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_DEBUG, 'after', 'real asphalt');
+    fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_DEBUG + ASPHALT_DEBUG, 'after', 'real asphalt');
     shader.vertexShader = vertex; shader.fragmentShader = fragment;
   });
   // PIPELINE's helper (last): the HDR alpha's 1 - gloss, and rule F2 (the probe reflection steps aside by the gloss
@@ -829,7 +895,7 @@ function SLABS_GLSL(kind: 'kerb' | 'urban'): string {
       float sJointWet = sJ * smoothstep(.25, .6, soraRealWet) * cUp;
       sPuddle = max(sPuddle * cUp, .8 * sJointWet);
       diffuseColor.rgb *= mix(1., .6, sPuddle);
-      roughnessFactor = mix(roughnessFactor, .06, sPuddle);
+      roughnessFactor = mix(roughnessFactor, .018, sPuddle);
       cFilm = max(cFilm, sPuddle);
       soraRealWetCover = max(soraRealWetCover, sPuddle);
       // Each flag a hair out of level (about 0.4 degrees): its film breaks the reflections flag by flag.

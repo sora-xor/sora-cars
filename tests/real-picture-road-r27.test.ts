@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+/**
+ * Round 27 ROAD: the soaked film's pockets, run in WebGL2 (headless Chromium) through ROAD's own GLSL
+ * (REAL_GROUND_GLSL), as the asphalt and PIPELINE's reflection rays call it (`soraRealWaterSlope` from the gloss).
+ * Each case is a row of 512 samples 4 mm apart across the road (x) at a near pixel's footprint; the fragment writes the
+ * slope's x and z as bytes (slope * 4 + .5).
+ */
+type Case = { gloss: number; travel: [number, number]; along: number; footprint?: number; pockets?: number; motion?: number; time?: number };
+
+async function slopes(cases: readonly Case[], expression = 'soraRealWaterSlope(vec3(0.), xz, caseFootprint, caseGloss)', rain = 0, dense = 1): Promise<Array<{ x: number[]; z: number[] }>> {
+  const { REAL_GROUND_GLSL, realGroundNoise, realGroundUniforms } = await import('../src/game/three/real/road-glsl');
+  const { launchChromium } = await import('../scripts/lib/browser-launch.mjs');
+  const glsl = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+${REAL_GROUND_GLSL}
+uniform float caseGloss, caseAlong, caseFootprint;
+out vec4 outColour;
+void main() {
+  vec2 xz = vec2(-193.1 + (gl_FragCoord.x - .5) * .004, -214.7 + caseAlong);
+  vec2 slope = ${expression};
+  outColour = vec4(clamp(slope * 4. + .5, 0., 1.), 0., 1.);
+}`;
+  const floats = Object.fromEntries(Object.entries(realGroundUniforms).filter(([, u]) => typeof u.value === 'number')
+    .map(([name, u]) => [name, u.value as number]));
+  Object.assign(floats, { soraRealRain: rain, soraRealWet: 1, soraRealDenseGain: dense });
+  const noise = realGroundNoise();
+  const { data, width } = noise.image as { data: Uint8Array; width: number };
+  const browser = await launchChromium({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const args = { glsl, floats, size: width, noise: Buffer.from(data).toString('base64'), cases };
+    return await page.evaluate(`((args) => { const { glsl, floats, noise, size, cases } = args;
+      const canvas = document.createElement('canvas');
+      canvas.width = 512; canvas.height = 1;
+      const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
+      function shader(type, source) {
+        const s = gl.createShader(type); gl.shaderSource(s, source); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'compile');
+        return s;
+      }
+      const program = gl.createProgram();
+      gl.attachShader(program, shader(gl.VERTEX_SHADER, '#version 300 es\\nvoid main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1., 0., 1.); }'));
+      gl.attachShader(program, shader(gl.FRAGMENT_SHADER, glsl));
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'link');
+      gl.useProgram(program);
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      const bytes = Uint8Array.from(atob(noise), function (c) { return c.charCodeAt(0); });
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.uniform1i(gl.getUniformLocation(program, 'soraRealNoise'), 0);
+      for (const [name, value] of Object.entries(floats)) gl.uniform1f(gl.getUniformLocation(program, name), value);
+      return cases.map(function (c) {
+        gl.uniform1f(gl.getUniformLocation(program, 'caseGloss'), c.gloss);
+        gl.uniform1f(gl.getUniformLocation(program, 'caseAlong'), c.along);
+        gl.uniform1f(gl.getUniformLocation(program, 'caseFootprint'), c.footprint === undefined ? .02 : c.footprint);
+        gl.uniform1f(gl.getUniformLocation(program, 'soraRealPocketGain'), c.pockets === undefined ? 1 : c.pockets);
+        gl.uniform1f(gl.getUniformLocation(program, 'soraRealMotion'), c.motion === undefined ? 1 : c.motion);
+        gl.uniform2f(gl.getUniformLocation(program, 'soraRealTravel'), c.travel[0], c.travel[1]);
+        gl.uniform1f(gl.getUniformLocation(program, 'soraRealTime'), c.time === undefined ? 0 : c.time);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        const pixels = new Uint8Array(512 * 4);
+        gl.readPixels(0, 0, 512, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        const x = [], z = [];
+        for (let i = 0; i < 512; i++) { x.push((pixels[i * 4] / 255 - .5) / 4); z.push((pixels[i * 4 + 1] / 255 - .5) / 4); }
+        return { x, z };
+      });
+    })(${JSON.stringify(args)})`) as Array<{ x: number[]; z: number[] }>;
+  } finally { await browser.close(); }
+}
+
+const rms = (v: readonly number[]) => Math.sqrt(v.reduce((s, x) => s + x * x, 0) / v.length);
+const diff = (a: readonly number[], b: readonly number[]) => a.map((v, i) => v - b[i]!);
+/** Sign changes of the slope's deviation from its row mean: how often the row crosses from one tilt to another. */
+const crossings = (v: readonly number[]) => {
+  const mean = v.reduce((s, x) => s + x, 0) / v.length;
+  let n = 0;
+  for (let i = 1; i < v.length; i++) if ((v[i - 1]! - mean) * (v[i]! - mean) < 0) n++;
+  return n;
+};
+
+test('a soaked film breaks into tilted pockets at the pixel\'s scale; calm water and thinner films do not', { timeout: 90_000 }, async () => {
+  // 159 km/h is the stills' speed: 1.47 m per 30 Hz tick along -z (world.ts sets the paving travel per tick).
+  const still: [number, number] = [0, 0], fast: [number, number] = [0, -1.47];
+  const [soaked, flat, calm, damp, moving, movingAhead, standingAhead, ruled] = await slopes([
+    { gloss: .93, travel: still, along: 0 },
+    { gloss: .93, travel: still, along: 0, pockets: 0 },
+    // NATURE's calm water (gloss .88) and a damp film: no pockets.
+    { gloss: .88, travel: still, along: 0 },
+    { gloss: .7, travel: still, along: 0 },
+    { gloss: .93, travel: fast, along: 0 },
+    { gloss: .93, travel: fast, along: -.25 },
+    { gloss: .93, travel: still, along: -.25 },
+    // The A/B switch: motion 0 ignores the travel.
+    { gloss: .93, travel: fast, along: 0, motion: 0 },
+  ]);
+  const pockets = diff(soaked!.x, flat!.x);
+  // Several percent of tilt across the road, crossing from tilt to tilt every few centimetres (cells of 5-10 cm here).
+  assert.ok(rms(pockets) > .02, `pocket tilt rms ${rms(pockets)}`);
+  assert.ok(crossings(soaked!.x) > 12, `crossings ${crossings(soaked!.x)} over 2 m`);
+  // Gloss under the soaked film's window: the slope is the round-26 film's alone.
+  for (const [name, row] of [['calm water', calm!], ['damp film', damp!]] as const)
+    assert.ok(rms(row.x) < .4 * rms(soaked!.x), `${name}: rms ${rms(row.x)} against ${rms(soaked!.x)}`);
+  // In motion the pockets keep their spread across the road (a still at speed is fragmented, not one smooth column)...
+  assert.ok(rms(diff(moving!.x, flat!.x)) > .7 * rms(pockets), `moving rms ${rms(diff(moving!.x, flat!.x))}`);
+  // ...and are drawn long along the travel: a pixel a quarter metre on reads the same pocket, so a frame's pattern holds
+  // from one frame to the next instead of boiling, where standing the two rows are different pockets.
+  const same = (a: readonly number[], b: readonly number[]) => a.filter((v, i) => Math.abs(v - b[i]!) < .004).length / a.length;
+  assert.ok(same(moving!.x, movingAhead!.x) > .5, `moving rows alike ${same(moving!.x, movingAhead!.x)}`);
+  assert.ok(same(soaked!.x, standingAhead!.x) < .3, `standing rows alike ${same(soaked!.x, standingAhead!.x)}`);
+  assert.deepEqual(ruled!.x, soaked!.x, 'motion 0 is the standing read');
+});
+
+test('rain rings stay on the soaked road at the target\'s 63 km/h and fade only at race speeds', { timeout: 90_000 }, async () => {
+  // Rows across the road at several places and moments (the rings are sparse in space and time), their slope as the
+  // asphalt has it: the pixel's footprint .006 m across and down (soraRealRipples' vector form).
+  const tick = (kmh: number): [number, number] => [0, -kmh / 3.6 / 30];
+  const rows = (kmh: number) => Array.from({ length: 48 }, (_, i) => ({ gloss: .93, travel: tick(kmh), along: i * .37, time: i * .113 }));
+  const rings = 'soraRealRipples(xz, caseFootprint, vec2(caseFootprint, 0.), vec2(0., caseFootprint)).xy';
+  const energy = async (kmh: number) => {
+    // The near and far rings (the dense small ones are heavy rain's close-up points, faded sooner).
+    const out = await slopes(rows(kmh).map(c => ({ ...c, footprint: .006 })), rings, 1, 0);
+    return Math.sqrt(out.reduce((sum, row) => sum + rms(row.x) ** 2 + rms(row.z) ** 2, 0) / out.length);
+  };
+  const standing = await energy(0), target = await energy(63), race = await energy(250);
+  assert.ok(standing > 3e-4, `rings standing ${standing}`);
+  // Round 26 had none left above about 50 km/h: the stills (taken at speed) showed a soaked road without one ring.
+  assert.ok(target > .6 * standing, `rings at 63 km/h ${target} against ${standing} standing`);
+  assert.ok(race < .5 * standing, `rings at 250 km/h ${race}: what a frame's travel smears is roughness`);
+});
