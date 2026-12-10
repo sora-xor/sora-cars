@@ -109,3 +109,28 @@ test('ground cover: weeds and grass in the kerb\'s joints along the whole road, 
   // None where a lot stands.
   assert.equal(plants(planGroundCover(site({ clear: () => false }))).length, 0);
 });
+
+test('ground cover: each tuft laid as three\'s compose and setColorAt lay it (sixth pass: written straight into the buffers)', () => {
+  // A road shorter than the window: every plant nearer than the fade's end is laid, in the plan's order.
+  const short = site({ length: 150, to: 150 }), plan = planGroundCover(short), cover = new GroundCover();
+  cover.setCourse(short);
+  const camera = new THREE.Vector3(1.5, 2, 30);
+  cover.place(30, camera);
+  const meshes = cover.group.children.filter(child => (child as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh[];
+  const slots = meshes.map(() => 0), matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  const want = new Float32Array(16), colour = new THREE.Color(), wantColour = new Float32Array(3);
+  const plain = (list: ArrayLike<number>) => Array.from(list, v => v + 0);
+  let laid = 0;
+  for (let i = 0; i < plan.length / GROUND_STRIDE; i++) {
+    const o = i * GROUND_STRIDE, keep = groundFade(Math.sqrt((plan[o]! - camera.x) ** 2 + (plan[o + 1]! - camera.y) ** 2 + (plan[o + 2]! - camera.z) ** 2));
+    if (keep <= 0) continue;
+    const t = plan[o + 5]!, slot = slots[t]!++, h = plan[o + 4]! * keep;
+    new Float32Array(matrix.compose(new THREE.Vector3(plan[o]!, plan[o + 1]!, plan[o + 2]!), turn.setFromAxisAngle(up, plan[o + 3]!), new THREE.Vector3(h, h, h)).elements).forEach((v, k) => { want[k] = v; });
+    assert.deepEqual(plain(meshes[t]!.instanceMatrix.array.subarray(slot * 16, slot * 16 + 16)), plain(want), `plant ${i}`);
+    colour.setRGB(plan[o + 6]!, plan[o + 7]!, plan[o + 8]!).toArray(wantColour);
+    assert.deepEqual(plain(meshes[t]!.instanceColor!.array.subarray(slot * 3, slot * 3 + 3)), plain(wantColour));
+    laid++;
+  }
+  assert.ok(laid > 300, `${laid} plants`);
+  meshes.forEach((mesh, t) => assert.equal(mesh.count, slots[t]));
+});

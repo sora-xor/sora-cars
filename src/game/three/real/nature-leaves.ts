@@ -149,9 +149,11 @@ export function planLeafChunk(site: LeafSite, chunk: number, out: Float32Array):
     const bend = leafBend(site, p), hairpin = 1 - THREE.MathUtils.smoothstep(bend.radius, 14, 60);
     // Patches as the trees above turn: how much has fallen here, and whether the leaves run red or gold.
     const fall = leafFall(p), gold = leafGold(p);
+    // What grows each side, looked up once a station (sixth pass: it was asked again for every leaf).
+    const coverLeft = site.cover?.(p, -1), coverRight = site.cover?.(p, 1);
     const leaf = (k: number, x: number, y: number, side: number, size: number, level: boolean) => {
       if (n >= LEAF_PER_CHUNK) return;
-      const r = hash(station, k, 41), wood = site.cover?.(p, side < 0 ? -1 : 1) === 'wood';
+      const r = hash(station, k, 41), wood = (side < 0 ? coverLeft : coverRight) === 'wood';
       const kind = r < (wood ? .26 : .1) ? LEAF_OVATE : r > .975 ? LEAF_GINKGO : LEAF_MAPLE;
       const pick = hash(station, k, 43);
       const colour = kind === LEAF_OVATE ? OVATE[Math.min(3, Math.floor(pick * 4))]! : kind === LEAF_GINKGO ? GINKGO[pick < .5 ? 0 : 1]!
@@ -170,7 +172,7 @@ export function planLeafChunk(site: LeafSite, chunk: number, out: Float32Array):
     // Round 27, fifth pass: a share of the scatter larger (to LARGE_MOST times), as the paintings draw them.
     const larger = (k: number) => hash(station, k, 71) < LARGE_SHARE ? 1 + (LARGE_MOST - 1) * (.3 + .7 * hash(station, k, 73)) : 1;
     // The scatter across the carriageway: in heaps (leafHeap), thicker under the densest crowns (a wood each side).
-    const crowns = (site.cover?.(p, -1) === 'wood' ? .5 : 0) + (site.cover?.(p, 1) === 'wood' ? .5 : 0);
+    const crowns = (coverLeft === 'wood' ? .5 : 0) + (coverRight === 'wood' ? .5 : 0);
     for (let k = 0; k < SCATTER_TRIES; k++) {
       const x = (hash(station, k, 13) * 2 - 1) * (half - .1);
       if (hash(station, k, 11) < fall * leafAcross(x, half, oneWay) * (.15 + 2.1 * leafHeap(p, x)) * (1 + .5 * crowns) * .75)
@@ -203,7 +205,7 @@ export function planLeafChunk(site: LeafSite, chunk: number, out: Float32Array):
         leaf(k, x, at.y + WALKWAY_TOP + LIFT, side, size(k), false);
       }
       // The open verges and the wood's edge, on their own ground (lying level: the bank's tilt is under a leaf's span).
-      const grows = site.cover?.(p, side);
+      const grows = side < 0 ? coverLeft : coverRight;
       if (grows && site.groundAt) for (let k = base + 60; k < base + 64; k++) {
         if (hash(station, k, 23) > fall * (grows === 'wood' ? .75 : .5)) continue;
         const x = side * (half + VERGE_FROM + (VERGE_TO - VERGE_FROM) * hash(station, k, 29) ** 1.5);

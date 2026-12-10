@@ -266,3 +266,12 @@ test('leaves: the ladder halves the leaves from its first rung, with the parked 
     updateRealLitter();
   }
 });
+
+test('fallen leaves: what grows each side of the road is asked once a station, not again for every leaf (sixth pass)', () => {
+  let asked = 0;
+  const site: LeafSite = { ...straight(), cover: (p, side) => { asked++; return side < 0 || p > 500 ? 'wood' : 'open'; } };
+  const out = new Float32Array(LEAF_PER_CHUNK * LEAF_STRIDE);
+  const n = planLeafChunk(site, 20, out), stations = Math.round(LEAF_CHUNK / .25); // STEP in nature-leaves.ts
+  assert.ok(n > 200, `${n} leaves`);
+  assert.ok(asked <= 2 * stations, `${asked} questions for ${stations} stations`);
+});

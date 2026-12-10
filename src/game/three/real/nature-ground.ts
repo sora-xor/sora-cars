@@ -177,14 +177,13 @@ export class GroundCover {
   readonly air = new AirLeaves();
   private meshes: THREE.InstancedMesh[] = [];
   private plan: Float32Array = new Float32Array(0);
+  /**
+   * Per plant, its turn about the vertical as three's Matrix4.compose works it from the quaternion (sixth pass): yy and
+   * wy of the half angle's sine y and cosine w (yy = y * 2y, wy = w * 2y), worked once a course rather than every relay.
+   */
+  private turn: Float64Array = new Float64Array(0);
   private season: GroundSeason | null = null;
   private readonly last = new THREE.Vector3(Infinity, 0, 0);
-  private readonly matrix = new THREE.Matrix4();
-  private readonly quaternion = new THREE.Quaternion();
-  private readonly position = new THREE.Vector3();
-  private readonly scale = new THREE.Vector3();
-  private readonly up = new THREE.Vector3(0, 1, 0);
-  private readonly tint = new THREE.Color();
   private readonly counts = new Int32Array(GROUND_TEMPLATES);
   /** The course's loop (a circuit's progress keeps counting across laps: the window wraps; review, round 27). */
   private circuit = false;
@@ -195,6 +194,11 @@ export class GroundCover {
   /** Plans a course's ground cover (null clears it). */
   setCourse(site: GroundSite | null): void {
     this.plan = site ? planGroundCover(site) : new Float32Array(0);
+    this.turn = new Float64Array(this.plan.length / GROUND_STRIDE * 2);
+    for (let i = 0; i < this.turn.length / 2; i++) {
+      const half = this.plan[i * GROUND_STRIDE + 3]! / 2, y = Math.sin(half), w = Math.cos(half), y2 = y + y;
+      this.turn[i * 2] = y * y2; this.turn[i * 2 + 1] = w * y2;
+    }
     this.circuit = !!site?.circuit; this.length = site?.length ?? 0;
     this.last.set(Infinity, 0, 0);
     const leaves = site && site.season === 'autumn' && site.litter?.length ? { ...site, ranges: site.litter } : null;
@@ -244,9 +248,13 @@ export class GroundCover {
     }
   }
 
-  /** Adds the plants whose progress lies in [from, to] (the plan is sorted by progress). */
+  /**
+   * Adds the plants whose progress lies in [from, to] (the plan is sorted by progress). Each plant's matrix is written
+   * as three's compose writes it for a turn about the vertical and an even scale (sixth pass: the same numbers, without
+   * the quaternion and the general product for each plant on every relay).
+   */
   private lay(from: number, to: number, camera: THREE.Vector3): void {
-    const plan = this.plan, n = plan.length / GROUND_STRIDE;
+    const plan = this.plan, turn = this.turn, n = plan.length / GROUND_STRIDE;
     // The first plant at or past the run's start.
     let lo = 0, hi = n;
     while (lo < hi) { const mid = (lo + hi) >>> 1; if (plan[mid * GROUND_STRIDE + 9]! < from) lo = mid + 1; else hi = mid; }
@@ -257,12 +265,13 @@ export class GroundCover {
       const keep = groundFade(Math.sqrt(dx * dx + dy * dy + dz * dz));
       const template = plan[o + 5]!, mesh = this.meshes[template]!, slot = this.counts[template]!;
       if (keep <= 0 || slot >= CAPACITY) continue;
-      const height = plan[o + 4]! * keep;
-      this.position.set(plan[o]!, plan[o + 1]!, plan[o + 2]!);
-      this.quaternion.setFromAxisAngle(this.up, plan[o + 3]!);
-      this.scale.set(height, height, height);
-      mesh.setMatrixAt(slot, this.matrix.compose(this.position, this.quaternion, this.scale));
-      mesh.setColorAt(slot, this.tint.setRGB(plan[o + 6]!, plan[o + 7]!, plan[o + 8]!));
+      const s = plan[o + 4]! * keep, yy = turn[i * 2]!, wy = turn[i * 2 + 1]!;
+      const m = mesh.instanceMatrix.array as Float32Array, at = slot * 16, colours = mesh.instanceColor!.array as Float32Array;
+      m[at] = (1 - yy) * s; m[at + 1] = 0; m[at + 2] = -wy * s; m[at + 3] = 0;
+      m[at + 4] = 0; m[at + 5] = s; m[at + 6] = 0; m[at + 7] = 0;
+      m[at + 8] = wy * s; m[at + 9] = 0; m[at + 10] = (1 - yy) * s; m[at + 11] = 0;
+      m[at + 12] = plan[o]!; m[at + 13] = plan[o + 1]!; m[at + 14] = plan[o + 2]!; m[at + 15] = 1;
+      colours[slot * 3] = plan[o + 6]!; colours[slot * 3 + 1] = plan[o + 7]!; colours[slot * 3 + 2] = plan[o + 8]!;
       this.counts[template] = slot + 1;
     }
   }
