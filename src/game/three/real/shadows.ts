@@ -31,6 +31,26 @@ export function markStaticCaster(object: THREE.Object3D): void { object.layers.e
 
 export function isStaticCaster(object: THREE.Object3D): boolean { return (object.layers.mask & STATIC_BIT) !== 0; }
 
+/**
+ * The static casters held back from a static light's own (moving) map: each one's cast saved in `saved` (by index) and
+ * turned off while it is still marked static. Undo with restoreStaticCasters.
+ */
+export function holdBackStaticCasters(casters: readonly THREE.Object3D[], saved: boolean[]): void {
+  for (let i = 0; i < casters.length; i++) {
+    const caster = casters[i]!;
+    saved[i] = caster.castShadow;
+    if (isStaticCaster(caster)) caster.castShadow = false;
+  }
+}
+
+/**
+ * Puts back what holdBackStaticCasters saved, last first (review, third pass: a caster listed twice saved false the
+ * second time; restored in the same order, it stopped casting for good).
+ */
+export function restoreStaticCasters(casters: readonly THREE.Object3D[], saved: readonly boolean[]): void {
+  for (let i = casters.length - 1; i >= 0; i--) casters[i]!.castShadow = saved[i]!;
+}
+
 /** Marks a shadow-casting light (directional or spot) whose static casters are cached. Three's own renders never redraw it. */
 export function markStaticShadowLight(light: THREE.Light): void {
   light.userData.realShadow = 'static';

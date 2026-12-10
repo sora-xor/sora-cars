@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { runnerImport } from 'vite';
 import * as THREE from 'three';
 import { decorateThinWire, realThinWire } from '../src/game/three/real/thin-wires';
 
@@ -39,9 +41,32 @@ test('second pass: a thin cable grows to one world pixel across where it is thin
   assert.ok(growth(80, 57.7, 1080, 0.012) > 0.04, 'far: grown');
 });
 
-test('second pass: the real picture\'s overhead cables are thin wires; the world pass gives them its height', () => {
-  const infrastructure = readFileSync(new URL('../src/game/three/infrastructure.ts', import.meta.url), 'utf8');
-  assert.match(infrastructure, /if \(isRealPicture\(\)\) decorateThinWire\(cable, 0\.012\);/);
+test('third pass (review 7): the roadside cables are thin wires in the real picture only', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const poses = [
+    { p: 0, x: -24, y: 1.5, z: 152, heading: -.45, width: 4 },
+    { p: 48, x: -38, y: 4.1, z: 197, heading: -.11, width: 5.2 },
+    { p: 98, x: -32, y: 9.1, z: 245, heading: .38, width: 4.5 },
+  ];
+  const cables = async (picture: string) => {
+    // Each picture in its own module graph (graphics.ts reads the picture once, from the page's query).
+    (globalThis as { window?: unknown }).window = { location: { search: `?picture=${picture}` }, localStorage: { getItem: () => null, setItem: () => undefined } };
+    try {
+      const { module: { createRoadsideInfrastructure } } = await runnerImport<typeof import('../src/game/three/infrastructure')>(
+        fileURLToPath(new URL('../src/game/three/infrastructure.ts', import.meta.url)));
+      const found: THREE.MeshStandardMaterial[] = [];
+      createRoadsideInfrastructure(poses, true, false).traverse(object => {
+        const material = (object as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (material?.color?.getHexString() === new THREE.Color('#222425').getHexString() && !found.includes(material)) found.push(material);
+      });
+      return found.map(material => compiled(material).uniforms.soraWireRadius !== undefined);
+    } finally { delete (globalThis as { window?: unknown }).window; }
+  };
+  const real = await cables('real'), pixel = await cables('pixel'), clean = await cables('clean');
+  assert.ok(real.length > 0, 'the overhead cables are built');
+  assert.deepEqual(real, real.map(() => true), 'real: one world pixel across at least');
+  assert.deepEqual([...pixel, ...clean], [...pixel, ...clean].map(() => false), 'pixel and clean: as modelled');
+  // The world pass gives them its height every frame.
   const pass = readFileSync(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
   assert.ok(pass.includes('realThinWire.height.value = worldHeight;'));
 });

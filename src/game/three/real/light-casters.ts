@@ -178,21 +178,23 @@ export class StaticShadowCasters {
     // Round 27 (FRAME): with the real pass's scene census (scene-census.ts) the marks are made from its caster meshes
     // once a walk begun after the change completes (a second or two later; until then the new chunk casts with the
     // moving casters, as before its marks), not from a walk of the whole scene in the frame the chunk streamed in.
-    const census = censusOf(scene);
+    // Third pass: a reset (world.ts: a course start or seek; the census's `wholeWanted`) marks at once from a walk of
+    // the whole scene, as without a census, and ends any wait: a fresh page's world and a rebuilt one agree after it.
+    const census = censusOf(scene), walkWhole = census === null || census.wholeWanted;
     const changed = periodCityAttachments.value !== this.attachments || scene.children.length !== this.children
       || cars.length !== this.carCount || plants !== this.stillPlants || trees !== this.holdTrees;
-    if (changed && census) {
+    if (changed && !walkWhole) {
       // A change while waiting leaves the wait as it is (round 27 pass 4: restarting it put the marks off for as long as
       // chunks streamed in faster than a walk, about every 80 m chunk at 100 km/h); it is waited for after the marks.
       if (this.waitingFor >= 0) this.again = true;
-      else this.waitingFor = census.begun;
+      else this.waitingFor = census!.begun;
       this.attachments = periodCityAttachments.value; this.children = scene.children.length; this.carCount = cars.length;
       this.stillPlants = plants; this.holdTrees = trees;
     }
-    const counted = census !== null && this.waitingFor >= 0 && census.walks > this.waitingFor;
-    if ((changed && !census) || counted) {
-      // (The census's walks count the walks completed, in order: a walk begun after the change has completed once `walks`
-      // passes the begun-count read at it.)
+    // (The census's `walks` is the begun-number of the last walk completed: a walk begun after the change has completed
+    // once `walks` passes the begun-count read at it.)
+    const counted = !walkWhole && this.waitingFor >= 0 && census!.walks > this.waitingFor;
+    if (((changed || this.waitingFor >= 0) && walkWhole) || counted) {
       this.waitingFor = counted && this.again ? census!.begun : -1;
       this.again = false;
       this.stillPlants = plants; this.holdTrees = trees;
