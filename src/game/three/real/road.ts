@@ -166,6 +166,13 @@ export const REAL_ROAD_DEFAULTS = {
    * the shopping streets' yellow edge, cat's-eyes and gutter lids, and stands the road furniture; 0 the third pass's road.
    */
   periodPaint: 1,
+  /**
+   * Round 27, seventh pass (the hero's pale wet pavement): 1 soaks the covers (kerb flags, frontage paving, gutter strip,
+   * gutter lids) to about the soaked asphalt's albedo, scales the world bounce light with them, and darkens the flags'
+   * joints as wet grooves; 0 the second pass's covers (REAL_COVERS_SECOND_PASS, the bounce light's albedo floor, joints of
+   * standing water), for A/B and the paired cost.
+   */
+  coverSoak: 1,
   /** Extra wetness (−1 … 1) on top of the game's, for A/B captures. */
   wetBias: 0,
   /**
@@ -285,6 +292,7 @@ export function realRoadOptions(): RealRoadOptions {
     realGroundUniforms.soraRealMissRough.value = Math.max(0, Math.min(1, values.missRough));
     crossingUniforms.soraRealOneWay.value = courseOneWay * (values.oneWay > 0 ? 1 : 0);
     markUniforms.soraRealPeriodPaint.value = values.periodPaint > 0 ? 1 : 0;
+    coverUniforms.soraRealCoverSoak.value = values.coverSoak > 0 ? 1 : 0;
     setRealFurnitureShown(values.periodPaint > 0);
     asphaltUniforms.soraRealFilm.value = values.film;
     asphaltUniforms.soraRealAlbedo.value = values.albedo;
@@ -309,6 +317,8 @@ const crossingUniforms = {
 crossingUniforms.soraRealCrossings.value.needsUpdate = true;
 /** Round 27, fourth pass: 0 hides the period paint (option periodPaint), for the BEFORE frames. */
 const markUniforms = { soraRealPeriodPaint: { value: 1 } };
+/** Round 27, seventh pass: 0 restores the second pass's covers (option coverSoak), for the BEFORE frames. */
+const coverUniforms = { soraRealCoverSoak: { value: 1 } };
 const ROAD_FONT = '"Hiragino Kaku Gothic ProN", SoraJP, "Noto Sans JP", sans-serif';
 /**
  * The lane lettering's glyphs into the facet texture's green channel: each word in ROAD_WORDS' order fills a 512 x 128
@@ -478,6 +488,7 @@ const ASPHALT_FRAGMENT = /* glsl */ `
 uniform highp sampler2D soraRealCrossings;
 uniform float soraRealCrossingBuckets;
 uniform float soraRealPeriodPaint;
+uniform float soraRealCoverSoak;
 uniform float soraRealOneWay;
 uniform sampler2D soraRealManhole;
 uniform sampler2D soraRealGrate;
@@ -626,7 +637,7 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
   asphaltUniforms.soraRealFacets.value ??= createFacetTexture();
   chain(material, 'sora-real-asphalt-v1', shader => {
     shareRealGroundUniforms(shader);
-    Object.assign(shader.uniforms, asphaltUniforms, debugUniform, crossingUniforms, markUniforms, roadDecals());
+    Object.assign(shader.uniforms, asphaltUniforms, debugUniform, crossingUniforms, markUniforms, coverUniforms, roadDecals());
     let vertex = shader.vertexShader, fragment = shader.fragmentShader;
     vertex = 'attribute float roadWidth;\nvarying vec3 soraRealWorld;\nvarying vec3 soraRealRoad;\n' + vertex;
     vertex = replace(vertex, '#include <uv_vertex>', /* glsl */ `
@@ -986,8 +997,9 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         float sSeam = max(soraRealBand(sJ, -.008, .008, sFy), soraRealBand(sLx, -.01, .012, sFx));
         float sSlot = soraRealBand(sJ, -.022, .022, sFy) * (soraRealBand(sLx, .07, .15, sFx) + soraRealBand(sLx, .3, .38, sFx));
         float sTone = .8 + .35 * soraRGHash(vec2(sLid, 7.3 + sign(soraRealRoad.x))) + .25 * (soraRGNoise(sW.xz * 7.) - .5);
-        vec3 sLidAlbedo = vec3(.27, .26, .24) * sTone * mix(1., .5, sCover) * (1. - .85 * max(sSeam, sSlot));
-        float sLidRough = mix(.88, .22, sCover);
+        // Soaked (round 27, seventh pass) as dark as the flags beside the road (REAL_COVERS), under the same film.
+        vec3 sLidAlbedo = vec3(.27, .26, .24) * sTone * mix(1., mix(.5, .07, soraRealCoverSoak), sCover) * (1. - .85 * max(sSeam, sSlot));
+        float sLidRough = mix(.88, mix(.22, .11, soraRealCoverSoak), sCover);
         if (soraRGHash(vec2(sLid, 19.1 + sign(soraRealRoad.x))) < .09) {
           vec2 sG = vec2(fract(sLa), sLx / .45);
           vec2 sGDx = vec2(sRoadDx.y / .5, sign(soraRealRoad.x) * sRoadDx.x / .45), sGDy = vec2(sRoadDy.y / .5, sign(soraRealRoad.x) * sRoadDy.x / .45);
@@ -1193,7 +1205,10 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
 export interface RealCover {
   /** Perceptual roughness dry and under a film. */
   dry: number; wet: number;
-  /** Albedo kept under a film (porous concrete ~.55, paint ~.85). */
+  /**
+   * The share of the albedo kept under a full film (round 27, seventh pass: chosen so a soaked cover lands near the
+   * soaked asphalt's albedo). The world bounce light it takes is scaled by the same share, past its albedo floor.
+   */
   darken: number;
   /** Albedo multiplier on the material's own (1 keeps it). */
   albedo?: number;
@@ -1217,7 +1232,7 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
   realRoadOptions();
   chain(material, `sora-real-cover-${cover.key}-v1`, shader => {
     shareRealGroundUniforms(shader);
-    Object.assign(shader.uniforms, debugUniform);
+    Object.assign(shader.uniforms, debugUniform, coverUniforms);
     let vertex = shader.vertexShader, fragment = shader.fragmentShader;
     vertex = 'varying vec3 soraRealCoverWorld;\n' + (cover.tactile ? 'attribute float roadSide;\nvarying float soraKerbSide;\n' : '') + vertex;
     vertex = replace(vertex, '#include <project_vertex>', /* glsl */ `
@@ -1232,7 +1247,8 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
       soraRealCoverWorld = (modelMatrix * soraRealCoverPosition).xyz;`, 'after', 'real cover');
     if (cover.slabs === 'kerb') fragment = replace(fragment, KERB_TONE, KERB_TONE.replace('soraPavingStrength)', 'soraPavingStrength * 0.)'), 'replace', 'real kerb flags');
     fragment = REAL_GROUND_GLSL + 'varying vec3 soraRealCoverWorld;\nuniform float soraRealDebugGloss;\nfloat soraRealGroundGloss = 0.;\nfloat soraRealWetCover = 0.;\n'
-      + (cover.tactile ? 'uniform highp sampler2D soraRealCrossings;\nuniform float soraRealCrossingBuckets;\nuniform float soraRealPeriodPaint;\nvarying float soraKerbSide;\n' : '') + fragment;
+      + 'uniform float soraRealCoverSoak;\nfloat soraRealCoverKeep = 1., soraRealCoverGroove = 0.;\nvec3 soraRealCoverWetAlbedo = vec3(0.), soraRealCoverEmissive = vec3(0.);\n'
+      + (cover.tactile ?'uniform highp sampler2D soraRealCrossings;\nuniform float soraRealCrossingBuckets;\nuniform float soraRealPeriodPaint;\nvarying float soraKerbSide;\n' : '') + fragment;
     if (cover.tactile) Object.assign(shader.uniforms, crossingUniforms, markUniforms);
     fragment = replace(fragment, '#include <lights_physical_fragment>', /* glsl */ `
     {
@@ -1245,13 +1261,16 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
       float cFilm = (cLift >= cEdge ? 1. : smoothstep(-cEdge, cEdge, soraRGNoiseTex(cW.xz / 2.7 + 4.4, cFoot / 2.7).w + cLift))
         * step(.01, soraRealWet) * cUp;
       soraRealWetCover = cFilm;
-      // Risers and vertical faces darken a little in rain (splash), never mirror.
-      diffuseColor.rgb *= ${(cover.albedo ?? 1).toFixed(3)} * mix(1., ${cover.darken.toFixed(3)}, cFilm) * (1. - .12 * soraRealWet * (1. - cUp));
+      // Risers and vertical faces darken a little in rain (splash), never mirror. soraRealCoverKeep: the share of the
+      // dry albedo the water leaves (the world bounce light below is scaled by it too).
+      soraRealCoverKeep = mix(1., mix(${REAL_COVERS_SECOND_PASS[cover.key as keyof typeof REAL_COVERS_SECOND_PASS]?.toFixed(3) ?? cover.darken.toFixed(3)}, ${cover.darken.toFixed(3)}, soraRealCoverSoak), cFilm)
+        * (1. - .12 * soraRealWet * (1. - cUp));
+      diffuseColor.rgb *= ${(cover.albedo ?? 1).toFixed(3)} * soraRealCoverKeep;
       roughnessFactor = mix(${cover.dry.toFixed(3)}, ${cover.wet.toFixed(3)}, cFilm);
       vec2 cSlabSlope = vec2(0.);
       ${cover.slabs ? SLABS_GLSL(cover.slabs) : ''}
       ${cover.tactile ? TACTILE_GLSL : ''}
-      soraRealGroundGloss = (1. - roughnessFactor) * cUp;
+      soraRealGroundGloss = (1. - roughnessFactor) * cUp * (1. - .75 * soraRealCoverGroove);
       // The water's slope from the gloss, exactly as the reflection pass takes it; the flags' tilt is the cover's own.
       vec2 cSlope = cSlabSlope + soraRealGroundSlope(cW, cFoot, soraRealGroundGloss);
       vec3 cN = normalize((vec4(normal, 0.) * viewMatrix).xyz);
@@ -1261,8 +1280,19 @@ export function decorateRealCover(material: THREE.MeshStandardMaterial, cover: R
       normal = normalize((viewMatrix * vec4(cN, 0.)).xyz);
     }`, 'before', 'real cover');
     fragment = replace(fragment, '#include <lights_fragment_begin>', /* glsl */ `
-      material.specularColor = vec3(mix(.04, .02, soraRealWetCover));
-      material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);`, 'before', 'real cover');
+      material.specularColor = vec3(mix(.04, .02, soraRealWetCover)) * (1. - .75 * soraRealCoverGroove);
+      material.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);
+      material.specularF90 = 1. - .75 * soraRealCoverGroove;`, 'before', 'real cover');
+    // The world bounce light (world-gi.ts, added after lights_fragment_end whichever decorator came first) lights the
+    // dry albedo, then takes the water's share: its spill's albedo floor would otherwise hold a soaked flag pale.
+    fragment = replace(fragment, '#include <lights_fragment_end>', /* glsl */ `
+      soraRealCoverWetAlbedo = diffuseColor.rgb;
+      soraRealCoverEmissive = totalEmissiveRadiance;
+      if (soraRealCoverSoak > .5 && soraRealCoverKeep < 1.) diffuseColor.rgb /= max(soraRealCoverKeep, 1e-3);`, 'before', 'real cover');
+    fragment = replace(fragment, '#include <aomap_fragment>', /* glsl */ `
+      if (soraRealCoverSoak > .5 && soraRealCoverKeep < 1.)
+        totalEmissiveRadiance = soraRealCoverEmissive + (totalEmissiveRadiance - soraRealCoverEmissive) * soraRealCoverKeep;
+      diffuseColor.rgb = soraRealCoverWetAlbedo;`, 'before', 'real cover');
     fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_DEBUG, 'after', 'real cover');
     shader.vertexShader = vertex; shader.fragmentShader = fragment;
   });
@@ -1291,6 +1321,7 @@ const TACTILE_GLSL = /* glsl */ `
             float tJoint = max(1. - smoothstep(.0, .04, min(fract(tQ.x), 1. - fract(tQ.x))), 1. - smoothstep(.0, .04, min(fract(tQ.y), 1. - fract(tQ.y)))) * tDetail;
             vec3 tYellow = vec3(.58, .38, .035) * (1. + .18 * tRaised) * (1. - .35 * tJoint);
             diffuseColor.rgb = mix(diffuseColor.rgb, tYellow * mix(1., .8, cFilm), tIn);
+            soraRealCoverKeep = mix(soraRealCoverKeep, mix(1., .8, cFilm), tIn);
             // Plastic-hard concrete blocks: the domes shed water, the flat between keeps a film.
             roughnessFactor = mix(roughnessFactor, mix(mix(.7, .45, cFilm), .65, tRaised), tIn);
           }
@@ -1308,6 +1339,7 @@ const TACTILE_GLSL = /* glsl */ `
           float yArris = 1. - smoothstep(.0, .025, abs(soraKerbEdge - .28));
           float yPaint = (1. - .85 * yFlake) * (1. - .6 * yArris) * (1. - smoothstep(${(KERB_STONE_END - .1).toFixed(3)}, ${(KERB_STONE_END - .04).toFixed(3)}, soraKerbEdge));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.46, .34, .1) * mix(1., .8, cFilm), yPaint);
+          soraRealCoverKeep = mix(soraRealCoverKeep, mix(1., .8, cFilm), yPaint);
           roughnessFactor = mix(roughnessFactor, mix(.6, .2, cFilm), yPaint);
         }
       }
@@ -1372,9 +1404,17 @@ function SLABS_GLSL(kind: 'kerb' | 'urban'): string {
       // Worn low spots across the flags (1-2 m, no grid, so no travel fade): standing water at any speed, about a tenth.
       float sLow = smoothstep(.72, .76, soraRGNoiseTex(cW.xz / 1.4 + vec2(3.7, -8.2), cFoot / 1.4).x + .04 * sSoak);
       float sPuddle = sOn * ${kind === 'kerb' ? '(1. - sStone) * ' : ''}sSoak * max(sLow, mix(.1, sSunk, sDetail));
+      // Round 27, seventh pass: a joint is wet grit in a groove under a concave meniscus, dark, and what it mirrors is
+      // the groove's own walls (soraRealCoverGroove takes its share of the film's reflection away, below): between the
+      // flags' films the joints read as darker wet lines, in the reflections as well as the albedo. Standing water
+      // drowns them.
+      // (coverSoak 0: the second pass's joints, standing water as soon as the road is wet.)
       float sJointWet = sJ * smoothstep(.25, .6, soraRealWet) * cUp;
-      sPuddle = max(sPuddle * cUp, .8 * sJointWet);
-      diffuseColor.rgb *= mix(1., .6, sPuddle);
+      sPuddle = max(sPuddle * cUp, .8 * sJointWet * (1. - soraRealCoverSoak));
+      soraRealCoverGroove = sJointWet * (1. - sPuddle) * soraRealCoverSoak;
+      float sDim = mix(1., .6, sPuddle) * mix(1., .4, soraRealCoverGroove);
+      diffuseColor.rgb *= sDim;
+      soraRealCoverKeep *= sDim;
       roughnessFactor = mix(roughnessFactor, .018, sPuddle);
       cFilm = max(cFilm, sPuddle);
       soraRealWetCover = max(soraRealWetCover, sPuddle);
@@ -1389,7 +1429,14 @@ export const REAL_COVERS = {
   // Round 27 (second pass): soaked, the flags go dark (concrete drinks rain: about a third of its dry albedo) and hold a
   // smooth film (roughness .11: gloss .89, just under the soaked asphalt's pocket band, so neither they nor the
   // reflection rays pay for pockets there; the flags' own tilts break the mirror flag by flag) with the film's rings.
-  gutter: { dry: .85, wet: .11, darken: .45, albedo: .8, key: 'gutter' },
-  kerb: { dry: .82, wet: .11, darken: .36, albedo: .78, key: 'kerb', tactile: true, slabs: 'kerb' },
-  paving: { dry: .9, wet: .11, darken: .36, key: 'paving', slabs: 'urban' },
+  // Round 27, seventh pass (FRAME's trace of the hero's pale pavement): soaked, each cover keeps about the soaked
+  // asphalt's albedo (.005-.02 against its .018), not a third of its own: the kerb's flags (~.15 dry) .06, the frontage's
+  // darker scan (~.055) .12, the gutter strip (~.07) .15. What a soaked flag shows at night is the reflection, not the
+  // shop spots' diffuse light. The film stays out of the soaked band (gloss .89): in it, the long columns wash the
+  // pavement in a uniform glow (+14 levels at the hero) instead of mirroring the railing and shop fronts.
+  gutter: { dry: .85, wet: .11, darken: .15, albedo: .8, key: 'gutter' },
+  kerb: { dry: .82, wet: .11, darken: .06, albedo: .78, key: 'kerb', tactile: true, slabs: 'kerb' },
+  paving: { dry: .9, wet: .11, darken: .12, key: 'paving', slabs: 'urban' },
 } as const satisfies Record<string, RealCover>;
+/** The second pass's darkening (option coverSoak 0, for A/B). */
+const REAL_COVERS_SECOND_PASS = { gutter: .45, kerb: .36, paving: .36 } as const;
