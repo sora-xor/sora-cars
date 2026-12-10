@@ -1135,6 +1135,9 @@ export class RaceWorld {
       // picture no other tree wears its materials, so the first hazard in range compiled them mid-race (53-389 ms). Its
       // crown and bark are finished as the first street tree's, in every picture (a pixel world finished them anyway).
       const warmTree = assets.createHazardTree(0); warmTree.visible = false; warmTree.userData.soraWarm = true; this.scene.add(warmTree);
+      // Third pass: and one hazard sign. Its foot is the source plaster, which nothing else wears once the buildings take
+      // their baked clones (architecture-ambient.ts); Kyoto's first sign, 12% into the lap, compiled it mid-race.
+      const warmSign = createSign(this.flag); warmSign.visible = false; warmSign.userData.soraWarm = true; this.scene.add(warmSign);
       for (const root of [this.trees[0], warmTree]) root?.traverse(object => {
         const material = (object as THREE.Mesh).material;
         if (material instanceof THREE.MeshStandardMaterial && /leaves/i.test(material.name)
@@ -1339,7 +1342,7 @@ export class RaceWorld {
       forWarmSpotLayouts(this.warmSpotLayout, this.spotWarmups.keys(), level => this.applyGiSpotLayout(level), () => {
         warming.push(compileFor(this.renderer, this.scene, this.camera, surfaces));
         for (const batch of shadowBatches)
-          warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false }));
+          warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false, lights: !this.realActive }));
       });
     }).catch(error => console.warn('Streamed scenery shader warm-up failed.', error));
   }
@@ -2693,7 +2696,7 @@ export class RaceWorld {
           () => warming.push(this.renderer.compileAsync(this.scene, this.camera)));
         warming.push(this.localCarReflections.prepare(this.scene, carGroups));
         for (const batch of shadowCasterBatches(this.scene))
-          warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false }));
+          warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false, lights: !this.realActive }));
         const slick = new THREE.Mesh(OIL_FILM_SHAPE, this.oilFilm);
         prepareSpotlightEarlyOut(this.renderer, slick);
         // At night the beam shares the posts' steel. Warm the material daybreak will put on the same instances.

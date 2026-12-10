@@ -205,19 +205,26 @@ export function releaseRendererHolds(root: THREE.Object3D): void {
   });
 }
 
+/** The state the real picture's shadow maps are drawn in: no lights, no fog (compileFor `lights: false`). */
+const unlitScene = new THREE.Scene();
+
 /**
  * Compile `objects`' programs against `scene`'s lights without drawing them: three.js otherwise builds a program on
  * its first draw, inside the frame, which stalls the race. With `fog: false` they compile as the shadow pass draws,
  * without the scene's fog. Stand-in materials are never disposed, so their programs stay cached for the materials
- * the renderer draws with later.
+ * the renderer draws with later. With `lights: false` they compile with no lights and no fog, as the real picture's
+ * shadow pass draws its maps (pass.ts renderShadows: inside a render of an empty scene, so three builds every depth
+ * program with no lights and shadowMapEnabled false; round 27's compile logs found the warm-up's lit depth programs
+ * unused there and the shadow pass compiling its own mid-race).
  */
 export function compileFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera,
-  objects: readonly THREE.Object3D[], options: { fog?: boolean } = {}): Promise<void> {
+  objects: readonly THREE.Object3D[], options: { fog?: boolean; lights?: boolean } = {}): Promise<void> {
   if (!objects.length) return Promise.resolve();
   const group = {
     traverse: (callback: (object: THREE.Object3D) => void) => objects.forEach(callback),
     traverseVisible: () => undefined,
   } as unknown as THREE.Scene;
+  if (options.lights === false) return renderer.compileAsync(group, camera, unlitScene).then(() => undefined);
   const fog = scene.fog;
   if (options.fog === false) scene.fog = null;
   try {

@@ -112,3 +112,32 @@ test('third pass (review 2): the static casters held back from the moving map ca
   assert.match(pass, /holdBackStaticCasters\(staticCasters, staticCasting\)/);
   assert.match(pass, /restoreStaticCasters\(staticCasters, staticCasting\)/);
 });
+
+test('third pass: the real picture\'s shadow stand-ins compile as its shadow pass draws them, with no lights in the state', async () => {
+  // The real pass draws its shadow maps inside a render of an empty scene (pass.ts renderShadows): three then builds
+  // every depth program with no lights and shadowMapEnabled false. Compiled against the race scene's lights, the
+  // warm-up's depth programs (26 of Irohazaka's 36 at GO) were never used, and the shadow pass compiled its own in
+  // the countdown's frames and mid-race (a crown species, a parked car, a streamed chunk's flora).
+  const { compileFor } = await import('../src/game/three/shader-warmup');
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
+  scene.add(new THREE.DirectionalLight()); scene.fog = new THREE.Fog(0xffffff, 1, 2);
+  const targets: THREE.Scene[] = [];
+  const renderer = { compileAsync(_group: THREE.Scene, _camera: THREE.Camera, target: THREE.Scene) { targets.push(target); return Promise.resolve(); } } as unknown as THREE.WebGLRenderer;
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshDepthMaterial());
+  await compileFor(renderer, scene, camera, [mesh], { fog: false, lights: false });
+  await compileFor(renderer, scene, camera, [mesh], { fog: false });
+  let lights = 0; targets[0]!.traverse(object => { if ((object as THREE.Light).isLight) lights++; });
+  assert.equal(lights, 0, 'no lights in the real shadow pass\'s state');
+  assert.equal(targets[0]!.fog, null);
+  assert.equal(targets[1], scene, 'the other pictures draw shadows inside the scene\'s own render');
+  const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.equal(world.split('batch(), { fog: false, lights: !this.realActive })').length - 1, 2, 'the course warm-up and a streamed chunk\'s');
+});
+
+test('third pass: the course warm-up holds a hazard sign, whose plaster foot nothing else wears', () => {
+  const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  const arrival = world.slice(world.indexOf('this.treeBatch = new TreeBatch('), world.indexOf('this.sceneryPlaced();'));
+  assert.match(arrival, /const warmSign = createSign\(this\.flag\); warmSign\.visible = false; warmSign\.userData\.soraWarm = true; this\.scene\.add\(warmSign\);/);
+  // The hazards themselves are made when they come within 410 m, mid-race.
+  assert.match(world, /else if \(hazard\.kind === 'sign'\) mesh = createSign\(this\.flag\);/);
+});
