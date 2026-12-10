@@ -1445,7 +1445,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   const noSkip = new Set<THREE.Object3D>();
   function fillParked(scene: THREE.Scene): THREE.Scene {
     ownParked.children.length = 0;
-    for (const object of parkedMovers) if (object.visible) ownParked.children.push(object);
+    // Fifth pass: the slots hold stand-ins; what draws the shown cars is the registry's `drawn` (parked-cars.ts).
+    for (const object of parkedMovers) if (object.visible) { ownParked.children.push(parkedCars.drawn ?? object); if (parkedCars.drawn) break; }
     if (options.layerLights > 0) for (const light of lights) if (shownIn(light, scene, noSkip)) ownParked.children.push(light);
     ownParked.fog = scene.fog; ownParked.environment = scene.environment; ownParked.environmentIntensity = scene.environmentIntensity;
     ownParked.environmentRotation.copy(scene.environmentRotation); ownParked.background = null;
@@ -1461,11 +1462,27 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
    * need the inhabitants' export path, so none while `inhabitants` is off).
    */
   const sceneryParked: THREE.Object3D[] = [];
+  /**
+   * Fifth pass: the shown parked cars whose cells are marked (their stand-ins: parked-cars.ts draws every car through
+   * the registry's `drawn`, which `sceneryParked` then holds alone).
+   */
+  const parkedMarks: THREE.Object3D[] = [];
   function readSceneryParked() {
-    sceneryParked.length = 0;
+    sceneryParked.length = 0; parkedMarks.length = 0;
     if (options.parked > 0 && options.parkedPass <= 0 && options.inhabitants > 0 && parkedCars.ladder) {
-      for (const mover of parkedMovers) if (mover !== vacant && mover.visible) sceneryParked.push(mover);
+      for (const mover of parkedMovers) if (mover !== vacant && mover.visible) parkedMarks.push(mover);
+      if (parkedMarks.length > 0 && parkedCars.drawn) sceneryParked.push(parkedCars.drawn);
+      else for (const mover of parkedMarks) sceneryParked.push(mover);
     }
+  }
+  /** Fifth pass: the frame's view for the next frame's parked cars (parked-cars.ts shows only those in it), and whether any is wanted. */
+  const parkedView = new THREE.Matrix4();
+  function noteParkedView(camera: THREE.Camera) {
+    parkedView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const e = parkedView.elements, view = parkedCars.view;
+    for (let i = 0; i < 16; i++) view[i] = e[i]!;
+    parkedCars.viewKnown = true;
+    parkedCars.wanted = options.parked > 0 && (options.parkedPass > 0 || options.inhabitants > 0);
   }
   // The movers' meshes that may drop out far away (re-read with the plan: a build's kit changes them).
   let parts: { mesh: THREE.Mesh; mover: THREE.Object3D }[] = [];
@@ -1605,7 +1622,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       addBoxBounds(bounds, box, clipFromLocal.multiplyMatrices(viewProjection, mover.matrixWorld));
       markBounds(g, pad);
     }
-    if (options.inhabitants > 0) for (const object of [...inhabitants, ...extras, ...sceneryParked]) {
+    if (options.inhabitants > 0) for (const object of [...inhabitants, ...extras, ...parkedMarks]) {
       if (!object.visible) continue;
       const many = object as THREE.InstancedMesh;
       if (many.isInstancedMesh) {
@@ -1789,6 +1806,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       if (options.lodCells > 0) DETAIL_VIEW.heightScale = .5 / (options.lodCells * current.supersample);
       if (options.reuseMatrices > 0 && !compile) scene.matrixWorldAutoUpdate = false;
       const ownScene = options.ownScene > 0 && !compile;
+      if (!compile) noteParkedView(camera);
       readSceneryParked();
       if (!ownScene) {
         for (const object of plan) if (object.visible) { object.visible = false; hidden.push(object); }
@@ -1863,6 +1881,8 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
       for (const object of layerObjects()) if (object.visible) { object.visible = false; hidden.push(object); }
       // Round 27: a parked car the layer has no slot for is drawn nowhere (never as a smooth car in the world pass).
       for (const object of parkedCars.objects) if (object?.visible) { object.visible = false; hidden.push(object); }
+      const drawn = parkedCars.drawn;
+      if (drawn?.visible) { drawn.visible = false; hidden.push(drawn); }
       return () => { shadows.mesh.visible = false; for (const object of hidden) object.visible = true; };
     },
     render(scene, camera, width, height, time) {

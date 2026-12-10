@@ -41,7 +41,14 @@ test('third pass: every parked kind of the course has a car in the scene from th
   const parked = new ParkedCars();
   parked.update(layout, 0);
   const kinds = new Set(parkedSpots(layout).map(spot => spot.kind));
-  const held = new Set(parked.group.children.map(group => group.name.split(' ')[2]));
+  // Fifth pass: every kind's parts are in the batches (in the scene, hidden until a car shows) from the course's start.
+  const held = new Set<string>();
+  const batches = (parked as unknown as { batches: { mesh: THREE.Object3D; ids: Map<string, number> }[] }).batches;
+  for (const batch of batches) {
+    let inScene = false;
+    batch.mesh.traverseAncestors(ancestor => { inScene ||= ancestor === parked.group; });
+    if (inScene) for (const kind of batch.ids.keys()) held.add(kind);
+  }
   assert.ok(kinds.size > 3, `kinds ${[...kinds]}`);
   for (const kind of kinds) assert.ok(held.has(kind), `a ${kind} in the scene at the course's start (the first one shows later in the lap)`);
   parked.dispose();
