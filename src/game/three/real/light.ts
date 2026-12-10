@@ -243,13 +243,21 @@ export interface RealLightApply extends RealLightInput {
  */
 export const REAL_SUN_AZIMUTH: Readonly<Record<string, number>> = { 'aizu-wakamatsu-1986': 1.74 };
 const HELD_FROM = -0.015, RETURN_BELOW = -0.04;
+/**
+ * A route's own sunrise bearing (round 27 pass 5), taken with world.ts's `dawn`: Tokyo's last chapter looks along -2.72
+ * rad at lap 0.6 (the sunrise mock-up there sets the sun at the end of the road, a little left of it), -1.83 at 0.3 and
+ * 1.62 at 0.9; world.ts's sun stands at 3.11 (26 degrees left at 0.6). Here it rises 10 degrees left of the 0.6 road.
+ */
+export const REAL_DAWN_AZIMUTH: Readonly<Record<string, number>> = { 'tokyo-1986': -2.9 };
 
-/** The sky's sun bearing (rad) on `route` with the sun at `elevation` (rad), given world.ts's `azimuth`. */
-export function realSunAzimuth(route: string | undefined, azimuth: number, elevation: number): number {
-  const own = route === undefined ? undefined : REAL_SUN_AZIMUTH[route];
-  if (own === undefined) return azimuth;
-  const turn = Math.atan2(Math.sin(own - azimuth), Math.cos(own - azimuth));
-  return azimuth + turn * THREE.MathUtils.smoothstep(elevation, RETURN_BELOW, HELD_FROM);
+/** The sky's sun bearing (rad) on `route` with the sun at `elevation` (rad) and world.ts's `dawn`, given its `azimuth`. */
+export function realSunAzimuth(route: string | undefined, azimuth: number, elevation: number, dawn = 0): number {
+  const turnTo = (own: number) => Math.atan2(Math.sin(own - azimuth), Math.cos(own - azimuth));
+  const set = route === undefined ? undefined : REAL_SUN_AZIMUTH[route];
+  const rise = route === undefined ? undefined : REAL_DAWN_AZIMUTH[route];
+  if (rise !== undefined && dawn > 0) return azimuth + turnTo(rise) * THREE.MathUtils.clamp(dawn, 0, 1);
+  if (set === undefined) return azimuth;
+  return azimuth + turnTo(set) * THREE.MathUtils.smoothstep(elevation, RETURN_BELOW, HELD_FROM);
 }
 
 /** Defaults we override on shared objects, restored by `release`. */
@@ -356,7 +364,13 @@ export class RealLighting {
     // Key (sun or moon through the air) and the hemisphere fill.
     set(keyLight.color, frame.keyColour);
     keyLight.intensity = frame.keyIntensity;
-    if (o.keyAim > 0 && input.golden > 0 && !frame.moon && frame.keyIntensity > 0) this.aimKey(keyLight, input.keyDirection, frame.skyElevation, input.golden);
+    // The sky's sun: world.ts's key's bearing (or the route's own) at the photograph's own elevation.
+    const sunAzimuth = realSunAzimuth(input.route, Math.atan2(input.keyDirection.z, input.keyDirection.x), frame.skyElevation, input.dawn);
+    // (A sunrise's key too, round 27 pass 5, at the sky's bearing; under rain the deck hides the sun.)
+    const lowSun = Math.max(input.golden, input.dawn * (1 - frame.rain));
+    if (o.keyAim > 0 && lowSun > 0 && !frame.moon && frame.keyIntensity > 0) {
+      this.aimKey(keyLight, input.keyDirection, frame.skyElevation, lowSun, sunAzimuth);
+    }
     if (o.shadow >= 0) keyLight.shadow.intensity = Math.min(o.shadow, 1);
     this.casters.update(targets.scene, keyLight, targets.cars, Math.max(o.shadowStep, 0), KEY_TURN, o.stillPlants > 0, targets.camera.layers.mask,
       o.holdTrees > 0);
@@ -367,8 +381,7 @@ export class RealLighting {
     // The sky and the light it gives: our own radiance, not the painted sky or the dusk HDRI.
     if (o.sky > 0) {
       // What lights the sky: the key's azimuth at the photograph's own elevation (the sun below the horizon at dusk).
-      const k = input.keyDirection, e = frame.skyElevation;
-      const azimuth = realSunAzimuth(input.route, Math.atan2(k.z, k.x), e);
+      const e = frame.skyElevation, azimuth = sunAzimuth;
       this.skyDirection.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
       this.sky.sunCap = Math.max(o.sunDisc, 0); this.sky.broken = o.clouds > 0 ? 1 : 0;
@@ -524,15 +537,20 @@ export class RealLighting {
    * The key light aimed at the photograph's sun through a late route's golden hours (round 27): world.ts's key keeps
    * the painted art's stand-in at 30 degrees, so a golden hour lit like midday under a low sun. The key takes the sun's
    * azimuth (world.ts's) at the sky's elevation (at least KEY_LOWEST: a grazing key stretches the shadow map's texels)
-   * at the golden hours' `share`, its shadow target snapped to the texels of its own view as world.ts snaps it. Tokyo's
-   * dawn keeps world.ts's 25 degrees over its 11-degree sun: aimed, its backlit street lost the sun on the ground and
-   * read grey (round 27 day sheets). No allocation.
+   * at the golden hours' `share`, its shadow target snapped to the texels of its own view as world.ts snaps it. A
+   * sunrise is aimed too (round 27 pass 5), turned to the sky's bearing (`toward`, the route's own sunrise bearing):
+   * round 27's day sheets kept world.ts's 25 degrees over an 11-degree sun because aimed there the backlit street read
+   * grey, but under the sunrise's violet fill and lit rooms the low key rakes the moat wall and the road warm. No
+   * allocation.
    */
-  private aimKey(keyLight: THREE.DirectionalLight, direction: THREE.Vector3, elevation: number, share: number): void {
+  private aimKey(keyLight: THREE.DirectionalLight, direction: THREE.Vector3, elevation: number, share: number,
+    toward = Math.atan2(direction.z, direction.x)): void {
     const current = Math.asin(THREE.MathUtils.clamp(direction.y / Math.max(direction.length(), 1e-6), -1, 1));
-    const e = THREE.MathUtils.lerp(current, Math.max(elevation, KEY_LOWEST), Math.min(share, 1));
-    if (Math.abs(current - e) < 1e-3) return;
-    const azimuth = Math.atan2(direction.z, direction.x), target = keyLight.target.position;
+    const t = Math.min(share, 1), e = THREE.MathUtils.lerp(current, Math.max(elevation, KEY_LOWEST), t);
+    const from = Math.atan2(direction.z, direction.x);
+    const azimuth = from + Math.atan2(Math.sin(toward - from), Math.cos(toward - from)) * t;
+    if (Math.abs(current - e) < 1e-3 && Math.abs(azimuth - from) < 1e-3) return;
+    const target = keyLight.target.position;
     const distance = keyLight.position.distanceTo(target);
     const aim = this.keyAim.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
     snapShadowTarget(target, aim, keyLight.shadow.camera, keyLight.shadow.mapSize);

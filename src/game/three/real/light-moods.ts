@@ -280,6 +280,11 @@ export interface RealLightFrame {
    * degrees up, graded to nothing at the horizon band (its light on the scene is not filtered).
    */
   readonly skyHold: number;
+  /**
+   * The hold's colour (its saturation, the violet above and the orange band toward the sun) at least this share whatever
+   * its stops (round 27 pass 5: a sunrise's sky, its colour without holding the sky back).
+   */
+  readonly skyGrade: number;
   /** The altocumulus kept toward the horizon (1 all; dusk thins it there so the band under it shows). */
   readonly altoHorizon: number;
   /** The lamps' level against the course's night (0 by day .. 1 at night): their bounce light (world-gi.ts) follows it. */
@@ -487,6 +492,22 @@ export const SKY_HOLD = 1.5, HOLD_LIFT = 0.5;
  */
 const GOLDEN_AO = 0.25;
 
+/**
+ * A sunrise (round 27 pass 5: Tokyo's last chapter and Nikko's pass, world.ts's `dawn`). world.ts keeps its key 11-25
+ * degrees up for the painted art, which under the real sky read as mid-morning: a flat blue sky, white cumulus, neutral
+ * light and short shadows, where the sunrise mock-ups paint a low orange sun under pink and violet cloud, its light
+ * raking the street and the buildings half in cool shade. The photograph's sun stands DAWN_SUN up (its light amber
+ * through the long air; the key aimed at it as at golden, on the route's own sunrise bearing where it has one, light.ts),
+ * the shade lit by a cool violet sky (DAWN_FILL_SKY at DAWN_FILL) and the warm ground's bounce. The cumulus cleared and a
+ * full mackerel field of altocumulus (DAWN_ALTO), lit gold from below by the low sun; the sky graded rose and violet (its
+ * hold's colour at full share, `skyGrade`, light-sky.ts) and held DAWN_HOLD of the twilight's stops, so the colour stays
+ * against the street without the dark navy a full hold made of it (trials: 1.5 stops navy, .33 still dark). The lamps at
+ * the lens only and most rooms and fronts still lit (DAWN_ROOMS of the way to dusk's). Under rain the deck takes the sun
+ * and the sunrise's light with it.
+ */
+export const DAWN_SUN = 1.5 * Math.PI / 180;
+const DAWN_FILL = 0.9, DAWN_FILL_SKY: Rgb = [0.6, 0.56, 1], DAWN_HOLD = 0.15, DAWN_ROOMS = 0.8, DAWN_ALTO = 1;
+
 /** A low sun's altocumulus cover and cirrus (golden hours and dawn). */
 const LOW_SUN_ALTO = 0.62, LOW_SUN_CIRRUS = 0.4;
 
@@ -515,6 +536,9 @@ export function sunElevationAt(daylight: number): number {
 const logLerp = (a: number, b: number, t: number) => a > 0 && b > 0 ? a * Math.pow(b / a, t) : lerp(a, b, t);
 const lerp3 = (a: Rgb, b: Rgb, t: number): Rgb => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 const scale3 = (c: Rgb, k: number, out: MutableRgb): Rgb => { out[0] = c[0] * k; out[1] = c[1] * k; out[2] = c[2] * k; return out; };
+const lerp3Into = (a: Rgb, b: Rgb, t: number, out: MutableRgb): Rgb => {
+  out[0] = lerp(a[0], b[0], t); out[1] = lerp(a[1], b[1], t); out[2] = lerp(a[2], b[2], t); return out;
+};
 const clamp01 = (x: number) => Math.min(Math.max(Number.isFinite(x) ? x : 0, 0), 1);
 const smoothstep = (a: number, b: number, x: number) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
@@ -533,7 +557,7 @@ const mixedKey = (): MixedKey => {
  */
 const duskMix = mixedKey(), dayMix = mixedKey();
 /** Scratch the frame reads and lets go (the light's transmittance, the golden ground's bounce, the white balance's). */
-const scratchTransmittance: MutableRgb = [0, 0, 0], scratchBounce: MutableRgb = [0, 0, 0];
+const scratchTransmittance: MutableRgb = [0, 0, 0], scratchBounce: MutableRgb = [0, 0, 0], scratchFill: MutableRgb = [0, 0, 0];
 const scratchIlluminant: MutableRgb = [0, 0, 0], scratchGains: MutableRgb = [0, 0, 0];
 
 function mixKeys(a: MoodKey, b: MoodKey, t: number, out: MixedKey): MixedKey {
@@ -588,7 +612,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   // The mood's own rain (Tokyo's rainy night) fades out with the night; the race's weather adds to it at any hour.
   const moodRain = key.rain * (1 - smoothstep(0.15, 0.45, daylight));
   const rain = clamp01(override.rain ?? Math.max(moodRain, input.weather));
-  const cloud = clamp01(override.cloud ?? Math.max(key.cloud, rain * RAIN.cloud));
+  const cloud = clamp01(override.cloud ?? Math.max(key.cloud * (1 - clamp01(input.dawn)), rain * RAIN.cloud));
   const night = 1 - smoothstep(0, 1, dusk);
   // Overcast takes the direct sun (and the sky's blue) away and leaves the diffuse deck.
   const direct = 1 - 0.85 * cloud;
@@ -598,7 +622,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   const twilight = sunElevationAt(daylight);
   const golden = clamp01(input.golden), dawn = clamp01(input.dawn);
   const skyElevation = moon ? input.sunElevation
-    : lerp(lerp(twilight, input.sunElevation, smoothstep(0.86, 1, daylight)), GOLDEN_SUN, golden);
+    : lerp(lerp(lerp(twilight, input.sunElevation, smoothstep(0.86, 1, daylight)), GOLDEN_SUN, golden), DAWN_SUN, dawn);
   const sunUp = moon ? 0 : smoothstep(-0.01, 0.05, skyElevation);
   const transmittance = sourceTransmittance(moon ? 0.6 : skyElevation, scratchTransmittance);
   const tl = Math.max(luminance(transmittance), 1e-4);
@@ -626,38 +650,45 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   // Dusk and twilight: the sky held back against the street (the moon's night and full night none), its altocumulus
   // thinned toward the horizon.
   const twilightSky = moon ? 0 : (1 - smoothstep(-0.5 * DEG, 1 * DEG, skyElevation)) * (1 - night);
-  const skyHold = SKY_HOLD * twilightSky;
+  // The sunrise's light where no deck hides it; its sky held as the twilight's is.
+  const sunrise = dawn * (1 - rain), held = Math.max(twilightSky, DAWN_HOLD * sunrise);
+  const skyHold = SKY_HOLD * held;
   const kelvin = key.kelvin + 700 * golden + 400 * dawn;
   // A low sun's sky (a late route's golden hours, a spring dawn): a mackerel field of altocumulus and high cirrus, the
   // clouds that catch its colour (the courses' mock-ups paint every evening and morning so).
   const lowSun = Math.max(golden, dawn);
   return {
     night, cloud, rain, skyElevation, moon,
-    alto: lerp(key.alto, LOW_SUN_ALTO, lowSun), cirrus: lerp(key.cirrus, LOW_SUN_CIRRUS, lowSun),
+    alto: lerp(lerp(key.alto, LOW_SUN_ALTO, lowSun), DAWN_ALTO, dawn), cirrus: lerp(key.cirrus, LOW_SUN_CIRRUS, lowSun),
     keyColour, keyIntensity: keyIntensity * (1 + 0.25 * golden),
-    fillSky: lerp3(key.fillSky, GOLDEN_FILL_SKY, golden),
-    fillGround: lerp3(key.fillGround, scale3(keyColour, GOLDEN_BOUNCE, scratchBounce), golden),
+    fillSky: lerp3(lerp3Into(key.fillSky, GOLDEN_FILL_SKY, golden, scratchFill), DAWN_FILL_SKY, sunrise),
+    fillGround: lerp3(key.fillGround, scale3(keyColour, GOLDEN_BOUNCE, scratchBounce), Math.max(golden, sunrise)),
     // An overcast deck lights everything evenly: the fill rises as the key falls under it (by day).
-    fillIntensity: lerp(key.fill * (1 + 1.2 * cloud * (1 - night)), GOLDEN_FILL, golden) * (1 + DUSK_FILL * blueHour),
+    fillIntensity: lerp(lerp(key.fill * (1 + 1.2 * cloud * (1 - night)), GOLDEN_FILL, golden), DAWN_FILL, sunrise)
+      * (1 + DUSK_FILL * blueHour),
     // Under the moon (until the sky turns, MOON_UNTIL) the sky is the night's: the dusk's gain belongs to the set sun's
     // twilight (Kyoto's blue hour at daylight .22 drew a moonlit sky as bright as day).
     skyGain: moon ? nightKey.skyGain : key.skyGain, overcast: copy3(key.overcast), cityGlow: copy3(key.cityGlow),
     environment: 1,
     fogColour: [0, 0, 0], fogDensity, mist,
     lampColour: lampColour(key.lamp), lampIntensity: lampLight,
-    lampLens: Math.max(lampLight, GOLDEN_LAMPS * golden * nightKey.lampIntensity), skyHold, altoHorizon: 1 - 0.75 * twilightSky,
+    lampLens: Math.max(lampLight, GOLDEN_LAMPS * Math.max(golden, sunrise) * nightKey.lampIntensity), skyHold,
+    skyGrade: sunrise,
+    altoHorizon: 1 - 0.75 * twilightSky,
     lampLevel: nightKey.lampIntensity > 0 ? Math.max(key.lampIntensity, lampsDay) / nightKey.lampIntensity : 0,
     headLamps: Math.max(nightKey.lampIntensity > 0 ? key.lampIntensity / nightKey.lampIntensity : 0, RAIN_DAY_HEAD * rainDay),
-    ao: lerp(1, GOLDEN_AO, golden),
+    ao: lerp(1, GOLDEN_AO, Math.max(golden, sunrise)),
     // The halo's gain (its light also scales with the lamp's intensity, which carries lampsOn: applied once).
-    lampHalo: Math.max(key.halo, RAIN_DAY_HALO * rainDay, GOLDEN_HALO * golden) * (1 + (RAIN.halo - 1) * rain),
-    shopColour: lampColour('incandescent'), shopIntensity: key.shop,
+    lampHalo: Math.max(key.halo, RAIN_DAY_HALO * rainDay, GOLDEN_HALO * Math.max(golden, sunrise)) * (1 + (RAIN.halo - 1) * rain),
+    shopColour: lampColour('incandescent'), shopIntensity: lerp(key.shop, DUSK_KEY.shop, DAWN_ROOMS * sunrise),
     shopPool: key.shopPool, shopPoolFall: key.shopPoolFall, shopPoolKerb: key.shopPoolKerb,
-    windowsUpper: key.windowsUpper, windowsGround: key.windowsGround, windowGain: key.windowGain, windowCool: key.windowCool,
-    diffuser: key.diffuser, signs: key.signs, flood: key.signs * FLOOD * (1 - DUSK_FLOOD_CUT * blueHour),
+    windowsUpper: lerp(key.windowsUpper, DUSK_KEY.windowsUpper, DAWN_ROOMS * sunrise),
+    windowsGround: lerp(key.windowsGround, DUSK_KEY.windowsGround, DAWN_ROOMS * sunrise),
+    windowGain: lerp(key.windowGain, DUSK_KEY.windowGain, DAWN_ROOMS * sunrise), windowCool: key.windowCool,
+    diffuser: lerp(key.diffuser, DUSK_KEY.diffuser, DAWN_ROOMS * sunrise), signs: key.signs, flood: key.signs * FLOOD * (1 - DUSK_FLOOD_CUT * blueHour),
     giFill: copy3(key.giFill), giFillShare: key.giFillShare * (1 + DUSK_FILL * blueHour), damp: key.damp,
-    exposure: key.exposure * (1 + GOLDEN_EXPOSURE * golden) * (1 + TWILIGHT_EXPOSURE * blueHour) * (1 - RAIN_DAY_EXPOSURE * rainDay)
-      * Math.pow(2, HOLD_LIFT * twilightSky), white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
+    exposure: key.exposure * (1 + GOLDEN_EXPOSURE * golden) * (1 + TWILIGHT_EXPOSURE * blueHour)
+      * (1 - RAIN_DAY_EXPOSURE * rainDay) * Math.pow(2, HOLD_LIFT * held), white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
   };
 }
 

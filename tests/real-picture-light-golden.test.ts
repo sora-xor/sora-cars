@@ -17,10 +17,12 @@ test('a golden hour lights the photograph from a low warm sun, the camera opened
   assert.ok(warmth(low.keyColour) > 3, `low key r/b ${warmth(low.keyColour)}`);
   assert.ok(warmth(low.keyColour) > 2 * warmth(noon.keyColour));
   // A little more exposure, metered for the sky and the sunlit faces (a stop washed the sky white: pass 2), its air
-  // clearer and its shade lit blue by more of the sky's fill; dawn keeps its own exposure.
+  // clearer and its shade lit blue by more of the sky's fill; dawn keeps its own exposure (round 27 pass 5: but for the
+  // little its grad's hold opens the camera, a twentieth of a stop).
   assert.ok(low.exposure / noon.exposure > 1.2 && low.exposure / noon.exposure < 1.5);
   assert.ok(low.fogDensity < 0.7 * noon.fogDensity && low.fillIntensity > 2 * noon.fillIntensity);
-  assert.equal(realLightFrame({ ...golden, golden: 0, dawn: 1 }).exposure, noon.exposure);
+  const dawn = realLightFrame({ ...golden, golden: 0, dawn: 1 });
+  assert.ok(dawn.exposure >= noon.exposure && dawn.exposure < 1.1 * noon.exposure, `dawn ${dawn.exposure} noon ${noon.exposure}`);
 });
 
 test('a golden hour\'s lamps glow at the lens and throw no light; its shade takes the sky\'s blue and the ground\'s warm bounce', () => {
