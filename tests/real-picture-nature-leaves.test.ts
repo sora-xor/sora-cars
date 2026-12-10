@@ -87,17 +87,23 @@ test('leaves: a drift against each kerb, thin in the wheel tracks, and deepest o
 
 test('leaves: laid round the camera, the same on a circuit\'s second lap, across its start, and none without a course', () => {
   const site = ring(100), leavesOf = (layer: RoadLeaves) => {
-    const m = new THREE.Matrix4(), e = m.elements, points: number[][] = [];
-    for (let i = 0; i < layer.mesh.count; i++) { layer.mesh.getMatrixAt(i, m); if (e[0] !== 0) points.push([e[12]!, e[14]!]); }
+    const m = new THREE.Matrix4(), e = m.elements, points: number[][] = [], mesh = layer.mesh!;
+    for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); if (e[0] !== 0) points.push([e[12]!, e[14]!]); }
     return points;
   };
   const layer = new RoadLeaves();
+  // A world whose course has no leaves (every pixel and clean world) makes no mesh and no material.
+  layer.setCourse(null);
+  layer.place(10);
+  assert.equal(layer.mesh, null);
+  assert.equal(layer.group.children.length, 0);
   layer.setCourse(site);
   assert.equal(roadLeavesLaid.value, true);
+  assert.equal(layer.group.children.length, 1);
   layer.place(200);
   const lapOne = leavesOf(layer);
   assert.ok(lapOne.length > 2000, `${lapOne.length} leaves round the camera`);
-  assert.equal(layer.mesh.visible, true);
+  assert.equal(layer.mesh!.visible, true);
   layer.place(200 + site.length * 3);
   assert.equal(leavesOf(layer).length, lapOne.length, 'lap four keeps them');
   // Just past the start: the leaves behind the camera lie at the end of the loop.
@@ -107,7 +113,7 @@ test('leaves: laid round the camera, the same on a circuit\'s second lap, across
   layer.setCourse(null);
   assert.equal(roadLeavesLaid.value, false);
   layer.place(10);
-  assert.equal(layer.mesh.visible, false);
+  assert.equal(layer.mesh!.visible, false);
   assert.equal(leavesOf(layer).length, 0);
 });
 
@@ -134,8 +140,10 @@ test('leaves: lit as the road, stuck flat, dark and glossy at the foot of the so
     };
   });
   layer.decorate(() => { lit++; });
+  assert.equal(lit, 0, 'kept until the material is made');
+  layer.setCourse(straight());
   assert.equal(lit, 1, 'decorated once');
-  const shader = compile(layer.mesh.material as THREE.Material);
+  const shader = compile(layer.mesh!.material as THREE.Material);
   assert.match(shader.vertexShader, /soraRoadWorldPosition = \(modelMatrix \* instanceMatrix \* vec4\(transformed, 1\.0\)\)\.xyz;/);
   // Dry, each curls off flat; wet, it lies stuck flat.
   assert.match(shader.vertexShader, /\* \(1\. - natureWet\)/);
@@ -171,6 +179,7 @@ test('leaves: the world lays them with the verges on the period city\'s autumn s
   assert.match(world, /if \(isRealPicture\(\)\) this\.groundCover\.leaves\.decorate\(material => \{ this\.vehicleAmbient\.decorate\(material\); this\.streetPools\.decorate\(material\); \}\);/);
   assert.match(world, /litter: scene\?\.street\?\.litter, oneWay: realRoadOneWay\(/);
   const ground = await readFile(new URL('../src/game/three/real/nature-ground.ts', import.meta.url), 'utf8');
+  assert.match(ground, /this\.group\.add\(this\.leaves\.group\)/);
   assert.match(ground, /this\.leaves\.setCourse\(site && site\.season === 'autumn' && site\.litter\?\.length \? \{ \.\.\.site, ranges: site\.litter \} : null\);/);
   assert.match(ground, /place\(progress: number, camera: THREE\.Vector3\): void \{\n {4}this\.leaves\.place\(progress\);/);
 });

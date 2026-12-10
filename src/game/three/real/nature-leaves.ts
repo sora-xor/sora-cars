@@ -258,15 +258,21 @@ function leafMaterial(): THREE.MeshStandardMaterial {
 const VEHICLE_POSITION = 'soraRoadWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;';
 const VEHICLE_POSITION_INSTANCED = 'soraRoadWorldPosition = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;';
 
-/** The fallen leaves of a course's autumn stretches, laid round the camera. */
+/**
+ * The fallen leaves of a course's autumn stretches, laid round the camera. The instanced mesh and its material are made
+ * with the first course that has leaves (only the real picture's), so a pixel or clean world holds neither: none of its
+ * programs binds the nature uniforms a previous real world left (the switch proof).
+ */
 export class RoadLeaves {
-  readonly mesh: THREE.InstancedMesh;
+  readonly group = new THREE.Group();
+  private built: THREE.InstancedMesh | null = null;
+  private shapes: THREE.InstancedBufferAttribute | null = null;
+  private lighting: ((material: THREE.MeshStandardMaterial) => void) | null = null;
   private site: LeafSite | null = null;
   private readonly plan = new Float32Array(LEAF_PER_CHUNK * LEAF_STRIDE);
   private readonly slotChunk = new Int32Array(LEAF_SLOTS).fill(-1);
   private chunks = 0;
   private lastFirst = NaN;
-  private decorated = false;
   private readonly matrix = new THREE.Matrix4();
   private readonly quaternion = new THREE.Quaternion();
   private readonly turn = new THREE.Quaternion();
@@ -275,31 +281,40 @@ export class RoadLeaves {
   private readonly scale = new THREE.Vector3();
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly zero = new THREE.Matrix4().makeScale(0, 0, 0);
-  private readonly shapes: THREE.InstancedBufferAttribute;
 
-  constructor() {
+  constructor() { this.group.name = 'Round 27 fallen leaves'; }
+
+  /** The leaves' instanced mesh, once a course with leaves has made it. */
+  get mesh(): THREE.InstancedMesh | null { return this.built; }
+
+  private build(): THREE.InstancedMesh {
     const capacity = LEAF_SLOTS * LEAF_PER_CHUNK;
     const card = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
-    this.shapes = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(THREE.DynamicDrawUsage);
-    card.setAttribute('leafShape', this.shapes);
-    this.mesh = new THREE.InstancedMesh(card, leafMaterial(), capacity);
-    this.mesh.name = 'Round 27 fallen leaves';
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3).setUsage(THREE.DynamicDrawUsage);
-    for (let i = 0; i < capacity; i++) this.mesh.setMatrixAt(i, this.zero);
+    const shapes = this.shapes = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(THREE.DynamicDrawUsage);
+    card.setAttribute('leafShape', shapes);
+    const mesh = this.built = new THREE.InstancedMesh(card, leafMaterial(), capacity);
+    mesh.name = 'Round 27 fallen leaves';
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3).setUsage(THREE.DynamicDrawUsage);
     // Always round the camera (their bounds would mean every slot's matrices walked).
-    this.mesh.frustumCulled = false; this.mesh.castShadow = false; this.mesh.receiveShadow = true;
-    this.mesh.visible = false;
+    mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true;
+    mesh.visible = false;
+    if (this.lighting) this.light(mesh.material as THREE.MeshStandardMaterial, this.lighting);
+    this.group.add(mesh);
+    return mesh;
   }
 
   /**
    * Lights the leaves as the world lights its road (`road`: its street lamps' pools and the cars' contact shade), then
-   * adds the gloss (PIPELINE's helper, last). Once.
+   * adds the gloss (PIPELINE's helper, last). Once; kept for the material if it is not made yet.
    */
   decorate(road: (material: THREE.MeshStandardMaterial) => void): void {
-    if (this.decorated) return;
-    this.decorated = true;
-    const material = this.mesh.material as THREE.MeshStandardMaterial;
+    if (this.lighting) return;
+    this.lighting = road;
+    if (this.built) this.light(this.built.material as THREE.MeshStandardMaterial, road);
+  }
+
+  private light(material: THREE.MeshStandardMaterial, road: (material: THREE.MeshStandardMaterial) => void): void {
     road(material);
     // The contact shade under a car reads the vertex's world position; each leaf's own matrix places it.
     const previous = material.onBeforeCompile, previousKey = material.customProgramCacheKey.bind(material);
@@ -318,10 +333,11 @@ export class RoadLeaves {
     this.site = site && site.ranges.length ? site : null;
     roadLeavesLaid.value = !!this.site;
     this.slotChunk.fill(-1); this.lastFirst = NaN;
-    const capacity = LEAF_SLOTS * LEAF_PER_CHUNK;
-    for (let i = 0; i < capacity; i++) this.mesh.setMatrixAt(i, this.zero);
-    this.upload(0, capacity);
-    this.mesh.visible = false;
+    if (!this.site && !this.built) return;
+    const mesh = this.built ?? this.build(), capacity = LEAF_SLOTS * LEAF_PER_CHUNK;
+    for (let i = 0; i < capacity; i++) mesh.setMatrixAt(i, this.zero);
+    this.upload(mesh, 0, capacity);
+    mesh.visible = false;
     if (!this.site) return;
     const span = this.site.circuit ? this.site.length : this.site.to - this.site.from;
     this.chunks = Math.max(1, Math.ceil(span / LEAF_CHUNK));
@@ -329,8 +345,9 @@ export class RoadLeaves {
 
   /** Keeps the stretches within the window round `progress` laid (a circuit's progress counts on across laps). */
   place(progress: number): void {
-    const site = this.site;
-    this.mesh.visible = !!site && litterOptions.roadLeaves! > 0;
+    const site = this.site, mesh = this.built;
+    if (!mesh) return;
+    mesh.visible = !!site && litterOptions.roadLeaves! > 0;
     if (!site) return;
     const start = site.circuit ? 0 : site.from;
     const at = site.circuit ? ((progress % site.length) + site.length) % site.length : progress;
@@ -351,7 +368,7 @@ export class RoadLeaves {
       const slot = this.slotChunk.indexOf(-1);
       if (slot < 0) break;
       this.slotChunk[slot] = chunk;
-      this.lay(slot, planLeafChunk(site, chunk, this.plan));
+      this.lay(mesh, slot, planLeafChunk(site, chunk, this.plan));
     }
   }
 
@@ -362,26 +379,26 @@ export class RoadLeaves {
   }
 
   /** Writes a stretch's leaves into its slot (the rest of the slot empty). */
-  private lay(slot: number, count: number): void {
-    const base = slot * LEAF_PER_CHUNK, plan = this.plan, colours = this.mesh.instanceColor!, shapes = this.shapes.array as Float32Array;
+  private lay(mesh: THREE.InstancedMesh, slot: number, count: number): void {
+    const base = slot * LEAF_PER_CHUNK, plan = this.plan, colours = mesh.instanceColor!, shapes = this.shapes!.array as Float32Array;
     for (let i = 0; i < LEAF_PER_CHUNK; i++) {
-      if (i >= count) { this.mesh.setMatrixAt(base + i, this.zero); continue; }
+      if (i >= count) { mesh.setMatrixAt(base + i, this.zero); continue; }
       const o = i * LEAF_STRIDE;
       this.position.set(plan[o]!, plan[o + 1]!, plan[o + 2]!);
       this.normal.set(plan[o + 3]!, plan[o + 4]!, plan[o + 5]!);
       this.quaternion.setFromUnitVectors(this.up, this.normal).multiply(this.turn.setFromAxisAngle(this.up, plan[o + 6]!));
       const size = plan[o + 7]!;
-      this.mesh.setMatrixAt(base + i, this.matrix.compose(this.position, this.quaternion, this.scale.set(size, 1, size)));
+      mesh.setMatrixAt(base + i, this.matrix.compose(this.position, this.quaternion, this.scale.set(size, 1, size)));
       colours.setXYZ(base + i, plan[o + 10]!, plan[o + 11]!, plan[o + 12]!);
       shapes[(base + i) * 2] = plan[o + 8]!; shapes[(base + i) * 2 + 1] = plan[o + 9]!;
     }
-    this.upload(base, LEAF_PER_CHUNK);
+    this.upload(mesh, base, LEAF_PER_CHUNK);
   }
 
-  private upload(first: number, count: number): void {
-    const matrices = this.mesh.instanceMatrix, colours = this.mesh.instanceColor!;
+  private upload(mesh: THREE.InstancedMesh, first: number, count: number): void {
+    const matrices = mesh.instanceMatrix, colours = mesh.instanceColor!, shapes = this.shapes!;
     matrices.addUpdateRange(first * 16, count * 16); matrices.needsUpdate = true;
     colours.addUpdateRange(first * 3, count * 3); colours.needsUpdate = true;
-    this.shapes.addUpdateRange(first * 2, count * 2); this.shapes.needsUpdate = true;
+    shapes.addUpdateRange(first * 2, count * 2); shapes.needsUpdate = true;
   }
 }

@@ -75,7 +75,8 @@ test('ground cover: a circuit\'s later laps and its start keep their plants (pro
     const away = pose(progress + 300), at = pose(progress);
     cover.place(progress + 300, new THREE.Vector3(away.x, 2, away.z));
     cover.place(progress, new THREE.Vector3(at.x, 2, at.z));
-    return (cover.group.children as THREE.InstancedMesh[]).reduce((sum, mesh) => sum + mesh.count, 0);
+    // The plants' meshes (the fallen leaves' group is beside them).
+    return (cover.group.children.filter(child => (child as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh[]).reduce((sum, mesh) => sum + mesh.count, 0);
   };
   const middle = drawn(1000);
   assert.ok(middle > 200, `${middle} tufts mid-lap`);

@@ -187,7 +187,7 @@ export class GroundCover {
   private circuit = false;
   private length = 0;
 
-  constructor() { this.group.name = 'Round 27 ground cover'; this.group.add(this.leaves.mesh); }
+  constructor() { this.group.name = 'Round 27 ground cover'; this.group.add(this.leaves.group); }
 
   /** Plans a course's ground cover (null clears it). */
   setCourse(site: GroundSite | null): void {
