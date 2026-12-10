@@ -862,11 +862,28 @@ void main() {
  * Round 21: car parts drawn on the art grid in the car's own frame (docs/pixel-art-renderer.md, round twenty-one):
  * the lit rear lamp and its bloom, the rear glass, the roof emblem and the plate's lettering.
  */
+/** Round 27 (carPlateSerial 2): plateCompact's small-plate branch, written in before the anchor's second line (createCars). */
+const PLATE_SMALL_GLSL = `  if (carPartScene.z > 1.5 && faceW >= 18 && faceH >= 9) {
+    // Round 27 (carPlateSerial 2): the serial alone in 3 x 5 figures, its dash two cells wide, under the class line's
+    // weight (18 x 9 units, no kana): the real picture's chunkier cells keep a legible plate.
+    int ux = fx - (faceW - 18) / 2, uy = faceH - 1 - (faceH - 9) / 2 - fy;
+    if (ux < 0 || ux >= 18 || uy < 0 || uy >= 9) return 2;
+    if (uy < 3) return glyph3(495, ux - 1, uy, 3) || glyph3(189, ux - 5, uy, 3) || glyph3(430, ux - 10, uy, 3) || glyph3(435, ux - 14, uy, 3) ? 3 : 2;
+    int row = uy - 4;
+    return glyph3(PLATE_DIGITS[(serial / 1000) % 10], ux, row, 5) || glyph3(PLATE_DIGITS[(serial / 100) % 10], ux - 4, row, 5)
+      || (row == 2 && ux >= 8 && ux <= 9) || glyph3(PLATE_DIGITS[(serial / 10) % 10], ux - 11, row, 5)
+      || glyph3(PLATE_DIGITS[serial % 10], ux - 15, row, 5) ? 3 : 2;
+  }
+`;
+const PLATE_SMALL_ANCHOR = `  int faceW = w - 2 * frame, faceH = h - 2 * frame, fx = x - frame, fy = y - frame;
+  if (faceW >= 9 && faceH >= 3) {
+    int at = fx - (faceW - 9) / 2;`;
+
 const PARTS_GLSL = /* glsl */ `
 const int STREET_LAMPS = ${CAR_STREET_LAMPS};
 const int EMBLEM_ROWS = ${EMBLEM_ROWS};
 uniform vec4 carParts;                  // x: lamp relief (0-1); y: rear-glass detail (0-1); z: 1 crisp roof emblem; w: lamp bloom reach scale (0 off)
-uniform vec4 carPartScene;              // x: rain on the glass (0-1); y: night (0-1); z: 1 plate lettering (2: small plates too); w: parts on the cars beyond the near ones (round 22: above 0.25 on; above 0.75 the far roundel is the master's coverage)
+uniform vec4 carPartScene;              // x: rain on the glass (0-1); y: night (0-1); z: 1 plate lettering; w: parts on the cars beyond the near ones (round 22: above 0.25 on; above 0.75 the far roundel is the master's coverage)
 uniform vec4 carLens[MAX_CARS];         // one side's rear lens in the car's frame: inner |x|, outer |x|, bottom y, top y (outer <= inner: unknown)
 uniform vec4 carGlassTop[MAX_CARS];     // world: top centre of the rear glass; w: its length down the slope (0: none)
 uniform vec4 carGlassSlope[MAX_CARS];   // world: unit vector down the slope; w: half width at the top
@@ -1206,17 +1223,6 @@ int plateCompact(ivec2 cell, vec4 rect, int serial) {
   int frame = w >= 11 && h >= 6 ? 1 : 0;
   if (frame == 1 && (x == 0 || x == w - 1 || y == 0 || y == h - 1)) return 1;
   int faceW = w - 2 * frame, faceH = h - 2 * frame, fx = x - frame, fy = y - frame;
-  if (carPartScene.z > 1.5 && faceW >= 18 && faceH >= 9) {
-    // Round 27 (carPlateSerial 2): the serial alone in 3 x 5 figures, its dash two cells wide, under the class line's
-    // weight (18 x 9 units, no kana): the real picture's chunkier cells keep a legible plate.
-    int ux = fx - (faceW - 18) / 2, uy = faceH - 1 - (faceH - 9) / 2 - fy;
-    if (ux < 0 || ux >= 18 || uy < 0 || uy >= 9) return 2;
-    if (uy < 3) return glyph3(495, ux - 1, uy, 3) || glyph3(189, ux - 5, uy, 3) || glyph3(430, ux - 10, uy, 3) || glyph3(435, ux - 14, uy, 3) ? 3 : 2;
-    int row = uy - 4;
-    return glyph3(PLATE_DIGITS[(serial / 1000) % 10], ux, row, 5) || glyph3(PLATE_DIGITS[(serial / 100) % 10], ux - 4, row, 5)
-      || (row == 2 && ux >= 8 && ux <= 9) || glyph3(PLATE_DIGITS[(serial / 10) % 10], ux - 11, row, 5)
-      || glyph3(PLATE_DIGITS[serial % 10], ux - 15, row, 5) ? 3 : 2;
-  }
   if (faceW >= 9 && faceH >= 3) {
     int at = fx - (faceW - 9) / 2;
     int classRow = faceH >= 6 ? faceH - 2 : faceH - 1;
@@ -2074,6 +2080,13 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
   const maskMaterial = stageMaterial('SORA pixel-art car mask', shared, MASK_FRAGMENT, maskUniforms);
   const paintMaterial = stageMaterial('SORA pixel-art car paint', shared, PAINT_FRAGMENT, paintUniforms);
   const toneMaterial = stageMaterial('SORA pixel-art car tone', shared, TONE_FRAGMENT, toneUniforms);
+  /*
+   * Round 27 (carPlateSerial 2, the real picture's car layer only): plateCompact's small-plate serial is written into the
+   * car lines' programs only when the option asks for it, so the pixel picture compiles its programs' text unchanged
+   * (an inactive branch still moved the pixel picture's pixels once, with the street people's).
+   */
+  const smallPlates = (text: string) => text.replace(PLATE_SMALL_ANCHOR, PLATE_SMALL_ANCHOR.split('\n')[0] + '\n' + PLATE_SMALL_GLSL
+    + PLATE_SMALL_ANCHOR.slice(PLATE_SMALL_ANCHOR.indexOf('\n') + 1));
   const linesMaterial = stageMaterial('SORA pixel-art car lines', shared,
     `${LINES_FRAGMENT}
 void main() { drawCarLines(); if (artCarId(artCell()) == 0) carBloomOutside(); }`, linesUniforms);
@@ -2085,6 +2098,7 @@ void main() {
   if (artCarId(artCell()) > 0) drawCarLines();
   else { drawStreetGlints(); carBloomOutside(); }
 }`, { ...linesUniforms, ...deps.glints });
+  const linesText = [linesMaterial.fragmentShader, combinedMaterial ? combinedMaterial.fragmentShader : ''];
   let glassReach = CAR_DEFAULTS.carGlassReach;
   let paintRan = false;
 
@@ -2208,6 +2222,11 @@ void main() {
       partsOn = relief > 0 || o.carLampHalo > 0 || glassOn || emblemOn;
       linesUniforms.carParts.value.set(relief, glass, emblemOn ? 1 : 0, Math.max(0, o.carLampHalo));
       linesUniforms.carPartScene.value.z = o.carPlateSerial >= 2 ? 2 : o.carPlateSerial > 0 ? 1 : 0;
+      [linesMaterial, combinedMaterial].forEach((material, i) => {
+        if (!material) return;
+        const text = o.carPlateSerial >= 2 ? smallPlates(linesText[i]!) : linesText[i]!;
+        if (material.fragmentShader !== text) { material.fragmentShader = text; material.needsUpdate = true; }
+      });
       linesUniforms.carPartScene.value.w = THREE.MathUtils.clamp(o.carFarParts, 0, 1);
       farParts = o.carFarParts > 0.25;
       paintUniforms.carGlassDepth.value = glass;
