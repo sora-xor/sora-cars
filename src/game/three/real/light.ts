@@ -12,6 +12,7 @@ import { installRealFog, RealFog, realFogInstalled, realFogUniforms, uninstallRe
 import { realFarLandOn } from './light-farland';
 import { isRealPicture } from '../graphics';
 import { giFade, worldGi } from '../world-gi';
+import { snapShadowTarget } from '../sun-light';
 import { setSignGlow, setWindowLights } from '../scenery';
 import { setShopfrontGlow } from '../shopfronts';
 import { setPeriodCityLighting } from '../period-city';
@@ -28,6 +29,8 @@ import { streetLampProfile } from '../street-pools';
 const HEAD_LAMP_CD = 1500, HEAD_LAMP_DAY = 3e-4;
 /** The key's direction is held until the sun turns this far (radians, about 0.1 degree): a turn redraws the cache. */
 const KEY_TURN = .002;
+/** The lowest the real key is aimed (rad): 10 degrees (the shadow map's texels stretch six times along the light). */
+const KEY_LOWEST = 10 * Math.PI / 180;
 /**
  * The real picture's light rig (round 26, LIGHT). `RaceWorld.draw` runs the old mood machinery for every picture and,
  * while the real picture draws, calls `apply` once after it: this overrides the key, fill, environment, fog, sky, lamp
@@ -100,6 +103,8 @@ export const lightOptions = realOptions('light', {
    * them. world.ts opens them to .55-.88 in a late-day route's golden hours for the painted art, which has no sky light.
    */
   shadow: 1,
+  /** The key aimed at the photograph's sun (its elevation in the real sky, at least 10 degrees), not world.ts's (A/B). */
+  keyAim: 1,
   /** The road's wetness as the photograph's (1: a clear moonlit night's road is dry); 0 keeps world.ts's (A/B). */
   dryRoad: 1,
   /**
@@ -251,6 +256,7 @@ export class RealLighting {
   private farLamps: THREE.Object3D | null = null;
   private readonly scratch = new THREE.Color();
   private readonly skyDirection = new THREE.Vector3();
+  private readonly keyAim = new THREE.Vector3();
   /** The key light's static casters and its stepped frame (PIPELINE's cache draws them). */
   private readonly casters = new StaticShadowCasters();
   /** The street canyon's map around the car. */
@@ -307,6 +313,7 @@ export class RealLighting {
     // Key (sun or moon through the air) and the hemisphere fill.
     set(keyLight.color, frame.keyColour);
     keyLight.intensity = frame.keyIntensity;
+    if (o.keyAim > 0 && input.golden > 0 && !frame.moon && frame.keyIntensity > 0) this.aimKey(keyLight, input.keyDirection, frame.skyElevation, input.golden);
     if (o.shadow >= 0) keyLight.shadow.intensity = Math.min(o.shadow, 1);
     this.casters.update(targets.scene, keyLight, targets.cars, Math.max(o.shadowStep, 0), KEY_TURN, o.stillPlants > 0, targets.camera.layers.mask,
       o.holdTrees > 0);
@@ -452,6 +459,26 @@ export class RealLighting {
     realLight.fog.copy(fog.color); realLight.fogDensity = fog.density; realLight.mist = this.air.mist;
     set(realLight.lamps.colour, frame.lampColour); realLight.lamps.intensity = lampIntensity; realLight.lamps.halo = frame.lampHalo * o.halos;
     realLight.frame++;
+  }
+
+  /**
+   * The key light aimed at the photograph's sun through a late route's golden hours (round 27): world.ts's key keeps
+   * the painted art's stand-in at 30 degrees, so a golden hour lit like midday under a low sun. The key takes the sun's
+   * azimuth (world.ts's) at the sky's elevation (at least KEY_LOWEST: a grazing key stretches the shadow map's texels)
+   * at the golden hours' `share`, its shadow target snapped to the texels of its own view as world.ts snaps it. Tokyo's
+   * dawn keeps world.ts's 25 degrees over its 11-degree sun: aimed, its backlit street lost the sun on the ground and
+   * read grey (round 27 day sheets). No allocation.
+   */
+  private aimKey(keyLight: THREE.DirectionalLight, direction: THREE.Vector3, elevation: number, share: number): void {
+    const current = Math.asin(THREE.MathUtils.clamp(direction.y / Math.max(direction.length(), 1e-6), -1, 1));
+    const e = THREE.MathUtils.lerp(current, Math.max(elevation, KEY_LOWEST), Math.min(share, 1));
+    if (Math.abs(current - e) < 1e-3) return;
+    const azimuth = Math.atan2(direction.z, direction.x), target = keyLight.target.position;
+    const distance = keyLight.position.distanceTo(target);
+    const aim = this.keyAim.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
+    snapShadowTarget(target, aim, keyLight.shadow.camera, keyLight.shadow.mapSize);
+    keyLight.position.copy(target).addScaledVector(aim, distance);
+    keyLight.target.updateMatrixWorld();
   }
 
   /**

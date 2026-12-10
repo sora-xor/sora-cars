@@ -370,17 +370,32 @@ const DUSK_KEY: MoodKey = {
  * 30 degrees up (a clear city sky's, turbidity 3-4; gain 20 gave 1.3, a hazy sky's: shadows grey and flat, the zenith
  * pale), 1.2 times with it 10 degrees up, 3.5 times at 45; the sky's own shape (its irradiance over pi and the zenith,
  * 2.03) is CIE clear's (2.04). The hemisphere fill is only the ground's bounce (the sky's own PMREM is the sky
- * light), and the exposure puts sunlit asphalt in the low mid-tones and a sunlit white wall just under the shoulder
+ * light; round 27 halved it, .1 to .05: it laid a grey floor under every shadow, the sky's blue in the shade now
+ * shows), and the exposure puts sunlit asphalt in the low mid-tones and a sunlit white wall just under the shoulder
  * (through the pipeline's base exposure 1 and its contrast 1.2 about mid grey).
  */
 const DAY_KEY: MoodKey = {
-  cloud: 0.15, rain: 0, alto: 0.12, cirrus: 0.2, key: 2.6, fill: 0.1, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
+  cloud: 0.15, rain: 0, alto: 0.12, cirrus: 0.2, key: 2.6, fill: 0.05, fillSky: [0.62, 0.74, 1.0], fillGround: [0.42, 0.38, 0.33],
   skyGain: 10, overcast: [0.5, 0.52, 0.56], cityGlow: [0, 0, 0],
   // A clear day's air: half the light gone over 700 m (a hazy 1986 city morning, not a fog); dawn thickens it.
   fogDensity: 0.0013, mist: 0.0012, lamp: 'sodium', lampIntensity: 0, halo: 0, shop: 0.4, shopPool: 0, shopPoolFall: 1.5, shopPoolKerb: 0.2,
   windowsUpper: 0.35, windowsGround: 0.55, windowGain: 0.7, windowCool: 0.1, diffuser: 0.8, signs: 0,
   giFill: [0.05, 0.055, 0.07], giFillShare: 0, damp: 1, exposure: 1.8, kelvin: 6000, bloom: 0.25,
 };
+
+/**
+ * The photograph's sun in a late route's golden hours (rad): 6 degrees, half an hour before sunset, its light orange
+ * through the air (red four times blue) and its shadows long (round 27; world.ts keeps its key at 30 degrees for the
+ * painted art, a midday look under the real sky: the real key is aimed at this sun, no lower than 10 degrees, light.ts).
+ * 14 degrees (day5) lengthened the shadows but kept the midday white; 6 (day6) warmed the sunlit walls and the road.
+ */
+export const GOLDEN_SUN = 6 * Math.PI / 180;
+/**
+ * The camera opened up a stop for the golden hours' low sun, as a photographer meters the evening: its light on level
+ * ground falls to a third of the 30-degree key's (round 27 day6: sunlit ground within a tenth of base's, the sky a
+ * little brighter, under one per cent of the frame clipped).
+ */
+const GOLDEN_EXPOSURE = 1;
 
 /** A low sun's altocumulus cover and cirrus (golden hours and dawn). */
 const LOW_SUN_ALTO = 0.62, LOW_SUN_CIRRUS = 0.4;
@@ -465,7 +480,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   const twilight = sunElevationAt(daylight);
   const golden = clamp01(input.golden), dawn = clamp01(input.dawn);
   const skyElevation = moon ? input.sunElevation
-    : lerp(lerp(twilight, input.sunElevation, smoothstep(0.86, 1, daylight)), input.sunElevation, golden);
+    : lerp(lerp(twilight, input.sunElevation, smoothstep(0.86, 1, daylight)), GOLDEN_SUN, golden);
   const sunUp = moon ? 0 : smoothstep(-0.01, 0.05, skyElevation);
   const transmittance = sourceTransmittance(moon ? 0.6 : skyElevation);
   const tl = Math.max(luminance(transmittance), 1e-4);
@@ -509,7 +524,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     windowsUpper: key.windowsUpper, windowsGround: key.windowsGround, windowGain: key.windowGain, windowCool: key.windowCool,
     diffuser: key.diffuser, signs: key.signs,
     giFill: key.giFill, giFillShare: key.giFillShare, damp: key.damp,
-    exposure: key.exposure, white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
+    exposure: key.exposure * (1 + GOLDEN_EXPOSURE * golden), white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
   };
 }
 
