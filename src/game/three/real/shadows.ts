@@ -46,10 +46,12 @@ export function isStaticShadowLight(light: THREE.Light): boolean {
 export function shadowFrameKey(light: THREE.Light, out: number[] = []): number[] {
   const shadow = (light as CastingLight).shadow!, camera = shadow.camera as THREE.OrthographicCamera & THREE.PerspectiveCamera;
   const m = light.matrixWorld.elements, target = (light as CastingLight).target?.matrixWorld.elements;
-  out.length = 0;
-  out.push(m[12]!, m[13]!, m[14]!, target ? target[12]! : 0, target ? target[13]! : 0, target ? target[14]! : 0,
-    camera.left ?? 0, camera.right ?? 0, camera.top ?? 0, camera.bottom ?? 0, camera.near, camera.far, camera.fov ?? 0,
-    shadow.mapSize.x, shadow.mapSize.y);
+  // Written by index (round 27, second pass): emptying with length = 0 dropped the array's store each call.
+  out[0] = m[12]!; out[1] = m[13]!; out[2] = m[14]!;
+  out[3] = target ? target[12]! : 0; out[4] = target ? target[13]! : 0; out[5] = target ? target[14]! : 0;
+  out[6] = camera.left ?? 0; out[7] = camera.right ?? 0; out[8] = camera.top ?? 0; out[9] = camera.bottom ?? 0;
+  out[10] = camera.near; out[11] = camera.far; out[12] = camera.fov ?? 0; out[13] = shadow.mapSize.x; out[14] = shadow.mapSize.y;
+  out.length = 15;
   return out;
 }
 

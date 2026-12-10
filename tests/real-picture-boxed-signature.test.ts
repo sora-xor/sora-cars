@@ -97,3 +97,25 @@ test('second pass: the real pass judges its static map by the boxed signature', 
   assert.ok(pass.includes('const signature = boxedSignature(census.staticCasters, scene, light);'));
   assert.ok(!pass.includes('staticCasterSignature('));
 });
+
+test('second pass: the frame key and the published lamps keep their arrays (written by index, no store dropped)', async () => {
+  const { shadowFrameKey } = await import('../src/game/three/real/shadows');
+  const { publishRealFrame, realFrame } = await import('../src/game/three/real/frame');
+  const s = street(), key: number[] = [];
+  shadowFrameKey(s.light, key);
+  assert.equal(key.length, 15);
+  key.push(99);
+  assert.deepEqual(shadowFrameKey(s.light, key), shadowFrameKey(s.light), 'the same key, its length set');
+  const lens = (x: number) => ({ lens: new THREE.Vector3(x, 0, 0) });
+  const values = { camera: null, view: 'chase' as const, time: 0, cars: [], playerSlot: 0, rain: 0, wetness: 0, night: 1, reset: false };
+  publishRealFrame(values, [lens(1), lens(2), lens(3)], new THREE.Color(1, 1, 1), 2);
+  const list = realFrame.lamps;
+  publishRealFrame(values, [lens(4)], new THREE.Color(1, 1, 1), 2);
+  assert.equal(realFrame.lamps, list);
+  assert.deepEqual(realFrame.lamps.map(l => l.position.x), [4]);
+  const source = readFileSync(new URL('../src/game/three/real/shadows.ts', import.meta.url), 'utf8')
+    + readFileSync(new URL('../src/game/three/real/frame.ts', import.meta.url), 'utf8');
+  const key0 = source.indexOf('export function shadowFrameKey'), pub = source.indexOf('export function publishRealFrame');
+  assert.ok(!/out\.length = 0/.test(source.slice(key0, source.indexOf('\n}\n', key0))), 'the frame key is not emptied');
+  assert.ok(!/lamps\.length = 0/.test(source.slice(pub, source.indexOf('\n}\n', pub))), 'the lamps are not emptied');
+});
