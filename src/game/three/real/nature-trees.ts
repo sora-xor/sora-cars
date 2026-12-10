@@ -414,7 +414,7 @@ function mapleCell(variant: number, at: V3, radial: number, height01: number): C
 }
 
 /** One tree at one level of detail: bark and leaves, in the template frame (y up, base at 0, about 12 m tall). */
-export function buildStreetTree(species: TreeKind, seed: number, level: 0 | 1 | 2, variant = 0): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
+export function buildStreetTree(species: TreeKind, seed: number, level: 0 | 1 | 2, variant = 0, cardShare = 1): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
   if (species === 'sugi') return buildSugi(seed, level);
   if (species === 'pine') return buildPine(seed, level);
   const shape = SHAPES[species], detail = DETAIL[level]!, random = seeded(seed * 7919 + 17), bark = new Streams(), leaves = new Streams();
@@ -484,8 +484,9 @@ export function buildStreetTree(species: TreeKind, seed: number, level: 0 | 1 | 
   }
   // Leaf cards on the twigs: a card at each twig and a share spread around it, kept inside the crown's ellipsoid.
   const share = level && shape.coarse ? shape.coarse[(level - 1) * 2]! : detail.cards;
-  const scale = level && shape.coarse ? shape.coarse[(level - 1) * 2 + 1]! : detail.cardScale;
-  const total = Math.max(14, Math.round(shape.cards * share)), cells = LEAF_CELLS[species];
+  // `cardShare` (the forest's close maples, round 27): that share of the cards, each larger by its square root's inverse.
+  const scale = (level && shape.coarse ? shape.coarse[(level - 1) * 2 + 1]! : detail.cardScale) / Math.sqrt(cardShare);
+  const total = Math.max(14, Math.round(shape.cards * share * cardShare)), cells = LEAF_CELLS[species];
   const shade = new THREE.Color(), facing = v3(), volume = v3(), c = v3();
   for (let k = 0; k < total; k++) {
     const twig = twigs[Math.floor(random() * twigs.length)]!;
@@ -1554,11 +1555,11 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.2126, 
 export const STREET_TREE_LOD = [0, 30, 75] as const;
 const templates = new Map<string, { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry }>();
 const KIND_SEED: Record<TreeKind, number> = { ginkgo: 0, keyaki: 1, plane: 2, cherry: 3, oak: 4, beech: 5, maple: 6, sugi: 7, sakura: 8, pine: 9 };
-function template(species: TreeKind, variant: number, level: 0 | 1 | 2) {
+function template(species: TreeKind, variant: number, level: 0 | 1 | 2, thin = 1) {
   variant %= treeVariants(species);
-  const key = `${species}:${variant}:${level}`;
+  const key = `${species}:${variant}:${level}:${thin}`;
   let t = templates.get(key);
-  if (!t) templates.set(key, t = buildStreetTree(species, 101 + variant * 37 + KIND_SEED[species] * 1009, level, variant));
+  if (!t) templates.set(key, t = buildStreetTree(species, 101 + variant * 37 + KIND_SEED[species] * 1009, level, variant, thin));
   return t;
 }
 
@@ -1672,9 +1673,13 @@ export function realForestKind(station: number, side: number, autumn: boolean): 
  * close, near, far; maple close, near, far (autumn's broadleaf). Copies, so the forest's instanced attributes stay off
  * the shared templates.
  */
+/** The share of a maple's cards its forest-mass close level keeps. */
+export const FOREST_CLOSE_THIN = .5;
 export function realForestTemplates(): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry; materials: NatureMaterials }[] {
   return (['oak', 'sugi', 'maple'] as const).flatMap(kind => ([0, 1, 2] as const).map(level => {
-    const t = template(kind, 0, level);
+    // Round 27 pass 2: the close forest maples (within 35 m, hundreds of them on Irohazaka's slopes) take half the street
+    // maple's cards, each larger (the same cover): the fuller crowns had made the maples 2.2M triangles there.
+    const t = template(kind, 0, level, kind === 'maple' && level === 0 ? FOREST_CLOSE_THIN : 1);
     // Each kind's own atlas (round 27: the sugi's tufts are on the conifer atlas).
     const materials = natureMaterials(ATLAS_OF[kind]);
     return { bark: t.bark.clone(), leaves: t.leaves.clone(), materials: kind === 'sugi' ? materials : { ...materials, foliage: natureForestFoliage(ATLAS_OF[kind]) } };

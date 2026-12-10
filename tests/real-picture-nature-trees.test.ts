@@ -357,3 +357,13 @@ test('trees: the sugi pays its way (round 27 pass 2): a lighter middle level, an
   // Within 14 m the core's cutoff rises (gone at 6 m); the shadow program keeps it.
   assert.match((shader as unknown as { fragmentShader: string }).fragmentShader, /natureCut = mix\(1\.01, natureCut, smoothstep\(6\., 14\., length\(vViewPosition\)\)\)/);
 });
+
+test('trees: the forest\'s close maples carry half the street maple\'s cards, larger, for the same cover (round 27 pass 2)', () => {
+  const street = buildStreetTree('maple', 7, 0).leaves, forest = realForestTemplates()[6]!.leaves;
+  const cards = (g: THREE.BufferGeometry) => g.index!.count / 6;
+  assert.ok(cards(forest) < cards(street) * .6, `${cards(forest)} against ${cards(street)} cards`);
+  // The same crown: its leaves reach as far.
+  street.computeBoundingBox(); forest.computeBoundingBox();
+  const width = (g: THREE.BufferGeometry) => g.boundingBox!.max.x - g.boundingBox!.min.x;
+  assert.ok(Math.abs(width(forest) - width(street)) < width(street) * .2);
+});
