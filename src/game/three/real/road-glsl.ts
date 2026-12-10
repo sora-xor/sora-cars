@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { pavingUniforms } from '../paving-joints';
+import { bandGlsl as b, WATER_BANDS as W } from './ground-detail';
 
 /**
  * The real picture's wet ground (round 26, ROAD): the GLSL shared by the ground materials and by PIPELINE's
@@ -415,15 +416,15 @@ vec2 soraRealPocketsRay(vec2 xz, float footprint, vec2 travel) {
  * take the pockets' tilts.
  */
 vec2 soraRealWaterSlope(vec3 rings, vec3 pockets, vec2 xz, float footprint, float gloss) {
-  if (gloss < .45) return vec2(0.);
-  float pooled = smoothstep(.97, .975, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
-  float soaked = smoothstep(.895, .905, gloss) * (1. - pooled);
+  if (gloss < ${b(W.filmFrom)}) return vec2(0.);
+  float pooled = smoothstep(${b(W.pooledFrom)}, ${b(W.pooledFull)}, gloss), film = smoothstep(${b(W.filmFrom)}, ${b(W.filmFull)}, gloss) * (1. - pooled);
+  float soaked = smoothstep(${b(W.soakedFrom)}, ${b(W.soakedFull)}, gloss) * (1. - pooled);
   return rings.xy * (pooled + .35 * film + .5 * soaked) + (film > 0. ? soraRealUndulationSlope(xz, footprint) * film : vec2(0.))
     + pockets.xy * soaked;
 }
 
 vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss) {
-  return soraRealWaterSlope(rings, gloss > .895 && gloss < .975 ? vec3(soraRealPocketsRay(xz, footprint, soraRGTravel()), 0.) : vec3(0.), xz, footprint, gloss);
+  return soraRealWaterSlope(rings, gloss > ${b(W.soakedFrom)} && gloss < ${b(W.pooledFull)} ? vec3(soraRealPocketsRay(xz, footprint, soraRGTravel()), 0.) : vec3(0.), xz, footprint, gloss);
 }
 
 /**
@@ -432,7 +433,7 @@ vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss) {
  * texel its mirror direction lands on; standing water and thinner films keep their own roughness.
  */
 float soraRealGroundMissRoughness(float gloss) {
-  return soraRealMissRough * smoothstep(.895, .905, gloss) * (1. - smoothstep(.97, .975, gloss));
+  return soraRealMissRough * smoothstep(${b(W.soakedFrom)}, ${b(W.soakedFull)}, gloss) * (1. - smoothstep(${b(W.pooledFrom)}, ${b(W.pooledFull)}, gloss));
 }
 
 /** PIPELINE's form: the slope at a world position, its footprint (metres per pixel) and the gloss read back. */
@@ -441,16 +442,4 @@ vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) {
   return soraRealWaterSlope(gloss > .55 ? soraRealRipples(world.xz, footprint) : vec3(0.), world.xz, footprint, gloss);
 }
 
-/**
- * The older two-argument form (real/ground-detail.ts's contract), kept until PIPELINE's pass calls the three-argument
- * form with the gloss it reads: without the gloss it can only estimate the standing water from the basin field, which
- * is not the material's mask (the material adds wheel tracks, the gutter and the crown).
- */
-vec2 soraRealGroundSlope(vec3 world, float footprint) {
-  float level = soraRealWaterLevel();
-  // The material's low-ground score without its wheel tracks and gutter (their average share).
-  float pooled = smoothstep(level, level + .035, .62 * soraRealBasin(world.xz, footprint) + .08);
-  float film = smoothstep(.28, .7, soraRealWet);
-  return soraRealGroundSlope(world, footprint, mix(mix(.2, .8, film), .95, pooled));
-}
 `;

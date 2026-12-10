@@ -131,7 +131,10 @@ test('the shared reflection GLSL exposes the slope PIPELINE bends its rays by', 
   // Registered with PIPELINE's reflection pass (two-argument form) when the road's options are first used.
   realRoadOptions();
   assert.equal(realGroundSlope().glsl, REAL_GROUND_GLSL);
-  assert.ok(/vec2 soraRealGroundSlope\(vec3 world, float footprint\) \{/.test(REAL_GROUND_GLSL));
+  // Review (round 27): the two-argument form guessed gloss .95, inside the soaked band, for any standing water; gone,
+  // so no caller can take its guess for the material's gloss (PIPELINE calls the three-argument form).
+  assert.ok(!/vec2 soraRealGroundSlope\(vec3 world, float footprint\)/.test(REAL_GROUND_GLSL));
+  assert.equal(REAL_GROUND_GLSL.split('vec2 soraRealGroundSlope(').length - 1, 1);
   assert.equal(realGroundSlope().uniforms, realGroundUniforms);
 });
 
@@ -352,8 +355,10 @@ test('wet asphalt is near black under its film, the paint far less so; heavy rai
   decorateRealAsphalt(material);
   const shader = program(); material.onBeforeCompile(shader, renderer);
   const f = shader.fragmentShader;
-  assert.ok(f.includes('sAlbedo = mix(sAlbedo * mix(1., soraRealWetAlbedo, sCover) * mix(1., .78, sPool), sPaintColour * mix(1., .84, sCover), sMarked);'));
-  assert.ok(.84 / REAL_ROAD_DEFAULTS.wetAlbedo >= 3, 'wet, the lines stand out at least three times more than dry');
+  // (Round 27, fifth pass: the dry road's lift gives way to wetAlbedo alone under a complete film.)
+  assert.ok(f.includes('sAlbedo = mix(sAlbedo * mix(sDryLift, vec3(soraRealWetAlbedo), sCover) * mix(1., .78, sPool),'));
+  assert.ok(f.includes('sPaintColour * mix(sZone.z > .5 ? soraRealPaintWear : 1., soraRealPaintSoakedBase, sCover), sMarked);'));
+  assert.ok(REAL_ROAD_DEFAULTS.paintSoakedBase / REAL_ROAD_DEFAULTS.wetAlbedo >= 3, 'wet, the lines stand out at least three times more than dry');
   assert.equal(shader.uniforms.soraRealWetAlbedo.value, REAL_ROAD_DEFAULTS.wetAlbedo);
 
   // Dense small rings in heavy rain: 8 cm cells, six in ten firing, nine frames each, 1.4-2.5 cm, behind the same keeps.

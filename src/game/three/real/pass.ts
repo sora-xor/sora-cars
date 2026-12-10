@@ -6,7 +6,7 @@ import { aoReprojection, holdRealAo, realAoMap, realAoUniforms } from './ao';
 import { colourTarget, Fullscreen, fullscreenMaterial } from './fullscreen';
 import { SceneCensus } from './scene-census';
 import { realSsrOn } from './gloss';
-import { realGroundSlope, realSoakedTail, setRealGroundRung } from './ground-detail';
+import { realGroundSlope, realSoakedTail, setRealGroundRung, updateRealSoakedTail } from './ground-detail';
 import { REAL_LATE_LAYER } from './late';
 import { createFrameTimer } from './frame-timer';
 import { createBoxedSignature, createStaticShadowCache, isStaticCaster, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, staticShadowFrames } from './shadows';
@@ -736,6 +736,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     }
     reflectComposeUniforms.reflections!.value = ssr ? pipelineOptions.ssr : 0;
     reflectComposeUniforms.stretch!.value = pipelineOptions.stretch;
+    updateRealSoakedTail(pipelineOptions.stretch > 0);
     reflectComposeUniforms.maxDistance!.value = pipelineOptions.ssrDistance;
     reflectComposeUniforms.debugView!.value = Math.round(THREE.MathUtils.clamp(pipelineOptions.debug, 0, 5));
     reflectComposeUniforms.aoDebugScale!.value = 1 / Math.max(1e-3, realLight().exposure * pipelineOptions.exposure);

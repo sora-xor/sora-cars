@@ -244,8 +244,8 @@ test('by day the kerb strip is dusty and its edge line dusted over, the wheel tr
   assert.ok(f.includes('float sEdgeLine = soraRealBand(sAcross, .945 * sHalf - .075, .945 * sHalf + .075, sFx) * (1. - .5 * sDust * sDry0);'));
   // The dust is computed before the paint reads it.
   assert.ok(f.indexOf('float sDust =') < f.indexOf('float sEdgeLine ='));
-  // Polished tracks: smoother and paler than round 26's (-.1 roughness, +7% albedo).
-  assert.ok(f.includes('float sDry = .6 + .32 * sScanRough - .18 * sRut;') && f.includes('(1. + .14 * sRut * (1. - sCover))'));
+  // Polished tracks: smoother and paler than round 26's (-.1 roughness; fifth pass +15% albedo, so they show by day).
+  assert.ok(f.includes('float sDry = .6 + .32 * sScanRough - .18 * sRut;') && f.includes('(1. + .3 * sRut * (1. - sCover))'));
 });
 
 test('on a soaked road a lamp goes through the lamp-wide lobe alone: GGX is not computed and then thrown away', async () => {
@@ -298,7 +298,7 @@ test('second pass: the soaked road carries a sheen of the street through its rou
   assert.ok(at > 0, 'the sheen reads the environment at the rough share\'s roughness');
   // After the pipeline's gloss rule took the mirror's share of the environment away, so the sheen is not removed with it.
   assert.ok(f.indexOf('reflectedLight.indirectSpecular *= 1.0 - soraRealGloss * soraRealSsrOn;') < at);
-  assert.ok(f.includes('soraRealSheenShare = max(sCover * sSoaked, sPool);'));
+  assert.ok(f.includes('soraRealSheenShare = max(sCover * sSoaked, sPool) * mix(1., soraRealPaintSheen, sPainted);'));
   assert.ok(realRoadOptions().sheen > 0 && realRoadOptions().sheenRough > .1);
 });
 
@@ -366,9 +366,18 @@ test('third pass: a soaked film draws each light down the road as a long column;
   assert.ok(compose.includes('/ (1.0 + dot(rt, vec3(0.2126, 0.7152, 0.0722)) / soakedTail.y)'));
   assert.ok(compose.includes('fragColor = vec4(colour, 1.0 - carShare);'));
   assert.ok(reflectFragment(realGroundSlope().glsl).includes('environment(worldPosition, toWorld * ray, max(roughness, soraRealGroundMissRoughness(gloss)))'));
-  // The road's options drive the composite's uniform.
+  // The road's options set the columns; the composite draws them only while the pass redraws the stretch pyramid
+  // (review: with \`stretch\` 0 its longest level is an old frame's, a frozen column).
+  const { updateRealSoakedTail } = await import('../src/game/three/real/ground-detail');
   realRoadOptions();
+  updateRealSoakedTail(true);
   assert.equal(realSoakedTail.value.x, realRoadOptions().soakedTail);
+  updateRealSoakedTail(false);
+  assert.equal(realSoakedTail.value.x, 0, 'no pyramid, no column');
+  assert.equal(realSoakedTail.value.y, realRoadOptions().soakedTailCap);
+  updateRealSoakedTail(true);
+  const pass = readFileSync(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
+  assert.ok(pass.includes('updateRealSoakedTail(pipelineOptions.stretch > 0);'), 'the pass reports whether it drew the pyramid');
   // The miss rule on the GPU: the soaked band only (decoded through the slope helper's byte encoding, offset by .1).
   const [soaked, standing, film] = await slopes([{ gloss: .93, travel: [0, 0], along: 0 }, { gloss: .99, travel: [0, 0], along: 0 },
     { gloss: .8, travel: [0, 0], along: 0 }], 'vec2(soraRealGroundMissRoughness(caseGloss) - .1, 0.)');
@@ -386,4 +395,92 @@ test('third pass: the reflection rays take one octave of pockets (the nearest), 
   // The pockets still break a soaked film's ray slope into tilts (the 4-argument form is the rays' and the covers').
   const [soaked, flat] = await slopes([{ gloss: .93, travel: [0, 0], along: 0 }, { gloss: .93, travel: [0, 0], along: 0, pockets: 0 }]);
   assert.ok(rms(diff(soaked!.x, flat!.x)) > .02);
+});
+
+test('review: the water bands are one set of numbers, behaving as the shaders do (CPU mirrors, GPU parity)', { timeout: 90_000 }, async () => {
+  const { WATER_BANDS, pooledShare, soakedShare, missRoughness, soakedColumn } = await import('../src/game/three/real/ground-detail');
+  const { reflectComposeFragment } = await import('../src/game/three/real/pipeline-glsl');
+  const { REAL_GROUND_GLSL } = await import('../src/game/three/real/road-glsl');
+  const { realRoadOptions } = await import('../src/game/three/real/road');
+  // Behaviour: the soaked band (pockets, columns, the miss rule) holds the soaked asphalt (.9-.97) and nothing else:
+  // not a damp film, not NATURE's calm water (.88), not standing water; standing water from .975.
+  for (const g of [.5, .8, .88, .89, .98, 1]) assert.equal(soakedShare(g), 0, `no pockets at gloss ${g}`);
+  for (const g of [.905, .93, .95, .965]) assert.equal(soakedShare(g), 1, `pockets at gloss ${g}`);
+  assert.equal(pooledShare(.96), 0); assert.equal(pooledShare(.975), 1);
+  // The soaked pavements (gloss .89) stay a hair under the band, so they pay for no pockets.
+  assert.ok(WATER_BANDS.soakedFrom > .89);
+  // The columns are softly capped: however bright the reflected light, a column adds under gain x ceiling.
+  const { soakedTail, soakedTailCap } = realRoadOptions();
+  for (const lum of [.1, 1, 10, 1000]) assert.ok(soakedColumn(.93, lum, soakedTail, soakedTailCap) < soakedTail * soakedTailCap);
+  assert.ok(soakedColumn(.93, .05, soakedTail, soakedTailCap) > .9 * soakedTail * .05, 'a dim reflection passes almost whole');
+  assert.equal(soakedColumn(.99, 10, soakedTail, soakedTailCap), 0, 'standing water draws no column');
+  // Parity: the shaders are built from these numbers (the composite's band reads them) ...
+  const compose = reflectComposeFragment('', 3);
+  assert.ok(compose.includes(`smoothstep(${WATER_BANDS.soakedFrom}, ${WATER_BANDS.soakedFull}, gloss) * (1.0 - smoothstep(${WATER_BANDS.pooledFrom}, ${WATER_BANDS.pooledFull}, gloss))`));
+  assert.ok(!REAL_GROUND_GLSL.includes('.895') || REAL_GROUND_GLSL.includes(String(WATER_BANDS.soakedFrom)));
+  // ... and the GPU's miss rule agrees with the CPU mirror across the band edges (decoded through the slope helper).
+  const glosses = [.85, .9, .91, .95, .972, .99];
+  const got = await slopes(glosses.map(gloss => ({ gloss, travel: [0, 0] as [number, number], along: 0 })), 'vec2(soraRealGroundMissRoughness(caseGloss) - .1, 0.)');
+  glosses.forEach((g, i) => assert.ok(Math.abs(got[i]!.x[0]! + .1 - missRoughness(g, realRoadOptions().missRough)) < .01, `gloss ${g}: ${got[i]!.x[0]! + .1}`));
+});
+
+test('fifth pass: dry asphalt is aged mid grey (.10-.18), the mountain roads paler, their paint worn; a soaked road is unchanged', async () => {
+  // The scan's mean linear albedo, measured from public/assets/materials/asphalt_02/color.jpg (luminance .114).
+  const { REAL_ROAD_DEFAULTS } = await import('../src/game/three/real/road');
+  const SCAN = .114, o = REAL_ROAD_DEFAULTS;
+  const town = SCAN * o.albedo * o.dryLift, mountain = town * o.mountainAge;
+  assert.ok(town >= .12 && town <= .16, `town asphalt ${town.toFixed(3)}`);
+  assert.ok(mountain > town && mountain <= .18, `old mountain asphalt ${mountain.toFixed(3)}`);
+  // Paint against the asphalt in the same light: fresh .62 in town, worn on the mountain; neither glares at 6:1 as before.
+  assert.ok(.62 / town < 5 && .62 * o.paintWear / mountain < 4 && o.paintWear < 1);
+  // Under a complete film the albedo is wetAlbedo alone, as before the lift (the soaked road and the night hero keep it).
+  assert.equal(o.wetAlbedo, .21);
+});
+
+test('fifth pass: by day the paint\'s glow falls, the low sun bounces warm onto the road and the scan\'s occlusion eases; at night and soaked, none of it', async () => {
+  const { decorateRealAsphalt, updateRealGround, REAL_ROAD_DEFAULTS } = await import('../src/game/three/real/road');
+  const { useRealLight, realLight } = await import('../src/game/three/real/frame');
+  const { decorateRoadFinish } = await import('../src/game/three/road-finish');
+  const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+  decorateRoadFinish(material).setEnabled(false);
+  decorateRealAsphalt(material);
+  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+    uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  const u = shader.uniforms, o = REAL_ROAD_DEFAULTS, previous = realLight();
+  // The occlusion share reaches three's own chunk (scaled there, restored after it).
+  const f = shader.fragmentShader, define = f.indexOf('#define aoMapIntensity (aoMapIntensity * soraRealAoShare)');
+  assert.ok(define > 0 && define < f.indexOf('#include <aomap_fragment>') && f.indexOf('#undef aoMapIntensity') > f.indexOf('#include <aomap_fragment>'));
+  const sun = new THREE.Color(1, .7, .4);
+  try {
+    useRealLight({ ...previous, night: 0, key: { colour: sun, intensity: 3 } } as typeof previous);
+    updateRealGround(0, 0, 0);
+    assert.ok(Math.abs(u.soraRealPaintGlow!.value - o.paintGlow * o.dayGlow) < 1e-9, 'day: the glow floor falls');
+    const bounce = u.soraRealBounce!.value as THREE.Vector3;
+    assert.ok(Math.abs(bounce.x - 3 * o.bounce) < 1e-9 && Math.abs(bounce.z - .4 * 3 * o.bounce) < 1e-9 && bounce.x > bounce.z, 'day: warm bounce');
+    assert.ok(Math.abs(u.soraRealAoShare!.value - o.dryAo) < 1e-9, 'day, dry: the scan\'s occlusion eased');
+    updateRealGround(1, 0, 0);
+    assert.equal(u.soraRealAoShare!.value, 1, 'soaked: all of it');
+    useRealLight({ ...previous, night: 1, key: { colour: sun, intensity: 3 } } as typeof previous);
+    updateRealGround(1, 0, 0);
+    assert.equal(u.soraRealPaintGlow!.value, o.paintGlow, 'night: the glow floor whole');
+    assert.equal(bounce.length(), 0, 'night: no bounce');
+    // No light published (night unknown): as before the pass.
+    useRealLight(previous);
+    updateRealGround(0, 0, 0);
+    assert.equal(u.soraRealPaintGlow!.value, o.paintGlow);
+    assert.equal(bounce.length(), 0);
+  } finally { useRealLight(previous); updateRealGround(0, 0, 0); }
+});
+
+test('fifth pass: soaked paint stays legible: a thin rough film over its full albedo, none of the road\'s sheen, out of the pockets\' band', async () => {
+  const { REAL_ROAD_DEFAULTS: o } = await import('../src/game/three/real/road');
+  const { soakedShare } = await import('../src/game/three/real/ground-detail');
+  // Rougher than the asphalt's mirror (.1 before): the paint reads the sky's average, not the road's mirror image.
+  assert.ok(o.paintSoakedRough >= .3, `soaked paint roughness ${o.paintSoakedRough}`);
+  assert.equal(soakedShare(1 - o.paintSoakedRough), 0, 'no pockets or columns on the paint itself');
+  // Its albedo under the film whole, and none of the sheen that lifted road and lettering alike.
+  assert.ok(o.paintSoakedBase >= .95 && o.paintSheen === 0);
+  const f = await asphaltFragment();
+  assert.ok(f.includes('soraRealPeriodPaint > .5 ? soraRealPaintSoakedRough : .3'));
 });

@@ -201,7 +201,7 @@ Sheets (BEFORE | AFTER | TARGET) under `output/r27/road/` (`item1/`, `item3/`, `
     page's font, `drawRealWords`) are the green channel of the facet texture (now RG). Lettering wears in the wheel
     tracks and flakes with the asphalt; 45% of it shows an older coat beside it; 57 m stretches are repainted.
     Soaked paint drops to roughness .1 (gloss .9) and joins the film lobe, so the pockets and long columns run over it.
-    At .075 a white sky washed the yellow out (`p4/crop-wetpaint-gloss.png`).
+    At .075 a white sky washed the yellow out (`p4/crop-wetpaint-gloss.png`). Fifth pass: .35, see below.
   - `real/road-furniture.ts`: one static, shadow-casting mesh per course (vertex colours and a per-course canvas
     atlas, the last course's disposed). It holds bus-stop poles with timetable boards, delineators on the rail posts
     (orange on the right one way), chevron boards round the outside of mountain bends, curve mirrors at hairpins where
@@ -211,6 +211,34 @@ Sheets (BEFORE | AFTER | TARGET) under `output/r27/road/` (`item1/`, `item3/`, `
   - Pipe rails: static shadow casters (`markStaticCaster`). The world refills their window only every 100 m
     (`begin(course, key)`), so the cached static map takes them.
   - Tests: `tests/real-picture-road-marks.test.ts`.
+- Fifth pass (dry road by day, soaked paint, review fixes); sheets in `output/r27/road/p5/`:
+  - Why the road was black: the scan's mean linear albedo is .114 (`asphalt_02/color.jpg`), times `albedo` .82 gives
+    .093 (.08 in the oiled lane centres), under aged asphalt's .10-.18. On top of that the scan's own aoMap (mean .72)
+    took 30% off the fill light on a flat road that PIPELINE's occlusion already shades. At irohazaka:0:0.3 the road is
+    mostly fill-lit: LIGHT's `fill` x2 lifted it 1.8x, `environment` x2 1.2x, SSAO off nothing.
+  - Now: `dryLift` 1.4 (about .13 in town, slightly warmer, 1.03/1/.95), `mountainAge` 1.12 on the zone row's mountain
+    stretches (about .15), all of it given way to `wetAlbedo` under a film, so a soaked road keeps its albedo. The
+    mountain paint is worn (`paintWear` .86, .53 albedo). The scan's AO is at `dryAo` .45 of itself on a dry road (all
+    of it at the wetness of a soaked road). It is done with a `#define aoMapIntensity` around three's chunk, undefined
+    after it, so no list of materials is kept. The paint's sky-glow floor drops to `dayGlow` .15 by day (LIGHT's
+    `night` share; with no light published it stays whole). A warm bounce, `bounce` .08 of the key's irradiance by day,
+    is added to the indirect diffuse (before the occlusion). The wheel tracks are +30% paler (+14% before).
+  - Frames, linear luminance (sRGB). Irohazaka 0:0.3: road .049 (61) became .133 (100), shade .027 (46) became .109
+    (92), the line .70 became .67. Nara 0:0.5: .09 became .15. Tokyo 1:0.3 dry: .11 became .19, shade .049 became
+    .093. The paint-to-road albedo ratio was 6.7:1 and is now 4.7:1 in town and 3.6:1 on the mountain. The night hero
+    (soaked) is unchanged: road mean 82.3 against 82.8 sRGB, frame 78.0 against 78.2.
+  - Soaked paint: `paintSoakedRough` .35 (a thin film over the bead surface; it was a .1 mirror like the road's),
+    `paintSoakedBase` 1 (albedo whole under the film; it was .84), `paintSheen` 0 (none of the road's sheen, which lifted
+    road and lettering alike). At tokyo:1:0.3425 in rain the bus-stop box and the lane lines read again
+    (`p5/crop-bus-wet.png`). The paint's diffuse barely counts there: 3x its albedo moved a numeral +4 sRGB, because
+    the reflected sky outshines LIGHT's diffuse fill about 30 to 1. The lamp-wide lobe still runs over the paint.
+  - Review fixes: the composite draws the soaked columns only while the pass redraws the stretch pyramid
+    (`updateRealSoakedTail`; with `stretch` 0 the longest level was an old frame's). The two-argument
+    `soraRealGroundSlope` (it guessed gloss .95, inside the soaked band) is gone. The water bands are one set of numbers
+    (`WATER_BANDS` in `ground-detail.ts`, read by road-glsl.ts and the composite), with CPU mirrors (`soakedShare`,
+    `pooledShare`, `missRoughness`, `soakedColumn`) tested against the GPU's miss rule.
+  - Tried and not kept (not plainly better at aizu:0:0.118 and kyoto:0:0.148 in rain, or on a drying road): wet tactile
+    blocks, the kerb's wet lip, water running to and standing at the grates.
 - Debug: `debugGloss` 2 the water bands (red pockets, green standing water, blue tops), 3 lamps' specular, 4 environment
   specular, 5 lamps' diffuse, 6 the slope.
 - Tests: `tests/real-picture-road-r27.test.ts` (GPU runs of the pockets and the rings through REAL_GROUND_GLSL in
@@ -242,7 +270,9 @@ of a 60 Hz frame; 0 ignores the travel, the A/B's before); `wetAlbedo` (.21), `d
 skips the second facet fetch) and `ridges` (3: a ring's ridge against a glinting top; 1 barely showed, 6 read as
 glitter). Round 27: `pockets` (1), `pocketTail` (4), `lampMirror` (6), `filmLobe` (1, 0-1), `sheen` (2), `sheenRough`
 (.3), `sheenCap` (.05), `soakedTail` (2), `soakedTailCap` (.5), `missRough` (.15), `oneWay` (1), `periodPaint` (1: the
-fourth pass's paint, furniture and dry-road detail; 0 the BEFORE); `debugGloss` 2-6 (above).
+fourth pass's paint, furniture and dry-road detail; 0 the BEFORE); `debugGloss` 2-6 (above). Fifth pass: `dryLift`
+(1.4), `mountainAge` (1.12), `paintWear` (.86), `dryAo` (.45), `dayGlow` (.15), `bounce` (.08), `paintSoakedBase` (1),
+`paintSheen` (0), `paintSoakedRough` (.35); the BEFORE is 1, 1, 1, 1, 1, 0, .84, 1, .1.
 
 ## Contracts
 
@@ -262,7 +292,7 @@ fourth pass's paint, furniture and dry-road detail; 0 the BEFORE); `debugGloss` 
   read (round 27: standing water gloss > .97: rings; film .45-.97: the aggregate's grain, the fine band, the slow wander
   and rings at .35, plus, soaked (gloss .9-.97), the pockets and rings at .5 more; NATURE's calm water .88 takes no
   pockets; under .45, e.g. rails: none): that is the material's
-  own slope. The 2-arg form (a basin-only estimate, not the material's mask) stays until the pass switches.
+  own slope. The pass calls it; the 2-arg form is gone (round 27 review). The bands are `WATER_BANDS`.
 - NATURE's water uses `soraRealRipples` (rings: density ramps in from zero rain, the `ripples` option scales height).
 - `realGroundUniforms.soraRealTravel` is the paving joints' own `soraPavingTravel` uniform object (per 30 Hz tick, set
   by world.ts each frame); every program that shares the ground uniforms (the materials, PIPELINE's reflection pass,
