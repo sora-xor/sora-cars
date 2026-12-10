@@ -108,6 +108,11 @@ export const natureOptions = realOptions('nature', {
   /** Leaves (not petals): the share of the photographs' colour kept, the rest going to its grey (1: as photographed). */
   leafColour: .78,
   /**
+   * Round 27: the autumn maples' share of their photographs' colour (the mountain atlas's maple cells; `leafColour` for
+   * the rest). At .78 Irohazaka's crimson and orange maples read dusty rose against the target's deep reds.
+   */
+  mapleColour: 1,
+  /**
    * By day the crown shades its own inside and far side from the sun: the sun's light on a leaf falls with the depth of
    * crown between it and the sun (0: evenly lit cards, 1: full self-shading).
    */
@@ -146,7 +151,8 @@ class Streams {
 }
 
 /** A tapered tube along a polyline (bark UVs: u round the circumference, v metres along it / 1.6). */
-function tube(s: Streams, points: readonly V3[], radii: readonly number[], sides: number, tint: readonly [number, number, number], shade: number): void {
+function tube(s: Streams, points: readonly V3[], radii: readonly number[], sides: number, tint: readonly [number, number, number], shade: number,
+  fibre?: { around: number; along: number }): void {
   const frames: { t: V3; n: V3; b: V3 }[] = [];
   let reference = Math.abs(points[1]!.clone().sub(points[0]!).normalize().y) < .9 ? v3(0, 1, 0) : v3(1, 0, 0);
   for (let i = 0; i < points.length; i++) {
@@ -161,13 +167,15 @@ function tube(s: Streams, points: readonly V3[], radii: readonly number[], sides
     if (i) along += points[i]!.distanceTo(points[i - 1]!);
     const r = radii[i]!, { n, b } = frames[i]!;
     // Around the circumference: enough bark repeats that a 30 cm trunk shows its furrows at their real size.
-    const around = Math.max(1, Math.round(r * TAU / .5));
+    // `fibre` (a sugi's bark, peeling in long vertical strips): a fixed count of repeats round it, stretched along it,
+    // so the strips run unbroken up the trunk as it tapers.
+    const around = fibre ? fibre.around : Math.max(1, Math.round(r * TAU / .5));
     for (let k = 0; k <= sides; k++) {
       const a = k / sides * TAU;
       normal.copy(n).multiplyScalar(Math.cos(a)).addScaledVector(b, Math.sin(a));
       p.copy(points[i]!).addScaledVector(normal, r);
       s.position.push(p.x, p.y, p.z); s.normal.push(normal.x, normal.y, normal.z);
-      s.uv.push(k / sides * around, along / 1.6);
+      s.uv.push(k / sides * around, along / (fibre ? fibre.along : 1.6));
       // Darker toward the foot (the ground's and the crown's shade).
       const foot = .62 + .38 * Math.min(1, Math.max(0, points[i]!.y / 3));
       s.color.push(tint[0] * shade * foot, tint[1] * shade * foot, tint[2] * shade * foot);
@@ -206,13 +214,30 @@ function halfCell(row: number, column: number): Cell {
 }
 /**
  * The foliage atlases: Tokyo's street species and shrubs; the mountain forests' species and verge plants; the spring
- * cherry's blossom (Somei-Yoshino clusters).
+ * cherry's blossom (Somei-Yoshino clusters); round 27's conifers (sugi tufts composited from the mountain atlas's sugi
+ * sprays, and procedural black pine brushes: scripts/build-r27-nature-conifer.mjs).
  */
-export type NatureAtlas = 'street' | 'mountain' | 'blossom';
-/** Texels across each atlas (cells of 512 in all three). */
-const ATLAS_SIZE: Record<NatureAtlas, number> = { street: 2048, mountain: 2048, blossom: 1024 };
-/** Every tree kind: the street species, the mountain forests' broadleaves and sugi, and the cherry in blossom. */
-export type TreeKind = StreetSpecies | 'oak' | 'beech' | 'maple' | 'sugi' | 'sakura';
+export type NatureAtlas = 'street' | 'mountain' | 'blossom' | 'conifer';
+/** Texels across each atlas (cells of 512 in all four). */
+const ATLAS_SIZE: Record<NatureAtlas, number> = { street: 2048, mountain: 2048, blossom: 1024, conifer: 2048 };
+/** Where each atlas's files are (round 26's three, round 27's conifers). */
+const ATLAS_DIR: Record<NatureAtlas, string> = { street: 'r26', mountain: 'r26', blossom: 'r26', conifer: 'r27' };
+/**
+ * The conifer atlas (round 27): sugi tufts (row 0), wide sugi tiers (row 1, cells 0-1), the sugi spire (1, 2), a dense sugi
+ * patch opaque edge to edge (1, 3: the crown's core); black pine pads from the side (row 2), pine brushes end-on (3, 0-1)
+ * and a dense pine patch (3, 2).
+ */
+export const CONIFER = {
+  tufts: [0, 1, 2, 3].map(c => atlasCell(0, c)),
+  tiers: [0, 1].map(c => atlasCell(1, c)),
+  spire: atlasCell(1, 2),
+  sugiPatch: atlasCell(1, 3),
+  pads: [0, 1, 2, 3].map(c => atlasCell(2, c)),
+  brushes: [0, 1].map(c => atlasCell(3, c)),
+  pinePatch: atlasCell(3, 2),
+} as const;
+/** Every tree kind: the street species, the mountain forests' broadleaves and sugi, the cherry in blossom, the castle pines. */
+export type TreeKind = StreetSpecies | 'oak' | 'beech' | 'maple' | 'sugi' | 'sakura' | 'pine';
 const LEAF_CELLS: Record<TreeKind | 'shrub', readonly Cell[]> = {
   ginkgo: [0, 1, 2, 3].map(c => atlasCell(0, c)),
   keyaki: [0, 1, 2, 3].map(c => atlasCell(1, c)),
@@ -226,9 +251,13 @@ const LEAF_CELLS: Record<TreeKind | 'shrub', readonly Cell[]> = {
   oak: [2, 3].map(c => atlasCell(2, c)),
   // blossom-leaves: a dense mass, a spray along its twig, a looser cluster with more twig, a cluster with bronze leaves.
   sakura: [halfCell(0, 0), halfCell(0, 1), halfCell(1, 0), halfCell(1, 1)],
+  // conifer-leaves (round 27): the black pine's needle pads.
+  pine: CONIFER.pads,
 };
 const ATLAS_OF: Record<TreeKind, NatureAtlas> = { ginkgo: 'street', keyaki: 'street', plane: 'street', cherry: 'street',
-  oak: 'mountain', beech: 'mountain', maple: 'mountain', sugi: 'mountain', sakura: 'blossom' };
+  oak: 'mountain', beech: 'mountain', maple: 'mountain', sugi: 'conifer', sakura: 'blossom', pine: 'conifer' };
+/** The atlas a kind's leaves are cut from (its foliage material: `natureMaterials(natureAtlasOf(kind))`). */
+export const natureAtlasOf = (kind: TreeKind): NatureAtlas => ATLAS_OF[kind];
 /** Verge plants of the mountain atlas (row 3): kumazasa, fern, susuki leaves, mixed weeds. */
 export const VERGE_CELLS: readonly Cell[] = [0, 1, 2, 3].map(c => atlasCell(3, c));
 
@@ -254,6 +283,28 @@ function card(s: Streams, c: V3, facing: V3, volume: V3, size: number, turn: num
   const corners: [number, number, number, number][] = [[-1, -1, u0, v0], [1, -1, u1, v0], [1, 1, u1, v1], [-1, 1, u0, v1]];
   for (const [x, y, u, v] of corners) {
     p.copy(c).addScaledVector(a, x).addScaledVector(b, y);
+    s.position.push(p.x, p.y, p.z); s.normal.push(n.x, n.y, n.z); s.uv.push(u, v);
+    s.color.push(shade.r, shade.g, shade.b); s.crown.push(crown.x, crown.y, crown.z, crownRadius);
+  }
+  s.index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+}
+
+/**
+ * A card of a tuft (round 27, the conifers): as `card`, but each corner's lighting normal bends away from the tuft's
+ * heart (`heart`), over the crown's outward `volume`, so a tuft shades as a rounded mass (its top lit, its underside and
+ * its far flank in its own shade) rather than as one flat plane.
+ */
+function tuftCard(s: Streams, c: V3, facing: V3, volume: V3, size: number, turn: number, uv: Cell, shade: THREE.Color,
+  crown: V3, crownRadius: number, heart: V3, round = .6): void {
+  const helper = Math.abs(facing.y) < .95 ? v3(0, 1, 0) : v3(1, 0, 0);
+  const across = v3().crossVectors(helper, facing).normalize(), up = v3().crossVectors(facing, across);
+  const a = across.clone().multiplyScalar(Math.cos(turn)).addScaledVector(up, Math.sin(turn)).multiplyScalar(size);
+  const b = up.clone().multiplyScalar(Math.cos(turn)).addScaledVector(across, -Math.sin(turn)).multiplyScalar(size);
+  const [u0, v0, u1, v1] = uv as [number, number, number, number], base = s.count, p = v3(), n = v3();
+  const corners: [number, number, number, number][] = [[-1, -1, u0, v0], [1, -1, u1, v0], [1, 1, u1, v1], [-1, 1, u0, v1]];
+  for (const [x, y, u, v] of corners) {
+    p.copy(c).addScaledVector(a, x).addScaledVector(b, y);
+    n.copy(p).sub(heart).multiplyScalar(round / size).addScaledVector(volume, 1).addScaledVector(facing, .15).normalize();
     s.position.push(p.x, p.y, p.z); s.normal.push(n.x, n.y, n.z); s.uv.push(u, v);
     s.color.push(shade.r, shade.g, shade.b); s.crown.push(crown.x, crown.y, crown.z, crownRadius);
   }
@@ -292,7 +343,7 @@ interface SpeciesShape {
    */
   readonly coarse?: readonly [number, number, number, number];
 }
-const SHAPES: Record<Exclude<TreeKind, 'sugi'>, SpeciesShape> = {
+const SHAPES: Record<Exclude<TreeKind, 'sugi' | 'pine'>, SpeciesShape> = {
   ginkgo: { fork: 2.6, leader: true, limbs: [12, 15], angle: [.85, 1.15], trunkRadius: .3, crown: [7.2, 3.1, 4.8], cards: 300, cardSize: [.62, .9], bark: [.9, .88, .85], leaves: [.95, 1, .9] },
   keyaki: { fork: 2.9, leader: false, limbs: [6, 8], angle: [.32, .6], trunkRadius: .34, crown: [8, 4.4, 3.8], cards: 340, cardSize: [.72, 1.05], bark: [1, 1, 1], leaves: [.95, 1, .92] },
   plane: { fork: 3.2, leader: false, limbs: [4, 6], angle: [.55, .8], trunkRadius: .36, crown: [7.8, 4.3, 3.9], cards: 300, cardSize: [.75, 1.1], bark: [1.12, 1.08, .98], leaves: [1, 1, .92] },
@@ -342,6 +393,7 @@ function mapleCell(variant: number, at: V3, radial: number, height01: number): C
 /** One tree at one level of detail: bark and leaves, in the template frame (y up, base at 0, about 12 m tall). */
 export function buildStreetTree(species: TreeKind, seed: number, level: 0 | 1 | 2, variant = 0): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
   if (species === 'sugi') return buildSugi(seed, level);
+  if (species === 'pine') return buildPine(seed, level);
   const shape = SHAPES[species], detail = DETAIL[level]!, random = seeded(seed * 7919 + 17), bark = new Streams(), leaves = new Streams();
   // Every level grows the same tree: the structure (and the random numbers it takes) is always the nearest level's, the
   // coarser levels draw fewer orders of wood with fewer segments and a subset of its cards (larger), so nothing jumps
@@ -446,104 +498,271 @@ export function buildStreetTree(species: TreeKind, seed: number, level: 0 | 1 | 
 }
 
 /**
- * A sugi (Cryptomeria) about 20 m tall, as forest-mass.ts's: a straight russet trunk and, from a third of its height,
- * whorls of short branches each hung with drooping spray cards facing out, the crown narrowing to a spire. About 190
- * cards at the nearest level.
+ * The sugi's crown outline: its radius (template metres) a share `t` of the way up from the crown's foot (0) to its top
+ * (1), for a crown `widest` metres at its widest. A narrow cone, a little convex, widest a sixth of the way up (the lowest
+ * branches are shaded and die back), to a point.
+ */
+export function sugiCrownRadius(t: number, widest: number): number {
+  const u = THREE.MathUtils.clamp(t, 0, 1);
+  return widest * Math.pow(1 - u, .82) * (.7 + .3 * THREE.MathUtils.smoothstep(u, 0, .17)) + .22 * (1 - u);
+}
+
+/** The sugi's level-of-detail ladder: tuft card size over the nearest level's, every n-th branch kept, its tufts. */
+const SUGI_DETAIL = [{ size: 1, every: 1, inner: true, top: true }, { size: 1.22, every: 1, inner: false, top: false },
+  { size: 1.6, every: 2, inner: false, top: false }] as const;
+/** A sugi tuft's colour over the photographs' (the sprays shot in flat light read a lighter, yellower green). */
+const SUGI_TONE = [.8, .9, .84] as const;
+
+/**
+ * A sugi (Cryptomeria japonica) about 20 m tall (round 27; critique 3: the round 26 tree read by day as a bare pole hung
+ * with strips). A straight, buttressed trunk of red-brown bark in long vertical fibres, a few dead stubs below the crown,
+ * and from about a third of its height a narrow conical crown of branches set spirally round the trunk (the golden angle,
+ * one every 25 cm), the low ones drooping and the high ones rising. Every branch ends in a tuft of foliage (the conifer
+ * atlas's composited sprays: a dense rounded mound whose lower edge breaks into hanging tips) drawn as a cross of two
+ * upright cards turned either side of the branch, so a tuft on the crown's edge reads from any side; the nearest level adds
+ * a tuft halfway along the longer branches and a tier card over each tip seen from below. Inside, an opaque core of dense
+ * needles (the atlas's patch) stands in for the crown's depth, so the sky shows only between the outer tufts, never through
+ * the middle. Each tuft lights against its own height's slice of the crown (an ellipsoid round the trunk at that height),
+ * so the sun's side and the far side of a narrow cone read, not those of one sphere round the whole crown.
+ *
+ * The levels draw the same branches (the same random numbers): the middle level only the tip tufts, a fifth larger, the far
+ * level every second branch's at 1.6 times, the core the same at all three, so a tree does not change shape between levels.
  */
 function buildSugi(seed: number, level: 0 | 1 | 2): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
-  const random = seeded(seed * 4243 + 5), detail = DETAIL[level]!, bark = new Streams(), leaves = new Streams(), height = 20;
-  const tint = [1.05, .78, .62] as const, cells = LEAF_CELLS.sugi;
-  const trunk = [v3(0, -.5, 0), v3(0, height * .35, 0), v3((random() - .5) * .2, height * .7, (random() - .5) * .2), v3(0, height * .99, 0)];
-  tube(bark, trunk, [.46, .34, .2, .04], detail.sides[0]!, tint, 1);
-  const crownBase = height * (.3 + random() * .06), crownCentre = v3(0, (crownBase + height) / 2, 0), crownRadius = (height - crownBase) / 2;
-  // Every level takes the same random numbers (the nearest level's whorls); the coarser ones draw every second or third
-  // whorl, fewer branches in each and one larger spray per branch, so nothing jumps when a tree changes level.
-  const keepWhorl = [1, 2, 3][level]!, perWhorl = [5, 4, 3][level]!;
-  const shade = new THREE.Color(), facing = v3(), volume = v3(), c = v3();
-  for (let y = crownBase, whorl = 0; y < height * .97; y += .75 * (.85 + random() * .3), whorl++) {
-    const t = (y - crownBase) / (height - crownBase), radius = 2.6 * Math.pow(1 - t, .9) + .35, spin = random() * TAU;
-    for (let k = 0; k < 5; k++) {
-      const yaw = spin + k / 5 * TAU + (random() - .5) * .5, out = v3(Math.cos(yaw), 0, Math.sin(yaw));
-      const sprays = [0, 1].map(() => ({ turn: (random() - .5) * 1.4, lift: .15 + random() * .25, size: random() * .2, spin: (random() - .5) * .5, cell: random() }));
-      if (whorl % keepWhorl || k >= perWhorl) continue;
-      const tip = v3(out.x * radius, y - radius * .18, out.z * radius);
-      if (level === 0) tube(bark, [v3(0, y, 0), tip], [.05 + .06 * (1 - t), .015], 3, tint, .9);
-      for (let n = 0; n < (level === 0 ? 2 : 1); n++) {
-        const spray = sprays[n]!, along = level === 0 ? .45 + n * .45 : .7;
-        c.set(out.x * radius * along, y - radius * .2 * along - .35 * detail.cardScale, out.z * radius * along);
-        volume.set(out.x, .35, out.z).normalize();
-        facing.copy(out).applyAxisAngle(v3(0, 1, 0), spray.turn).setY(spray.lift).normalize();
-        const ao = (.42 + .45 * along) * (.75 + .25 * t);
-        shade.setRGB(ao, ao, ao);
-        const size = (.55 + radius * .16 + spray.size) * detail.cardScale;
-        card(leaves, c, facing, volume, size, spray.spin, cells[Math.floor(spray.cell * cells.length)]!, shade, crownCentre, packCrown(crownRadius));
-      }
+  const random = seeded(seed * 4243 + 5), detail = SUGI_DETAIL[level]!, bark = new Streams(), leaves = new Streams(), height = 20;
+  const tint = [1, .72, .58] as const, up = v3(0, 1, 0);
+  const crownBase = height * (.3 + random() * .06), span = height * .975 - crownBase, widest = 2.4 + random() * .45;
+  // The trunk: buttressed at the foot, straight, with a slight sweep; bark in long fibres.
+  const sweepX = (random() - .5) * .3, sweepZ = (random() - .5) * .3;
+  const trunkAt = (y: number, out = v3()) => out.set(sweepX * Math.sin(Math.PI * y / height), y, sweepZ * Math.sin(Math.PI * y / height));
+  const trunkRadius = (y: number) => .4 * Math.pow(Math.max(0, 1 - y / height), .9) + .2 * Math.exp(-Math.max(0, y) / .55) + .015;
+  const heights = level === 0 ? [-.5, 0, .4, 1, 2, 3.5, crownBase, crownBase + span * .3, crownBase + span * .6, crownBase + span * .85, height * .985]
+    : level === 1 ? [-.5, .4, 1.6, crownBase, crownBase + span * .5, height * .985] : [-.5, 1, crownBase + span * .3, height * .985];
+  tube(bark, heights.map(y => trunkAt(y)), heights.map(trunkRadius), DETAIL[level]!.sides[0]!, tint, 1, { around: 3, along: 4.2 });
+  // Dead branch stubs below the crown (a forest sugi self-prunes its shaded lower branches).
+  const stubs = Array.from({ length: 6 }, () => [random(), random(), random()] as const);
+  if (level === 0) for (const [a, b, c] of stubs) {
+    const y = 2.6 + a * (crownBase - 3.2), yaw = b * TAU, from = trunkAt(y), length = .25 + c * .45;
+    tube(bark, [from, from.clone().add(v3(Math.cos(yaw) * length, -length * .25, Math.sin(yaw) * length))], [.035, .012], 3, [.62, .56, .52], .8);
+  }
+  const branches = Math.round(span / .25);
+  const facing = v3(), volume = v3(), centre = v3(), shade = new THREE.Color(), out = v3(), dir = v3(), base = v3(), tip = v3(), mid = v3(), crown = v3();
+  /** A tuft: two upright cards turned either side of the branch, and (`top`) a tier card over it, tips outward. */
+  const tuft = (at: V3, size: number, ao: number, cell: Cell, turn: number, spin: number, slice: number, top: boolean, tier: Cell) => {
+    crown.set(0, at.y, 0);
+    const packed = packCrown(slice, slice * 2);
+    volume.copy(out).addScaledVector(up, .35).normalize();
+    shade.setRGB(SUGI_TONE[0] * ao, SUGI_TONE[1] * ao, SUGI_TONE[2] * ao);
+    for (const side of [-1, 1]) {
+      facing.copy(out).applyAxisAngle(up, side * (.85 + turn)).normalize();
+      // The mound's heart at the branch's end: its hanging tips fall below it. The two cards stand a little apart (each
+      // off the tuft's axis along its own face and round it), so their crossing never shows as a straight line.
+      centre.copy(at).addScaledVector(up, -size * (.22 + .06 * side)).addScaledVector(facing, size * .16 * side)
+        .addScaledVector(out, size * .1 * side);
+      tuftCard(leaves, centre, facing, volume, size, spin * side, cell, shade, crown, packed, at);
     }
+    if (top) {
+      facing.copy(out).multiplyScalar(Math.sin(.5)).addScaledVector(up, Math.cos(.5)).normalize();
+      tuftCard(leaves, at, facing, volume, size * 1.05, Math.PI + spin, tier, shade, crown, packed, centre.copy(at).addScaledVector(up, -size * .4));
+    }
+  };
+  for (let i = 0; i < branches; i++) {
+    // Every level takes every branch's random numbers, so the coarser ones keep the nearest level's branches.
+    const r = Array.from({ length: 9 }, () => random());
+    const t = (i + .3 + .4 * r[0]!) / branches, y = crownBase + t * span, yaw = i * 2.399963 + (r[1]! - .5) * .5;
+    const radius = sugiCrownRadius(t, widest), length = radius * (.8 + .32 * r[2]!);
+    // Low branches droop, high ones rise toward the spire.
+    const elevation = THREE.MathUtils.lerp(-.3, .45, t) + (r[3]! - .5) * .22;
+    out.set(Math.cos(yaw), 0, Math.sin(yaw));
+    dir.copy(out).multiplyScalar(Math.cos(elevation)).addScaledVector(up, Math.sin(elevation));
+    trunkAt(y, base);
+    tip.copy(base).addScaledVector(dir, length).addScaledVector(up, -length * .1);
+    mid.copy(base).addScaledVector(dir, length * .55).addScaledVector(up, length * .01);
+    if (i % detail.every) continue;
+    if (level === 0) tube(bark, [base.clone(), mid.clone(), tip.clone()], [.022 + .06 * (1 - t), .022, .01], 3, tint, .85);
+    const slice = radius * 1.12 + .25, exposure = .9 + .1 * t;
+    const size = Math.max(.45, .62 + .5 * length / widest) * detail.size;
+    tuft(tip, size, exposure * (.88 + .24 * r[4]!), CONIFER.tufts[Math.floor(r[5]! * 4)]!, (r[6]! - .5) * .5, (r[7]! - .5) * .3, slice,
+      detail.top && t < .8, CONIFER.tiers[Math.floor(r[8]! * 2)]!);
+    if (detail.inner && length > .8)
+      tuft(mid, size * .78, exposure * .66, CONIFER.tufts[Math.floor(r[8]! * 4)]!, (r[5]! - .5) * .5, (r[4]! - .5) * .3, slice, false, CONIFER.tiers[0]!);
   }
-  // The spire.
-  for (let k = 0; k < 3; k++) {
-    const yaw = k / 3 * TAU;
-    c.set(Math.cos(yaw) * .2, height * .95, Math.sin(yaw) * .2);
-    volume.set(Math.cos(yaw), .8, Math.sin(yaw)).normalize();
-    card(leaves, c, v3(Math.cos(yaw), .2, Math.sin(yaw)).normalize(), volume, .7 * detail.cardScale, 0, cells[k % 4]!, shade.setRGB(.95, .95, .95), crownCentre, packCrown(crownRadius));
+  // The spire: the leader's upright top tuft, two crossed cards.
+  const spire = .78 * Math.min(detail.size, 1.25);
+  out.set(1, 0, 0);
+  for (const turn of [0, Math.PI / 2]) {
+    facing.set(Math.cos(turn), 0, Math.sin(turn));
+    crown.set(0, height * .93, 0);
+    shade.setRGB(SUGI_TONE[0] * .95, SUGI_TONE[1] * .95, SUGI_TONE[2] * .95);
+    card(leaves, trunkAt(height * .985 - spire * .78, centre), facing, volume.set(facing.x, .6, facing.z).normalize(), spire, 0, CONIFER.spire, shade, crown, packCrown(.8, 1.6));
   }
-  // An opaque core inside the whorls (critique 2 C5): the sprays are a thin shell, through whose gaps the sky showed in
-  // the middle of the crown; the core is the crown's own dark depth there, as a sugi's dense inner foliage is. Well inside
-  // the inner sprays (a third of the whorls' reach), from a fifth of the way up the crown (its lowest whorls stay open)
-  // to the spire's foot. Last in the index, so the sprays in front of it are drawn first.
+  // The core, last in the index (the tufts in front of it are drawn first).
   const coreFrom = leaves.index.length;
-  crownCore(leaves, seeded(seed * 131 + 7), level, crownBase + .2 * (height - crownBase), height * .86, y => {
-    const t = (y - crownBase) / (height - crownBase);
-    return (2.6 * Math.pow(1 - t, .9) + .35) * .34;
-  }, crownCentre, packCrown(crownRadius));
+  sugiCore(leaves, seeded(seed * 131 + 7), level, crownBase + .14 * span, crownBase + .9 * span, crownBase, span, widest);
   const geometry = leaves.geometry(true);
   geometry.userData.coreFrom = coreFrom;
   return { bark: bark.geometry(false), leaves: geometry };
 }
 
+/** A triangle wave in [0, 1] of period 2 (0 at 0, 1 at 1): mirrored repeats of a texture window, seamless at every turn. */
+const tri = (x: number) => 1 - Math.abs((((x % 2) + 2) % 2) - 1);
+
 /**
- * Where a crown's core samples the mountain atlas: a texel window, 13 texels square, of a sugi spray's densest needles
- * (alpha 1 throughout at full resolution; mean sRGB 75, 91, 55), so the core passes the leaves' alpha test as a solid.
+ * A sugi crown's core: a closed spindle at .64 of the crown's radius from `from` to `to` (template metres), drawn in to a
+ * point at both ends, its surface stepped in skirts (each 90 cm tier widest at its hem) and jittered in radius, height,
+ * normal and shade, so it lights as a broken mass of needles; textured with the conifer atlas's dense sugi patch (nine
+ * tenths covered, mirrored round and up the spindle; the closed spindle's far wall shows through its gaps) in the crown's
+ * inner shade. 280 triangles at the nearest level, 128 and 72 at the others; the same outline at all three.
  */
-const CORE_UV = [.5569, .9119] as const;
-/**
- * A crown's opaque core: a closed spindle of `rings` rings from `from` to `to` (template metres), its radius at a height
- * given by `radius`, drawn in to a point at both ends (no flat underside shows below the lowest sprays), in the leaf
- * geometry with a patch of dense needles for its colour (the patch's texels spread over each face), dark (the crown's
- * inside, under the inner sprays' shade). Each vertex's radius, height, normal and shade jitter, so the leaves' material
- * lights it as a broken mass of needles, never a smooth solid. About 150 triangles at the nearest level, 50 and 30 at the
- * others. Its index range starts at the leaf geometry's `userData.coreFrom` (a perf toggle hides it by draw range).
- */
-function crownCore(s: Streams, random: () => number, level: 0 | 1 | 2, from: number, to: number, radius: (y: number) => number,
-  crown: V3, crownRadius: number): void {
-  const rings = [8, 5, 4][level]!, sides = [9, 6, 5][level]!, base = s.count, n = v3();
-  const vertex = (x: number, y: number, z: number, nx: number, ny: number, nz: number, shade: number) => {
+function sugiCore(s: Streams, random: () => number, level: 0 | 1 | 2, from: number, to: number, crownBase: number, span: number, widest: number): void {
+  const rings = [14, 8, 6][level]!, sides = [10, 8, 6][level]!, start = s.count, n = v3();
+  const [u0, v0, u1, v1] = CONIFER.sugiPatch;
+  const vertex = (x: number, y: number, z: number, nx: number, ny: number, nz: number, shade: number, fu: number, fv: number, slice: number) => {
     s.position.push(x, y, z);
-    // A needle mass's normal: outward, turned at random.
-    n.set(nx + (random() - .5) * 1.1, ny + (random() - .5) * 1.1, nz + (random() - .5) * 1.1).normalize(); s.normal.push(n.x, n.y, n.z);
-    s.uv.push(CORE_UV[0] + (random() - .5) * .0055, CORE_UV[1] + (random() - .5) * .0055);
-    const own = shade * (.8 + .4 * random());
-    s.color.push(own, own, own); s.crown.push(crown.x, crown.y, crown.z, crownRadius);
+    n.set(nx + (random() - .5) * 1.1, ny + (random() - .5) * .9, nz + (random() - .5) * 1.1).normalize(); s.normal.push(n.x, n.y, n.z);
+    s.uv.push(u0 + (.06 + .88 * fu) * (u1 - u0), v0 + (.06 + .88 * fv) * (v1 - v0));
+    const own = shade * (.82 + .36 * random());
+    s.color.push(SUGI_TONE[0] * own, SUGI_TONE[1] * own, SUGI_TONE[2] * own); s.crown.push(0, y, 0, packCrown(slice, slice * 2));
   };
   for (let i = 0; i < rings; i++) {
-    const t = i / (rings - 1), y = from + (to - from) * t, twist = random() * TAU, shade = .36 + .12 * t;
-    // Drawn in toward both ends: a spindle, not a cone on a flat base.
-    const r = radius(y) * Math.pow(Math.sin(Math.PI * (.1 + .8 * t)), .6);
+    const k = i / (rings - 1), y = from + (to - from) * k, t = (y - crownBase) / span, twist = (random() - .5) * .25;
+    // Skirts: each tier widest at its hem (the tufts hang over the next tier down).
+    const skirt = .86 + .14 * (1 - ((y - from) / .9 % 1));
+    const r = .64 * sugiCrownRadius(t, widest) * Math.pow(Math.sin(Math.PI * (.08 + .84 * k)), .55) * skirt, slice = sugiCrownRadius(t, widest) * 1.12 + .25;
     for (let j = 0; j < sides; j++) {
-      const a = twist + j / sides * TAU, rr = r * (.75 + .5 * random());
-      vertex(Math.cos(a) * rr, y + (random() - .5) * .4, Math.sin(a) * rr, Math.cos(a), .3, Math.sin(a), shade);
+      const a = twist + j / sides * TAU, rr = r * (.8 + .4 * random());
+      // The patch mirrored once a face round the spindle and every 1.4 m up it (sides are even: seamless).
+      vertex(Math.cos(a) * rr, y + (random() - .5) * .35, Math.sin(a) * rr, Math.cos(a), .3, Math.sin(a), .3 + .14 * t, tri(j), tri((y - from) / 1.4), slice);
     }
   }
-  const bottom = s.count; vertex(0, from - .6, 0, 0, -1, 0, .36);
-  const top = s.count; vertex(0, to + .5, 0, 0, 1, 0, .48);
+  const bottom = s.count; vertex(0, from - .7, 0, 0, -1, 0, .3, .5, 0, 1);
+  const top = s.count; vertex(0, to + .6, 0, 0, 1, 0, .5, .5, tri((to + .6 - from) / 1.4), .6);
   for (let i = 0; i < rings - 1; i++) for (let j = 0; j < sides; j++) {
-    const a = base + i * sides + j, b = base + i * sides + (j + 1) % sides, c = a + sides, d = b + sides;
+    const a = start + i * sides + j, b = start + i * sides + (j + 1) % sides, c = a + sides, d = b + sides;
     s.index.push(a, b, d, a, d, c);
   }
   for (let j = 0; j < sides; j++) {
-    s.index.push(bottom, base + (j + 1) % sides, base + j);
-    s.index.push(top, base + (rings - 1) * sides + j, base + (rings - 1) * sides + (j + 1) % sides);
+    s.index.push(bottom, start + (j + 1) % sides, start + j);
+    s.index.push(top, start + (rings - 1) * sides + j, start + (rings - 1) * sides + (j + 1) % sides);
   }
+}
+
+/** The black pine's level-of-detail ladder: rim cards per pad, card size over the nearest level's, top brushes, core sides. */
+const PINE_DETAIL = [{ rim: 6, size: 1, brushes: 3, sides: 8, rings: 4 }, { rim: 4, size: 1.18, brushes: 1, sides: 6, rings: 3 },
+  { rim: 3, size: 1.3, brushes: 1, sides: 6, rings: 2 }] as const;
+/** A black pine's needles over the procedural pads' colour (a deep blue-green). */
+const PINE_TONE = [.8, .88, .82] as const;
+
+/**
+ * A Japanese black pine (黒松) about 9 m tall (round 27), the castle moats' pines of Tsuruga-jō, Nijō-jō and the palace
+ * (flora.ts plants them on the walls; the painted pine was a crooked pole with a few flat card clusters): a crooked trunk
+ * of dark plated bark leaning out over the water (along +x, as the painted pine's) and turning up at its top, seven to
+ * nine limbs from its upper part reaching out nearly level, each ending in a flat cloud pad of needles, the longer ones a
+ * second pad along them, and a domed pad at the top. A pad (`pinePad`) is a flattened closed lens of the conifer atlas's
+ * dense pine patch (its solid mass, dark below), end-on needle brushes lying over its top and needle-pad cards standing
+ * round its rim, each pad lit as its own flat ellipsoid; so the tiers read as the solid, flat-topped clouds of a pruned
+ * pine from the road, with sky between them. The levels draw the same limbs and pads (the same random numbers), with
+ * fewer, larger rim cards and one brush, so a pine does not change its outline between levels.
+ */
+function buildPine(seed: number, level: 0 | 1 | 2): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry } {
+  const random = seeded(seed * 5651 + 3), detail = PINE_DETAIL[level]!, bark = new Streams(), leaves = new Streams();
+  const tint = [.6, .56, .55] as const, up = v3(0, 1, 0);
+  const leanYaw = (random() - .5) * .6, lean = v3(Math.cos(leanYaw), 0, Math.sin(leanYaw));
+  // The trunk: four crooked rises leaning out, the lean easing toward the top (the crown turns up to the light).
+  const knots = [v3(0, -.3, 0)];
+  for (const [s, out] of [.55, .8, .65, .3].entries()) {
+    const kink = v3((random() - .5) * .7, 0, (random() - .5) * .7);
+    knots.push(knots[s]!.clone().add(v3(0, 1.95 + random() * .45, 0)).addScaledVector(lean, out + random() * .25).add(kink));
+  }
+  const curve = new THREE.CatmullRomCurve3(knots), samples = [12, 6, 4][level]!, top = knots.at(-1)!;
+  const trunk = curve.getPoints(samples);
+  const trunkRadius = (t: number, y: number) => .3 * Math.pow(1 - t, .75) + .07 + .12 * Math.exp(-Math.max(0, y) / .45);
+  tube(bark, trunk, trunk.map((p, i) => trunkRadius(i / samples, p.y)), DETAIL[level]!.sides[0]!, tint, .9);
+  const pads: { at: V3; radius: number; out: V3; flat: number }[] = [{ at: top.clone().add(v3(0, .35, 0)), radius: 1.3 + random() * .35, out: lean.clone(), flat: .6 }];
+  const limbs = 7 + Math.floor(random() * 3);
+  for (let i = 0; i < limbs; i++) {
+    const r = Array.from({ length: 8 }, () => random());
+    const t = .3 + .6 * (i + r[0]!) / limbs, from = curve.getPoint(t);
+    const yaw = leanYaw + i * 2.399963 + (r[1]! - .5) * .6, elevation = (r[2]! - .5) * .3 - .04;
+    const out = v3(Math.cos(yaw), 0, Math.sin(yaw));
+    const length = (1.5 + r[3]! * 1.9) * (1.12 - .55 * t);
+    const dir = out.clone().multiplyScalar(Math.cos(elevation)).addScaledVector(up, Math.sin(elevation));
+    // The limb dips a little and turns up toward its pad (a pruned pine's branches hold their pads level).
+    // The nearest level's limb at every level (its pad stays put); the middle level draws it in two segments.
+    const limb = limbPoints(from, dir, length, v3(out.x * .7, .7, out.z * .7).normalize(), .3, 3, seeded(seed * 31 + i * 7), .3);
+    const points = level ? [limb[0]!, limb[2]!, limb[3]!] : limb;
+    if (level < 2) tube(bark, points, points.map((_, k) => (.11 - .05 * t) * (1 - .6 * k / (points.length - 1))), level ? 3 : 5, tint, .8);
+    const end = limb.at(-1)!;
+    pads.push({ at: end.clone().add(v3(0, .22, 0)), radius: 1.05 + r[4]! * .55 + .35 * (1 - t), out, flat: .46 });
+    if (length > 2.2 && r[5]! < .75) {
+      const side = v3(-out.z, 0, out.x).multiplyScalar((r[6]! - .5) * 1.1);
+      pads.push({ at: from.clone().lerp(end, .52).add(side).add(v3(0, .28, 0)), radius: (.75 + r[7]! * .35) * (1.1 - .4 * t), out, flat: .48 });
+    }
+  }
+  for (const [n, pad] of pads.entries()) pinePad(leaves, seeded(seed * 977 + n * 13), level, detail, pad.at, pad.radius, pad.out, pad.flat, up);
+  return { bark: bark.geometry(false), leaves: leaves.geometry(true) };
+}
+
+/**
+ * One cloud pad of a black pine (`radius` across, `flat` its height over its width): a closed lens of the dense pine
+ * patch (a little smaller than the pad, its underside flatter and darker), end-on needle brushes over its top and pad
+ * cards round its rim facing out; every card lit against the pad's own flat ellipsoid. Draws the same random numbers at
+ * every level.
+ */
+function pinePad(s: Streams, random: () => number, level: 0 | 1 | 2, detail: typeof PINE_DETAIL[number], at: V3, radius: number, out: V3, flat: number, up: V3): void {
+  const crownPack = packCrown(radius, radius * flat * 1.6), shade = new THREE.Color(), facing = v3(), volume = v3(), c = v3(), heart = at.clone().addScaledVector(up, -radius * .25);
+  const tone = (ao: number) => shade.setRGB(PINE_TONE[0] * ao, PINE_TONE[1] * ao, PINE_TONE[2] * ao);
+  const spin = random() * TAU, own = .9 + random() * .2;
+  // The lens: rings from its underside to its crown, sides even (the patch mirrored once a face round it: seamless).
+  const [u0, v0, u1, v1] = CONIFER.pinePatch, start = s.count, n = v3(), rings = detail.rings, sides = detail.sides;
+  const jitter = Array.from({ length: 4 * 8 }, () => random());
+  const widestRing = Math.max(...Array.from({ length: rings }, (_, i) => Math.cos(-Math.PI / 2 + Math.PI * (i + .5) / rings)));
+  const vertex = (x: number, y: number, z: number, ny: number, ao: number, fu: number, fv: number) => {
+    s.position.push(at.x + x, at.y + y, at.z + z);
+    n.set(x / radius, ny, z / radius).normalize(); s.normal.push(n.x, n.y, n.z);
+    s.uv.push(u0 + (.04 + .92 * fu) * (u1 - u0), v0 + (.04 + .92 * fv) * (v1 - v0));
+    tone(ao * own); s.color.push(shade.r, shade.g, shade.b); s.crown.push(at.x, at.y, at.z, crownPack);
+  };
+  for (let i = 0; i < rings; i++) {
+    const k = (i + .5) / rings, phi = -Math.PI / 2 + Math.PI * k, y = Math.sin(phi) * radius * flat * (phi < 0 ? .55 : .9);
+    // The widest ring at .8 of the pad at every level (whatever its ring count), so the solid mass keeps its width.
+    const ring = Math.cos(phi) / widestRing * radius * .8;
+    for (let j = 0; j < sides; j++) {
+      const a = spin + j / sides * TAU, rr = ring * (.85 + .3 * jitter[(i * 8 + j) % jitter.length]!);
+      vertex(Math.cos(a) * rr, y, Math.sin(a) * rr, Math.sin(phi) * 1.6, .34 + .3 * k, tri(j), tri(k * 2));
+    }
+  }
+  const bottom = s.count; vertex(0, -radius * flat * .55, 0, -1, .3, .5, 0);
+  const crownTop = s.count; vertex(0, radius * flat * .9, 0, 1, .66, .5, 1);
+  for (let i = 0; i < rings - 1; i++) for (let j = 0; j < sides; j++) {
+    const a = start + i * sides + j, b = start + i * sides + (j + 1) % sides;
+    s.index.push(a, b, b + sides, a, b + sides, a + sides);
+  }
+  for (let j = 0; j < sides; j++) {
+    s.index.push(bottom, start + (j + 1) % sides, start + j);
+    s.index.push(crownTop, start + (rings - 1) * sides + j, start + (rings - 1) * sides + (j + 1) % sides);
+  }
+  // End-on brushes lying over the top, tilted a little out (the pad's sunlit crown).
+  const brushes = Array.from({ length: 3 }, () => [random(), random(), random()] as const);
+  for (let b = 0; b < detail.brushes; b++) {
+    const [ra, rb, rc] = brushes[b]!, a = spin + ra * TAU, off = b ? radius * .38 : 0;
+    c.copy(at).add(v3(Math.cos(a) * off, radius * flat * (.62 - .1 * rb), Math.sin(a) * off));
+    facing.copy(out).multiplyScalar(.22).addScaledVector(up, 1).normalize();
+    volume.set(Math.cos(a) * .3, 1, Math.sin(a) * .3).normalize();
+    tuftCard(s, c, facing, volume, radius * (b ? .62 : .82) * detail.size, rc * TAU, CONIFER.brushes[Math.floor(rb * 2)]!, tone((.95 + .1 * rc) * own), at, crownPack, heart, .5);
+  }
+  // Pad cards round the rim, facing out (their needles fan up from the rim's stems).
+  const rim = Array.from({ length: 6 }, () => [random(), random(), random()] as const);
+  for (let k = 0; k < detail.rim; k++) {
+    const [ra, rb, rc] = rim[k]!, a = spin + (k + .3 * ra) / detail.rim * TAU;
+    const radial = v3(Math.cos(a), 0, Math.sin(a));
+    // Larger cards on the coarser levels stand further in, so the pad's outer edge stays where it was.
+    c.copy(at).addScaledVector(radial, radius * (.58 - .8 * (detail.size - 1))).addScaledVector(up, radius * flat * (.3 + .15 * rb));
+    facing.copy(radial).applyAxisAngle(up, (rc - .5) * .5);
+    volume.copy(radial).addScaledVector(up, .45).normalize();
+    tuftCard(s, c, facing, volume, radius * .8 * detail.size, (rb - .5) * .2, CONIFER.pads[Math.floor(rc * 4)]!, tone((.78 + .14 * ra) * own), at, crownPack, heart, .5);
+  }
+  void level;
 }
 
 // ---------------------------------------------------------------- materials
@@ -553,7 +772,7 @@ const BASE = (typeof import.meta !== 'undefined' && (import.meta as { env?: { BA
 export const NATURE_LAMPS = 16;
 /** Coverage-preserving cutoffs of each atlas's mip levels 5-9 (scripts/r26-nature-alpha-levels.mjs at a .5 cutoff). */
 const MIP_CUTOFF: Record<NatureAtlas, readonly number[]> = { street: [.5, .476, .45, .43, .374], mountain: [.482, .468, .42, .346, .331],
-  blossom: [.5, .5, .495, .437, .4] };
+  blossom: [.5, .5, .495, .437, .4], conifer: [.5, .478, .453, .3, .263] };
 
 /** Shared uniforms of every nature material (one object, so a frame's update reaches every program). */
 export const natureUniforms = {
@@ -582,7 +801,7 @@ export const natureUniforms = {
   /** The lamp pools' cone: cos of its edge and of its full-light angle. */
   natureLampCone: { value: new THREE.Vector2(Math.cos(POOL_ANGLE), Math.cos(POOL_ANGLE * (1 - POOL_PENUMBRA))) },
   natureLampProfile: streetLampProfile,
-  natureLeafColour: { value: .78 },
+  natureLeafColour: { value: .78 }, natureMapleColour: { value: 1 },
   natureCrownShade: { value: 1 },
 };
 
@@ -630,6 +849,18 @@ const CARD_EDGE_GLSL = /* glsl */ `
       natureAlpha *= 1. - natureCardEdge * smoothstep(.4, 1., natureEdge + (natureRag - .5) * .45);
     }
     #endif`;
+/**
+ * The conifer atlas's cards in the colour pass (round 27): a card seen edge-on (a tuft's upright card from below, its tier
+ * card from the side) drew as a streak of needles through the tuft. Its cutoff rises to nothing as the card turns
+ * within about 20 degrees of edge-on (the face's own normal, from screen derivatives, taken before any discard), so a
+ * tuft shows only the cards that face the eye. Not the core (the dense patch, row 1 cell 3), which is a closed solid.
+ */
+const EDGE_ON_GLSL = /* glsl */ `
+    if (!(vMapUv.x > .75 && vMapUv.y > .5 && vMapUv.y < .75)) {
+      vec3 natureFace = cross(dFdx(vViewPosition), dFdy(vViewPosition));
+      float natureSee = abs(dot(natureFace, vViewPosition)) * inversesqrt(max(dot(natureFace, natureFace) * dot(vViewPosition, vViewPosition), 1e-12));
+      natureCut = mix(1.01, natureCut, smoothstep(.12, .36, natureSee));
+    }`;
 const alphaGlsl = (atlas: NatureAtlas, defer = false) => /* glsl */ `
   bool natureDrop = false;
   {
@@ -639,7 +870,7 @@ const alphaGlsl = (atlas: NatureAtlas, defer = false) => /* glsl */ `
     float natureLod = log2(max(max(natureMajor * .125, natureMinor), 1e-4));
     float natureCut = natureCutoff;
 ${MIP_CUTOFF[atlas].map((cut, i) => `    natureCut = mix(natureCut, natureCutoff * ${(cut / .5).toFixed(3)}, clamp(natureLod - ${(4 + i).toFixed(1)}, 0., 1.));`).join('\n')}
-    float natureAlpha = diffuseColor.a;${atlas === 'mountain' ? CARD_EDGE_GLSL : ''}
+    float natureAlpha = diffuseColor.a;${atlas === 'mountain' ? CARD_EDGE_GLSL : ''}${atlas === 'conifer' && defer ? EDGE_ON_GLSL : ''}
     natureDrop = natureAlpha < natureCut;
   }
   ${defer ? '' : 'if (natureDrop) discard;'}`;
@@ -652,7 +883,7 @@ uniform float natureBlossomLamp, natureBlossomFill, natureBlossomAlbedo, natureB
 uniform vec4 natureLamps[${NATURE_LAMPS}];
 uniform vec3 natureLampColour;
 uniform vec2 natureFloraLamp, natureLampCone;
-uniform float natureLeafColour, natureCrownShade;
+uniform float natureLeafColour, natureMapleColour, natureCrownShade;
 uniform vec4 natureLampProfile;`;
 
 /**
@@ -800,10 +1031,20 @@ type NatureMaterials = { foliage: THREE.MeshStandardMaterial; bark: THREE.MeshSt
 const shared = new Map<NatureAtlas, NatureMaterials>();
 let barkShared: { bark: THREE.MeshStandardMaterial; barkDepth: THREE.MeshDepthMaterial } | null = null;
 
-function loadTexture(file: string, colour: boolean, repeat: boolean): THREE.Texture {
+/** Atlas images still downloading (round 27: the world waits for them before it warms its shaders and captures the
+ * cars' reflections, which drew the conifer atlas's first sugi untextured on one build and textured on the next). */
+let naturePending = 0;
+/** Whether any of the real picture's tree atlases is still loading. */
+export function realNatureTexturesLoading(): boolean {
+  return naturePending > 0;
+}
+
+function loadTexture(file: string, colour: boolean, repeat: boolean, round = 'r26'): THREE.Texture {
   // Outside a browser (tests) a 1-texel stand-in.
+  const done = () => { naturePending = Math.max(0, naturePending - 1); };
+  if (typeof document !== 'undefined') naturePending++;
   const texture = typeof document === 'undefined' ? new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
-    : new THREE.TextureLoader().load(`${BASE}assets/r26/nature/${file}`);
+    : new THREE.TextureLoader().load(`${BASE}assets/${round}/nature/${file}`, done, undefined, done);
   texture.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   texture.anisotropy = 8;
   if (repeat) texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
@@ -825,13 +1066,15 @@ const WORLD_GLSL = /* glsl */ `
 export function natureMaterials(atlas: NatureAtlas = 'street'): NatureMaterials {
   const cached = shared.get(atlas);
   if (cached) return cached;
-  const leafMap = loadTexture(`${atlas}-leaves-color.webp`, true, false), leafNormal = loadTexture(`${atlas}-leaves-normal.webp`, false, false);
+  const leafMap = loadTexture(`${atlas}-leaves-color.webp`, true, false, ATLAS_DIR[atlas]), leafNormal = loadTexture(`${atlas}-leaves-normal.webp`, false, false, ATLAS_DIR[atlas]);
   const foliage = new THREE.MeshStandardMaterial({ map: leafMap, normalMap: leafNormal, normalScale: new THREE.Vector2(.7, .7), vertexColors: true,
-    alphaTest: .5, side: THREE.DoubleSide, roughness: .62, metalness: 0 });
+    // Round 27: dry leaves and needles are rough (at .62 the sky's sheen on the upturned cards washed Irohazaka's red
+    // maples to pale pink); wet ones take their film below (natureWet). The petals keep theirs.
+    alphaTest: .5, side: THREE.DoubleSide, roughness: atlas === 'blossom' ? .62 : atlas === 'conifer' ? .84 : .88, metalness: 0 });
   foliage.name = `r26-${atlas}-crown`;
   foliage.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, natureUniforms);
-    shader.defines = { ...shader.defines, NATURE_LEAVES: '', ...(atlas === 'blossom' ? { NATURE_PETALS: '' } : {}) };
+    shader.defines = { ...shader.defines, NATURE_LEAVES: '', ...(atlas === 'blossom' ? { NATURE_PETALS: '' } : {}), ...(atlas === 'conifer' ? { NATURE_NEEDLES: '' } : {}), ...(atlas === 'mountain' ? { NATURE_MAPLES: '' } : {}) };
     // The street's bounce light (world-gi.ts): pale petals take its fill as the walls do, so a cherry away from a lamp
     // still reads as dim pale blossom; leaves take the lamp heads' and shop fronts' spill and the night fill.
     shareWorldGiUniforms(shader);
@@ -876,13 +1119,22 @@ ${WORLD_GLSL}
       .replace('#include <normal_fragment_maps>', 'vec4 natureNormalTexel = texture2D(normalMap, vNormalMapUv);\n' + THREE.ShaderChunk.normal_fragment_maps
         .replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;', 'vec3 mapN = natureNormalTexel.xyz * 2.0 - 1.0;') + NATURE_DROP)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);
+#ifdef NATURE_NEEDLES
+  roughnessFactor = mix(roughnessFactor, .5, natureWet * natureWetSheen);
+#else
+  roughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);
+#endif
 #ifdef NATURE_PETALS
   // Yoshino petals are nearly white: the photograph's colour lifted, short of white.
   diffuseColor.rgb = min(diffuseColor.rgb * natureBlossomAlbedo, vec3(.92));
 #else
-  // Leaves in the light of a real day are less saturated than the clusters photographed against white.
-  diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722))), diffuseColor.rgb, natureLeafColour);
+  // Leaves in the light of a real day are less saturated than the clusters photographed against white; the autumn maples
+  // (the mountain atlas's maple row) keep their own share (round 27: deep reds, not dusty rose).
+  float natureKeep = natureLeafColour;
+  #ifdef NATURE_MAPLES
+    if (vMapUv.y > .5 && vMapUv.y < .75) natureKeep = natureMapleColour;
+  #endif
+  diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722))), diffuseColor.rgb, natureKeep);
 #endif`)
       // The sky's and the city glow's light: the crown's inside sees little of it, and at night the crowns stand dark
       // against the sky (natureAmbient), lit where a lamp reaches them.
@@ -964,7 +1216,7 @@ roughnessFactor = mix(roughnessFactor, .3, natureWet * natureWetSheen);
   }
 #include <opaque_fragment>`);
   };
-  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v13`;
+  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v14`;
   // The real picture's gloss channel (PIPELINE's helper): wet leaves are a little glossy, never a mirror.
   decorateRealGloss(foliage, '.12 * natureWet * natureWetSheen');
 
@@ -1199,7 +1451,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.2126, 
 /** LOD switch distances (m from the camera) of the three levels. */
 export const STREET_TREE_LOD = [0, 30, 75] as const;
 const templates = new Map<string, { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry }>();
-const KIND_SEED: Record<TreeKind, number> = { ginkgo: 0, keyaki: 1, plane: 2, cherry: 3, oak: 4, beech: 5, maple: 6, sugi: 7, sakura: 8 };
+const KIND_SEED: Record<TreeKind, number> = { ginkgo: 0, keyaki: 1, plane: 2, cherry: 3, oak: 4, beech: 5, maple: 6, sugi: 7, sakura: 8, pine: 9 };
 function template(species: TreeKind, variant: number, level: 0 | 1 | 2) {
   variant %= treeVariants(species);
   const key = `${species}:${variant}:${level}`;
@@ -1245,8 +1497,8 @@ export function createRealStreetTree(seed: number, species: readonly TreeKind[] 
 /** A tree of the period city's flora in the real picture (flora.ts): its species, template variant, placement and tint. */
 export interface RealFloraTree { species: TreeKind; variant: number; matrix: THREE.Matrix4; colour: THREE.Color }
 /** Template height over the painted plant's (flora.ts): a planting keeps its painted height (maple 6.5 m, its crown's top 6-6.6 m
- * with the small clusters of critique 2; sugi 24 m). */
-export const REAL_FLORA_TREE_SCALE: Partial<Record<TreeKind, number>> = { maple: .9, oak: .52, beech: .52, sugi: 1.18 };
+ * with the small clusters of critique 2; sugi 24 m; the black pine 9 m). */
+export const REAL_FLORA_TREE_SCALE: Partial<Record<TreeKind, number>> = { maple: .9, oak: .52, beech: .52, sugi: 1.18, pine: 1 };
 
 /**
  * The period city's roadside and garden trees (flora.ts's maples and cedars) in the real picture: the street trees'
@@ -1316,10 +1568,11 @@ export function realForestKind(station: number, side: number, autumn: boolean): 
  * close, near, far; maple close, near, far (autumn's broadleaf). Copies, so the forest's instanced attributes stay off
  * the shared templates.
  */
-export function realForestTemplates(): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry }[] {
+export function realForestTemplates(): { bark: THREE.BufferGeometry; leaves: THREE.BufferGeometry; materials: NatureMaterials }[] {
   return (['oak', 'sugi', 'maple'] as const).flatMap(kind => ([0, 1, 2] as const).map(level => {
     const t = template(kind, 0, level);
-    return { bark: t.bark.clone(), leaves: t.leaves.clone() };
+    // Each kind's own atlas (round 27: the sugi's tufts are on the conifer atlas).
+    return { bark: t.bark.clone(), leaves: t.leaves.clone(), materials: natureMaterials(ATLAS_OF[kind]) };
   }));
 }
 
@@ -1463,7 +1716,7 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   barkSpill.value = Math.max(0, o.barkSpill!);
   u.natureSpill.value = Math.max(0, o.spill!); u.natureSpillInside.value = THREE.MathUtils.clamp(o.spillInside!, 0, 1);
   // The plants take the lamps as the road does: LIGHT's candela (or the tuned level's), its pools' cone.
-  u.natureLeafColour.value = THREE.MathUtils.clamp(o.leafColour!, 0, 1.5); u.natureCrownShade.value = THREE.MathUtils.clamp(o.crownShade!, 0, 1);
+  u.natureLeafColour.value = THREE.MathUtils.clamp(o.leafColour!, 0, 1.5); u.natureMapleColour.value = THREE.MathUtils.clamp(o.mapleColour!, 0, 1.5); u.natureCrownShade.value = THREE.MathUtils.clamp(o.crownShade!, 0, 1);
   u.natureFloraLamp.value.set(Math.max(0, level) * NATURE_LAMP_CD * Math.max(0, o.floraLamps!), Math.max(o.lampGain!, 1e-3));
   const cone = (lightValues.lampCone ?? 0) > 0 && !((lightValues.lampFloor ?? 0) > 0) ? THREE.MathUtils.degToRad(Math.min(lightValues.lampCone!, 89)) : 0;
   const angle = cone || POOL_ANGLE, penumbra = cone ? THREE.MathUtils.clamp(lightValues.lampPenumbra ?? POOL_PENUMBRA, 0, 1) : POOL_PENUMBRA;
