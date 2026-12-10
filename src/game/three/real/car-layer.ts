@@ -37,11 +37,13 @@ import { REAL_GRADE_GLSL } from './pipeline-glsl';
 
 export const CARS_DEFAULTS = {
   /**
-   * Art rows on the output's short side; the cell is the nearest whole number of output pixels. 470 (the pixel
-   * picture's density, Codex's measure of the target's car) over 345 (the target's apparent step): at 345 the plate's
-   * serial and the roof emblem fall below legibility (output/r26/cars/notes.md, the grid sheet).
+   * Art rows on the output's short side; the cell is the nearest whole number of output pixels. Round 27 (owner's
+   * decision: compare 470 with 360 against the target): 360, 3 px cells at 1080p and 4 px at 1440p, the same 360 rows at
+   * both, where 470 drew 2 px (540 rows) at 1080p and 3 px (480 rows) at 1440p; no row count between gives another whole
+   * cell at 1080p. Beside the target's car (about 345 rows) the 3 px car reads as its chunky, iconic pixel car; the plate
+   * keeps a legible serial in 3 x 5 figures (LAYER_PIXEL_OPTIONS carPlateSerial 2). Sheets: output/r27/cars/grid.
    */
-  gridRows: 470,
+  gridRows: 360,
   /**
    * Scene samples per cell along each axis, and the cars-only render's MSAA samples. 1 x MSAA 4: 2 x 2 cost 1.7 ms GPU
    * of the layer's 2.1 at tokyo:0:0.95 for cells a 3x crop barely tells apart (cars/perf/v8, shots/v9 ss1).
@@ -518,6 +520,8 @@ export const LAYER_PIXEL_OPTIONS: Partial<PixelArtOptions> = {
   // the cabin's darker cells (carGlassMax .2): at the pixel picture's .32 the darker remap also took the rear glass's
   // SORA banner, emblem and all, to a murky grey; at .2 it keeps its own colours as on the target.
   carGlassFloor: .03, carGlassKeep: .4, carGlassChroma: .01, carGlassMax: .2,
+  // Round 27: plates too small for the full lettering (the chunkier cells) still carry their serial in 3 x 5 figures.
+  carPlateSerial: 2,
   sceneSamples: 4,
 };
 

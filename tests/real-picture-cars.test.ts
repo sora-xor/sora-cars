@@ -20,10 +20,14 @@ test('the layer grid has square whole-pixel cells near the requested rows', () =
     assert.equal(grid.sceneWidth, grid.artWidth * grid.supersample);
     assert.equal(grid.sceneHeight, grid.artHeight * grid.supersample);
   }
-  assert.equal(carLayerGrid(1672, 941).cell, 2, 'the default is Codex\'s measure of the target\'s car, ~1/470 of the frame height');
+  // Round 27 (owner's decision after the 470 / 360 sheets): 360 rows, 3 px cells at 1080p and 4 px at 1440p, the same
+  // 360 rows at both (470 drew 540 rows at 1080p and 480 at 1440p).
+  assert.equal(carLayerGrid(1672, 941).cell, 3, 'the default reads as the target\'s chunky car, ~1/360 of the frame height');
+  assert.equal(carLayerGrid(1920, 1080).cell, 3); assert.equal(carLayerGrid(2560, 1440).cell, 4);
+  assert.equal(carLayerGrid(1920, 1080).artHeight, carLayerGrid(2560, 1440).artHeight, 'one look at 1080p and 1440p');
   assert.equal(carLayerGrid(NaN, Infinity).cell, 1, 'non-finite sizes fall back to one pixel');
   assert.equal(carLayerGrid(1920, 1080, 345, 9).supersample, 4, 'the supersample is capped');
-  assert.equal(CARS_DEFAULTS.gridRows, 470);
+  assert.equal(CARS_DEFAULTS.gridRows, 360);
 });
 
 test('a snapped point lands on its cell centre, never more than half a cell away', () => {

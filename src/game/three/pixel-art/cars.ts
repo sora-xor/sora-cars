@@ -199,7 +199,11 @@ export interface CarOptions {
    * to 0.74 by day, dusk and sunrise; at night its own lamp keeps round 21's 0.86 floor. 0: 0.86 always.
    */
   carPlateShade: number;
-  /** 1: a near car's rear plate carries drawn lettering (a class line and a four-digit serial per car) on its held rectangle. */
+  /**
+   * 1: a near car's rear plate carries drawn lettering (a class line and a four-digit serial per car) on its held
+   * rectangle. Round 27: 2 also letters a plate too small for the full lettering but 20 x 11 cells or more with the serial
+   * alone in 3 x 5 figures under the class line's weight (plateCompact; the real picture's chunkier car cells).
+   */
   carPlateSerial: number;
   /**
    * Round 25 (cars): 1 draws each tail lamp's wet-road reflection as wide as its lens, with a hot core, broken into
@@ -375,11 +379,22 @@ export { PLATE_SERIALS };
  * serial's dash between them, each varied by its digit, and from 5 rows a class line of dots above; from 5 x 2: two
  * short dashes.
  */
-export function plateCompactAt(w: number, h: number, x: number, y: number, serial = 1111): 0 | 1 | 2 | 3 {
+export function plateCompactAt(w: number, h: number, x: number, y: number, serial = 1111, small = false): 0 | 1 | 2 | 3 {
   if (Math.min(Math.trunc((w - 2) / 23), Math.trunc((h - 2) / 9)) >= 1) return 0;
   const frame = w >= 11 && h >= 6 ? 1 : 0;
   if (frame === 1 && (x === 0 || x === w - 1 || y === 0 || y === h - 1)) return 1;
   const faceW = w - 2 * frame, faceH = h - 2 * frame, fx = x - frame, fy = y - frame;
+  if (small && faceW >= 18 && faceH >= 9) {
+    // Round 27 (carPlateSerial 2): the serial alone in 3 x 5 figures under the class line's weight (18 x 9 units).
+    const ux = fx - Math.trunc((faceW - 18) / 2), uy = faceH - 1 - Math.trunc((faceH - 9) / 2) - fy;
+    if (ux < 0 || ux >= 18 || uy < 0 || uy >= 9) return 2;
+    const glyph = (bits: number, gx: number, gy: number, rows: number) =>
+      gx >= 0 && gx < 3 && gy >= 0 && gy < rows && ((bits >> (rows * 3 - 1 - (gy * 3 + gx))) & 1) === 1;
+    if (uy < 3) return glyph(495, ux - 1, uy, 3) || glyph(189, ux - 5, uy, 3) || glyph(430, ux - 10, uy, 3) || glyph(435, ux - 14, uy, 3) ? 3 : 2;
+    const row = uy - 4, digit = (d: number) => PLATE_DIGITS[d % 10]!;
+    return glyph(digit(Math.trunc(serial / 1000)), ux, row, 5) || glyph(digit(Math.trunc(serial / 100)), ux - 4, row, 5)
+      || (row === 2 && ux >= 8 && ux <= 9) || glyph(digit(Math.trunc(serial / 10)), ux - 11, row, 5) || glyph(digit(serial), ux - 15, row, 5) ? 3 : 2;
+  }
   if (faceW >= 9 && faceH >= 3) {
     const at = fx - Math.trunc((faceW - 9) / 2);
     const classRow = faceH >= 6 ? faceH - 2 : faceH - 1;
@@ -844,7 +859,7 @@ const PARTS_GLSL = /* glsl */ `
 const int STREET_LAMPS = ${CAR_STREET_LAMPS};
 const int EMBLEM_ROWS = ${EMBLEM_ROWS};
 uniform vec4 carParts;                  // x: lamp relief (0-1); y: rear-glass detail (0-1); z: 1 crisp roof emblem; w: lamp bloom reach scale (0 off)
-uniform vec4 carPartScene;              // x: rain on the glass (0-1); y: night (0-1); z: 1 plate lettering; w: parts on the cars beyond the near ones (round 22: above 0.25 on; above 0.75 the far roundel is the master's coverage)
+uniform vec4 carPartScene;              // x: rain on the glass (0-1); y: night (0-1); z: 1 plate lettering (2: small plates too); w: parts on the cars beyond the near ones (round 22: above 0.25 on; above 0.75 the far roundel is the master's coverage)
 uniform vec4 carLens[MAX_CARS];         // one side's rear lens in the car's frame: inner |x|, outer |x|, bottom y, top y (outer <= inner: unknown)
 uniform vec4 carGlassTop[MAX_CARS];     // world: top centre of the rear glass; w: its length down the slope (0: none)
 uniform vec4 carGlassSlope[MAX_CARS];   // world: unit vector down the slope; w: half width at the top
@@ -1184,6 +1199,17 @@ int plateCompact(ivec2 cell, vec4 rect, int serial) {
   int frame = w >= 11 && h >= 6 ? 1 : 0;
   if (frame == 1 && (x == 0 || x == w - 1 || y == 0 || y == h - 1)) return 1;
   int faceW = w - 2 * frame, faceH = h - 2 * frame, fx = x - frame, fy = y - frame;
+  if (carPartScene.z > 1.5 && faceW >= 18 && faceH >= 9) {
+    // Round 27 (carPlateSerial 2): the serial alone in 3 x 5 figures, its dash two cells wide, under the class line's
+    // weight (18 x 9 units, no kana): the real picture's chunkier cells keep a legible plate.
+    int ux = fx - (faceW - 18) / 2, uy = faceH - 1 - (faceH - 9) / 2 - fy;
+    if (ux < 0 || ux >= 18 || uy < 0 || uy >= 9) return 2;
+    if (uy < 3) return glyph3(495, ux - 1, uy, 3) || glyph3(189, ux - 5, uy, 3) || glyph3(430, ux - 10, uy, 3) || glyph3(435, ux - 14, uy, 3) ? 3 : 2;
+    int row = uy - 4;
+    return glyph3(PLATE_DIGITS[(serial / 1000) % 10], ux, row, 5) || glyph3(PLATE_DIGITS[(serial / 100) % 10], ux - 4, row, 5)
+      || (row == 2 && ux >= 8 && ux <= 9) || glyph3(PLATE_DIGITS[(serial / 10) % 10], ux - 11, row, 5)
+      || glyph3(PLATE_DIGITS[serial % 10], ux - 15, row, 5) ? 3 : 2;
+  }
   if (faceW >= 9 && faceH >= 3) {
     int at = fx - (faceW - 9) / 2;
     int classRow = faceH >= 6 ? faceH - 2 : faceH - 1;
@@ -2173,7 +2199,7 @@ void main() {
       glassOn = glass > 0; emblemOn = o.carEmblemCrisp > 0; emblemRows = o.carEmblemTall > 0 ? 1 : 0; emblemSampleAll = o.carEmblemCrisp >= 2;
       partsOn = relief > 0 || o.carLampHalo > 0 || glassOn || emblemOn;
       linesUniforms.carParts.value.set(relief, glass, emblemOn ? 1 : 0, Math.max(0, o.carLampHalo));
-      linesUniforms.carPartScene.value.z = o.carPlateSerial > 0 ? 1 : 0;
+      linesUniforms.carPartScene.value.z = o.carPlateSerial >= 2 ? 2 : o.carPlateSerial > 0 ? 1 : 0;
       linesUniforms.carPartScene.value.w = THREE.MathUtils.clamp(o.carFarParts, 0, 1);
       farParts = o.carFarParts > 0.25;
       paintUniforms.carGlassDepth.value = glass;

@@ -59,3 +59,27 @@ test('only the real picture\'s streak program carries the fragmented column, and
     old.streaks.dispose();
   }
 });
+
+test('a plate too small for the full lettering keeps its serial in 3 x 5 figures in the real picture\'s chunkier cells', async () => {
+  const { plateCompactAt, PLATE_DIGITS } = await import('../src/game/three/pixel-art/cars');
+  const { LAYER_PIXEL_OPTIONS } = await import('../src/game/three/real/car-layer');
+  assert.equal(LAYER_PIXEL_OPTIONS.carPlateSerial, 2, 'the layer letters small plates');
+  // The hero's plate at 360 rows, 1080p: 21 x 13 cells (a frame, a 19 x 11 face). Read its serial back from the cells.
+  const w = 21, h = 13, serial = 1354;
+  const ink = (x: number, y: number) => plateCompactAt(w, h, x, y, serial, true) === 3;
+  const faceLeft = 1 + Math.trunc((19 - 18) / 2), top = h - 2 - Math.trunc((11 - 9) / 2);
+  const figure = (at: number) => {
+    let bits = 0;
+    for (let row = 0; row < 5; row++) for (let col = 0; col < 3; col++) bits = bits * 2 + (ink(faceLeft + at + col, top - 4 - row) ? 1 : 0);
+    return bits;
+  };
+  assert.deepEqual([figure(0), figure(4), figure(11), figure(15)], [1, 3, 5, 4].map(d => PLATE_DIGITS[d]), 'the serial 13-54 reads back');
+  assert.ok(ink(faceLeft + 8, top - 6) && ink(faceLeft + 9, top - 6), 'the dash');
+  // The frame stays; without the small tier (the pixel picture's carPlateSerial 1) the plate keeps its strokes.
+  assert.equal(plateCompactAt(w, h, 0, 5, serial, true), 1);
+  let same = true;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (plateCompactAt(w, h, x, y, serial, false) !== plateCompactAt(w, h, x, y, serial)) same = false;
+  assert.ok(same, 'the default is the round 22 plate');
+  // A plate big enough for the full lettering is not a compact plate either way.
+  assert.equal(plateCompactAt(26, 12, 5, 5, serial, true), 0);
+});
