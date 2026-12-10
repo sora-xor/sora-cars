@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { planPondEdges, POND_STRIDE, waterTriangles } from '../src/game/three/real/nature-pond';
+import { planPondEdges, PondEdges, POND_STRIDE, waterTriangles } from '../src/game/three/real/nature-pond';
 import { updateRealWater, waterOptions } from '../src/game/three/real/nature-water';
 
 /** A pond 40 x 20 m at y 1, as two strips of water (two cells' meshes) meeting along x = 20. */
@@ -37,6 +37,28 @@ test('pond edges: the water is found under the city by its material, in world sp
   cell.add(new THREE.Mesh(geometry, water), new THREE.Mesh(geometry, other));
   root.add(cell);
   assert.deepEqual(Array.from(waterTriangles(root, water)), [100, 2, 0, 101, 2, 0, 101, 2, 1]);
+});
+
+test('pond edges are culled by their own bounds: a pond streamed in far from the camera draws nothing (round 27)', () => {
+  // A pond 1 km east; the camera at the origin looking north (-z), then east at it.
+  const far = pond().map((v, i) => i % 3 === 0 ? v + 1000 : v);
+  const edges = new PondEdges();
+  edges.build(planPondEdges(far, true));
+  const meshes = edges.group.children as THREE.InstancedMesh[];
+  assert.equal(meshes.length, 2);
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, .1, 3000), frustum = new THREE.Frustum();
+  const sees = (mesh: THREE.InstancedMesh) => {
+    camera.updateMatrixWorld(); frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    return frustum.intersectsObject(mesh);
+  };
+  for (const mesh of meshes) {
+    assert.ok(mesh.count > 0 && mesh.frustumCulled, `${mesh.name}: ${mesh.count}, culled ${mesh.frustumCulled}`);
+    camera.lookAt(0, 0, -1); assert.equal(sees(mesh), false, `${mesh.name} out of view`);
+    camera.lookAt(1, 0, 0); assert.equal(sees(mesh), true, `${mesh.name} in view`);
+  }
+  // Planted anew with nothing: nothing in view either.
+  edges.build({ pads: new Float32Array(0), reeds: new Float32Array(0) });
+  for (const mesh of meshes) { camera.lookAt(1, 0, 0); assert.equal(sees(mesh), false); }
 });
 
 test('water: still autumn air, so a pond mirrors its banks rather than a grey sheet (round 27)', () => {

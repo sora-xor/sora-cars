@@ -106,7 +106,11 @@ function padMaterial(): THREE.MeshStandardMaterial {
   return material;
 }
 
-class PondEdges {
+/**
+ * The reeds and lily pads, two instanced draws culled by the bounds of what they hold: a city keeps cells streamed in
+ * far from the camera (a fresh page keeps those of the race before), and their edges are not drawn out of view.
+ */
+export class PondEdges {
   readonly group = new THREE.Group();
   private pads: THREE.InstancedMesh | null = null;
   private reeds: THREE.InstancedMesh | null = null;
@@ -123,7 +127,7 @@ class PondEdges {
       this.reeds.name = 'Pond reeds'; this.reeds.customDepthMaterial = depth;
       for (const mesh of [this.pads, this.reeds]) {
         mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(mesh.count * 3), 3);
-        mesh.castShadow = false; mesh.receiveShadow = true; mesh.frustumCulled = false;
+        mesh.castShadow = false; mesh.receiveShadow = true;
         this.group.add(mesh);
       }
     }
@@ -140,6 +144,7 @@ class PondEdges {
       mesh.count = n;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
     }
   }
 }
