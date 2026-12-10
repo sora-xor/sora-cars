@@ -195,3 +195,39 @@ test('second pass: levelForView walks its levels by index (no iterator a draw)',
   const start = source.indexOf('export function levelForView'), body = source.slice(start, source.indexOf('\n}\n', start));
   assert.ok(!/for \(const \w+ of levels\)/.test(body));
 });
+
+test('sixth pass: the census walks a 90th of the scene a frame, and a 30th from a reader\'s wait until a walk begun after it ends', () => {
+  // Round 27 sixth pass: at least 512 objects a frame walked Tokyo's 15.7k in 31 frames, 0.08 ms of every frame, though
+  // its readers (LIGHT's marks, the car layer's plan) wait only after a change. Now 175 a frame (a walk in 1.5 s, as the
+  // census was meant to); a reader that starts waiting (reads `begun`) drops the walk under way, and the walks go at a
+  // 30th until one begun after the read completes: the wait is one walk of 30 frames, not up to two of 31.
+  const scene = new THREE.Scene();
+  for (let i = 0; i < 15699; i++) scene.add(new THREE.Object3D());
+  const census = new SceneCensus(LATE_BIT);
+  census.full(scene);
+  assert.equal(census.stepSize, 175, 'a 90th of the 15.7k objects a frame while no one waits');
+  let steps = 0;
+  while (!census.step(scene)) steps++;
+  assert.equal(steps + 1, 90, 'a walk in 90 frames');
+  for (let i = 0; i < 40; i++) census.step(scene); // A walk under way.
+  const waited = census.begun;
+  assert.equal(census.stepSize, 524, 'a 30th while a reader waits');
+  steps = 0;
+  while (!(census.walks > waited)) { census.step(scene); steps++; assert.ok(steps < 200); }
+  assert.equal(steps, 30, 'one walk begun after the read, at the hurried pace');
+  assert.equal(census.stepSize, 175, 'and back to the slow pace');
+  // Readers that start waiting every frame (the car layer's plan, stale while the city streams chunks in) do not drop
+  // the hurried walk another reader waits for: walks still complete, one in 30 frames.
+  const before = census.walks;
+  let longest = 0, since = 0;
+  for (let i = 0; i < 300; i++) {
+    const waitedNow = census.begun, walks = census.walks;
+    census.step(scene);
+    since = census.walks > walks ? 0 : since + 1;
+    longest = Math.max(longest, since);
+    assert.ok(waitedNow >= walks);
+  }
+  assert.ok(census.walks - before >= 9, `walks completed while read every frame: ${census.walks - before}`);
+  assert.ok(longest <= 31, `the longest wait for a walk: ${longest} frames`);
+  census.release();
+});

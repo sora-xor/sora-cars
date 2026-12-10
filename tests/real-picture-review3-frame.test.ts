@@ -208,7 +208,7 @@ function rungOf(drawn: readonly THREE.WebGLRenderTarget[], outputWidth: number) 
 }
 
 test('review 3 #17: a new course (its preparation) and a new output size start the quality ladder at full quality', async t => {
-  const { createRealPass, pipelineOptions } = await loadPass();
+  const { createRealPass, pipelineOptions, realQualityRung, rungCost } = await loadPass();
   assert.equal(pipelineOptions.scale, 0, 'players get the ladder');
   let clock = 1000;
   t.mock.method(performance, 'now', () => clock);
@@ -220,16 +220,18 @@ test('review 3 #17: a new course (its preparation) and a new output size start t
     pass.beginFrame(); pass.render(scene, camera, size[0], size[1], clock / 1000);
     return rungOf(state.drawn, size[0]);
   };
+  // A slow GPU: 60 ms a full frame, and each rung saves what it predicts (sixth pass: a step that saves nothing is undone).
+  const slow = () => 60 * rungCost(realQualityRung.current);
   const toBottom = () => {
-    for (let i = 0; i < 600; i++) frame(40);
-    assert.deepEqual(frame(40), { scale: 0.5, reflections: false }, 'a slow machine ends on the last rung');
+    for (let i = 0; i < 600; i++) frame(slow());
+    assert.deepEqual(frame(slow()), { scale: 0.5, reflections: false }, 'a slow machine ends on the last rung');
   };
   try {
     assert.deepEqual(frame(16), { scale: 1, reflections: true });
     toBottom();
     // A cut keeps the rung (it fires on every camera change and progress jump, and the frame costs the same).
     pass.resetHistory();
-    assert.deepEqual(frame(40), { scale: 0.5, reflections: false }, 'a cut keeps the rung');
+    assert.deepEqual(frame(slow()), { scale: 0.5, reflections: false }, 'a cut keeps the rung');
     // A new course: the world prepares its scene (seconds of loading pass on the clock), then draws.
     clock += 5000;
     await pass.prepare(scene, camera, size[0], size[1], clock / 1000);
@@ -246,7 +248,7 @@ test('review 3 #17: a new course (its preparation) and a new output size start t
 });
 
 test('review 3 #17: a new course discards the GPU times the old one left queued', async t => {
-  const { createRealPass } = await loadPass();
+  const { createRealPass, realQualityRung, rungCost } = await loadPass();
   t.mock.method(performance, 'now', () => 0);
   const { renderer, state } = passRenderer(true);
   const pass = createRealPass(renderer), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
@@ -255,9 +257,10 @@ test('review 3 #17: a new course discards the GPU times the old one left queued'
     return rungOf(state.drawn, 1280);
   };
   try {
-    // The old course is far over budget on this GPU: its last frames' queries are still queued when the course changes.
+    // The old course is far over budget on this GPU (each rung saving what it predicts): its last frames' queries are
+    // still queued when the course changes.
+    for (let i = 0; i < 400; i++) { state.gpuMs = 60 * rungCost(realQualityRung.current); frame(); }
     state.gpuMs = 60;
-    for (let i = 0; i < 400; i++) frame();
     assert.deepEqual(frame(), { scale: 0.5, reflections: false });
     await pass.prepare(scene, camera, 1280, 720, 0);
     // The new course fits: none of the old course's 60 ms frames may count against it.
