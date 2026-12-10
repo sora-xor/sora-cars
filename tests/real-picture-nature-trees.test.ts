@@ -265,6 +265,20 @@ test('trees: a black pine is flat cloud pads of needles on a crooked trunk leani
   assert.ok(hits > 20 && solid > hits * .4, `${hits} sightlines meet the pads, ${solid} their solid mass`);
 });
 
+test('trees: dry leaves are rough (no pale sky sheen on red maples) and the autumn maples keep their own colour (round 27)', () => {
+  setPicture('real');
+  for (const atlas of ['street', 'mountain', 'conifer'] as const) assert.ok(natureMaterials(atlas).foliage.roughness >= .84, `${atlas} leaves`);
+  const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader, defines: {} as Record<string, string> };
+  natureMaterials('mountain').foliage.onBeforeCompile(shader as never, undefined as never);
+  assert.ok('NATURE_MAPLES' in shader.defines, 'the mountain atlas marks its maple row');
+  const camera = new THREE.PerspectiveCamera();
+  updateRealNature(1, camera, [], new THREE.Color(1, 1, 1), 0, 0);
+  assert.equal(natureUniforms.natureMapleColour.value, 1, 'the maples as photographed');
+  assert.ok(natureUniforms.natureLeafColour.value < .9, 'other leaves a little greyer');
+  setPicture('pixel');
+});
+
 test('trees: the mountain atlas\'s tree cards fade to a ragged edge (no straight card edge at a silhouette); street cards do not', () => {
   setPicture('real');
   const compile = (material: THREE.Material) => {

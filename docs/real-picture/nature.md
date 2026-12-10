@@ -54,6 +54,11 @@ level and material).
 - **Planters**: concrete kerb boxes (Poly Haven `concrete_pavement_03`) with soil (`forest_ground_04`) and a clipped
   azalea / box hedge block (flat top, clad sides, about 60 cm high), wet in the rain.
 
+Round 27: dry leaves are rough (.88; needles .84, petals .62 as before): at .62 the sky's sheen on the upturned cards
+washed Irohazaka's crimson and orange maples to a pale, dusty pink. Wet leaves still take their film (`natureWet`). The
+autumn maples (the mountain atlas's maple row, `NATURE_MAPLES`) keep their photographs' colour (`mapleColour` 1), the
+other leaves `leafColour` .78 as before.
+
 ## Flowering trees (`createRealFloweringTree`)
 
 `world.ts`'s cherry pool (Chidorigafuchi's moat curb, Nikko's Sakura Pass, the momiji routes' maple rows) draws real

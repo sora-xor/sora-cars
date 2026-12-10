@@ -108,6 +108,11 @@ export const natureOptions = realOptions('nature', {
   /** Leaves (not petals): the share of the photographs' colour kept, the rest going to its grey (1: as photographed). */
   leafColour: .78,
   /**
+   * Round 27: the autumn maples' share of their photographs' colour (the mountain atlas's maple cells; `leafColour` for
+   * the rest). At .78 Irohazaka's crimson and orange maples read dusty rose against the target's deep reds.
+   */
+  mapleColour: 1,
+  /**
    * By day the crown shades its own inside and far side from the sun: the sun's light on a leaf falls with the depth of
    * crown between it and the sun (0: evenly lit cards, 1: full self-shading).
    */
@@ -796,7 +801,7 @@ export const natureUniforms = {
   /** The lamp pools' cone: cos of its edge and of its full-light angle. */
   natureLampCone: { value: new THREE.Vector2(Math.cos(POOL_ANGLE), Math.cos(POOL_ANGLE * (1 - POOL_PENUMBRA))) },
   natureLampProfile: streetLampProfile,
-  natureLeafColour: { value: .78 },
+  natureLeafColour: { value: .78 }, natureMapleColour: { value: 1 },
   natureCrownShade: { value: 1 },
 };
 
@@ -878,7 +883,7 @@ uniform float natureBlossomLamp, natureBlossomFill, natureBlossomAlbedo, natureB
 uniform vec4 natureLamps[${NATURE_LAMPS}];
 uniform vec3 natureLampColour;
 uniform vec2 natureFloraLamp, natureLampCone;
-uniform float natureLeafColour, natureCrownShade;
+uniform float natureLeafColour, natureMapleColour, natureCrownShade;
 uniform vec4 natureLampProfile;`;
 
 /**
@@ -1053,12 +1058,13 @@ export function natureMaterials(atlas: NatureAtlas = 'street'): NatureMaterials 
   if (cached) return cached;
   const leafMap = loadTexture(`${atlas}-leaves-color.webp`, true, false, ATLAS_DIR[atlas]), leafNormal = loadTexture(`${atlas}-leaves-normal.webp`, false, false, ATLAS_DIR[atlas]);
   const foliage = new THREE.MeshStandardMaterial({ map: leafMap, normalMap: leafNormal, normalScale: new THREE.Vector2(.7, .7), vertexColors: true,
-    // Needles (the conifer atlas) are a matt, broken surface: rougher than broad leaves, and so wet ones less of a mirror.
-    alphaTest: .5, side: THREE.DoubleSide, roughness: atlas === 'conifer' ? .84 : .62, metalness: 0 });
+    // Round 27: dry leaves and needles are rough (at .62 the sky's sheen on the upturned cards washed Irohazaka's red
+    // maples to pale pink); wet ones take their film below (natureWet). The petals keep theirs.
+    alphaTest: .5, side: THREE.DoubleSide, roughness: atlas === 'blossom' ? .62 : atlas === 'conifer' ? .84 : .88, metalness: 0 });
   foliage.name = `r26-${atlas}-crown`;
   foliage.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, natureUniforms);
-    shader.defines = { ...shader.defines, NATURE_LEAVES: '', ...(atlas === 'blossom' ? { NATURE_PETALS: '' } : {}), ...(atlas === 'conifer' ? { NATURE_NEEDLES: '' } : {}) };
+    shader.defines = { ...shader.defines, NATURE_LEAVES: '', ...(atlas === 'blossom' ? { NATURE_PETALS: '' } : {}), ...(atlas === 'conifer' ? { NATURE_NEEDLES: '' } : {}), ...(atlas === 'mountain' ? { NATURE_MAPLES: '' } : {}) };
     // The street's bounce light (world-gi.ts): pale petals take its fill as the walls do, so a cherry away from a lamp
     // still reads as dim pale blossom; leaves take the lamp heads' and shop fronts' spill and the night fill.
     shareWorldGiUniforms(shader);
@@ -1112,8 +1118,13 @@ ${WORLD_GLSL}
   // Yoshino petals are nearly white: the photograph's colour lifted, short of white.
   diffuseColor.rgb = min(diffuseColor.rgb * natureBlossomAlbedo, vec3(.92));
 #else
-  // Leaves in the light of a real day are less saturated than the clusters photographed against white.
-  diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722))), diffuseColor.rgb, natureLeafColour);
+  // Leaves in the light of a real day are less saturated than the clusters photographed against white; the autumn maples
+  // (the mountain atlas's maple row) keep their own share (round 27: deep reds, not dusty rose).
+  float natureKeep = natureLeafColour;
+  #ifdef NATURE_MAPLES
+    if (vMapUv.y > .5 && vMapUv.y < .75) natureKeep = natureMapleColour;
+  #endif
+  diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722))), diffuseColor.rgb, natureKeep);
 #endif`)
       // The sky's and the city glow's light: the crown's inside sees little of it, and at night the crowns stand dark
       // against the sky (natureAmbient), lit where a lamp reaches them.
@@ -1195,7 +1206,7 @@ ${WORLD_GLSL}
   }
 #include <opaque_fragment>`);
   };
-  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v13`;
+  foliage.customProgramCacheKey = () => `r26-${atlas}-crown-v14`;
   // The real picture's gloss channel (PIPELINE's helper): wet leaves are a little glossy, never a mirror.
   decorateRealGloss(foliage, '.12 * natureWet * natureWetSheen');
 
@@ -1695,7 +1706,7 @@ export function updateRealNature(time: number, camera: THREE.Camera, lamps: read
   barkSpill.value = Math.max(0, o.barkSpill!);
   u.natureSpill.value = Math.max(0, o.spill!); u.natureSpillInside.value = THREE.MathUtils.clamp(o.spillInside!, 0, 1);
   // The plants take the lamps as the road does: LIGHT's candela (or the tuned level's), its pools' cone.
-  u.natureLeafColour.value = THREE.MathUtils.clamp(o.leafColour!, 0, 1.5); u.natureCrownShade.value = THREE.MathUtils.clamp(o.crownShade!, 0, 1);
+  u.natureLeafColour.value = THREE.MathUtils.clamp(o.leafColour!, 0, 1.5); u.natureMapleColour.value = THREE.MathUtils.clamp(o.mapleColour!, 0, 1.5); u.natureCrownShade.value = THREE.MathUtils.clamp(o.crownShade!, 0, 1);
   u.natureFloraLamp.value.set(Math.max(0, level) * NATURE_LAMP_CD * Math.max(0, o.floraLamps!), Math.max(o.lampGain!, 1e-3));
   const cone = (lightValues.lampCone ?? 0) > 0 && !((lightValues.lampFloor ?? 0) > 0) ? THREE.MathUtils.degToRad(Math.min(lightValues.lampCone!, 89)) : 0;
   const angle = cone || POOL_ANGLE, penumbra = cone ? THREE.MathUtils.clamp(lightValues.lampPenumbra ?? POOL_PENUMBRA, 0, 1) : POOL_PENUMBRA;
