@@ -137,6 +137,15 @@ export const REAL_ROAD_DEFAULTS = {
    */
   paintSoakedBase: 1, paintSheen: 0, paintSoakedRough: .35,
   /**
+   * Round 27, sixth pass: the road's wetness follows its target with this time constant (s), so a road going from dry
+   * to wet darkens and glosses over the seconds the sky takes (LIGHT cross-fades the sky as the race's rain eases in).
+   * The target reached 1 at a third of the rain (a road under rain is never patchy), within about 14 frames, and the
+   * soaked band's pockets, columns and blurred misses (gloss .895-.905) switched on in one frame: an 11.6-level step
+   * at tokyo:1:0.3. Eased, the approach to soaked is slow (the band is crossed over many frames). A frozen, rewound or
+   * jumping clock (a still, a seek) shows the target at once. 0 = no easing (the BEFORE).
+   */
+  wetOnset: .5,
+  /**
    * The sheen's soft ceiling (scene-linear luminance of the environment it reads): the night's dim glow passes whole, a
    * bright day or dawn sky (which the pipeline's mirror already returns in full) adds almost nothing on top.
    */
@@ -404,6 +413,9 @@ export function setRealRoadCrossings(crossings: readonly number[], route?: strin
   setRealRoadTable();
 }
 
+/** The road's eased wetness and the clock it was last eased at (sixth pass, `wetOnset`). */
+let wetEased = -1, wetClock = Number.NaN;
+
 /** Per frame: the game's road wetness (0-1), the rain falling (0-1) and the clock (s). */
 export function updateRealGround(wetness: number, rain: number, time: number): void {
   const o = realRoadOptions();
@@ -414,7 +426,11 @@ export function updateRealGround(wetness: number, rain: number, time: number): v
   // rain is never patchy, whatever the hour's dry-out (the dawn arc lowers the game's wetness toward .2).
   const pictured = (realLight() as { rain?: unknown }).rain;
   const falling = Math.max(clamp(rain), typeof pictured === 'number' ? clamp(pictured) : 0);
-  realGroundUniforms.soraRealWet.value = clamp(Math.max(clamp(wetness), THREE.MathUtils.smoothstep(falling, .02, .3)) + o.wetBias);
+  const wet = clamp(Math.max(clamp(wetness), THREE.MathUtils.smoothstep(falling, .02, .3)) + o.wetBias);
+  const dt = Number.isFinite(time) && Number.isFinite(wetClock) ? time - wetClock : NaN;
+  wetClock = time;
+  wetEased = !(dt > 0) || dt > .25 || !(o.wetOnset > 0) || !(wetEased >= 0) ? wet : wetEased + (wet - wetEased) * (1 - Math.exp(-dt / o.wetOnset));
+  realGroundUniforms.soraRealWet.value = wetEased;
   realGroundUniforms.soraRealRain.value = falling;
   // Wrapped well before float precision suffers; ring cells re-seed per period, so the wrap is invisible.
   realGroundUniforms.soraRealTime.value = Number.isFinite(time) ? time % 4096 : 0;

@@ -565,3 +565,37 @@ test('sixth pass: the real asphalt binds at most 15 texture units with FRAME\'s 
     assert.ok(!samplers.has('aoMap') && samplers.has('roughnessMap'));
   } finally { uninstallSkyView(); uninstallRealAo(); }
 });
+
+test('sixth pass: a road going from dry to wet darkens and glosses over the sky\'s seconds, not in a jump; a still shows the steady state', async () => {
+  const { updateRealGround, REAL_ROAD_DEFAULTS: o } = await import('../src/game/three/real/road');
+  const { realGroundUniforms } = await import('../src/game/three/real/road-glsl');
+  const wet = () => realGroundUniforms.soraRealWet.value;
+  const { configureReal, resetReal } = await import('../src/game/three/real/options');
+  // Dry, then the rain arrives at once (the target is soaked from a third of the rain): eased at 60 Hz.
+  let t = 1000;
+  updateRealGround(0, 0, t);
+  assert.equal(wet(), 0);
+  let largest = 0, previous = wet(), soakedAt = NaN;
+  for (let frame = 1; frame <= 240; frame++) {
+    updateRealGround(0, 1, t += 1 / 60);
+    largest = Math.max(largest, wet() - previous); previous = wet();
+    if (Number.isNaN(soakedAt) && wet() > .99) soakedAt = frame / 60;
+  }
+  assert.ok(largest < .04, `largest step in a frame ${largest.toFixed(3)} (it was 1 within 14 frames)`);
+  assert.ok(soakedAt > 1.5 && soakedAt < 3, `soaked after ${soakedAt.toFixed(2)} s (the sky takes about 2 s)`);
+  // Near soaked (the pockets' gloss band lies there) it creeps: under .007 a frame from .9.
+  updateRealGround(0, 0, t += 10); updateRealGround(.9, 0, t += 0);
+  updateRealGround(1, 0, t += 1 / 60);
+  assert.ok(wet() - .9 < .007, `${wet()}`);
+  // A frozen clock (a still), a jump (a seek) or no easing: the target at once.
+  updateRealGround(0, 0, t);
+  assert.equal(wet(), 0);
+  updateRealGround(1, 0, t += 5);
+  assert.equal(wet(), 1);
+  configureReal('road', { wetOnset: 0 });
+  updateRealGround(0, 0, t += 1 / 60);
+  assert.equal(wet(), 0);
+  resetReal('road');
+  assert.equal(o.wetOnset, .5);
+  updateRealGround(0, 0, t);
+});
