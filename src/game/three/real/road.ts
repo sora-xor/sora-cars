@@ -1140,11 +1140,31 @@ export function decorateRealAsphalt(material: THREE.MeshStandardMaterial): void 
         reflectedLight.indirectSpecular += soraRealSheenGain * soraRealSheenShare * sSheenF * sSheen;
       }
       #endif
-      // Fifth pass: the scan's own occlusion at \`dryAo\` of itself on a dry road (all of it soaked); a macro, not a
-      // material setting, so no list of materials is kept. Undefined right after the chunk (FRAME's AO does not read it).
-      #define aoMapIntensity (aoMapIntensity * soraRealAoShare)`, 'before', 'real asphalt');
+      // Fifth pass: the scan's own occlusion at \`dryAo\` of itself on a dry road (all of it soaked); a uniform, not a
+      // material setting, so no list of materials is kept. Sixth pass: read from the roughness map's red channel when
+      // the aoMap is that same texture (the scan's ARM), as three's chunk would, so the program binds one sampler fewer.
+      #ifdef SORA_REAL_SCAN_AO
+      {
+        float ambientOcclusion = (texture2D(roughnessMap, vRoughnessMapUv).r - 1.) * soraRealAoIntensity * soraRealAoShare + 1.;
+        reflectedLight.indirectDiffuse *= ambientOcclusion;
+        #if defined( USE_ENVMAP ) && defined( STANDARD )
+          float dotNV = saturate(dot(geometryNormal, geometryViewDir));
+          reflectedLight.indirectSpecular *= computeSpecularOcclusion(dotNV, ambientOcclusion, material.roughness);
+        #endif
+      }
+      #else
+      #define aoMapIntensity (aoMapIntensity * soraRealAoShare)
+      #endif`, 'before', 'real asphalt');
     fragment = replace(fragment, '#include <aomap_fragment>', /* glsl */ `
-      #undef aoMapIntensity`, 'after', 'real asphalt');
+      #ifndef SORA_REAL_SCAN_AO
+      #undef aoMapIntensity
+      #endif`, 'after', 'real asphalt');
+    // Sixth pass (texture units: the asphalt with FRAME's occlusion bound all 16): the scan's aoMap is its roughness
+    // map (ARM), so three's own aoMap sampler is dropped and the block above reads the red channel instead.
+    if (material.aoMap && material.aoMap === material.roughnessMap) {
+      shader.uniforms.soraRealAoIntensity = { get value() { return material.aoMapIntensity; } };
+      fragment = '#ifdef USE_AOMAP\n#undef USE_AOMAP\n#define SORA_REAL_SCAN_AO\nuniform float soraRealAoIntensity;\n#endif\n' + fragment;
+    }
     fragment = replace(fragment, '#include <dithering_fragment>', GLOSS_DEBUG + ASPHALT_DEBUG, 'after', 'real asphalt');
     shader.vertexShader = vertex; shader.fragmentShader = fragment;
   });

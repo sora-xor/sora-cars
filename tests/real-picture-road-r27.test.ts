@@ -484,3 +484,84 @@ test('fifth pass: soaked paint stays legible: a thin rough film over its full al
   const f = await asphaltFragment();
   assert.ok(f.includes('soraRealPeriodPaint > .5 ? soraRealPaintSoakedRough : .3'));
 });
+
+/**
+ * The samplers a fragment shader binds once three has resolved it: includes expanded from THREE.ShaderChunk, the
+ * preprocessor run with `defines` (#if/#ifdef/#ifndef/#elif/#else/#endif, #define/#undef), and a declared sampler
+ * counted (its array length) only where the surviving code reads it, as the driver's active uniforms are.
+ */
+function activeSamplers(source: string, defines: Record<string, number>): Map<string, number> {
+  const chunks = THREE.ShaderChunk as unknown as Record<string, string>;
+  const resolve = (s: string): string => s.replace(/^[ \t]*#include +<(\w+)>/gm, (_, name: string) => resolve(chunks[name] ?? ''));
+  const macros = new Map(Object.entries(defines));
+  const evaluate = (expression: string): boolean => {
+    const js = expression.replace(/defined\s*\(\s*(\w+)\s*\)|defined\s+(\w+)/g, (_, a?: string, b?: string) => macros.has((a ?? b)!) ? '1' : '0')
+      .replace(/[A-Za-z_]\w*/g, name => String(macros.get(name) ?? 0));
+    return Boolean(new Function(`return (${js});`)());
+  };
+  const stack: Array<{ on: boolean; taken: boolean; parent: boolean }> = [];
+  const live = () => stack.every(s => s.on);
+  const kept: string[] = [];
+  for (const line of resolve(source).split('\n')) {
+    const d = /^\s*#\s*(\w+)\s*(.*)$/.exec(line);
+    if (!d) { if (live()) kept.push(line); continue; }
+    const [, op, rest] = d as unknown as [string, string, string];
+    const parent = live();
+    if (op === 'ifdef' || op === 'ifndef' || op === 'if') {
+      const on = op === 'if' ? evaluate(rest) : (macros.has(rest.trim()) === (op === 'ifdef'));
+      stack.push({ on, taken: on, parent });
+    } else if (op === 'elif') { const top = stack.at(-1)!; top.on = !top.taken && evaluate(rest); top.taken ||= top.on; }
+    else if (op === 'else') { const top = stack.at(-1)!; top.on = !top.taken; top.taken = true; }
+    else if (op === 'endif') stack.pop();
+    else if (parent && op === 'define') { const [name, ...value] = rest.trim().split(/\s+/); if (!name!.includes('(')) macros.set(name!, Number(value.join(' ')) || 1); }
+    else if (parent && op === 'undef') macros.delete(rest.trim());
+  }
+  const code = kept.join('\n'), out = new Map<string, number>();
+  for (const m of code.matchAll(/uniform\s+(?:(?:highp|mediump|lowp)\s+)?[iu]?sampler\w+\s+(\w+)\s*(?:\[\s*(\w+)\s*\])?\s*;/g)) {
+    const [declaration, name, size] = m as unknown as [string, string, string | undefined];
+    const reads = code.split(declaration).join('').match(new RegExp(`\\b${name}\\b`, 'g'));
+    if (reads) out.set(name, size === undefined ? 1 : Number(/^\d+$/.test(size) ? size : macros.get(size) ?? 1));
+  }
+  return out;
+}
+
+test('sixth pass: the real asphalt binds at most 15 texture units with FRAME\'s occlusion on (the WebGL 2 minimum is 16)', async () => {
+  const { decorateRealAsphalt } = await import('../src/game/three/real/road');
+  const { installRealAo, uninstallRealAo } = await import('../src/game/three/real/ao');
+  const { installSkyView, uninstallSkyView } = await import('../src/game/three/real/light-skyview');
+  // Vite's import.meta.env (the asset base) does not exist in node: vehicle-ambient reads it when built.
+  const { registerHooks } = await import('node:module');
+  registerHooks({ load(url, context, next) {
+    const loaded = next(url, context);
+    if (!url.includes('/src/game/three/vehicle-ambient') || loaded.source == null) return loaded;
+    return { ...loaded, source: String(loaded.source).replaceAll('import.meta.env.BASE_URL', '"/"') };
+  } });
+  const { VehicleAmbientOcclusion } = await import('../src/game/three/vehicle-ambient');
+  const { StreetPoolField } = await import('../src/game/three/street-pools');
+  const { decorateRoadFinish } = await import('../src/game/three/road-finish');
+  installRealAo(); installSkyView();
+  try {
+    // The road as world.ts builds it in the real picture: the scan's ARM as roughness and occlusion, no metalness map.
+    const arm = new THREE.Texture();
+    const material = new THREE.MeshStandardMaterial({ map: new THREE.Texture(), normalMap: new THREE.Texture(), roughnessMap: arm, aoMap: arm, metalness: 0 });
+    new VehicleAmbientOcclusion().decorate(material);
+    decorateRoadFinish(material).setEnabled(false);
+    const pools = new StreetPoolField(); pools.enabled = true; pools.decorate(material);
+    decorateRealAsphalt(material);
+    const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+      uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
+    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    // A lit, shadowed, environment-mapped opaque standard program (the key's shadow; the lamps are the pools' own).
+    const defines = { STANDARD: 1, OPAQUE: 1, USE_MAP: 1, USE_NORMALMAP: 1, USE_NORMALMAP_TANGENTSPACE: 1, USE_ROUGHNESSMAP: 1,
+      USE_AOMAP: 1, USE_ENVMAP: 1, ENVMAP_TYPE_CUBE_UV: 1, ENVMAP_MODE_REFLECTION: 1, USE_SHADOWMAP: 1, SHADOWMAP_TYPE_PCF: 1,
+      NUM_DIR_LIGHTS: 1, NUM_DIR_LIGHT_SHADOWS: 1, NUM_SPOT_LIGHTS: 0, NUM_POINT_LIGHTS: 0, NUM_HEMI_LIGHTS: 1, NUM_RECT_AREA_LIGHTS: 0,
+      NUM_SPOT_LIGHT_SHADOWS: 0, NUM_POINT_LIGHT_SHADOWS: 0, NUM_SPOT_LIGHT_MAPS: 0, NUM_SPOT_LIGHT_COORDS: 0, NUM_CLIPPING_PLANES: 0, UNION_CLIPPING_PLANES: 0 };
+    const samplers = activeSamplers(shader.fragmentShader, defines);
+    const units = [...samplers.values()].reduce((a, b) => a + b, 0);
+    // FRAME's occlusion and LIGHT's street canyon are in it (the count is theirs too) ...
+    assert.ok(samplers.has('soraRealAoMap') && samplers.has('soraSkyMap') && samplers.has('soraStreetPools'), [...samplers.keys()].join(' '));
+    assert.ok(units <= 15, `${units} units: ${[...samplers.keys()].join(' ')}`);
+    // ... the scan's occlusion is read through its roughness map (the same texture), not a sampler of its own.
+    assert.ok(!samplers.has('aoMap') && samplers.has('roughnessMap'));
+  } finally { uninstallSkyView(); uninstallRealAo(); }
+});
