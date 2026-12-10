@@ -7,6 +7,7 @@ import { colourTarget, Fullscreen, fullscreenMaterial } from './fullscreen';
 import { SceneCensus } from './scene-census';
 import { realSsrOn } from './gloss';
 import { realGroundSlope, realSoakedTail, setRealGroundRung, updateRealSoakedTail } from './ground-detail';
+import { setParkedRung } from './parked-spots';
 import { REAL_LATE_LAYER } from './late';
 import { createFrameTimer } from './frame-timer';
 import { createBoxedSignature, createStaticShadowCache, holdBackStaticCasters, isStaticShadowLight, REAL_STATIC_CASTER_LAYER, restoreStaticCasters, staticShadowFrames } from './shadows';
@@ -314,7 +315,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
   function updateScale(): number {
     const cap = worldCap(outputWidth, outputHeight);
     if (pipelineOptions.scale > 0) {
-      lastFrameAt = -1; rung = QUALITY_LADDER[0]!; setRealGroundRung(rung);
+      lastFrameAt = -1; rung = QUALITY_LADDER[0]!; setRealGroundRung(rung); setParkedRung(rung);
       return THREE.MathUtils.clamp(Math.min(pipelineOptions.scale, cap), 0.25, 1);
     }
     const now = performance.now();
@@ -323,7 +324,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     // interval.
     if (timed ? fresh !== null : lastFrameAt >= 0) {
       controller.update(lastFrameAt >= 0 ? now - lastFrameAt : 0, timed ? fresh : null);
-      rung = QUALITY_LADDER[controller.index]!; setRealGroundRung(rung);
+      rung = QUALITY_LADDER[controller.index]!; setRealGroundRung(rung); setParkedRung(rung);
     }
     lastFrameAt = now;
     return THREE.MathUtils.clamp(rung.scale * cap, 0.25, 1);
@@ -335,7 +336,7 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
    * world prepares once per course and fleet, and `resize` returns early at the same size. A cut keeps the rung.
    */
   function restartScale() {
-    controller.reset(); rung = QUALITY_LADDER[0]!; setRealGroundRung(rung); lastFrameAt = -1; frameTimer.discard();
+    controller.reset(); rung = QUALITY_LADDER[0]!; setRealGroundRung(rung); setParkedRung(rung); lastFrameAt = -1; frameTimer.discard();
   }
 
   let outputWidth = 0, outputHeight = 0, frame = 0, disposed = false, compiling = false;

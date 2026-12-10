@@ -9,6 +9,7 @@ import type { CarModel } from './car';
 import { addDetailLevels, CAR_DETAIL, detailLevels, selectDetailByScreen } from './detail-levels';
 import { createDetailedDriver } from './driver';
 import { buildColours, isFactoryHachiroku, resolvedBuild, type CarBuild } from '../car-builds';
+import { coarseTyreShadow } from './real/car-layer';
 import { HACHIROKU_BONNET, HACHIROKU_FRAME, HACHIROKU_WHEEL_WIDTH } from './period-cars/hachiroku';
 import { flareTrack, kitPieces, wheelGeometry } from './period-cars/kit';
 import { carMaterials, flameColours, flamePulse, headLamp, neonGlow, neonGlowOpacity, NUMBER_SIZE, setFlamePaint, setRimFinish, STANCE, stripeFrame, tailGlow, tintGlass, type CarDecals } from './period-cars/model';
@@ -573,6 +574,9 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     if (mesh.castShadow) shadowMeshes.push(mesh);
     // Round 23: the level this draw's size on screen needs (a damaged surface draws its own groups in full).
     if (detailLevels(surface.geometry)) selectDetailByScreen(mesh, CAR_DETAIL);
+    // Round 27 (CARS, the real picture): a tyre's sun shadow from its coarsest level (a round blot under the arch either
+    // way); the other pictures' shadow draws are unchanged.
+    if (mesh.castShadow && material.name === 'TireMaterial' && !surface.shadowIndex && detailLevels(surface.geometry)) coarseTyreShadow(mesh);
     surfaceMaterials[surfaceIndex] = material;
     const ranges = template.breakage.ranges[surfaceIndex];
     if (ranges) breakable.push({ mesh, surface, material, ranges, beforeShadow: mesh.onBeforeShadow, afterShadow: mesh.onAfterShadow });

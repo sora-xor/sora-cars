@@ -87,16 +87,19 @@ export function createScaleController(options: Partial<ScaleOptions> = {}): Scal
 /**
  * The real picture's quality ladder for slow GPUs (used while `pipeline.scale` is 0): the ambient occlusion first (round
  * 27), then the world's linear scale (of the ~1080p-capped world), then fewer reflection steps, and last the reflections
- * off (the materials then keep their environment specular). Rung 0 is the full frame.
+ * off (the materials then keep their environment specular). Rung 0 is the full frame. Round 27 (CARS): the parked cars'
+ * own car-layer pass goes with the occlusion (`parked: false`, parked-spots.ts setParkedRung): a second pixel-art pass,
+ * about 9 ms of GPU frame at Kanda by night (a pixel-art pass's render costs about the same whatever it draws).
  */
-export interface QualityRung { readonly scale: number; readonly ssrSteps: number; readonly ao: boolean; readonly pockets?: false }
+export interface QualityRung { readonly scale: number; readonly ssrSteps: number; readonly ao: boolean; readonly pockets?: false; readonly parked?: false }
 
 export const QUALITY_LADDER: readonly QualityRung[] = [
-  { scale: 1, ssrSteps: 28, ao: true }, { scale: 1, ssrSteps: 28, ao: false },
+  { scale: 1, ssrSteps: 28, ao: true }, { scale: 1, ssrSteps: 28, ao: false, parked: false },
   // ROAD: the soaked film's pockets (real/road-glsl.ts) go next, still at full scale (ground-detail.ts setRealGroundRung).
-  { scale: 1, ssrSteps: 28, ao: false, pockets: false }, { scale: 0.9, ssrSteps: 28, ao: false, pockets: false },
-  { scale: 0.8, ssrSteps: 24, ao: false, pockets: false }, { scale: 0.7, ssrSteps: 20, ao: false, pockets: false }, { scale: 0.6, ssrSteps: 16, ao: false, pockets: false },
-  { scale: 0.5, ssrSteps: 12, ao: false, pockets: false }, { scale: 0.5, ssrSteps: 0, ao: false, pockets: false },
+  { scale: 1, ssrSteps: 28, ao: false, pockets: false, parked: false }, { scale: 0.9, ssrSteps: 28, ao: false, pockets: false, parked: false },
+  { scale: 0.8, ssrSteps: 24, ao: false, pockets: false, parked: false }, { scale: 0.7, ssrSteps: 20, ao: false, pockets: false, parked: false },
+  { scale: 0.6, ssrSteps: 16, ao: false, pockets: false, parked: false },
+  { scale: 0.5, ssrSteps: 12, ao: false, pockets: false, parked: false }, { scale: 0.5, ssrSteps: 0, ao: false, pockets: false, parked: false },
 ];
 
 /**
