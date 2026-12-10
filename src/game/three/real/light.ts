@@ -386,6 +386,7 @@ export class RealLighting {
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
       this.sky.sunCap = Math.max(o.sunDisc, 0); this.sky.broken = o.clouds > 0 ? 1 : 0;
       this.sky.clock = input.time; this.sky.drift = Math.max(o.drift, 0); this.sky.hold = frame.skyHold * Math.max(o.skyHold, 0);
+      this.sky.deck = frame.deckHold * Math.max(o.skyHold, 0);
       this.sky.fade = o.skyFade > 0;
       this.sky.update(frame, this.skyDirection, sunVisible);
       // The first sky is drawn now (the scene's environment exists before any program compiles, and no race frame is

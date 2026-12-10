@@ -144,3 +144,32 @@ test('round 27 light pass 5: a golden hour\'s shade is lit by the low sun\'s who
   // The sunrise's own bounce unchanged.
   assert.ok(Math.abs(lum(dawn.fillGround) - 0.55 * lum(dawn.keyColour)) < 1e-9, `dawn ground ${dawn.fillGround}`);
 });
+
+test('round 27 light pass 5: a raining deck by day is held as a grey grad over its bright band, in the visible sky only', () => {
+  const wet: RealLightInput = { daylight: 1, sunElevation: .5, night: 'city', weather: 1, golden: 0, dawn: 1, lampsOn: 1 };
+  const day = realLightFrame(wet);
+  assert.equal(day.deckHold, 1);
+  assert.equal(day.skyGrade, 0, 'no colour: a grey grad');
+  for (const frame of [realLightFrame({ ...wet, weather: 0 }), realLightFrame({ ...wet, daylight: 0, dawn: 0 })]) assert.equal(frame.deckHold, 0);
+  // At dusk in rain the twilight's hold and the deck's together come to the greater of the two.
+  const dusk = realLightFrame({ ...wet, daylight: .45, dawn: 0 });
+  assert.ok(Math.abs(dusk.skyHold + dusk.deckHold - Math.max(dusk.skyHold, 1 - dusk.night)) < 1e-9, `${dusk.skyHold} ${dusk.deckHold}`);
+  const sky = new RealSky({ domElement: {} } as unknown as THREE.WebGLRenderer);
+  const s = sky as unknown as Record<string, unknown>;
+  const seen: string[] = [];
+  const deck = () => sky.uniforms.skyDeck.value;
+  s.drawing = (draw: (renderer: unknown) => void) => draw({ setRenderTarget() {}, render() { seen.push(`face ${deck()}`); } });
+  (s.cubeCamera as { update: () => void }).update = () => { seen.push(`cube ${deck()}`); };
+  (s.environmentCamera as { update: () => void }).update = () => { seen.push(`env ${deck()}`); };
+  s.filterEnvironment = () => { s.environmentTarget ??= { texture: new THREE.Texture(), dispose() {} }; };
+  const light = new THREE.Vector3(-.98, .03, -.2).normalize();
+  try {
+    sky.deck = day.deckHold; sky.update(day, light, 0, true, 0); sky.render();
+    assert.deepEqual(seen, ['cube 1', 'env 0'], 'the environment\'s light is the deck\'s own');
+    // The deck alone changed: only the background's faces are redrawn (spread over frames).
+    seen.length = 0; sky.deck = .5;
+    assert.equal(sky.update(day, light, 0, false, 10), true);
+    for (let i = 0; i < 20; i++) sky.render();
+    assert.deepEqual(seen, new Array(6).fill('face 0.5'));
+  } finally { sky.dispose(); }
+});

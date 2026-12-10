@@ -43,9 +43,10 @@ const LAYER_HEIGHTS = [1500, 4500, 10000] as const;
 /**
  * The drawn-state entries: the light's direction (3), the clear sky's gain, the deck (3), the glow (3), the sun's disc,
  * its cap, the broken switch, then the altocumulus, the cirrus, the rain under the deck and the night's deck, the
- * graduated filter's hold and the altocumulus kept toward the horizon, and the sunrise's grade (pass 5).
+ * graduated filter's hold and the altocumulus kept toward the horizon, the sunrise's grade and the rain by day's deck
+ * held (pass 5).
  */
-const STATE = 20;
+const STATE = 21;
 /**
  * The graduated filter (round 27 pass 3, `RealSky.hold`): from nothing at this sine of the elevation (the horizon band,
  * about 1 degree) to its whole hold at this one (about 13 degrees: the frame's upper sky), as a photographer's
@@ -149,6 +150,8 @@ export class RealSky {
     skyHold: { value: 0 },
     /** The hold's colour at least this share without its stops (`RealLightFrame.skyGrade`; the background's draws only). */
     skyGrade: { value: 0 },
+    /** The grad's stops without its colour (`RealLightFrame.deckHold`: rain by day; the background's draws only). */
+    skyDeck: { value: 0 },
   };
   /** The sun's light on a cloud by its own sun's elevation, per layer (CLOUD_LUT; fixed: made once). */
   private readonly cloudLut: THREE.DataTexture;
@@ -157,8 +160,12 @@ export class RealSky {
    * background from its next rebuild.
    */
   hold = 0;
+  /** The grad's neutral stops (`RealLightFrame.deckHold`): set before `update`, drawn as the hold is. */
+  deck = 0;
   /** The hold drawn into the background cubes (the last accepted state's). */
   private drawnHold = 0;
+  /** The neutral stops drawn into the background cubes (the last accepted state's). */
+  private drawnDeck = 0;
   /** The grade drawn into the background cubes (`RealLightFrame.skyGrade`, the last accepted state's). */
   private drawnGrade = 0;
   /**
@@ -279,7 +286,7 @@ export class RealSky {
       vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
       fragmentShader: `${SKY_GLSL}
 varying vec3 vDir;
-uniform float skyHold, skyGrade;
+uniform float skyHold, skyGrade, skyDeck;
 void main() {
   vec3 dir = normalize(vDir), c = realSky(dir);
   // The graduated filter (the background's draws only): the sky held back above the horizon band, its colour kept.
@@ -291,7 +298,8 @@ void main() {
     * mix(vec3(1.), vec3(${GRADE_TINT.map(c => c.toFixed(4)).join(', ')}), g * skyGrade);
   // The band toward the set sun held too (HOLD_BAND stops), so it reads orange rather than cream under the street's exposure.
   float sunward = (1. - g) * share * step(-.02, dir.y) * max(dot(normalize(dir.xz + 1e-5), normalize(skyLight.xz + 1e-5)), 0.);
-  gl_FragColor = vec4(c * exp2(-skyHold * g - ${HOLD_BAND.toFixed(3)} * sunward), 1.);
+  // A raining deck by day held as a grey grad (skyDeck), its bright band low kept.
+  gl_FragColor = vec4(c * exp2(-(skyHold + skyDeck) * g - ${HOLD_BAND.toFixed(3)} * sunward), 1.);
 }`,
       depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false, fog: false,
     });
@@ -369,7 +377,7 @@ void main() {
     }
     n[10] = frame.skyGain * sunVisible * (1 - frame.cloud); n[11] = this.sunCap; n[12] = this.broken;
     n[13] = frame.alto; n[14] = frame.cirrus; n[15] = frame.rain; n[16] = frame.night;
-    n[17] = Math.max(this.hold, 0); n[18] = frame.altoHorizon; n[19] = frame.skyGrade;
+    n[17] = Math.max(this.hold, 0); n[18] = frame.altoHorizon; n[19] = frame.skyGrade; n[20] = Math.max(this.deck, 0);
     // (A whole draw still queued takes the newer state whole too.)
     const atOnce = force || this.immediate || !this.environmentTarget || Number.isFinite(this.whole);
     let others = atOnce || this.drawn[11] !== n[11] || this.drawn[12] !== n[12] ? Infinity : 0, held = 0;
@@ -381,7 +389,7 @@ void main() {
       const d = i < 3 ? Math.abs(a - b) / .01 * REBUILD_STEP : i >= 13 ? Math.abs(a - b) / .25 * REBUILD_LARGE
         : Math.abs(a - b) / Math.max(Math.abs(b), Math.abs(a), 1e-6);
       const v = Number.isFinite(d) ? d : Infinity;
-      if (i === 17 || i === 19) held = Math.max(held, v); else others = Math.max(others, v);
+      if (i === 17 || i === 19 || i === 20) held = Math.max(held, v); else others = Math.max(others, v);
     }
     const step = Math.max(others, held);
     if (!(step >= REBUILD_LARGE || (step >= REBUILD_STEP && now - this.lastBuild >= REBUILD_GAP))) return this.pending;
@@ -389,8 +397,8 @@ void main() {
     // which never reads the hold (round 27 pass 4: through dusk the hold's steps had each run the six environment faces
     // and the filter). The rest of the state stays as last drawn into the environment, for the next whole rebuild.
     const holdOnly = !(others >= REBUILD_STEP);
-    if (holdOnly) { this.drawn[17] = n[17]!; this.drawn[19] = n[19]!; } else this.drawn.set(n);
-    this.lastBuild = now; this.drawnHold = n[17]!; this.drawnGrade = n[19]!;
+    if (holdOnly) { this.drawn[17] = n[17]!; this.drawn[19] = n[19]!; this.drawn[20] = n[20]!; } else this.drawn.set(n);
+    this.lastBuild = now; this.drawnHold = n[17]!; this.drawnGrade = n[19]!; this.drawnDeck = n[20]!;
     const elevation = Math.asin(THREE.MathUtils.clamp(light.y, -1, 1));
     // The scatter lookup only where a clear sky or the sun shows it.
     const lookup = !holdOnly && shown && !(Math.abs(elevation - this.lutElevation) < .009);
@@ -623,11 +631,18 @@ void main() {
     }
   }
 
+  /** The graduated filter's hold, grade and deck as drawn into the background (`visible`), or none (the environment). */
+  private grads(visible: boolean): void {
+    this.uniforms.skyHold.value = visible ? this.drawnHold : 0;
+    this.uniforms.skyGrade.value = visible ? this.drawnGrade : 0;
+    this.uniforms.skyDeck.value = visible ? this.drawnDeck : 0;
+  }
+
   /** The visible sky (with the sun's disc) into background cube `index`. */
   private drawCube(index: number, sun: number): void {
     this.beginCube(sun);
     this.drawing(renderer => {
-      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun); this.uniforms.skyHold.value = this.drawnHold; this.uniforms.skyGrade.value = this.drawnGrade;
+      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun); this.grads(true);
       this.cubeCamera.renderTarget = this.cubes[index]!;
       this.cubeCamera.update(renderer, this.scene);
     });
@@ -644,7 +659,7 @@ void main() {
   /** One face of the environment's source (a spread rebuild; its cube camera's faces are placed by its first update). */
   private drawEnvironmentFace(face: number): void {
     this.drawing(renderer => {
-      this.uniforms.skySun.value.set(0, 0, 0); this.uniforms.skyHold.value = 0; this.uniforms.skyGrade.value = 0;
+      this.uniforms.skySun.value.set(0, 0, 0); this.grads(false);
       renderer.setRenderTarget(this.environmentSource, face);
       renderer.render(this.scene, this.environmentCamera.children[face] as THREE.Camera);
     });
@@ -657,7 +672,7 @@ void main() {
   private drawFace(index: number, face: number, from: number, to: number, sun: number): void {
     const target = this.cubes[index]!, y = Math.round(from * CUBE);
     this.drawing(renderer => {
-      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun); this.uniforms.skyHold.value = this.drawnHold; this.uniforms.skyGrade.value = this.drawnGrade;
+      this.uniforms.skySun.value.set(1, .9, .75).multiplyScalar(sun); this.grads(true);
       target.scissor.set(0, y, CUBE, Math.round(to * CUBE) - y); target.scissorTest = true;
       try {
         renderer.setRenderTarget(target, face);
@@ -670,7 +685,7 @@ void main() {
 
   /** The environment's source: the same sky without the sun's disc (the shadow-casting key carries its light). */
   private drawEnvironmentSource(): void {
-    this.drawing(renderer => { this.uniforms.skySun.value.set(0, 0, 0); this.uniforms.skyHold.value = 0; this.uniforms.skyGrade.value = 0; this.environmentCamera.update(renderer, this.scene); });
+    this.drawing(renderer => { this.uniforms.skySun.value.set(0, 0, 0); this.grads(false); this.environmentCamera.update(renderer, this.scene); });
   }
 
   /**

@@ -285,6 +285,8 @@ export interface RealLightFrame {
    * its stops (round 27 pass 5: a sunrise's sky, its colour without holding the sky back).
    */
   readonly skyGrade: number;
+  /** The grad's stops without its colour (round 27 pass 5: a raining deck by day held over its bright band low). */
+  readonly deckHold: number;
   /** The altocumulus kept toward the horizon (1 all; dusk thins it there so the band under it shows). */
   readonly altoHorizon: number;
   /** The lamps' level against the course's night (0 by day .. 1 at night): their bounce light (world-gi.ts) follows it. */
@@ -472,6 +474,14 @@ const FLOOD = 1.1, DUSK_FLOOD_CUT = 0.75;
  * night light and halo) and the head lamps at a share of their night beam (pass 2's .35 left a pool round the car).
  */
 const RAIN_DAY_EXPOSURE = 0.35, RAIN_DAY_LAMPS = 0.35, RAIN_DAY_HALO = 0.4, RAIN_DAY_HEAD = 0.03;
+/**
+ * Rain by day's deck (pass 5): the visible deck held RAIN_DECK stops over its bright band low as a grey grad (with
+ * a twilight's hold, the greater of the two), so a heavy, textured deck hangs over the far light and the wet road
+ * mirrors a dark sky over a bright band rather than an even pale one (Tokyo 1:0.3 in rain: the upper sky 180-205 of
+ * 255, 120-155 now). A camera's grad: the light on the street is the deck's own (the environment never reads it), so
+ * the fill, in proportion to that light, stays.
+ */
+const RAIN_DECK = 1;
 /**
  * The street lamps' glow at the lens through the golden hours (on as the sun sets: a share of their night intensity)
  * and its halo. Only the lens: a sunlit road shows no lamp's pool (pass 2 also threw the light, and the head lamps at
@@ -708,6 +718,7 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     lampColour: lampColour(key.lamp), lampIntensity: lampLight * pools,
     lampLens: Math.max(lampLight, GOLDEN_LAMPS * Math.max(golden, sunrise) * nightKey.lampIntensity), skyHold,
     skyGrade: Math.max(sunrise, DUSK_GRADE * twilightSky * (1 - rain)),
+    deckHold: Math.max(0, RAIN_DECK * rainDay - skyHold),
     altoHorizon: 1 - 0.75 * twilightSky,
     lampLevel: nightKey.lampIntensity > 0 ? Math.max(key.lampIntensity, lampsDay) / nightKey.lampIntensity : 0,
     headLamps: Math.max(nightKey.lampIntensity > 0 ? key.lampIntensity / nightKey.lampIntensity : 0, RAIN_DAY_HEAD * rainDay),
