@@ -77,7 +77,7 @@ import { SIGN_REGIONS } from './period-city/signs';
 import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, crownThin, crownThinGlsl, crownTranslucencyGlsl, LEAF_HASH_GLSL, leafGrowthGlsl, roadsideLeafGrowth } from './autumn-foliage';
 import { CarFleet, plateTexture, raceNumberTexture } from './period-cars/fleet';
 import { pavingUniforms } from './paving-joints';
-import { compileFor, forWarmSpotLayouts, materialTextures, releaseRendererHolds, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
+import { compileFor, forWarmSpotLayouts, materialTextures, programsNearUnitLimit, releaseRendererHolds, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
@@ -2706,7 +2706,12 @@ export class RaceWorld {
           .prepare(this.scene, this.camera, this.output.width, this.output.height, time));
         if (this.pixelArtActive) warming.push(this.paintedSky.compileArtCells(this.renderer, this.camera, this.scene));
       }, () => materialTextures(this.scene, new THREE.Sphere(this.camera.position.clone(), FIRST_SECONDS_RADIUS)))
-        .then(() => { job.state = 'ready'; })
+        .then(() => {
+          job.state = 'ready';
+          // Development: the programs one sampler from a failed link (shader-warmup.ts programsNearUnitLimit).
+          if (import.meta.env.DEV && this.realActive) for (const near of programsNearUnitLimit(this.renderer.getContext() as WebGL2RenderingContext, this.renderer.info.programs ?? [], 0))
+            console.info(`Real picture: program ${near.name} uses ${near.units} of ${near.max} texture units.`);
+        })
         .catch(error => {
           job.state = 'failed';
           if (this.spotWarmups.get(this.warmSpotLayout) === job) this.output.dataset.shaderAsset = 'failed';

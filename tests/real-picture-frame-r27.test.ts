@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
-import { materialTextures, releaseRendererHolds } from '../src/game/three/shader-warmup';
+import { materialTextures, programsNearUnitLimit, releaseRendererHolds } from '../src/game/three/shader-warmup';
 
 const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
 
@@ -106,4 +106,24 @@ test('third pass (review 5): a batched mesh let go stays drawable, and letting i
   assert.equal(texturesReleased, 1, 'its matrices texture is released from the renderer');
   assert.ok(internals._matricesTexture && internals._indirectTexture, 'the batch keeps its textures');
   assert.doesNotThrow(() => releaseRendererHolds(scene));
+});
+
+test('third pass (review 3): the warm-up names the programs within a texture unit of the fragment stage\'s limit', () => {
+  // A stub context: two linked programs (16 and 13 units, a sampler array counting its length) and one unlinked.
+  const SAMPLER_2D = 0x8b5e, FLOAT_VEC4 = 0x8b52;
+  const programs = new Map<object, { name: string; type: number; size: number }[]>([
+    [{}, [{ name: 'map', type: SAMPLER_2D, size: 1 }, { name: 'directionalShadowMap[0]', type: SAMPLER_2D, size: 15 }, { name: 'tint', type: FLOAT_VEC4, size: 1 }]],
+    [{}, [{ name: 'map', type: SAMPLER_2D, size: 13 }]],
+  ]);
+  const unlinked = {};
+  const gl = {
+    MAX_TEXTURE_IMAGE_UNITS: 0x8872, LINK_STATUS: 0x8b82, ACTIVE_UNIFORMS: 0x8b86, SAMPLER_2D,
+    getParameter: (key: number) => key === 0x8872 ? 16 : 0,
+    getProgramParameter: (program: object, key: number) => key === 0x8b82 ? program !== unlinked : programs.get(program)?.length ?? 0,
+    getActiveUniform: (program: object, i: number) => programs.get(program)![i]!,
+  };
+  const list = [...programs.keys()].map((program, i) => ({ name: i ? 'light' : 'road', program })).concat([{ name: 'broken', program: unlinked }]);
+  const near = programsNearUnitLimit(gl as unknown as WebGL2RenderingContext, list);
+  assert.deepEqual(near, [{ name: 'road', units: 16, max: 16 }]);
+  assert.deepEqual(programsNearUnitLimit(gl as unknown as WebGL2RenderingContext, list, 3).map(entry => entry.name), ['road', 'light']);
 });

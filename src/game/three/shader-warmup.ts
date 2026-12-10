@@ -16,6 +16,32 @@ export async function waitForShaderPrograms(programs: readonly ReadyShaderProgra
   }
 }
 
+/**
+ * Round 27 (third pass, review 3): the linked programs whose samplers come within `margin` of the fragment stage's
+ * texture units (MAX_TEXTURE_IMAGE_UNITS; a sampler array counts its length). One more sampler (a map, a shadowed light,
+ * the real picture's occlusion) fails a program's link: on the M1 Ultra the real asphalt uses all 16. World.ts reports
+ * them in development after the course warm-up.
+ */
+export function programsNearUnitLimit(gl: WebGL2RenderingContext, programs: readonly { readonly name?: string; readonly program?: unknown }[],
+  margin = 1): { name: string; units: number; max: number }[] {
+  const max = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) as number, near: { name: string; units: number; max: number }[] = [];
+  const samplers = new Set<number>([gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY, gl.SAMPLER_2D_ARRAY_SHADOW,
+    gl.SAMPLER_CUBE_SHADOW, gl.INT_SAMPLER_2D, gl.INT_SAMPLER_3D, gl.INT_SAMPLER_CUBE, gl.INT_SAMPLER_2D_ARRAY, gl.UNSIGNED_INT_SAMPLER_2D,
+    gl.UNSIGNED_INT_SAMPLER_3D, gl.UNSIGNED_INT_SAMPLER_CUBE, gl.UNSIGNED_INT_SAMPLER_2D_ARRAY].filter(type => type !== undefined));
+  for (const { name, program } of programs) {
+    const linked = program as WebGLProgram | null | undefined;
+    if (!linked || gl.getProgramParameter(linked, gl.LINK_STATUS) !== true) continue;
+    let units = 0;
+    const count = gl.getProgramParameter(linked, gl.ACTIVE_UNIFORMS) as number;
+    for (let i = 0; i < count; i++) {
+      const uniform = gl.getActiveUniform(linked, i);
+      if (uniform && samplers.has(uniform.type)) units += uniform.size;
+    }
+    if (units >= max - margin) near.push({ name: name || '(unnamed)', units, max });
+  }
+  return near.sort((a, b) => b.units - a.units);
+}
+
 /** Submit streamed materials for the layouts used on this course. Three gathers lights synchronously when
  * compileAsync is called, so restoring the racing layout needn't wait for the driver to finish linking. */
 export function forWarmSpotLayouts(active: 0 | 1 | 2, layouts: Iterable<0 | 1 | 2>,
