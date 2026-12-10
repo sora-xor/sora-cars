@@ -1569,7 +1569,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     if (inputs.wetness !== lastWet || inputs.rain !== lastRain) { pass.setWetness(inputs.wetness, inputs.rain); lastWet = inputs.wetness; lastRain = inputs.rain; }
     if (inputs.daylight !== lastDaylight) { pass.setDaylight(inputs.daylight); lastDaylight = inputs.daylight; }
     for (let i = 0; i < inputs.colours.length && i < MAX_MOVERS; i++) if (inputs.colours[i]) slotColour(raceSlots, i, inputs.colours[i]!);
-    pass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.intensity, glassHeads));
+    pass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.lens, glassHeads));
     const braking = exportUniforms.layerBraking.value;
     for (let i = 0; i < MAX_MOVERS; i++) braking[i >> 2]!.setComponent(i & 3, inputs.braking[i] ? 1 : 0);
     const n = THREE.MathUtils.clamp(inputs.night, 0, 1);
@@ -1615,7 +1615,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     if (inputs.wetness !== last.wet || inputs.rain !== last.rain) { parkedPass.setWetness(inputs.wetness, inputs.rain); last.wet = inputs.wetness; last.rain = inputs.rain; }
     if (inputs.daylight !== last.daylight) { parkedPass.setDaylight(inputs.daylight); last.daylight = inputs.daylight; }
     // The same lamps as the race pass's (feedInputs).
-    parkedPass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.intensity, glassHeads));
+    parkedPass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.lens, glassHeads));
     feedToLocal(parkedMovers, parkedUniforms.layerToLocal.value);
     feedDepths(parkedMovers, parkedUniforms, parkedPointData, parkedPoints);
   }

@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { readFileSync } from 'node:fs';
 import { CARS_DEFAULTS } from '../src/game/three/real/car-layer';
 
 // Round 27 (CARS): the cars' finishing work in the real picture.
@@ -155,11 +154,8 @@ test('rain beads hand over one at a time as a car draws away: no frame swaps the
   for (const h of [above, a, far]) assert.ok(cover(h) / cover(below) > .6 && cover(h) / cover(below) < 1.6, `coverage ${cover(h)} against ${cover(below)}`);
 });
 
-test('the street lamps\' warm car edge never lights the cabin seen through the glass', () => {
-  // The rim stage is a full-screen pass over the art grid with no harness of its own; its gate is pinned instead.
-  const glsl = readFileSync(new URL('../src/game/three/pixel-art/finish-light.ts', import.meta.url), 'utf8');
-  assert.match(glsl, /id > 0 && artCarKind\(cell\) == 1\s+&& artCarFeature\(cell\) != 3 && texelFetch\(marks, cell, 0\)\.r < \.5/);
-});
+// The street lamps' warm car edge never lights the cabin seen through the glass: tests/real-picture-cars-r27c.test.ts
+// (review 1) checks the car layer's finish-light program carries the cabin test and the pixel picture's does not.
 
 test('a car with a front and a rear plate gets its rear plate\'s box in the real picture\'s layer, the union in the pixel picture', async () => {
   const { createCarFeatures, CAR_DEFAULTS } = await import('../src/game/three/pixel-art/cars');

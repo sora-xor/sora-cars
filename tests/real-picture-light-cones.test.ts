@@ -42,13 +42,14 @@ test('lamp cones: on by default, and the rain\'s wet air lights them several tim
   assert.ok(rain.lampHalo > 2.5 * dusk.lampHalo, `rain ${rain.lampHalo} dusk ${dusk.lampHalo}`);
 });
 
-test('the rainy night\'s sky: a violet-blue deck lit from below in an orange-pink city glow, bright enough to read', () => {
+test('the rainy night\'s sky: a blue deck lit low by a sodium city glow, bright enough to read', () => {
   const f = realLightFrame({ daylight: 0, sunElevation: -.5, night: 'city', weather: 1, golden: 0, dawn: 0, lampsOn: 1 });
   const [r, g, b] = f.overcast, [gr, gg, gb] = f.cityGlow;
   assert.ok(b > 1.7 * r && b > 1.5 * g, `deck ${f.overcast}`);
-  assert.ok(gr > 1.5 * gg && gb > 0.8 * gg, `glow ${f.cityGlow}`);
-  // Lit: the deck's zenith brighter than round 26's near-black (.046, .054, .076), the glow some three times its.
-  assert.ok(b > 0.1 && gr > 0.06, `deck ${f.overcast} glow ${f.cityGlow}`);
+  // Round 27 pass 4: sodium orange (pass 2's orange-pink with the blue deck read as a lilac sheet).
+  assert.ok(gr > 1.5 * gg && gg > 2 * gb, `glow ${f.cityGlow}`);
+  // Lit: the deck's blue brighter than round 26's near-black (.046, .054, .076), the glow's red about its red.
+  assert.ok(b > 0.1 && gr > 0.04, `deck ${f.overcast} glow ${f.cityGlow}`);
 });
 
 test('rain reads only the first lightCount of the reused light pool (no slice a frame)', async () => {

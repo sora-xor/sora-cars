@@ -22,13 +22,16 @@ test('far land: the real picture\'s autumn ridges take stands of turned broadlea
     assert.equal(decorateRealFarAutumn(root, 1), 1);
     assert.equal(decorateRealFarAutumn(root, 1), 0, 'once');
     const shader = land.material.fragmentShader;
-    assert.match(shader, /uniform float natureFarAutumn;\nuniform float natureFarCedar;\nuniform vec3 landTint;/);
-    assert.ok(shader.includes(`${FAR_CANOPY_ANCHOR} (conifer ? natureFarCedar : 1.) *`));
+    assert.match(shader, /uniform float natureFarAutumn;\nuniform float natureFarCedar;\nuniform float natureFarBroad;\nuniform vec3 landTint;/);
+    assert.ok(shader.includes(`${FAR_CANOPY_ANCHOR} (conifer ? natureFarCedar : natureFarBroad) *`));
     assert.ok(shader.indexOf('natureStand') > shader.indexOf(FAR_RIDGE_ANCHOR), 'the stands after the ridge\'s light');
     assert.equal(land.material.uniforms.natureFarAutumn!.value, farAutumnOptions.farAutumn);
     assert.ok(land.material.uniforms.natureFarCedar!.value < .6, 'a cedar darker than a maple');
+    // Round 27 pass 3: the near slopes' turned crowns brighter than the land, so their colour comes through the haze.
+    assert.ok(land.material.uniforms.natureFarBroad!.value > 1.5, 'turned crowns through the haze');
     // A summer route keeps the plan's green ridges.
     decorateRealFarAutumn(root, 0);
     assert.equal(land.material.uniforms.natureFarAutumn!.value, 0);
+    assert.equal(land.material.uniforms.natureFarBroad!.value, 1);
   } finally { setPicture('pixel'); }
 });

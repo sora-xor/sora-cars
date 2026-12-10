@@ -132,11 +132,12 @@ test('round 27 light pass 3: the grad holds back the visible sky only; the envir
     sky.hold = 1.5;
     sky.update(frame, light, 0, true, 0); sky.render();
     assert.deepEqual(seen, ['cube 1.5', 'env 0']);
-    // A new hold alone redraws (spread over frames): the background's faces held, the environment's not.
+    // A new hold alone redraws the background's faces (spread over frames), held; the environment is kept (round 27
+    // pass 4: it never reads the hold).
     seen.length = 0; sky.hold = 1;
     assert.equal(sky.update(frame, light, 0, false, 10), true);
     for (let i = 0; i < 20; i++) sky.render();
-    assert.deepEqual(seen, [...new Array(6).fill('face 1'), ...new Array(6).fill('face 0')]);
+    assert.deepEqual(seen, new Array(6).fill('face 1'));
   } finally { sky.dispose(); }
 });
 

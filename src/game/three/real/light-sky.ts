@@ -55,6 +55,11 @@ const STATE = 19;
  */
 const HOLD_FROM = 0.018, HOLD_TO = 0.22, HOLD_SATURATION = 0.35;
 const HOLD_TINT = [1.04, 0.93, 1.16].map(c => c / (0.2126 * 1.04 + 0.7152 * 0.93 + 0.0722 * 1.16));
+/**
+ * The grad's warm half (pass 4): the horizon band under the held sky tinted toward orange (unit luminance), as a sunset
+ * grad's tobacco edge: the set sun's band read cream-white over Aizu's straight, the mock-ups' orange.
+ */
+const HOLD_BAND = 0.8, HOLD_BAND_TINT = [1.25, 0.9, 0.5].map(c => c / (0.2126 * 1.25 + 0.7152 * 0.9 + 0.0722 * 0.5));
 /** The low layers' wind (m/s along WIND) at drift 1; the high layers' at twice it (light-sky-glsl.ts skyDrift). */
 const WIND = [0.8, 0.6] as const;
 /**
@@ -68,6 +73,12 @@ const DRIFT_STRIPS: readonly (readonly [number, number, number])[] = [
 /** The whole cube in half faces (the first drift redraw after a new state, whose hidden cube holds the old land). */
 const WHOLE_STRIPS: readonly (readonly [number, number, number])[] = [0, 1, 2, 3, 4, 5].flatMap(face =>
   [[face, 0, 0.5], [face, 0.5, 1]] as const);
+/**
+ * A spread rebuild's cross-fade (round 27 pass 4): frames over which the seen sky and the light it gives go from the last
+ * state to the new one (a weather change swapped a step of 7-30 sRGB levels into one frame). Under a rebuild's own 13
+ * frames, so a fade has ended before the next swap and each frame moves a twelfth of a step.
+ */
+export const SKY_FADE_FRAMES = 12;
 
 
 /** three's PMREM internals the Gaussian prefilter uses (three r0.186's PMREMGenerator). */
@@ -142,19 +153,42 @@ export class RealSky {
   /** The hold drawn into the background cubes (the last accepted state's). */
   private drawnHold = 0;
   /**
-   * The visible background (and the probe's sky) and the one a spread rebuild draws into: they swap when it ends, with
-   * the environment filtered in the same frame, so what is seen and what lights it change together.
+   * The visible background (and the probe's sky), the one a spread rebuild draws into, and the last state's while the
+   * new one fades in over it: the rebuild's cube is swapped in when it ends, with the environment filtered in the same
+   * frame, and both fade in from the last state together (`fadeMesh`, `blendEnvironment`).
    */
-  private readonly cubes = [0, 1].map(() => {
+  private readonly cubes = [0, 1, 2].map(() => {
     const cube = new THREE.WebGLCubeRenderTarget(CUBE, { type: THREE.HalfFloatType, generateMipmaps: false,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
     cube.texture.name = 'Real sky background (cube)'; cube.texture.colorSpace = THREE.LinearSRGBColorSpace;
     return cube;
   });
   private front = 0;
+  /** The cube rebuilds and drift redraws draw into (never the seen one, nor the one fading out). */
+  private back = 1;
+  /** The cube fading out over the seen one (-1: none) and the fade's share of the new state (1: done). */
+  private fadeFrom = -1;
+  private fadeShare = 1;
+  /** Whether the environment fades with the background (not when only the hold moved: the environment never reads it). */
+  private fadeEnvironment = true;
   private readonly environmentSource = new THREE.WebGLCubeRenderTarget(ENV_CUBE, { type: THREE.HalfFloatType,
     generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+  /** The environment the scene is lit by (a blend of the two filtered ones while a rebuild fades in). */
   private environmentTarget: THREE.WebGLRenderTarget | null = null;
+  /** The filtered environments: the last state's and the new one's (`filtered`, the newest). */
+  private readonly filteredTargets: (THREE.WebGLRenderTarget | null)[] = [null, null];
+  private filtered = 0;
+  /**
+   * The last state's sky over the new one while a rebuild fades in (the race's scene: a box at the far plane, depth
+   * tested, so only the open sky takes it; the reflection probe's cube camera sees it too). Hidden otherwise.
+   */
+  readonly fadeMesh: THREE.Mesh;
+  private readonly fadeUniforms = { fadeFrom: { value: null as THREE.Texture | null }, fadeShare: { value: 0 }, fadeIntensity: { value: 1 } };
+  /** The environments' blend: a triangle over the target, the two filtered environments texel for texel. */
+  private readonly blendScene = new THREE.Scene();
+  private readonly blendCamera = new THREE.OrthographicCamera();
+  private readonly blendUniforms = { blendFrom: { value: null as THREE.Texture | null }, blendTo: { value: null as THREE.Texture | null }, blendShare: { value: 1 } };
+  private blendReady = false;
   private readonly pmrem: THREE.PMREMGenerator;
   private readonly scene = new THREE.Scene();
   private readonly cubeCamera: THREE.CubeCamera;
@@ -166,7 +200,8 @@ export class RealSky {
   private readonly next = new Float32Array(STATE);
   private lastBuild = -Infinity;
   /** A rebuild in progress (null: none): its step, the lookup row it has reached, the light's elevation, the sun's disc. */
-  private build: { stage: number; row: number; elevation: number; sun: number; face: number } | null = null;
+  /** (`holdOnly`: only the graduated filter's hold moved: the background redrawn, the environment kept, round 27 pass 4.) */
+  private build: { stage: number; row: number; elevation: number; sun: number; face: number; holdOnly: boolean } | null = null;
   /** A whole draw queued for `render` (the sun's disc it draws; NaN: none). */
   private whole = NaN;
   /** The frame a spread rebuild started from (the far ground is set again from it once its lookup is complete). */
@@ -205,7 +240,10 @@ export class RealSky {
    */
   private readonly restored = () => {
     this.drawn.fill(NaN); this.lutElevation = NaN; this.lut.needsUpdate = true; this.build = null; this.whole = NaN; this.immediate = true;
+    this.endFade(); this.blendReady = false;
   };
+  /** A finished spread rebuild fades in over SKY_FADE_FRAMES (true), or is swapped in at once (false; A/B). */
+  fade = true;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
     renderer.domElement.addEventListener?.('webglcontextrestored', this.restored);
@@ -239,14 +277,45 @@ void main() {
   // Its colour over the whole sky (the horizon band's orange too, which the wet road mirrors), the violet with the hold.
   float g = smoothstep(${HOLD_FROM.toFixed(3)}, ${HOLD_TO.toFixed(3)}, dir.y), share = clamp(skyHold / ${SKY_HOLD.toFixed(3)}, 0., 1.);
   float y = dot(c, vec3(.2126, .7152, .0722));
-  c = max(mix(vec3(y), c, 1. + ${HOLD_SATURATION.toFixed(3)} * share), 0.) * mix(vec3(1.), vec3(${HOLD_TINT.map(c => c.toFixed(4)).join(', ')}), g * share);
-  gl_FragColor = vec4(c * exp2(-skyHold * g), 1.);
+  c = max(mix(vec3(y), c, 1. + ${HOLD_SATURATION.toFixed(3)} * share), 0.) * mix(vec3(1.), vec3(${HOLD_TINT.map(c => c.toFixed(4)).join(', ')}), g * share)
+    * mix(vec3(1.), vec3(${HOLD_BAND_TINT.map(c => c.toFixed(4)).join(', ')}), (1. - g) * share * step(-.02, dir.y));
+  // The band toward the set sun held too (HOLD_BAND stops), so it reads orange rather than cream under the street's exposure.
+  float sunward = (1. - g) * share * step(-.02, dir.y) * max(dot(normalize(dir.xz + 1e-5), normalize(skyLight.xz + 1e-5)), 0.);
+  gl_FragColor = vec4(c * exp2(-skyHold * g - ${HOLD_BAND.toFixed(3)} * sunward), 1.);
 }`,
       depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false, fog: false,
     });
     const box = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), this.material);
     box.frustumCulled = false;
     this.scene.add(box);
+    this.fadeMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.ShaderMaterial({
+      name: 'Real sky cross-fade', uniforms: this.fadeUniforms, side: THREE.BackSide,
+      // three's background box: centred on whichever camera draws it, its depth at the far plane.
+      vertexShader: 'varying vec3 vFadeDir; void main() { vFadeDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); gl_Position.z = gl_Position.w; }',
+      fragmentShader: 'uniform samplerCube fadeFrom; uniform float fadeShare, fadeIntensity; varying vec3 vFadeDir;\n'
+        + 'void main() { gl_FragColor = vec4(textureCube(fadeFrom, vFadeDir).rgb * fadeIntensity, 1. - fadeShare); }',
+      depthTest: true, depthWrite: false, transparent: true, fog: false, toneMapped: false,
+      // Over the new sky by the last state's share, the target's alpha kept.
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendEquationAlpha: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    }));
+    this.fadeMesh.name = 'Real sky cross-fade'; this.fadeMesh.frustumCulled = false; this.fadeMesh.visible = false;
+    // First of the scene's transparent draws (the halos, rain and stars over it).
+    this.fadeMesh.renderOrder = -1e6;
+    this.fadeMesh.onBeforeRender = (_renderer, scene, camera) => {
+      this.fadeMesh.matrixWorld.copyPosition(camera.matrixWorld);
+      this.fadeUniforms.fadeIntensity.value = scene.backgroundIntensity;
+    };
+    const blend = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
+      name: 'Real sky environment blend', uniforms: this.blendUniforms,
+      vertexShader: 'void main() { gl_Position = vec4(position.xy, 0., 1.); }',
+      fragmentShader: 'uniform sampler2D blendFrom, blendTo; uniform float blendShare;\n'
+        + 'void main() { ivec2 p = ivec2(gl_FragCoord.xy); gl_FragColor = mix(texelFetch(blendFrom, p, 0), texelFetch(blendTo, p, 0), blendShare); }',
+      depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false, fog: false,
+    }));
+    blend.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+    blend.frustumCulled = false;
+    this.blendScene.add(blend);
     // Kept out of the scene graph: CubeCamera.update places its own faces when it has no parent.
     this.cubeCamera = new THREE.CubeCamera(0.1, 10, this.cubes[0]!);
     this.environmentCamera = new THREE.CubeCamera(0.1, 10, this.environmentSource);
@@ -293,21 +362,28 @@ void main() {
     n[17] = Math.max(this.hold, 0); n[18] = frame.altoHorizon;
     // (A whole draw still queued takes the newer state whole too.)
     const atOnce = force || this.immediate || !this.environmentTarget || Number.isFinite(this.whole);
-    let step = atOnce || this.drawn[11] !== n[11] || this.drawn[12] !== n[12] ? Infinity : 0;
-    for (let i = 0; i < STATE && step < Infinity; i++) {
+    let others = atOnce || this.drawn[11] !== n[11] || this.drawn[12] !== n[12] ? Infinity : 0, held = 0;
+    for (let i = 0; i < STATE && others < Infinity; i++) {
       if (i === 11 || i === 12) continue;
       const a = this.drawn[i]!, b = n[i]!;
       // The direction in radians-ish (a hundredth is the visible step), the radiances relative, the cloud layers' covers
       // and shares absolute (a quarter is a large step).
       const d = i < 3 ? Math.abs(a - b) / .01 * REBUILD_STEP : i >= 13 ? Math.abs(a - b) / .25 * REBUILD_LARGE
         : Math.abs(a - b) / Math.max(Math.abs(b), Math.abs(a), 1e-6);
-      step = Number.isFinite(d) ? Math.max(step, d) : Infinity;
+      const v = Number.isFinite(d) ? d : Infinity;
+      if (i === 17) held = v; else others = Math.max(others, v);
     }
+    const step = Math.max(others, held);
     if (!(step >= REBUILD_LARGE || (step >= REBUILD_STEP && now - this.lastBuild >= REBUILD_GAP))) return this.pending;
-    this.drawn.set(n); this.lastBuild = now; this.drawnHold = n[17]!;
+    // Only the hold moved (the rest under a visible step): the background cube is drawn again and the environment kept,
+    // which never reads the hold (round 27 pass 4: through dusk the hold's steps had each run the six environment faces
+    // and the filter). The rest of the state stays as last drawn into the environment, for the next whole rebuild.
+    const holdOnly = !(others >= REBUILD_STEP);
+    if (holdOnly) this.drawn[17] = n[17]!; else this.drawn.set(n);
+    this.lastBuild = now; this.drawnHold = n[17]!;
     const elevation = Math.asin(THREE.MathUtils.clamp(light.y, -1, 1));
     // The scatter lookup only where a clear sky or the sun shows it.
-    const lookup = shown && !(Math.abs(elevation - this.lutElevation) < .009);
+    const lookup = !holdOnly && shown && !(Math.abs(elevation - this.lutElevation) < .009);
     // The drawing's uniforms (only the cubes read them: the sky on screen is the drawn cube until the swap).
     const u = this.uniforms;
     u.skyLight.value.copy(light).normalize();
@@ -346,7 +422,7 @@ void main() {
       return true;
     }
     this.whole = NaN;
-    this.build = { stage: lookup ? 0 : 1, row: 0, elevation, sun, face: 0 };
+    this.build = { stage: lookup ? 0 : 1, row: 0, elevation, sun, face: 0, holdOnly };
     // The far ground below the horizon (from the lookup in use: a new lookup sets it again when it is complete).
     this.ground(frame);
     this.groundFrame = frame;
@@ -380,10 +456,13 @@ void main() {
    * filter and the swap. Returns true when a rebuild finished this frame (the visible sky and its light changed).
    */
   render(): boolean {
+    // The cross-fade's step for this frame, before anything new is swapped in.
+    this.fadeStep();
     if (Number.isFinite(this.whole)) {
       const sun = this.whole;
       this.whole = NaN;
-      this.drawCube(this.front, sun); this.drawEnvironmentSource(); this.filterEnvironment();
+      this.endFade();
+      this.drawCube(this.front, sun); this.drawEnvironmentSource(); this.filterEnvironment(); this.blendEnvironment(1);
       this.generations++;
       return true;
     }
@@ -393,8 +472,8 @@ void main() {
     if (b.stage === 1) {
       if (b.face === 0) this.beginCube(b.sun);
       this.setDrift(this.drawnClock, this.drawnOrigin.x, this.drawnOrigin.y);
-      this.drawFace(1 - this.front, b.face, 0, 1, b.sun);
-      if (++b.face === 6) { b.stage = 2; b.face = 0; }
+      this.drawFace(this.back, b.face, 0, 1, b.sun);
+      if (++b.face === 6) { b.stage = b.holdOnly ? 3 : 2; b.face = 0; }
       return false;
     }
     if (b.stage === 2) {
@@ -403,9 +482,55 @@ void main() {
       if (++b.face === 6) b.stage = 3;
       return false;
     }
-    this.filterEnvironment(); this.front = 1 - this.front; this.build = null; this.groundFrame = null;
+    // The swap waits for the last fade to end (its cube and environment are the ones fading out).
+    if (this.fadeFrom >= 0) return false;
+    this.fadeEnvironment = !b.holdOnly;
+    if (this.fadeEnvironment) this.filterEnvironment();
+    const old = this.front;
+    this.front = this.back;
+    if (this.fade) {
+      // The last state's cube over the new one, fading out; rebuilds and redraws draw into the third.
+      this.back = 3 - old - this.front;
+      this.fadeFrom = old; this.fadeShare = 1 / SKY_FADE_FRAMES;
+      this.fadeUniforms.fadeFrom.value = this.cubes[old]!.texture; this.fadeUniforms.fadeShare.value = this.fadeShare;
+      this.fadeMesh.visible = true;
+    } else this.back = old;
+    if (this.fadeEnvironment) this.blendEnvironment(this.fadeShare);
+    this.build = null; this.groundFrame = null;
     this.generations++;
     return true;
+  }
+
+  /** The cross-fade one frame on: the new state's share up a frame's worth, the environment blended to it. */
+  private fadeStep(): void {
+    if (this.fadeFrom < 0) return;
+    this.fadeShare = Math.min(this.fadeShare + 1 / SKY_FADE_FRAMES, 1);
+    if (this.fadeEnvironment) this.blendEnvironment(this.fadeShare);
+    if (this.fadeShare >= 1) this.endFade();
+    else this.fadeUniforms.fadeShare.value = this.fadeShare;
+  }
+
+  private endFade(): void {
+    this.fadeFrom = -1; this.fadeShare = 1; this.fadeMesh.visible = false; this.fadeUniforms.fadeFrom.value = null;
+  }
+
+  /** Ends a fade at once (the real sky or rig switched off mid-fade): the new state seen and lighting, nothing over it. */
+  stopFade(): void {
+    if (this.fadeFrom < 0) return;
+    this.endFade(); this.blendEnvironment(1);
+  }
+
+  /** True while a finished rebuild fades in (inspection). */
+  get fading(): boolean { return this.fadeFrom >= 0; }
+
+  /**
+   * Compiles the cross-fade's program for `scene` (its lights and the race camera's layers) with the sky's first draw,
+   * so the first change of weather does not stall a race frame on it.
+   */
+  prepareFade(scene: THREE.Scene, camera: THREE.Camera): void {
+    if (this.blendReady || typeof this.renderer.compile !== 'function') return;
+    this.blendReady = true;
+    this.drawing(renderer => { renderer.setRenderTarget(this.cubes[this.back]!, 0); renderer.compile(this.fadeMesh, camera, scene); });
   }
 
   /**
@@ -416,6 +541,8 @@ void main() {
   private driftStep(): boolean {
     const d = this.drifting;
     if (!(this.drift > 0) || !this.cloudy || !this.environmentTarget) { d.face = -1; return false; }
+    // (Not while a rebuild fades in: the drift's swap would change the cube under the fade.)
+    if (this.fadeFrom >= 0) return false;
     // The hidden cube's land (below the horizon) is the last rebuild's when it was drawn whole for this state; else (just
     // after a rebuild's swap) the whole of it is drawn once.
     const strips = this.hiddenWhole ? DRIFT_STRIPS : WHOLE_STRIPS;
@@ -426,9 +553,9 @@ void main() {
     }
     this.setDrift(d.clock, d.x, d.z);
     const strip = strips[d.face]!;
-    this.drawFace(1 - this.front, strip[0], strip[1], strip[2], this.drawnSun);
+    this.drawFace(this.back, strip[0], strip[1], strip[2], this.drawnSun);
     if (++d.face < strips.length) return false;
-    d.face = -1; this.front = 1 - this.front; this.drawnClock = d.clock; this.drawnOrigin.set(d.x, d.z);
+    d.face = -1; [this.front, this.back] = [this.back, this.front]; this.drawnClock = d.clock; this.drawnOrigin.set(d.x, d.z);
     // The cube now hidden was seen whole: its land is this state's if it was drawn whole for it.
     this.hiddenWhole = this.frontWhole; this.frontWhole = true;
     return true;
@@ -463,9 +590,12 @@ void main() {
   horizon(frame: RealLightFrame, toward = false): Rgb {
     const { width } = SKY_LUT, column = toward ? 0 : width - 1, i = column * 4, up = (HAZE_ROW * width + column) * 4, d = this.lutData;
     // The glow at the horizon: the clear night's dome (1) or the lit haze under the deck (2), as the sky draws it.
-    const clear = Number.isFinite(this.lutElevation) ? 1 - frame.cloud : 0, glow = 1 + frame.cloud;
-    return [0, 1, 2].map(c => (d[i + c]! + d[up + c]!) * .5 * frame.skyGain * clear + frame.overcast[c]! * frame.cloud / 3 * 1.1
-      + frame.cityGlow[c]! * glow) as unknown as Rgb;
+    // (At night the haze takes half the deck's glow: round 27 pass 4, the whole of it carried a lilac over the far street.)
+    const clear = Number.isFinite(this.lutElevation) ? 1 - frame.cloud : 0, glow = (1 + frame.cloud) * (1 - .5 * frame.night);
+    // Toward the set sun the haze takes the held band's orange (HOLD_BAND_TINT), as the sky behind it.
+    const band = toward ? THREE.MathUtils.clamp(frame.skyHold / SKY_HOLD, 0, 1) : 0;
+    return [0, 1, 2].map(c => ((d[i + c]! + d[up + c]!) * .5 * frame.skyGain * clear + frame.overcast[c]! * frame.cloud / 3 * 1.1
+      + frame.cityGlow[c]! * glow) * (1 + (HOLD_BAND_TINT[c]! - 1) * band)) as unknown as Rgb;
   }
 
   /** Runs `draw` into the sky's own targets, leaving the renderer's target, clear, scissor and tone map as they were. */
@@ -533,17 +663,43 @@ void main() {
     this.drawing(renderer => { this.uniforms.skySun.value.set(0, 0, 0); this.uniforms.skyHold.value = 0; this.environmentCamera.update(renderer, this.scene); });
   }
 
-  /** The image-based light: the environment's source filtered (PMREM) into the environment target, in place. */
+  /**
+   * The image-based light: the environment's source filtered (PMREM) into the older of the two filtered targets (the
+   * last fade has ended), then blended into the scene's (`blendEnvironment`).
+   */
   private filterEnvironment(): void {
     this.drawing(() => {
-      this.environmentTarget = this.pmrem.fromCubemap(this.environmentSource.texture, this.environmentTarget);
-      this.environmentTarget.texture.name = 'Real sky environment (PMREM)';
+      this.filtered = 1 - this.filtered;
+      const target = this.pmrem.fromCubemap(this.environmentSource.texture, this.filteredTargets[this.filtered]);
+      target.texture.name = 'Real sky environment (PMREM)';
+      this.filteredTargets[this.filtered] = target;
+      if (!this.environmentTarget) {
+        // The scene's own, the same layout (three's cube-UV), kept: materials compiled against it never recompile.
+        this.environmentTarget = target.clone();
+        this.environmentTarget.texture.name = 'Real sky environment (seen)'; this.environmentTarget.scissorTest = false;
+      }
+    });
+  }
+
+  /** The scene's environment: the last state's filtered light and the new one's, at the new one's `share`. */
+  private blendEnvironment(share: number): void {
+    const to = this.filteredTargets[this.filtered], from = this.filteredTargets[1 - this.filtered] ?? to, shown = this.environmentTarget;
+    if (!to || !from || !shown) return;
+    const u = this.blendUniforms;
+    u.blendFrom.value = from.texture; u.blendTo.value = to.texture; u.blendShare.value = share;
+    this.drawing(renderer => {
+      shown.viewport.set(0, 0, shown.width, shown.height);
+      renderer.setRenderTarget(shown);
+      renderer.render(this.blendScene, this.blendCamera);
     });
   }
 
   dispose(): void {
     this.renderer.domElement.removeEventListener?.('webglcontextrestored', this.restored);
     this.lut.dispose(); this.cloudLut.dispose(); for (const cube of this.cubes) cube.dispose(); this.environmentSource.dispose(); this.environmentTarget?.dispose();
+    for (const target of this.filteredTargets) target?.dispose();
+    this.fadeMesh.geometry.dispose(); (this.fadeMesh.material as THREE.Material).dispose();
+    for (const child of this.blendScene.children) { const mesh = child as THREE.Mesh; mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); }
     this.pmrem.dispose(); this.material.dispose();
   }
 }

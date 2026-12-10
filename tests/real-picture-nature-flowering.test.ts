@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { buildKerbPlanter, buildStreetTree, createRealFloweringTree, natureMaterials, packCrown, realFloweringKind, setStreetSpecies } from '../src/game/three/real/nature-trees';
+import { buildKerbPlanter, KERB_BED_LENGTH, buildStreetTree, createRealFloweringTree, natureMaterials, packCrown, realFloweringKind, setStreetSpecies } from '../src/game/three/real/nature-trees';
 import { TreeBatch } from '../src/game/three/tree-batch';
 
 test('flowering trees: blossom, autumn maple and summer cherry on real branches, one shown at a time', () => {
@@ -55,7 +55,16 @@ test('kerb planter: a clipped hedge block (flat top and clad sides), not a peake
   // The sides are clad: a good share of the cards face sideways.
   const sideways = normals.filter(n => Math.abs(n.y) < .5).length;
   assert.ok(sideways > normals.length * .3, `${sideways} of ${normals.length} face out`);
-  for (const c of centres) assert.ok(Math.abs(c.x) < .95 && Math.abs(c.z) < .6 && c.y < .72);
+  for (const c of centres) assert.ok(Math.abs(c.x) < KERB_BED_LENGTH / 2 && Math.abs(c.z) < .6 && c.y < .72);
+});
+
+test('kerb planter (round 27 pass 3): a planting strip of clipped hedge along the kerb, clad its whole length', () => {
+  const { shrubs, kerb } = buildKerbPlanter(1);
+  kerb.computeBoundingBox();
+  assert.ok(kerb.boundingBox!.max.x - kerb.boundingBox!.min.x > 3.4, 'the bed runs over 3.4 m along the kerb');
+  const position = shrubs.getAttribute('position'), metres = new Map<number, number>();
+  for (let i = 0; i < position.count; i += 4) { const m = Math.floor(position.getX(i) + KERB_BED_LENGTH / 2); metres.set(m, (metres.get(m) ?? 0) + 1); }
+  for (let m = 0; m < Math.floor(KERB_BED_LENGTH); m++) assert.ok((metres.get(m) ?? 0) > 25, `metre ${m}: ${metres.get(m) ?? 0} cards`);
 });
 
 test('tree batch (real picture): LODs update as the traversal reaches them, with the same instances as before', () => {
