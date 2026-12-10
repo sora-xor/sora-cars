@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
-import { createBoxedSignature, markStaticCaster } from '../src/game/three/real/shadows';
+import { createBoxedSignature, markStaticCaster, REAL_STATIC_CASTER_LAYER } from '../src/game/three/real/shadows';
 
 /** LIGHT's key over a street: a 104 m box, the light 120 m up and to the side of its target. */
 function street() {
@@ -119,4 +119,131 @@ test('second pass: the frame key and the published lamps keep their arrays (writ
   const key0 = source.indexOf('export function shadowFrameKey'), pub = source.indexOf('export function publishRealFrame');
   assert.ok(!/out\.length = 0/.test(source.slice(key0, source.indexOf('\n}\n', key0))), 'the frame key is not emptied');
   assert.ok(!/lamps\.length = 0/.test(source.slice(pub, source.indexOf('\n}\n', pub))), 'the lamps are not emptied');
+});
+
+/** The street with `n` more static buildings far outside the light's box (the rest of the city's chunks). */
+function city(n: number) {
+  const s = street(), fars: THREE.Mesh[] = [];
+  for (let i = 0; i < n; i++) {
+    const far = new THREE.Mesh(s.near.geometry); far.position.set(400 + i * 10, 2, 0);
+    far.castShadow = true; markStaticCaster(far); s.scene.add(far); fars.push(far);
+  }
+  // A far chunk's batch of lamps (its own bounding sphere computed, as three's culling does on its first test).
+  const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(0.2, 5, 0.2), new THREE.MeshStandardMaterial(), 16);
+  const m = new THREE.Matrix4();
+  for (let i = 0; i < 16; i++) lamps.setMatrixAt(i, m.makeTranslation(400 + i * 12, 2.5, 6));
+  lamps.castShadow = true; markStaticCaster(lamps); s.scene.add(lamps);
+  s.scene.updateMatrixWorld(true);
+  lamps.computeBoundingSphere();
+  return { ...s, fars, lamps, all: [...s.casters, ...fars, lamps] as THREE.Object3D[] };
+}
+
+test('sixth pass: a frame with nothing changed reads only the casters near the light\'s box', () => {
+  // Round 27 sixth pass: at dawn 1791 static casters were read every frame (a WeakMap entry, the matrix, the cast, the
+  // parents: 0.38 ms) though about 300 can reach the light's box. Now only the casters within a margin of the box (a
+  // batch by its instances or its own sphere) and those never culled are read; the others wait for the next judgement.
+  const s = city(40), signature = createBoxedSignature();
+  const base = signature(s.all, s.scene, s.light);
+  let reads = 0;
+  for (const far of [...s.fars, s.lamps]) for (const key of ['geometry', 'castShadow', 'matrixWorld', 'parent', 'visible', 'layers', 'instanceMatrix', 'count'] as const) {
+    let value = (far as unknown as Record<string, unknown>)[key];
+    Object.defineProperty(far, key, { get() { reads++; return value; }, set(v) { value = v; }, configurable: true });
+  }
+  for (let i = 0; i < 3; i++) assert.equal(signature(s.all, s.scene, s.light), base);
+  assert.equal(reads, 0, 'no caster far outside the box is read while nothing changes, a far batch neither');
+  // A batch near the box is read every frame: its refill near the car still counts.
+  const m = new THREE.Matrix4();
+  s.rails.getMatrixAt(10, m); m.elements[12] += 1; s.rails.setMatrixAt(10, m); s.rails.instanceMatrix.needsUpdate = true;
+  assert.notEqual(signature(s.all, s.scene, s.light), base, 'a rail near the car moved');
+});
+
+test('sixth pass: the casters held back from the moving map are those the cached map can hold; the rest cast with the moving ones', () => {
+  const s = city(4), signature = createBoxedSignature();
+  const base = signature(s.all, s.scene, s.light);
+  assert.deepEqual(new Set(signature.held), new Set([s.near, s.rails]), 'the near building and the rails, not the far ones');
+  assert.equal(signature.settled, true, 'the first frame judges every caster');
+  signature(s.all, s.scene, s.light);
+  assert.equal(signature.settled, false, 'an unchanged frame judges only the held ones');
+  // A far building moved into the box with the light's frame unchanged (no static caster does this; a chunk relay
+  // could): not held back, three draws it into the moving map, so its shadow is there at once.
+  const far = s.fars[0]!;
+  far.position.set(0, 2, 10); far.updateMatrixWorld();
+  assert.equal(signature(s.all, s.scene, s.light), base, 'not judged yet');
+  assert.ok(!signature.held.includes(far), 'so it is not held back');
+  // When the cached map is drawn every caster is judged first: then it is held back and counted.
+  const settled = signature.settle(s.all, s.scene, s.light);
+  assert.notEqual(settled, base);
+  assert.ok(signature.held.includes(far));
+  assert.equal(signature(s.all, s.scene, s.light), settled, 'and the next frame agrees');
+  // A caster never culled is held back wherever it stands (three would draw it into the moving map every frame); its
+  // frustumCulled is read when it is placed (found, or moved).
+  s.fars[1]!.frustumCulled = false; s.fars[1]!.position.x += 1; s.fars[1]!.updateMatrixWorld();
+  signature.settle(s.all, s.scene, s.light);
+  assert.ok(signature.held.includes(s.fars[1]!));
+  // The far batch refilled with lamps beside the car: not read until the next judgement, so not held back (three draws
+  // it into the moving map); then held and counted.
+  const before = signature.settle(s.all, s.scene, s.light), m = new THREE.Matrix4();
+  for (let i = 0; i < 16; i++) s.lamps.setMatrixAt(i, m.makeTranslation(i * 3 - 24, 2.5, 6));
+  s.lamps.instanceMatrix.needsUpdate = true; s.lamps.computeBoundingSphere();
+  assert.equal(signature(s.all, s.scene, s.light), before);
+  assert.ok(!signature.held.includes(s.lamps));
+  assert.notEqual(signature.settle(s.all, s.scene, s.light), before);
+  assert.ok(signature.held.includes(s.lamps));
+  // A batch three has not bounded yet may be drawn whole wherever it stands: held.
+  const fresh = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 2);
+  fresh.setMatrixAt(0, m.makeTranslation(900, 0, 0)); fresh.setMatrixAt(1, m.makeTranslation(950, 0, 0));
+  fresh.castShadow = true; markStaticCaster(fresh); s.scene.add(fresh); fresh.updateMatrixWorld();
+  signature.settle([...s.all, fresh], s.scene, s.light);
+  assert.ok(signature.held.includes(fresh));
+  // LIGHT's held tree copies (on the static layer alone, never culled) are drawn only into the cached map: never held
+  // back, and read every frame only when near the box.
+  const copy = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 1);
+  copy.setMatrixAt(0, m.makeTranslation(700, 0, 0)); copy.frustumCulled = false; copy.castShadow = true;
+  copy.layers.set(REAL_STATIC_CASTER_LAYER); s.scene.add(copy); copy.updateMatrixWorld();
+  const withCopy = [...s.all, copy], away = signature.settle(withCopy, s.scene, s.light);
+  assert.ok(!signature.held.includes(copy));
+  copy.setMatrixAt(0, m.makeTranslation(0, 0, 10)); copy.instanceMatrix.needsUpdate = true;
+  assert.equal(signature(withCopy, s.scene, s.light), away, 'far from the box: not read until judged');
+  const beside = signature.settle(withCopy, s.scene, s.light);
+  assert.notEqual(beside, away);
+  assert.ok(!signature.held.includes(copy), 'never held back');
+  copy.setMatrixAt(0, m.makeTranslation(1, 0, 10)); copy.instanceMatrix.needsUpdate = true;
+  assert.notEqual(signature(withCopy, s.scene, s.light), beside, 'near the box: read every frame');
+  // A new list (the census's walk completed) is judged whole; the same casters again are not.
+  signature([...s.all].reverse(), s.scene, s.light);
+  assert.equal(signature.settled, true);
+  signature([...s.all].reverse(), s.scene, s.light);
+  assert.equal(signature.settled, false, 'a list with the same casters in the same order');
+});
+
+test('sixth pass: a batched mesh (the period city\'s flora) is placed by its own sphere, as three culls it', () => {
+  // Irohazaka: three's moving map drew three "Period flora leaves" (THREE.BatchedMesh, its geometry sphere a template's
+  // at the origin, its own over its instances near the car) that the signature had placed 1 km off and not held back.
+  const s = street(), signature = createBoxedSignature();
+  // The template stands 500 m off in its own frame; each instance's matrix brings it beside the street. Its buffers are
+  // sized to it, as flora.ts sizes them (the geometry's sphere is then the template's).
+  const template = new THREE.SphereGeometry(1.2, 6, 4).translate(0, 0, 500);
+  const flora = new THREE.BatchedMesh(4, template.getAttribute('position').count, template.index!.count, new THREE.MeshStandardMaterial());
+  const crown = flora.addGeometry(template);
+  const m = new THREE.Matrix4();
+  for (const [x, z] of [[-6, 10], [4, 20], [8, -12]] as const) flora.setMatrixAt(flora.addInstance(crown), m.makeTranslation(x, 3, z - 500));
+  flora.computeBoundingSphere(); flora.castShadow = true; markStaticCaster(flora);
+  s.scene.add(flora); flora.updateMatrixWorld();
+  const without = signature.settle(s.casters, s.scene, s.light);
+  const casters = [...s.casters, flora];
+  assert.notEqual(signature.settle(casters, s.scene, s.light), without, 'its instances lie in the box: it counts');
+  assert.ok(signature.held.includes(flora), 'near the box: held back from the moving map');
+  // Far off (a grove 600 m away): neither.
+  flora.position.set(600, 0, 0); flora.updateMatrixWorld();
+  assert.equal(signature.settle(casters, s.scene, s.light), without);
+  assert.ok(!signature.held.includes(flora));
+});
+
+test('sixth pass: the real pass holds back the boxed signature\'s list and judges every caster before it draws the cached map', () => {
+  const pass = readFileSync(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
+  assert.match(pass, /const staticCasters = boxedSignature\.held;/);
+  assert.match(pass, /if \(!boxedSignature\.settled\) staticFrames\.due\(light, boxedSignature\.settle\(census\.staticCasters, scene, light\)\);/);
+  const source = readFileSync(new URL('../src/game/three/real/shadows.ts', import.meta.url), 'utf8');
+  const due = source.slice(source.indexOf('export function staticShadowFrames'), source.indexOf('const MERGE_FRAGMENT'));
+  assert.ok(!/\.slice\(\)|\.some\(/.test(due), 'a moved frame is kept in its array (no copy, no closure)');
 });

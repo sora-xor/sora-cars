@@ -119,8 +119,59 @@ function placeHash(seed: number, e: ArrayLike<number>, offset: number): number {
   return (h + MODULUS) % MODULUS;
 }
 
-/** What a boxed signature keeps of a caster between frames: where it stood when judged, and its share then. */
-interface Kept { frame: number; x: number; y: number; z: number; basis: number; version: number; count: number; share: number }
+/** What a boxed signature keeps of a caster between judgements (sixth pass: its world spheres too). */
+interface Kept {
+  object: THREE.Object3D;
+  /** The caster when it is an instanced batch. */
+  batch: THREE.InstancedMesh | null;
+  /** Its matrixWorld's elements (three keeps the one array for the matrix's life). */
+  elements: ArrayLike<number>;
+  /** Where it stood when placed: position, a fingerprint of its basis, a batch's matrices' version and count. */
+  x: number; y: number; z: number; basis: number; version: number; count: number;
+  /** A plain caster's world bounding sphere and its share when inside the box. */
+  cx: number; cy: number; cz: number; r: number; hash: number;
+  /** A batch's instances: world centre x, y, z, radius and share, five numbers each (grown, never shrunk). */
+  spheres: Float64Array | null;
+  /** A batch's own world sphere as three culls it (its `boundingSphere`; radius -1 while it has none). */
+  bx: number; by: number; bz: number; br: number;
+  /** The light's frame (frameVersion) its share and nearness were judged for; -1 once placed again. */
+  frame: number;
+  share: number;
+  /**
+   * Within MARGIN of the box (a batch: an instance within it, or, if the moving map may draw it, its own sphere): read
+   * every frame, and held back from the moving map if it may draw it.
+   */
+  near: boolean;
+  /** Its frustumCulled when placed (one never culled that the moving map may draw is held back wherever it stands). */
+  culled: boolean;
+  /**
+   * On a layer besides the static one when placed: the moving map may draw it (LIGHT's held tree copies, on the static
+   * layer alone, are drawn only into the cached map).
+   */
+  drawn: boolean;
+}
+
+/** How far outside the light's box a caster is still read every frame (m). */
+const MARGIN = 8;
+/** Where a sphere lies against the light's box (BoxedSignature's `reach`). */
+const OUTSIDE = 0, NEAR = 1, INSIDE = 2;
+const basisOf = (e: ArrayLike<number>): number => e[0]! + e[1]! * 3 + e[2]! * 5 + e[4]! * 7 + e[5]! * 11 + e[6]! * 13 + e[8]! * 17
+  + e[9]! * 19 + e[10]! * 23;
+
+/** A boxed signature (createBoxedSignature): call it once a frame per static light. */
+export interface BoxedSignature {
+  (casters: readonly THREE.Object3D[], scene: THREE.Object3D, light: THREE.Light): number;
+  /**
+   * The casters to hold back from the light's own (moving) map: of those the moving map may draw (on a layer besides the
+   * static one), those within MARGIN of its box at the last whole judgement (a batch: an instance, or its own bounding
+   * sphere) and those three never culls. Three culls the rest there.
+   */
+  readonly held: readonly THREE.Object3D[];
+  /** Whether the last call judged every caster (the light's frame moved, the list changed, or `settle`). */
+  readonly settled: boolean;
+  /** Judges every caster now and returns the signature: before the cached map is drawn. */
+  settle(casters: readonly THREE.Object3D[], scene: THREE.Object3D, light: THREE.Light): number;
+}
 
 /**
  * Round 27 (FRAME second pass): the static map's signature counting only what can reach its light's shadow box (exported
@@ -131,81 +182,186 @@ interface Kept { frame: number; x: number; y: number; z: number; basis: number; 
  * before its near plane or past its far one: three's shadow draw culls it) adds nothing, and an instanced batch adds its
  * instances inside the box, each by its own frame and in any order, so a refill that shifts or replaces instances far off
  * leaves the signature as it was. Shares are summed (order-free): the census's list order may change as chunks stream.
- * A caster's box membership and share are kept until the light's frame or the caster's place changes (a batch's also
- * until its matrices or count change), so a frame reads four numbers a caster and allocates nothing.
+ *
+ * Sixth pass: it still read every static caster every frame (at dawn 1791 of them, about 300 within reach of the box:
+ * a WeakMap entry, the matrix, the cast and the parents each, 0.38 ms a frame, with the hold-back of all of them in
+ * pass.ts 0.05 ms more). Now every caster is judged (placed in the world and against the box) only when the light's frame
+ * moves, the list changes (a census walk completed with other casters) or the cached map is about to be drawn
+ * (`settle`); a frame between reads only the casters `held`: those within MARGIN of the box (a batch: an instance, or
+ * its own bounding sphere, by which three culls it whole) and any never culled, kept in a list with their records (no
+ * WeakMap). A caster outside that list is not in the cached map (it lay outside the box when the map was last drawn) and
+ * is not held back: should it come into the box between judgements (Kyoto's parked cars are static casters moved to
+ * new spots ahead; a batch refilled), three draws it into the moving map, so its shadow is there at once, and the next
+ * judgement takes it in. A caster's world spheres and shares are kept until it moves (a batch's until its matrices or
+ * count change); a moved frame places nothing again, it only tests the spheres against the new box. Nothing is
+ * allocated a frame (a batch's sphere store grows with its count).
  */
-export function createBoxedSignature() {
+export function createBoxedSignature(): BoxedSignature {
   const frameKey: number[] = [], lastKey: number[] = [];
   let frameVersion = 0;
   const view = new THREE.Matrix4(), look = new THREE.Matrix4(), eye = new THREE.Vector3(), target = new THREE.Vector3();
-  const centre = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), instance = new THREE.Matrix4(), composed = new THREE.Matrix4();
+  const up = new THREE.Vector3(0, 1, 0), instance = new THREE.Matrix4(), composed = new THREE.Matrix4();
   const box = { left: 0, right: 0, top: 0, bottom: 0, near: 0, far: 0 };
   const kept = new WeakMap<THREE.Object3D, Kept>();
-  /** The world sphere (centre in `centre`, radius returned) of `geometry` under the matrix elements `e`. */
-  const sphereIn = (geometry: THREE.BufferGeometry, e: ArrayLike<number>): number => {
+  /** The list judged last (the census swaps its two lists when a walk completes), its length and its records by index. */
+  let list: readonly THREE.Object3D[] | null = null, listLength = -1;
+  const records: (Kept | null)[] = [], listed: THREE.Object3D[] = [];
+  /** The records read every frame, and their objects (the held list), as of the last whole judgement. */
+  const watched: Kept[] = [], held: THREE.Object3D[] = [];
+  let settled = false;
+  /** Where a sphere (world centre, radius) lies: INSIDE the light's box (reaching it), NEAR (within MARGIN) or OUTSIDE. */
+  const reach = (x: number, y: number, z: number, radius: number): number => {
+    const v = view.elements;
+    const lx = v[0]! * x + v[4]! * y + v[8]! * z + v[12]!, ly = v[1]! * x + v[5]! * y + v[9]! * z + v[13]!;
+    const d = -(v[2]! * x + v[6]! * y + v[10]! * z + v[14]!);
+    // How far the sphere's nearest point lies outside the box (negative: it reaches in), the largest over the axes.
+    const out = Math.max(box.left - lx, lx - box.right, box.bottom - ly, ly - box.top, box.near - d, d - box.far) - radius;
+    return out <= 0 ? INSIDE : out <= MARGIN ? NEAR : OUTSIDE;
+  };
+  /** Whether a caster stands elsewhere than where it was placed (a batch also: refilled). */
+  const moved = (k: Kept): boolean => {
+    const e = k.elements, batch = k.batch;
+    return k.x !== e[12] || k.y !== e[13] || k.z !== e[14] || k.basis !== basisOf(e)
+      || (batch !== null && (k.version !== batch.instanceMatrix.version || k.count !== batch.count));
+  };
+  /** Places a caster: its world sphere and share (a batch's, each instance's). */
+  const place = (k: Kept): void => {
+    const object = k.object, e = k.elements, geometry = (object as THREE.Mesh).geometry as THREE.BufferGeometry;
+    k.x = e[12]!; k.y = e[13]!; k.z = e[14]!; k.basis = basisOf(e); k.frame = -1; k.culled = object.frustumCulled;
+    k.drawn = (object.layers.mask & ~STATIC_BIT) !== 0;
+    const batch = k.batch;
+    // A mesh with a sphere of its own (THREE.BatchedMesh: the period city's flora; its geometry's is a template's) is
+    // placed by it, as three's culling places it (Frustum.intersectsObject).
+    const own = batch === null ? (object as THREE.Mesh & { boundingSphere?: THREE.Sphere | null }) : null;
+    if (own !== null && own.boundingSphere !== undefined && own.boundingSphere === null) (own as THREE.BatchedMesh).computeBoundingSphere();
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-    const s = geometry.boundingSphere!, c = s.center;
-    centre.set(c.x * e[0]! + c.y * e[4]! + c.z * e[8]! + e[12]!, c.x * e[1]! + c.y * e[5]! + c.z * e[9]! + e[13]!,
-      c.x * e[2]! + c.y * e[6]! + c.z * e[10]! + e[14]!);
-    const sx = Math.hypot(e[0]!, e[1]!, e[2]!), sy = Math.hypot(e[4]!, e[5]!, e[6]!), sz = Math.hypot(e[8]!, e[9]!, e[10]!);
-    return s.radius * Math.max(sx, sy, sz);
-  };
-  /** Whether the sphere at `centre` reaches the light's box. */
-  const reaches = (radius: number): boolean => {
-    centre.applyMatrix4(view);
-    return centre.x + radius >= box.left && centre.x - radius <= box.right && centre.y + radius >= box.bottom
-      && centre.y - radius <= box.top && -centre.z + radius >= box.near && -centre.z - radius <= box.far;
-  };
-  /** A caster's share now: an object's own if its sphere reaches the box, a batch's the sum of its instances that do. */
-  const shareOf = (object: THREE.Object3D, geometry: THREE.BufferGeometry): number => {
-    const batch = (object as THREE.InstancedMesh).isInstancedMesh ? object as THREE.InstancedMesh : null;
-    if (!batch) return reaches(sphereIn(geometry, object.matrixWorld.elements)) ? placeHash(object.id * 7 + 1, object.matrixWorld.elements, 0) : 0;
-    let share = 0;
-    const a = batch.instanceMatrix.array as ArrayLike<number>;
-    for (let k = 0; k < batch.count; k++) {
-      instance.fromArray(a, k * 16); composed.multiplyMatrices(object.matrixWorld, instance);
-      if (reaches(sphereIn(geometry, composed.elements))) share = (share + placeHash(object.id * 7 + 3, composed.elements, 0)) % MODULUS;
+    const s = own?.boundingSphere ?? geometry.boundingSphere!, c = s.center;
+    if (batch === null) {
+      k.cx = c.x * e[0]! + c.y * e[4]! + c.z * e[8]! + e[12]!; k.cy = c.x * e[1]! + c.y * e[5]! + c.z * e[9]! + e[13]!;
+      k.cz = c.x * e[2]! + c.y * e[6]! + c.z * e[10]! + e[14]!;
+      k.r = s.radius * Math.max(Math.hypot(e[0]!, e[1]!, e[2]!), Math.hypot(e[4]!, e[5]!, e[6]!), Math.hypot(e[8]!, e[9]!, e[10]!));
+      k.hash = placeHash(object.id * 7 + 1, e, 0);
+      return;
     }
-    return share;
+    const count = batch.count, a = batch.instanceMatrix.array as ArrayLike<number>;
+    k.version = batch.instanceMatrix.version; k.count = count;
+    if (k.spheres === null || k.spheres.length < count * 5) k.spheres = new Float64Array(Math.max(8, count + (count >> 1)) * 5);
+    const out = k.spheres;
+    for (let i = 0; i < count; i++) {
+      instance.fromArray(a, i * 16); composed.multiplyMatrices(object.matrixWorld, instance);
+      const m = composed.elements, o = i * 5;
+      out[o] = c.x * m[0]! + c.y * m[4]! + c.z * m[8]! + m[12]!; out[o + 1] = c.x * m[1]! + c.y * m[5]! + c.z * m[9]! + m[13]!;
+      out[o + 2] = c.x * m[2]! + c.y * m[6]! + c.z * m[10]! + m[14]!;
+      out[o + 3] = s.radius * Math.max(Math.hypot(m[0]!, m[1]!, m[2]!), Math.hypot(m[4]!, m[5]!, m[6]!), Math.hypot(m[8]!, m[9]!, m[10]!));
+      out[o + 4] = placeHash(object.id * 7 + 3, m, 0);
+    }
+    // The batch's own sphere, as three's culling sees it (computed by three on its first test; none yet: always near).
+    const whole = batch.boundingSphere;
+    if (whole === null) { k.br = -1; return; }
+    const b = whole.center;
+    k.bx = b.x * e[0]! + b.y * e[4]! + b.z * e[8]! + e[12]!; k.by = b.x * e[1]! + b.y * e[5]! + b.z * e[9]! + e[13]!;
+    k.bz = b.x * e[2]! + b.y * e[6]! + b.z * e[10]! + e[14]!;
+    k.br = whole.radius * Math.max(Math.hypot(e[0]!, e[1]!, e[2]!), Math.hypot(e[4]!, e[5]!, e[6]!), Math.hypot(e[8]!, e[9]!, e[10]!));
   };
-  return function boxedCasterSignature(casters: readonly THREE.Object3D[], scene: THREE.Object3D, light: THREE.Light): number {
-    const shadow = (light as CastingLight).shadow!, camera = shadow.camera as THREE.OrthographicCamera;
+  /** Judges a placed caster against the light's box: its share now, and whether it is near. */
+  const judge = (k: Kept): void => {
+    k.frame = frameVersion;
+    if (k.batch === null) {
+      const at = reach(k.cx, k.cy, k.cz, k.r);
+      k.share = at === INSIDE ? k.hash : 0; k.near = at !== OUTSIDE;
+      return;
+    }
+    // A batch: its instances inside, and near when one is, or when three might draw it whole (its own sphere near).
+    const s = k.spheres!;
+    let share = 0, near = false;
+    for (let i = 0, o = 0; i < k.count; i++, o += 5) {
+      const at = reach(s[o]!, s[o + 1]!, s[o + 2]!, s[o + 3]!);
+      if (at === INSIDE) share = (share + s[o + 4]!) % MODULUS;
+      if (at !== OUTSIDE) near = true;
+    }
+    k.share = share; k.near = near || (k.drawn && (k.br < 0 || reach(k.bx, k.by, k.bz, k.br) !== OUTSIDE));
+  };
+  /** Whether the light's shadow frame moved since the last call (then the box is taken again). */
+  const frameMoved = (light: THREE.Light): boolean => {
     shadowFrameKey(light, frameKey);
-    let moved = frameKey.length !== lastKey.length;
-    for (let i = 0; !moved && i < frameKey.length; i++) moved = frameKey[i] !== lastKey[i];
-    if (moved) {
-      lastKey.length = 0; for (const v of frameKey) lastKey.push(v);
-      frameVersion++;
-      // The shadow camera as three places it (LightShadow.updateMatrices): at the light, looking at its target.
-      eye.setFromMatrixPosition(light.matrixWorld);
-      const aim = (light as CastingLight).target;
-      if (aim) target.setFromMatrixPosition(aim.matrixWorld); else target.set(eye.x, eye.y - 1, eye.z);
-      look.lookAt(eye, target, camera.up ?? up).setPosition(eye);
-      view.copy(look).invert();
-      box.left = camera.left ?? -1; box.right = camera.right ?? 1; box.top = camera.top ?? 1; box.bottom = camera.bottom ?? -1;
-      box.near = camera.near; box.far = camera.far;
-    }
-    let hash = 0;
-    for (let i = 0; i < casters.length; i++) {
-      const object = casters[i]!;
-      const geometry = (object as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
-      if (!geometry || !object.castShadow) continue;
-      const e = object.matrixWorld.elements, basis = e[0]! + e[1]! * 3 + e[2]! * 5 + e[4]! * 7 + e[5]! * 11 + e[6]! * 13 + e[8]! * 17
-        + e[9]! * 19 + e[10]! * 23;
-      const batch = (object as THREE.InstancedMesh).isInstancedMesh ? object as THREE.InstancedMesh : null;
-      const version = batch ? batch.instanceMatrix.version : 0, count = batch ? batch.count : 0;
-      let k = kept.get(object);
-      if (!k || k.frame !== frameVersion || k.x !== e[12] || k.y !== e[13] || k.z !== e[14] || k.basis !== basis
-        || k.version !== version || k.count !== count) {
-        const share = shareOf(object, geometry);
-        if (k) { k.frame = frameVersion; k.x = e[12]!; k.y = e[13]!; k.z = e[14]!; k.basis = basis; k.version = version; k.count = count; k.share = share; }
-        else kept.set(object, k = { frame: frameVersion, x: e[12]!, y: e[13]!, z: e[14]!, basis, version, count, share });
+    let changed = frameKey.length !== lastKey.length;
+    for (let i = 0; !changed && i < frameKey.length; i++) changed = frameKey[i] !== lastKey[i];
+    if (!changed) return false;
+    for (let i = 0; i < frameKey.length; i++) lastKey[i] = frameKey[i]!;
+    lastKey.length = frameKey.length;
+    frameVersion++;
+    const camera = (light as CastingLight).shadow!.camera as THREE.OrthographicCamera;
+    // The shadow camera as three places it (LightShadow.updateMatrices): at the light, looking at its target.
+    eye.setFromMatrixPosition(light.matrixWorld);
+    const aim = (light as CastingLight).target;
+    if (aim) target.setFromMatrixPosition(aim.matrixWorld); else target.set(eye.x, eye.y - 1, eye.z);
+    look.lookAt(eye, target, camera.up ?? up).setPosition(eye);
+    view.copy(look).invert();
+    box.left = camera.left ?? -1; box.right = camera.right ?? 1; box.top = camera.top ?? 1; box.bottom = camera.bottom ?? -1;
+    box.near = camera.near; box.far = camera.far;
+    return true;
+  };
+  /** Every caster judged; the held list made again. */
+  const judgeAll = (casters: readonly THREE.Object3D[], scene: THREE.Object3D): number => {
+    if (casters !== list || casters.length !== listLength) {
+      list = casters; listLength = casters.length;
+      for (let i = 0; i < listLength; i++) {
+        const object = casters[i]!;
+        listed[i] = object;
+        if (!(object as THREE.Mesh).geometry) { records[i] = null; continue; }
+        let k = kept.get(object);
+        if (!k) {
+          const batch = (object as THREE.InstancedMesh).isInstancedMesh ? object as THREE.InstancedMesh : null;
+          k = { object, batch, elements: object.matrixWorld.elements, x: NaN, y: 0, z: 0, basis: 0, version: 0, count: 0, cx: 0, cy: 0, cz: 0,
+            r: 0, hash: 0, spheres: null, bx: 0, by: 0, bz: 0, br: -1, frame: -1, share: 0, near: false, culled: true, drawn: true };
+          kept.set(object, k);
+        }
+        records[i] = k;
       }
-      if (k.share === 0 || !shown(object, scene)) continue;
-      hash = (hash + k.share) % MODULUS;
+      records.length = listLength; listed.length = listLength;
+    }
+    let hash = 0, n = 0, h = 0;
+    for (let i = 0; i < listLength; i++) {
+      const k = records[i];
+      if (!k) continue;
+      if (moved(k)) place(k);
+      if (k.frame !== frameVersion) judge(k);
+      if (k.near || (k.drawn && !k.culled)) {
+        watched[n++] = k;
+        if (k.drawn) held[h++] = k.object;
+      }
+      if (k.share !== 0 && k.object.castShadow && shown(k.object, scene)) hash = (hash + k.share) % MODULUS;
+    }
+    watched.length = n; held.length = h;
+    settled = true;
+    return hash;
+  };
+  /** Whether `casters` lists what the last list did, in its order (the census's next walk often finds the same). */
+  const sameList = (casters: readonly THREE.Object3D[]): boolean => {
+    if (casters.length !== listLength) return false;
+    for (let i = 0; i < listLength; i++) if (casters[i] !== listed[i]) return false;
+    return true;
+  };
+  const signature = (casters: readonly THREE.Object3D[], scene: THREE.Object3D, light: THREE.Light): number => {
+    if (frameMoved(light) || ((casters !== list || casters.length !== listLength) && !sameList(casters))) return judgeAll(casters, scene);
+    list = casters;
+    settled = false;
+    let hash = 0;
+    for (let i = 0; i < watched.length; i++) {
+      const k = watched[i]!, object = k.object;
+      if (moved(k)) { place(k); judge(k); }
+      if (k.share !== 0 && object.castShadow && shown(object, scene)) hash = (hash + k.share) % MODULUS;
     }
     return hash;
   };
+  return Object.defineProperties(signature, {
+    held: { get: () => held },
+    settled: { get: () => settled },
+    settle: { value: (casters: readonly THREE.Object3D[], scene: THREE.Object3D, light: THREE.Light): number => {
+      frameMoved(light);
+      return judgeAll(casters, scene);
+    } },
+  }) as BoxedSignature;
 }
 
 /**
@@ -219,9 +375,15 @@ export function staticShadowFrames() {
       const shadow = (light as CastingLight).shadow!;
       shadow.autoUpdate = false;
       shadowFrameKey(light, key); key.push(signature);
-      const last = frames.get(light);
-      const moved = !last || key.some((value, i) => value !== last[i]);
-      if (moved) frames.set(light, key.slice());
+      let last = frames.get(light);
+      let moved = !last || last.length !== key.length;
+      for (let i = 0; !moved && i < key.length; i++) moved = key[i] !== last![i];
+      // Kept in its own array, written by index (sixth pass: a copy a moved frame).
+      if (moved) {
+        if (!last) frames.set(light, last = []);
+        for (let i = 0; i < key.length; i++) last[i] = key[i]!;
+        last.length = key.length;
+      }
       return moved || shadow.needsUpdate || !drawn;
     },
   };

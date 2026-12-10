@@ -26,6 +26,14 @@ export function censusOf(scene: THREE.Object3D): SceneCensus | null { return cen
  * Round 27 (second pass): it also keeps every light, the car layer's inhabitants and the shadow-casting meshes, for the
  * other walkers of the scene (`censusOf`); `begun` counts the walks begun, so a reader that saw a change can wait for a
  * walk begun after it (`walks > begunThen`).
+ *
+ * Sixth pass: the least share was 512 objects, so Tokyo's 15.7k were walked every 31 frames, 0.08 ms of every frame on
+ * the M1 Ultra, though the readers wait only after a change. Now the least share is 128 (175 a frame there: a walk in a
+ * second and a half, as meant above), and a reader that starts waiting (reads `begun`) hurries the census: the walk under
+ * way (begun before the read) is dropped unless another reader waits for it, and the walks go at a 30th of the scene a
+ * frame until one begun after the read completes, so the wait is one walk of half a second (two when the walk under way
+ * was another reader's), not up to two of 31 frames: LIGHT's marks and the car layer's plan come as soon as before or
+ * sooner, at a third of the cost.
  */
 export class SceneCensus {
   /** The last complete walk's shadow-casting lights (castShadow then: the pass checks it again every frame). */
@@ -45,8 +53,18 @@ export class SceneCensus {
    * holds a walk begun after it once `walks > begun-then`; a walk dropped by a whole walk delays no reader.
    */
   walks = 0;
-  /** Walks begun, the one under way included (a reader waits until `walks` passes the count read at a change). */
-  begun = 0;
+  /**
+   * Walks begun, the one under way included (a reader waits until `walks` passes the count read at a change). Reading it
+   * starts a wait (sixth pass): the walk under way is dropped (unless a reader waits for it) and the next walks hurry
+   * until one begun after the read completes.
+   */
+  get begun(): number {
+    // The walk under way is dropped only when no reader waits for it: readers starting waits every frame (the car
+    // layer's plan while chunks stream in) would otherwise drop every walk, and none would complete.
+    if (this.top > 0 && this.hurryUntil < this.started) this.top = 0;
+    if (this.hurryUntil < this.started + 1) this.hurryUntil = this.started + 1;
+    return this.started;
+  }
   /**
    * Round 27 (third pass): a course start or a seek (world.ts's reset, which builds the city's window whole) asked for
    * the whole scene: the readers that wait for a walk (LIGHT's marks) take it this frame instead, and the real pass walks
@@ -68,8 +86,13 @@ export class SceneCensus {
   private scene: THREE.Object3D | null = null;
   private visited = 0;
   private lastCount = 0;
+  /** Walks begun (`begun` without its side effect). */
+  private started = 0;
+  /** Walks hurry until the walk of this number completes (a reader waits for it). */
+  private hurryUntil = 0;
 
-  constructor(private readonly lateBit: number, private readonly framesPerWalk = 90, private readonly minimumStep = 512) {}
+  constructor(private readonly lateBit: number, private readonly framesPerWalk = 90, private readonly minimumStep = 128,
+    private readonly hurriedFrames = 30) {}
 
   /** Stops publishing this census for its scene (the pass is disposed). */
   release(): void { if (this.scene && censuses.get(this.scene) === this) censuses.delete(this.scene); }
@@ -84,16 +107,19 @@ export class SceneCensus {
   step(scene: THREE.Object3D): boolean {
     if (scene !== this.scene) { this.full(scene); return true; }
     if (this.top === 0) this.begin(scene);
-    return this.advance(Math.max(this.minimumStep, Math.ceil(this.lastCount / this.framesPerWalk)));
+    return this.advance(this.stepSize);
   }
 
-  /** The objects one `step` visits at most (tests). */
-  get stepSize(): number { return Math.max(this.minimumStep, Math.ceil(this.lastCount / this.framesPerWalk)); }
+  /** The objects one `step` visits at most: a 90th of the scene, a 30th while a reader waits. */
+  get stepSize(): number {
+    const share = Math.max(this.minimumStep, Math.ceil(this.lastCount / this.framesPerWalk));
+    return this.walks < this.hurryUntil ? Math.max(share, Math.ceil(this.lastCount / this.hurriedFrames)) : share;
+  }
 
   private begin(scene: THREE.Object3D): void {
     if (this.scene !== scene) { this.release(); censuses.set(scene, this); }
     this.scene = scene;
-    this.begun++;
+    this.started++;
     const counts = this.counts;
     counts.lights = counts.all = counts.inhabitants = counts.meshes = counts.casters = counts.late = 0;
     this.visited = 0;
@@ -136,7 +162,7 @@ export class SceneCensus {
     this.lastCount = this.visited;
     // Review (third pass): the number of the walk that completed, not a count of completions. A whole walk drops the walk
     // under way (begun, never completed): counted, every dropped walk made each later wait one walk longer.
-    this.walks = this.begun;
+    this.walks = this.started;
     return true;
   }
 }

@@ -439,7 +439,9 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
     // The static lights' own maps: the moving casters alone (the static ones held back), every frame. Only what is
     // still on the static layer is held back: the census finds the list again within a walk, and a caster taken off the
     // layer (LIGHT's stillPlants off) has already left the cached map (review 3 #15: its shadow vanished meanwhile).
-    const staticCasters = census.staticCasters;
+    // Sixth pass: only those the cached map can hold (shadows.ts BoxedSignature `held`: within reach of the box, and any
+    // never culled); three culls the others there.
+    const staticCasters = boxedSignature.held;
     for (const light of staticLights) (light as THREE.DirectionalLight).shadow.needsUpdate = true;
     holdBackStaticCasters(staticCasters, staticCasting);
     this.needsUpdate = shadowWanted;
@@ -468,7 +470,12 @@ export function createRealPass(renderer: THREE.WebGLRenderer): RealPass {
         // Round 27: only what reaches the light's box (createBoxedSignature; one static light: LIGHT's key).
         for (const light of staticLights) {
           const signature = boxedSignature(census.staticCasters, scene, light);
-          if (staticFrames.due(light, signature, staticCache.has(light))) staticDue.push(light);
+          if (staticFrames.due(light, signature, staticCache.has(light))) {
+            // Sixth pass: drawn this frame, so every static caster is judged first: the held list and the signature
+            // then hold what the cached map will (a frame between reads only the held ones).
+            if (!boxedSignature.settled) staticFrames.due(light, boxedSignature.settle(census.staticCasters, scene, light));
+            staticDue.push(light);
+          }
         }
       }
       staticView.matrixWorld.copy(camera.matrixWorld);
