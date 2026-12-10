@@ -629,7 +629,7 @@ bool layerBeadHit(vec3 local, vec3 ray, float size, float share, float beadSize)
 }
 `;
 
-/** Round 27: LEVEL_FRAGMENT's gain (mirrored for tests): a body measured at light `level` raised toward the floor by day. */
+/** Round 27: the export's layerGain (mirrored for tests): a body measured at light `level` raised toward the floor by day. */
 export function bodyFloorGain(level: number, night: number, options: Pick<CarsOptions, 'bodyFloor' | 'bodyFloorMax'> = carsOptions): number {
   const day = 1 - THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
   if (!(options.bodyFloor > 0) || !(level >= 0)) return 1;
@@ -654,39 +654,14 @@ export function liveryAlbedo(hex: string): number {
 }
 
 /**
- * Round 27 (cars.bodyFloor): one texel per mover slot: r the gain that raises the car's painted body to the floor's light
- * level by day (1 none), g the level measured, b the cells it read, a the samples on the car. 12 x 10 samples over the car's box on the art grid,
- * its own unmarked painted cells only, each lit radiance x the exposure / the livery's luminance, capped at 2.5 (a
- * sun glint does not stand for the body).
+ * Round 27: where a car's light level is read: points on its body box in the box's own terms (x across, y up, z along),
+ * two bands round its sides at door height, so they ride with the car (a grid fixed on the screen found three or four
+ * body cells on the red car and stepped its gain as one came and went).
  */
-export const LEVEL_FRAGMENT = /* glsl */ `
-uniform vec4 layerScreen[${MAX_MOVERS}];
-uniform vec4 layerAlbedo[${MAX_MOVERS / 4}];
-uniform vec4 layerFloor;      // x the level held to, y the most it raises, z its share (day)
-uniform float layerExposure;
-layout(location = 0) out vec4 outLevel;
-void main() {
-  int slot = int(gl_FragCoord.x);
-  vec4 rect = layerScreen[slot], a = layerAlbedo[slot / 4];
-  int k = slot - (slot / 4) * 4;
-  float albedo = k == 0 ? a.x : k == 1 ? a.y : k == 2 ? a.z : a.w;
-  outLevel = vec4(1., 0., 0., 1.);
-  if (layerFloor.z <= 0. || rect.z <= rect.x || rect.w <= rect.y || albedo <= 0.) return;
-  float sum = 0., n = 0., hits = 0.;
-  for (int y = 0; y < 10; y++) for (int x = 0; x < 12; x++) {
-    ivec2 c = ivec2(mix(rect.xy, rect.zw, (vec2(x, y) + .5) / vec2(12., 10.)));
-    if (artCarId(c) == slot + 1) hits += 1.;
-    if (artCarId(c) != slot + 1 || artCarKind(c) != 1 || artCarFeature(c) != 0) continue;
-    if (texelFetch(marks, artClamp(c), 0).r > .5) continue;
-    vec3 lit = texelFetch(resolvedColor, artClamp(c), 0).rgb;
-    sum += min(dot(lit, vec3(.2126, .7152, .0722)) * layerExposure / albedo, 2.5);
-    n += 1.;
-  }
-  if (n < 6.) { outLevel = vec4(1., 0., n, hits); return; }
-  float level = sum / n;
-  outLevel = vec4(mix(1., clamp(layerFloor.x / max(level, 1e-3), 1., layerFloor.y), layerFloor.z), level, n, hits);
-}
-`;
+export const LEVEL_POINTS: readonly (readonly [number, number, number])[] = [.42, .58].flatMap(y => [
+  ...[.15, .38, .62, .85].flatMap(x => [[x, y, 0], [x, y, 1]] as [number, number, number][]),
+  ...[.15, .38, .62, .85].flatMap(z => [[0, y, z], [1, y, z]] as [number, number, number][]),
+]);
 
 export const EXPORT_FRAGMENT = REAL_GRADE_GLSL + LAYER_BEAD_GLSL + /* glsl */ `
 uniform float layerExposure;
@@ -712,7 +687,10 @@ uniform float layerInhabitants;
 uniform vec4 layerBeads;         // rain beads (night rain): x share of the body's upper cells, y of the glass's; z bead (m); w bulb lift
 uniform float layerBeadLevel;    // the beads' display level (1: near white)
 uniform mat4 layerToLocal[${MAX_MOVERS}];   // per mover slot: world to the car's own frame (the beads' lattice)
-uniform sampler2D layerLevels;   // round 27: per mover slot (x): r the body's exposure gain by day (carLevels)
+uniform sampler2D layerPoints;   // round 27, per mover slot (row): its LEVEL_POINTS on the art grid, two a texel (-1: none)
+uniform vec4 layerAlbedo[${MAX_MOVERS / 4}];   // round 27, per mover slot: its livery's linear luminance
+uniform vec4 layerFloor;         // round 27 (cars.bodyFloor): x the level held to, y the most it raises, z its share (day)
+uniform float layerLevelExposure; // round 27: the exposure the light level is read under (the finish's)
 uniform float layerDespeckle;    // round 27: 1 by day (cars.despeckle), 0 at night
 uniform float layerLensHold;     // round 27: the lens's red hold by day (cars.lensHold x day)
 layout(location = 0) out vec4 outColour;
@@ -796,7 +774,45 @@ float layerDeepOf(int id) {
 /** Round 27: a white car's cream (relative to its luminance), which a pale body takes as the floor raises it. */
 const vec3 LAYER_CREAM = vec3(1.04, 1., .9);
 /** Round 27: the car's body gain by day (1 without one). */
-float layerGain(int id) { return id > 0 ? texelFetch(layerLevels, ivec2(id - 1, 0), 0).r : 1.; }
+/**
+ * Round 27 (cars.bodyFloor): the car's body gain by day (1 without one). The cells under its LEVEL_POINTS, its own
+ * unmarked painted cells only, each lit radiance x the exposure / the livery's luminance, capped at 2.5 (a sun glint
+ * does not stand for the body); fewer than four such cells: none. Every cell of a car reads the same samples (cached),
+ * so the gain is the car's own; read here, not in a pass of its own (an 8 x 1 pass of them cost 2-4 ms on the M1 Ultra:
+ * a serial stall between the stages).
+ */
+float layerGain(int id) {
+  if (id <= 0 || layerFloor.z <= 0.) return 1.;
+  int slot = id - 1;
+  vec4 a = layerAlbedo[slot / 4];
+  int k = slot - (slot / 4) * 4;
+  float albedo = k == 0 ? a.x : k == 1 ? a.y : k == 2 ? a.z : a.w;
+  if (albedo <= 0.) return 1.;
+  // In log terms, then again over the samples within 2.5 times of that: a white decal or stripe on a red car (eight
+  // times its light) moving in and out of the samples stepped the whole car's gain from frame to frame.
+  float logs[${LEVEL_POINTS.length}];
+  float sum = 0., n = 0.;
+  for (int i = 0; i < ${LEVEL_POINTS.length}; i++) {
+    logs[i] = 99.;
+    vec4 pair = texelFetch(layerPoints, ivec2(i / 2, slot), 0);
+    vec2 at = i - (i / 2) * 2 == 0 ? pair.xy : pair.zw;
+    if (at.x < 0.) continue;
+    ivec2 c = ivec2(at);
+    if (artCarId(c) != id || artCarKind(c) != 1 || artCarFeature(c) != 0 || texelFetch(marks, artClamp(c), 0).r > .5) continue;
+    float level = dot(texelFetch(resolvedColor, artClamp(c), 0).rgb, vec3(.2126, .7152, .0722)) * layerLevelExposure / albedo;
+    logs[i] = log(clamp(level, 1e-3, 2.5));
+    sum += logs[i]; n += 1.;
+  }
+  if (n < 4.) return 1.;
+  float centre = sum / n, kept = 0.;
+  sum = 0.;
+  for (int i = 0; i < ${LEVEL_POINTS.length}; i++) {
+    if (abs(logs[i] - centre) > .92) continue;
+    sum += logs[i]; kept += 1.;
+  }
+  float level = exp(kept > 0. ? sum / kept : centre);
+  return mix(1., clamp(layerFloor.x / max(level, 1e-3), 1., layerFloor.y), layerFloor.z);
+}
 float layerLum(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 /** Round 27: two painted cells of one paint (both near grey, or of one hue and saturation). */
 bool layerSamePaint(vec3 a, vec3 b) {
@@ -1097,20 +1113,19 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   let msaa = LAYER_PIXEL_OPTIONS.sceneSamples!;
 
   const output = artTarget(THREE.HalfFloatType, 'SORA real car layer', 3);
-  // Round 27: a texel per mover slot, its body's exposure gain by day (LEVEL_FRAGMENT).
-  const levels = new THREE.WebGLRenderTarget(MAX_MOVERS, 1, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter,
-    magFilter: THREE.NearestFilter, depthBuffer: false, generateMipmaps: false });
-  levels.texture.name = 'SORA real car layer levels';
-  const levelUniforms = {
-    layerScreen: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4(1, 1, 0, 0)) },
-    layerAlbedo: { value: slotVectors() }, layerFloor: { value: new THREE.Vector4() }, layerExposure: { value: 1 },
-  };
+  // Round 27: each slot's LEVEL_POINTS on the art grid (a row a slot, two points a texel), written each frame.
+  const levelPointData = new Float32Array(MAX_MOVERS * LEVEL_POINTS.length * 2).fill(-1);
+  const levelPoints = new THREE.DataTexture(levelPointData, LEVEL_POINTS.length / 2, MAX_MOVERS, THREE.RGBAFormat, THREE.FloatType);
+  levelPoints.name = 'SORA real car layer light points';
+  levelPoints.minFilter = levelPoints.magFilter = THREE.NearestFilter; levelPoints.generateMipmaps = false;
+  levelPoints.needsUpdate = true;
   const exportUniforms = {
     layerExposure: { value: 1 }, layerGrade: { value: new THREE.Vector2(1, 1) }, layerTone: { value: 0 }, layerLampReflect: { value: 1 },
     layerLift: { value: 1 }, layerLampMirror: { value: .25 }, layerPartLift: { value: new THREE.Vector3(1, 1, 0) },
     layerPlateTint: { value: new THREE.Vector3(1, 1, 1) }, layerPaneTint: { value: new THREE.Vector3(1, 1, 1) },
     layerGlassSky: { value: new THREE.Vector4() },
-    layerLevels: { value: levels.texture }, layerDespeckle: { value: 0 }, layerLensHold: { value: 0 },
+    layerPoints: { value: levelPoints },
+    layerAlbedo: { value: slotVectors() }, layerFloor: { value: new THREE.Vector4() }, layerLevelExposure: { value: 1 }, layerDespeckle: { value: 0 }, layerLensHold: { value: 0 },
     layerBody: { value: new THREE.Vector4(1, 1, 1, 1) },
     layerLamp: { value: new THREE.Vector4(6, 22, 2.2, 1) },
     layerBraking: { value: slotVectors() },
@@ -1124,18 +1139,16 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerBeadLevel: { value: 1 },
     layerToLocal: { value: Array.from({ length: MAX_MOVERS }, () => new THREE.Matrix4()) },
   };
-  let exportMaterial: THREE.RawShaderMaterial | null = null, levelMaterial: THREE.RawShaderMaterial | null = null;
+  let exportMaterial: THREE.RawShaderMaterial | null = null;
   const exportStage: PixelArtStage = {
     name: 'carExport', enabled: true,
     setSize(grid) { output.setSize(grid.artWidth, grid.artHeight); },
     render(frame: PixelArtFrame) {
       // Round 27: each car's light level on its own cells first (cars.bodyFloor), then the export reads it.
-      levelMaterial ??= stageMaterial('SORA real car layer levels', frame.uniforms, LEVEL_FRAGMENT, levelUniforms);
-      frame.draw(levelMaterial, levels);
       exportMaterial ??= stageMaterial('SORA real car layer export', frame.uniforms, EXPORT_FRAGMENT, exportUniforms);
       frame.draw(exportMaterial, output);
     },
-    dispose() { exportMaterial?.dispose(); levelMaterial?.dispose(); levels.dispose(); },
+    dispose() { exportMaterial?.dispose(); levelPoints.dispose(); },
   };
   pass.insertStage(exportStage, pass.stageNames().at(-1)!);
 
@@ -1202,7 +1215,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   function slotColour(i: number, hex: string) {
     if (lastColours[i] === hex) return;
     pass.setMoverColour(i, hex); lastColours[i] = hex;
-    levelUniforms.layerAlbedo.value[i >> 2]!.setComponent(i & 3, liveryAlbedo(hex));
+    exportUniforms.layerAlbedo.value[i >> 2]!.setComponent(i & 3, liveryAlbedo(hex));
     exportUniforms.layerPale.value[i >> 2]!.setComponent(i & 3, paleLivery(hex));
     exportUniforms.layerWarm.value[i >> 2]!.setComponent(i & 3, warmLivery(hex));
     exportUniforms.layerDeep.value[i >> 2]!.setComponent(i & 3, deepLivery(hex));
@@ -1301,22 +1314,26 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
    * Codex review 3 #6: each mover slot's view depth (the centre of its box read with the plan, else its origin) for the
    * glass cells whose search finds no opaque cell of their car; 0 for an empty slot.
    */
-  const carCentre = new THREE.Vector3();
+  const carCentre = new THREE.Vector3(), levelPoint = new THREE.Vector4();
   function feedCarDepths() {
-    const depths = exportUniforms.layerCarDepth.value, screens = levelUniforms.layerScreen.value;
+    const depths = exportUniforms.layerCarDepth.value;
     viewProjection.multiplyMatrices(layerCamera.projectionMatrix, layerCamera.matrixWorldInverse);
+    // Round 27: each car's light points on the art grid in cells (its light level is read under them).
+    const per = LEVEL_POINTS.length * 2;
     for (let i = 0; i < MAX_MOVERS; i++) {
-      // Round 27: the car's box on the art grid in cells (its light level is measured inside it).
       const mover = movers[i], box = mover?.visible ? bodyBoxes.get(mover) : undefined;
-      screens[i]!.set(1, 1, 0, 0);
-      if (!box || !current) continue;
-      bounds.makeEmpty();
-      addBoxBounds(bounds, box, clipFromLocal.multiplyMatrices(viewProjection, mover!.matrixWorld));
-      if (bounds.isEmpty()) continue;
-      screens[i]!.set(Math.max(0, Math.floor((bounds.min.x * .5 + .5) * current.artWidth)), Math.max(0, Math.floor((bounds.min.y * .5 + .5) * current.artHeight)),
-        Math.min(current.artWidth, Math.ceil((bounds.max.x * .5 + .5) * current.artWidth)), Math.min(current.artHeight, Math.ceil((bounds.max.y * .5 + .5) * current.artHeight)));
-      bounds.makeEmpty();
+      if (!box || !current) { levelPointData.fill(-1, i * per, (i + 1) * per); continue; }
+      clipFromLocal.multiplyMatrices(viewProjection, mover!.matrixWorld);
+      for (let k = 0; k < LEVEL_POINTS.length; k++) {
+        const [u, v, w] = LEVEL_POINTS[k]!;
+        levelPoint.set(box.min.x + (box.max.x - box.min.x) * u, box.min.y + (box.max.y - box.min.y) * v, box.min.z + (box.max.z - box.min.z) * w, 1)
+          .applyMatrix4(clipFromLocal);
+        const at = i * per + k * 2, x = (levelPoint.x / levelPoint.w * .5 + .5) * current.artWidth, y = (levelPoint.y / levelPoint.w * .5 + .5) * current.artHeight;
+        const inside = levelPoint.w > 0 && x >= 0 && y >= 0 && x < current.artWidth && y < current.artHeight;
+        levelPointData[at] = inside ? x : -1; levelPointData[at + 1] = inside ? y : -1;
+      }
     }
+    levelPoints.needsUpdate = true;
     for (let i = 0; i < MAX_MOVERS; i++) {
       const mover = movers[i];
       let depth = 0;
@@ -1430,7 +1447,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     const hazeLum = .2126 * haze.r + .7152 * haze.g + .0722 * haze.b;
     exportUniforms.layerGlassSky.value.set(hazeLum * GLASS_SKY_TINT[0], hazeLum * GLASS_SKY_TINT[1], hazeLum * GLASS_SKY_TINT[2], sky);
     const day = 1 - n;
-    levelUniforms.layerFloor.value.set(Math.max(0, options.bodyFloor), Math.max(1, options.bodyFloorMax), options.bodyFloor > 0 ? day : 0, 0);
+    exportUniforms.layerFloor.value.set(Math.max(0, options.bodyFloor), Math.max(1, options.bodyFloorMax), options.bodyFloor > 0 ? day : 0, 0);
     exportUniforms.layerDespeckle.value = options.despeckle > 0 && day > .5 ? 1 : 0;
     exportUniforms.layerLensHold.value = Math.max(0, options.lensHold) * day;
     exportUniforms.layerBody.value.set(tone.body, tone.tint[0], tone.tint[1], tone.tint[2]);
@@ -1466,7 +1483,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     }
     feedCarDepths();
     const finish = layerToneAndExposure(renderer.toneMappingExposure);
-    exportUniforms.layerExposure.value = finish.frame; levelUniforms.layerExposure.value = finish.finish;
+    exportUniforms.layerExposure.value = finish.frame; exportUniforms.layerLevelExposure.value = finish.finish;
     const grade = layerGrade();
     exportUniforms.layerGrade.value.set(grade.contrast, grade.saturation);
     if (finish.tone !== exportUniforms.layerTone.value) {
@@ -1580,7 +1597,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
   };
   // Inspection (captures): window.__soraCarLayer.pass.inspectViews([...]), .options.
   const page = typeof window !== 'undefined' ? window as unknown as { __soraCarLayer?: unknown } : null;
-  const inspection = { pass, options, layer, output, levels, levelUniforms, grid: () => current, plans: () => plans, plan: () => plan,
+  const inspection = { pass, options, layer, output, exportUniforms, grid: () => current, plans: () => plans, plan: () => plan,
     cells: () => drawsTiles ? { count: tiles.count, bounds: tiles.bounds.toArray(), quads: Array.from(tiles.quads.subarray(0, tiles.count * 4)) } : null };
   if (page) page.__soraCarLayer = inspection;
   return layer;

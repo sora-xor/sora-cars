@@ -210,8 +210,11 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 - **Tracks** narrower and deeper red (`streakColumn` .45, `streakDeep*`, `streakMid*`), the pink-white core only near
   the lamp (`streakHot` 1.4 at `streakHotAt` 2, `streakNear` 1.4 over `streakNearLength` .35). The lumps are world
   anchored: on a motion strip they scroll with the road and do not sparkle.
-- **Cars by day under any light** (after LIGHT's golden hour and dusk). Each frame a 8 x 1 pass (`LEVEL_FRAGMENT`)
-  reads each car's own body cells inside its body box and measures their light against the livery's albedo. By day a
+- **Cars by day under any light** (after LIGHT's golden hour and dusk). The export reads each car's light under 32
+  points riding on its body box at door height (`LEVEL_POINTS`, placed on the CPU each frame): its own painted cells
+  only, against the livery's albedo, a trimmed mean in log terms (a white stripe on a red car does not count). A grid
+  fixed on the screen found three or four body cells and stepped the gain on a motion strip; an 8 x 1 pass of its own
+  cost 2-4 ms on the M1 Ultra (a stall between the stages), so the read is done in the export. By day a
   car under weak light is raised toward `bodyFloor` (1.2, at most `bodyFloorMax` 3.5 times), in display terms so the
   paint keeps its hue, held under white; a pale body takes a cream tone as it is raised. Nothing reads LIGHT's numbers,
   so the floor follows any exposure. Light read while tuning: exposure 3.6 (Irohazaka 0:0.3), 3.58 (Nara 0:0.5),

@@ -15,6 +15,17 @@ test('by day a car under weak light is raised toward its floor; in good light an
   assert.equal(bodyFloorGain(.2, 0, { bodyFloor: 0, bodyFloorMax: 3 }), 1);
 });
 
+test('a car is measured under points that ride on its own body box, two to a texel', async () => {
+  const { LEVEL_POINTS } = await import('../src/game/three/real/car-layer');
+  assert.equal(LEVEL_POINTS.length % 2, 0);
+  assert.ok(LEVEL_POINTS.length >= 24);
+  for (const [x, y, z] of LEVEL_POINTS) {
+    // On a side of the box (x or z at an edge), at door height.
+    assert.ok(x === 0 || x === 1 || z === 0 || z === 1, `${x} ${y} ${z}`);
+    assert.ok(y > .3 && y < .7);
+  }
+});
+
 test('by day a washed rear lens keeps its red; the reverse lamp and amber are left', async () => {
   const { lensHeld } = await import('../src/game/three/real/car-layer');
   const washed = lensHeld([1, .8, .55], 1);
