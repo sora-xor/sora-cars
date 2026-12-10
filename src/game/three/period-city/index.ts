@@ -276,7 +276,7 @@ export class PeriodCity {
     readonly distant?: readonly PeriodDistant[]; readonly snow?: number; readonly signs?: SignPools | null }): void {
     this.clear();
     this.pictureMaterials();
-    this.layout = createPeriodCityLayout(course, options);
+    this.layout = createPeriodCityLayout(course, isRealPicture() ? { ...options, real: true } : options);
     setAutumnFoliage(this.layout.street.autumn ? 1 : 0);
     this.snow = options.snow ?? 0; this.signs = options.signs ?? null;
     this.group.add(this.people.mesh, this.people.shadows);
