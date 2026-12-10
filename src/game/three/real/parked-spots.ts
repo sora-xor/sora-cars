@@ -31,6 +31,11 @@ export interface ParkedSpot {
  * change; `ladder` false while the quality ladder's rung drops the parked cars (setParkedRung). `glow` (fourth pass,
  * setParkedGlow): the share of its own colour a parked car's paint gives off, so at night a car drawn as the layer's
  * scenery reads in its paint as the race cars' night lift reads theirs; `paints` every parked instance's paints.
+ *
+ * Fifth pass: an object in a slot is the car's stand-in (no drawn mesh: its boxes, frame and tyre contacts), and `drawn`
+ * holds what draws every shown car (parked-cars.ts: one batched mesh per material); `view` is the last frame's view
+ * (projection times view, the car layer's camera; `viewKnown` false: none yet), against which the next frame shows only
+ * the cars in it; `wanted` false while the car layer draws no parked car (its `parked` switch), so none is drawn at all.
  */
 export const parkedCars = {
   objects: new Array<THREE.Object3D | null>(PARKED_SLOTS).fill(null),
@@ -39,7 +44,17 @@ export const parkedCars = {
   ladder: true,
   glow: 0,
   paints: [] as THREE.MeshStandardMaterial[],
+  drawn: null as THREE.Object3D | null,
+  view: new Array<number>(16).fill(0),
+  viewKnown: false,
+  wanted: true,
 };
+/**
+ * Fifth pass: how far beyond the view a parked car still shows (m, past its bounding sphere): its shadow at a low sun and
+ * its image in a race car's paint reach that far into the frame. The cull uses the last frame's view, so it also covers a
+ * frame's turn of the camera.
+ */
+export const PARKED_VIEW_MARGIN = 6;
 /** A paint's emissive at `share` of its own colour (parkedCars.glow). */
 export function glowFrom(paint: THREE.MeshStandardMaterial, share: number): void { paint.emissive.copy(paint.color).multiplyScalar(share); }
 /** Sets every parked paint's glow (the car layer, per frame: nothing is done or allocated while it holds). */
