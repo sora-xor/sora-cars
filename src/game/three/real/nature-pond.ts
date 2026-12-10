@@ -200,7 +200,8 @@ export class PondEdges {
    * Once a frame: every 15th, if the city's water meshes shown changed (a cell built, dropped, shown or hidden), plants
    * their edges anew (the edges are found across cells, so a seam between two cells' water takes nothing once both are
    * in). Only shown water counts (sixth pass, FRAME's trace): a world rebuilt on a running page keeps the cells it
-   * streamed earlier, hidden, and planting their edges too drew 11,304 more triangles than a fresh world at tokyo:1:0.6.
+   * streamed earlier, hidden; their water made seams of the shores in view, and the rebuilt world drew 11,304 triangles
+   * fewer than a fresh one at tokyo:1:0.6.
    */
   update(): void {
     const site = this.site;
