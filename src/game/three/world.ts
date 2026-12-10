@@ -84,7 +84,7 @@ import { createRaceGovernor, type RaceGovernor } from './race-governor';
 import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realNatureTexturesLoading, setStreetSpecies, updateRealNature } from './real/nature-trees';
 import { GROUND_FROM, GroundCover } from './real/nature-ground';
 import { decorateRealFarAutumn } from './real/nature-farland';
-import { plantRealPondEdges, updateRealPondEdges } from './real/nature-pond';
+import { PondEdges, pondShore } from './real/nature-pond';
 import { decorateRealWater } from './real/nature-water';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
@@ -728,6 +728,7 @@ export class RaceWorld {
   private readonly forestMass: ForestMass;
   /** Round 27, the real picture: grass, sasa, ferns and leaf heaps on the banks (real/nature-ground.ts). */
   private readonly groundCover = new GroundCover();
+  private readonly pondEdges = new PondEdges();
   /** The mature trees' shared leaf materials (night canopy light). */
   private readonly foliageMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly vehicleAmbient = new VehicleAmbientOcclusion();
@@ -1696,7 +1697,7 @@ export class RaceWorld {
       clear: (x, z, radius, p) => this.periodCity.plantingClear(x, z, radius) && (!slope || slope.clearOfOtherLegs(x, z, p, GROUND_FROM)),
       cover: (p, side) => { const d = districts(p, side); return d === 'forest' ? 'wood' : ['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'].includes(d) ? 'open' : null; } } : null);
     if (isRealPicture()) decorateRealFarAutumn(this.scene, this.momiji && !course.storySummer ? 1 : 0);
-    if (isRealPicture()) plantRealPondEdges(this.scene, this.periodCity.group, this.periodCity.active ? this.periodCity.water : undefined, this.momiji && !course.storySummer);
+    if (isRealPicture()) this.pondEdges.plant(this.scene, this.periodCity.group, this.periodCity.active ? this.periodCity.water : undefined, this.momiji && !course.storySummer, pondShore(course.poses, this.periodDistrictAt, scene?.street?.canals));
   }
 
   private prepareCityBlocks(): void {
@@ -2552,7 +2553,7 @@ export class RaceWorld {
     this.updateSceneMatrices();
     this.treeBatch?.update(this.camera, this.keyLight);
     this.updateWorldGi(mood, lampIntensity, windowGain);
-    this.groundCover.place(player.p, this.camera.position); updateRealPondEdges();
+    this.groundCover.place(player.p, this.camera.position); this.pondEdges.update();
     // Off the period city the course's own lamps (the window LIGHT lights) light the crowns.
     if (isRealPicture()) updateRealNature(time, this.camera, this.giLampHeads.length ? this.giLampHeads : this.realLenses, mood.lamp, THREE.MathUtils.smoothstep(this.periodCity.night, .3, .65)
       * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), realWetness, !this.giLampHeads.length);
@@ -2674,7 +2675,7 @@ export class RaceWorld {
       return image && image.complete !== false && (image.naturalWidth ?? image.width) > 0 && (image.naturalHeight ?? image.height) > 0;
     }) ? 'detailed' : 'loading';
     const assetsReady = ['sceneryAsset', 'carAsset', 'understoryAsset', 'lightingAsset', 'groundAsset']
-      .every(key => this.output.dataset[key] === 'detailed') && !realNatureTexturesLoading();
+      .every(key => this.output.dataset[key] === 'detailed') && (!this.realPicture || !realNatureTexturesLoading());
     if (!assetsReady) return;
     if (!this.spotWarmups.has(this.warmSpotLayout)) {
       const layout = this.warmSpotLayout;

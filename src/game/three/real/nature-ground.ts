@@ -148,12 +148,16 @@ export class GroundCover {
   private readonly up = new THREE.Vector3(0, 1, 0);
   private readonly tint = new THREE.Color();
   private readonly counts = new Int32Array(GROUND_TEMPLATES);
+  /** The course's loop (a circuit's progress keeps counting across laps: the window wraps; review, round 27). */
+  private circuit = false;
+  private length = 0;
 
   constructor() { this.group.name = 'Round 27 ground cover'; }
 
   /** Plans a course's ground cover (null clears it). */
   setCourse(site: GroundSite | null): void {
     this.plan = site ? planGroundCover(site) : new Float32Array(0);
+    this.circuit = !!site?.circuit; this.length = site?.length ?? 0;
     this.last.set(Infinity, 0, 0);
     if (!site) { for (const mesh of this.meshes) mesh.count = 0; return; }
     if (this.season !== site.season) {
@@ -173,18 +177,39 @@ export class GroundCover {
     }
   }
 
-  /** Lays the tufts near the camera (at `progress` along the road) once it has moved RELAY metres. */
+  /**
+   * Lays the tufts near the camera (at `progress` along the road) once it has moved RELAY metres. A circuit's progress
+   * counts on across laps: the window is taken at its place on the loop, in two runs where it crosses the start.
+   */
   place(progress: number, camera: THREE.Vector3): void {
-    const plan = this.plan, n = plan.length / GROUND_STRIDE;
+    const n = this.plan.length / GROUND_STRIDE;
     if (!n || !this.meshes.length || camera.distanceToSquared(this.last) < RELAY * RELAY) return;
     this.last.copy(camera);
-    // The first plant at or past the window's start (the plan is sorted by progress).
-    let lo = 0, hi = n;
-    while (lo < hi) { const mid = (lo + hi) >>> 1; if (plan[mid * GROUND_STRIDE + 9]! < progress - BEHIND) lo = mid + 1; else hi = mid; }
     this.counts.fill(0);
+    if (this.circuit && this.length > 0) {
+      const at = ((progress % this.length) + this.length) % this.length, from = at - BEHIND, to = at + AHEAD;
+      this.lay(Math.max(0, from), Math.min(this.length, to), camera);
+      if (from < 0) this.lay(from + this.length, this.length, camera);
+      if (to > this.length) this.lay(0, to - this.length, camera);
+    } else this.lay(progress - BEHIND, progress + AHEAD, camera);
+    for (let t = 0; t < this.meshes.length; t++) {
+      const mesh = this.meshes[t]!;
+      mesh.count = this.counts[t]!;
+      mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16); mesh.instanceMatrix.needsUpdate = true;
+      const colours = mesh.instanceColor!;
+      colours.clearUpdateRanges(); colours.addUpdateRange(0, mesh.count * 3); colours.needsUpdate = true;
+    }
+  }
+
+  /** Adds the plants whose progress lies in [from, to] (the plan is sorted by progress). */
+  private lay(from: number, to: number, camera: THREE.Vector3): void {
+    const plan = this.plan, n = plan.length / GROUND_STRIDE;
+    // The first plant at or past the run's start.
+    let lo = 0, hi = n;
+    while (lo < hi) { const mid = (lo + hi) >>> 1; if (plan[mid * GROUND_STRIDE + 9]! < from) lo = mid + 1; else hi = mid; }
     for (let i = lo; i < n; i++) {
       const o = i * GROUND_STRIDE;
-      if (plan[o + 9]! > progress + AHEAD) break;
+      if (plan[o + 9]! > to) break;
       const dx = plan[o]! - camera.x, dy = plan[o + 1]! - camera.y, dz = plan[o + 2]! - camera.z;
       const keep = groundFade(Math.sqrt(dx * dx + dy * dy + dz * dz));
       const template = plan[o + 5]!, mesh = this.meshes[template]!, slot = this.counts[template]!;
@@ -196,13 +221,6 @@ export class GroundCover {
       mesh.setMatrixAt(slot, this.matrix.compose(this.position, this.quaternion, this.scale));
       mesh.setColorAt(slot, this.tint.setRGB(plan[o + 6]!, plan[o + 7]!, plan[o + 8]!));
       this.counts[template] = slot + 1;
-    }
-    for (let t = 0; t < this.meshes.length; t++) {
-      const mesh = this.meshes[t]!;
-      mesh.count = this.counts[t]!;
-      mesh.instanceMatrix.clearUpdateRanges(); mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16); mesh.instanceMatrix.needsUpdate = true;
-      const colours = mesh.instanceColor!;
-      colours.clearUpdateRanges(); colours.addUpdateRange(0, mesh.count * 3); colours.needsUpdate = true;
     }
   }
 }

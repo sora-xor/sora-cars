@@ -1130,11 +1130,23 @@ let naturePending = 0;
 export function realNatureTexturesLoading(): boolean {
   return naturePending > 0;
 }
+/** How long (ms) an atlas may hold the worlds' readiness before it counts as settled (failed or not). */
+export const NATURE_LOAD_TIMEOUT = 20000;
+/**
+ * Counts one atlas as loading until the returned callback runs (on load or error) or `timeout` ms pass, whichever comes
+ * first, once (review, round 27: a request that never settled held every world's readiness, pixel and clean too).
+ */
+export function trackNatureLoad(timeout = NATURE_LOAD_TIMEOUT): () => void {
+  naturePending++;
+  let settled = false;
+  const done = () => { if (settled) return; settled = true; naturePending = Math.max(0, naturePending - 1); clearTimeout(timer); };
+  const timer = setTimeout(done, timeout);
+  return done;
+}
 
 function loadTexture(file: string, colour: boolean, repeat: boolean, round = 'r26'): THREE.Texture {
   // Outside a browser (tests) a 1-texel stand-in.
-  const done = () => { naturePending = Math.max(0, naturePending - 1); };
-  if (typeof document !== 'undefined') naturePending++;
+  const done = typeof document !== 'undefined' ? trackNatureLoad() : () => {};
   const texture = typeof document === 'undefined' ? new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
     : new THREE.TextureLoader().load(`${BASE}assets/${round}/nature/${file}`, done, undefined, done);
   texture.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;

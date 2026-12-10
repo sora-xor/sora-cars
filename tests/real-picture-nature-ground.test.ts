@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { FADE_FROM, FADE_TO, GROUND_FROM, GROUND_REACH, GROUND_STRIDE, groundFade, groundTuft, planGroundCover, type GroundSite } from '../src/game/three/real/nature-ground';
+import * as THREE from 'three';
+import { FADE_FROM, FADE_TO, GROUND_FROM, GROUND_REACH, GROUND_STRIDE, GroundCover, groundFade, groundTuft, planGroundCover, type GroundSite } from '../src/game/three/real/nature-ground';
 import { GROUND } from '../src/game/three/real/nature-trees';
 import { REAL_FLOOR_AFTER, terrainOptions } from '../src/game/three/real/nature-terrain';
 
@@ -56,8 +57,31 @@ test('ground cover: tufts shrink into the ground with distance (none appears or 
 test('ground cover: the world plants it in the real picture only, beside its wooded and open roads, and lays it every frame', async () => {
   const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
   assert.match(world, /this\.groundCover\.setCourse\(isRealPicture\(\) && this\.periodCity\.active && districts \?/);
-  assert.match(world, /this\.groundCover\.place\(player\.p, this\.camera\.position\);( updateRealPondEdges\(\);)?\n    \/\/ Off the period city/);
+  assert.match(world, /this\.groundCover\.place\(player\.p, this\.camera\.position\); this\.pondEdges\.update\(\);\n    \/\/ Off the period city/);
   assert.match(world, /d === 'forest' \? 'wood' : \['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'\]\.includes\(d\) \? 'open' : null/);
+});
+
+test('ground cover: a circuit\'s later laps and its start keep their plants (progress counts on across laps; review, round 27)', () => {
+  // A ring road 2 km round (Tokyo is a two-lap circuit): the camera 2 m over the road's centre at a progress.
+  const length = 2000, radius = length / (2 * Math.PI);
+  const pose = (p: number) => ({ x: radius * Math.sin(p / radius), y: 0, z: radius * Math.cos(p / radius), heading: p / radius - Math.PI / 2, width: 6 });
+  const cover = new GroundCover();
+  cover.setCourse(site({ length, circuit: true, from: 0, to: length, pose }));
+  // Laid from elsewhere first: the cover only lays again once the camera has moved.
+  const drawn = (progress: number) => {
+    const away = pose(progress + 300), at = pose(progress);
+    cover.place(progress + 300, new THREE.Vector3(away.x, 2, away.z));
+    cover.place(progress, new THREE.Vector3(at.x, 2, at.z));
+    return (cover.group.children as THREE.InstancedMesh[]).reduce((sum, mesh) => sum + mesh.count, 0);
+  };
+  const middle = drawn(1000);
+  assert.ok(middle > 200, `${middle} tufts mid-lap`);
+  // Lap two: the same window as lap one (it emptied when the progress passed the plan's last plant).
+  assert.equal(drawn(length + 1000), middle, 'lap two keeps its verges');
+  assert.equal(drawn(length + 500), drawn(500));
+  // Ten metres past the line: the forty metres behind it (the plan's end) are laid too.
+  const seam = drawn(length + 10);
+  assert.ok(seam > middle * .9, `${seam} at the line against ${middle} mid-lap`);
 });
 
 test('terrain: the autumn forest floor is the trees\' fresh fallen leaves in stands by species, small bare openings (round 27)', () => {

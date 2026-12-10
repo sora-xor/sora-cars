@@ -389,3 +389,22 @@ test('trees: the forest\'s close maples carry half the street maple\'s cards, la
   const width = (g: THREE.BufferGeometry) => g.boundingBox!.max.x - g.boundingBox!.min.x;
   assert.ok(Math.abs(width(forest) - width(street)) < width(street) * .2);
 });
+
+test('trees: an atlas that never settles stops holding readiness after its timeout, settles once, and holds only real worlds (review, round 27)', async () => {
+  const trees = await import('../src/game/three/real/nature-trees');
+  const track = (trees as unknown as { trackNatureLoad?: (timeout?: number) => () => void }).trackNatureLoad;
+  assert.equal(typeof track, 'function', 'loads are tracked with a timeout');
+  const idle = trees.realNatureTexturesLoading();
+  const a = track!(5000), b = track!(5000);
+  assert.ok(trees.realNatureTexturesLoading());
+  a(); a();
+  assert.ok(trees.realNatureTexturesLoading(), 'settling one load twice leaves the other loading');
+  b();
+  assert.equal(trees.realNatureTexturesLoading(), idle);
+  track!(15);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(trees.realNatureTexturesLoading(), idle, 'a load that never answers settles at its timeout');
+  // The worlds wait for the atlases in the real picture only.
+  const world = await readFile(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
+  assert.match(world, /\(!this\.realPicture \|\| !realNatureTexturesLoading\(\)\)/);
+});
