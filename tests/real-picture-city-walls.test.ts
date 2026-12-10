@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as THREE from 'three';
 import { setPicture } from '../src/game/three/graphics';
 import { buildLot, wallSpill } from '../src/game/three/period-city/buildings';
-import { CityMeshBuilder, WALL_LAMP_STRIDE, WINDOW_KIND, wallSpillReach, type CityMaterialKey } from '../src/game/three/period-city/geometry';
+import { CityMeshBuilder, REAL_FLUSH_PANE, WALL_LAMP_STRIDE, WINDOW_KIND, wallSpillReach, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import type { PeriodDistrict, PeriodLot, PeriodTypology } from '../src/game/three/period-city/layout';
 import { realCity, realWallLamps, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
 import { realLight } from '../src/game/three/real/light-state';
@@ -56,7 +56,9 @@ test('the real picture keeps every draw of the lots it changes: the same signs, 
   try {
     const pixel = build('pixel', lots), real = build('real', lots);
     for (const key of ['sign', 'neon', 'flag'] as const) assert.deepEqual(values(real.get(key), 'position'), values(pixel.get(key), 'position'), `${key} faces`);
-    const pixelWindows = values(pixel.get('glass'), 'cityWindow'), realWindows = values(real.get('glass'), 'cityWindow');
+    // (Round 27: a real pane's kind may carry its flush or paper-screen mark, multiples of REAL_FLUSH_PANE: compared without.)
+    const pixelWindows = values(pixel.get('glass'), 'cityWindow');
+    const realWindows = values(real.get('glass'), 'cityWindow').map((v, i) => i % 2 ? v % REAL_FLUSH_PANE : v);
     assert.equal(realWindows.length, pixelWindows.length, 'one pane for every pane');
     assert.deepEqual(realWindows, pixelWindows, 'every pane its seed and kind');
   } finally { configureReal('city', { litSpread: was }); }

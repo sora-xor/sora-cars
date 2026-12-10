@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { setPicture } from '../src/game/three/graphics';
-import { buildLot } from '../src/game/three/period-city/buildings';
-import { CityMeshBuilder, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
+import { setPicture, type Picture } from '../src/game/three/graphics';
+import { buildLot, type CityFixture } from '../src/game/three/period-city/buildings';
+import { CityMeshBuilder, REAL_FLUSH_PANE, REAL_SHOJI_PANE, WINDOW_KIND, type CityMaterialKey } from '../src/game/three/period-city/geometry';
 import { createPeriodCityLayout, TOKYO_1986_STREET, type PeriodLot, type PeriodStreetPlan } from '../src/game/three/period-city/layout';
 import { REAL_CROWD_SHARE, realCrowdShare, thinCrowd } from '../src/game/three/period-city/people';
 import { shopTileIndex, shopTilePrint } from '../src/game/three/period-city/shop-tiles';
 import { realCityTowers } from '../src/game/three/period-city/skyline';
-import { POOL_HUES, shopPool, shopPoolMaterial, tradeHue } from '../src/game/three/period-city/shop-light';
+import { POOL_HUES, shopPool, shopPoolMaterial, tradeHue, tradeLightColour } from '../src/game/three/period-city/shop-light';
 import { ladderRow } from '../src/game/three/period-city/street-sprites';
-import { realCity, realGlassShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
+import { realCity, realGlassShader, realShopShader, realSkyline, realWallShader, type CityUniformSet, type RealShader } from '../src/game/three/real/city';
+import { RC_ROOM_GLSL } from '../src/game/three/real/city-glsl';
 import { configureReal, realOptionDefaults } from '../src/game/three/real/options';
 
 // Round 27 (CITY): the real picture's Tokyo start between glass-walled offices (the owner's decision), and pavements that
@@ -226,4 +227,122 @@ test('the glass office over shops sets its glowing drink machines out where the 
   for (let i = 0; i < position.count; i++) if (Math.abs(position.getZ(i) + .77) < .01 && position.getY(i) > 1.7 && position.getY(i) < 2.1) tops.push(position.getX(i));
   assert.ok(tops.length >= 4, `${tops.length} machine corners`);
   for (const x of tops) assert.ok(Math.abs(x) < block.width / 2 - 5, `a machine ${Math.abs(x).toFixed(1)} m from the middle of a ${block.width.toFixed(1)} m front`);
+});
+
+// Round 27 (CITY, second pass): daylight. Day glass, rooms and shops lit by day, the openings' depth, the wall kit, warm
+// office floors, an inn's paper screens, the furniture's pixel floor and the shop fixtures' trade colour.
+
+function buildIn(picture: Picture, lot: PeriodLot, fixtures: CityFixture[] = []): Map<CityMaterialKey, THREE.BufferGeometry> {
+  setPicture(picture);
+  try {
+    const builder = new CityMeshBuilder(0, 0);
+    buildLot(builder, lot, fixtures);
+    return builder.finish();
+  } finally { setPicture('pixel'); }
+}
+const placed = (lot: PeriodLot, change: Partial<PeriodLot> = {}): PeriodLot => ({ ...lot, x: 0, z: 0, yaw: 0, base: 0, rise: 0, ...change });
+const kinds = (geometries: Map<CityMaterialKey, THREE.BufferGeometry>) => {
+  const window = geometries.get('glass')?.getAttribute('cityWindow');
+  return window ? Array.from({ length: window.count }, (_, i) => window.getY(i)) : [];
+};
+const glassUniforms = (): CityUniformSet => ({
+  windows: { value: new THREE.Vector4() }, cityNight: { value: 1 }, windowLook: { value: new THREE.Vector3() }, upperGain: { value: 1 }, lobbyShare: { value: 1 },
+  lampHeads: { value: [] }, lampWash: { value: 1 }, groundLights: { value: 1 }, wallGi: { value: new THREE.Vector4() }, windowLitGlsl: 'float cityWindowLit(float s, float k) { return 1.; }',
+  shopLight: { value: new THREE.Vector4() }, shopRoom: { value: new THREE.Vector4() }, shopRoomFit: { value: new THREE.Vector3() }, shopRoomDay: { value: 1 }, signs: { value: 1 },
+});
+const physical = (): RealShader => ({ uniforms: {}, vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader });
+const vec4 = (shader: RealShader, name: string) => (shader.uniforms[name] as { value: THREE.Vector4 }).value.toArray();
+
+test('a shop\'s light fixture carries its trade\'s light colour (hue) for the street\'s spots; the colour keeps the light\'s strength', () => {
+  const lots = layout(true).lots.filter(lot => lot.row === 1 && lot.p > 300 && lot.p < 1000);
+  const fixtures: CityFixture[] = [];
+  for (const lot of lots) buildIn('real', placed(lot), fixtures);
+  const shops = fixtures.filter(fixture => fixture.hue !== undefined);
+  assert.ok(shops.length >= 6, `${shops.length} shop fixtures carry a hue`);
+  assert.ok(shops.some(fixture => fixture.hue! > 0), 'some trades tint their light');
+  for (const fixture of shops) assert.ok(Number.isInteger(fixture.hue) && fixture.hue! >= 0 && fixture.hue! < POOL_HUES.length);
+  const base = new THREE.Color(1, .8, .55), out = new THREE.Color();
+  const luminance = (c: THREE.Color) => .2126 * c.r + .7152 * c.g + .0722 * c.b;
+  for (let hue = 0; hue < POOL_HUES.length; hue++) {
+    tradeLightColour(hue, base, out);
+    assert.ok(Math.abs(luminance(out) - luminance(base)) < 1e-6, `hue ${hue} keeps the luminance`);
+  }
+  assert.deepEqual(tradeLightColour(undefined, base, out).toArray(), tradeLightColour(0, base, new THREE.Color()).toArray());
+  assert.ok(tradeLightColour(4, base, out).r / out.g !== base.r / base.g, 'a trade\'s hue tints it');
+});
+
+test('the real picture marks a flush pane (a back row\'s window, a flank\'s grid) to draw its reveals, and an inn\'s panes for paper screens; the other pictures as before', () => {
+  const base = layout(true).lots.find(lot => lot.row === 1 && !lot.style)!;
+  const back = placed(base, { row: 3, typology: 'office', storeys: 6 }), inn = placed(base, { typology: 'ryokan', storeys: 3 });
+  const realBack = kinds(buildIn('real', back)), pixelBack = kinds(buildIn('pixel', back));
+  assert.ok(realBack.filter(k => k >= REAL_FLUSH_PANE && k < REAL_SHOJI_PANE).length > 40, 'a back row\'s panes flush, marked');
+  assert.ok(pixelBack.every(k => k < REAL_FLUSH_PANE), 'the pixel picture\'s kinds as before');
+  assert.deepEqual(realBack.map(k => k % REAL_FLUSH_PANE), pixelBack, 'the same panes, the same kinds under the mark');
+  const realInn = kinds(buildIn('real', inn)), pixelInn = kinds(buildIn('pixel', inn));
+  const screens = realInn.filter(k => k >= REAL_SHOJI_PANE).length;
+  assert.ok(screens >= realInn.length * .8 && screens >= 8 * 4, `${screens / 4} of an inn's ${realInn.length / 4} panes behind paper screens`);
+  assert.ok(pixelInn.every(k => k < REAL_FLUSH_PANE));
+  configureReal('city', { reveals: 0, shoji: 0 });
+  try {
+    assert.deepEqual(kinds(buildIn('real', back)), pixelBack, 'reveals 0: no marks');
+    assert.ok(kinds(buildIn('real', inn)).every(k => k < REAL_FLUSH_PANE), 'shoji 0: no marks');
+  } finally { configureReal('city', { reveals: 1, shoji: 1 }); }
+});
+
+test('the real picture hangs the period\'s wall kit on more of the city (air conditioners on the second row too); the pixel picture as before', () => {
+  const base = layout(true).lots.find(lot => lot.row === 1 && !lot.style)!;
+  const count = (picture: Picture, lot: PeriodLot) => buildIn(picture, lot).get('metal')?.getAttribute('position').count ?? 0;
+  let more = 0;
+  for (const typology of ['office', 'zakkyo', 'mansion'] as const) for (const row of [1, 2]) {
+    const lot = placed(base, { typology, row, storeys: 5 });
+    const pixel = count('pixel', lot), real = count('real', lot);
+    configureReal('city', { wallKit: 0 });
+    try { assert.equal(count('pixel', lot), pixel, 'the pixel picture never reads wallKit'); more += real > count('real', lot) ? 1 : 0; }
+    finally { configureReal('city', { wallKit: 1 }); }
+  }
+  assert.ok(more >= 3, `${more} of 6 fronts carry more units`);
+});
+
+test('the real glass by day: the room lit through its window, the openings\' depth, the sky in the glass, warm floors, paper screens, the furniture\'s pixel floor', () => {
+  const defaults = realOptionDefaults().city!;
+  assert.equal(defaults.dayRooms, 1); assert.equal(defaults.reveals, 1); assert.equal(defaults.warmFloors, 1); assert.equal(defaults.shoji, 1);
+  assert.equal(defaults.furnishPx, 12);
+  const glass = physical();
+  realGlassShader(glass, glassUniforms(), { texture: null, ready: { value: 0 } });
+  const fs = glass.fragmentShader;
+  for (const piece of [
+    'reflectedLight.indirectDiffuse += rcDayLamp * (irradiance + iblIrradiance) * RECIPROCAL_PI;',
+    'reflectedLight.directDiffuse *= rcSunIn;', 'reflectedLight.indirectSpecular *= mix(.3, 1., rcSkyIn);',
+    'float rcFlush = step(', 'float rcShoji = step(', 'bool rcWarm = rcOpt11.y > 0. && rcLate > .5',
+    'rcGlossOut = mix(mix(rcOpt2.x, rcOpt9.y > 0. ? rcOpt10.x : rcOpt2.x, 1. - clamp(cityNight, 0., 1.)), .15, sash);',
+    'vec3 dayAlb = rcOpt9.y > 0. ?',
+  ]) assert.ok(fs.includes(piece), piece);
+  assert.ok(RC_ROOM_GLSL.includes('if (min(dims.x, dims.y) > rcOpt11.z * mpp) rcFurnish('), 'no furniture under the pixel floor');
+  assert.ok(RC_ROOM_GLSL.includes('float evening = rcOpt9.y > 0. ? clamp(cityNight, 0., 1.) : 1.;'), 'the offices go home toward night, not by day');
+  assert.deepEqual(vec4(glass, 'rcOpt9').slice(0, 3), [defaults.windowGlow, 1, defaults.dayShops]);
+  assert.deepEqual(vec4(glass, 'rcOpt10').slice(0, 3), [defaults.dayGlassGloss, 1, defaults.revealDepth]);
+  assert.deepEqual(vec4(glass, 'rcOpt11'), [defaults.wallFoot, 1, 12, 1]);
+  configureReal('city', { dayRooms: 0, warmFloors: 0, furnishPx: 0, shoji: 0 });
+  try {
+    assert.equal(vec4(glass, 'rcOpt9')[1], 0, 'dayRooms 0: round 26\'s day rooms');
+    assert.deepEqual(vec4(glass, 'rcOpt11').slice(1), [0, 0, 0]);
+  } finally { configureReal('city', { dayRooms: 1, warmFloors: 1, furnishPx: 12, shoji: 1 }); }
+});
+
+test('an open shop\'s lamps light its goods by day against the sky\'s light on its front; the wall\'s foot takes its contact shade', () => {
+  const shop = physical();
+  realShopShader(shop, glassUniforms(), null, { value: 0 });
+  assert.ok(shop.fragmentShader.includes('rsDayLamp * (irradiance + iblIrradiance) * RECIPROCAL_PI'), 'in proportion to the sky\'s light');
+  const wall = physical();
+  realWallShader(wall, glassUniforms(), null);
+  assert.ok(wall.fragmentShader.includes('diffuseColor.rgb *= 1. - .32 * rcOpt11.x *'), 'the foot\'s shade, by wallFoot');
+});
+
+test('by day the far towers\' lit floors fade into their glass (skylineDay); at night as before', () => {
+  const night = new THREE.Color(), day = new THREE.Color(), walls = new THREE.Color();
+  night.setScalar(1); realSkyline(walls.setScalar(.5), night, 0);
+  day.setScalar(1); realSkyline(walls.setScalar(.5), day, 1);
+  assert.ok(Math.abs(night.r - realCity.skylineLights) < 1e-9, 'night: the towers\' lights as before');
+  assert.ok(Math.abs(day.r - realCity.skylineLights * realCity.skylineDay) < 1e-9, 'day: a share of them');
+  assert.ok(realCity.skylineDay < .5);
 });
