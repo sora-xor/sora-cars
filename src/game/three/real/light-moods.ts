@@ -325,7 +325,7 @@ const NIGHT_KEYS: Record<RealLightInput['night'], MoodKey> = {
     // through the pipeline about .029/.048/.052 red); it also feeds the environment, the facades' sky light. Round 27:
     // a violet-blue deck lit from below in a warmer, pinker glow (the mock-ups' rainy nights; the grey deck read as a
     // black sky on the sheets), the hero's zenith sRGB (31, 34, 39) to (39, 35, 46), over the far blocks (52, 48, 68).
-    skyGain: 0, overcast: [0.04, 0.05, 0.092], cityGlow: [0.032, 0.022, 0.03],
+    skyGain: 0, overcast: [0.055, 0.06, 0.12], cityGlow: [0.075, 0.042, 0.04],
     // The air brought forward: about 80%, 57%, 19% through 50, 100, 200 m of street in the rain (haze x1.5, mist x1.6).
     fogDensity: 0.0035, mist: 0.0028, lamp: 'sodium', lampIntensity: 420, halo: 1, shop: 1.1, shopPool: 0.5, shopPoolFall: 1.5, shopPoolKerb: 0.2,
     // The street is lit by its rooms, fronts and signs, the lamps its accents (m1b): more upper rooms lit (CITY's real
@@ -391,13 +391,22 @@ const DAY_KEY: MoodKey = {
  * painted art, a midday look under the real sky: the real key is aimed at this sun, no lower than 10 degrees, light.ts).
  * 14 degrees (day5) lengthened the shadows but kept the midday white; 6 (day6) warmed the sunlit walls and the road.
  */
-export const GOLDEN_SUN = 6 * Math.PI / 180;
+export const GOLDEN_SUN = 3 * Math.PI / 180;
 /**
  * The camera opened up a stop for the golden hours' low sun, as a photographer meters the evening: its light on level
  * ground falls to a third of the 30-degree key's (round 27 day6: sunlit ground within a tenth of base's, the sky a
  * little brighter, under one per cent of the frame clipped).
  */
-const GOLDEN_EXPOSURE = 1;
+const GOLDEN_EXPOSURE = 0.35;
+/**
+ * Blue hour (the photograph's sun from half a degree up to 4.5 below, before night): the camera opens up as the sky's
+ * light falls, so the street reads under the sky and its band sits bright (round 27 pass 2: Kyoto and Aizu's dusks came
+ * out black and grey). Just after sunset the sky toward the sun is still bright cream (Kyoto 0:0.262 at a stop more:
+ * 2.3 scene-linear, white): the full stop only from 4 degrees down.
+ */
+const TWILIGHT_EXPOSURE = 1;
+/** Rain by day: a darker, cooler exposure under the deck (its white sky), the lamps and head lamps switched on. */
+const RAIN_DAY_EXPOSURE = 0.35, RAIN_DAY_LAMPS = 0.35, RAIN_DAY_HALO = 0.4;
 
 /** A low sun's altocumulus cover and cirrus (golden hours and dawn). */
 const LOW_SUN_ALTO = 0.62, LOW_SUN_CIRRUS = 0.4;
@@ -406,6 +415,7 @@ const LOW_SUN_ALTO = 0.62, LOW_SUN_CIRRUS = 0.4;
 const RAIN = { cloud: 1, fogDensity: 1.5, mist: 1.6, halo: 1.4, bloom: 1.3, key: 0.15 } as const;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const DEG = Math.PI / 180;
 /** Below this daylight the moon lights the night sky; from it the (set) sun lights the twilight. */
 export const MOON_UNTIL = 0.3;
 /**
@@ -501,6 +511,10 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
   // hour's own), not on a city street at eye height: there half again (critique 2's C3: Tokyo's sunrise was a mint wash).
   const mist = key.mist * (1 + (RAIN.mist - 1) * rain) * (1 + (input.night === 'city' ? 0.5 : 2) * dawn);
   const lampsOn = clamp01(input.lampsOn);
+  // Blue hour: the sun just under (or on) the horizon before night falls; rain by day: the deck's dark street.
+  const blueHour = moon ? 0 : (1 - smoothstep(-4.5 * DEG, 0.5 * DEG, skyElevation)) * (1 - night);
+  const rainDay = rain * (1 - night);
+  const lampsDay = RAIN_DAY_LAMPS * nightKey.lampIntensity * rainDay;
   const kelvin = key.kelvin + 700 * golden + 400 * dawn;
   // A low sun's sky (a late route's golden hours, a spring dawn): a mackerel field of altocumulus and high cirrus, the
   // clouds that catch its colour (the courses' mock-ups paint every evening and morning so).
@@ -517,16 +531,16 @@ export function realLightFrame(input: RealLightInput, override: { rain?: number;
     skyGain: moon ? nightKey.skyGain : key.skyGain, overcast: key.overcast, cityGlow: key.cityGlow,
     environment: 1,
     fogColour: [0, 0, 0], fogDensity, mist,
-    lampColour: lampColour(key.lamp), lampIntensity: key.lampIntensity * lampsOn,
-    lampLevel: nightKey.lampIntensity > 0 ? key.lampIntensity / nightKey.lampIntensity : 0,
+    lampColour: lampColour(key.lamp), lampIntensity: Math.max(key.lampIntensity * lampsOn, lampsDay),
+    lampLevel: nightKey.lampIntensity > 0 ? Math.max(key.lampIntensity, lampsDay) / nightKey.lampIntensity : 0,
     // The halo's gain (its light also scales with the lamp's intensity, which carries lampsOn: applied once).
-    lampHalo: key.halo * (1 + (RAIN.halo - 1) * rain),
+    lampHalo: Math.max(key.halo, RAIN_DAY_HALO * rainDay) * (1 + (RAIN.halo - 1) * rain),
     shopColour: lampColour('incandescent'), shopIntensity: key.shop,
     shopPool: key.shopPool, shopPoolFall: key.shopPoolFall, shopPoolKerb: key.shopPoolKerb,
     windowsUpper: key.windowsUpper, windowsGround: key.windowsGround, windowGain: key.windowGain, windowCool: key.windowCool,
     diffuser: key.diffuser, signs: key.signs,
     giFill: key.giFill, giFillShare: key.giFillShare, damp: key.damp,
-    exposure: key.exposure * (1 + GOLDEN_EXPOSURE * golden), white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
+    exposure: key.exposure * (1 + GOLDEN_EXPOSURE * golden) * (1 + TWILIGHT_EXPOSURE * blueHour) * (1 - RAIN_DAY_EXPOSURE * rainDay), white: whiteBalance(kelvin), bloom: key.bloom * (1 + (RAIN.bloom - 1) * rain),
   };
 }
 
