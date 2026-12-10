@@ -374,31 +374,38 @@ export function carLift(night: number, options: Pick<CarsOptions, 'lift' | 'lift
  * the plate's background and the dark pane, the body's tint (Rec. 709 luminance 1) and the lens's deepening. Faded in
  * over the night's last half (as the rain beads): identity at dusk, dawn and by day. Pure.
  */
+/** layerBodyTone's result; pass one back in to fill it in place (the layer's frame allocates nothing, round 27). */
+export interface LayerBodyTone {
+  body: number; tint: [number, number, number]; plate: number; pane: number; lens: number;
+  plateTint: [number, number, number]; paneTint: [number, number, number]; deep: number;
+}
+const toneValue = (v: number, fallback: number, max: number) => Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, max) : fallback;
 export function layerBodyTone(night: number, options: Pick<CarsOptions, 'bodyLift' | 'bodyWarm' | 'plateLift' | 'paneLift' | 'lensDeep'>
-  & Partial<Pick<CarsOptions, 'plateWarm' | 'paneWarm' | 'deepLift'>> = CARS_DEFAULTS):
-  { body: number; tint: [number, number, number]; plate: number; pane: number; lens: number;
-    plateTint: [number, number, number]; paneTint: [number, number, number]; deep: number } {
+  & Partial<Pick<CarsOptions, 'plateWarm' | 'paneWarm' | 'deepLift'>> = CARS_DEFAULTS,
+  out: LayerBodyTone = { body: 1, tint: [1, 1, 1], plate: 1, pane: 1, lens: 0, plateTint: [1, 1, 1], paneTint: [1, 1, 1], deep: 1 }): LayerBodyTone {
   const n = THREE.MathUtils.clamp(Number.isFinite(night) ? night : 0, 0, 1);
   const t = THREE.MathUtils.clamp((n - .5) / .5, 0, 1), w = t * t * (3 - 2 * t);
-  const value = (v: number, fallback: number, max: number) => Number.isFinite(v) ? THREE.MathUtils.clamp(v, 0, max) : fallback;
   const lerp = THREE.MathUtils.lerp;
-  const warm = value(options.bodyWarm, 0, 3) * w, r = 1 + .2 * warm, b = 1 - .2 * warm;
+  const warm = toneValue(options.bodyWarm, 0, 3) * w, r = 1 + .2 * warm, b = 1 - .2 * warm;
   const luminance = .2126 * r + .7152 + .0722 * b;
-  return {
-    body: lerp(1, value(options.bodyLift, 1, 4), w), tint: [r / luminance, 1 / luminance, b / luminance],
-    plate: lerp(1, value(options.plateLift, 1, 1), w), pane: lerp(1, value(options.paneLift, 1, 1), w), lens: value(options.lensDeep, 0, 1) * n,
-    plateTint: towards(PLATE_WARM, value(options.plateWarm ?? 0, 0, 2) * w), paneTint: towards(PANE_WARM, value(options.paneWarm ?? 0, 0, 2) * w),
-    deep: lerp(1, value(options.deepLift ?? 1, 1, 8), w),
-  };
+  out.body = lerp(1, toneValue(options.bodyLift, 1, 4), w);
+  out.tint[0] = r / luminance; out.tint[1] = 1 / luminance; out.tint[2] = b / luminance;
+  out.plate = lerp(1, toneValue(options.plateLift, 1, 1), w); out.pane = lerp(1, toneValue(options.paneLift, 1, 1), w);
+  out.lens = toneValue(options.lensDeep, 0, 1) * n;
+  towards(PLATE_WARM, toneValue(options.plateWarm ?? 0, 0, 2) * w, out.plateTint);
+  towards(PANE_WARM, toneValue(options.paneWarm ?? 0, 0, 2) * w, out.paneTint);
+  out.deep = lerp(1, toneValue(options.deepLift ?? 1, 1, 8), w);
+  return out;
 }
 
 /** Round 27: the plate's warm white at night (the target's (215, 197, 175) beside the boot: linear red up, blue down). */
 export const PLATE_WARM = [1.32, 1, .86] as const;
 /** Round 27: the dark pane's tint at night (the target's near-black (26, 24, 37), not navy: blue down most). */
 export const PANE_WARM = [1.04, 1, .88] as const;
-/** 1 + (tint - 1) x share, per channel. */
-function towards(tint: readonly [number, number, number], share: number): [number, number, number] {
-  return [1 + (tint[0] - 1) * share, 1 + (tint[1] - 1) * share, 1 + (tint[2] - 1) * share];
+/** 1 + (tint - 1) x share, per channel, into `out`. */
+function towards(tint: readonly [number, number, number], share: number, out: [number, number, number]): [number, number, number] {
+  for (let i = 0; i < 3; i++) out[i] = 1 + (tint[i]! - 1) * share;
+  return out;
 }
 
 /** Round 27: the rear screen's mirror of the sky (cars.glassSky) by the hour: none at night, all of it by day. Pure. */
@@ -1156,6 +1163,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     layerCamera.projectionMatrixInverse.copy(layerCamera.projectionMatrix).invert();
   }
 
+  const bodyTone = layerBodyTone(1);
   function feedInputs() {
     const inputs = carLayerInputs;
     if (inputs.night !== lastNight) { pass.setNight(inputs.night); lastNight = inputs.night; }
@@ -1177,14 +1185,14 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     exportUniforms.layerLamp.value.set(lampRadiance(n, 0, options), lampRadiance(n, 1, options), Math.max(0, options.lampBulb), 1);
     exportUniforms.layerLampReflect.value = Math.max(0, options.lampReflect);
     exportUniforms.layerLift.value = carLift(n, options);
-    const tone = layerBodyTone(n, options);
+    const tone = layerBodyTone(n, options, bodyTone);
     exportUniforms.layerPartLift.value.set(tone.plate, tone.pane, tone.lens);
-    exportUniforms.layerPlateTint.value.set(...tone.plateTint);
-    exportUniforms.layerPaneTint.value.set(...tone.paneTint);
+    exportUniforms.layerPlateTint.value.fromArray(tone.plateTint);
+    exportUniforms.layerPaneTint.value.fromArray(tone.paneTint);
     // Round 27: the rear screen's sky by day (the haze is LIGHT's sky-lit air at the horizon, scene-linear).
     const sky = glassSkyShare(n, options);
     exportUniforms.layerGlassSky.value.set(realLightState.haze.r, realLightState.haze.g, realLightState.haze.b, sky);
-    exportUniforms.layerBody.value.set(tone.body, ...tone.tint);
+    exportUniforms.layerBody.value.set(tone.body, tone.tint[0], tone.tint[1], tone.tint[2]);
     exportUniforms.layerDeepLift.value = tone.deep;
     exportUniforms.layerLampMirror.value = Math.max(0, options.lampMirror);
     exportUniforms.layerGlassReach.value = Math.max(1, Math.min(64, Math.round(options.glassDepthReach)));

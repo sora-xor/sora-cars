@@ -206,3 +206,13 @@ test('lamp tracks by day keep the streakDay share of their light; at night all o
   assert.ok(at(.5, d) / at(.5, 1) > d && at(.5, d) / at(.5, 1) < 1, 'between');
   assert.ok(Number.isFinite(at(NaN, NaN)));
 });
+
+test('the layer\'s body tone fills the object it is given (no allocation per frame) with the values a fresh call returns', async () => {
+  const { layerBodyTone } = await import('../src/game/three/real/car-layer');
+  const out = layerBodyTone(0);
+  for (const night of [1, .8, .3, NaN]) {
+    const filled = layerBodyTone(night, CARS_DEFAULTS, out);
+    assert.equal(filled, out);
+    assert.deepEqual({ ...filled, tint: [...filled.tint], plateTint: [...filled.plateTint], paneTint: [...filled.paneTint] }, layerBodyTone(night));
+  }
+});
