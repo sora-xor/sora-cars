@@ -62,6 +62,45 @@ test('third pass: a streamed chunk still waiting for its walk is marked at once 
   census.release();
 });
 
+test('fourth pass: a reset during a wait with a second chunk queued (LIGHT\'s re-arm) marks both at once and ends the wait and the re-arm', async () => {
+  const { StaticShadowCasters } = await import('../src/game/three/real/light-casters');
+  const { periodCityAttachments } = await import('../src/game/three/period-city/attachments');
+  const { isStaticCaster } = await import('../src/game/three/real/shadows');
+  const s = street(), casters = new StaticShadowCasters(), layers = new THREE.Camera().layers.mask;
+  casters.update(s.scene, s.light, [], 8, .002, false, layers);
+  const census = new SceneCensus(LATE_BIT, 4, 8);
+  census.full(s.scene);
+  const stream = (name: string) => { const roof = s.box(name); s.city.add(roof); periodCityAttachments.value++; return roof; };
+  try {
+    const first = stream('Period city 39 roof');
+    casters.update(s.scene, s.light, [], 8, .002, false, layers);
+    census.step(s.scene);
+    const second = stream('Period city 40 roof'); // Arrives while the first waits: queued, not a restarted wait.
+    casters.update(s.scene, s.light, [], 8, .002, false, layers);
+    assert.ok(!isStaticCaster(first) && !isStaticCaster(second), 'both wait for their walks');
+    census.requestWhole();
+    casters.update(s.scene, s.light, [], 8, .002, false, layers);
+    assert.ok(isStaticCaster(first) && isStaticCaster(second), 'the reset marks both in its own frame');
+    census.full(s.scene);
+    // Nothing is left pending: walks with no change mark nothing (a re-arm the reset kept would mark once more).
+    s.light.shadow.needsUpdate = false;
+    for (let frame = 0; frame < 60; frame++) { census.step(s.scene); casters.update(s.scene, s.light, [], 8, .002, false, layers); }
+    assert.equal(s.light.shadow.needsUpdate, false, 'no mark after the reset without a change');
+    // A later streamed chunk waits one walk again, as before the reset.
+    const third = stream('Period city 41 roof');
+    casters.update(s.scene, s.light, [], 8, .002, false, layers);
+    assert.ok(!isStaticCaster(third), 'a streamed chunk after the reset waits for its walk');
+    for (let frame = 0; frame < 60 && !isStaticCaster(third); frame++) { census.step(s.scene); casters.update(s.scene, s.light, [], 8, .002, false, layers); }
+    assert.ok(isStaticCaster(third), 'and is marked once a walk begun after it completes');
+    // One mark for it: the re-arm queued before the reset is gone (kept, it would wait one more walk and mark again).
+    s.light.shadow.needsUpdate = false;
+    for (let frame = 0; frame < 60; frame++) { census.step(s.scene); casters.update(s.scene, s.light, [], 8, .002, false, layers); }
+    assert.equal(s.light.shadow.needsUpdate, false, 'no second mark for the chunk streamed after the reset');
+  } finally {
+    census.release(); casters.update(s.scene, s.light, [], 0, 0, false, layers);
+  }
+});
+
 test('third pass: world.ts asks for the whole walk on a reset; the pass walks whole when asked; the car layer plans again after its walk', () => {
   const world = readFileSync(new URL('../src/game/three/world.ts', import.meta.url), 'utf8');
   assert.match(world, /if \(reset\) censusOf\(this\.scene\)\?\.requestWhole\(\);/);
