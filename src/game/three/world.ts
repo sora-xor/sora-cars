@@ -2414,7 +2414,8 @@ export class RaceWorld {
     this.pixelArt.setAtmosphere(this.paintedSun, this.hazeToward, this.hazeAway, THREE.MathUtils.smoothstep(daylight, .3, .9));
     this.pixelArt.setDaylight(daylight);
     if (isRealPicture() && lightOptions.rig > 0) this.realLighting.apply({ daylight, sunElevation: trueElevation, night: mood.night ?? 'city',
-      weather: this.weather, golden, dawn, lampsOn, keyDirection: this.keyDirection, wet: roadWetness, time, height: this.output.height }, {
+      weather: this.weather, golden, dawn, lampsOn, keyDirection: this.keyDirection, wet: roadWetness, time, height: this.output.height,
+      route: (this.course?.key as { id?: string } | undefined)?.id }, {
       scene: this.scene, camera: this.camera, keyLight: this.keyLight, fill: this.fill, fog: this.fog, lampPools: this.lightPools,
       lampPoolsLit: i => !!closestLamps[i], lampDistance: i => Math.sqrt(closestLamps[i]?.distanceSq ?? Infinity), shopLights: this.shopLights, lampHeads: this.realLampHeads(closestLamps), paintedSky: this.paintedSky,
       headLights: this.headlights, farLamps: this.lampFarLights.points, cars: this.cars,

@@ -318,6 +318,8 @@ test('trees: a hillside of forest maples is red, orange and gold tree by tree, n
   const autumn = /autumn: \{ broad: \[([^\]]+)\]/.exec(source)![1]!.match(/#[0-9a-f]{6}/g)!;
   const shifts = autumn.map(hex => { const c = new THREE.Color(hex); return forestTintShift(c.r, c.g); });
   assert.deepEqual([...new Set(shifts)].sort(), [0, 1, 2, 3], `${shifts.join(',')}: crimson, scarlet, orange and gold trees`);
+  // Round 27 pass 3: the dark tints (russet, olive) read orange and gold, not mud.
+  for (const hex of autumn) { const c = new THREE.Color(hex); if (Math.max(c.r, c.g) < .25) assert.ok(forestTintShift(c.r, c.g) >= 2, `${hex} lifted`); }
   // The forest's broadleaf templates take the tinted crown material; the sugi keep their own.
   for (const [i, t] of realForestTemplates().entries()) {
     const sugi = i >= 3 && i < 6;
@@ -345,6 +347,26 @@ test('trees: on an autumn route the street ginkgo and zelkova turn, in summer th
   const street = compile('street'), mountain = compile('mountain');
   assert.ok('NATURE_STREET' in street.defines && street.fragmentShader.includes('natureStreetAutumn'));
   assert.ok(!('NATURE_STREET' in mountain.defines));
+});
+
+test('trees: the street zelkova, ginkgo and plane carry real crown mass, lit from below at night (round 27 pass 3)', () => {
+  for (const [species, cards, width] of [['keyaki', 1100, 10.4], ['ginkgo', 1000, 7.4], ['plane', 1000, 10]] as const) {
+    const { leaves } = buildStreetTree(species, 3, 0);
+    leaves.computeBoundingBox();
+    const box = leaves.boundingBox!, across = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
+    assert.ok(leaves.index!.count / 3 >= cards, `${species}: ${leaves.index!.count / 3} leaf triangles`);
+    assert.ok(across >= width, `${species}: ${across.toFixed(1)} m across`);
+  }
+  // The light from the street below follows the lamps' level (none by day or at golden hour) and the option.
+  const camera = new THREE.PerspectiveCamera();
+  updateRealNature(3, camera, [], new THREE.Color(1, .6, .3), .8, 0);
+  assert.equal(natureUniforms.natureUnder.value, natureOptions.streetUnderLight);
+  assert.ok(natureUniforms.natureLampLevel.value > 0);
+  const shader = { uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.standard.uniforms), vertexShader: THREE.ShaderLib.standard.vertexShader,
+    fragmentShader: THREE.ShaderLib.standard.fragmentShader, defines: {} as Record<string, string> } as unknown as THREE.WebGLProgramParametersWithUniforms;
+  natureMaterials('street').foliage.onBeforeCompile(shader, null as unknown as THREE.WebGLRenderer);
+  assert.match(shader.vertexShader, /#ifdef NATURE_STREET[\s\S]*natureUnder \* natureLampLevel[\s\S]*#endif/);
+  assert.ok('natureUnder' in shader.uniforms);
 });
 
 test('trees: the sugi pays its way (round 27 pass 2): a lighter middle level, and its core thins away close to the eye', () => {

@@ -157,12 +157,12 @@ test('E1: the real picture\'s lamp lens glows with its fixture and is dark by da
     const lit = lamp.children.map(child => (child as THREE.Mesh).material as THREE.MeshStandardMaterial).filter(m => m.emissive.getHex() === 0xff9d45);
     assert.equal(lit.length, 1, 'one amber lens'); return lit[0]!;
   };
-  const glowAt = (material: THREE.MeshStandardMaterial, cd: number) => {
-    realLight.lamps.intensity = cd;
+  const glowAt = (material: THREE.MeshStandardMaterial, cd: number, thrown = cd) => {
+    realLight.lamps.lens = cd; realLight.lamps.intensity = thrown;
     material.onBeforeRender({} as THREE.WebGLRenderer, {} as THREE.Scene, {} as THREE.Camera, {} as THREE.BufferGeometry, {} as THREE.Object3D, {} as THREE.Group);
     return material.emissiveIntensity;
   };
-  const savedIntensity = realLight.lamps.intensity;
+  const savedIntensity = realLight.lamps.intensity, savedLens = realLight.lamps.lens;
   try {
     setPicture('pixel');
     const palette = lens(createStreetLamp());
@@ -176,6 +176,8 @@ test('E1: the real picture\'s lamp lens glows with its fixture and is dark by da
     assert.equal(LAMP_LENS_FULL, 400);
     assert.deepEqual([0, 200, 400, 420, 480].map(cd => glowAt(real, cd)), [0, 2.5, 5, 5, 5]);
     assert.equal(realLampLensGlow(Number.NaN), 0); assert.equal(realLampLensGlow(-3), 0);
+    // Round 27 pass 4: the golden hours' lamps glow at the lens (their halos) while the light they throw is 0.
+    assert.equal(glowAt(real, 90, 0), 5 * 90 / 400, 'the lens follows the lamps\' glow at the lens, not their thrown light');
     REAL_LAMP_LENS.follow = 0;
     assert.equal(glowAt(real, 0), 5, '`follow` 0: lit by day, as merged');
     REAL_LAMP_LENS.follow = 1;
@@ -183,7 +185,7 @@ test('E1: the real picture\'s lamp lens glows with its fixture and is dark by da
     glowAt(real, 0); assert.equal(palette.emissiveIntensity, 5);
     setPicture('clean'); assert.equal(lens(createStreetLamp()), palette, 'the clean picture shares the pixel lamp');
   } finally {
-    REAL_LAMP_LENS.follow = 1; realLight.lamps.intensity = savedIntensity; setPicture('pixel');
+    REAL_LAMP_LENS.follow = 1; realLight.lamps.intensity = savedIntensity; realLight.lamps.lens = savedLens; setPicture('pixel');
     globals.document = saved.document; globals.Image = saved.Image;
   }
 });

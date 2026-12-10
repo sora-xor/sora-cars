@@ -20,6 +20,8 @@ export const realLight = {
   exposure: 1,
   white: new THREE.Vector3(1, 1, 1),
   bloom: 1,
+  /** The mood's weight on the pipeline's ambient occlusion (round 27 pass 4: a quarter through the golden hours; 1 as tuned). */
+  ao: 1,
   rain: 0,
   wet: 0,
   night: 1,
@@ -30,7 +32,12 @@ export const realLight = {
   fogDensity: 0,
   /** The ground mist's density at the ground (1/m; scale height 6 m, real/light-fog.ts airTransmittance). */
   mist: 0,
-  lamps: { colour: new THREE.Color(1, 0.56, 0.2), intensity: 900, halo: 1 },
+  /**
+   * `lens` (round 27 pass 4): the lamps' glow at the lens (cd, as `intensity`), what their halos draw: through the golden
+   * hours the lamps glow at the lens while `intensity`, the light they throw, is 0 (the lens's emission and the cars'
+   * glass glints read it).
+   */
+  lamps: { colour: new THREE.Color(1, 0.56, 0.2), intensity: 900, halo: 1, lens: 900 },
   /**
    * The key light (the sun or the moon) as lit this frame (round 27, for CARS' layer): its colour at unit luminance, its
    * intensity (three's DirectionalLight, scene-linear before the exposure) and the unit direction toward it (world).

@@ -1479,7 +1479,7 @@ export function createCarLayer(renderer: THREE.WebGLRenderer): CarLayer {
     if (inputs.wetness !== lastWet || inputs.rain !== lastRain) { pass.setWetness(inputs.wetness, inputs.rain); lastWet = inputs.wetness; lastRain = inputs.rain; }
     if (inputs.daylight !== lastDaylight) { pass.setDaylight(inputs.daylight); lastDaylight = inputs.daylight; }
     for (let i = 0; i < inputs.colours.length && i < RACE_SLOTS; i++) if (inputs.colours[i] && lent[i]! < 0) slotColour(i, inputs.colours[i]!);
-    pass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.intensity, glassHeads));
+    pass.setGroundEmitters(glassHeads, glassLampHeads(realFrame.lamps, realLightState.lamps.lens, glassHeads));
     const braking = exportUniforms.layerBraking.value;
     for (let i = 0; i < RACE_SLOTS; i++) braking[i >> 2]!.setComponent(i & 3, inputs.braking[i] && lent[i]! < 0 ? 1 : 0);
     const n = THREE.MathUtils.clamp(inputs.night, 0, 1);

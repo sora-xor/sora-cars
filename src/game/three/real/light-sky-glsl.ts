@@ -8,9 +8,9 @@ import { SKY_LUT } from './light-moods';
  *
  * - cumulus 1.5 km up (the mood's broken cover, by day): heaped cells, lit on the flank toward the sun and on thin edges
  *   (a second look one cell sunward: lighter where the cloud thins toward the sun), the base its own shade from below;
- * - altocumulus 4 km up (`alto`, the low sun's mackerel sky the courses' mock-ups paint): patches of cloudlets in loose
+ * - altocumulus 4.5 km up (`alto`, the low sun's mackerel sky the courses' mock-ups paint): patches of cloudlets in loose
  *   rows, each lit on its sunward side;
- * - cirrus 8 km up (`cirrus`): fine streaks along the wind, lit longest after sunset.
+ * - cirrus 10 km up (`cirrus`): fine streaks along the wind, lit longest after sunset.
  *
  * Each layer takes the sun's light at its own height (`skySunLow/Mid/High`, light-moods.ts cloudSunlight): white by
  * day, orange and red through the long slant of a sunset, then gone into the Earth's shadow from the lowest layer up, so
@@ -42,7 +42,7 @@ uniform vec3 skySun;          // the sun's disc radiance (0 when hidden)
 uniform vec3 skyGround;       // below the horizon: the far ground's radiance
 uniform float skyBroken;      // 1 broken cloud below half cover, 0 an even blend toward the deck (A/B)
 uniform vec4 skyLayers;       // the altocumulus field's cover, the cirrus, rain under the deck, the deck lit from below (night)
-// A white cloud's lit side at 1.5, 4 and 8 km (the source's light there x albedo / pi): the sun after the air's slant,
+// A white cloud's lit side at 1.5, 4.5 and 10 km (the source's light there x albedo / pi): the sun after the air's slant,
 // reddened and at last gone into the Earth's shadow after sunset; the moon's light at night.
 uniform vec3 skySunLow, skySunMid, skySunHigh;
 uniform vec4 skyDrift;        // the layers' drift (km): xy the low clouds', zw the high ones'
@@ -156,9 +156,9 @@ vec3 realSky(vec3 dir) {
   float wetDay = skyLayers.z * (1. - night);
   float body = mix(mix(1. + mix(.28, .7, wetDay) * (1. - 2. * bank), .5 + bank, night), 1., 1. - smoothstep(.02, mix(.25, .1, wetDay), eh));
   vec3 over = skyOvercast * cie * body;
-  // The city's light: a dome low over the horizon on a clear night; under cloud the whole deck's underside, rising into
-  // the lit haze over the far blocks (about five times the zenith's at the horizon).
-  vec3 glow = skyCityGlow * (exp(-eh / .1) * (1. - skyCloud) + skyCloud * (.4 + 1.6 * exp(-eh / .15)) * body);
+  // The city's light: a dome low over the horizon on a clear night; under cloud the deck's underside, rising into the lit
+  // haze over the far blocks (five times the zenith's at the horizon; at night 17 times: pass 4, the glow kept low).
+  vec3 glow = skyCityGlow * (exp(-eh / .1) * (1. - skyCloud) + skyCloud * (mix(.4, .1, night) + 1.6 * exp(-eh / .15)) * body);
   // Cloud cover up to about half is broken cloud over the clear sky (below); from there the deck closes over it.
   float deckShare = mix(skyCloud, smoothstep(.5, .95, skyCloud), skyBroken);
   vec3 sky = mix(clear, over, deckShare) + glow;
@@ -254,7 +254,9 @@ vec3 realSky(vec3 dir) {
       vec2 p = dir.xz * layer.x + skyDrift.xy * 1.8;
       float n = skyFbm(vec2(p.x * .55, p.y * .9), skyTexel(layer) * .9, 51.);
       float density = smoothstep(.56, .8, n) * scud * mix(.7, 1., wetDay) * smoothstep(0., mix(.12, .05, wetDay), eh);
-      vec3 colour = mix(over * .62, over * .8 + skyCityGlow * 2.2, night);
+      // At night lit by the city's glow near the horizon only (round 27 pass 4: lit by it to the zenith, the scud laid an
+      // orange-brown sheet over the deck).
+      vec3 colour = mix(over * .62, over * .9 + skyCityGlow * mix(2.2, .6, smoothstep(.02, .12, eh)), night);
       sky = mix(sky, colour, density);
     }
   }

@@ -330,6 +330,72 @@ Between a fresh page's real frame and a rebuilt world's, the crowns differ by mo
 Irohazaka (3.2% on the integrate base; the cause is in a page's history, not found: the rival's plate differs too),
 more crown, more of it.
 
+## Round 27, third pass
+
+Sheets in `output/r27/nature/p3/` (BEFORE is the integrate base b94d218): `sheet-tokyo-night.png`,
+`sheet-tokyo-dawn-kyoto.png`, `sheet-irohazaka-nara.png`.
+
+**Street trees** (`real/nature-trees.ts` SHAPES): the zelkova (keyaki) 600 clusters (340) in a crown 5 m in radius (4.4),
+the ginkgo 520 (300, radius 3.5), the plane 520 (300, radius 4.8), each cluster a little larger, so the hero's Kanda
+trees and Kyoto's ginkgo have real crown mass. At night their lower leaves take the light thrown up from the lit street
+(`streetUnderLight` .55: the lamps' colour, the crown's lower half, the leaves facing down most, half as much again in
+the rain), the top left dark; with the lamps' level, so none by day or at LIGHT's golden hour. Wet leaves already
+glinted with the lamps.
+
+**Planting strips** (`KERB_BED_LENGTH`): the kerb planter at each Kanda street tree is a 3.6 m strip of clipped azalea
+and box along the kerb (it was a 1.9 m box), clad its whole length. Not done this pass: potted plants and bonsai
+shelves outside the shops and town houses, low box hedges along the pipe rails, moss, ferns and ivy on the walls,
+weeds at the kerb joints, and Kyoto's sidewalks (still bare).
+
+**Forest tints**: the forest's dark tints (russet, olive: neither linear channel over .25) move one atlas cell further
+toward gold and keep nearly their brightness (.9, was .62), so Irohazaka 0:0.3's mix reads orange and gold; the sugi
+stay the dark evergreens.
+
+**Middle distance** (`real/nature-farland.ts`, `farBroad` 1.7): far-land's near slopes (its canopy within 3 km) draw
+their turned broadleaf crowns at 1.7 times the land's light on the autumn routes, so the crimson, orange and gold come
+through the haze behind the road (Irohazaka 0:0.3, `p3/look-fb.png`). Tried and dropped: the course floor drawn as a
+canopy past 55-140 m (seen only from above, `p3/look-a3.png`), and a fourth forest band 120-320 m out (its trees drew
+but none showed from the course's cameras, behind the near crowns).
+
+**Crown flicker at speed** (`p3/flick/`, Irohazaka 0:0.45, 100 km/h, the share of pixels turning back by more than 24
+between frames in the top 40%): 16.95% on the base; crown-coloured pixels 18.6%, the rest (sky, cedars, poles) 15.0%.
+At half the speed the crowns still flicker 17.5% (the rest falls to 9.7%), with the camera still 0.1%: the leaves'
+alpha-tested edges flip with any motion below a pixel, not with how fast. None of these moved it: a leaf mip bias
+(0.75 to 2), larger and fewer cards on the road maples, half the crown shade, half the leaf colour. The temporal
+filter (`pipeline.aa` 2) brings the crowns to 15.6%, and a cut dithered a frame at a time under it (0.3, 0.6 around
+the cut, for the filter to average) leaves them at 15.6%: the filter's history does not hold on moving foliage. The
+world target has no MSAA (`samples: 0`), so alpha to coverage is not open to NATURE; the remedy is PIPELINE's (a
+multisampled world pass). Not reached: the target of 12%.
+
+**Fresh page against a rebuilt world** (Irohazaka 0:0.45, 1280x720, `p3/rebuild/`): two fresh loads of the same build
+differ from each other by more than 12 on 9.7% of the pixels (crowns and ground cover), 7.8% with the held tree shadows
+made again and 6.5% with the wind still as well; a fresh page against a rebuilt world, 4.8%. In the switch proof a world
+switched in from the pixel or clean picture matches a rebuilt one (no pixel over 12, at Irohazaka, Nara and Tokyo). The
+fresh page's difference is its own history (the live race before the freeze), within the spread of fresh pages among
+themselves, not a state carried from one world to the next. The proof's draw-count violations (a fresh page 479 draws,
+a rebuilt world 407 at Irohazaka: the fresh page draws the flora's shadow depth that a rebuilt world holds) are the
+integrate base's: the same list at b94d218 and at this pass (54 at Irohazaka, 50 at Nara; Tokyo passes).
+
+### Cost (pass 3)
+
+`output/r27/nature/perf-p3/`, paired, as before:
+
+| Change | Scene, frames | Paired cost | Triangles |
+|---|---|---|---|
+| (null) | `tokyo:0:0.95` rain, 300 | -0.05 [-0.61, 0.29] | 1.19M (b94d218: 1.18M) |
+| planting strips | `tokyo:0:0.95` rain, 600 | -0.17 [-0.47, 0.20] | 0.01M |
+| street crowns' cards thinned to 30% (more than this pass added) | `tokyo:0:0.95` rain, 800 | 0.04 [-0.16, 0.34] saved | 0 |
+| light from the street below | `tokyo:0:0.95` rain, 300 | -0.22 [-0.53, 0.11] | 0 |
+| near slopes' crowns brighter | `irohazaka-1986:0:0.3`, 200 | 0.54 [-2.15, 2.75] (a uniform) | 0 |
+| every maple | `irohazaka-1986:0:0.3`, 200 | 1.98 [0.96, 3.28] | 0.46M |
+
+The whole frame at the hero, 300 frames each: 15.57 ms at b94d218, 15.96 ms at this pass (separate runs on a shared
+GPU; the same build's null runs ranged from 15.96 to 17.14 ms). Hiding every zelkova, ginkgo and plane costs 1.26
+[1.03, 1.46] ms here against 0.87 [0.64, 1.08] at b94d218 (800 frames each), but the toggle also changes what the held
+shadow casters see; collapsing 70% of the street crowns' cards in the vertex program, which leaves the shadows alone,
+saves 0.04 [-0.16, 0.34] ms, so the fuller crowns' own drawing stays under 0.3 ms and no ladder step was added (a rung
+thinning the crowns to 60% was built, measured at 0.04 [-0.20, 0.20] ms and dropped).
+
 ## Switching picture
 
 The world is made for one picture family: the real picture chooses its trees, flora, water and passes as the world is
@@ -351,7 +417,7 @@ the city wall's and far lights' uniforms, none of them nature's).
 `ambient`, `wind`, `wetSheen`, `leafCutoff`, `treeScale` (build time), `water`, `waterWind`, `waterBody`, `rock`,
 `floor`, `litterTone`, `litterColour`, `blossomLamp`, `blossomFill`, `blossomAlbedo`, `blossomSpill`, `blossomRose`, `spill`, `spillInside`,
 `floraLamps`, `leafColour`, `crownShade`, `cardEdge`; round 27: `mapleColour`, `floorFresh`, `streetAutumn`, `farAutumn`,
-`farCedar`.
+`farCedar`; pass 3: `streetUnderLight`, `farBroad`.
 
 ## Cost
 
