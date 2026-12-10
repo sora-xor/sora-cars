@@ -198,6 +198,13 @@ export const realCity = realOptions('city', {
   /** Round 27 (third pass): the street's kit: steel fire stairs down flanks, aerials and sign frames on roofs, futons and
    * wash on balconies, stacked signs on tenant offices, a town house's box sign and roof board. Build time. */
   streetKit: 1,
+  /** Round 27 (fourth pass): a 1986 street's signs: sleeve signs (lightboxes, vertical neon, neon blades) at mixed heights,
+   * rooftop neon and roof boards ringed with bulbs, lantern strings and lit standing signs, by district (Kanda's densest,
+   * the old towns' own streets in their register: lanterns, cedar balls, printed noren). 0 none. Build time. */
+  signage: 1,
+  /** Round 27 (fourth pass): a street's clutter: bicycles, mopeds, beer cases, crates, potted plants at the shop fronts,
+   * gas meters and pipes on flanks, a closing shop's roller shutter part way down. Build time. */
+  clutter: 1,
   /** Round 27 (third pass): toward night the lamps under the eaves, the lanterns and the lit rooms wash a timber front
    * warm (brightest at the street floor), in proportion to LIGHT's street lights: grain and lattice read where the boards
    * stood black. 0 off. Live. */

@@ -17,14 +17,23 @@ function lot(typology: PeriodTypology, district: PeriodDistrict, seed: number, w
   return { id: `${typology}-${seed}`, seed, typology, district, row: 1, side: seed % 2 ? 1 : -1, p: 0, x: 0, z: 0, yaw: 0, clearance: 3.5, width, depth: 11, storeys,
     base: 0, rise: 0, footprint: { x: 0, z: 5.5, yaw: 0, halfX: width / 2, halfZ: 5.5 } };
 }
-function build(picture: 'pixel' | 'real', lots: readonly PeriodLot[], spillBelow = false): Map<CityMaterialKey, THREE.BufferGeometry> {
+function build(picture: 'pixel' | 'real', lots: readonly PeriodLot[], spillBelow = false, kitRuns?: [CityMaterialKey, number, number][]): Map<CityMaterialKey, THREE.BufferGeometry> {
   setPicture(picture);
   try {
     const builder = new CityMeshBuilder(0, 0);
-    builder.spillBelow = spillBelow;
+    builder.spillBelow = spillBelow; builder.traceKit = !!kitRuns;
     for (const item of lots) buildLot(builder, item, []);
+    kitRuns?.push(...builder.kitRuns);
     return builder.finish();
   } finally { setPicture('pixel'); }
+}
+/** A stream's values with the street kit's vertex runs (CityMeshBuilder.kit) taken out. */
+function withoutKit(geometry: THREE.BufferGeometry | undefined, name: string, key: CityMaterialKey, runs: readonly [CityMaterialKey, number, number][]): number[] {
+  const attribute = geometry?.getAttribute(name);
+  if (!attribute) return [];
+  const size = attribute.itemSize, all = Array.from(attribute.array as ArrayLike<number>), kit = new Uint8Array(attribute.count);
+  for (const [k, from, to] of runs) if (k === key) kit.fill(1, from, to);
+  return all.filter((_, i) => !kit[Math.floor(i / size)]);
 }
 const values = (geometry: THREE.BufferGeometry | undefined, name: string) => geometry?.getAttribute(name) ? Array.from(geometry.getAttribute(name).array as ArrayLike<number>) : [];
 /** The street face's glazed share above the ground floor (faces turned to the lot's -Z, from 3 m up). */
@@ -53,17 +62,32 @@ const streetLots = (count: number) => STREET.flatMap(([typology, district, width
 test('the real picture keeps every draw of the lots it changes: the same signs, the same windows and their seeds', () => {
   const lots = streetLots(8), was = realCity.litSpread;
   configureReal('city', { litSpread: 0 }); // each building's own hours scale its seeds: off, the seeds compare one for one
-  // (Round 27, third pass: the street kit adds signs of its own from its own streams, real-picture-city-r27; off here.)
-  configureReal('city', { streetKit: 0 });
   try {
-    const pixel = build('pixel', lots), real = build('real', lots);
-    for (const key of ['sign', 'neon', 'flag'] as const) assert.deepEqual(values(real.get(key), 'position'), values(pixel.get(key), 'position'), `${key} faces`);
-    // (Round 27: a real pane's kind may carry its flush or paper-screen mark, multiples of REAL_FLUSH_PANE: compared without.)
-    const pixelWindows = values(pixel.get('glass'), 'cityWindow');
-    const realWindows = values(real.get('glass'), 'cityWindow').map((v, i) => i % 2 ? v % REAL_FLUSH_PANE : v);
-    assert.equal(realWindows.length, pixelWindows.length, 'one pane for every pane');
-    assert.deepEqual(realWindows, pixelWindows, 'every pane its seed and kind');
-  } finally { configureReal('city', { litSpread: was, streetKit: 1 }); }
+    // Round 27 (third and fourth passes): the street kit, the signage and the clutter add faces of their own from their own
+    // streams, inside CityMeshBuilder.kit; taken out, every stream is the pixel build's (signs, neon, flags, panes) and the
+    // real build's without the kit (every face of every material, in the same meshes' order).
+    configureReal('city', { streetKit: 0, signage: 0, clutter: 0 });
+    const bareRuns: [CityMaterialKey, number, number][] = [], bare = build('real', lots, false, bareRuns);
+    assert.equal(bareRuns.length, 0, 'switched off, no kit');
+    for (const kit of [1, 0]) {
+      configureReal('city', { streetKit: kit, signage: kit, clutter: kit });
+      const runs: [CityMaterialKey, number, number][] = [];
+      const pixel = build('pixel', lots), real = build('real', lots, false, runs);
+      if (kit) for (const key of ['sign', 'neon', 'lamp', 'metal'] as const) assert.ok(runs.some(([k]) => k === key), `the kit adds ${key}`);
+      for (const key of ['sign', 'neon', 'flag'] as const) {
+        assert.deepEqual(withoutKit(real.get(key), 'position', key, runs), values(pixel.get(key), 'position'), `${key} faces`);
+        assert.deepEqual(withoutKit(real.get(key), 'uv', key, runs), values(pixel.get(key), 'uv'), `${key} prints`);
+      }
+      for (const key of bare.keys()) for (const name of ['position', 'color', 'uv'])
+        assert.deepEqual(withoutKit(real.get(key), name, key, runs), values(bare.get(key), name), `${key} ${name} as without the kit`);
+      assert.deepEqual([...real.keys()].filter(key => bare.has(key)), [...bare.keys()], 'the meshes in the same order');
+      // (Round 27: a real pane's kind may carry its flush or paper-screen mark, multiples of REAL_FLUSH_PANE: compared without.)
+      const pixelWindows = values(pixel.get('glass'), 'cityWindow');
+      const realWindows = withoutKit(real.get('glass'), 'cityWindow', 'glass', runs).map((v, i) => i % 2 ? v % REAL_FLUSH_PANE : v);
+      assert.equal(realWindows.length, pixelWindows.length, 'one pane for every pane');
+      assert.deepEqual(realWindows, pixelWindows, 'every pane its seed and kind');
+    }
+  } finally { configureReal('city', { litSpread: was, streetKit: 1, signage: 1, clutter: 1 }); }
 });
 
 test('real zakkyo and punched offices glaze long bands between narrow piers; switched off they build as the pixel picture', () => {

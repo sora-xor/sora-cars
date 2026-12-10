@@ -465,3 +465,126 @@ test('the pixel and clean pictures\' shop pools are the material as it stood bef
   const colour = b.finish().get('pool')!.getAttribute('color');
   assert.ok(Array.from({ length: colour.count }, (_, i) => colour.getX(i)).every(r => Math.abs(r - 2.4) < 1e-6));
 });
+
+test('the real picture measures each lot\'s flanks against its neighbours, and a fire stair stands only where the next lot is 1.45 m off', () => {
+  const real = layout(true), pixel = layout(false);
+  assert.ok(pixel.lots.every(lot => lot.realFlankGap === undefined), 'the other pictures\' lots as before');
+  assert.ok(real.lots.every(lot => lot.realFlankGap && lot.realFlankGap.every(g => [0, .2, .5, 1.45].includes(g))));
+  // Along the straight road a lot's flank gap never exceeds the room to the next lot of its row (a lot stands 0.3 m from
+  // its neighbour at the closest; on the left side local +X runs down the road, on the right up it).
+  let hemmed = 0;
+  for (const side of [-1, 1] as const) for (const row of [1, 2] as const) {
+    const lots = real.lots.filter(lot => lot.side === side && lot.row === row).sort((a, b) => a.p - b.p);
+    for (let i = 0; i + 1 < lots.length; i++) {
+      const a = lots[i]!, b = lots[i + 1]!, room = (b.p - b.width / 2) - (a.p + a.width / 2);
+      const up = a.realFlankGap![side < 0 ? 1 : 0], down = b.realFlankGap![side < 0 ? 0 : 1];
+      assert.ok(up <= room + 1e-6 && down <= room + 1e-6, `${a.id} | ${b.id}: ${room.toFixed(2)} m apart, gaps ${up} and ${down}`);
+      if (room < 1.45) hemmed++;
+    }
+  }
+  assert.ok(hemmed >= 10, `${hemmed} neighbours closer than a stair`);
+  const extent = (geometries: Map<CityMaterialKey, THREE.BufferGeometry>) => {
+    const xs = attribute(geometries, 'metal', 'position').filter((_, i) => i % 3 === 0);
+    return [Math.min(...xs), Math.max(...xs)];
+  };
+  // (The kit's own metal tells a stair; the whole build's, with round 26's floodlit flank boards, that nothing passes a
+  // neighbour standing closer than the pixel build's own flank kit.)
+  const kitExtent = (lot: PeriodLot) => {
+    const xs = kitBuild(lot).points.filter(([key]) => key === 'metal').map(([, x]) => x);
+    return [Math.min(0, ...xs), Math.max(0, ...xs)];
+  };
+  let stairs = 0;
+  for (const lot of streetLots('mansion', 16)) {
+    const w = lot.width / 2, [pixelLow, pixelHigh] = extent(buildIn('pixel', lot));
+    const [openLow, openHigh] = kitExtent({ ...lot, realFlankGap: [1.45, 1.45] });
+    if (openLow > -w - 1 && openHigh < w + 1) continue;
+    stairs++;
+    // Hemmed in on both sides: no stair, nothing past the pixel build's own flank kit.
+    const [shutLow, shutHigh] = extent(buildIn('real', { ...lot, realFlankGap: [0, 0] }));
+    assert.ok(shutLow >= Math.min(pixelLow, -w - .05) - 1e-6 && shutHigh <= Math.max(pixelHigh, w + .05) + 1e-6, `${lot.id}: no stair through a neighbour`);
+    // Room on one side only: there.
+    const [leftLow, leftHigh] = kitExtent({ ...lot, realFlankGap: [1.45, .2] });
+    assert.ok(leftLow < -w - 1 && leftHigh <= w + .2 + 1e-6, `${lot.id}: on its open -X flank (${leftLow.toFixed(2)} ${leftHigh.toFixed(2)} of ${w.toFixed(2)})`);
+    const [rightLow, rightHigh] = kitExtent({ ...lot, realFlankGap: [0, 1.45] });
+    assert.ok(rightHigh > w + 1 && rightLow >= -w - 1e-6, `${lot.id}: on its open +X flank (${rightLow.toFixed(2)} ${rightHigh.toFixed(2)} of ${w.toFixed(2)})`);
+  }
+  assert.ok(stairs >= 4, `${stairs} of 16 mansions carry a stair where there is room`);
+});
+
+/** One lot's real build with the kit's runs; and every vertex the kit wrote, as [x, y, z]. */
+function kitBuild(lot: PeriodLot, signs: CityMeshBuilder['signs'] = null) {
+  setPicture('real');
+  try {
+    const builder = new CityMeshBuilder(0, 0); builder.traceKit = true; builder.signs = signs;
+    buildLot(builder, lot, []);
+    const runs = [...builder.kitRuns], geometries = builder.finish(), points: [CityMaterialKey, number, number, number][] = [];
+    for (const [key, from, to] of runs) {
+      const position = geometries.get(key)!.getAttribute('position');
+      for (let i = from; i < to; i++) points.push([key, position.getX(i), position.getY(i), position.getZ(i)]);
+    }
+    return { geometries, points };
+  } finally { setPicture('pixel'); }
+}
+const lit = (geometries: Map<CityMaterialKey, THREE.BufferGeometry>) => (['sign', 'neon', 'lamp'] as const).reduce((sum, key) => sum + (geometries.get(key)?.getAttribute('position').count ?? 0), 0);
+
+test('the real picture hangs a 1986 street\'s signs by district, densest at Kanda, restrained on the old towns\' own streets; none off or in the other pictures', () => {
+  const defaults = realOptionDefaults().city!;
+  assert.equal(defaults.signage, 1); assert.equal(defaults.clutter, 1);
+  const added = (lots: readonly PeriodLot[], signs: CityMeshBuilder['signs'] = null) => {
+    let sum = 0;
+    for (const lot of lots) {
+      const on = lit(kitBuild(lot, signs).geometries);
+      configureReal('city', { signage: 0 });
+      try { sum += on - lit(kitBuild(lot, signs).geometries); } finally { configureReal('city', { signage: 1 }); }
+    }
+    return sum;
+  };
+  const kanda = [...streetLots('zakkyo', 10), ...streetLots('shophouse', 10)];
+  const town = kanda.map(lot => ({ ...lot, district: 'residential' as const }));
+  const old = { vertical: [0, 1, 2], fascia: [0, 1], board: [0, 1] };
+  const atKanda = added(kanda), inTown = added(town), inOldTown = added(kanda, old);
+  assert.ok(atKanda > 0 && atKanda > inTown && atKanda > inOldTown, `lit faces added: Kanda ${atKanda}, a quiet street ${inTown}, an old town's ${inOldTown}`);
+  // Every sign and every piece of clutter stands off the road: at least 0.4 m short of the kerb (clearance from the facade).
+  for (const lot of kanda) for (const [key, x, , z] of kitBuild(lot).points) {
+    assert.ok(z > -(lot.clearance - .4), `${lot.id} ${key} reaches ${(-z).toFixed(2)} m of ${lot.clearance.toFixed(2)}`);
+    if (z < -.05) assert.ok(Math.abs(x) < lot.width / 2 + .3, `${lot.id} ${key} at ${x.toFixed(2)} stands in front of its own lot`);
+  }
+  // The pixel picture never reads it.
+  for (const lot of kanda.slice(0, 6)) {
+    const pixel = buildIn('pixel', lot), count = lit(pixel);
+    configureReal('city', { signage: 0, clutter: 0 });
+    try { assert.equal(lit(buildIn('pixel', lot)), count); } finally { configureReal('city', { signage: 1, clutter: 1 }); }
+  }
+  // The start's shop block: its rooftop neon ringed with chasing bulbs.
+  const block = placed(layout(true).lots.find(lot => lot.style === 'glass-shops')!);
+  const lamps = () => kitBuild(block).geometries.get('lamp')?.getAttribute('position').count ?? 0, withSigns = lamps();
+  configureReal('city', { signage: 0 });
+  try { assert.ok(withSigns > lamps() + 100, 'the bulbs'); } finally { configureReal('city', { signage: 1 }); }
+});
+
+test('the real picture clutters the shop fronts (bicycles, mopeds, cases, plants, a shutter half down) at the front row only, off the road', () => {
+  let more = 0;
+  const lots = [...streetLots('shophouse', 12), ...streetLots('zakkyo', 6)];
+  for (const lot of lots) {
+    const metal = (geometries: Map<CityMaterialKey, THREE.BufferGeometry>) => geometries.get('metal')?.getAttribute('position').count ?? 0;
+    const on = metal(kitBuild(lot).geometries);
+    configureReal('city', { clutter: 0 });
+    try { if (on > metal(kitBuild(lot).geometries)) more++; } finally { configureReal('city', { clutter: 1 }); }
+    const far = kitBuild({ ...lot, row: 3 }).points.filter(([, , y, z]) => z < -.2 && y < 1.2);
+    assert.equal(far.length, 0, 'a back row\'s lot has no clutter on a pavement it does not have');
+  }
+  assert.ok(more >= lots.length * .6, `${more} of ${lots.length} fronts cluttered`);
+});
+
+test('Tokyo\'s dawn frontage: the real picture builds shop-houses and tenant buildings on a set-back stretch\'s open ground; every other lot as before', () => {
+  const street: PeriodStreetPlan = { footbridges: [], guides: [], realFrontage: [{ from: 300, to: 420, side: -1 }] };
+  const make = (real: boolean) => createPeriodCityLayout(course, { groundHeightAt: () => 0, districtAt: p => p > 280 && p < 440 ? 'park' : 'kanda', street, real });
+  const pixel = make(false), real = make(true);
+  const added = real.lots.filter(lot => !pixel.lots.some(other => other.id === lot.id));
+  assert.ok(added.length >= 8, `${added.length} lots on the stretch`);
+  assert.ok(added.every(lot => lot.row === 1 && lot.side === -1 && lot.p >= 300 && lot.p < 420 && ['shophouse', 'zakkyo'].includes(lot.typology) && lot.district === 'town'));
+  assert.deepEqual(real.lots.filter(lot => !added.includes(lot)).map(key), pixel.lots.map(key), 'the other lots as they stood');
+  assert.deepEqual(pixel.lots.map(key), createPeriodCityLayout(course, { groundHeightAt: () => 0, districtAt: p => p > 280 && p < 440 ? 'park' : 'kanda', street: { footbridges: [], guides: [] } }).lots.map(key), 'the other pictures never read it');
+  const plan = TOKYO_1986_STREET.realFrontage ?? [];
+  assert.ok(plan.some(run => run.side === -1 && run.from <= 2045 && run.to >= 2160), 'in front of the National Theatre and the Supreme Court');
+});

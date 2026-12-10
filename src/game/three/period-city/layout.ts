@@ -47,6 +47,9 @@ export interface PeriodLot {
   readonly footprint: PeriodFootprint;
   /** Round 27, the real picture: a block built to a plan of its own (PeriodStreetPlan.realBlocks), not from its typology's draws. */
   readonly style?: PeriodBlockStyle;
+  /** Round 27 (CITY, fourth pass), the real picture's layouts only: how far its -X and +X flanks stand clear of the
+   * neighbouring lots and canals (metres, tested at .2, .5 and 1.45; 0 under .2), for the flank kit (fire stairs, meters). */
+  readonly realFlankGap?: readonly [number, number];
 }
 /** Round 27, the real picture: the blocks built to a plan (buildings.ts): a glass-walled office over a boutique, or over shops. */
 export type PeriodBlockStyle = 'glass-boutique' | 'glass-shops';
@@ -173,6 +176,9 @@ export interface PeriodStreetPlan {
    * drawn there (the Tokyo start's glass-walled offices and boutique, the owner's decision); every other lot is drawn and
    * placed as before. */
   readonly realBlocks?: readonly PeriodRealBlock[];
+  /** Round 27 (CITY, fourth pass), the real picture: stretches of a side whose frontage stood open (a set-back landmark's
+   * lawn) given a row of period shop-houses and tenant buildings (their own seeds; the other lots stand as they stood). */
+  readonly realFrontage?: readonly { readonly from: number; readonly to: number; readonly side: PeriodSide }[];
   /** Round 27 (CITY), the real picture only: the back rows' towers that rise over the frontage down a long street (the
    * target's lit towers receding into the rain): of each listed row's lots of the listed typologies, `share` by the lot's
    * hash stand at `storeys` instead (drawn again from the hash); where every lot stands is unchanged. */
@@ -395,6 +401,9 @@ export const TOKYO_1986_STREET: PeriodStreetPlan = { footbridges: [118, 2530, 56
     { from: 6652, to: 6698, side: 1, typology: 'office', style: 'glass-boutique', storeys: 9, depth: 12 },
     { from: 6656, to: 6694, side: -1, typology: 'office', style: 'glass-shops', storeys: 8, depth: 12 },
   ],
+  // Round 27 (CITY, fourth pass): at dawn the moat road's right side ran past the National Theatre's and the Supreme
+  // Court's lawns as one blank wall; the real picture gives it a frontage of shop-houses and tenant buildings.
+  realFrontage: [{ from: 1990, to: 2215, side: -1 }],
   // Round 27 (CITY): the towers behind (the target's far street): half the third row's offices 10 to 15 floors, two thirds of
   // the fourth row's 13 to 21 (1986's high-rises past the 31 m limit's end, as Akasaka's, Toranomon's and Nishi-Shinjuku's).
   realRise: [
@@ -715,6 +724,22 @@ function overlaps(a: PeriodFootprint, b: PeriodFootprint, margin: number, cosA: 
     || Math.abs(dx * cosB - dz * sinB) >= (dot * a.halfX + cross * a.halfZ) + lengthB2 * b.halfX + margin
     || Math.abs(dx * sinB + dz * cosB) >= (cross * a.halfX + dot * a.halfZ) + lengthB2 * b.halfZ + margin);
 }
+/** Round 27 (CITY, fourth pass): how far a footprint's -X and +X flanks stand clear of the other footprints (PeriodLot.realFlankGap). */
+const FLANK_REACHES = [.2, .5, 1.45];
+function flankGaps(f: PeriodFootprint, occupied: Grid<PeriodFootprint>, canals: Grid<PeriodFootprint>): [number, number] {
+  const cos = Math.cos(f.yaw), sin = Math.sin(f.yaw);
+  const gap = (side: -1 | 1) => {
+    let free = 0;
+    for (const reach of FLANK_REACHES) {
+      const off = side * (f.halfX + reach / 2), band = { x: f.x + cos * off, z: f.z - sin * off, yaw: f.yaw, halfX: reach / 2, halfZ: f.halfZ };
+      const bounds = boxOf(band, 0, cos, sin), hits = (other: PeriodFootprint) => other !== f && overlaps(band, other, 0, cos, sin);
+      if (occupied.some(bounds, hits) || canals.some(bounds, hits)) break;
+      free = reach;
+    }
+    return free;
+  };
+  return [gap(-1), gap(1)];
+}
 function segmentHitsBox(a: { x: number; z: number }, b: { x: number; z: number }, halfX: number, halfZ: number): boolean {
   let low = 0, high = 1;
   for (const [start, delta, half] of [[a.x, b.x - a.x, halfX], [a.z, b.z - a.z, halfZ]] as const) {
@@ -897,7 +922,7 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
   const realBlocks = options.real ? options.street?.realBlocks ?? [] : [];
   const yielded = new Map<PeriodRealBlock, { from: number; to: number }>(), gaveWay = new Set<PeriodFootprint>();
   const place = (row: 1 | 2 | 3 | 4, side: PeriodSide, p: number, typology: PeriodTypology, district: PeriodDistrict,
-    width: number, depth: number, storeys: number, clearances: readonly number[], seed: number, style?: PeriodBlockStyle): boolean => {
+    width: number, depth: number, storeys: number, clearances: readonly number[], seed: number, style?: PeriodBlockStyle, fallback?: number): boolean => {
     stats.attempts++;
     const at = poseAt(course, p), yaw = at.heading + (side < 0 ? -Math.PI / 2 : Math.PI / 2);
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
@@ -913,7 +938,8 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
       for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0], [0, -1]] as const) {
         const gx = footprint.x + cos * u * width / 2 * .96 + sin * v * depth / 2 * .96;
         const gz = footprint.z - sin * u * width / 2 * .96 + cos * v * depth / 2 * .96;
-        const y = forestVerge(gx, gz) ? null : options.groundHeightAt(gx, gz);
+        // (Round 27, fourth pass: a planned frontage stands at the road's height where the world leaves its ground open.)
+        const y = forestVerge(gx, gz) ? null : options.groundHeightAt(gx, gz) ?? fallback ?? null;
         if (y === null) { missing = true; break; }
         low = Math.min(low, y); high = Math.max(high, y);
       }
@@ -992,6 +1018,17 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
       }
     }
   }
+  // Round 27 (fourth pass), the real picture: the planned frontage, lot by lot where the ground is free.
+  if (options.real) for (const run of options.street?.realFrontage ?? []) {
+    for (let p = run.from; p < run.to - 4;) {
+      const seed = hashInts(1, run.side, Math.round(p * 10), 2728), random = seeded(seed);
+      const typology: PeriodTypology = random() < .62 ? 'shophouse' : 'zakkyo', shape = TYPOLOGIES[typology];
+      const width = Math.min(within(random, shape.width), run.to - p), depth = within(random, shape.depth);
+      const storeys = Math.round(typology === 'shophouse' ? 2 + random() * 2 : 4 + random() * 3);
+      place(1, run.side, p + width / 2, typology, 'town', width, depth, storeys, [shape.setback[0], shape.setback[1], shape.setback[1] + 1.2], seed, undefined, poseAt(course, p + width / 2).y);
+      p += width + .1 + (random() < .15 ? 1.4 : 0);
+    }
+  }
   for (const block of realBlocks) {
     const extent = yielded.get(block);
     if (!extent) continue;
@@ -1009,6 +1046,7 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
     const storeys = Math.round(rise.storeys[0] + (rise.storeys[1] - rise.storeys[0]) * random());
     if (storeys > lot.storeys) lots[i] = { ...lot, storeys, ...(rise.as ? { typology: rise.as } : {}) };
   }
+  if (options.real) for (let i = 0; i < lots.length; i++) lots[i] = { ...lots[i]!, realFlankGap: flankGaps(lots[i]!.footprint, occupied, canals) };
   lots.sort((a, b) => a.p - b.p || a.id.localeCompare(b.id));
   const chunks = new Map<number, PeriodLot[]>();
   for (const lot of lots) {
