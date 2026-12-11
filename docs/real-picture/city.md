@@ -60,6 +60,13 @@ far towers unfogged), `wallSplash`, `tileTilt`, `stucco`, `wallLamps`, `fillShap
 `streetLights`, `roofRails`, `sillStreaks`, `deepSills` and `spillReach` (1: as the pixel picture) at build time, so after
 configuring them call `world.periodCity.rebuild()`.
 
+Round 27 added these (defaults in `real/city.ts`; each is described where it was added in the round 27 sections below,
+which also say whether it acts live or at build time): `crowd` (1; 4 or more keeps everyone), `furnish` (1), `furnishPx`
+(12), `windowGlow` (.7), `dayRooms` (1), `dayShops` (1.6), `dayGlassGloss` (.2), `reveals` (1), `revealDepth` (.14),
+`warmFloors` (1), `wallFoot` (1), `wallKit` (1), `skylineDay` (.2), `shoji` (1), `palette` (1), `streetKit` (1, build
+time), `signage` (1, build time), `clutter` (1), `duskPaper` (1.2), `duskRooms` (1.4), `duskInns` (.94), `duskGlow` (1.5),
+`neonDay` (1), `eaveWash` (1.5), `latticeGlow` (2), `shopsOpen` (.92).
+
 ## Assets (new files only, `public/assets/r26/city/`)
 
 `shops-v2.webp` (2016 x 2816, the 96 shop interiors), `rooms-v1.webp` (1536 x 1024, 16 room back walls),
@@ -289,7 +296,11 @@ stairs, the signage, the clutter, the dawn frontage, the dusk paper) and the kit
   before), each room at its own level (0.55–1.35 of the night's); a home's rooms burn `duskGlow` times as bright, amber
   (1.1, 0.8, 0.52), but a television's blue stays; the screens' glow is a deeper amber (1.2, 0.7, 0.34) over the exposure.
   Dark houses (`realShojiMood`'s 24 %) never take an inn (`ryokan`), and machiya() lights a townhouse whose painted front
-  is an eatery or teahouse (`EVENING_TILES`). The share of rooms lit at Kyoto's dusk was already about 0.93, so the
+  is an eatery or teahouse (`EVENING_TILES`). (Final sweep: that line first stood between machiya()'s `if (painted)` and
+  its `else`, which then became the line's own, so every painted townhouse front also built the plain lattice front
+  behind it, in every picture: the pixel and clean worlds' only geometry change from the round's base. It now follows
+  the whole `if`/`else`; `tests/real-picture-old-geometry.test.ts` pins every lot of a street through all the districts,
+  in the pixel and clean pictures, to c69e000's geometry.) The share of rooms lit at Kyoto's dusk was already about 0.93, so the
   change shows mostly as brighter, warmer panes on the inns' upper floors; how much the street glows depends on LIGHT's
   dusk exposure. Shop fronts were already at about 87 % of their night level at dusk and are unchanged.
 - **The start's signs** (`realHeroSigns`, for the two glass blocks): a sleeve on every pier (bays of about 4.8 m, the

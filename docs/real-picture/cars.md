@@ -310,7 +310,8 @@ pavements, are chunky pixel art on purpose. This is how the cars are drawn and h
 - **Cost** (perf tool, still camera, 1080p, rain, n = 160 pairs, load average 4-8 from other agents): paired on-minus-off
   at the hero is -0.24 to +0.22 ms, inside the tool's noise. Six parked cars in view (showcase) cost -0.02 ms, against
   8.12 ms for the second pass. With none in view (Kyoto 0.5:0.453) the draws are identical and the difference is 0.02 ms.
-  CPU is +0.3-0.6 ms (56 more draws for six cars). `parked` is 1 again.
+  CPU is +0.3-0.6 ms (56 more draws for six cars). `parked` is 1 again. (That CPU figure was too low: FRAME's
+  fifth-pass sweep on a quiet machine read 0.45-1.83 ms a frame in motion, most at Nara. The fifth pass below cuts it.)
 - **Aizu did not hang.** My third-pass captures named the route `aizu-1986`, which does not exist, and the tool waited
   for it until it timed out. That happens with parked cars off too. `aizu-wakamatsu-1986:0:0.45` loads in about 1 s
   with them on, and plans its 537 spots in 3 ms. tests/real-picture-cars-parked-routes.test.ts plans Tokyo, Kyoto,

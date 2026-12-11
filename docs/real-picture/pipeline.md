@@ -246,7 +246,9 @@ The cars are the only moving casters at dawn and by day (Tokyo's night key gives
 Tokyo dawn they drew 238 shadow draws and 385k triangles: tyres 85k, interior plastic 57k, trim 43k, rims 41k, interior
 40k. The coupe's cabin and brakes (`ENCLOSED_SHADOW` in `asset-car.ts`) lie inside the body's and wheels' own shadow:
 they keep receiving it but cast none (the period bodies' interiors already cast none): 147 draws, 228k triangles, frames
-unchanged beyond frame-to-frame noise. On this M1 Ultra with other leads' GPU work the paired saving is not resolvable
+unchanged beyond frame-to-frame noise. In the real picture only: the rule first applied in every picture, and the final
+sweep found the pixel and clean worlds drawing 91 fewer shadow draws than the round's base at arcade 0 (same frames);
+it is now behind `isRealPicture()`, so the old pictures draw what they drew before the round. On this M1 Ultra with other leads' GPU work the paired saving is not resolvable
 (-0.02 [-0.46, 0.27] ms; every car shadow off -0.05 [-0.33, 0.34]): the round-26 0.7-0.9 ms is the static map's
 redraws in a drive more than the cars. The shadow map's texel is 6.8 cm (104 m over 1536), so a car's footprint is
 the same 62 x 24 texels at any distance: a distance LOD buys nothing; a coarser shadow index for the tyres and rims
@@ -944,8 +946,8 @@ So they give no per-owner shares. Two things still show:
     frozen frame, though its image matched the rebuilt worlds'.
   - Its real worlds, the fresh load among them, all draw 432 calls and 1,036,636 triangles: the pond gap stays closed.
   - NATURE's cull broke no proof.
-- **Found: CARS' parked batches and FRAME's boxed signature (open).** Nara 0:0.5 fails with 18 violations, all one
-  thing. Arcade 0 fails with 30: its 10 old trunk-shadow counts, 18 of the same thing as Nara, and 2 pixel differences
+- **Found, and fixed after the sweep (below): CARS' parked batches and FRAME's boxed signature.** Nara 0:0.5 failed
+  with 18 violations, all one thing. Arcade 0 fails with 30: its 10 old trunk-shadow counts, 18 of the same thing as Nara, and 2 pixel differences
   (below).
   - A fresh real page draws CARS' parked batches into the moving shadow map in every frame: 4 at Nara, 79,360
     triangles; 2 at the arcade, 664 triangles.
@@ -965,9 +967,35 @@ So they give no per-owner shares. Two things still show:
   - Either way the shadow is drawn, by the moving map or by the cached one; the cost is up to 4 draws a frame. A batch
     held with a stale sphere could miss a newly shown car's shadow until the cached map's next redraw (about 11 frames
     in motion).
-  - Proposed fix (FRAME, shadows.ts): count a change of a `BatchedMesh`'s own sphere as a move, and fold it into the
-    signature, as an instanced batch's refill already is. It was not made in this pass: the load allowed neither the
-    identity strips nor a full switch proof after it.
+  - **The fix** (shadows.ts, made by the integrator after the sweep; the test is "final sweep: a batched mesh whose own
+    sphere changes in place" in tests/real-picture-boxed-signature.test.ts, failing before it):
+    - a caster with a sphere of its own is moved when that sphere is written in place or dropped (four numbers read);
+    - its share carries the sphere, so the cached map is drawn again when other cars are shown or hidden inside the box
+      (before, a held batch kept the shadows of the cars it showed at the last redraw);
+    - an empty sphere (a batch showing nothing) is outside every box;
+    - such casters are read every frame wherever they stand (a few dozen: the flora's and the parked cars' batches),
+      because a page standing still has no other judgement to find a car shown since the last one.
+  - **After the fix** (`output/r27/final/proof/`): Nara 0:0.5 passes, its fresh real load drawing the rebuilt worlds'
+    415 calls and 1,755,130 triangles (419 and 1,834,490 before). Arcade 0 is back to its 10 old trunk-shadow counts
+    alone, in the pixel and clean pictures (980 triangles fewer after any rebuild, as on the round's base); the 18
+    parked-batch violations and the two pixel differences are gone.
+- **Old pictures against the round's base** (after the sweep, by the integrator; `output/r27/final/proof/oldpics/`, the
+  proof's pixel chain served from c69e000 and from the tip with the same tool). The arcade 0 frames had moved by 0.06% of
+  pixels and the pixel world drew 91 calls and 156,604 triangles fewer than the base's. Two causes, both fixed:
+  - machiya() (CITY's fifth pass): the evening-trade line stood between `if (painted)` and its `else`, so every painted
+    townhouse front built the plain lattice front behind it, in every picture. Of 918 lots on a street through all the
+    districts, the 65 townhouses' geometry differed from c69e000's in the pixel and clean pictures; none does now
+    (`tests/real-picture-old-geometry.test.ts`, failing before the fix).
+  - `ENCLOSED_SHADOW` (item 4, above) applied in every picture: the coupe's cabin and brakes, 91 shadow draws at arcade 0.
+    Now in the real picture only.
+  - After both: equal draw calls and triangles to the base at arcade 0 (825 and 4,398,383 fresh) and at Tokyo 0:0.95,
+    Irohazaka 0:0.3, Nara 0:0.5, Aizu 0:0.45 and Kyoto 0:0.262; rebuilt frames within 16 pixels of the base's. Arcade 0
+    keeps its 10 old trunk-shadow counts, as the base does.
+- **Kyoto 0:0.262, open** (`output/r27/final/proof/kyoto-*`): a pixel world built on a page that began in real sometimes
+  differs from a pixel page's own in two spots of the pixel picture's lamp columns on the wet pavement (0.4% of pixels,
+  0.02% by more than 12), and a second rebuild on that page keeps it. 1 run in 6 without the parked-batch fix, 5 in 7
+  with it, before and after the townhouse fix alike; equal draws, triangles and recorded materials. The doc's known
+  gaps carry it.
 - Soak (`soak/`: Tokyo in real, three round trips to pixel and clean, a restart, three course changes to Irohazaka and
   back): no GL or console error or warning, one context, two intervals, no timeouts. Real worlds hold 229-238
   programs and 250-283 textures; the heap is 391 MB.
