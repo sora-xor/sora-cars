@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { carsOptions } from './real/car-layer';
 import { isRealPicture } from './graphics';
+import { realFrame } from './real/frame';
 import { REAL_LATE_LAYER } from './real/late';
 
 export interface DrivingEffectCar {
@@ -57,10 +59,18 @@ float paintedPuff(vec2 p, float seed, float age01, out float tone) {
  */
 export const SPRAY = { life: 0.45, wet: [0.6, 0.95] as const, speed: [14, 30] as const, interval: 0.045, reach: 90 } as const;
 /**
- * Round 25 (cars): the puff pool's two rings. Smoke keeps round 24's 96 slots, cursor and seeds, so `carFxPaint` 0 is
- * its frame exactly; spray has its own slots after them (negative seeds, never drawn by the soft-puff path).
+ * Round 25 (cars): the puff pool's rings. Smoke keeps round 24's 96 slots, cursor and seeds, so `carFxPaint` 0 is
+ * its frame exactly; spray has its own slots after them (negative seeds, never drawn by the soft-puff path). Round 27:
+ * the real picture's dawn exhaust has its own ring after the spray's (eight idling cars filled 72 of the smoke's 96
+ * slots and a drift's smoke was evicted early on a dawn grid).
  */
-export const PUFF_SLOTS = { smoke: 96, spray: 96 } as const;
+export const PUFF_SLOTS = { smoke: 96, spray: 96, exhaust: 72, plume: 288 } as const;
+/**
+ * Round 27 (cars.plume, the real picture): the wet road's spray as one plume behind each rear tyre: longer sprites
+ * stretched along their drift, overlapping, densest at the tyre, lifting and thinning as they fall behind (`life`
+ * seconds: about 10 m behind a car at 30 m/s), in a ring of their own (`seed` and below marks one).
+ */
+export const PLUME = { life: 0.8, seed: -2000 } as const;
 /** Seconds between spray puffs behind one car (Infinity: none) for the road's wetness and the car's speed. */
 export function sprayInterval(wetness: number, speed: number): number {
   const step = (x: number, [a, b]: readonly [number, number]) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
@@ -68,19 +78,62 @@ export function sprayInterval(wetness: number, speed: number): number {
   return amount > 0.02 ? SPRAY.interval / amount : Infinity;
 }
 
+/**
+ * Round 27 (cars, the real picture): exhaust haze at idle on a cold dawn. Seconds between puffs from one car at full
+ * dawn, the speed (m/s) under which a car idles, the distance (m) from the camera beyond which a car makes none, and the
+ * seed offset that marks an exhaust puff in the smoke ring.
+ */
+export const EXHAUST = { interval: 0.16, idle: 3, reach: 60, seed: 1000 } as const;
+/** Round 27: the street lamps nearest the camera that light the real mist and exhaust (realFrame.lamps, nearest first). */
+export const SPRAY_LAMPS = 4;
+/** Round 27: a lamp's level for the mist: its candela over this (the glass lamps' full level, car-layer.ts). */
+const SPRAY_LAMP_FULL = 620;
+
 /** World-space tyre evidence. These meshes only observe the native driving state. */
 /** Round 26 (the real picture only; the other pictures' programs are unchanged): the real mist's uniforms and branch. */
 const REAL_SPRAY_UNIFORMS = `
       uniform float realSpray;
-      uniform vec4 sprayLight; // rgb the hour's light on the mist (linear), a the tail lamps' red glow near the car`;
-const REAL_SPRAY_FRAGMENT = `        if (realSpray > 0.5 && painted < 0.5 && seed < 0.0) {
+      uniform vec4 sprayLight; // rgb the hour's light on the mist (linear), a the tail lamps' red glow near the car
+      uniform vec4 sprayLamps[${SPRAY_LAMPS}]; // round 27: the nearest street lamps' heads (xyz) and level (w)
+      uniform vec3 sprayLampTint[${SPRAY_LAMPS}];
+      uniform float sprayExhaust; // round 27: the exhaust haze's strength (a cold dawn)
+      varying vec3 sprayWorld;`;
+const REAL_SPRAY_FRAGMENT = `        if (realSpray > 0.5 && painted < 0.5 && (seed < 0.0 || seed > ${EXHAUST.seed.toFixed(1)})) {
+          // Round 27: the nearest street lamps light the mist gold (falling off over a few metres), the tail lamps red.
+          vec3 lamps = vec3(0.0);
+          for (int i = 0; i < ${SPRAY_LAMPS}; i++) {
+            vec3 d = sprayLamps[i].xyz - sprayWorld;
+            lamps += sprayLampTint[i] * (sprayLamps[i].w / (1.0 + dot(d, d) * 0.035));
+          }
+          if (seed > ${EXHAUST.seed.toFixed(1)}) {
+            // Round 27: exhaust at idle, a faint soft wisp rising and thinning behind the car.
+            float shape = max(0.0, 1.0 - dot(p, p));
+            float swirl = 0.7 + 0.3 * sin(p.x * 7.0 + seed) * sin(p.y * 8.0 - seed + age * 2.0);
+            float alpha = shape * shape * swirl * smoothstep(0.1, 0.4, age) * (1.0 - smoothstep(0.5, 1.4, age)) * 0.055 * sprayExhaust;
+            if (alpha < 0.003) discard;
+            vec3 colour = sprayTint * (sprayLight.rgb * 1.4 + lamps) + vec3(1.0, 0.06, 0.04) * sprayLight.a * 0.5 * exp(-age * 3.0);
+            gl_FragColor = vec4(colour, alpha);
+            return;
+          }
+          if (seed < ${PLUME.seed.toFixed(1)}) {
+            // Round 27 (cars.plume): one plume, its overlapping sprites densest at the tyre, thinning as they lift.
+            float plume01 = clamp(age / ${PLUME.life.toFixed(3)}, 0.0, 1.0);
+            float core = max(0.0, 1.0 - dot(p, p));
+            float wisps = 0.8 + 0.2 * sin(p.x * 5.0 + seed * 3.1) * sin(p.y * 6.0 - seed * 1.7 + age * 3.0);
+            float alpha = core * core * wisps * smoothstep(0.02, 0.1, age) * pow(1.0 - plume01, 1.5) * 0.2;
+            if (alpha < 0.003) discard;
+            vec3 colour = sprayTint * (sprayLight.rgb + lamps) + vec3(1.0, 0.06, 0.04) * sprayLight.a * exp(-age * 3.0);
+            gl_FragColor = vec4(colour, alpha);
+            return;
+          }
           // Round 26: real mist, a soft lumpy fan thinning as it spreads, linear HDR (the pipeline tone-maps once).
           float age01 = clamp(age / ${SPRAY.life.toFixed(3)}, 0.0, 1.0);
           float body = max(0.0, 1.0 - dot(p * vec2(1.0, 1.25), p * vec2(1.0, 1.25)));
           float lumps = 0.75 + 0.25 * sin(p.x * 6.0 + seed * 3.1) * sin(p.y * 7.0 - seed * 1.7 + age * 4.0);
-          float alpha = body * body * lumps * smoothstep(0.0, 0.05, age) * pow(1.0 - age01, 1.6) * 0.34;
+          // Round 27: it shows only once clear of the car's tail (it never veils the pixel car).
+          float alpha = body * body * lumps * smoothstep(0.03, 0.12, age) * pow(1.0 - age01, 1.6) * 0.34;
           if (alpha < 0.004) discard;
-          vec3 colour = sprayTint * sprayLight.rgb + vec3(1.0, 0.06, 0.04) * sprayLight.a * exp(-age * 7.0);
+          vec3 colour = sprayTint * (sprayLight.rgb + lamps) + vec3(1.0, 0.06, 0.04) * sprayLight.a * exp(-age * 4.0);
           gl_FragColor = vec4(colour, alpha);
           return;
         }
@@ -99,6 +152,9 @@ export function createDrivingEffects(scene: THREE.Scene) {
   let real = isRealPicture();
   const realSpray = { value: 0 };
   const sprayLight = { value: new THREE.Vector4(.05, .05, .06, 1.5) };
+  const sprayLamps = { value: Array.from({ length: SPRAY_LAMPS }, () => new THREE.Vector4()) };
+  const sprayLampTint = { value: Array.from({ length: SPRAY_LAMPS }, () => new THREE.Color()) };
+  const sprayExhaust = { value: 0 };
   const position = new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
   const birth = new THREE.BufferAttribute(births, 1).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('position', position); geometry.setAttribute('birth', birth);
@@ -115,7 +171,8 @@ export function createDrivingEffects(scene: THREE.Scene) {
   material.customProgramCacheKey = () => 'sora-world-tyre-marks-v1';
   const marks = new THREE.Mesh(geometry, material); marks.name = 'World-space tyre rubber'; marks.frustumCulled = false; marks.renderOrder = 1; scene.add(marks);
 
-  const smokeSlots = PUFF_SLOTS.smoke, spraySlots = PUFF_SLOTS.spray, count = smokeSlots + spraySlots;
+  const smokeSlots = PUFF_SLOTS.smoke, spraySlots = PUFF_SLOTS.spray, exhaustSlots = PUFF_SLOTS.exhaust, plumeSlots = PUFF_SLOTS.plume;
+  const exhaustBase = smokeSlots + spraySlots, plumeBase = exhaustBase + exhaustSlots, count = plumeBase + plumeSlots;
   const puffGeometry = new THREE.InstancedBufferGeometry();
   const quad = new THREE.PlaneGeometry(1, 1);
   puffGeometry.index = quad.index; puffGeometry.setAttribute('position', quad.attributes.position!); puffGeometry.setAttribute('uv', quad.attributes.uv!);
@@ -123,7 +180,8 @@ export function createDrivingEffects(scene: THREE.Scene) {
   puffGeometry.setAttribute('origin', new THREE.InstancedBufferAttribute(origins, 3).setUsage(THREE.DynamicDrawUsage));
   puffGeometry.setAttribute('motion', new THREE.InstancedBufferAttribute(motion, 4).setUsage(THREE.DynamicDrawUsage));
   puffGeometry.setAttribute('particleBirth', new THREE.InstancedBufferAttribute(particleBirths, 1).setUsage(THREE.DynamicDrawUsage));
-  puffGeometry.instanceCount = count;
+  // Round 27: the exhaust and plume rings are the real picture's; the old pictures draw round 26's two rings.
+  puffGeometry.instanceCount = real ? count : exhaustBase;
   // The puffs' program text for a picture (the pixel and clean pictures' programs exactly as before round 26).
   function puffVertex(real: boolean): string {
     return /* glsl */ `
@@ -131,19 +189,51 @@ export function createDrivingEffects(scene: THREE.Scene) {
       attribute vec4 motion;
       attribute float particleBirth;
       uniform float time;
-      uniform float painted;${real ? '\n      uniform float realSpray;' : ''}
+      uniform float painted;${real ? '\n      uniform float realSpray;\n      varying vec3 sprayWorld;' : ''}
       varying vec2 vUv;
       varying float age;
       varying float seed;
       void main() {
         age = time - particleBirth; seed = motion.w;
         vUv = uv;
-        vec3 world = origin + motion.xyz * max(age, 0.0);
+        vec3 world = origin + motion.xyz * max(age, 0.0);${real ? `
+        sprayWorld = world;
+        if (seed < ${PLUME.seed.toFixed(1)}) {
+          // Round 27 (cars.plume): a sprite stretched along its drift on screen (the plume's line back from the tyre),
+          // lifting and widening as it falls behind.
+          float a = max(age, 0.0);
+          world.y += a * 0.7;
+          sprayWorld = world;
+          vec4 view = viewMatrix * vec4(world, 1.0);
+          vec3 drift = (viewMatrix * vec4(motion.x, 0.0, motion.z, 0.0)).xyz;
+          // The drift's direction on screen at this depth (the projection's derivative along it).
+          vec2 axis = drift.xy - view.xy * drift.z / min(view.z, -0.1);
+          float along = length(axis);
+          vec2 u = along > 1e-3 ? axis / along : vec2(1.0, 0.0), w = vec2(-u.y, u.x);
+          float spread = 0.3 + a * 1.6, reach = spread + (0.6 + a * 2.2) * clamp(along / max(length(drift), 1e-3), 0.0, 1.0);
+          view.xy += u * position.x * reach + w * position.y * (0.2 + a * 1.1);
+          gl_Position = projectionMatrix * view;
+          if (realSpray < 0.5 || age < 0.0 || age > ${PLUME.life.toFixed(3)}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+        if (seed > ${EXHAUST.seed.toFixed(1)}) {
+          // Round 27: an exhaust wisp at idle rises slowly and spreads a little, small behind the car.
+          world.y += max(age, 0.0) * 0.3;
+          sprayWorld = world;
+          vec4 view = viewMatrix * vec4(world, 1.0);
+          view.xy += position.xy * (0.14 + max(age, 0.0) * 0.42);
+          gl_Position = projectionMatrix * view;
+          if (realSpray < 0.5 || age < 0.0 || age > 1.45) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }` : ''}
         if (${real ? '(painted > 0.5 || realSpray > 0.5)' : 'painted > 0.5'} && seed < 0.0) {
           // Round 25: spray (a negative seed) is thrown low and falls back, a wide flat fan.
-          world.y += max(age, 0.0) * 1.1 - age * age * 2.6;
+          world.y += max(age, 0.0) * 1.1 - age * age * 2.6;${real ? '\n          sprayWorld = world;' : ''}
           vec4 view = viewMatrix * vec4(world, 1.0);
-          view.xy += position.xy * vec2(0.3 + max(age, 0.0) * 2.4, 0.14 + max(age, 0.0) * 0.7);
+          view.xy += position.xy * ${real
+            // Round 27: the real mist's puffs taller, so they join into one low plume trailing behind the car.
+            ? 'vec2(0.36 + max(age, 0.0) * 2.6, 0.24 + max(age, 0.0) * 1.2)'
+            : 'vec2(0.3 + max(age, 0.0) * 2.4, 0.14 + max(age, 0.0) * 0.7)'};
           gl_Position = projectionMatrix * view;
           if(age < 0.0 || age > ${SPRAY.life.toFixed(3)}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
@@ -194,7 +284,7 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
   }
   const puffMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
     uniforms: { time: clock, tint: { value: new THREE.Color('#9b9ba7') }, painted: painted,
-      sprayTint: { value: new THREE.Color('#b9c6d6') }, realSpray, sprayLight },
+      sprayTint: { value: new THREE.Color('#b9c6d6') }, realSpray, sprayLight, sprayLamps, sprayLampTint, sprayExhaust },
     vertexShader: puffVertex(real),
     fragmentShader: puffFragment(real),
   });
@@ -206,14 +296,15 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
     real = !real;
     puffMaterial.vertexShader = puffVertex(real); puffMaterial.fragmentShader = puffFragment(real); puffMaterial.needsUpdate = true;
     puffs.layers.set(real ? REAL_LATE_LAYER : 0);
+    puffGeometry.instanceCount = real ? count : exhaustBase;
     if (!real) realSpray.value = 0;
   };
-  let nextMark = 0, markCount = 0, nextPuff = 0, nextSpray = 0, lastTime = -Infinity;
+  let nextMark = 0, markCount = 0, nextPuff = 0, nextSpray = 0, nextExhaust = 0, nextPlume = 0, lastTime = -Infinity;
   const previous: (THREE.Vector3[] | undefined)[] = [];
-  const lastEmission: number[] = [], lastSpray: number[] = [];
+  const lastEmission: number[] = [], lastSpray: number[] = [], lastExhaust: number[] = [];
   const right = new THREE.Vector3(), corners = Array.from({ length: 4 }, () => new THREE.Vector3());
   const reset = () => {
-    markCount = nextMark = nextPuff = nextSpray = 0; previous.length = lastEmission.length = lastSpray.length = 0;
+    markCount = nextMark = nextPuff = nextSpray = nextExhaust = nextPlume = 0; previous.length = lastEmission.length = lastSpray.length = lastExhaust.length = 0;
     births.fill(-100); particleBirths.fill(-100);
     uploadWritten(birth, 0, vertices);
     uploadWritten(puffGeometry.getAttribute('particleBirth') as THREE.InstancedBufferAttribute, 0, count);
@@ -228,10 +319,19 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
      * Round 26 (the real picture): soft real spray on wet roads (`on`), its light (linear rgb on the mist) and the tail
      * lamps' red glow on it near the car. Call after setPainted, which it overrides for the spray.
      */
-    setRealSpray(on: boolean, light: THREE.Color, tailGlow: number) {
+    setRealSpray(on: boolean, light: THREE.Color, tailGlow: number, dawn = 0, lampGain = 0) {
       realSpray.value = real && on ? 1 : 0;
       if (real && on) sprayOn = true;
       sprayLight.value.set(light.r, light.g, light.b, Math.max(0, tailGlow));
+      // Round 27: a cold dawn's exhaust at idle, and the nearest street lamps on the mist (realFrame's, last frame's).
+      sprayExhaust.value = real && on && Number.isFinite(dawn) ? THREE.MathUtils.clamp(dawn, 0, 1) : 0;
+      const gain = Number.isFinite(lampGain) ? Math.max(0, lampGain) : 0;
+      for (let i = 0; i < SPRAY_LAMPS; i++) {
+        const lamp = realFrame.lamps[i];
+        if (!lamp || !(gain > 0)) { sprayLamps.value[i]!.w = 0; continue; }
+        sprayLamps.value[i]!.set(lamp.position.x, lamp.position.y, lamp.position.z, gain * Math.max(0, lamp.intensity) / SPRAY_LAMP_FULL);
+        sprayLampTint.value[i]!.copy(lamp.color);
+      }
     },
     get painted() { return painted.value > 0.5; },
     get spray() { return sprayOn; },
@@ -245,9 +345,10 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
       puffMaterial.uniforms.tint!.value.set(wet ? '#8e9aaa' : '#9b9ba7');
       if (time === lastTime) return;
       lastTime = time;
-      const firstMark = nextMark, firstPuff = nextPuff, firstSpray = nextSpray;
+      const firstMark = nextMark, firstPuff = nextPuff, firstSpray = nextSpray, firstExhaust = nextExhaust, firstPlume = nextPlume;
+      const plume = real && realSpray.value > 0.5 && carsOptions.plume > 0;
       const wetRoad = wet || wetness >= SPRAY.wet[0];
-      let writtenMarks = 0, writtenPuffs = 0, writtenSpray = 0;
+      let writtenMarks = 0, writtenPuffs = 0, writtenSpray = 0, writtenExhaust = 0, writtenPlume = 0;
       cars.forEach((car, index) => {
         let emitted = false;
         const sliding = car.visible && car.speed > 12 && (Math.abs(car.slip) > 0.09 || car.braking && car.speed > 24);
@@ -262,6 +363,15 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
               // Outward, away from the other rear tyre.
               const tyre = car.rearTyres[wheel]!, other = car.rearTyres[1 - wheel];
               const out = other ? Math.sign((tyre.x - other.x) * cos - (tyre.z - other.z) * sin) * 0.8 : 0;
+              if (plume) {
+                // Round 27 (cars.plume): the plume's own ring; its sprites drift less outward (one line back from the tyre).
+                const slot = plumeBase + nextPlume;
+                origins[slot * 3] = tyre.x; origins[slot * 3 + 1] = tyre.y + 0.1; origins[slot * 3 + 2] = tyre.z;
+                motion[slot * 4] = sin * ahead + cos * out * 0.5; motion[slot * 4 + 1] = 0; motion[slot * 4 + 2] = cos * ahead - sin * out * 0.5;
+                motion[slot * 4 + 3] = PLUME.seed - 1 - nextPlume * 2.39996;
+                particleBirths[slot] = time; nextPlume = (nextPlume + 1) % plumeSlots; writtenPlume++;
+                continue;
+              }
               const slot = smokeSlots + nextSpray;
               origins[slot * 3] = tyre.x; origins[slot * 3 + 1] = tyre.y + 0.08; origins[slot * 3 + 2] = tyre.z;
               motion[slot * 4] = sin * ahead + cos * out; motion[slot * 4 + 1] = 0; motion[slot * 4 + 2] = cos * ahead - sin * out;
@@ -269,6 +379,22 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
               particleBirths[slot] = time; nextSpray = (nextSpray + 1) % spraySlots; writtenSpray++;
             }
             lastSpray[index] = time;
+          }
+        }
+        // Round 27 (the real picture): on a cold dawn an idling car breathes a faint exhaust wisp behind it.
+        const exhaust = sprayExhaust.value;
+        if (exhaust > 0.02 && car.visible && !reduced && Math.abs(car.speed) < EXHAUST.idle && car.rearTyres.length >= 2
+          && time - (lastExhaust[index] ?? -Infinity) > EXHAUST.interval / exhaust) {
+          const a = car.rearTyres[0]!, b = car.rearTyres[1]!, sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+          const x = (a.x + b.x) / 2 - sin * 1.1 - cos * 0.35, z = (a.z + b.z) / 2 - cos * 1.1 + sin * 0.35;
+          const near = !eye || (x - eye.x) ** 2 + (z - eye.z) ** 2 < EXHAUST.reach ** 2;
+          if (near) {
+            const slot = exhaustBase + nextExhaust;
+            origins[slot * 3] = x; origins[slot * 3 + 1] = (a.y + b.y) / 2 + 0.2; origins[slot * 3 + 2] = z;
+            motion[slot * 4] = -sin * 0.35; motion[slot * 4 + 1] = 0.05; motion[slot * 4 + 2] = -cos * 0.35;
+            motion[slot * 4 + 3] = EXHAUST.seed + 1 + nextExhaust * 2.39996;
+            particleBirths[slot] = time; nextExhaust = (nextExhaust + 1) % exhaustSlots; writtenExhaust++;
+            lastExhaust[index] = time;
           }
         }
         if (!sliding) { previous[index] = undefined; return; }
@@ -311,10 +437,12 @@ ${real ? REAL_SPRAY_FRAGMENT : ''}        if (painted > 0.5) {
         if (first + markCount > capacity) geometry.setDrawRange(0, vertices);
         else geometry.setDrawRange(first * 6, markCount * 6);
       }
-      if (writtenPuffs || writtenSpray) for (const name of ['origin', 'motion', 'particleBirth']) {
+      if (writtenPuffs || writtenSpray || writtenExhaust || writtenPlume) for (const name of ['origin', 'motion', 'particleBirth']) {
         const attribute = puffGeometry.getAttribute(name) as THREE.InstancedBufferAttribute;
         if (writtenPuffs) uploadWritten(attribute, firstPuff, writtenPuffs, 0, smokeSlots);
         if (writtenSpray) uploadWritten(attribute, firstSpray, writtenSpray, smokeSlots, spraySlots);
+        if (writtenExhaust) uploadWritten(attribute, firstExhaust, writtenExhaust, exhaustBase, exhaustSlots);
+        if (writtenPlume) uploadWritten(attribute, firstPlume, writtenPlume, plumeBase, plumeSlots);
       }
     },
     dispose() { scene.remove(marks, puffs); geometry.dispose(); material.dispose(); puffGeometry.dispose(); quad.dispose(); puffMaterial.dispose(); },

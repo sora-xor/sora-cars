@@ -203,11 +203,12 @@ function passRenderer(timer = false) {
 /** The world's linear scale and whether the reflections ran, read from the targets the last frame drew. */
 function rungOf(drawn: readonly THREE.WebGLRenderTarget[], outputWidth: number) {
   const world = drawn.find(target => target.texture.name === 'SORA real world HDR')!;
-  return { scale: world.viewport.z / outputWidth, reflections: drawn.some(target => target.texture.name === 'SORA real reflection trace buffer') };
+  // The reflections' own target (round 27: the trace buffer also runs for the ambient occlusion alone).
+  return { scale: world.viewport.z / outputWidth, reflections: drawn.some(target => target.texture.name === 'SORA real reflections') };
 }
 
 test('review 3 #17: a new course (its preparation) and a new output size start the quality ladder at full quality', async t => {
-  const { createRealPass, pipelineOptions } = await loadPass();
+  const { createRealPass, pipelineOptions, realQualityRung, rungCost } = await loadPass();
   assert.equal(pipelineOptions.scale, 0, 'players get the ladder');
   let clock = 1000;
   t.mock.method(performance, 'now', () => clock);
@@ -219,16 +220,18 @@ test('review 3 #17: a new course (its preparation) and a new output size start t
     pass.beginFrame(); pass.render(scene, camera, size[0], size[1], clock / 1000);
     return rungOf(state.drawn, size[0]);
   };
+  // A slow GPU: 60 ms a full frame, and each rung saves what it predicts (sixth pass: a step that saves nothing is undone).
+  const slow = () => 60 * rungCost(realQualityRung.current);
   const toBottom = () => {
-    for (let i = 0; i < 600; i++) frame(40);
-    assert.deepEqual(frame(40), { scale: 0.5, reflections: false }, 'a slow machine ends on the last rung');
+    for (let i = 0; i < 600; i++) frame(slow());
+    assert.deepEqual(frame(slow()), { scale: 0.5, reflections: false }, 'a slow machine ends on the last rung');
   };
   try {
     assert.deepEqual(frame(16), { scale: 1, reflections: true });
     toBottom();
     // A cut keeps the rung (it fires on every camera change and progress jump, and the frame costs the same).
     pass.resetHistory();
-    assert.deepEqual(frame(40), { scale: 0.5, reflections: false }, 'a cut keeps the rung');
+    assert.deepEqual(frame(slow()), { scale: 0.5, reflections: false }, 'a cut keeps the rung');
     // A new course: the world prepares its scene (seconds of loading pass on the clock), then draws.
     clock += 5000;
     await pass.prepare(scene, camera, size[0], size[1], clock / 1000);
@@ -245,7 +248,7 @@ test('review 3 #17: a new course (its preparation) and a new output size start t
 });
 
 test('review 3 #17: a new course discards the GPU times the old one left queued', async t => {
-  const { createRealPass } = await loadPass();
+  const { createRealPass, realQualityRung, rungCost } = await loadPass();
   t.mock.method(performance, 'now', () => 0);
   const { renderer, state } = passRenderer(true);
   const pass = createRealPass(renderer), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
@@ -254,9 +257,10 @@ test('review 3 #17: a new course discards the GPU times the old one left queued'
     return rungOf(state.drawn, 1280);
   };
   try {
-    // The old course is far over budget on this GPU: its last frames' queries are still queued when the course changes.
+    // The old course is far over budget on this GPU (each rung saving what it predicts): its last frames' queries are
+    // still queued when the course changes.
+    for (let i = 0; i < 400; i++) { state.gpuMs = 60 * rungCost(realQualityRung.current); frame(); }
     state.gpuMs = 60;
-    for (let i = 0; i < 400; i++) frame();
     assert.deepEqual(frame(), { scale: 0.5, reflections: false });
     await pass.prepare(scene, camera, 1280, 720, 0);
     // The new course fits: none of the old course's 60 ms frames may count against it.
@@ -376,13 +380,14 @@ test('review 3 #15: a plant taken off the static layer keeps casting in the movi
     plant.layers.disable(REAL_STATIC_CASTER_LAYER); light.shadow.needsUpdate = true;
     const after = Array.from({ length: 5 }, frame);
     assert.deepEqual(after, [true, true, true, true, true], 'no longer static: it casts in the moving draw from the next frame');
-    // The list is found again without it within two seconds; it keeps casting.
+    // The list is found again without it (round 27: the census walks a share of the scene a frame); it keeps casting.
     for (let i = 0; i < 121; i++) assert.equal(frame(), true);
-    // Marked static again: in both maps until the list is found again (the same depth twice, merged LessEqual: the map
-    // is what it would be), then held out of the moving draw.
+    // Marked static again: in both maps until the census finds it (the same depth twice, merged LessEqual: the map is
+    // what it would be), then held out of the moving draw: this small scene's walk takes a frame.
     markStaticCaster(plant); light.shadow.needsUpdate = true;
-    assert.equal(frame(), true);
-    for (let i = 0; i < 120; i++) frame();
-    assert.equal(frame(), false, 'found again within two seconds');
+    let held = 0;
+    for (let i = 0; i < 100 && held === 0; i++) if (!frame()) held = i + 1;
+    assert.ok(held > 0 && held <= 2, `found again within a walk (frame ${held})`);
+    for (let i = 0; i < 10; i++) assert.equal(frame(), false, 'and held out from then on');
   } finally { pass.dispose(); plant.geometry.dispose(); plant.material.dispose(); }
 });

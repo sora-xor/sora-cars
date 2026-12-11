@@ -15,7 +15,8 @@ import { EMBLEM_ROUGHNESS, EMBLEM_SKY } from '../sora-emblem';
  * race exactly as the detailed hachiroku does (car.ts CarModel): paint, fade, wheels, lamps, boost and breakaway panels.
  */
 export interface CarDecals {
-  readonly flag: THREE.Texture; readonly emblem?: THREE.Texture; readonly strip?: THREE.Texture; readonly plate?: THREE.Texture;
+  /** Round 27: no flag for the real picture's parked cars (real/parked-cars.ts). */
+  readonly flag?: THREE.Texture; readonly emblem?: THREE.Texture; readonly strip?: THREE.Texture; readonly plate?: THREE.Texture;
   /** A racing number's roundel (1 to 99), drawn in the browser (fleet.ts raceNumberTexture). */
   readonly number?: (value: number) => THREE.Texture;
 }
@@ -201,7 +202,7 @@ export function createPeriodCar(body: ProceduralBody, build: CarBuild, decals: C
       ...(emissive ? { emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0, envMapIntensity: EMBLEM_SKY } : {}) });
     hooks.dissolve(material, opacity); return material;
   };
-  const flagMaterial = decalMaterial(decals.flag), emblemMaterial = decals.emblem ? decalMaterial(decals.emblem, true) : null;
+  const flagMaterial = decals.flag ? decalMaterial(decals.flag) : null, emblemMaterial = decals.emblem ? decalMaterial(decals.emblem, true) : null;
   const stripMaterial = decals.strip ? decalMaterial(decals.strip) : null;
   const numberMaterial = build.number > 0 && decals.number ? decalMaterial(decals.number(build.number)) : null;
   for (const { mesh, material, part } of bodyDecals(template, frame, { emblem: !!decals.emblem, strip: !!decals.strip, banner: build.banner, number: !!numberMaterial })) {

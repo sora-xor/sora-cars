@@ -4,6 +4,7 @@ import { realLight } from './light-state';
 import { realLightFrame, realRoadWetness, whiteBalance, type RealLightFrame, type RealLightInput, type Rgb } from './light-moods';
 import { RealSky, SUN_CAP } from './light-sky';
 import { RealHalos } from './light-halos';
+import { CONE_SIGMA, RealLampCones } from './light-cones';
 import { RAIN_LIGHTS, RealRain, type RainLight } from './rain';
 import { RealStars } from './light-stars';
 import { StaticShadowCasters } from './light-casters';
@@ -12,11 +13,12 @@ import { installRealFog, RealFog, realFogInstalled, realFogUniforms, uninstallRe
 import { realFarLandOn } from './light-farland';
 import { isRealPicture } from '../graphics';
 import { giFade, worldGi } from '../world-gi';
+import { snapShadowTarget } from '../sun-light';
 import { setSignGlow, setWindowLights } from '../scenery';
 import { setShopfrontGlow } from '../shopfronts';
 import { setPeriodCityLighting } from '../period-city';
 import type { PeriodCityLayout } from '../period-city/layout';
-import { shopPoolLight } from '../period-city/shop-light';
+import { shopPoolLight, tradeLightColour } from '../period-city/shop-light';
 import { streetLampProfile } from '../street-pools';
 
 /**
@@ -28,6 +30,10 @@ import { streetLampProfile } from '../street-pools';
 const HEAD_LAMP_CD = 1500, HEAD_LAMP_DAY = 3e-4;
 /** The key's direction is held until the sun turns this far (radians, about 0.1 degree): a turn redraws the cache. */
 const KEY_TURN = .002;
+/** White (the neutral white balance the mood's is mixed toward). */
+const UNIT = new THREE.Vector3(1, 1, 1);
+/** The lowest the real key is aimed (rad): 10 degrees (the shadow map's texels stretch six times along the light). */
+const KEY_LOWEST = 10 * Math.PI / 180;
 /**
  * The real picture's light rig (round 26, LIGHT). `RaceWorld.draw` runs the old mood machinery for every picture and,
  * while the real picture draws, calls `apply` once after it: this overrides the key, fill, environment, fog, sky, lamp
@@ -50,6 +56,8 @@ export const lightOptions = realOptions('light', {
   exposure: 1, lamps: 1, shops: 1, windows: 1, fog: 1, fill: 1, environment: 1,
   /** Lamp halos and cores in wet air (real/light-halos.ts), 0 off. */
   halos: 1,
+  /** The lit wet air in each street lamp's cone (real/light-cones.ts), its scattering a multiple of CONE_SIGMA; 0 off. */
+  cones: 1,
   /** 0 neutral white balance (WYSIWYG through any tone map), 1 the mood's photographic white balance. */
   whiteBalance: 0,
   /** 1: every lamp pool and shop spill drawn by the analytic street-pools field; 0: as three.js spot lights (A/B, cost). */
@@ -91,10 +99,31 @@ export const lightOptions = realOptions('light', {
   /** Broken cloud below half cover (1: cumulus by day, lit undersides at dusk), or the even blend toward the deck (0; A/B). */
   clouds: 1,
   /**
+   * The graduated filter over the sky at dusk and twilight (multiplier on the mood's hold, `RealLightFrame.skyHold`; 0
+   * none, A/B): the visible sky held back above its horizon band against a street exposed for its lamps.
+   */
+  skyHold: 1,
+  /**
+   * A finished sky rebuild (a change of weather, a moving dawn) fades in over twelve frames, the seen sky and the light
+   * it gives together (1), or is swapped in at once (0; A/B).
+   */
+  skyFade: 1,
+  /** The mood's weight on PIPELINE's ambient occlusion (`realLight.ao`; 1 the mood's, 0 the pipeline's own; A/B). */
+  aoWeight: 1,
+  /** The landmarks' floodlighting (CITY's floodlit stone: its wash and its cut of the sky's light) against the mood's. */
+  flood: 1,
+  /**
+   * The clouds' drift: the low clouds' wind in m/s (the altocumulus and cirrus twice it), the hidden sky cube drawn again
+   * a face a frame (real/light-sky.ts); 0 holds the sky still.
+   */
+  drift: 6,
+  /**
    * The key's shadows (0..1; -1 leaves world.ts's): full, as a photograph's, since the real sky's own light is what fills
    * them. world.ts opens them to .55-.88 in a late-day route's golden hours for the painted art, which has no sky light.
    */
   shadow: 1,
+  /** The key aimed at the photograph's sun (its elevation in the real sky, at least 10 degrees), not world.ts's (A/B). */
+  keyAim: 1,
   /** The road's wetness as the photograph's (1: a clear moonlit night's road is dry); 0 keeps world.ts's (A/B). */
   dryRoad: 1,
   /**
@@ -199,6 +228,36 @@ export interface RealLightApply extends RealLightInput {
   readonly time: number;
   /** The output's height in pixels (the halos' smallest lens). */
   readonly height: number;
+  /** The street route's id (world.ts's track), for the real sky's own sun bearing (REAL_SUN_AZIMUTH); absent elsewhere. */
+  readonly route?: string;
+}
+
+/**
+ * The real picture's own sun bearing on a route (world azimuth, rad, atan2(z, x); round 27 pass 4), in place of
+ * world.ts's for the sky (its twilight band, the clouds' light, the haze toward the light, what the wet road mirrors)
+ * while the sun has just set: the bearing holds until the sun is HELD_FROM under the horizon, then eases back to
+ * world.ts's by RETURN_BELOW, so later in the story the sky is the one before. world.ts's key light and the old pictures
+ * keep theirs. Aizu: at chapter 0 its dusk straight (lap 0.45) looks along 1.74 rad and world.ts's sun stood 125
+ * degrees behind it, so the set sun's band lay behind the camera; here it sets ahead. Its chapter 0.5 (the sun 2.5
+ * degrees under, lap 0.118 facing -0.9 rad) keeps world.ts's bearing, whose glow sits ahead of that street.
+ */
+export const REAL_SUN_AZIMUTH: Readonly<Record<string, number>> = { 'aizu-wakamatsu-1986': 1.74 };
+const HELD_FROM = -0.015, RETURN_BELOW = -0.04;
+/**
+ * A route's own sunrise bearing (round 27 pass 5), taken with world.ts's `dawn`: Tokyo's last chapter looks along -2.72
+ * rad at lap 0.6 (the sunrise mock-up there sets the sun at the end of the road, a little left of it), -1.83 at 0.3 and
+ * 1.62 at 0.9; world.ts's sun stands at 3.11 (26 degrees left at 0.6). Here it rises 10 degrees left of the 0.6 road.
+ */
+export const REAL_DAWN_AZIMUTH: Readonly<Record<string, number>> = { 'tokyo-1986': -2.9 };
+
+/** The sky's sun bearing (rad) on `route` with the sun at `elevation` (rad) and world.ts's `dawn`, given its `azimuth`. */
+export function realSunAzimuth(route: string | undefined, azimuth: number, elevation: number, dawn = 0): number {
+  const turnTo = (own: number) => Math.atan2(Math.sin(own - azimuth), Math.cos(own - azimuth));
+  const set = route === undefined ? undefined : REAL_SUN_AZIMUTH[route];
+  const rise = route === undefined ? undefined : REAL_DAWN_AZIMUTH[route];
+  if (rise !== undefined && dawn > 0) return azimuth + turnTo(rise) * THREE.MathUtils.clamp(dawn, 0, 1);
+  if (set === undefined) return azimuth;
+  return azimuth + turnTo(set) * THREE.MathUtils.smoothstep(elevation, RETURN_BELOW, HELD_FROM);
 }
 
 /** Defaults we override on shared objects, restored by `release`. */
@@ -224,6 +283,7 @@ export function realPatchHolders(): number { return patchHolders; }
 export class RealLighting {
   readonly sky: RealSky;
   readonly halos = new RealHalos();
+  readonly cones = new RealLampCones();
   readonly rain = new RealRain();
   readonly stars = new RealStars();
   /** The scene's fog while the real rig draws: haze and ground mist (real/light-fog.ts). */
@@ -246,6 +306,7 @@ export class RealLighting {
   private farLamps: THREE.Object3D | null = null;
   private readonly scratch = new THREE.Color();
   private readonly skyDirection = new THREE.Vector3();
+  private readonly keyAim = new THREE.Vector3();
   /** The key light's static casters and its stepped frame (PIPELINE's cache draws them). */
   private readonly casters = new StaticShadowCasters();
   /** The street canyon's map around the car. */
@@ -255,7 +316,7 @@ export class RealLighting {
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
     this.sky = new RealSky(renderer);
-    scene.add(this.halos.mesh, this.rain.mesh, this.stars.mesh);
+    scene.add(this.halos.mesh, this.cones.mesh, this.rain.mesh, this.stars.mesh, this.sky.fadeMesh);
     // With the visible sky (layer 1: the race camera's, not the reflection probe's).
     this.stars.mesh.layers.set(1);
     if (isRealPicture()) this.holdPatches();
@@ -283,8 +344,9 @@ export class RealLighting {
 
   apply(input: RealLightApply, targets: RealLightTargets): void {
     const o = lightOptions;
-    this.halos.mesh.visible = false;
+    this.halos.mesh.visible = false; this.cones.mesh.visible = false;
     this.rainLightCount = 0;
+    if (!(o.rig > 0) || !(o.sky > 0)) this.sky.stopFade();
     if (!(o.rig > 0)) return;
     const { scene, keyLight, fill, fog } = targets;
     if (!this.saved) this.saved = { giFill: worldGi.fill.value.clone(), paintedSky: false, shopPool: shopPoolLight.value.clone(),
@@ -302,6 +364,13 @@ export class RealLighting {
     // Key (sun or moon through the air) and the hemisphere fill.
     set(keyLight.color, frame.keyColour);
     keyLight.intensity = frame.keyIntensity;
+    // The sky's sun: world.ts's key's bearing (or the route's own) at the photograph's own elevation.
+    const sunAzimuth = realSunAzimuth(input.route, Math.atan2(input.keyDirection.z, input.keyDirection.x), frame.skyElevation, input.dawn);
+    // (A sunrise's key too, round 27 pass 5, at the sky's bearing; under rain the deck hides the sun.)
+    const lowSun = Math.max(input.golden, input.dawn * (1 - frame.rain));
+    if (o.keyAim > 0 && lowSun > 0 && !frame.moon && frame.keyIntensity > 0) {
+      this.aimKey(keyLight, input.keyDirection, frame.skyElevation, lowSun, sunAzimuth);
+    }
     if (o.shadow >= 0) keyLight.shadow.intensity = Math.min(o.shadow, 1);
     this.casters.update(targets.scene, keyLight, targets.cars, Math.max(o.shadowStep, 0), KEY_TURN, o.stillPlants > 0, targets.camera.layers.mask,
       o.holdTrees > 0);
@@ -312,11 +381,17 @@ export class RealLighting {
     // The sky and the light it gives: our own radiance, not the painted sky or the dusk HDRI.
     if (o.sky > 0) {
       // What lights the sky: the key's azimuth at the photograph's own elevation (the sun below the horizon at dusk).
-      const k = input.keyDirection, azimuth = Math.atan2(k.z, k.x), e = frame.skyElevation;
+      const e = frame.skyElevation, azimuth = sunAzimuth;
       this.skyDirection.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
       const sunVisible = frame.moon ? 0 : THREE.MathUtils.smoothstep(e, -.01, .02);
       this.sky.sunCap = Math.max(o.sunDisc, 0); this.sky.broken = o.clouds > 0 ? 1 : 0;
+      this.sky.clock = input.time; this.sky.drift = Math.max(o.drift, 0); this.sky.hold = frame.skyHold * Math.max(o.skyHold, 0);
+      this.sky.deck = frame.deckHold * Math.max(o.skyHold, 0);
+      this.sky.fade = o.skyFade > 0;
       this.sky.update(frame, this.skyDirection, sunVisible);
+      // The first sky is drawn now (the scene's environment exists before any program compiles, and no race frame is
+      // timed yet); every later rebuild's GPU work waits for `drawSky`, inside the timed frame.
+      if (!this.sky.environment) { this.sky.render(); this.sky.prepareFade(scene, targets.camera); }
       this.moonDirection.copy(this.skyDirection);
       if (!this.saved.paintedSky) { targets.paintedSky.setEnabled(false); this.saved.paintedSky = true; }
       // world.ts's own background and environment (its dusk HDRI may load after the real sky took over), put back if
@@ -367,11 +442,12 @@ export class RealLighting {
     for (const [i, light] of targets.headLights.entries()) {
       const own = this.saved.heads[i];
       if (own?.light !== light) continue;
-      light.intensity = o.headLamps > 0 ? o.headLamps * Math.max(frame.lampLevel, HEAD_LAMP_DAY) : own.intensity;
+      light.intensity = o.headLamps > 0 ? o.headLamps * Math.max(frame.headLamps, HEAD_LAMP_DAY) : own.intensity;
     }
     // Shop fronts: warm incandescent spill on their pavement (their placement and cone stay world.ts's).
     for (const light of targets.shopLights) {
-      set(light.color, frame.shopColour);
+      // Round 27: each shop's own trade colour at the mood's luminance (CITY's tradeLightColour; hue 0 is the mood's own).
+      tradeLightColour(light.userData.tradeHue as number | undefined, set(light.color, frame.shopColour), light.color);
       light.intensity *= frame.shopIntensity * o.shops;
     }
     // The city's pavement pools before the lit fronts (CITY's shop-light.ts; F2: calibrated here): light at the facade,
@@ -384,19 +460,27 @@ export class RealLighting {
     setShopfrontGlow(frame.diffuser * o.windows, frame.signs);
     setSignGlow(frame.signs);
     setPeriodCityLighting(frame.windowsUpper, frame.windowsGround, gain, frame.windowCool, frame.signs * 2.4,
-      input.lampsOn, frame.signs * 1.1);
+      input.lampsOn, frame.flood * Math.max(o.flood, 0));
     // The world bounce fill (world-gi.ts): a faint neutral sky bounce, not the pixel art's violet.
     // (Its level, `afterGi`, carries the `fill` switch: applied once.)
     worldGi.fill.value.set(frame.giFill[0], frame.giFill[1], frame.giFill[2]);
 
     // Halos round the lamp heads in the wet air. They are the lamps seen down the street, so world.ts's far beacons
     // (a second glowing point on each head) stay hidden while the halos draw.
-    this.halos.mesh.visible = o.halos > 0 && frame.lampHalo > 0 && lampIntensity > 0;
+    // (Their glow at the lens: through the golden hours the lamps glow but throw no light of their own.)
+    const lens = frame.lampLens * o.lamps;
+    this.halos.mesh.visible = o.halos > 0 && frame.lampHalo > 0 && lens > 0;
     this.farLamps = targets.farLamps;
     targets.farLamps.visible = !(o.halos > 0);
     if (targets.camera instanceof THREE.PerspectiveCamera) this.halos.setResolution(input.height, targets.camera.fov);
-    if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lampIntensity,
+    if (this.halos.mesh.visible) this.halos.update(targets.lampHeads, set(this.scratch, frame.lampColour), lens,
       frame.lampHalo * o.halos, frame.fogDensity * o.fog, horizon, undefined, this.air.mist > 0 && scene.fog === this.air ? -this.air.far : 0);
+    // The wet air lit in each lamp's cone: as the halos, the mood's wet air (its halo share) scatters it.
+    this.cones.mesh.visible = this.halos.mesh.visible && o.cones > 0 && lampIntensity > 0;
+    if (this.cones.mesh.visible) this.cones.update(targets.lampHeads, this.scratch, lampIntensity, CONE_SIGMA * o.cones * frame.lampHalo,
+      cone > 0 ? cone : Math.PI / 3, cone > 0 ? -Math.min(streetLampProfile.value.x, 0) : 0,
+      (streetLampProfile.value.z + streetLampProfile.value.w) / 2, frame.fogDensity * o.fog,
+      this.air.mist > 0 && scene.fog === this.air ? -this.air.far : 0);
 
     // The lights the rain catches: the nearest lamp lenses, the head lamps' beams, the shop fronts, then the farther
     // lamps. The first LIGHT_BOXES also get drops of their own (rain.ts): the drizzle in the nearest lamps' light, the
@@ -434,15 +518,57 @@ export class RealLighting {
     // Publish.
     const white = o.whiteBalance > 0 ? frame.white : whiteBalance(6500);
     realLight.exposure = frame.exposure * o.exposure;
-    realLight.white.set(white[0], white[1], white[2]).lerp(new THREE.Vector3(1, 1, 1), 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
+    realLight.key.colour.copy(keyLight.color); realLight.key.intensity = keyLight.intensity;
+    realLight.key.direction.subVectors(keyLight.position, keyLight.target.position).normalize();
+    realLight.fill.sky.copy(fill.color); realLight.fill.ground.copy(fill.groundColor); realLight.fill.intensity = fill.intensity;
+    realLight.white.set(white[0], white[1], white[2]).lerp(UNIT, 1 - Math.min(Math.max(o.whiteBalance, 0), 1));
     realLight.bloom = Math.min(1, frame.bloom);
+    realLight.ao = 1 + (frame.ao - 1) * THREE.MathUtils.clamp(o.aoWeight, 0, 1);
     // The photograph's road: world.ts's damp at the hour's share (a clear moonlit night's road is dry), wet by any rain.
     // world.ts hands it to ROAD's film and CARS' lamp tracks in the real picture.
     realLight.rain = frame.rain; realLight.wet = o.dryRoad > 0 ? realRoadWetness(input.wet, input.weather, frame) : Math.max(input.wet, Math.min(1, 1.25 * frame.rain));
     realLight.night = frame.night; realLight.cloud = frame.cloud;
     realLight.fog.copy(fog.color); realLight.fogDensity = fog.density; realLight.mist = this.air.mist;
     set(realLight.lamps.colour, frame.lampColour); realLight.lamps.intensity = lampIntensity; realLight.lamps.halo = frame.lampHalo * o.halos;
+    realLight.lamps.lens = lens;
     realLight.frame++;
+  }
+
+  /**
+   * The key light aimed at the photograph's sun through a late route's golden hours (round 27): world.ts's key keeps
+   * the painted art's stand-in at 30 degrees, so a golden hour lit like midday under a low sun. The key takes the sun's
+   * azimuth (world.ts's) at the sky's elevation (at least KEY_LOWEST: a grazing key stretches the shadow map's texels)
+   * at the golden hours' `share`, its shadow target snapped to the texels of its own view as world.ts snaps it. A
+   * sunrise is aimed too (round 27 pass 5), turned to the sky's bearing (`toward`, the route's own sunrise bearing):
+   * round 27's day sheets kept world.ts's 25 degrees over an 11-degree sun because aimed there the backlit street read
+   * grey, but under the sunrise's violet fill and lit rooms the low key rakes the moat wall and the road warm. No
+   * allocation.
+   */
+  private aimKey(keyLight: THREE.DirectionalLight, direction: THREE.Vector3, elevation: number, share: number,
+    toward = Math.atan2(direction.z, direction.x)): void {
+    const current = Math.asin(THREE.MathUtils.clamp(direction.y / Math.max(direction.length(), 1e-6), -1, 1));
+    const t = Math.min(share, 1), e = THREE.MathUtils.lerp(current, Math.max(elevation, KEY_LOWEST), t);
+    const from = Math.atan2(direction.z, direction.x);
+    const azimuth = from + Math.atan2(Math.sin(toward - from), Math.cos(toward - from)) * t;
+    if (Math.abs(current - e) < 1e-3 && Math.abs(azimuth - from) < 1e-3) return;
+    const target = keyLight.target.position;
+    const distance = keyLight.position.distanceTo(target);
+    const aim = this.keyAim.set(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
+    snapShadowTarget(target, aim, keyLight.shadow.camera, keyLight.shadow.mapSize);
+    keyLight.position.copy(target).addScaledVector(aim, distance);
+    keyLight.target.updateMatrixWorld();
+  }
+
+  /**
+   * The sky's GPU work for this frame (Codex review 3 #16): world.ts calls this right after the real pass's
+   * `beginFrame()`, so a rebuild's cubes and filter (Tokyo's dawn, a change of weather) fall inside the frame the
+   * quality ladder times. A rebuild that finishes swaps the scene's background and environment together.
+   */
+  drawSky(scene: THREE.Scene): void {
+    if (!(lightOptions.rig > 0) || !(lightOptions.sky > 0) || !this.frame) return;
+    if (!this.sky.render()) return;
+    if (this.sky.owns(scene.background)) scene.background = this.sky.background.texture;
+    if (this.sky.owns(scene.environment) && this.sky.environment) scene.environment = this.sky.environment;
   }
 
   /**
@@ -470,12 +596,14 @@ export class RealLighting {
     const frame = this.frame, o = lightOptions;
     // The mist lies on the ground under the camera: the chase view's 2.5 m, the bumper's, the aerial view's 42.
     this.air.cameraHeight = camera.position.y - roadHeight;
+    // The clouds stand over the land: they pass overhead as the car drives (drawn by the sky's drift redraws).
+    this.sky.origin.set(camera.position.x, camera.position.z);
     const clear = frame && o.sky > 0 ? (1 - frame.cloud) * frame.night : 0;
     this.stars.update(camera, clear * clear * STARS * o.stars, this.moonDirection, frame?.moon ? clear * MOON * o.stars : 0,
       (frame?.fogDensity ?? 0) * 60);
     const amount = frame && o.rig > 0 && o.rainDraw > 0 ? frame.rain : 0;
-    this.rain.update(camera, width, height, this.rainTime, dt, amount, this.wind, this.rainLights.slice(0, this.rainLightCount),
-      this.rainAmbient, (frame?.fogDensity ?? 0) * o.fog, RAIN_GAIN * o.rainGain, still, reset);
+    this.rain.update(camera, width, height, this.rainTime, dt, amount, this.wind, this.rainLights,
+      this.rainAmbient, (frame?.fogDensity ?? 0) * o.fog, RAIN_GAIN * o.rainGain, still, reset, this.rainLightCount);
   }
 
   /**
@@ -484,7 +612,11 @@ export class RealLighting {
    */
   release(scene: THREE.Scene, hdr: THREE.Texture | null, paintedSky: { setEnabled(enabled: boolean): void }): void {
     this.casters.release(); this.skyView.release(); realFogUniforms.soraFogToward.value.w = 0;
-    this.halos.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false; this.frame = null;
+    this.halos.mesh.visible = false; this.cones.mesh.visible = false; this.rain.mesh.visible = false; this.stars.mesh.visible = false;
+    // (Switched back, the rain starts over as on a fresh load.)
+    this.rain.reset();
+    this.sky.stopFade();
+    this.frame = null;
     streetLampProfile.value.x = 0;
     this.worldSky.background = this.worldSky.environment = null;
     if (this.farLamps) { this.farLamps.visible = true; this.farLamps = null; }
@@ -498,7 +630,7 @@ export class RealLighting {
     for (const { light, colour } of this.saved.shops) light.color.copy(colour);
     for (const { light, intensity } of this.saved.heads) light.intensity = intensity;
     // The published camera back to neutral (no real rig is setting it).
-    realLight.exposure = 1; realLight.white.set(1, 1, 1); realLight.bloom = 1;
+    realLight.exposure = 1; realLight.white.set(1, 1, 1); realLight.bloom = 1; realLight.ao = 1;
     if (this.saved.paintedSky) paintedSky.setEnabled(true);
     scene.background = hdr ?? new THREE.Color('#202449');
     scene.environment = hdr;
@@ -506,7 +638,7 @@ export class RealLighting {
   }
 
   dispose(): void {
-    this.casters.release(); this.skyView.release(); this.sky.dispose(); this.halos.dispose(); this.rain.dispose(); this.stars.dispose();
+    this.casters.release(); this.skyView.release(); this.sky.dispose(); this.halos.dispose(); this.cones.dispose(); this.rain.dispose(); this.stars.dispose();
     if (this.holdsPatches) {
       this.holdsPatches = false;
       if (--patchHolders === 0) { uninstallRealFog(); uninstallSkyView(); }

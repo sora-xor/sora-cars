@@ -143,6 +143,7 @@ void main() {
       if (partLift) gl.uniform3f(partLift, 1, 1, 0);
       const body = at(exporter, 'layerBody');
       if (body) gl.uniform4f(body, 1, 1, 1, 1);
+      ['layerPlateTint', 'layerPaneTint'].forEach(function (name) { const u = at(exporter, name); if (u) gl.uniform3f(u, 1, 1, 1); });
       for (const name of Object.keys(uniforms)) {
         const v = uniforms[name], u = at(exporter, name);
         if (!u) throw new Error('no uniform ' + name);
@@ -240,9 +241,9 @@ test('the painted body, the plate\'s background, the glass\'s dark pane and the 
   const proposal = (await exportAndComposite(cells, width, height, depths, [], { ...night, layerPartLift: [1 / 3, 1 / 3, .2], layerBody: [1.5, 1.1, 1, .75] })).colour;
   const ratio = (part: Cell, channel = 0) => proposal[part.x * 4 + channel]! / today[part.x * 4 + channel]!;
   // The defaults (round 26's body experiment): a pale body brighter and warmer at full night, the plate's background
-  // just under it, the dark pane at the body's old lift and the lens as finished.
+  // just under it, the dark pane (round 27) at .6 of the body's old lift and the lens as finished.
   assert.deepEqual([CARS_DEFAULTS.bodyLift, CARS_DEFAULTS.bodyWarm, CARS_DEFAULTS.plateLift, CARS_DEFAULTS.paneLift, CARS_DEFAULTS.lensDeep],
-    [2.15, 2, .27, 1, 0]);
+    [2.15, 2, .27, .6, 0]);
   const near = (a: number, b: number, name: string) => assert.ok(Math.abs(a - b) < 1e-3, `${name}: ${a} against ${b}`);
   near(ratio(parts.plate), 1 / 3, 'the plate\'s background at its finished colour');
   near(ratio(parts.pane), 1 / 3, 'the dark pane at its finished colour');
@@ -279,7 +280,7 @@ test('the car\'s night tones fade in over the night\'s last half: dusk, dawn and
     assert.deepEqual([tone.body, tone.plate, tone.pane, tone.lens, ...tone.tint], [1, 1, 1, 0, 1, 1, 1], `the defaults at night ${night}: unchanged`);
   }
   const fullNight = layerBodyTone(1), [tr, tg, tb] = fullNight.tint;
-  assert.deepEqual([fullNight.body, fullNight.plate, fullNight.pane, fullNight.lens], [2.15, .27, 1, 0], 'the defaults at full night');
+  assert.deepEqual([fullNight.body, fullNight.plate, fullNight.pane, fullNight.lens], [2.15, .27, .6, 0], 'the defaults at full night');
   assert.ok(tr > tg && tb < tg, 'the defaults\' pale body: warmer');
 });
 
@@ -296,4 +297,86 @@ test('only a warm paint takes the night tone\'s warmth: silver, sky blue and min
   for (const hex of ['#f0e9dc', '#efe8de', '#cfba94', '#c9b089', '#ee9cb6']) assert.equal(warmLivery(hex), 1, `${hex}: cream, pearl, beige, champagne, pink`);
   for (const hex of ['#b6babf', '#8fc0e2', '#a9e0cd', '#4ac8ba']) assert.equal(warmLivery(hex), 0, `${hex}: silver, sky blue, mint, teal`);
   assert.equal(warmLivery('not a colour'), 0);
+});
+
+test('a glass cell over a street figure keeps the glass\'s depth, so a rail between car and figure never covers the window (round 27)', { timeout: 120_000 }, async () => {
+  const width = 8, height = 8;
+  const grey: [number, number, number] = [.5, .5, .5], glass: [number, number, number] = [.12, .12, .16];
+  const cells: Cell[] = [
+    // The car's roof at 10 m above three glass cells; behind the glass a pedestrian at 20 m (the resolve sees her).
+    { x: 3, y: 5, id: 1, kind: 1, feature: 0, depth: 10, sky: 0, display: grey },
+    { x: 3, y: 4, id: 1, kind: 2, feature: 3, depth: 20, sky: 0, display: glass },
+    { x: 3, y: 3, id: 1, kind: 2, feature: 3, depth: 20, sky: 0, display: glass },
+    { x: 3, y: 2, id: 1, kind: 2, feature: 3, depth: 20, sky: 0, display: glass },
+  ];
+  const rail = 15;
+  const [between] = (await exportAndComposite(cells, width, height, [10.4, 0, 0, 0, 0, 0, 0, 0], [rail])).composite;
+  for (const y of [2, 3, 4]) {
+    const cell = between![y * width + 3]!;
+    assert.equal(cell.distance, 10, `glass (3, ${y}) at the roof's depth, not the figure's (${cell.distance})`);
+    assert.equal(cell.coverage, 1, `a rail at ${rail} m, behind the car, leaves the window drawn`);
+  }
+});
+
+test('the plate\'s background and the dark pane take their own night tint; their lettering and catches keep the body\'s (round 27)', { timeout: 120_000 }, async () => {
+  const width = 6, height = 2;
+  const cell = (x: number, feature: number, display: [number, number, number], marks?: [number, number, number]): Cell =>
+    ({ x, y: 0, id: 1, kind: 1, feature, depth: 10, sky: 0, display, marks });
+  const parts = {
+    plate: cell(0, 2, [.82, .82, .8]), lettering: cell(1, 2, [.3, .5, .4], [0, .6, 0]),
+    pane: cell(2, 3, [.12, .12, .16]), catch: cell(3, 3, [.15, .15, .2], [0, .6, 0]), body: cell(4, 0, [.5, .45, .4]),
+  };
+  const cells = Object.values(parts);
+  const night = { layerLift: [3], layerBeads: [0, 0, .03, 0], layerPartLift: [1, 1, 0] };
+  const plain = (await exportAndComposite(cells, width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], night)).colour;
+  const tinted = (await exportAndComposite(cells, width, height, [10, 0, 0, 0, 0, 0, 0, 0], [],
+    { ...night, layerPlateTint: [1.3, 1, .8], layerPaneTint: [1.1, 1, .7] })).colour;
+  const ratio = (part: Cell, channel: number) => tinted[part.x * 4 + channel]! / plain[part.x * 4 + channel]!;
+  const near = (a: number, b: number, name: string) => assert.ok(Math.abs(a - b) < 1e-3, `${name}: ${a} against ${b}`);
+  [1.3, 1, .8].forEach((v, c) => near(ratio(parts.plate, c), v, `the plate, channel ${c}`));
+  [1.1, 1, .7].forEach((v, c) => near(ratio(parts.pane, c), v, `the pane, channel ${c}`));
+  for (const name of ['lettering', 'catch', 'body'] as const) for (const c of [0, 1, 2]) near(ratio(parts[name], c), 1, `${name} keeps its light`);
+});
+
+test('the cabin seen through the rear screen (dark body cells between the glass) takes the glass\'s tone, not the body\'s (round 27)', { timeout: 120_000 }, async () => {
+  const width = 16, height = 3;
+  const pane: [number, number, number] = [.12, .12, .16], seat: [number, number, number] = [.08, .08, .09], roof: [number, number, number] = [.5, .5, .5];
+  const cell = (x: number, y: number, kind: number, feature: number, display: [number, number, number]): Cell =>
+    ({ x, y, id: 1, kind, feature, depth: 10, sky: 0, display });
+  const glass = (x: number, y: number) => cell(x, y, 2, 3, pane), dark = (x: number) => cell(x, 0, 1, 0, seat);
+  const cells = [
+    // The seats seen through the screen: glass left, right and above.
+    glass(0, 0), glass(1, 0), dark(2), dark(3), glass(4, 0), ...[0, 1, 2, 3, 4].map(x => glass(x, 1)),
+    // A dark trim with glass on one side only (beside the screen) stays the body's.
+    dark(6), dark(7), glass(8, 0), ...[6, 7, 8].map(x => glass(x, 1)),
+    // Review 4: a pillar between the side glass and the screen has the roof above it, not glass: it stays the body's.
+    glass(10, 0), dark(11), dark(12), glass(13, 0), ...[10, 11, 12, 13].map(x => cell(x, 1, 1, 0, roof)),
+  ];
+  const night = { layerLift: [3], layerBeads: [0, 0, .03, 0] };
+  const run = async (cabin: number) => {
+    const plain = (await exportAndComposite(cells, width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], { ...night, layerPartLift: [1, 1, 0], layerCabinGlass: [cabin] })).colour;
+    const pane5 = (await exportAndComposite(cells, width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], { ...night, layerPartLift: [1, .5, 0], layerCabinGlass: [cabin] })).colour;
+    return (x: number) => pane5[x * 4]! / plain[x * 4]!;
+  };
+  const ratio = await run(1);
+  for (const x of [2, 3]) assert.ok(Math.abs(ratio(x) - .5) < 1e-3, `the seat at ${x} takes the pane's share: ${ratio(x)}`);
+  for (const x of [6, 7]) assert.ok(Math.abs(ratio(x) - 1) < 1e-3, `the trim at ${x} keeps the body's: ${ratio(x)}`);
+  for (const x of [11, 12]) assert.ok(Math.abs(ratio(x) - 1) < 1e-3, `the pillar at ${x} keeps the body's: ${ratio(x)}`);
+  // A parked car (layerCabinGlass 0): a van's dark side panel between its windows stays the body's.
+  const parked = await run(0);
+  for (const x of [2, 3]) assert.ok(Math.abs(parked(x) - 1) < 1e-3, `parked: the cell at ${x} keeps the body's: ${parked(x)}`);
+});
+
+test('a deep coloured paint\'s darker body cells take its own lift; its ink and its bright cells keep theirs (round 27)', { timeout: 120_000 }, async () => {
+  const width = 6, height = 2;
+  const cell = (x: number, display: [number, number, number], marks?: [number, number, number]): Cell =>
+    ({ x, y: 0, id: 1, kind: 1, feature: 0, depth: 10, sky: 0, display, marks });
+  const dark = cell(0, [.02, .02, .045]), ink = cell(1, [.02, .02, .03], [1, 0, 0]), bright = cell(2, [.8, .8, .82]);
+  const night = { layerLift: [3], layerBeads: [0, 0, .03, 0], layerPartLift: [1, 1, 0], layerDeep: [1, 0, 0, 0, 0, 0, 0, 0] };
+  const plain = (await exportAndComposite([dark, ink, bright], width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], { ...night, layerDeepLift: [1] })).colour;
+  const deep = (await exportAndComposite([dark, ink, bright], width, height, [10, 0, 0, 0, 0, 0, 0, 0], [], { ...night, layerDeepLift: [2] })).colour;
+  const ratio = (part: Cell) => deep[part.x * 4 + 2]! / plain[part.x * 4 + 2]!;
+  assert.ok(Math.abs(ratio(dark) - 2) < 1e-3, `the dark paint cell: ${ratio(dark)}`);
+  assert.ok(Math.abs(ratio(ink) - 1) < 1e-3, `the ink: ${ratio(ink)}`);
+  assert.ok(Math.abs(ratio(bright) - 1) < 1e-3, `a bright cell: ${ratio(bright)}`);
 });

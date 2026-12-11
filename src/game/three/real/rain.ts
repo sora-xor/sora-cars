@@ -245,10 +245,14 @@ export class RealRain {
   /**
    * This frame's rain. `amount` 0..1 (0 hides it), `wind` the world wind (m/s, horizontal), the lights near the camera
    * (lamp lenses, shop fronts, head lamps: colour times intensity in cd), the ambient light a drop scatters from the sky
-   * and the fog density. `still` freezes the fall (reduced motion); `reset` forgets the camera's last position (a cut).
+   * and the fog density. `still` freezes the fall (reduced motion); `reset` (a cut, or a world rebuilt) starts over as
+   * a fresh load does (`reset()`). Only the first `lightCount` lights are read (the caller's pool is reused, not sliced,
+   * each frame).
    */
   update(camera: THREE.PerspectiveCamera, width: number, height: number, time: number, dt: number, amount: number, wind: THREE.Vector3,
-    lights: readonly RainLight[], ambient: THREE.Color, fogDensity: number, gain: number, still: boolean, reset: boolean): void {
+    lights: readonly RainLight[], ambient: THREE.Color, fogDensity: number, gain: number, still: boolean, reset: boolean,
+    lightCount = lights.length): void {
+    if (reset) this.reset();
     this.mesh.visible = amount > 0.001;
     if (!this.mesh.visible) { this.lastCamera.set(NaN, NaN, NaN); return; }
     const u = this.uniforms;
@@ -272,7 +276,8 @@ export class RealRain {
     u.rainAmount.value = Math.min(Math.max(amount, 0), 1);
     u.rainViewport.value.set(width, height);
     let count = 0;
-    for (const light of lights) {
+    for (let i = 0; i < Math.min(lightCount, lights.length); i++) {
+      const light = lights[i]!;
       if (count >= RAIN_LIGHTS || !(light.intensity > 0)) continue;
       this.lights[count]!.set(light.position.x, light.position.y, light.position.z, light.intensity);
       this.colours[count]!.set(light.colour.r, light.colour.g, light.colour.b);
@@ -285,6 +290,17 @@ export class RealRain {
     u.rainAmbient.value.copy(ambient);
     u.rainFog.value = fogDensity;
     u.rainGain.value = gain;
+  }
+
+  /**
+   * Forgets the rain's history: the camera's last position and velocity and the wind's drift so far (round 27 pass 5:
+   * the drift kept accumulating through a rebuilt or switched world, so its streaks differed from a fresh load's, FRAME's
+   * switch proofs at Tokyo and Kyoto).
+   */
+  reset(): void {
+    this.uniforms.rainWind.value.set(0, 0, 0);
+    this.velocity.set(0, 0, 0);
+    this.lastCamera.set(NaN, NaN, NaN);
   }
 
   dispose(): void { this.geometry.dispose(); (this.mesh.material as THREE.Material).dispose(); }

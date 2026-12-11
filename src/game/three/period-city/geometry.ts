@@ -16,12 +16,29 @@ export type Vec3 = readonly [number, number, number];
 const SNOWY: ReadonlySet<CityMaterialKey> = new Set(['wall', 'stone', 'roof', 'metal', 'ground', 'floodlit', 'tsuiji']);
 const SNOW = new THREE.Color('#e6eaf4');
 /**
+ * Round 27 (CITY, third pass), the real picture's builds only: a lot's own paint for its walls (buildings.ts realPaint):
+ * given a wall face's colour (linear), finish and whether it faces the street (or the back) rather than along it, it
+ * writes the colour to build into `out` and returns the finish.
+ */
+export interface RealWallPaint { wall(r: number, g: number, b: number, pattern: number, front: boolean, out: number[]): number }
+const PAINTED = [0, 0, 0];
+/**
  * Lit-window classes (materials.ts): residential, office, shop, never lit, dim ground-floor lobbies, and the
  * blazing halls of pachinko parlours and stations (lit flat, with no room behind the glass).
  */
 /** Floats per wall lamp (CityMeshBuilder.wallLamp): x, y, z (world), level, the lot's place along the course. */
 export const WALL_LAMP_STRIDE = 5;
 export const WINDOW_KIND = { home: 0, office: 1, shop: 2, dark: 3, lobby: 4, hall: 5 } as const;
+/** Round 27 (CITY), the real picture: added to a pane's kind where it sits flush in its wall (a flank's grid, a distant
+ * row's punched windows: no reveals built), so the real glass draws the opening's depth itself (real/city.ts). */
+export const REAL_FLUSH_PANE = 8;
+/** Round 27 (CITY), the real picture: added to a pane's kind where paper screens (障子) stand behind its glass (an inn's,
+ * a town house's upper rooms): the real glass draws them, glowing when the room is lit. */
+export const REAL_SHOJI_PANE = 16;
+/** Round 27 (CITY, fourth pass), the real picture: a paper-screened pane's house mood, in multiples of this over its kind
+ * (CityMeshBuilder.shojiMood): 0 its rooms lit toward dusk, 1 a dark house (a lamp in one room in six), 2 lit with a
+ * figure's shadow on some screens. */
+export const REAL_HOUSE_MOOD = 32;
 /**
  * A hall's glazing carries its own size to the glass shader in the fraction of its kind (under a half, so every test
  * of the kind still holds): how many bays about 1.15 m wide its mullions divide it into (1-40) and its height in half
@@ -42,6 +59,8 @@ export const ROUND_LAMP = 2;
 const FACE_UV = [[0, 0], [1, 0], [1, 1], [0, 1]] as const;
 
 class Stream {
+  /** Round 27 (fourth pass): opened by the real picture's street kit (CityMeshBuilder.kit), not yet by the build itself. */
+  kitBorn = false;
   // The sign records winding and the magnitude is the number of corners.
   readonly faceSizes: number[] = [];
   readonly positions: number[] = [];
@@ -82,6 +101,9 @@ export function spillReach(spill: WallSpill, x: number, y: number): readonly [nu
 export const WALL_PATTERN = { plain: 0, tile: 1, brick: 2, seams: 3, panels: 4, mosaic: 5, siding: 6,
   /** Painted corrugated iron: the seams' ribs, plus lap lines and rust (its fraction marks it; the shader rounds it to seams). */
   sheet: 3.25 } as const;
+/** Round 27 (CITY, third pass), the real picture's builds only: a cloth hung in a doorway (a noren), plain to the finish (the
+ * shader rounds it to plain), its negative fraction marking it to glow with the shop's light behind it toward night. */
+export const REAL_CLOTH_PATTERN = -.25;
 
 /**
  * Building-local primitives written straight into per-material vertex streams.
@@ -96,8 +118,16 @@ export class CityMeshBuilder {
   readonly colour = new THREE.Color();
   /** Current glass window: seed in [0, 1) and WINDOW_KIND. */
   window: [number, number] = [0, WINDOW_KIND.dark];
+  /** Round 27, the real picture's builds only: the glass built meanwhile sits flush in its wall (REAL_FLUSH_PANE). */
+  flush = false;
+  /** Round 27, the real picture's builds only: paper screens stand behind the glass built meanwhile (REAL_SHOJI_PANE). */
+  shoji = false;
+  /** Round 27 (fourth pass), the real picture's builds only: the house mood of the paper screens built meanwhile (REAL_HOUSE_MOOD). */
+  shojiMood = 0;
   /** Current wall finish (WALL_PATTERN), drawn on wall faces. */
   pattern: number = WALL_PATTERN.plain;
+  /** Round 27 (CITY, third pass), the real picture's builds only: the current lot's wall paint, or null (as built). */
+  paint: RealWallPaint | null = null;
   /** The lit opening the wall faces built meanwhile glow with (round 23), or null: an ordinary wall. */
   spill: WallSpill | null = null;
   /** Round 26, the real picture: a wall corner below its opening carries its place in the spill negated, so the real wall
@@ -134,6 +164,27 @@ export class CityMeshBuilder {
   constructor(readonly originX: number, readonly originZ: number, worldGiEnabled = true) {
     this.windowSpill = worldGiEnabled && wallSpillReach.value > 0;
   }
+
+  /**
+   * Round 27 (CITY, fourth pass): the real picture's street kit (fire stairs, roof kit, signage, clutter) builds inside
+   * `kit`. A stream the kit opens first takes its place where the build itself first writes it, so the meshes stand in
+   * the pixel build's order; with `traceKit` the vertex runs the kit wrote are kept ([key, from, to)) for the tests to
+   * take out and find the pixel build's streams one for one.
+   */
+  kit(build: () => void): void {
+    const before = this.traceKit ? new Map([...this.streams].map(([key, stream]) => [key, stream.positions.length / 3])) : null;
+    this.inKit++;
+    try { build(); } finally {
+      this.inKit--;
+      if (before) for (const [key, stream] of this.streams) {
+        const from = before.get(key) ?? 0, to = stream.positions.length / 3;
+        if (to > from) this.kitRuns.push([key, from, to]);
+      }
+    }
+  }
+  private inKit = 0;
+  traceKit = false;
+  readonly kitRuns: [CityMaterialKey, number, number][] = [];
 
   /** Lot frame: the facade's front-centre at grade and the world yaw of local +Z. */
   frame(x: number, y: number, z: number, yaw: number): void {
@@ -172,7 +223,8 @@ export class CityMeshBuilder {
   face(key: CityMaterialKey, points: readonly Vec3[], normal: Vec3): void {
     if (this.mute) return;
     let stream = this.streams.get(key);
-    if (!stream) { stream = new Stream(); this.streams.set(key, stream); }
+    if (!stream) { stream = new Stream(); stream.kitBorn = this.inKit > 0; this.streams.set(key, stream); }
+    else if (stream.kitBorn && !this.inKit) { stream.kitBorn = false; this.streams.delete(key); this.streams.set(key, stream); }
     const [a, b, c] = points as [Vec3, Vec3, Vec3];
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const forward = (uy * vz - uz * vy) * normal[0] + (uz * vx - ux * vz) * normal[1] + (ux * vy - uy * vx) * normal[2] >= 0;
@@ -182,7 +234,11 @@ export class CityMeshBuilder {
     const nx = normal[0] * this.c + normal[2] * this.s, nz = -normal[0] * this.s + normal[2] * this.c;
     const ax = Math.abs(normal[0]), ay = Math.abs(normal[1]), az = Math.abs(normal[2]);
     const horizontal = ay > Math.max(ax, az), uAxis = !horizontal && ax > az ? 2 : 0, vAxis = horizontal ? 2 : 1;
-    let r = this.colour.r, g = this.colour.g, bl = this.colour.b, kind = this.window[1];
+    let r = this.colour.r, g = this.colour.g, bl = this.colour.b, kind = this.window[1], pattern = this.pattern;
+    if (key === 'wall' && this.paint) {
+      pattern = this.paint.wall(r, g, bl, pattern, az >= ax && az >= ay, PAINTED);
+      r = PAINTED[0]!; g = PAINTED[1]!; bl = PAINTED[2]!;
+    }
     if (key === 'glass' && kind === WINDOW_KIND.hall && points.length === 4) {
       const [p0, p1, p2] = points as [Vec3, Vec3, Vec3];
       kind += hallGlazing(Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]), Math.hypot(p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]));
@@ -194,8 +250,8 @@ export class CityMeshBuilder {
     // A flat face carries one normal, colour, window and finish for all of its corners.
     stream.normals.push(nx, normal[1], nz);
     stream.colors.push(r, g, bl);
-    if (key === 'glass') stream.windows.push(this.window[0], kind);
-    if (key === 'wall') stream.patterns.push(this.pattern);
+    if (key === 'glass') stream.windows.push(this.window[0], kind + (this.flush ? REAL_FLUSH_PANE : 0) + (this.shoji ? REAL_SHOJI_PANE + REAL_HOUSE_MOOD * this.shojiMood : 0));
+    if (key === 'wall') stream.patterns.push(pattern);
     for (let index = 0; index < corners; index++) {
       const p = points[index]!;
       stream.positions.push(this.ox + p[0] * this.c + p[2] * this.s, this.oy + p[1], this.oz - p[0] * this.s + p[2] * this.c);

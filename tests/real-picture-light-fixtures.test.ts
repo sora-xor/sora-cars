@@ -100,11 +100,12 @@ test('Tokyo\'s rainy night: a blue-grey deck lifting into lit haze at the horizo
   // pipeline between and on the banks).
   const [r, g, b] = f.overcast;
   assert.ok(b > g && g > r && r > 0.03 && r < 0.06, `deck ${f.overcast}`);
-  // The horizon (the haze the far blocks sink into: the deck a third, the city's glow doubled under it) outshines the
-  // deck's mean where the camera looks (some 15 degrees up: the CIE deck at half its zenith, the glow at .68).
-  const horizon = f.overcast.map((c, i) => c / 3 * 1.1 + f.cityGlow[i]! * 2);
-  const up15 = f.overcast.map((c, i) => c * 0.506 + f.cityGlow[i]! * 0.68);
-  for (let i = 0; i < 3; i++) assert.ok(horizon[i]! > 1.2 * up15[i]!, `channel ${i}: ${horizon[i]} vs ${up15[i]}`);
+  // The sky at the horizon (the CIE deck a third of its zenith, the city's glow at 1.7 at night under it) is the glow's,
+  // warm; some 15 degrees up (the deck at .506, the glow at .38: kept low since round 27 pass 4) the deck's blue leads.
+  const horizon = f.overcast.map((c, i) => c / 3 + f.cityGlow[i]! * 1.7);
+  const up15 = f.overcast.map((c, i) => c * 0.506 + f.cityGlow[i]! * 0.38);
+  assert.ok(horizon[0]! > 1.2 * up15[0]!, `red: ${horizon[0]} vs ${up15[0]}`);
+  assert.ok(up15[2]! > horizon[2]! && up15[2]! > up15[0]!, `blue: ${up15[2]} vs ${horizon[2]}, red ${up15[0]}`);
   // The night's bounce on every wall and crown away from the lamps: dark, not black (a quarter-albedo tile under it
   // and the deck's own light lands near the target's unlit walls, sRGB 30-45).
   const fill = f.giFill.map(c => c * f.giFillShare);

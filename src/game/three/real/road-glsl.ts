@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { pavingUniforms } from '../paving-joints';
+import { bandGlsl as b, WATER_BANDS as W } from './ground-detail';
 
 /**
  * The real picture's wet ground (round 26, ROAD): the GLSL shared by the ground materials and by PIPELINE's
@@ -20,8 +21,9 @@ import { pavingUniforms } from '../paving-joints';
  *   wet surface gives its reflections, from the world position, the footprint and the gloss alone (the HDR alpha's
  *   1 - a). The asphalt and the covers shade with this very function and their own gloss, so PIPELINE's reflection
  *   pass, calling it with the gloss it reads back, bends its rays exactly as the shading does: standing water (gloss
- *   over .93, perceptual roughness .045-.07) takes the rain rings; a film (roughness .08-.45) follows the aggregate's grain and
- *   the long undulations (nothing between: see soraRealUndulationSlope) and takes the rings at .35;
+ *   over .97, perceptual roughness .012-.024) takes the rain rings; a film (roughness .03-.45) follows the aggregate's grain and
+ *   the long undulations (nothing between: see soraRealUndulationSlope) and takes the rings at .35; a soaked film
+ *   (gloss .9-.97, round 27) also takes the pockets between the stones (soraRealPockets) and the rings at .5 more;
  *   dry ground (gloss under .45) and the rails (gloss .41 at most) take nothing. Only road-coordinate relief
  *   (wheel-track ruts, the gutter's flow, flag tilts) stays the material's own.
  * - `soraRGNoiseTex(p, footprint)`: the baked, mip-filtered value noise and its gradient (`soraRealNoise`).
@@ -33,6 +35,11 @@ import { pavingUniforms } from '../paving-joints';
  */
 /** Lattice cells per side of the noise texture, and its texels per cell. */
 const NOISE_CELLS = 32, NOISE_TEXELS = 8;
+/**
+ * The soaked film's pockets (soraRealPockets): the finest cell (m, the aggregate's gaps close up), each pocket's tilt
+ * (the most a pocket leans, a slope) and its dish (the slope's change from its centre to its rim, per cell).
+ */
+export const POCKET_CELL = '.025', POCKET_TILT = .048, POCKET_DISH = .056;
 
 /**
  * The ground's value noise baked once (perf: a texture fetch in place of four hashes per octave, filtered by its mips):
@@ -78,6 +85,14 @@ export const realGroundUniforms = {
   soraRealPuddleGain: { value: 1 },
   soraRealFineGain: { value: 1 },
   soraRealDenseGain: { value: 1 },
+  /** The soaked film's pockets (option pockets: 0 flat, 1 authored). */
+  soraRealPocketGain: { value: 1 },
+  /** The pockets' steep tail (option pocketTail): the share of cells tilted far, the stone tops' wet faces. */
+  soraRealPocketTail: { value: 4 },
+  /** The quality ladder's say (ground-detail.ts setRealGroundRung): 0 on the rungs that drop the pockets. */
+  soraRealPocketRung: { value: 1 },
+  /** A soaked film's missed reflection rays read the environment at least this rough (option missRough). */
+  soraRealMissRough: { value: .15 },
   /** The camera's travel over the ground per 30 Hz simulation tick (m, world XZ): the very uniform world.ts sets. */
   soraRealTravel: pavingUniforms.soraPavingTravel,
   soraRealMotion: { value: 1 },
@@ -103,6 +118,10 @@ uniform float soraRealRippleGain;
 uniform float soraRealPuddleGain;
 uniform float soraRealFineGain;
 uniform float soraRealDenseGain;
+uniform float soraRealPocketGain;
+uniform float soraRealPocketTail;
+uniform float soraRealPocketRung;
+uniform float soraRealMissRough;
 uniform vec2 soraRealTravel;
 uniform float soraRealMotion;
 
@@ -110,6 +129,13 @@ float soraRGHash(vec2 p) {
   vec3 h = fract(vec3(p.xyx) * .1031);
   h += dot(h, h.yzx + 33.33);
   return fract((h.x + h.y) * h.z);
+}
+
+/** Two independent hashes of a point in one (the pockets' cells: their jitter, their tilt). */
+vec2 soraRGHash2(vec2 p) {
+  vec3 h = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
+  h += dot(h, h.yzx + 33.33);
+  return fract((h.xx + h.yz) * h.zy);
 }
 
 float soraRGNoise(vec2 p) {
@@ -197,26 +223,27 @@ vec3 soraRGRingLayer(vec2 p, float cell, float seed, float speed, float amplitud
 
 /**
  * Rain rings on standing water (three scales): each filtered by the pixel's own footprint (fx, fz: one screen pixel
- * across and one down, in world XZ; soraRGRingLayer), skipped where even its sharpest arcs are finer than the pixel,
- * and faded where the camera crosses them within a frame (a ring is world-anchored: in motion it would flicker from
- * place to place). .z: the unresolved share (the isotropic footprint's), which roughens the water. crest: the rings'
- * ridges' share of the pixel (0-1), the glints' (the asphalt's soraRealGlint: a ridge's slopes sweep through every
- * tilt, so some point of it mirrors each lamp).
+ * across and one down, in world XZ; soraRGRingLayer), skipped where even its sharpest arcs are finer than the pixel.
+ * A ring is world-anchored: in motion it slides with the road like its cracks and paint, so it is kept whole until the
+ * frame's travel is some four and a half times its size and gone at eleven (round 26 faded it from one and a half
+ * times: no ring was left on the road above about 50 km/h). At the target's 63 km/h the near rings stay whole. .z: the unresolved share (the isotropic footprint's), which roughens the water. crest: the
+ * rings' ridges' share of the pixel (0-1), the glints' (the asphalt's soraRealGlint: a ridge's slopes sweep through
+ * every tilt, so some point of it mirrors each lamp).
  */
 vec3 soraRealRipples(vec2 xz, float footprint, vec2 fx, vec2 fz, out float crest) {
   float rain = soraRealRain, gain = soraRealRippleGain;
   crest = 0.;
   if (rain <= 0. || gain <= 0.) return vec3(0.);
-  float travel = length(soraRGTravel()), moving = max(footprint, travel), sharpest = min(length(fx), length(fz));
-  float nearKeep = soraRGKeep(moving, .04), farKeep = soraRGKeep(moving, .07);
+  float slide = .04 * length(soraRGTravel()), moving = max(footprint, slide), sharpest = min(length(fx), length(fz));
+  float nearKeep = soraRGKeep(moving, .065), farKeep = soraRGKeep(moving, .11);
   float denseKeep = soraRGKeep(moving, .025) * soraRealDenseGain;
-  float nearOn = soraRGKeep(max(sharpest, travel), .04), farOn = soraRGKeep(max(sharpest, travel), .07);
-  float denseOn = soraRGKeep(max(sharpest, travel), .025) * soraRealDenseGain;
+  float nearOn = soraRGKeep(max(sharpest, slide), .065), farOn = soraRGKeep(max(sharpest, slide), .11);
+  float denseOn = soraRGKeep(max(sharpest, slide), .025) * soraRealDenseGain;
   vec3 layers = vec3(0.);
-  // Rings to 4.5 and 7 cm (each drop its own size, anywhere in its cell), gone in about a third of a second, in at
+  // Rings to 7.5 and 12 cm (each drop its own size, anywhere in its cell), gone in about a third of a second, in at
   // most a third of the cells a period (none in a drizzle's first drops); the option scales their height.
-  if (nearOn > 0.) layers += nearOn * soraRGRingLayer(xz, .5, 3.7, 2.7, .002 * gain, rain * (.15 + .18 * rain), .045, .15, fx, fz);
-  if (farOn > 0.) layers += farOn * soraRGRingLayer(xz + vec2(.21, .13), .9, 17.3, 2.2, .0032 * gain, rain * (.12 + .15 * rain), .07, .15, fx, fz);
+  if (nearOn > 0.) layers += nearOn * soraRGRingLayer(xz, .7, 3.7, 2.7, .0033 * gain, rain * (.15 + .18 * rain), .075, .15, fx, fz);
+  if (farOn > 0.) layers += farOn * soraRGRingLayer(xz + vec2(.21, .13), 1.1, 17.3, 2.2, .0055 * gain, rain * (.12 + .15 * rain), .12, .15, fx, fz);
   // Heavy rain's many small drops (option dense): rings of 1.4-2.5 cm in 8 cm cells (each drop in its cell's middle
   // half), six in ten firing a period, each gone in .15 s (nine frames): the close road's points of light.
   if (denseOn > 0.) layers += denseOn * soraRGRingLayer(xz + vec2(.37, .71), .08, 29.3, 6.7, .0025 * gain, .6 * rain, .025, .25, fx, fz);
@@ -287,13 +314,126 @@ float soraRealWaterLevel() {
 }
 
 /**
- * The slope a wet surface gives its reflections (world XZ), from its rings (soraRealRipples at the same place and
- * footprint) and its gloss (1 - perceptual roughness, times the metal's share); see the header.
+ * One octave of the soaked film's pockets: jittered cells c metres across (the nearest of nine centres), each a
+ * shallow dish of water between the aggregate's tops with a tilt of its own. Returns the slope (world XZ: the tilt plus
+ * the dish's, which runs linearly across the cell, so a lamp lands on a point of the cell or misses it) and, in .z,
+ * the distance to the cell's rim in cell units (where the stone tops between the pockets stand).
  */
+/**
+ * A pocket's tilt: most lie within a few degrees of level, a tail tilts far (up to 1 + soraRealPocketTail times as much:
+ * the stone tops' wet faces), so a light far up the street lands on scattered pockets all the way down the road toward
+ * the eye, a long broken streak under every lamp, window and sign, not a short column under each.
+ */
+vec2 soraRGPocketTilt(vec2 cell) {
+  vec2 v = soraRGHash2(cell) * 2. - 1.;
+  float m2 = dot(v, v) * .5;
+  return ${POCKET_TILT.toFixed(4)} * v * (1. + soraRealPocketTail * m2 * m2 * m2 * m2);
+}
+vec3 soraRGPocketOctave(vec2 xz, float c, float seed, vec2 axis, float stretch) {
+  // Cells drawn long along the camera's travel (axis) by stretch: in motion a pixel stays on one pocket over the frame.
+  vec2 q = vec2(dot(xz, axis) / stretch, dot(xz, vec2(-axis.y, axis.x))) / c, id = floor(q), f = q - id;
+  float d1 = 8., d2 = 8.;
+  vec2 cell = id, toCentre = vec2(0.), cell2 = id, toCentre2 = vec2(0.);
+  // The four cells about the nearer corner (not all nine): now and then a centre jittered far is missed and its pocket
+  // ends a little early, which no one can see in water; it halves the work.
+  vec2 corner = step(.5, f) - 1.;
+  for (int j = 0; j <= 1; j++) for (int i = 0; i <= 1; i++) {
+    vec2 o = corner + vec2(float(i), float(j));
+    vec2 p = o + .1 + .8 * soraRGHash2(id + o + seed) - f;
+    float dd = dot(p, p);
+    if (dd < d1) { d2 = d1; cell2 = cell; toCentre2 = toCentre; d1 = dd; cell = id + o; toCentre = p; }
+    else if (dd < d2) { d2 = dd; cell2 = id + o; toCentre2 = p; }
+  }
+  vec2 dish = vec2(${POCKET_DISH.toFixed(4)} / stretch, ${POCKET_DISH.toFixed(4)});
+  vec2 local = soraRGPocketTilt(cell + seed + 3.1) - dish * toCentre;
+  // The water's surface is continuous: across the rim between two pockets its slope runs from one's to the other's.
+  float rim = sqrt(d2) - sqrt(d1);
+  if (rim < .18) {
+    vec2 local2 = soraRGPocketTilt(cell2 + seed + 3.1) - dish * toCentre2;
+    local = mix(.5 * (local + local2), local, smoothstep(0., .18, rim));
+  }
+  return vec3(axis * local.x + vec2(-axis.y, axis.x) * local.y, rim);
+}
+
+/**
+ * The soaked film's pockets (soraRGPocketOctave) at the pixel's own scale: two octaves either side of three footprints,
+ * cells from 2.5 cm (the aggregate's own gaps, close up) doubling with the footprint and cross-faded like mip levels,
+ * each world-anchored (stationary) and its own seed. A lamp's mirror image lands only on the few dishes whose slope
+ * sends it to the eye: its column breaks into bright fragments over dark ground, a few pixels tall at any distance and
+ * wider than the film's own lobe. In motion each octave fades as the frame's travel nears its cell (its slope becomes
+ * the film's roughness, as the other bands'). .xy the slope (world XZ), .z the share of the pixel on the stone tops
+ * between the pockets (close up only: their rims, box-filtered across the pixel; 0 once a cell spans few pixels).
+ */
+vec3 soraRealPockets(vec2 xz, float footprint, vec2 travel, out float lost) {
+  float lod = log2(max(footprint * 3., ${POCKET_CELL}) / ${POCKET_CELL}), k = floor(lod), t = lod - k;
+  // Up to 1.6 m cells (about 200 m off at 1080p); past that the far road is roughness.
+  float gain = (1. - smoothstep(5., 6., lod)) * soraRealPocketGain * soraRealPocketRung;
+  lost = 0.;
+  if (gain <= 0.) return vec3(0.);
+  float c0 = ${POCKET_CELL} * exp2(k), moving = length(travel);
+  // In motion the cells grow long along the travel (a pixel slides along one pocket through the frame, as a photograph
+  // smears a wet road's glints into streaks along it), so the fragments keep their spread across the road instead of
+  // averaging away; past 16 times their width what the travel crosses fades into roughness.
+  vec2 axis = moving > 0. ? travel / moving : vec2(1., 0.);
+  float stretchA = min(1. + 2. * moving / c0, 32.), stretchB = min(1. + moving / c0, 32.);
+  // The two octaves cross-fade over the middle third of each doubling only (w): elsewhere one is computed, not both.
+  float w = smoothstep(.4, .6, t);
+  vec3 a = w < 1. ? soraRGPocketOctave(xz, c0, k * 7.13, axis, stretchA) : vec3(0., 0., 1.);
+  vec3 b = w > 0. ? soraRGPocketOctave(xz, 2. * c0, (k + 1.) * 7.13, axis, stretchB) : vec3(0.);
+  float keepA = 1. - smoothstep(.5, 1., moving / (c0 * stretchA)), keepB = 1. - smoothstep(.5, 1., moving / (2. * c0 * stretchB));
+  float keep = mix(keepA, keepB, w);
+  vec2 slope = (1. - w) * a.xy * keepA + w * b.xy * keepB;
+  // The rims: about a seventh of a cell either side of the border; seen only while a cell spans many pixels, standing.
+  float f0 = footprint / c0, rim = clamp((.14 - max(a.z - .5 * f0, 0.)) / max(f0, 1e-4), 0., 1.);
+  rim *= (1. - w) * (1. - smoothstep(.15, .35, f0)) * soraRGKeep(moving, c0);
+  // The slope the pixel does not resolve (rms): the dish across the pixel, and what the frame's travel took.
+  lost = gain * sqrt(pow(${POCKET_DISH.toFixed(4)} * mix(f0, .5 * f0, t), 2.) + ${(POCKET_TILT * POCKET_TILT / 3 + POCKET_DISH * POCKET_DISH / 8).toFixed(6)} * (1. - keep * keep));
+  return vec3(slope * gain, rim);
+}
+
+vec3 soraRealPockets(vec2 xz, float footprint, vec2 travel) { float lost; return soraRealPockets(xz, footprint, travel, lost); }
+
+/**
+ * The reflection rays' pockets: the octave nearest the pixel's own (no cross-fade: one cell search, not up to two), the
+ * same cells, tilts and travel stretch as the material's (soraRealPockets), so a ray bends as the shading tilts.
+ */
+vec2 soraRealPocketsRay(vec2 xz, float footprint, vec2 travel) {
+  float lod = log2(max(footprint * 3., ${POCKET_CELL}) / ${POCKET_CELL}), k = floor(lod + .5);
+  float gain = (1. - smoothstep(5., 6., lod)) * soraRealPocketGain * soraRealPocketRung;
+  if (gain <= 0.) return vec2(0.);
+  float c = ${POCKET_CELL} * exp2(k), moving = length(travel);
+  vec2 axis = moving > 0. ? travel / moving : vec2(1., 0.);
+  float stretch = min(1. + 2. * moving / c, 32.);
+  float keep = 1. - smoothstep(.5, 1., moving / (c * stretch));
+  return soraRGPocketOctave(xz, c, k * 7.13, axis, stretch).xy * keep * gain;
+}
+
+/**
+ * The slope a wet surface gives its reflections (world XZ), from its rings (soraRealRipples at the same place and
+ * footprint), its pockets (soraRealPockets at the same place and footprint) and its gloss (1 - perceptual roughness,
+ * times the metal's share); see the header. Standing water: gloss over .97; a film under it; the soaked film's
+ * pockets (gloss .9-.97, roughness .03-.1: only the soaked asphalt's film lies there; NATURE's calm water is .88) also
+ * take the pockets' tilts.
+ */
+vec2 soraRealWaterSlope(vec3 rings, vec3 pockets, vec2 xz, float footprint, float gloss) {
+  if (gloss < ${b(W.filmFrom)}) return vec2(0.);
+  float pooled = smoothstep(${b(W.pooledFrom)}, ${b(W.pooledFull)}, gloss), film = smoothstep(${b(W.filmFrom)}, ${b(W.filmFull)}, gloss) * (1. - pooled);
+  float soaked = smoothstep(${b(W.soakedFrom)}, ${b(W.soakedFull)}, gloss) * (1. - pooled);
+  return rings.xy * (pooled + .35 * film + .5 * soaked) + (film > 0. ? soraRealUndulationSlope(xz, footprint) * film : vec2(0.))
+    + pockets.xy * soaked;
+}
+
 vec2 soraRealWaterSlope(vec3 rings, vec2 xz, float footprint, float gloss) {
-  if (gloss < .45) return vec2(0.);
-  float pooled = smoothstep(.92, .93, gloss), film = smoothstep(.45, .7, gloss) * (1. - pooled);
-  return rings.xy * (pooled + .35 * film) + (film > 0. ? soraRealUndulationSlope(xz, footprint) * film : vec2(0.));
+  return soraRealWaterSlope(rings, gloss > ${b(W.soakedFrom)} && gloss < ${b(W.pooledFull)} ? vec3(soraRealPocketsRay(xz, footprint, soraRGTravel()), 0.) : vec3(0.), xz, footprint, gloss);
+}
+
+/**
+ * PIPELINE's miss rule (ground-detail.ts): a soaked film's ray that finds nothing on screen takes the lit street's
+ * environment blurred to this roughness (its lamps, lit floors and the sky's glow over the frame), not the one dark
+ * texel its mirror direction lands on; standing water and thinner films keep their own roughness.
+ */
+float soraRealGroundMissRoughness(float gloss) {
+  return soraRealMissRough * smoothstep(${b(W.soakedFrom)}, ${b(W.soakedFull)}, gloss) * (1. - smoothstep(${b(W.pooledFrom)}, ${b(W.pooledFull)}, gloss));
 }
 
 /** PIPELINE's form: the slope at a world position, its footprint (metres per pixel) and the gloss read back. */
@@ -302,16 +442,4 @@ vec2 soraRealGroundSlope(vec3 world, float footprint, float gloss) {
   return soraRealWaterSlope(gloss > .55 ? soraRealRipples(world.xz, footprint) : vec3(0.), world.xz, footprint, gloss);
 }
 
-/**
- * The older two-argument form (real/ground-detail.ts's contract), kept until PIPELINE's pass calls the three-argument
- * form with the gloss it reads: without the gloss it can only estimate the standing water from the basin field, which
- * is not the material's mask (the material adds wheel tracks, the gutter and the crown).
- */
-vec2 soraRealGroundSlope(vec3 world, float footprint) {
-  float level = soraRealWaterLevel();
-  // The material's low-ground score without its wheel tracks and gutter (their average share).
-  float pooled = smoothstep(level, level + .035, .62 * soraRealBasin(world.xz, footprint) + .08);
-  float film = smoothstep(.28, .7, soraRealWet);
-  return soraRealGroundSlope(world, footprint, mix(mix(.2, .8, film), .95, pooled));
-}
 `;

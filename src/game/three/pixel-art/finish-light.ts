@@ -41,6 +41,12 @@ export interface FinishLightOptions {
   carRimLamp: number;
   /** Distance (m) at which a lamp's edge light falls to half. */
   carRimLampReach: number;
+  /**
+   * Round 27 (the real picture's car layer): 1 keeps the edge light off the cabin seen through the glass (the lamps' warm
+   * edge lit the seats and the parcel shelf through the rear screen). Written into the program only when on: 0 compiles
+   * the pixel picture's text unchanged.
+   */
+  carRimCabin: number;
 }
 
 /**
@@ -50,7 +56,7 @@ export interface FinishLightOptions {
  */
 export const FINISH_LIGHT_CANDIDATE: FinishLightOptions = {
   framing: .3, framingDusk: .26, framingDay: .1, framingFoot: .4, framingFootHeight: .2, framingStart: .45, framingCentre: .45,
-  carRimSun: 1.6, carRimLamp: 2.4, carRimLampReach: 9,
+  carRimSun: 1.6, carRimLamp: 2.4, carRimLampReach: 9, carRimCabin: 0,
 };
 
 /** Off (the frame before): every amount 0, the shape options at the candidate's. */
@@ -60,6 +66,8 @@ export const FINISH_LIGHT_DEFAULTS: FinishLightOptions = {
 
 /** Street lamps whose light can reach a car's edge (the nearest to the camera). */
 export const RIM_LAMPS = 4;
+/** Round 27: where carRimCabin's test is written in (after the body test). */
+const RIM_CABIN_ANCHOR = 'id > 0 && artCarKind(cell) == 1';
 /** Linear colours: a low sun's warm light and a street lamp's amber (display #ffc890, #ffb45a). */
 const SUN_RIM = new THREE.Color(1, .784, .565).convertSRGBToLinear();
 const LAMP_RIM = new THREE.Color(1, .706, .353).convertSRGBToLinear();
@@ -176,6 +184,8 @@ void main() {
   outImage = vec4(artLinearToDisplay(linear), texel.a);
 }`, uniforms);
   const output = artTarget(THREE.UnsignedByteType, 'SORA pixel-art finish light');
+  // Round 27 (carRimCabin): the cabin's test is written in after the body test only when on.
+  const baseText = material.fragmentShader;
   const settings: FinishLightOptions = { ...FINISH_LIGHT_DEFAULTS };
   let daylight = 0;
   let heads: LampHeads | null = null;
@@ -189,6 +199,8 @@ void main() {
     const reach = Math.max(1, finite(settings.carRimLampReach, 9));
     uniforms.finishRimLampColour.value.w = 1 / (reach * reach);
     stage.enabled = uniforms.finishFraming.value.x > 0 || settings.carRimSun > 0 || settings.carRimLamp > 0;
+    const text = settings.carRimCabin > 0 ? baseText.replace(RIM_CABIN_ANCHOR, RIM_CABIN_ANCHOR + ' && artCarFeature(cell) != 3') : baseText;
+    if (material.fragmentShader !== text) { material.fragmentShader = text; material.needsUpdate = true; }
   };
   /** This frame's low warm key and nearest lamps. */
   const lights = (frame: PixelArtFrame) => {

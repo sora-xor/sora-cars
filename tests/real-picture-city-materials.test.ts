@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,10 @@ import { runnerImport } from 'vite';
 
 // Round 26 (Codex review #3): the period city's materials are kept a set per picture family, the real picture's apart
 // from the pixel and clean pictures' one, so a course entered after Settings -> Picture draws the new picture's set.
+
+// The pixel neon's program text (sha256) as c69e000 and ce35b6f's sources compile it (round 27, CITY's fifth pass).
+const PIXEL_NEON_VERTEX = '11eb2ef3498b8493bd2b143ecc3b00bdfea3cfae83cb4dceff935334169463ad';
+const PIXEL_NEON_FRAGMENT = '627e638dbb002e951d3f8c2fc70ad2320d9e2ff288a765431a7ec1d87745af5a';
 
 /** A canvas whose 2D context takes every call (the sign and neon atlases draw into it; nothing reads the pixels back). */
 function stubCanvas() {
@@ -55,6 +60,38 @@ test('the city keeps one material set per picture family and lights the set in u
     m.setPicture('pixel'); m.periodCityMaterials('emblem.png');
     m.setPeriodCityLighting(0, 0, 0, 0, 0, 0);
     assert.equal(neon(pixel), 0); assert.equal(pixel.pool.visible, false); assert.equal(neon(real), 1.9 * 1.6 + .25);
+  } finally {
+    globals.document = saved.document; globals.Image = saved.Image;
+  }
+});
+
+test('the pixel and clean pictures\' neon compiles to the program it did before round 27 (byte for byte); the real one turns it off by day', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }));
+  const never = () => new Promise(() => undefined);
+  const globals = globalThis as { document?: unknown; Image?: unknown };
+  const saved = { document: globals.document, Image: globals.Image };
+  globals.document = { createElement: () => stubCanvas(), createElementNS: () => stubCanvas(), fonts: { load: never, ready: never() } };
+  globals.Image = class { src = ''; width = 0; height = 0; onload: unknown = null; onerror: unknown = null; addEventListener() {} removeEventListener() {} decode() { return never(); } };
+  try {
+    const { module: m } = await runnerImport<typeof import('./helpers/city-materials')>(fileURLToPath(new URL('./helpers/city-materials.ts', import.meta.url)));
+    const compiled = (material: THREE.Material) => {
+      const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader } as THREE.WebGLProgramParametersWithUniforms;
+      material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+      return shader;
+    };
+    const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+    m.setPicture('pixel');
+    const pixel = m.periodCityMaterials('emblem.png').neon, old = compiled(pixel);
+    assert.equal(sha(old.vertexShader), PIXEL_NEON_VERTEX);
+    assert.equal(sha(old.fragmentShader), PIXEL_NEON_FRAGMENT);
+    assert.deepEqual(Object.keys(old.uniforms), ['cityTime']);
+    assert.equal(pixel.customProgramCacheKey(), 'period-city-neon-v3');
+    assert.ok(!old.fragmentShader.includes('rcOpt'), 'no real-picture uniform');
+    m.setPicture('real');
+    const real = m.periodCityMaterials('emblem.png').neon, lit = compiled(real);
+    assert.ok(lit.fragmentShader.includes('totalEmissiveRadiance *= rcOpt14.w;') && 'rcOpt14' in lit.uniforms, 'the real neon follows the lamps');
+    assert.ok(real.customProgramCacheKey().includes(':real-neon-v2:'), 'its own program');
+    m.setPicture('pixel');
   } finally {
     globals.document = saved.document; globals.Image = saved.Image;
   }

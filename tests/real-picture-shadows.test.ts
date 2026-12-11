@@ -122,10 +122,14 @@ test('the static map is due after a same-count refill and after count changes th
 
 test('the pass holds the static casters back from a static light\'s map and merges its cached depth after', async () => {
   const pass = await readFile(new URL('../src/game/three/real/pass.ts', import.meta.url), 'utf8');
-  assert.match(pass, /staticCache\.drawStatic\(staticDue, due => \{ this\.needsUpdate = wanted; draw\.call\(this, due, scene, staticView\); \}\);/);
-  // Only what is still on the static layer (review 3 #15).
-  assert.match(pass, /if \(isStaticCaster\(caster\)\) caster\.castShadow = false;\s+\}\s+this\.needsUpdate = wanted;\s+try \{ draw\.call\(this, staticLights, scene, shadowView\); \}/);
-  assert.match(pass, /finally \{ shadows\.render = draw; \}\s+\/\/ Then their cached static depth, merged where it is nearer\.\s+if \(staticLights\.length > 0\) staticCache\.merge\(staticLights\);/);
+  // The replacement draw is made once (round 27: no closure a frame); the due static maps through three's own draw.
+  assert.match(pass, /const drawStaticDue = \(due: THREE\.Light\[\]\) => \{ renderer\.shadowMap\.needsUpdate = shadowWanted; shadowDraw!\.call\(renderer\.shadowMap, due, shadowDrawScene!, staticView\); \};/);
+  assert.match(pass, /staticCache\.drawStatic\(staticDue, drawStaticDue\);/);
+  // Only what is still on the static layer (review 3 #15), put back after the draw (round 27 third pass: shadows.ts's
+  // holdBackStaticCasters and restoreStaticCasters, the restore last first; their behaviour is tested in
+  // real-picture-reset-parity.test.ts).
+  assert.match(pass, /holdBackStaticCasters\(staticCasters, staticCasting\);\s+this\.needsUpdate = shadowWanted;\s+try \{ draw\.call\(this, staticLights, scene, shadowView\); \} finally \{ restoreStaticCasters\(staticCasters, staticCasting\); \}/);
+  assert.match(pass, /finally \{ shadows\.render = shadowDraw; shadowDraw = null; shadowDrawScene = null; \}\s+\/\/ Then their cached static depth, merged where it is nearer\.\s+if \(staticLights\.length > 0\) staticCache\.merge\(staticLights\);/);
   const shadows = await readFile(new URL('../src/game/three/real/shadows.ts', import.meta.url), 'utf8');
   // The merge keeps the nearer depth and never touches colour.
   assert.match(shadows, /depthTest: true, depthWrite: true, colorWrite: false, depthFunc: THREE\.LessEqualDepth/);

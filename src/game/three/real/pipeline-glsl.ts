@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { REAL_AO_ESTIMATE_GLSL, REAL_AO_LOOKUP_GLSL } from './ao';
+import { bandGlsl as b, WATER_BANDS as W } from './ground-detail';
 
 /**
  * Fragment shaders of the real picture's pipeline (GLSL 3, see `fullscreen.ts` for the header). Conventions:
@@ -105,7 +107,8 @@ vec3 realGradeInverse(vec3 c, float contrast, float saturation) {
 
 /**
  * The output: glare, exposure, grade, the one tone map, grain. Over the pixel cars (in front of the world) the glare is
- * the narrow lobe's first level only: a lamp's wide haze lies on the street around a car, never over its cells.
+ * the narrow lobe's first level only: a lamp's wide haze lies on the street around a car, never over its cells, and
+ * neither the halation, the grain nor the dither touches their cells (round 27: their finished colours stay exact).
  */
 export function outputFragment(carLayerGlsl: string): string {
   return COMMON + carLayerGlsl + REAL_GRADE_GLSL + THREE.ShaderChunk.tonemapping_pars_fragment + /* glsl */ `
@@ -124,6 +127,11 @@ uniform sampler2D bloom5;
 // Strength of the core (1/2 .. 1/8) and wide (1/16 .. 1/64) levels, normalized, times the bloom strength.
 uniform float bloomCore;
 uniform float bloomWide;
+// Film halation (round 27): the near glare's light (1/4 and 1/8 levels) again in the emulsion's red, this strong.
+uniform float halation;
+const vec3 halationTint = vec3(1.0, 0.3, 0.12);
+// One 8-bit step of triangular dither after the curve (round 27: the night sky's dark gradients band without it).
+uniform float dither;
 uniform vec3 exposure;
 uniform float contrast;
 uniform float saturation;
@@ -156,13 +164,19 @@ void main() {
   float flare = 0.0;
   bool glows = bloomCore > 0.0 || bloomWide > 0.0;
   // Where a pixel car shows: the glare narrows there, and the veil and the chroma toe leave its finished colours alone.
-  float carZ = (glows && (carGlare < 1.0 || veil > 0.0)) || chromaToe > 0.0 ? carLayerDistanceAt(gl_FragCoord.xy) : 0.0;
+  float carZ = (glows && (carGlare < 1.0 || veil > 0.0)) || chromaToe > 0.0 || grain > 0.0 || dither > 0.0
+    ? carLayerDistanceAt(gl_FragCoord.xy) : 0.0;
   float onCar = carLayerInFront(carZ, viewDistance(textureLod(worldDepth, depthUv(vUv, worldRect, depthJitter), 0.0).r, projection)) ? 1.0 : 0.0;
   if (glows) {
     glare = bloomCore * textureLod(bloom0, vUv, 0.0).rgb;
     float spread = mix(1.0, carGlare, onCar);
-    if (spread > 0.0) glare += spread * (bloomCore * (bicubic(bloom1, vUv) + bicubic(bloom2, vUv))
-      + bloomWide * (bicubic(bloom3, vUv) + bicubic(bloom4, vUv) + bicubic(bloom5, vUv)));
+    if (spread > 0.0) {
+      vec3 near = bicubic(bloom1, vUv) + bicubic(bloom2, vUv);
+      glare += spread * (bloomCore * near + bloomWide * (bicubic(bloom3, vUv) + bicubic(bloom4, vUv) + bicubic(bloom5, vUv)));
+      // Halation: light through the emulsion, back off the film base, into the red layer: a warm rim a few pixels wide
+      // about each bright lamp and sky edge, never on the pixel cars (spread 0 over them by default).
+      glare += spread * halation * realGradeLuma(near) * halationTint;
+    }
     // The lens's veiling glare: the frame's light (its smallest bloom level, nine taps for its mean), scattered evenly
     // and without colour; the pixel cars keep their finished colours.
     if (veil > 0.0) {
@@ -191,12 +205,18 @@ void main() {
     ivec2 at = ivec2(mod(gl_FragCoord.xy + grainOffset, vec2(textureSize(grainTexture, 0))));
     vec3 clump = texelFetch(grainTexture, at, 0).rgb * grainUnit - 128.0 / 255.0 * grainUnit;
     float l = lumaOf(colour);
-    colour += clump * (0.41 * grain * smoothstep(0.0, 0.2, l) * (1.0 - smoothstep(0.4, 0.95, l)));
+    colour += clump * (0.41 * grain * smoothstep(0.0, 0.2, l) * (1.0 - smoothstep(0.4, 0.95, l))) * (1.0 - onCar);
   } else {
     // Fine luminance grain, strongest in the mid tones, new each frame (per-pixel white noise).
     float noise = hash(gl_FragCoord.xy + vec2(frame * 37.0, frame * 17.0)) + hash(gl_FragCoord.xy * 1.37 + frame) - 1.0;
     float mid = 4.0 * lumaOf(colour) * (1.0 - lumaOf(colour));
-    colour += noise * grain * (0.25 + 0.75 * mid);
+    colour += noise * grain * (0.25 + 0.75 * mid) * (1.0 - onCar);
+  }
+  // The grain fades to nothing in black, so the dark sky's slow gradients still quantized into rings: a triangular
+  // dither of one 8-bit step, new each frame, breaks them up (invisible as noise; not on the pixel cars).
+  if (dither > 0.0) {
+    vec2 seed = gl_FragCoord.xy + vec2(frame * 5.3, frame * 11.7);
+    colour += dither * (1.0 - onCar) * (hash(seed * 0.71) + hash(seed * 1.13 + 19.0) - 1.0) / 255.0;
   }
   fragColor = vec4(colour, 1.0);
 }
@@ -220,12 +240,29 @@ uniform vec2 projection;
 uniform vec2 outputSize;
 uniform vec2 traceSize;
 uniform float carRadianceOn;
-out vec4 fragColor;
+// Round 27 ambient occlusion (real/ao.ts): the estimate rides on this pass (it reads the world's depth already).
+uniform sampler2D aoHistory;
+uniform mat4 aoToHistory;    // this view -> the history's clip
+uniform vec4 aoState;        // x estimate on, y history valid, z the new estimate's share, w sky distance (m)
+layout(location = 0) out vec4 fragColor;
+layout(location = 1) out vec4 aoColour;
+` + REAL_AO_LOOKUP_GLSL + REAL_AO_ESTIMATE_GLSL + /* glsl */ `
 void main() {
   // Trace texel centres are the march's convention (uv = fragment / trace size; odd output sizes included).
   vec2 uv = gl_FragCoord.xy / traceSize;
   vec3 radiance = textureLod(composed, uv, 0.0).rgb;
   float worldZ = viewDistance(textureLod(worldDepth, depthUv(uv, worldRect, depthJitter), 0.0).r, projection);
+  // The world's occlusion (r, 1 open) and its view distance (g) here, blended with the last frame's where it agrees.
+  float ao = 1.0;
+  float aoZ = aoDistance(uv);
+  if (aoState.x > 0.5 && aoZ < aoState.w) {
+    ao = soraAoEstimate(uv, aoZ, gl_FragCoord.xy);
+    if (aoState.y > 0.5) {
+      float past = soraAoLookup(aoHistory, aoToHistory * vec4(aoView(uv, aoZ), 1.0), 1.0 / traceSize, -1.0);
+      if (past >= 0.0) ao = mix(past, ao, aoState.z);
+    }
+  }
+  aoColour = vec4(ao, aoZ, 0.0, 1.0);
   // The nearest car cell among the output pixels this texel covers (carSpan x carSpan, the trace's divisor), so
   // one-cell lamps and rails stay hittable.
   // Output pixel centres inside this texel: [ceil(start - .5), ceil(end - .5)) per axis (odd sizes included).
@@ -350,7 +387,7 @@ void main() {
   float cosine = clamp(dot(normal, -view), 0.0, 1.0);
   float fresnel = 0.02 + 0.98 * pow(1.0 - cosine, 5.0);
   float roughness = 1.0 - gloss;
-  vec3 fallback = environment(worldPosition, toWorld * ray, roughness);
+  vec3 fallback = environment(worldPosition, toWorld * ray, max(roughness, soraRealGroundMissRoughness(gloss)));
 
   // March the ray in screen space (perspective-correct depth), clipped to the near plane and to the screen.
   float near = rayProjection[3][2] / (rayProjection[2][2] - 1.0);
@@ -489,8 +526,11 @@ uniform float focalPx;
 uniform vec2 gatherRoughness;
 uniform float reflections;
 uniform float stretch;
+uniform vec2 soakedTail;    // ROAD (ground-detail.ts realSoakedTail): the soaked film's long columns, gain and ceiling
 uniform float maxDistance;
 uniform int debugView;
+uniform sampler2D aoDebug;      // debug 5: the world's ambient occlusion (r), x aoDebugScale (1 / the frame's exposure)
+uniform float aoDebugScale;
 out vec4 fragColor;
 vec4 levelAt(int i, vec2 uv) {
 ${picks}
@@ -538,9 +578,20 @@ void main() {
     vec4 b = levelAt(lo + 1, vUv);
     vec3 ra = a.rgb / max(a.a, 1e-3), rb = b.rgb / max(b.a, 1e-3);
     if (debugView == 0 || debugView == 2) colour += reflections * gloss * mix(ra, rb, fract(level));
+    // ROAD: a soaked film (gloss .9-.97) also draws every light's reflection down the road through the longest level, a
+    // column under each window and sign; softly capped, so the lamps and lenses (their columns are the road's and the
+    // cars' own, analytic) add only a faint glow to theirs.
+    float soaked = soakedTail.x * smoothstep(${b(W.soakedFrom)}, ${b(W.soakedFull)}, gloss) * (1.0 - smoothstep(${b(W.pooledFrom)}, ${b(W.pooledFull)}, gloss));
+    if (soaked > 0.0 && (debugView == 0 || debugView == 2)) {
+      vec4 t = levelAt(${levels}, vUv);
+      vec3 rt = t.rgb / max(t.a, 1e-3);
+      colour += reflections * gloss * soaked * rt / (1.0 + dot(rt, vec3(0.2126, 0.7152, 0.0722)) / soakedTail.y);
+    }
   }
   // Debug 4: ownership: red = the trace's lamp share (streaks blended by DST_ALPHA give way), green = gloss.
   if (debugView == 4) colour = vec3(carShare, gloss, 0.0) * 0.5;
+  // Debug 5: the ambient occlusion the next world pass reads (white open, black closed).
+  if (debugView == 5) colour = vec3(textureLod(aoDebug, vUv, 0.0).r) * aoDebugScale;
   // Alpha: 1 - the share of this receiver's reflection that mirrors a car's lit lens. Late-layer lamp reflections
   // (tail streaks) blend as src x DST_ALPHA + dst, so each receiver gets a lamp's light from one owner: the trace where
   // it saw the lens, the analytic streak elsewhere (the dark body's mirror image never hides a streak).

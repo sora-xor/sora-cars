@@ -3,6 +3,8 @@ import { ManagedTextureLoader } from '../asset-texture-loader';
 import { hashInts, poseAt, seeded, type PeriodCityLayout, type PeriodDistrict, type PeriodLocals, type PeriodSide } from './layout';
 import { cityNight } from './materials';
 import { isRealPicture } from '../graphics';
+import { realLight } from '../real/light-state';
+import { realCity } from '../real/city';
 import { streetCrossings } from './street';
 import { SPRITE_CELL, SPRITE_COLUMNS, SPRITE_LADDER1_ROW_COUNT, SPRITE_LADDER_ROWS, SPRITE_LADDER_UNITS, SPRITE_LAYOUT, SPRITE_PIXELS_PER_METRE, SPRITE_ROWS, ladderRow, spriteLadderLayout, spriteRow,
   type SpriteLadderLayout } from './street-sprites';
@@ -30,6 +32,43 @@ const RIDER_BASE_SPEED = 3.4, RIDER_SPEED_RANGE = 1.8;
 const PAVEMENT = { top: .18, edge: 1.67, ground: -.08 } as const;
 /** Fans gather this far either side of the start line. */
 const START_CROWD = 130;
+/**
+ * Round 27 (CITY, the owner's decision): the real picture's pavements hold what a rainy 1986 evening would, never empty.
+ * The share of each district's people who stay out at night: Kanda's shopping street a handful under umbrellas where the
+ * other pictures crowd it shoulder to shoulder, the quieter streets more of their own thinner crowds. By day more of them
+ * (realCrowdShare), fewer in the rain; cats, deer, monkeys and the start's fans stay.
+ */
+export const REAL_CROWD_SHARE: Readonly<Partial<Record<PeriodDistrict, number>>> = { kanda: .3, town: .45, onsen: .42, nikko: .48, residential: .45,
+  office: .36, government: .5, harbour: .5, 'freight-yard': .8, moat: .6, park: .6, shrine: .6, temple: .6, pond: .6 };
+/** The share of a district's people out (REAL_CROWD_SHARE) at LIGHT's `night` (0 day, 1 night) in `rain` (0-1), times `scale`. */
+export function realCrowdShare(district: PeriodDistrict, night: number, rain: number, scale = 1): number {
+  const base = REAL_CROWD_SHARE[district] ?? .6, day = 1 - Math.min(1, Math.max(0, night));
+  return Math.min(1, Math.max(0, base * (1 + .8 * day) * (1 - .3 * Math.min(1, Math.max(0, rain))) * scale));
+}
+/** Sprite rows never thinned: the animals and the gangs' parked bikes. */
+const UNTHINNED: ReadonlySet<number> = new Set(SPRITE_LADDER_ROWS.flatMap((row, i) => /^(calico|orange-tabby|black-cat|monkey|deer|bike-)/.test(row.name) ? [i] : []));
+/**
+ * The figures of a station the real picture keeps (realCrowdShare): people who walk or stand together (friends side by
+ * side, a knot before a shop: next in the list, within a metre along the pavement) stay or go together, by a hash of the
+ * station, side and group, so the same people stay at every visit.
+ */
+export function thinCrowd<T extends { p: number; side: PeriodSide; row: number }>(list: readonly T[], k: number, share: (side: PeriodSide) => number): T[] {
+  const kept: T[] = [];
+  let group = 0, keep = true, last: T | null = null;
+  for (const figure of list) {
+    if (UNTHINNED.has(figure.row)) { kept.push(figure); continue; }
+    if (!last || last.side !== figure.side || Math.abs(figure.p - last.p) > 1) {
+      group++;
+      // (hashInts' low bits follow its last values: mixed once more, as shop-tiles.ts spreads its bays.)
+      let hash = hashInts(2702, k, figure.side, group);
+      hash ^= hash >>> 16; hash = Math.imul(hash, 0x7feb352d); hash ^= hash >>> 15; hash = Math.imul(hash, 0x846ca68b); hash = (hash ^ hash >>> 16) >>> 0;
+      keep = hash / 4294967296 < share(figure.side);
+    }
+    last = figure;
+    if (keep) kept.push(figure);
+  }
+  return kept;
+}
 /** A sprite cell's height in the world. */
 const CELL_HEIGHT = SPRITE_CELL.height / SPRITE_PIXELS_PER_METRE;
 
@@ -285,6 +324,24 @@ function uploadInstances(attribute: THREE.InstancedBufferAttribute, first: numbe
   attribute.needsUpdate = true;
 }
 
+/** Round 27 (CARS, third pass): the share of a level's span (log2) over which a figure's size blends into the next level's. */
+export const WHOLE_BLEND = .15;
+/**
+ * Round 27: a crisp figure's height in art cells in the real picture (the people shader's whole-texel branch, mirrored for
+ * tests): `cells` its true height in cells, `bias` the level choice's offset (log2), `mode` 2 its level's size, 3 blended
+ * near a change of level.
+ */
+export function wholeFigureCells(levels: readonly number[], cells: number, bias: number, mode: number): number {
+  const misses = levels.map(size => Math.abs(Math.log2(size / Math.max(cells, .001)) - bias));
+  let level = 0;
+  for (let k = 1; k < levels.length; k++) if (misses[k]! < misses[level]!) level = k;
+  if (mode < 2.5) return levels[level]!;
+  let other = -1;
+  for (let k = 0; k < levels.length; k++) if (k !== level && (other < 0 || misses[k]! < misses[other]!)) other = k;
+  const t = THREE.MathUtils.smoothstep(misses[other]! - misses[level]!, 0, WHOLE_BLEND);
+  return THREE.MathUtils.lerp(.5 * (levels[level]! + levels[other]!), levels[level]!, t);
+}
+
 /** The sprite crowd for a course; `update` re-places it around the player each frame. */
 export class PeriodPeople {
   readonly mesh: THREE.InstancedMesh;
@@ -304,6 +361,11 @@ export class PeriodPeople {
   private readonly canopy = { value: 0 };
   /** Scene pixels to an art cell (0: no art grid), and the render target's size. */
   private readonly art = { value: new THREE.Vector3(0, 1, 1) };
+  /**
+   * Round 27 (CARS): 1 in the real picture's car layer: a crisp figure is drawn at its ladder level's own size, one texel
+   * to an art cell exactly (up to 19% larger or smaller than it stands), its foot on the grid, so it reads as pixel art.
+   */
+  private readonly whole = { value: 0 };
   private readonly bufferSize = new THREE.Vector2();
   private readonly atlas: THREE.Texture;
   /** What stands in for an image the look does not draw from: the map while a ladder draws, the ladder while the atlas does (it has no image and is never uploaded). */
@@ -322,6 +384,8 @@ export class PeriodPeople {
   /** The renderer's MAX_TEXTURE_SIZE (world.ts sets it): a taller ladder would be rescaled by three.js and its palette indices lost. */
   maxTextureSize = Infinity;
   private readonly cache = new Map<number, Figure[]>();
+  /** Round 27, the real picture: the hour, rain and scale the cached stations were thinned for (LIGHT's, in quarters), or null. */
+  private thin: { night: number; rain: number; scale: number } | null = null;
   private layout: PeriodCityLayout | null = null;
   private firstStation = 0;
   private figureCount = 0;
@@ -382,8 +446,12 @@ export class PeriodPeople {
       shader.uniforms.spriteLevels = this.levelPlaces; shader.uniforms.spriteBlocks = this.levelBlocks; shader.uniforms.spritePalette = this.palettePlace;
       shader.uniforms.spriteLook = this.lookA; shader.uniforms.spriteShade = this.lookB; shader.uniforms.spriteShop = this.shopRim; shader.uniforms.spriteCanopy = this.canopy;
       shader.uniforms.spriteArt = this.art;
+      // Round 27 (CARS): the whole-texel code in the real picture's program only, so the pixel and clean pictures keep
+      // their program text exactly (an inactive branch alone moved some of their pixels by a level: their compile).
+      const whole = isRealPicture();
+      if (whole) shader.uniforms.spriteWhole = this.whole;
       shader.vertexShader = shader.vertexShader
-        .replace('void main() {', /* glsl */ `uniform float spriteTime; uniform vec4 spriteLook; uniform vec3 spriteArt;
+        .replace('void main() {', /* glsl */ `uniform float spriteTime; uniform vec4 spriteLook; uniform vec3 spriteArt;${whole ? ' uniform float spriteWhole;' : ''}
 attribute vec4 spriteA; attribute vec4 spriteB;
 // The ladder: the frame's cell (texel origin and size) at the level chosen for the figure's size on screen; the row,
 // +1 or -1 for a mirrored profile, the frame's width in cells and the figure's height in art cells; 1 for a person.
@@ -444,7 +512,23 @@ void main() {`)
             float miss = abs(log2(spriteLevels[k].w / max(cells, .001)) - spriteLook.y);
             if (miss < least) { least = miss; level = k; }
           }
-          vec4 at = spriteLevels[level]; vec3 blocks = spriteBlocks[level];
+          vec4 at = spriteLevels[level]; vec3 blocks = spriteBlocks[level];${whole ? `
+          // Round 27: whole texels (the real picture's car layer): the figure at its level's size, a texel to a cell.
+          // Third pass (spriteWhole 3): near the change to the next level the size blends between the two levels' sizes
+          // (WHOLE_BLEND of a level's span), so an approaching figure never grows by a level in one frame.
+          if (spriteWhole > 1.5 && spriteLook.x > .5 && spriteArt.x > 0. && cells > 0.) {
+            float wholeSize = at.w;
+            if (spriteWhole > 2.5) {
+              float other = 1e9, otherSize = at.w;
+              for (int k = 0; k < ${LEVELS}; k++) {
+                if (k == level) continue;
+                float miss = abs(log2(spriteLevels[k].w / max(cells, .001)) - spriteLook.y);
+                if (miss < other) { other = miss; otherSize = spriteLevels[k].w; }
+              }
+              wholeSize = mix(.5 * (at.w + otherSize), at.w, smoothstep(0., ${WHOLE_BLEND}, other - least));
+            }
+            transformed *= wholeSize / cells;
+          }` : ''}
           float block = floor((spriteA.x + .5) / blocks.x);
           vSpriteCell = vec4(at.x + block * blocks.y + column * at.z, at.y + (spriteA.x - block * blocks.x) * at.w, at.z * wide, at.w);
           vSpriteTexture = blocks.z;
@@ -555,7 +639,7 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
   }
 #include <opaque_fragment>`);
     };
-    material.customProgramCacheKey = () => 'period-city-street-sprites-v9';
+    material.customProgramCacheKey = () => isRealPicture() ? 'period-city-street-sprites-v9-whole' : 'period-city-street-sprites-v9';
     this.mesh = new THREE.InstancedMesh(quad, material, CAPACITY);
     this.mesh.name = 'SORA street people (1986 sprites)';
     // The real picture draws the inhabitants as pixel-art cells with the cars (real/car-layer.ts), not in its world pass.
@@ -564,6 +648,9 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     // The size of whatever is being drawn into, for the figure's height in art cells.
     this.mesh.onBeforeRender = renderer => {
+      this.whole.value = isRealPicture() && this.look.crisp >= .5 ? this.wholeTexels : 0;
+      // (Whole texels set the foot on the art grid too.)
+      this.lookA.value.z = this.whole.value > .5 ? 1 : this.look.snap;
       const target = renderer.getRenderTarget();
       if (target) this.art.value.set(this.art.value.x, target.width, target.height);
       else { renderer.getDrawingBufferSize(this.bufferSize); this.art.value.set(this.art.value.x, this.bufferSize.x, this.bufferSize.y); }
@@ -669,6 +756,12 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
 
   /** Scene pixels to an art cell while the pixel-art pass draws the race (0 otherwise): sprites then sample by art cell. */
   setArtCell(pixels: number): void { this.art.value.x = Math.max(0, pixels); }
+  /**
+   * Round 27 (CARS): whole texels in the real picture (2: each figure at its ladder level's size, a texel to a cell; 3, the
+   * third pass: blended between two levels' sizes near a change of level, wholeFigureCells); 0 leaves the figures as
+   * round 26 drew them.
+   */
+  wholeTexels = 3;
 
   /** The row to draw `row` from: its repainted row with the ladder; a row the image in use does not hold falls back to `plain`. */
   private rowFor(row: number, plain: number): number {
@@ -860,8 +953,10 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
       }
     });
     if (this.cache.size > 4000) this.cache.clear();
-    this.cache.set(k, list);
-    return list;
+    // Round 27, the real picture: a rainy evening's pavements (realCrowdShare), the start's fans as they are.
+    const shown = this.thin && !fans ? thinCrowd(list, k, side => realCrowdShare(layout.districtAt(k * STATION, side), this.thin!.night, this.thin!.rain, this.thin!.scale)) : list;
+    this.cache.set(k, shown);
+    return shown;
   }
 
   /** Write sprite `n`: its foot at lateral `e` off the course pose `at`, `lift` above the pavement, its frame data and its shadow. */
@@ -883,6 +978,13 @@ ${THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture2D(
     this.time.value = time;
     if (!layout) { this.mesh.count = this.shadows.count = 0; return; }
     if (layout !== this.layout) { this.clear(); this.layout = layout; }
+    if (isRealPicture()) {
+      // Round 27: the stations are thinned for LIGHT's hour and rain, in quarters; a change casts them again.
+      const night = Math.round(realLight.night * 4) / 4, rain = Math.round(realLight.rain * 4) / 4, scale = realCity.crowd;
+      if (!this.thin || this.thin.night !== night || this.thin.rain !== rain || this.thin.scale !== scale) {
+        this.thin = { night, rain, scale }; this.cache.clear(); this.figureCount = 0; this.firstStation = NaN;
+      }
+    }
     const { course } = layout, stations = Math.ceil(course.length / STATION);
     const first = Math.floor((progress - BEHIND) / STATION);
     // The overlapping prefix stays in the same instance slots while the first station is unchanged.

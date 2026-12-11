@@ -16,6 +16,32 @@ export async function waitForShaderPrograms(programs: readonly ReadyShaderProgra
   }
 }
 
+/**
+ * Round 27 (third pass, review 3): the linked programs whose samplers come within `margin` of the fragment stage's
+ * texture units (MAX_TEXTURE_IMAGE_UNITS; a sampler array counts its length). One more sampler (a map, a shadowed light,
+ * the real picture's occlusion) fails a program's link: on the M1 Ultra the real asphalt uses all 16. World.ts reports
+ * them in development after the course warm-up.
+ */
+export function programsNearUnitLimit(gl: WebGL2RenderingContext, programs: readonly { readonly name?: string; readonly program?: unknown }[],
+  margin = 1): { name: string; units: number; max: number }[] {
+  const max = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) as number, near: { name: string; units: number; max: number }[] = [];
+  const samplers = new Set<number>([gl.SAMPLER_2D, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_2D_ARRAY, gl.SAMPLER_2D_ARRAY_SHADOW,
+    gl.SAMPLER_CUBE_SHADOW, gl.INT_SAMPLER_2D, gl.INT_SAMPLER_3D, gl.INT_SAMPLER_CUBE, gl.INT_SAMPLER_2D_ARRAY, gl.UNSIGNED_INT_SAMPLER_2D,
+    gl.UNSIGNED_INT_SAMPLER_3D, gl.UNSIGNED_INT_SAMPLER_CUBE, gl.UNSIGNED_INT_SAMPLER_2D_ARRAY].filter(type => type !== undefined));
+  for (const { name, program } of programs) {
+    const linked = program as WebGLProgram | null | undefined;
+    if (!linked || gl.getProgramParameter(linked, gl.LINK_STATUS) !== true) continue;
+    let units = 0;
+    const count = gl.getProgramParameter(linked, gl.ACTIVE_UNIFORMS) as number;
+    for (let i = 0; i < count; i++) {
+      const uniform = gl.getActiveUniform(linked, i);
+      if (uniform && samplers.has(uniform.type)) units += uniform.size;
+    }
+    if (units >= max - margin) near.push({ name: name || '(unnamed)', units, max });
+  }
+  return near.sort((a, b) => b.units - a.units);
+}
+
 /** Submit streamed materials for the layouts used on this course. Three gathers lights synchronously when
  * compileAsync is called, so restoring the racing layout needn't wait for the driver to finish linking. */
 export function forWarmSpotLayouts(active: 0 | 1 | 2, layouts: Iterable<0 | 1 | 2>,
@@ -116,7 +142,8 @@ export function shadowCasterBatches(scene: THREE.Object3D): (() => THREE.Object3
  * first time a material using it is drawn, inside that frame (eight 2048² understory maps took 330 ms of one frame on
  * Tokyo, 3 November), so the warm-up uploads the ones the race's first seconds draw. With `near`, only visible objects
  * whose bounds reach into it count: a whole route's scenery is about 130 textures and 1.7 GiB, too much to send to
- * the GPU before GO. Without it, hidden and pooled objects count too.
+ * the GPU before GO. Without it, hidden and pooled objects count too. An object kept hidden for the warm-up
+ * (`userData.soraWarm`, round 27: the hazard tree's instance) counts wherever it stands, its descendants too.
  */
 export function materialTextures(root: THREE.Object3D, near?: THREE.Sphere): THREE.Texture[] {
   const textures = new Set<THREE.Texture>(), bounds = new THREE.Sphere();
@@ -126,6 +153,7 @@ export function materialTextures(root: THREE.Object3D, near?: THREE.Sphere): THR
     // Pools refilled around the camera as it moves (dynamic instance matrices: the understory's ferns and grasses
     // sit empty and hidden until their patches arrive, 2-3 s after GO) count wherever they are now.
     if ((object as THREE.InstancedMesh).isInstancedMesh && (object as THREE.InstancedMesh).instanceMatrix.usage === THREE.DynamicDrawUsage) return true;
+    for (let at: THREE.Object3D | null = object; at; at = at.parent) if (at.userData.soraWarm) return true;
     for (let at: THREE.Object3D | null = object; at; at = at.parent) if (!at.visible) return false;
     // Instanced and batched meshes bound all their instances; a plain mesh, its geometry.
     if (mesh.computeBoundingSphere && !mesh.boundingSphere) mesh.computeBoundingSphere();
@@ -149,18 +177,54 @@ export function materialTextures(root: THREE.Object3D, near?: THREE.Sphere): THR
 }
 
 /**
+ * Lets a renderer about to be disposed go of everything under `root` (round 27, review 2 #8). three registers a
+ * `dispose` listener on each material, geometry, texture and instanced mesh a renderer draws, and the listener holds the
+ * renderer: module-level assets every race world shares (the period city's, the shop interiors', the nature assets')
+ * kept each disposed world's renderer reachable. Dispatching their dispose events while it lives makes three release
+ * them (a later renderer uploads and compiles its own; the objects stay usable: a batched mesh is not disposed, only its
+ * dispose event sent, see below). Each is released once.
+ */
+export function releaseRendererHolds(root: THREE.Object3D): void {
+  const done = new Set<{ dispose(): void }>();
+  const release = (item: { dispose(): void } | null | undefined) => { if (item && !done.has(item)) { done.add(item); item.dispose(); } };
+  for (const texture of materialTextures(root)) release(texture);
+  root.traverse(object => {
+    const mesh = object as THREE.Mesh & { isInstancedMesh?: boolean; isBatchedMesh?: boolean };
+    if (mesh.isInstancedMesh) release(mesh as unknown as { dispose(): void });
+    // A batched mesh's own dispose() nulls its matrices and indirect textures (three 0.186: a later draw, or a second
+    // dispose, throws): the renderer's listener is called by the event alone, and its textures are let go as any.
+    else if (mesh.isBatchedMesh && !done.has(mesh as unknown as { dispose(): void })) {
+      done.add(mesh as unknown as { dispose(): void });
+      (mesh as unknown as THREE.EventDispatcher<{ dispose: object }>).dispatchEvent({ type: 'dispose' });
+      const own = mesh as unknown as Record<'_matricesTexture' | '_indirectTexture' | '_colorsTexture', THREE.Texture | null>;
+      release(own._matricesTexture); release(own._indirectTexture); release(own._colorsTexture);
+    }
+    const material = mesh.material;
+    if (material) for (const surface of Array.isArray(material) ? material : [material]) release(surface);
+    if (mesh.geometry) release(mesh.geometry);
+  });
+}
+
+/** The state the real picture's shadow maps are drawn in: no lights, no fog (compileFor `lights: false`). */
+const unlitScene = new THREE.Scene();
+
+/**
  * Compile `objects`' programs against `scene`'s lights without drawing them: three.js otherwise builds a program on
  * its first draw, inside the frame, which stalls the race. With `fog: false` they compile as the shadow pass draws,
  * without the scene's fog. Stand-in materials are never disposed, so their programs stay cached for the materials
- * the renderer draws with later.
+ * the renderer draws with later. With `lights: false` they compile with no lights and no fog, as the real picture's
+ * shadow pass draws its maps (pass.ts renderShadows: inside a render of an empty scene, so three builds every depth
+ * program with no lights and shadowMapEnabled false; round 27's compile logs found the warm-up's lit depth programs
+ * unused there and the shadow pass compiling its own mid-race).
  */
 export function compileFor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera,
-  objects: readonly THREE.Object3D[], options: { fog?: boolean } = {}): Promise<void> {
+  objects: readonly THREE.Object3D[], options: { fog?: boolean; lights?: boolean } = {}): Promise<void> {
   if (!objects.length) return Promise.resolve();
   const group = {
     traverse: (callback: (object: THREE.Object3D) => void) => objects.forEach(callback),
     traverseVisible: () => undefined,
   } as unknown as THREE.Scene;
+  if (options.lights === false) return renderer.compileAsync(group, camera, unlitScene).then(() => undefined);
   const fog = scene.fog;
   if (options.fog === false) scene.fog = null;
   try {

@@ -9,6 +9,8 @@ import type { CarModel } from './car';
 import { addDetailLevels, CAR_DETAIL, detailLevels, selectDetailByScreen } from './detail-levels';
 import { createDetailedDriver } from './driver';
 import { buildColours, isFactoryHachiroku, resolvedBuild, type CarBuild } from '../car-builds';
+import { coarseTyreShadow } from './real/car-layer';
+import { isRealPicture } from './graphics';
 import { HACHIROKU_BONNET, HACHIROKU_FRAME, HACHIROKU_WHEEL_WIDTH } from './period-cars/hachiroku';
 import { flareTrack, kitPieces, wheelGeometry } from './period-cars/kit';
 import { carMaterials, flameColours, flamePulse, headLamp, neonGlow, neonGlowOpacity, NUMBER_SIZE, setFlamePaint, setRimFinish, STANCE, stripeFrame, tailGlow, tintGlass, type CarDecals } from './period-cars/model';
@@ -156,6 +158,13 @@ let templatePromise: Promise<Template> | undefined;
 /** Surfaces under 1,500 triangles keep one level: simplifying them saves nothing a frame would notice. */
 const CAR_DETAIL_MIN_INDICES = 4500;
 const castsCoupeShadow = (material: string) => material !== 'Windows' && material !== 'LampCovers';
+/**
+ * Round 27 (FRAME): surfaces inside the body's and the wheels' own shadow. They receive the sun's shadow but cast none
+ * (as the period bodies' interiors: period-cars/model.ts): a fifth of the cars' shadow draws and a third of their
+ * shadow triangles, with frames unchanged beyond the frame-to-frame noise (output/r27/frame/shadows). In the real picture
+ * only (final sweep): the pixel and clean pictures draw the shadows they drew before the round.
+ */
+const ENCLOSED_SHADOW = /^(Interior|InteriorPlastic2?|Seatbelt|SteeringWheel|BrakeCaliper|Brake_Disc)$/;
 
 async function loadShadowIndices(): Promise<Map<string, ShadowIndices>> {
   const directory = `${import.meta.env.BASE_URL}assets/models/sora-ae86/`;
@@ -552,6 +561,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     mesh.name = `Detailed coupe ${material.name}`;
     mesh.userData.shadowKey = `${surface.wheel}:${surface.fixed}:${surface.headlight}:${material.name}`;
     mesh.castShadow = castsCoupeShadow(material.name); mesh.receiveShadow = mesh.castShadow;
+    if (isRealPicture() && ENCLOSED_SHADOW.test(material.name)) mesh.castShadow = false;
     if (mesh.castShadow && surface.shadowIndex) {
       let beautyIndex = surface.geometry.index!;
       mesh.userData.shadowIndexCount = surface.shadowIndex.count;
@@ -566,6 +576,9 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     if (mesh.castShadow) shadowMeshes.push(mesh);
     // Round 23: the level this draw's size on screen needs (a damaged surface draws its own groups in full).
     if (detailLevels(surface.geometry)) selectDetailByScreen(mesh, CAR_DETAIL);
+    // Round 27 (CARS, the real picture): a tyre's sun shadow from its coarsest level (a round blot under the arch either
+    // way); the other pictures' shadow draws are unchanged.
+    if (mesh.castShadow && material.name === 'TireMaterial' && !surface.shadowIndex && detailLevels(surface.geometry)) coarseTyreShadow(mesh);
     surfaceMaterials[surfaceIndex] = material;
     const ranges = template.breakage.ranges[surfaceIndex];
     if (ranges) breakable.push({ mesh, surface, material, ranges, beforeShadow: mesh.onBeforeShadow, afterShadow: mesh.onAfterShadow });

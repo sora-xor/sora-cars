@@ -1176,7 +1176,7 @@ export function periodCityMaterials(emblemUrl: string, interiorsUrl?: string, sh
   shared = { wall, stone, roof, metal, glass: glassMaterial(interiorsUrl && !real ? interiorsTexture(interiorsUrl) : null), sign: signMaterial, lamp: lampMaterial(), water, ground,
     floodlit: floodlitMaterial(), neon: neonMaterial, flag: bannerMaterial(neon), awning: awningMaterial(awningAtlas()),
     tsuiji: floodlitMaterial(true), leaf: fallenLeafMaterial(), shop: shopTileMaterial(real ? undefined : shopfrontsUrl, shopfrontsDayUrl, shopPeopleUrl),
-    pool: shopPoolMaterial(cityNight) };
+    pool: shopPoolMaterial(cityNight, real) };
   if (real) Object.assign(shared, realCityMaterials(shared, { windows, cityNight, windowLook, upperGain, lobbyShare, lampHeads: cityLampHeads, lampWash,
     groundLights: cityGroundLights, wallGi, windowLitGlsl: WINDOW_LIT_GLSL, shopLight: shopTileLight, shopRoom, shopRoomFit, shopRoomDay, signs: cityNight }, shopPeopleUrl));
   // Round 26 NATURE: the fallen leaves lie dull, curled at the rim and wet in the rain (real/nature-litter.ts).

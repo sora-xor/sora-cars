@@ -199,8 +199,19 @@ export interface CarOptions {
    * to 0.74 by day, dusk and sunrise; at night its own lamp keeps round 21's 0.86 floor. 0: 0.86 always.
    */
   carPlateShade: number;
-  /** 1: a near car's rear plate carries drawn lettering (a class line and a four-digit serial per car) on its held rectangle. */
+  /**
+   * 1: a near car's rear plate carries drawn lettering (a class line and a four-digit serial per car) on its held
+   * rectangle. Round 27: 2 also letters a plate too small for the full lettering but 20 x 11 cells or more with the serial
+   * alone in 3 x 5 figures under the class line's weight (plateCompact; the real picture's chunkier car cells).
+   */
   carPlateSerial: number;
+  /**
+   * Round 27: 1 measures a car's plate box from its rear plate alone (the rear-most 'LicensePlate' mesh). The procedural
+   * fleet carries a front and a rear plate as two meshes at different heights, and their union ran the length of the car
+   * from the front bumper's height to the rear plate's top: the plate's darker share and its frame covered the rear
+   * bumper and the plate's lettering never fitted. 0: the union, as before.
+   */
+  carRearPlate: number;
   /**
    * Round 25 (cars): 1 draws each tail lamp's wet-road reflection as wide as its lens, with a hot core, broken into
    * ripple patches, lit by the brake and faded as the rear lens turns from the camera, aimed from this frame's camera
@@ -236,7 +247,7 @@ export const CAR_DEFAULTS: CarOptions = {
   // Refine round 3.
   carPlateHold: 1, carPlateStepHold: 0.03, carLampFlat: 1, carEdgeSteady: 1,
   // Round 21.
-  carLampRelief: 1, carLampHalo: 1, carRearGlassDetail: 0.7, carEmblemCrisp: 1, carEmblemTall: 1, carPlateSerial: 1,
+  carLampRelief: 1, carLampHalo: 1, carRearGlassDetail: 0.7, carEmblemCrisp: 1, carEmblemTall: 1, carPlateSerial: 1, carRearPlate: 0,
   // Round 22.
   carFarParts: 1, carBrakeLamps: 0.5, carPanelShade: 0.05, carGlassTint: 0.8, carPlateShade: 1, carGlassOver: 1,
   // Round 25.
@@ -375,11 +386,22 @@ export { PLATE_SERIALS };
  * serial's dash between them, each varied by its digit, and from 5 rows a class line of dots above; from 5 x 2: two
  * short dashes.
  */
-export function plateCompactAt(w: number, h: number, x: number, y: number, serial = 1111): 0 | 1 | 2 | 3 {
+export function plateCompactAt(w: number, h: number, x: number, y: number, serial = 1111, small = false): 0 | 1 | 2 | 3 {
   if (Math.min(Math.trunc((w - 2) / 23), Math.trunc((h - 2) / 9)) >= 1) return 0;
   const frame = w >= 11 && h >= 6 ? 1 : 0;
   if (frame === 1 && (x === 0 || x === w - 1 || y === 0 || y === h - 1)) return 1;
   const faceW = w - 2 * frame, faceH = h - 2 * frame, fx = x - frame, fy = y - frame;
+  if (small && faceW >= 18 && faceH >= 9) {
+    // Round 27 (carPlateSerial 2): the serial alone in 3 x 5 figures under the class line's weight (18 x 9 units).
+    const ux = fx - Math.trunc((faceW - 18) / 2), uy = faceH - 1 - Math.trunc((faceH - 9) / 2) - fy;
+    if (ux < 0 || ux >= 18 || uy < 0 || uy >= 9) return 2;
+    const glyph = (bits: number, gx: number, gy: number, rows: number) =>
+      gx >= 0 && gx < 3 && gy >= 0 && gy < rows && ((bits >> (rows * 3 - 1 - (gy * 3 + gx))) & 1) === 1;
+    if (uy < 3) return glyph(495, ux - 1, uy, 3) || glyph(189, ux - 5, uy, 3) || glyph(430, ux - 10, uy, 3) || glyph(435, ux - 14, uy, 3) ? 3 : 2;
+    const row = uy - 4, digit = (d: number) => PLATE_DIGITS[d % 10]!;
+    return glyph(digit(Math.trunc(serial / 1000)), ux, row, 5) || glyph(digit(Math.trunc(serial / 100)), ux - 4, row, 5)
+      || (row === 2 && ux >= 8 && ux <= 9) || glyph(digit(Math.trunc(serial / 10)), ux - 11, row, 5) || glyph(digit(serial), ux - 15, row, 5) ? 3 : 2;
+  }
   if (faceW >= 9 && faceH >= 3) {
     const at = fx - Math.trunc((faceW - 9) / 2);
     const classRow = faceH >= 6 ? faceH - 2 : faceH - 1;
@@ -840,6 +862,23 @@ void main() {
  * Round 21: car parts drawn on the art grid in the car's own frame (docs/pixel-art-renderer.md, round twenty-one):
  * the lit rear lamp and its bloom, the rear glass, the roof emblem and the plate's lettering.
  */
+/** Round 27 (carPlateSerial 2): plateCompact's small-plate branch, written in before the anchor's second line (createCars). */
+const PLATE_SMALL_GLSL = `  if (carPartScene.z > 1.5 && faceW >= 18 && faceH >= 9) {
+    // Round 27 (carPlateSerial 2): the serial alone in 3 x 5 figures, its dash two cells wide, under the class line's
+    // weight (18 x 9 units, no kana): the real picture's chunkier cells keep a legible plate.
+    int ux = fx - (faceW - 18) / 2, uy = faceH - 1 - (faceH - 9) / 2 - fy;
+    if (ux < 0 || ux >= 18 || uy < 0 || uy >= 9) return 2;
+    if (uy < 3) return glyph3(495, ux - 1, uy, 3) || glyph3(189, ux - 5, uy, 3) || glyph3(430, ux - 10, uy, 3) || glyph3(435, ux - 14, uy, 3) ? 3 : 2;
+    int row = uy - 4;
+    return glyph3(PLATE_DIGITS[(serial / 1000) % 10], ux, row, 5) || glyph3(PLATE_DIGITS[(serial / 100) % 10], ux - 4, row, 5)
+      || (row == 2 && ux >= 8 && ux <= 9) || glyph3(PLATE_DIGITS[(serial / 10) % 10], ux - 11, row, 5)
+      || glyph3(PLATE_DIGITS[serial % 10], ux - 15, row, 5) ? 3 : 2;
+  }
+`;
+const PLATE_SMALL_ANCHOR = `  int faceW = w - 2 * frame, faceH = h - 2 * frame, fx = x - frame, fy = y - frame;
+  if (faceW >= 9 && faceH >= 3) {
+    int at = fx - (faceW - 9) / 2;`;
+
 const PARTS_GLSL = /* glsl */ `
 const int STREET_LAMPS = ${CAR_STREET_LAMPS};
 const int EMBLEM_ROWS = ${EMBLEM_ROWS};
@@ -1986,7 +2025,7 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
       state.set(depth, 1 + (lamp?.braking ? 1 : 0) + (lamp?.smoked ? 2 : 0), halfX, shift);
     }
   };
-  let platesOn = true;
+  let platesOn = true, rearPlate = false;
   const plateHeld = new Float32Array(MAX_MOVERS * 4), plateKnown = new Uint8Array(MAX_MOVERS);
   const plateCorner = new THREE.Vector3(), plateClip = new THREE.Vector4(), plateNormal = new THREE.Vector3();
   /**
@@ -2041,6 +2080,13 @@ export function createCars(shared: PixelArtSharedUniforms, palette: PixelPalette
   const maskMaterial = stageMaterial('SORA pixel-art car mask', shared, MASK_FRAGMENT, maskUniforms);
   const paintMaterial = stageMaterial('SORA pixel-art car paint', shared, PAINT_FRAGMENT, paintUniforms);
   const toneMaterial = stageMaterial('SORA pixel-art car tone', shared, TONE_FRAGMENT, toneUniforms);
+  /*
+   * Round 27 (carPlateSerial 2, the real picture's car layer only): plateCompact's small-plate serial is written into the
+   * car lines' programs only when the option asks for it, so the pixel picture compiles its programs' text unchanged
+   * (an inactive branch still moved the pixel picture's pixels once, with the street people's).
+   */
+  const smallPlates = (text: string) => text.replace(PLATE_SMALL_ANCHOR, PLATE_SMALL_ANCHOR.split('\n')[0] + '\n' + PLATE_SMALL_GLSL
+    + PLATE_SMALL_ANCHOR.slice(PLATE_SMALL_ANCHOR.indexOf('\n') + 1));
   const linesMaterial = stageMaterial('SORA pixel-art car lines', shared,
     `${LINES_FRAGMENT}
 void main() { drawCarLines(); if (artCarId(artCell()) == 0) carBloomOutside(); }`, linesUniforms);
@@ -2052,6 +2098,7 @@ void main() {
   if (artCarId(artCell()) > 0) drawCarLines();
   else { drawStreetGlints(); carBloomOutside(); }
 }`, { ...linesUniforms, ...deps.glints });
+  const linesText = [linesMaterial.fragmentShader, combinedMaterial ? combinedMaterial.fragmentShader : ''];
   let glassReach = CAR_DEFAULTS.carGlassReach;
   let paintRan = false;
 
@@ -2064,7 +2111,7 @@ void main() {
     },
     beginFrame() { shared.artCarsReady.value = 0; paintRan = false; },
     render(frame: PixelArtFrame) {
-      features.update();
+      features.update(rearPlate);
       projectPlates(frame);
       projectParts(frame);
       frame.draw(directMaterial, directTarget);
@@ -2160,6 +2207,7 @@ void main() {
       paintUniforms.carHueLock.value = Math.max(0, o.carHueLock) * Math.PI / 180;
       taillightsOn = o.carTaillights > 0;
       platesOn = o.carPlateHold > 0;
+      rearPlate = o.carRearPlate > 0;
       toneUniforms.carPlateStepHold.value = platesOn ? Math.max(0, o.carPlateStepHold) : -1;
       linesUniforms.carLampFlat.value = o.carLampFlat > 0 ? 1 : 0;
       linesUniforms.carBrakeLamps.value = THREE.MathUtils.clamp(o.carBrakeLamps, 0, 1);
@@ -2173,7 +2221,12 @@ void main() {
       glassOn = glass > 0; emblemOn = o.carEmblemCrisp > 0; emblemRows = o.carEmblemTall > 0 ? 1 : 0; emblemSampleAll = o.carEmblemCrisp >= 2;
       partsOn = relief > 0 || o.carLampHalo > 0 || glassOn || emblemOn;
       linesUniforms.carParts.value.set(relief, glass, emblemOn ? 1 : 0, Math.max(0, o.carLampHalo));
-      linesUniforms.carPartScene.value.z = o.carPlateSerial > 0 ? 1 : 0;
+      linesUniforms.carPartScene.value.z = o.carPlateSerial >= 2 ? 2 : o.carPlateSerial > 0 ? 1 : 0;
+      [linesMaterial, combinedMaterial].forEach((material, i) => {
+        if (!material) return;
+        const text = o.carPlateSerial >= 2 ? smallPlates(linesText[i]!) : linesText[i]!;
+        if (material.fragmentShader !== text) { material.fragmentShader = text; material.needsUpdate = true; }
+      });
       linesUniforms.carPartScene.value.w = THREE.MathUtils.clamp(o.carFarParts, 0, 1);
       farParts = o.carFarParts > 0.25;
       paintUniforms.carGlassDepth.value = glass;
@@ -2340,14 +2393,15 @@ export function measureCarParts(object: THREE.Object3D, tail: THREE.Box3 | null,
 export function createCarFeatures(movers: MoverSlots) {
   const slots = () => Array.from({ length: MAX_MOVERS }, () => new THREE.Vector4());
   const plateMin = slots(), plateMax = slots(), tailMin = slots(), tailMax = slots(), cabinMin = slots(), cabinMax = slots();
-  const known = new WeakMap<THREE.Object3D, { plate: THREE.Box3 | null; tail: THREE.Box3 | null; cabin: THREE.Box3 | null; parts: [CarPartShapes?, CarPartShapes?] }>();
+  const known = new WeakMap<THREE.Object3D, { plate: THREE.Box3 | null; rearPlate: THREE.Box3 | null; tail: THREE.Box3 | null; cabin: THREE.Box3 | null;
+    parts: [CarPartShapes?, CarPartShapes?] }>();
   const parts: (CarPartShapes | null)[] = new Array(MAX_MOVERS).fill(null);
   const names = ['LicensePlate', 'TailightFrame', 'Windows'];
   const inverse = new THREE.Matrix4(), relative = new THREE.Matrix4(), box = new THREE.Box3();
   const measure = (object: THREE.Object3D) => {
     let entry = known.get(object);
     if (entry) return entry;
-    const plate = new THREE.Box3(), tail = new THREE.Box3(), cabin = new THREE.Box3();
+    const plate = new THREE.Box3(), tail = new THREE.Box3(), cabin = new THREE.Box3(), rearPlate = new THREE.Box3();
     inverse.copy(object.matrixWorld).invert();
     object.traverse(child => {
       const mesh = child as THREE.Mesh;
@@ -2358,8 +2412,11 @@ export function createCarFeatures(movers: MoverSlots) {
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       box.copy(mesh.geometry.boundingBox!).applyMatrix4(relative.multiplyMatrices(inverse, mesh.matrixWorld));
       (name === 'LicensePlate' ? plate : name === 'Windows' ? cabin : tail).union(box);
+      // The rear-most plate mesh (the car's frame looks down +z).
+      if (name === 'LicensePlate' && (rearPlate.isEmpty() || box.max.z + box.min.z < rearPlate.max.z + rearPlate.min.z)) rearPlate.copy(box);
     });
-    entry = { plate: plate.isEmpty() ? null : plate, tail: tail.isEmpty() ? null : tail, cabin: cabin.isEmpty() ? null : cabin, parts: [] };
+    entry = { plate: plate.isEmpty() ? null : plate, rearPlate: rearPlate.isEmpty() ? null : rearPlate, tail: tail.isEmpty() ? null : tail,
+      cabin: cabin.isEmpty() ? null : cabin, parts: [] };
     known.set(object, entry);
     return entry;
   };
@@ -2371,13 +2428,13 @@ export function createCarFeatures(movers: MoverSlots) {
     plateMin, plateMax, tailMin, tailMax, cabinMin, cabinMax,
     /** Round 21: each slot's lens, rear glass and roof emblem in the car's own frame (null: inactive slot). */
     parts: parts as readonly (CarPartShapes | null)[],
-    /** After the mover slots updated this frame (matrixWorld current). */
-    update() {
+    /** After the mover slots updated this frame (matrixWorld current); `rear`: the rear plate's box alone (carRearPlate). */
+    update(rear = false) {
       const detail = CAR_DETAIL.value > 0 ? 1 : 0;
       for (let i = 0; i < MAX_MOVERS; i++) {
         const object = movers.objects[i];
         const entry = object && movers.max[i]!.w > 0.5 ? measure(object) : null;
-        write(plateMin[i]!, plateMax[i]!, entry?.plate ?? null);
+        write(plateMin[i]!, plateMax[i]!, (rear ? entry?.rearPlate : entry?.plate) ?? null);
         write(tailMin[i]!, tailMax[i]!, entry?.tail ?? null);
         write(cabinMin[i]!, cabinMax[i]!, entry?.cabin ?? null);
         if (entry && object && !entry.parts[detail]) entry.parts[detail] = measureCarParts(object, entry.tail, entry.cabin);

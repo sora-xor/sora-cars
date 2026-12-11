@@ -60,6 +60,13 @@ far towers unfogged), `wallSplash`, `tileTilt`, `stucco`, `wallLamps`, `fillShap
 `streetLights`, `roofRails`, `sillStreaks`, `deepSills` and `spillReach` (1: as the pixel picture) at build time, so after
 configuring them call `world.periodCity.rebuild()`.
 
+Round 27 added these (defaults in `real/city.ts`; each is described where it was added in the round 27 sections below,
+which also say whether it acts live or at build time): `crowd` (1; 4 or more keeps everyone), `furnish` (1), `furnishPx`
+(12), `windowGlow` (.7), `dayRooms` (1), `dayShops` (1.6), `dayGlassGloss` (.2), `reveals` (1), `revealDepth` (.14),
+`warmFloors` (1), `wallFoot` (1), `wallKit` (1), `skylineDay` (.2), `shoji` (1), `palette` (1), `streetKit` (1, build
+time), `signage` (1, build time), `clutter` (1), `duskPaper` (1.2), `duskRooms` (1.4), `duskInns` (.94), `duskGlow` (1.5),
+`neonDay` (1), `eaveWash` (1.5), `latticeGlow` (2), `shopsOpen` (.92).
+
 ## Assets (new files only, `public/assets/r26/city/`)
 
 `shops-v2.webp` (2016 x 2816, the 96 shop interiors), `rooms-v1.webp` (1536 x 1024, 16 room back walls),
@@ -87,3 +94,245 @@ the same step in TypeScript, the reference against LIGHT's city night share); th
 `npx tsx --test tests/real-picture-city-stream.test.ts`: a far chunk streams in by slices, is warmed a frame later and
 shown one object a frame (its geometry the same as a seek builds); a chunk near the car, and every chunk outside the real
 picture, builds and shows whole at once.
+
+## Round 27 (CITY)
+
+All real picture only: the layout's real-only plans take effect through `PeriodCityOptions.real` (period-city/index.ts
+passes it when `isRealPicture()`), everything else behind `isRealPicture()` or in `src/game/three/real/`.
+
+- **The start's glass-walled offices** (owner's decision; layout.ts `PeriodStreetPlan.realBlocks`, buildings.ts
+  `glassOffice`). Two blocks on Tokyo's start straight (p 6652-6698 left, 6656-6694 right) are built whole over the
+  frontage lots drawn there; those lots give way (their ground stays taken, so every other lot is drawn and placed as
+  before). Left: nine floors of glazing between thin mullions over a boutique (granite piers, five bays of the
+  `mannequins` tile, an entrance recess with the lifts tile). Right: eight floors over showa shops with lit name boards
+  and drink machines. Both light 0.94 / 0.82 of their office rooms (`lateRoomsOf`).
+- **Furnished office floors** (city-glsl.ts `rcFurnish`, live `furnish`, 0 = round 26's rooms): desks' rows as boxes
+  with chairs, a run of tall steel cabinets in a third of the rooms, a potted plant by the glass in most, a column behind
+  the pier, a hanging department plate, a schedule board; twin tubes on inverted-Fuji housings with the light pooled round
+  them; after hours most floors lit only over the desks in use (2.5-7.5 m of the floor; a third lit throughout); more
+  blinds part drawn, glowing with the room behind (city.ts glass). +0.1 ms at the hero (inside the noise).
+- **Pavements of a rainy evening** (people.ts `REAL_CROWD_SHARE`, `realCrowdShare`, `thinCrowd`, live `crowd`, >= 4 keeps
+  everyone): each district keeps its share (Kanda 0.3 at night, more by day, 30 % fewer in full rain), by group from the
+  station's hash; animals and the start's fans stay. The stations are cast again when LIGHT's night or rain moves a quarter.
+- **The far street** (layout.ts `realRise`, skyline.ts `realCityTowers`, plan `realTowers`): Tokyo's third and fourth rows'
+  offices rise (half of row 3 to 10-15 floors, two thirds of row 4 to 13-21); at the start straight's end the right-hand
+  back rows become 15-26-floor offices (the hero's vanishing point); 30 clusters of anonymous high-rises round the circuit's
+  outside (never inside: the Palace), each one far object of two draws, lit window bays (3.2 m glass, 0.6 m piers) by the
+  late share, rooftop signs on some, red aviation lights. Every lot stays where it stood.
+- **Windows through the wet air** (city.ts glass, live `windowGlow`, 0.7; 0 = the fog's plain mix): the share of a lit
+  room's light the fog took is given back as forward-scattered glow, so far offices read as lit floors in the rain.
+- **Shop light by trade** (shop-light.ts `POOL_HUES`, `tradeHue`; buildings.ts `bayPools`): a real front's pavement pool in
+  its trade's colour (cool white, tungsten, lantern red, green-white, pink, showroom white), carried in the pool's red in
+  twos; other pictures' pools unchanged. LIGHT's shop spots take the same trade colours since integration (below).
+
+Tests: `npx tsx --test tests/real-picture-city-r27.test.ts` (the blocks and their lots, the glass offices' glazing and late
+panes, the boutique tiles, crowd shares and thinning, furnishing and glow switches, back-row rise, far tower clusters clear
+of the road and outside the loop, pool hues).
+Tools: captures with `scripts/real-picture-shots.mjs`, costs with
+`scripts/real-picture-perf.mjs` (toggles `furnish`, `crowd`, `windowGlow` via `T.real('city', ...)`, the far towers via
+`T.hide(o => o.name === 'real-city-towers')`).
+
+### Round 27, second pass: daylight
+
+Every switch lives in `realCity` (real/city.ts); build-time ones rebuild with the city.
+
+- **Day glass** (glass shader, live `dayGlassGloss` 0.2): by day the pane leaves only a fifth of its reflection to the
+  pipeline's trace, the rest to its own environment (LIGHT's sky and the canyon's frontage, fresnel, both faces). The
+  trace's fallback for rays leaving the screen upward is darker than the sky, so by day every upper window was a dark
+  stamp. At night as before.
+- **Rooms and shops by day** (live `dayRooms` 1, `dayShops` 1.6): a room takes the daylight falling in from its window,
+  brighter for the first metres (the traced hit's depth) and fading to the back; blinds and curtains at the glass take
+  half the facade's light; most flats keep a lace curtain by day; 82 % of offices and lobbies have their fittings on; an
+  open shop's lamps light its goods. The fittings and shop lamps go in as indirect diffuse light times the scene's own
+  `irradiance + iblIrradiance`, so they follow LIGHT's sky (golden hour, cloud), not fixed numbers. The office floors'
+  after-hours zoning applies toward night only (city-glsl.ts `evening`).
+- **The openings' depth** (build-time marks, live drawing: `reveals` 1, `revealDepth` 0.14 m): panes built flush (a back
+  row's windows, a flank's grid, the shell's stray flank windows) carry `REAL_FLUSH_PANE` in their kind (geometry.ts;
+  real builds only) and the glass draws their soffit, jambs and sill as rendered plaster faces by parallax. Every pane
+  then takes its opening's shade: the sun only past the lintel and jambs (`rcSunIn`), the sky only where its reflected
+  ray leaves the opening, the soffit's shade where it does not (`rcSkyIn`). The frontage's and second row's flank windows
+  get sills (`flankSill`).
+- **The wall kit** (build time `wallKit` 1): air conditioners under two in five flats' upper windows and one in six
+  offices', on the second row as on the frontage (round 26: one in five, one in twelve, the frontage only). +2.8 % of the
+  city's built triangles over Tokyo.
+- **The wall's foot** (live `wallFoot` 1): the last 30 cm of a wall darker where it meets the pavement.
+- **Warm office floors** (live `warmFloors` 1): a late block's offices (the start's, Tokyo's towers) in the target's
+  colours: 62 % deep warm white behind amber-tinted slats, 20 % pale warm, the rest neutral or cool.
+- **Paper screens** (build-time marks `REAL_SHOJI_PANE`, live drawing, `shoji` 1): an inn's upper rooms (front and
+  flanks) and a town house's lattice or glazed upper windows show sliding paper panels on a 28 x 22 cm lattice inside
+  the glass, glowing with the room's lamp, one panel in four slid aside, four rooms in five lit toward night; pale paper
+  by day.
+- **Far towers by day** (live `skylineDay` 0.2): their lit floors at a fifth of the twilight level by day.
+- **Cost** (live `furnishPx` 12): an office's furniture only behind panes 12 px or more on their shorter side.
+- **Shop light colour** (buildings.ts `CityFixture.hue`, shop-light.ts `tradeLightColour`): every shop fixture carries
+  its trade's hue (`tradeHue`, the pools' colours); `tradeLightColour(hue, base, out)` tints a light's colour at the same
+  luminance. Wired at integration: world.ts carries each fixture's hue onto its shop spot (`userData.tradeHue`) and
+  real/light.ts tints `frame.shopColour` with it (`tradeLightColour`; hue 0 keeps the mood's own colour).
+
+Paired GPU costs (M1 Ultra, 1080p, shared GPU): every live part at once (`all2`, with the furniture saving) -0.13 ms
+[-0.38, 0.29] at the night hero (tokyo:0:0.95, rain), +0.14 [-0.06, 0.35] by day (nara-1986:0:0.05), +0.14 [-0.06, 0.34]
+at Kyoto's dusk; `furnishPx` saves 0.06-0.19 ms at the hero; `shoji` -0.05 [-0.38, 0.27].
+
+Tests: the second-pass block of `tests/real-picture-city-r27.test.ts`.
+
+### Round 27, third pass: a 1986 street by day, the dusk towns' glow
+
+- **The street's palette** (build time `palette` 1; buildings.ts `realPaint`, geometry.ts `RealWallPaint`): each block
+  of flats, offices, tenant buildings, shop-houses, houses and hotels takes a paint by its lot's hash (none of its
+  draws): sprayed stucco in cream, ochre, pale green or faded pink, small square tile in brown or olive, cream tile,
+  exposed concrete (the panels finish, its form-tie holes), pale blue-grey, or (8 %) the grey-white it was built in. The
+  builder hands each wall face to the paint: a pale, greyish face (linear luminance over 0.2, saturation under 0.3) takes
+  the paint's colour at its own brightness (reveals, sills and trims in step) and, over stucco, tile, mosaic or concrete,
+  its finish; brick, boards, metal, coloured cladding, signs and shopfronts keep theirs. The flanks take three quarters
+  of it. The colours sit 1.3 times further from grey than their swatches: under the day's sky light the swatches as
+  picked read as greys a shade warmer than before.
+- **The street's kit** (build time `streetKit` 1, every piece from the lot's own hashes): a steel fire stair down the
+  flank toward oncoming traffic of 45 % of the flats, tenant buildings, offices and hotels of the first three rows (9 m or
+  taller), a landing at every floor with its rail, a flight between; aerials on the far rows' roofs; a steel sign frame
+  with its board on a third of the commercial roofs without a billboard; a futon over the rail of one balcony in six
+  (one in ten on the far rows), the wash on a pole on a third more; a stacked tenant sign on 45 % of the offices off the
+  office district; a town house's lit box sign by the door and a board on its pent roof (the street's own fascia names:
+  invented shops, no brands). +6.4 % of the city's built triangles on Tokyo's plan, no new draws (the chunks' merged
+  meshes).
+- **Timber washed warm** (live `eaveWash` 1.5): toward night a timber front (lapped boards, or a dark brown wall) takes
+  the warm light of its eaves' lamps, lanterns and lit rooms, brightest at the street floor, scaled by LIGHT's street
+  lights; compressed (the square root of the albedo), so near-black boards take nearly as much as pale ones and the grain,
+  balconies and rails read where they stood black.
+- **Noren** (same switch; geometry.ts `REAL_CLOTH_PATTERN`, real builds only): an inn's and a town house's doorway noren
+  glow with the shop's light through the indigo cloth.
+- **Every shop open** (live `shopsOpen` 0.92): toward night at least that share of the shops lit (LIGHT's own share
+  where higher). **Lattice fronts** (live `latticeGlow` 2): an inn's or a teahouse's lattice room twice as bright toward
+  night, its paper lit through the bars.
+- **Curtains by day** (live `dayCurtains` 0.8): a curtain or blind at the glass takes 0.8 of the facade's light (0.55
+  before), and nine flats in ten keep a denser, warm lace (0.66 of the pane, 0.36 before): Nara's upstairs window reads
+  as a sunlit curtain, not a dark pane.
+- **Shop pools on wet flags** (live `poolWet` 0.85; shop-light.ts `REAL_POOL_WET`): the pools fade by ROAD's published
+  wetness (`realGroundUniforms.soraRealWet`) times 0.85, so soaked flags keep a faint remainder in each trade's colour and
+  ROAD's mirror of the shop takes over; dry pavements keep them whole; the pixel and clean pictures never fade them. At
+  the night hero after ROAD's second pass the faded pavement measures as the pavement with no pools at all (the pale band
+  that remains there is not the pools).
+
+Paired GPU costs (M1 Ultra, 1080p, shared GPU, rain 1, 480 frames): every live part at once (`all3`) -0.09 ms [-0.42,
+0.42] at nara-1986:0:0.5; at tokyo:1:0.3 +0.43 [-0.63, 1.41] and +0.27 [-0.91, 1.23] with the null toggle +0.45 [-0.28,
+1.28] in the same run (no cost to tell from the null). The build-time palette and kit cannot be toggled per frame; the
+kit is +6.4 % of the built triangles in the same draws.
+
+Tests: the third-pass block of `tests/real-picture-city-r27.test.ts`.
+
+### Round 27, fourth pass: a 1986 street's signs and clutter, Tokyo's dawn frontage, dusk paper
+
+- **Signage** (build time `signage` 1; buildings.ts `realStreetSigns`, run after each lot's builder on its own stream,
+  hash 401): rows 1 and 2 of the shop-houses, tenant buildings, offices, flats, hotels, parlours and car parks carry
+  sleeve signs (袖看板) at mixed heights, clear of both corners (where the builders' own signs hang) and 2.3 m apart:
+  lightboxes printed with tenants' names (`verticalSign`), tall neon spelling a trade on its brackets and neon blades
+  (`realNeonSleeve`: nightlife.ts's prints, most burning steady; the nightlife kit's spell themselves out and a still
+  frame often caught them dark). The start's two glass blocks get three times Kanda's number, hung from 5 to 13 m (over
+  the street trees' crowns), and the shop block a rooftop neon on its stand with chasing bulbs; a quarter of the tall flats and shop-houses too (none where the street kit's roof board stands,
+  whose board now has a ring of chasing bulbs). The eating streets' shop fronts take lantern strings (提灯) under the
+  eaves, and half the fronts a lit standing sign on the pavement. Density by district (Kanda 1, office 0.8, town 0.75,
+  onsen 0.7, harbour 0.6, residential 0.5, Nikko 0.45, moat and quay 0.35); a street with its own sign pool (the old
+  towns) at 0.55 of it, its sleeve signs mostly boards lit from within, and its town houses and inns in their register
+  instead: a pair of red lanterns at an eatery's door, a cedar ball (杉玉) at one brewer's in six, the doorway noren
+  printed with its trade (the noren atlas). Invented names and trades only. A sign stands out at most `clearance` − 0.5 m
+  (1.3 m at most); nothing reaches the kerb. Signs are emissive faces (sign, neon and lamp materials), never lights:
+  their light reaches the wet road as PIPELINE's screen-space reflection of those faces, as every lit front's does, and
+  through bloom (the green sleeve at tokyo:0:0.62 lays its column on the wet lane).
+- **Clutter** (build time `clutter` 1; `realStreetClutter`, hash 409, front row only): bicycles, 50 cc mopeds
+  (`realMoped`), stacked beer cases, crates, potted plants at the shop fronts (clear of the shop's pavement light and of
+  each other), gas meters, their pipe and its drip stain on a flank, and a closing shop's roller shutter part way down
+  from its box (every shop opening the builder made: `Context.openings`).
+- **Tokyo's dawn frontage** (layout.ts `PeriodStreetPlan.realFrontage`, real layouts only): at tokyo:1:0.3 the right
+  side was the National Theatre's and the Supreme Court's 40 m set-back lawns behind one blank wall. 1990–2215 m on
+  side −1 now places shop-houses (62 %) and tenant buildings ('town' district, their own seeds, hash 2728) where the
+  ground is free, after every other lot (which stand as they stood); where the world leaves the ground open there they
+  stand at the road's height. The frontage brings its own shop fronts, signs, fire stairs, roof tanks and billboards.
+- **Flank room** (`PeriodLot.realFlankGap`, real layouts only, review finding): each lot's room to the next footprint
+  beside each flank (tested at 0.2, 0.5 and 1.45 m). A fire stair (1.31 m out) stands on the flank toward oncoming
+  traffic, else the other, only with 1.45 m clear; round 26's floodlight arms over a flank board stop 0.2 m short of the
+  neighbour (none under 0.5 m); a gas meter needs 0.2 m.
+- **The kit's runs** (geometry.ts `CityMeshBuilder.kit`, review finding): the street kit, signage and clutter build
+  inside `kit`. A stream the kit opens first moves to where the build itself first writes it, so the chunk's meshes
+  keep the order they have without the kit; with `traceKit` the runs are kept for the tests, which take them out and
+  find the pixel build's signs, neon, flags and panes one for one, and every stream of the real build as without the kit.
+- **The old pictures' shop pools** (review finding): `shopPoolMaterial(night, real)`; the pixel and clean pictures'
+  material is c69e000's (program text hashed in the tests, its uniforms, three's own cache key); only the real one reads
+  the trade colours and the wet flags (cache key `period-city-shop-pools-real`). A pool with no trade colour keeps its
+  level in red whatever the level.
+- **Dusk paper** (live `duskPaper` 0.75, `duskRooms` 1.4; LIGHT's dusk work): at dusk (`cityNight` over 1 but LIGHT's
+  night still 0) the frame's exposure is 2–3, so a screen's lamplight, drawn at the night's level, blew past white to
+  flat cream. Before LIGHT's night (`rcDusk` = clamp(cityNight) × (1 − night)) the paper's glow is drawn over the
+  exposure (rcOpt13.z, read at upload) at `duskPaper` × the night's level, a deeper amber, and the glass over the paper is
+  dull (its gloss 0.3, rough 0.5). Each paper-screened house has a mood (geometry.ts `REAL_HOUSE_MOOD`, its hash 421):
+  most lit, 24 % dark (a lamp in one room in six), 14 % with a seated figure's shadow on a screen in three. Homes' and
+  offices' rooms lit at dusk are `duskRooms` × LIGHT's share (the same decision for the glass and the wall's spill);
+  full night as before.
+
+Counts (the perf tool's draws and triangles, a/b over its creeping camera; same page, the city rebuilt with signage and
+clutter off and on twice): at the hero (tokyo:0:0.95, rain) 351–354 draws either way, 1.20–1.21M triangles off and
+1.23–1.24M on (+2.5 %); at Tokyo dawn (tokyo:1:0.3) 534–548 draws either way, 1.25M off and 1.26M on (+0.8 %). Against
+the integrate tip before this pass (8c07046, before the merge of 4678c77): hero 343–351 draws and 1.17M triangles, dawn
+522–538 draws and 1.24M (the dawn frontage, its kit and the merged work together: about +5 draws and +40k triangles
+there). Frame cost of the build-time parts cannot be paired per frame; unpaired, alternating rebuilds on this shared GPU
+read the same with them as without (hero 16.7–17.1 ms on, 16.9–23.2 off; dawn 15.6–16.5 on, 17.1–21.1 off). The live
+dusk parts (`dusk4`: duskPaper 0, duskRooms 1) cost −0.07 ms [−0.43, 0.24] at kyoto-1986:0:0.262 (480 frames, null
++0.19 [−0.08, 0.46]). If a stretch ever needs it, the ladder step is `signage` 0 / `clutter` 0 (build time).
+
+Tests: the fourth-pass block of `tests/real-picture-city-r27.test.ts` (the pool program's hash, the flank room and the
+stairs, the signage, the clutter, the dawn frontage, the dusk paper) and the kit-aware "keeps every draw" test of
+`tests/real-picture-city-walls.test.ts`.
+
+### Round 27, fifth pass: the booth, dusk windows, the start's signs, neon by day
+
+- **The white box** at Tokyo's moat-road frontage (tokyo:1:0.3, and at night) was the phone booth, not a drink
+  machine: the street kit draws its panels with the lamp material, so the real picture lit all four sides. In the real
+  picture `realPhoneBooth` builds it instead: aluminium posts, kick panel, waist and head rails, open glass, a ceiling
+  tube, the green phone and its directory on a shelf, and a back pane burning at a tenth of the tube (it reads as a lit
+  booth at night). It draws nothing from the lot's streams. The drink machines (`realMachines`, and `vending` in the real
+  picture) take a lid a step proud and darker than the cabinet and two dark flats round their foot (`realMachineFoot`);
+  the photographed front stays their only lit face. Every other emissive box in the builders is a lamp head, bulb,
+  lantern or floodlight head, so its glowing sides are right.
+- **Dusk windows** (live `duskInns` 0.94, `duskGlow` 1.5, `duskPaper` now 1.2; uniform `rcOpt14`): at LIGHT's dusk
+  (`rcDusk`, as before) an inn's and a townhouse's paper-screened rooms are lit at `duskInns` (0.8 at full night as
+  before), each room at its own level (0.55–1.35 of the night's); a home's rooms burn `duskGlow` times as bright, amber
+  (1.1, 0.8, 0.52), but a television's blue stays; the screens' glow is a deeper amber (1.2, 0.7, 0.34) over the exposure.
+  Dark houses (`realShojiMood`'s 24 %) never take an inn (`ryokan`), and machiya() lights a townhouse whose painted front
+  is an eatery or teahouse (`EVENING_TILES`). (Final sweep: that line first stood between machiya()'s `if (painted)` and
+  its `else`, which then became the line's own, so every painted townhouse front also built the plain lattice front
+  behind it, in every picture: the pixel and clean worlds' only geometry change from the round's base. It now follows
+  the whole `if`/`else`; `tests/real-picture-old-geometry.test.ts` pins every lot of a street through all the districts,
+  in the pixel and clean pictures, to c69e000's geometry.) The share of rooms lit at Kyoto's dusk was already about 0.93, so the
+  change shows mostly as brighter, warmer panes on the inns' upper floors; how much the street glows depends on LIGHT's
+  dusk exposure. Shop fronts were already at about 87 % of their night level at dusk and are unchanged.
+- **The start's signs** (`realHeroSigns`, for the two glass blocks): a sleeve on every pier (bays of about 4.8 m, the
+  corners 0.45 m in) from 3.5–4.1 m up to 7.8–9 m, a lightbox (`verticalSign`) or a neon blade (`realNeonSleeve`, steady),
+  out as far as the clearance allows; the boutique a lit fascia board over every bay. The style lots no longer take the
+  fourth pass's sleeves at 5–13 m, which the crowns hid. `realNeonSleeve` no longer spells itself out (a spelled-out
+  cyan sleeve caught dark in a still was the one that read dark); one in ten blinks, none where `steady`.
+  Seven in ten of the other lots 8 m and taller where the signs' density is 0.75 or more (Kanda, office, town) take a
+  sleeve on a corner too (their own stream, hash 433).
+- **Planned signs** (layout.ts `PeriodStreetPlan.realSigns`, `PeriodLot.realSign`, real layouts only): a plan marks the
+  front-row lot under a point. Tokyo marks 6675 m on side −1 (the start's right-hand glass block: `realHotelSign`, the
+  target's magenta acrylic lightbox ホテル 湯の花, on brackets from 9.6 m, colour code `REAL_PINK_SIGN`, which
+  `realSignShader` turns magenta with white-pink lettering) and 6740 m on side 1 (the zakkyo about 65 m ahead on the left:
+  `realRoofBoard`, a 9 m board 旭光石油 on legs and a catwalk over the tallest roof the zakkyo builder can draw, ringed with
+  chasing bulbs 16 cm across, half a metre apart). The other pictures never read the plan.
+- **Neon by day** (live `neonDay` 1; `realNeonShader` only): a tube is lit by `rcOpt14.w` = `realNeonOn`(LIGHT's lamp glow at
+  the lens, `realLight.lamps.lens`), a smoothstep over `REAL_NEON_ON_CD` 100–300 cd (0 by day, about 96 in Nara's golden
+  afternoon, 365 at the old towns' dusk, 410–420 at night). Off, the print's white cores are grey-white glass with a
+  little of the gas's colour, on a dark painted box (gloss 0.45 on the glass). Lanterns and box signs (mode 4) burn
+  × (1 + 0.45 × lamps × (1 − LIGHT's night)), the night's level once the lamps are on. The pixel and clean pictures' neon
+  program (materials.ts, untouched) hashes the same at c69e000, ce35b6f and this pass (sha256 pinned in
+  `tests/real-picture-city-materials.test.ts`).
+
+Counts (the perf tool's null toggle, 60 frames over its creeping camera; mean, min–max): at the hero (tokyo:0:0.95,
+rain) 385 draws (338–567) before and after, triangles 1,429,079 → 1,437,712 (+0.6 %); at Tokyo dawn (tokyo:1:0.3) 545
+draws (497–681) before and after, triangles 1,351,558 → 1,352,431. The switch proof at tokyo:0:0.95 reads 341 draws and
+1,212,513 triangles for the real picture standing. No frame-time claim: the GPU is shared.
+
+Not done: entrance steps and door mats, air-conditioner units on side walls, a kissaten and a tobacco window on the
+dawn frontage.
+
+Tests: the fifth-pass block of `tests/real-picture-city-r27.test.ts` (the booth, the machines' foot, dark houses,
+the dusk shader, neon by day, the start's sleeves and fascias, the planned signs, the magenta lightbox), the fourth-pass
+dusk test updated to the new defaults, and the neon program hash in `tests/real-picture-city-materials.test.ts`. Each
+failed on ce35b6f's sources.

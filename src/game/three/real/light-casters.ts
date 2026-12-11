@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { periodCityAttachments } from '../period-city/attachments';
+import { censusOf } from './scene-census';
 import { markStaticCaster, markStaticShadowLight, REAL_STATIC_CASTER_LAYER, shadowFrameKey } from './shadows';
 import { realOptions } from './options';
 
@@ -47,6 +48,12 @@ const CAMERA_FILLED = /^Instanced authored trees$/;
 export function cameraFilled(object: THREE.Object3D): object is THREE.InstancedMesh {
   if (!(object as THREE.InstancedMesh).isInstancedMesh) return false;
   for (let at = object.parent; at; at = at.parent) if (CAMERA_FILLED.test(at.name)) return true;
+  return false;
+}
+
+/** Whether `object` hangs in `scene`. */
+function inScene(object: THREE.Object3D, scene: THREE.Object3D): boolean {
+  for (let at: THREE.Object3D | null = object; at; at = at.parent) if (at === scene) return true;
   return false;
 }
 
@@ -129,6 +136,10 @@ export class StaticShadowCasters {
   private carCount = -1;
   private stillPlants = -1;
   private holdTrees = -1;
+  /** Round 27 (FRAME): the census's walks begun when a change was seen (-1: none waiting); see update. */
+  private waitingFor = -1;
+  /** Round 27 (LIGHT pass 4): a change seen while waiting: waited for again once the marks are made. */
+  private again = false;
   /** The camera-filled batches held (see the header): each batch and its static copy. */
   private readonly held = new Map<THREE.InstancedMesh, THREE.InstancedMesh>();
   /** The held copies' parent, in the scene while any is held (on the static layer alone: only the static view draws them). */
@@ -164,10 +175,30 @@ export class StaticShadowCasters {
       this.widened = step;
     }
     const plants = stillPlants ? 1 : 0, trees = holdTrees ? 1 : 0;
-    if (periodCityAttachments.value !== this.attachments || scene.children.length !== this.children || cars.length !== this.carCount
-      || plants !== this.stillPlants || trees !== this.holdTrees) {
+    // Round 27 (FRAME): with the real pass's scene census (scene-census.ts) the marks are made from its caster meshes
+    // once a walk begun after the change completes (a second or two later; until then the new chunk casts with the
+    // moving casters, as before its marks), not from a walk of the whole scene in the frame the chunk streamed in.
+    // Third pass: a reset (world.ts: a course start or seek; the census's `wholeWanted`) marks at once from a walk of
+    // the whole scene, as without a census, and ends any wait: a fresh page's world and a rebuilt one agree after it.
+    const census = censusOf(scene), walkWhole = census === null || census.wholeWanted;
+    const changed = periodCityAttachments.value !== this.attachments || scene.children.length !== this.children
+      || cars.length !== this.carCount || plants !== this.stillPlants || trees !== this.holdTrees;
+    if (changed && !walkWhole) {
+      // A change while waiting leaves the wait as it is (round 27 pass 4: restarting it put the marks off for as long as
+      // chunks streamed in faster than a walk, about every 80 m chunk at 100 km/h); it is waited for after the marks.
+      if (this.waitingFor >= 0) this.again = true;
+      else this.waitingFor = census!.begun;
+      this.attachments = periodCityAttachments.value; this.children = scene.children.length; this.carCount = cars.length;
       this.stillPlants = plants; this.holdTrees = trees;
-      this.mark(scene, cars, stillPlants, cameraLayers, holdTrees);
+    }
+    // (The census's `walks` is the begun-number of the last walk completed: a walk begun after the change has completed
+    // once `walks` passes the begun-count read at it.)
+    const counted = !walkWhole && this.waitingFor >= 0 && census!.walks > this.waitingFor;
+    if (((changed || this.waitingFor >= 0) && walkWhole) || counted) {
+      this.waitingFor = counted && this.again ? census!.begun : -1;
+      this.again = false;
+      this.stillPlants = plants; this.holdTrees = trees;
+      this.mark(scene, cars, stillPlants, cameraLayers, holdTrees, counted && census ? census : null);
       if (this.held.size > 0 && this.heldGroup.parent !== scene) scene.add(this.heldGroup);
       if (this.held.size === 0) this.heldGroup.removeFromParent();
       this.attachments = periodCityAttachments.value; this.children = scene.children.length; this.carCount = cars.length;
@@ -209,11 +240,11 @@ export class StaticShadowCasters {
   }
 
   private mark(scene: THREE.Scene, cars: readonly { readonly group: THREE.Object3D }[], stillPlants: boolean, cameraLayers: number,
-    holdTrees: boolean): void {
+    holdTrees: boolean, census: { readonly casterMeshes: readonly THREE.Object3D[] } | null = null): void {
     const carSet = new Set<THREE.Object3D>();
     for (const car of cars) carSet.add(car.group);
     const next: THREE.Object3D[] = [], hold: THREE.InstancedMesh[] = [];
-    scene.traverse(object => {
+    const visit = (object: THREE.Object3D) => {
       if (object.parent === this.heldGroup) return;
       // Only what casts (a held batch casts through its copy) and what the main camera draws (a mesh kept off every layer,
       // a hidden source, must not start casting through the static view's layer).
@@ -222,7 +253,9 @@ export class StaticShadowCasters {
       const kind = casterKind(object, carSet);
       if (!(kind === 'static' || (kind === 'plant' && stillPlants))) return;
       if (holdTrees && cameraFilled(object)) hold.push(object); else next.push(object);
-    });
+    };
+    // The census's meshes still in the scene (one detached since its walk is not), in the order of the walk below.
+    if (census) { for (const object of census.casterMeshes) if (inScene(object, scene)) visit(object); } else scene.traverse(visit);
     const keep = new Set(next);
     for (const object of this.marked) if (!keep.has(object)) object.layers.disable(REAL_STATIC_CASTER_LAYER);
     for (const object of next) markStaticCaster(object);
@@ -277,6 +310,7 @@ export class StaticShadowCasters {
     }
     this.marked = []; this.light = null; this.box = null; this.widened = 0;
     this.attachments = this.children = this.carCount = this.stillPlants = this.holdTrees = -1;
+    this.waitingFor = -1; this.again = false;
     this.heldDirection.set(0, 0, 0);
   }
 }

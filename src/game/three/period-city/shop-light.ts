@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { CityMeshBuilder } from './geometry';
+import { isRealPicture } from '../graphics';
+import { realGroundUniforms } from '../real/road-glsl';
 
 /**
  * Light pools on the pavement before the lit fronts (graphics round 25, docs/graphics-r25/city.md).
@@ -161,6 +163,37 @@ export function poolKerbPieces(kerb: (x: number) => number | null, a: number, c:
 }
 /** The pool's warm light (scene-linear), a shop front's lamps and tubes through its glass. */
 const POOL_COLOUR = new THREE.Color(1, .6, .3);
+/**
+ * Round 27 (CITY): the real picture's shops spill their own light on the wet pavement, by trade (shop-tiles.ts ids): 1
+ * cool-white tubes (a pharmacy, a bookshop, a bank's hall), 2 warm tungsten (an eating house, a coffee shop, an inn), 3 the
+ * red of an izakaya's lanterns, 4 a greengrocer's green-white, 5 a snack bar's or an arcade's pink, 6 a showroom's warm
+ * white. Factors on POOL_COLOUR (0 keeps it: every pool the other pictures build); the pool shader reads them by index.
+ */
+export const POOL_HUES: readonly (readonly [number, number, number])[] = [
+  [1, 1, 1], [.78, 1.45, 2.9], [1.05, 1.05, 1.05], [1.2, .6, .62], [.8, 1.55, 1.9], [1.15, .75, 2.6], [1, 1.4, 2.2],
+];
+const TRADE_HUE: Readonly<Record<string, number>> = {
+  pharmacy: 1, bookshop: 1, books: 1, dentist: 1, cameras: 1, clocks: 1, records: 1, electronics: 1, stationery: 1, cleaner: 1,
+  hardware: 1, estate: 1, toys: 1, bank: 1, securities: 1, post: 1, travel: 1, reception: 1, lifts: 1, photo: 1, rice: 1,
+  tobacco: 1, barber: 1, bakery: 1, garage: 1,
+  ramen: 2, chinese: 2, sushi: 2, tonkatsu: 2, okonomiyaki: 2, soba: 2, kissaten: 2, liquor: 2, inn: 2, ryotei: 2, ochaya: 2,
+  lounge: 2, hotel: 2, wagashi: 2, sweets: 2, buns: 2, crackers: 2, lanterns: 2, souvenirs: 2, pottery: 2, bathhouse: 2,
+  yakitori: 3, oden: 3, sake: 3, brewery: 3,
+  greengrocer: 4, fishmonger: 4, tea: 4, flowers: 4, pickles: 4, tofu: 4, butcher: 4,
+  snack: 5, arcade: 5,
+  mannequins: 6, showroom: 6, shoes: 6, bedding: 6, kimono: 6, fans: 6, lacquer: 6, brushes: 6, incense: 6,
+};
+/** A shop front's light colour on the pavement (POOL_HUES index) by its tile's id; 0 the common colour. */
+export function tradeHue(id: string): number { return TRADE_HUE[id] ?? 0; }
+/**
+ * Round 27 (CITY): a shop fixture's light colour (buildings.ts CityFixture.hue): the common colour `base` (linear) turned to
+ * the trade's (POOL_HUES), at base's own luminance, so a chemist's cool tubes are no brighter than a noodle bar's lamps.
+ */
+export function tradeLightColour(hue: number | undefined, base: THREE.Color, out: THREE.Color): THREE.Color {
+  const h = POOL_HUES[hue ?? 0] ?? POOL_HUES[0]!, luminance = (r: number, g: number, b: number) => .2126 * r + .7152 * g + .0722 * b;
+  const r = base.r * h[0], g = base.g * h[1], b = base.b * h[2], k = luminance(base.r, base.g, base.b) / Math.max(luminance(r, g, b), 1e-6);
+  return out.setRGB(r * k, g * k, b * k, THREE.LinearSRGBColorSpace);
+}
 /** A front's pool reaches this far past each end of its opening (m); a front set back further than POOL_DEEPEST (m) has none. */
 export const POOL_OVERHANG = .9, POOL_DEEPEST = 8;
 /**
@@ -191,8 +224,11 @@ export function poolKerb(road: PoolRoad, lot: PoolLot): PoolKerb {
  * GFX-CITY-2: a piece laid on a bend carries its corners' own metres in its print's v (geometry.ts `poolMetres`), so
  * neighbouring pieces meet at one light; its blue is then -1 (pavement) or -2 (the curb's face), its green its start.
  */
-export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: number, road: number, level: number, kerb?: PoolKerb): void {
+export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: number, road: number, level: number, kerb?: PoolKerb, hue = 0): void {
   if (level <= 0 || clearance > POOL_DEEPEST) return;
+  // Round 27 (CITY, the real picture's builds only): the shop's own light colour (POOL_HUES) rides in red's twos; with
+  // none (every pool of the other pictures) red is the level as it was.
+  const code = hue > 0 ? Math.min(level, 1.99) + 2 * hue : level;
   const a = x0 - POOL_OVERHANG, c = x1 + POOL_OVERHANG, k = KERB_PROFILE;
   // GFX-CITY-2: the drawn kerb, where the builder knows the road (level 2).
   const pieces = kerb ? poolKerbPieces(x => kerb.at(x), a, c, clearance, kerb.kinks(a, c)) : null;
@@ -204,11 +240,11 @@ export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: 
   if (!pieces || pieces.clearance.every(value => Math.abs(value - clearance) <= POOL_KERB_EXACT)) {
     const back = clearance - k.back, walkTo = Math.max(0, clearance - k.walkTo), walkFrom = clearance - k.walkFrom;
     // The frontage between the facade and the walk's back.
-    if (back > .05) { b.colour.setRGB(level, 0, back); b.flat('pool', a, c, 0, -back, road + k.frontage, 1); }
+    if (back > .05) { b.colour.setRGB(code, 0, back); b.flat('pool', a, c, 0, -back, road + k.frontage, 1); }
     // The walk's top, then the curb's face toward the road.
-    b.colour.setRGB(level, walkTo, walkFrom - walkTo);
+    b.colour.setRGB(code, walkTo, walkFrom - walkTo);
     b.flat('pool', a, c, -walkTo, -walkFrom, road + k.top + .012, 1);
-    b.colour.setRGB(level, walkFrom, 0);
+    b.colour.setRGB(code, walkFrom, 0);
     b.front('pool', a, c, road + k.foot, road + k.lip, -(clearance - k.face) - POOL_CURB_GAP, -1);
   } else if (kerb && Math.max(...pieces.clearance) <= POOL_DEEPEST) {
     // On a bend: piece by piece, each corner of each strip on that strip's own line at its x (the profile's widths are
@@ -224,14 +260,14 @@ export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: 
       // The frontage, where either end has one (Codex review: a wedge whose narrow end ran out was left off whole).
       if (Math.max(back[i - 1]!, back[i]!) > .05) {
         const ba = Math.max(0, back[i - 1]!), bb = Math.max(0, back[i]!);
-        b.colour.setRGB(level, 0, -1); b.poolMetres = [0, 0, bb, ba];
+        b.colour.setRGB(code, 0, -1); b.poolMetres = [0, 0, bb, ba];
         b.face('pool', [[xa, road + k.frontage, 0], [xb, road + k.frontage, 0], [xb, road + k.frontage, -bb], [xa, road + k.frontage, -ba]], [0, 1, 0]);
       }
-      b.colour.setRGB(level, (to[i - 1]! + to[i]!) / 2, -1); b.poolMetres = [to[i - 1]!, to[i]!, from[i]!, from[i - 1]!];
+      b.colour.setRGB(code, (to[i - 1]! + to[i]!) / 2, -1); b.poolMetres = [to[i - 1]!, to[i]!, from[i]!, from[i - 1]!];
       b.face('pool', [[xa, y, -to[i - 1]!], [xb, y, -to[i]!], [xb, y, -from[i]!], [xa, y, -from[i - 1]!]], [0, 1, 0]);
       // The curb's face, its corners from the far end as front() winds them: the print runs from ub to ua.
       b.print = [ub, 0, ua, 1];
-      b.colour.setRGB(level, (from[i - 1]! + from[i]!) / 2, -2); b.poolMetres = [from[i]!, from[i - 1]!, from[i - 1]!, from[i]!];
+      b.colour.setRGB(code, (from[i - 1]! + from[i]!) / 2, -2); b.poolMetres = [from[i]!, from[i - 1]!, from[i - 1]!, from[i]!];
       b.face('pool', [[xb, road + k.foot, -face[i]!], [xa, road + k.foot, -face[i - 1]!], [xa, road + k.lip, -face[i - 1]!], [xb, road + k.lip, -face[i]!]], [0, 0, -1]);
     }
     b.poolMetres = null;
@@ -239,19 +275,19 @@ export function shopPool(b: CityMeshBuilder, x0: number, x1: number, clearance: 
   b.colour.copy(kept); b.print = print;
 }
 
-/** The pools' material: added light, after dark only, no depth write, no fog (the pixel-art grade takes the distance), the alpha tag kept. */
-export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial {
-  const material = new THREE.ShaderMaterial({
-    name: 'period-city-shop-pools',
-    uniforms: { cityNight: night, cityShopPool: shopPoolLight, cityPoolColour: { value: POOL_COLOUR } },
-    vertexColors: true,
-    vertexShader: /* glsl */ `
-      varying vec2 vPoolUv; varying vec3 vPool;
-      void main() {
-        vPoolUv = uv; vPool = color;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
-      }`,
-    fragmentShader: /* glsl */ `
+/**
+ * Round 27 (CITY, third pass), the real picture: how much of a pool soaked pavement takes away (real/city.ts
+ * realCity.poolWet sets it). On wet flags a shop's light is mostly the flags' mirror of the shop (ROAD), with a faint
+ * diffuse remainder in its trade's colour; dry pavements keep the pools. The pixel and clean pictures never fade theirs.
+ */
+export const REAL_POOL_WET = { value: .85 };
+const poolWet = {
+  get value(): number {
+    return isRealPicture() ? THREE.MathUtils.clamp(realGroundUniforms.soraRealWet.value, 0, 1) * THREE.MathUtils.clamp(REAL_POOL_WET.value, 0, 1) : 0;
+  },
+};
+/** The pixel and clean pictures' pool program, as it stood before round 27 (byte for byte: tests hash it). */
+const POOL_FRAGMENT = /* glsl */ `
       uniform float cityNight; uniform vec4 cityShopPool; uniform vec3 cityPoolColour;
       varying vec2 vPoolUv; varying vec3 vPool;
       void main() {
@@ -263,6 +299,43 @@ export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial
         float metres = vPool.b < 0. ? vPoolUv.y : vPool.g + vPoolUv.y * vPool.b;
         float fall = exp(-metres / max(cityShopPool.y, .01)) * (vPool.b > 0. || (vPool.b < 0. && vPool.b > -1.5) ? 1. : cityShopPool.w);
         gl_FragColor = vec4(cityPoolColour * (cityShopPool.x * vPool.r * clamp(cityNight, 0., 1.) * ends * fall), 1.);
+      }`;
+/**
+ * The pools' material: added light, after dark only, no depth write, no fog (the pixel-art grade takes the distance), the
+ * alpha tag kept. Round 27: the real picture's (`real`) reads its shop's light colour and fades on wet flags; the other
+ * pictures' is the material as it stood (program, uniforms and cache key: tests hash the program).
+ */
+export function shopPoolMaterial(night: { value: number }, real = false): THREE.ShaderMaterial {
+  const material = new THREE.ShaderMaterial({
+    name: 'period-city-shop-pools',
+    uniforms: { cityNight: night, cityShopPool: shopPoolLight, cityPoolColour: { value: POOL_COLOUR }, ...(real ? { cityPoolWet: poolWet } : {}) },
+    vertexColors: true,
+    vertexShader: /* glsl */ `
+      varying vec2 vPoolUv; varying vec3 vPool;
+      void main() {
+        vPoolUv = uv; vPool = color;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: !real ? POOL_FRAGMENT : /* glsl */ `
+      uniform float cityNight; uniform vec4 cityShopPool; uniform vec3 cityPoolColour; uniform float cityPoolWet;
+      varying vec2 vPoolUv; varying vec3 vPool;
+      vec3 poolHue(float hue) {
+        ${POOL_HUES.slice(1).map((h, i) => `if (hue < ${i + 1}.5) return vec3(${h.map(v => v.toFixed(3)).join(', ')});`).join('\n        ')}
+        return vec3(1.);
+      }
+      void main() {
+        // Round 27: a real picture's pool carries its shop's light (POOL_HUES) in red's twos; every other pool has none.
+        float hue = floor(vPool.r * .5), level = vPool.r - hue * 2.;
+        vec3 tint = hue < .5 ? cityPoolColour : cityPoolColour * poolHue(hue);
+        float fade = max(cityShopPool.z, 1e-3);
+        float ends = smoothstep(0., fade, vPoolUv.x) * (1. - smoothstep(1. - fade, 1., vPoolUv.x));
+        // The pavement: brightest at the facade, falling toward the kerb (green the face's start, blue its run, in metres from
+        // the facade). The curb's face (blue 0): the walk's edge light.
+        // GFX-CITY-2: a piece on a bend (blue -1 pavement, -2 the curb's face) carries its metres in v.
+        float metres = vPool.b < 0. ? vPoolUv.y : vPool.g + vPoolUv.y * vPool.b;
+        float fall = exp(-metres / max(cityShopPool.y, .01)) * (vPool.b > 0. || (vPool.b < 0. && vPool.b > -1.5) ? 1. : cityShopPool.w);
+        // Round 27 (third pass): faded by the wet flags in the real picture (cityPoolWet: their wetness x realCity.poolWet).
+        gl_FragColor = vec4(tint * (cityShopPool.x * level * clamp(cityNight, 0., 1.) * ends * fall * (1. - cityPoolWet)), 1.);
       }`,
     // Light added to the colour only: the scene target's alpha tags materials for the pixel pass (water .5, the ground's
     // classes; stages.ts resolve), and r7's additive blend raised it under the pools, so the walk lost its wet mottle.
@@ -271,5 +344,7 @@ export function shopPoolMaterial(night: { value: number }): THREE.ShaderMaterial
     transparent: true, depthWrite: false, fog: false, toneMapped: false,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
+  // (Its own program key in the real picture; the other pictures' material keeps three's own.)
+  if (real) material.customProgramCacheKey = () => 'period-city-shop-pools-real';
   return material;
 }

@@ -260,7 +260,7 @@ test('round twenty-three: the sky shader measures its filters in scene pixels th
 
 test('a paused reflection probe restarts at face zero when world GI changes and publishes only complete captures', async () => {
   const world = await source('game/three/world.ts');
-  assert.match(world, /localCarReflections\.update\(this\.scene,\s*this\.cars\.map\(model => model\.group\), probePosition, time, this\.treeBatch, this\.giWorld\)/);
+  assert.match(world, /localCarReflections\.update\(this\.scene,\s*this\.cars\.map\(model => model\.group\), probePosition, time, this\.treeBatch, this\.giWorld[,)]/);
   const noop = () => {};
   const renderer = {
     coordinateSystem: THREE.WebGLCoordinateSystem, xr: { enabled: false }, shadowMap: {},

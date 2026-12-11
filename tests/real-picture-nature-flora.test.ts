@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { setPicture } from '../src/game/three/graphics';
+import { cullStaticBatch } from '../src/game/three/real/batch-cull';
 
 test('real picture: the period city\'s flora shows the photographed mountain atlas, every card inside one cell', async () => {
   setPicture('real');
@@ -53,22 +54,26 @@ test('real picture: the period city\'s maples and cedars are the photographed tr
   const plant = (kind: number, x: number, tint: readonly number[]) => { const row = new Array(FLORA_STRIDE).fill(0);
     row[0] = kind; row[1] = x; row[5] = 1; row[6] = tint[0]; row[7] = tint[1]; row[8] = tint[2]; row[9] = x; rows.push(...row); };
   plant(FLORA_KIND.maple, 0, [.95, .052, .04]); plant(FLORA_KIND.maple, 8, [.88, .47, .09]); plant(FLORA_KIND.maple, 16, [.26, .36, .12]);
-  plant(FLORA_KIND.cedar, 24, [.05, .1, .06]); plant(FLORA_KIND.bush, 32, [.9, .3, .05]);
+  plant(FLORA_KIND.cedar, 24, [.05, .1, .06]); plant(FLORA_KIND.bush, 32, [.9, .3, .05]); plant(FLORA_KIND.pine, 40, [.1, .2, .09]);
   setPicture('pixel');
   assert.deepEqual(floraTreeMeshes(rows), [], 'the painted pictures keep their painted plants');
-  assert.equal(floraMeshes(rows)[0]!.instanceCount, 5);
+  assert.equal(floraMeshes(rows)[0]!.instanceCount, 6);
   setPicture('real');
   assert.equal(floraMeshes(rows)[0]!.instanceCount, 1, 'only the bush stays a painted-card plant');
   const trees = floraTreeMeshes(rows);
   const names = trees.map(mesh => mesh.name).sort();
   assert.ok(names.includes('Period flora r26 maple crown') && names.includes('Period flora r26 oak crown') && names.includes('Period flora r26 sugi bark'), names.join());
+  // Round 27: the castle moats' black pines are the real picture's own pines (cloud pads of needles), at the painted 8-11 m.
+  assert.ok(names.includes('Period flora r26 pine crown') && names.includes('Period flora r26 pine bark'), names.join());
   for (const mesh of trees) {
     assert.ok(mesh.castShadow && mesh.customDepthMaterial && mesh.userData.sharedGeometry);
     mesh.computeBoundingBox();
     const height = mesh.boundingBox!.max.y - mesh.boundingBox!.min.y;
     // A maple's crown (every colour variant's) tops out at the painted 6.5 m tree's height, its leaves 3.8 m deep or more.
     if (/maple crown/.test(mesh.name)) assert.ok(height > 3.8 && height < 7.5 && mesh.boundingBox!.max.y > 5.9 && mesh.boundingBox!.max.y < 7.5, `maple ${height}, top ${mesh.boundingBox!.max.y}`);
-    if (/sugi crown/.test(mesh.name)) assert.ok(height > 18 && height < 26, `sugi ${height}`);
+    // A cedar tops out at 20-26 m, its crown over the upper two thirds of the trunk (round 27: a bare lower trunk).
+    if (/pine crown/.test(mesh.name)) assert.ok(mesh.boundingBox!.max.y > 8 && mesh.boundingBox!.max.y < 11.5, `pine top ${mesh.boundingBox!.max.y}`);
+    if (/sugi crown/.test(mesh.name)) assert.ok(height > 12 && mesh.boundingBox!.max.y > 20 && mesh.boundingBox!.max.y < 26, `sugi ${height}, top ${mesh.boundingBox!.max.y}`);
   }
   // A crimson maple turns its photographs redder than a gold one (instance colour on the crown).
   const maples = trees.filter(mesh => mesh.name === 'Period flora r26 maple crown');
@@ -133,4 +138,79 @@ test('real picture: the period city\'s plants take the lamps\' direct light and 
   const normal = shader.fragmentShader.indexOf('#include <normal_fragment_maps>'), drop = shader.fragmentShader.indexOf('if (natureDrop) discard;');
   assert.ok(decide > 0 && normal > decide && drop > normal, 'decide, then the normal map, then discard');
   setPicture('pixel');
+});
+
+/** A batch of `count` plants of two shapes scattered over 400 m (seeded), its frame moved off the origin. */
+function plantedBatch(count: number): THREE.BatchedMesh {
+  const a = new THREE.BoxGeometry(1, 3, 1), b = new THREE.SphereGeometry(1.5, 6, 4);
+  const batch = new THREE.BatchedMesh(count, 2000, 6000, new THREE.MeshBasicMaterial());
+  const ids = [batch.addGeometry(a), batch.addGeometry(b)], matrix = new THREE.Matrix4();
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < count; i++) {
+    const id = batch.addInstance(ids[i % 2]!);
+    batch.setMatrixAt(id, matrix.compose(new THREE.Vector3(random() * 400 - 200, random() * 4, random() * 400 - 200),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), random() * 6), new THREE.Vector3().setScalar(.5 + random())));
+  }
+  batch.position.set(30, 0, -12); batch.updateMatrixWorld(true);
+  return batch;
+}
+
+/** What a batch draws after its culling for `camera`: start, count and instance of each draw, in instance order. */
+function drawn(batch: THREE.BatchedMesh, camera: THREE.Camera): string[] {
+  batch.onBeforeRender(null as unknown as THREE.WebGLRenderer, null as unknown as THREE.Scene, camera, batch.geometry, batch.material as THREE.Material, null as unknown as THREE.Group);
+  const fields = batch as unknown as { _multiDrawStarts: Int32Array; _multiDrawCounts: Int32Array; _multiDrawCount: number; _indirectTexture: THREE.DataTexture };
+  const indirect = fields._indirectTexture.image.data as unknown as Uint32Array, out: string[] = [];
+  for (let k = 0; k < fields._multiDrawCount; k++) out.push(`${indirect[k]}:${fields._multiDrawStarts[k]}:${fields._multiDrawCounts[k]}`);
+  return out.sort();
+}
+
+test('static batch culling: the same plants drawn as three\'s own culling, for every view (sixth pass)', () => {
+  const camera = new THREE.PerspectiveCamera(50, 16 / 9, .1, 600), sun = new THREE.OrthographicCamera(-80, 80, 80, -80, 1, 400);
+  const views: [THREE.Camera, THREE.Vector3, THREE.Vector3][] = [
+    [camera, new THREE.Vector3(0, 2, 0), new THREE.Vector3(0, 2, -10)], [camera, new THREE.Vector3(40, 3, 60), new THREE.Vector3(-20, 0, 0)],
+    [camera, new THREE.Vector3(-150, 1.5, 120), new THREE.Vector3(0, 1, 0)], [sun, new THREE.Vector3(60, 200, 40), new THREE.Vector3(0, 0, 0)]];
+  for (const [view, at, look] of views) {
+    view.position.copy(at); view.lookAt(look); view.updateMatrixWorld(true);
+    const theirs = drawn(plantedBatch(900), view), ours = drawn(cullStaticBatch(plantedBatch(900)), view);
+    assert.ok(theirs.length > 20 && theirs.length < 900, `a view that culls some (${theirs.length})`);
+    assert.deepEqual(ours, theirs);
+  }
+});
+
+test('static batch culling: nothing done and nothing uploaded while the camera holds still; a new view culls anew (sixth pass)', () => {
+  const camera = new THREE.PerspectiveCamera(50, 16 / 9, .1, 600);
+  camera.position.set(0, 2, 0); camera.lookAt(0, 2, -10); camera.updateMatrixWorld(true);
+  const batch = cullStaticBatch(plantedBatch(600)), texture = (batch as unknown as { _indirectTexture: THREE.DataTexture })._indirectTexture;
+  const first = drawn(batch, camera), version = texture.version;
+  for (let i = 0; i < 5; i++) assert.deepEqual(drawn(batch, camera), first);
+  assert.equal(texture.version, version, 'the indirect texture is not uploaded again for the same view');
+  camera.position.set(0, 2, 1e-4); camera.updateMatrixWorld(true);
+  assert.deepEqual(drawn(batch, camera), first, 'a hair\'s move draws the same plants');
+  assert.equal(texture.version, version, 'and uploads nothing');
+  camera.lookAt(10, 2, 0); camera.updateMatrixWorld(true);
+  assert.notDeepEqual(drawn(batch, camera), first);
+  assert.ok(texture.version > version, 'a new set drawn is uploaded');
+  // A plant hidden after the batch was set is measured again.
+  const shown = drawn(batch, camera), hide = Number(shown[0]!.split(':')[0]);
+  batch.setVisibleAt(hide, false);
+  assert.ok(!drawn(batch, camera).some(item => item.startsWith(`${hide}:`)));
+});
+
+test('the real picture\'s flora batches cull once per view; the painted pictures\' keep three\'s own culling (sixth pass)', async () => {
+  const { floraMeshes, FLORA_KIND, FLORA_STRIDE } = await import('../src/game/three/period-city/flora');
+  const data: number[] = [];
+  for (let i = 0; i < 12; i++) { const row = new Array(FLORA_STRIDE).fill(0); row[0] = FLORA_KIND.bush; row[1] = i * 3; row[5] = 1; row[6] = .5; row[7] = .4; row[8] = .2; row[9] = i; data.push(...row); }
+  try {
+    setPicture('real');
+    for (const mesh of floraMeshes(data)) {
+      assert.equal(mesh.sortObjects, false, mesh.name);
+      assert.ok(Object.prototype.hasOwnProperty.call(mesh, 'onBeforeRender'), `${mesh.name}: its own culling`);
+    }
+    setPicture('pixel');
+    for (const mesh of floraMeshes(data)) {
+      assert.equal(mesh.sortObjects, true, mesh.name);
+      assert.ok(!Object.prototype.hasOwnProperty.call(mesh, 'onBeforeRender'), `${mesh.name}: three's culling`);
+    }
+  } finally { setPicture('pixel'); }
 });

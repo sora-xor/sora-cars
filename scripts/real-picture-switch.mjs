@@ -21,7 +21,8 @@
 //   there, e.g. --scene tokyo:0:0.25 --chains 'pixel@0=real,pixel@1;pixel@1=' (Tokyo's moat, night -> real -> dawn,
 //   against a page that only ever drew pixel at dawn). Fails (exit code 1) unless:
 //   - the switched and rebuilt worlds have the draw calls and triangles of the fresh load of their picture and mood,
-//     and its program count plus the --expect difference;
+//     and hold no program the fresh load does not (by program key, the custom shaders' cache ids aside); with
+//     --expect, also its program count plus the stated difference;
 //   - every program they link compiles a shader text the fresh load compiles (hashed; the lines that differ and both
 //     texts are written to <scene>-sources/): a world built after another family's must not inherit its shader edits;
 //   - each switched world's frame equals the rebuilt one after it, and every world's frame equals the rebuilt world of
@@ -30,11 +31,15 @@
 //   - every material of a world binds the uniform values (those its program reads) its twin binds in that own page's
 //     world: state a switch carries over that the frame does not show (review 2 #2's moat water) fails here.
 //   Pixels against the fresh load are reported, not asserted: a fresh page's world carries the live race's history
-//   (the pixel picture's known floor: 8.67% of pixels by more than 12). The default --expect, one program fewer than a
-//   fresh load for every picture: a fresh page compiles the painted plaster's source program once before
-//   ArchitectureAmbient's bake (fetched and checked on the first load) puts its clone in place; later worlds find the
-//   bake loaded and never use the source (the frozen frames' draws are equal). Where the live drive passes more of the
-//   city than the frozen frame shows, the fresh page keeps more programs (tokyo:0:0.25: 3, --expect pixel=-3,clean=-3).
+//   (the pixel picture's known floor: 8.67% of pixels by more than 12). Programs a fresh load holds and a rebuilt world
+//   does not are its history too, reported ("-n" in the table), not asserted (round 27 third pass: until then a count
+//   with a per-course --expect, one fewer for every picture by default). The fresh page's live drive starts at the
+//   course's start: the period city keeps the chunks it built there (hidden, for the next lap) and their materials'
+//   programs, which a world rebuilt at the frozen place never builds (irohazaka-1986:0:0.3: 8 town materials and an
+//   awning's shadow program, 9 in pixel and clean, 12 in real; Nara 2, Kyoto 1; and, before the warm-up held a hazard
+//   sign, the plaster of a sign passed on the live drive at Tokyo and Aizu). A program a rebuilt or switched world
+//   holds and the fresh load does not ("+n") is a picture's leftover or a different compile, and fails.
+//   --scene arcade<0-2> proves an arcade course: a practice race, frozen 100 m on from where its live drive stops.
 //
 // In every mode but mask, each capture also fails the run on a shader compile or link error logged since the previous
 // capture, an unlinked program in the renderer, a draw with an unlinked program, or an undrawn mesh (shown, on the
@@ -42,7 +47,8 @@
 //
 // node scripts/real-picture-switch.mjs --url http://127.0.0.1:5231 --out output/r26/pipeline/switch --scene tokyo:0:0.95
 //   [--size 1672x941] [--mode switch|mask|startup|proof] [--start real] [--to pixel,real,clean] [--masks half,none]
-//   [--urls name=url,...] [--pictures pixel,clean] [--chains ...] [--expect picture=delta,...] [--frames 0]
+//   [--urls name=url,...] [--pictures pixel,clean] [--chains ...] [--expect picture=delta,...] [--frames N (frames each
+//   world draws before the frozen ones; proof: 60, else 0)]
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -51,15 +57,24 @@ import { launchChromium } from './lib/browser-launch.mjs';
 const { PNG } = createRequire(import.meta.url)('pngjs');
 const cfg = { url: 'http://127.0.0.1:5231', out: 'output/r26/pipeline/switch', scene: 'tokyo:0:0.95', size: '1672x941', mode: 'switch',
   start: 'real', to: 'pixel,real,clean', masks: 'half,none', urls: '', pictures: 'pixel,clean', raw: '', views: '',
-  chains: 'real=pixel,real,clean,real;pixel=real,pixel;clean=real,clean', expect: 'real=-1,pixel=-1,clean=-1', frames: '0' };
+  chains: 'real=pixel,real,clean,real;pixel=real,pixel;clean=real,clean', expect: '', frames: '' };
+const PROOF_FRAMES = 60;
 for (let i = 2; i < process.argv.length; i += 2) {
   const key = process.argv[i].replace(/^--/, '');
   if (!(key in cfg) || process.argv[i + 1] === undefined) throw new Error(`Unknown or incomplete option ${process.argv[i]}`);
   cfg[key] = process.argv[i + 1];
 }
+// Proofs draw 60 frames in every world before the frozen ones by default (a world is ready after 7 to 34 on this
+// machine): the pixel picture's frame depends on how many a world has drawn (round 27 fifth pass: Kyoto 0.262's pixel
+// worlds 25 and 26 frames in put 0.02% of pixels, the road reflections' streaks, more than 12 apart).
+const framesBefore = cfg.frames !== '' ? +cfg.frames : cfg.mode === 'proof' ? PROOF_FRAMES : 0;
 const [width, height] = cfg.size.split('x').map(Number);
 const [head, chapter, lap] = cfg.scene.split(':');
-const scene = { route: head === 'tokyo' ? 'tokyo-1986' : head, chapter: +chapter, lap: +lap };
+// An arcade course (round 27 third pass): `arcade<0-2>`, a practice race drawn where the live drive leaves it (no
+// story, so no chapter; no lap share).
+const arcadeCourse = /^arcade([0-2])$/.exec(head);
+const scene = arcadeCourse ? { route: null, arcade: +arcadeCourse[1], chapter: 0, lap: 0 }
+  : { route: head === 'tokyo' ? 'tokyo-1986' : head, arcade: null, chapter: +chapter, lap: +lap };
 const tag = cfg.scene.replace(/[^a-z0-9_-]/gi, '_');
 const out = resolve(cfg.out);
 let url = cfg.url.replace(/\/$/, '');
@@ -95,23 +110,27 @@ async function openRace(browser, picture, mask) {
     }
   }, mask);
   await page.routeWebSocket(target => target.host === new URL(url).host, socket => socket.send(JSON.stringify({ type: 'connected' })));
-  await page.goto(`${url}/?picture=${picture}#/street/${scene.route}`, { waitUntil: 'domcontentloaded', timeout: 240000 });
+  await page.goto(`${url}/?picture=${picture}${scene.route ? `#/street/${scene.route}` : ''}`, { waitUntil: 'domcontentloaded', timeout: 240000 });
   await page.waitForFunction(() => window.soraCars && window.render_game_to_text && window.advanceTime && document.fonts.status === 'loaded',
     null, { timeout: 600000 });
-  await page.evaluate(() => window.advanceTime(0));
-  const status = await page.waitForFunction(() => {
+  await page.evaluate(arcade => { window.advanceTime(0); if (arcade !== null) { window.soraCars.setTrack(arcade); window.soraCars.startPractice(); } }, scene.arcade);
+  const status = await page.waitForFunction(street => {
     const s = JSON.parse(window.render_game_to_text());
     if (s.graphics.status === 'failed' || s.street?.phase === 'error') return { status: 'failed', message: s.graphics.message ?? s.street?.message ?? '' };
-    return s.graphics.status === 'ready' && !s.graphics.preparing && s.mode === 'street' && s.street?.phase === 'ready' ? { status: 'ready' } : null;
-  }, null, { timeout: 420000, polling: 250 }).then(handle => handle.jsonValue());
+    return s.graphics.status === 'ready' && !s.graphics.preparing && (street ? s.mode === 'street' && s.street?.phase === 'ready' : s.mode === 'race') ? { status: 'ready' } : null;
+  }, !!scene.route, { timeout: 420000, polling: 250 }).then(handle => handle.jsonValue());
   return { page, errors, status };
 }
 
 async function drive(page) {
-  await page.locator('[data-action="street-start"]').click();
+  if (scene.route) await page.locator('[data-action="street-start"]').click();
   await page.keyboard.down('ArrowUp');
   await page.evaluate(() => {
-    for (let i = 0; i < 600; i++) { if (JSON.parse(window.render_game_to_text()).street?.phase === 'driving') break; window.advanceTime(1000 / 60); }
+    for (let i = 0; i < 600; i++) {
+      const s = JSON.parse(window.render_game_to_text());
+      if (s.street ? s.street.phase === 'driving' : s.countdown === 0 && s.tick > 0) break;
+      window.advanceTime(1000 / 60);
+    }
     for (let i = 0; i < 150; i++) window.advanceTime(1000 / 60);
   });
   await page.keyboard.up('ArrowUp');
@@ -133,23 +152,34 @@ async function freeze(page, given = null) {
       import(entry('/src/game/street/assets.ts')), import(entry('/src/game/street/presentation.ts'))]);
     const canvas = document.querySelector('#race-canvas');
     const text = JSON.parse(window.render_game_to_text());
-    const { bundle } = await loadStreetRoute(scene.route);
-    const track = bundle.track, own = structuredClone(text.street.fullStreetState);
-    const shift = Math.round(scene.lap * track.lengthMm) - own.cars[text.playerSlot].progressMm;
-    for (const car of own.cars) car.progressMm += shift;
-    // The race moment of a share of the route's story (scene.chapter, 0 = its first chapter's start): its mood.
-    const tickOf = chapter => { let tick = 0; while (tick < 20000 && streetPresentation(track, tick).dawn < chapter) tick += 3; return tick; };
-    own.tick = tickOf(scene.chapter);
+    let track = null, own, options, tickOf = () => own.tick;
+    if (scene.route) {
+      const { bundle } = await loadStreetRoute(scene.route);
+      track = bundle.track; own = structuredClone(text.street.fullStreetState);
+      const shift = Math.round(scene.lap * track.lengthMm) - own.cars[text.playerSlot].progressMm;
+      for (const car of own.cars) car.progressMm += shift;
+      // The race moment of a share of the route's story (scene.chapter, 0 = its first chapter's start): its mood.
+      tickOf = chapter => { let tick = 0; while (tick < 20000 && streetPresentation(track, tick).dawn < chapter) tick += 3; return tick; };
+      own.tick = tickOf(scene.chapter);
+      options = { playerSlot: text.playerSlot, names: text.names, controls: 1, hud: false, objects: bundle.objects, rain: 0 };
+    } else {
+      // An arcade practice race 100 m on from where the live drive left it, every car in its usual livery: a jump, as
+      // the street scenes' lap share, so every world places its scenery for the frozen place (world.ts placeScenery
+      // places per 20 m cell, at the progress it enters the cell with: the live drive's, else).
+      own = structuredClone(window.soraCars.state());
+      for (const car of own.cars) car.progress += 100000; // millimetres
+      options = { playerSlot: text.playerSlot, names: text.names, controls: 1, hud: false, skins: own.cars.map(c => c.slot === text.playerSlot ? 0 : (c.slot + 1) % 6) };
+    }
     const state = given ? structuredClone(given) : own;
-    const options = { playerSlot: text.playerSlot, names: text.names, controls: 1, hud: false, objects: bundle.objects, rain: 0 };
     let time = state.tick / 30;
     const ready = () => ['sceneryAsset', 'carAsset', 'understoryAsset', 'lightingAsset', 'groundAsset', 'shaderAsset'].every(key => canvas.dataset[key] === 'detailed');
     // Each draw asks for the canvas's world: after a picture change across real / not real that is a fresh one.
-    const draw = () => getRaceWorld(canvas).renderStreet(track, state, options, time);
+    const render = world => track ? world.renderStreet(track, state, options, time) : world.renderArcade(state, options, time);
+    const draw = () => render(getRaceWorld(canvas));
     window.__switch = {
       async capture(picture, chapter = null) {
         // A mood change (proof chains' picture@chapter): the same moment of the race, another time of the story.
-        if (chapter !== null) { state.tick = tickOf(chapter); time = state.tick / 30; }
+        if (chapter !== null && track) { state.tick = tickOf(chapter); time = state.tick / 30; }
         // 'rebuild': a fresh world of the same picture (the null for a switch: a new world's own start-up history).
         if (picture === 'rebuild') { const current = getRaceWorld(canvas); current.realPicture = !current.realPicture; }
         else if (picture) graphics.setPicture(picture);
@@ -172,6 +202,25 @@ async function freeze(page, given = null) {
         // them at (it starts near the frozen place). Show every level, as a newly built LOD does, so the first frozen
         // draw picks the levels alike in every world.
         getRaceWorld(canvas).scene.traverse(object => { if (object.isLOD) for (const level of object.levels) level.object.visible = true; });
+        // The real sky's rebuilds and cloud-drift redraws are spread over frames (a strip of its hidden cube a frame): a
+        // fresh page's sky is part way through those the freeze set off (its live race stood at another moment and
+        // place), a new world's has drawn once and idles under the frozen clock. Every world's sky starts over as a new
+        // one's (its restored-context path: drawn whole at the next frame, then idle), so the frozen frames draw alike
+        // (round 27 fifth pass: Irohazaka 0:0.3's fresh page drew one strip more, 1 call and 12 triangles).
+        const sky = getRaceWorld(canvas).realRig?.sky;
+        if (sky) {
+          if (typeof sky.restored !== 'function') throw new Error('RealSky has no restored(): the proof cannot settle the sky');
+          sky.restored();
+        }
+        // The real ground cover lays its tufts again only once the camera has moved 1.5 m (nature-ground.ts RELAY), faded
+        // by their distance from it: a fresh page's were laid for the camera before the envelopes' reset moved it. Every
+        // world lays them at the next frame, for the frozen camera (fifth pass: arcade 0's fresh page held one kerb weed
+        // more, 6 triangles).
+        const cover = getRaceWorld(canvas).groundCover;
+        if (cover) {
+          if (!cover.last?.isVector3) throw new Error('GroundCover has no last relay place: the proof cannot lay it again');
+          cover.last.set(Infinity, 0, 0);
+        }
         for (let i = 0; i < 24; i++) draw();
         window.__soraPixelArt?.resetHistory?.();
         for (let i = 0; i < 7; i++) draw();
@@ -195,7 +244,7 @@ async function freeze(page, given = null) {
           return result;
         };
         info.autoReset = false; info.reset();
-        try { world.renderStreet(track, state, options, time); } finally { info.autoReset = true; world.renderer.renderBufferDirect = renderBufferDirect; }
+        try { render(world); } finally { info.autoReset = true; world.renderer.renderBufferDirect = renderBufferDirect; }
         const calls = info.render.calls, triangles = info.render.triangles;
         // Undrawn meshes: shown (the object and its ancestors visible, its material visible, on the camera's layers,
         // inside the camera's frustum) but neither drawn this frame nor holding any linked program of its material.
@@ -270,19 +319,29 @@ async function freeze(page, given = null) {
           if (ArrayBuffer.isView(value)) return `a(${hash(Array.from(value.slice(0, 4096), v => v.toFixed(4)).join(','))})`;
           return `o(${hash(JSON.stringify(Object.keys(value)))})`;
         };
+        // Uniform values no draw reads (round 27 third pass: the proof judged them as state a switch carries over, at
+        // Irohazaka and Nara since round 26): a light slot its shader skips (real/city.ts: `if (lamp.w == 0.) continue;`
+        // for rcWallLamps, whose dark slots keep the place of an earlier lamp), and a value an object fits in its own
+        // onBeforeRender before each of its draws (farPixels: period-city far-lights.ts fitPixels, far-land.ts) while no
+        // object of the material was drawn this frame (it holds the size of the last target drawn, another world's).
+        const skippedSlots = new Set(['rcWallLamps']), refitBeforeDraw = new Set(['farPixels']), drawnMaterials = new Set();
+        for (const object of drawn) for (const material of [object.material ?? []].flat()) drawnMaterials.add(material);
+        const uniformText = (name, value) => skippedSlots.has(name) && Array.isArray(value)
+          ? `[${value.map(slot => slot && slot.w === 0 ? 'dark' : valueText(slot)).join(',')}]` : valueText(value);
         const digests = new Map();
         world.scene.traverse(object => {
           for (const material of [object.material ?? []].flat()) {
             if (digests.has(material)) continue;
             const props = world.renderer.properties.get(material), uniforms = props.uniforms ?? {};
             const key = typeof material.customProgramCacheKey === 'function' ? String(material.customProgramCacheKey()) : '';
-            const parts = Object.keys(uniforms).sort().map(name => `${name}=${valueText(uniforms[name]?.value)}`);
+            const parts = Object.keys(uniforms).sort().map(name => `${name}=${uniformText(name, uniforms[name]?.value)}`);
             const own = ['color', 'emissive', 'roughness', 'metalness', 'envMapIntensity', 'opacity', 'alphaTest', 'transparent', 'visible', 'side']
               .map(name => `${name}=${valueText(material[name])}`);
             const raw = window.__switchRaw && window.__switchRaw.test(material.name) ? parts : undefined;
             // The uniforms its program reads (a value the program never reads, as a fog uniform with no fog, draws nothing).
             const active = props.currentProgram?.getUniforms ? Object.keys(props.currentProgram.getUniforms().map ?? {}) : null;
-            const live = active ? parts.filter(part => active.includes(part.slice(0, part.indexOf('=')))) : null;
+            const live = active ? parts.filter(part => active.includes(part.slice(0, part.indexOf('=')))
+              && !(refitBeforeDraw.has(part.slice(0, part.indexOf('='))) && !drawnMaterials.has(material))) : null;
             digests.set(material, { name: `${material.type} ${material.name || '(unnamed)'}`, key: hash(key), keyText: raw ? key : undefined, uniforms: hash(parts.join(';')), raw,
               own: hash(own.join(';')), parts: Object.fromEntries(parts.map(part => [part.slice(0, part.indexOf('=')), hash(part)])),
               live: live ? Object.fromEntries(live.map(part => [part.slice(0, part.indexOf('=')), hash(part)])) : null });
@@ -308,7 +367,7 @@ async function freeze(page, given = null) {
       },
     };
     return own;
-  }, [scene, cfg.raw, cfg.views, +cfg.frames, given]);
+  }, [scene, cfg.raw, cfg.views, framesBefore, given]);
 }
 
 // The harness fails on its own (exit code 1): every capture must have no shader compile or link error (three logs
@@ -500,8 +559,9 @@ try {
           seen = errors.length;
           // The race must draw the picture it was switched to (a picture it cannot draw falls back silently).
           if (shot.picture !== current) violations.push(`${where}: draws ${shot.picture}, not ${current}`);
+          if (framesBefore > 0 && shot.settled > framesBefore) console.log(`note: ${where} needed ${shot.settled} frames to be ready, more than --frames ${framesBefore}: its frame counters differ from the other worlds'`);
           const record = { chain: name, step: i, kind, from, picture: current, chapter, at, label, file, style: shot.style, drawn: shot.picture,
-            calls: shot.calls, triangles: shot.triangles, programs: shot.programs, programNames: shot.programNames, sourceHashes: shot.sourceHashes, materials: shot.materials,
+            calls: shot.calls, triangles: shot.triangles, programs: shot.programs, programNames: shot.programNames, programKeys: shot.programKeys, sourceHashes: shot.sourceHashes, materials: shot.materials,
             png: PNG.sync.read(bytes), check,
             waits: shot.waits, settled: shot.settled, draws: shot.draws, settleMs: shot.settleMs, realDecorated: shot.realDecorated, errors: errors.slice(seen - check.shaderErrors - check.otherErrors, seen).map(text => text.slice(0, 300)) };
           records.push(record);
@@ -514,6 +574,14 @@ try {
     // fresh load (reported), against the rebuilt world that follows in the same page, and against the rebuilt world of
     // the destination's own page (a page that never drew another family: state a switch carries over shows there).
     const table = [];
+    // A world's programs by name and key; a custom shader's key starts with its two shader-cache ids, which count the
+    // shaders a page has made (its text is judged by the source hashes below).
+    const keyed = record => {
+      const counts = new Map();
+      for (const [name, key] of record.programKeys ?? []) { const id = `${name || '(unnamed)'}|${String(key).replace(/^\d+,\d+,/, '')}`; counts.set(id, (counts.get(id) ?? 0) + 1); }
+      return counts;
+    };
+    const beyond = (a, b) => { const out = []; for (const [id, n] of a) for (let k = b.get(id) ?? 0; k < n; k++) out.push(id.slice(0, id.indexOf('|'))); return out.sort(); };
     for (const [n, record] of records.entries()) {
       const fresh = records.find(other => other.kind === 'fresh' && other.at === record.at);
       const home = records.find(other => other.kind === 'rebuild' && other.step === 1 && other.at === record.at);
@@ -521,13 +589,15 @@ try {
       const row = { label: record.label, chain: record.chain, step: record.step, picture: record.picture, at: record.at, ...record.check,
         calls: record.calls, triangles: record.triangles, programs: record.programs };
       if (fresh && fresh !== record) {
-        const programDelta = record.programs - fresh.programs, allowed = expect[record.picture] ?? 0;
-        Object.assign(row, { freshCalls: fresh.calls, freshTriangles: fresh.triangles, freshPrograms: fresh.programs, programDelta,
+        const programDelta = record.programs - fresh.programs, allowed = expect[record.picture];
+        const notInFresh = beyond(keyed(record), keyed(fresh)), freshOnly = beyond(keyed(fresh), keyed(record));
+        Object.assign(row, { freshCalls: fresh.calls, freshTriangles: fresh.triangles, freshPrograms: fresh.programs, programDelta, notInFresh, freshOnly,
           programNamesVsFresh: nameDiff(record.programNames, fresh.programNames), pixelsVsFresh: pixelDiff(record.png, fresh.png) });
         const where = `${record.chain} page, step ${record.step} (${record.label}) against a fresh ${record.at} load`;
         if (record.calls !== fresh.calls) violations.push(`${where}: ${record.calls} draw calls, fresh ${fresh.calls}`);
         if (record.triangles !== fresh.triangles) violations.push(`${where}: ${record.triangles} triangles, fresh ${fresh.triangles}`);
-        if (programDelta !== allowed) violations.push(`${where}: ${record.programs} programs, fresh ${fresh.programs} (expected difference ${allowed}): ${JSON.stringify(row.programNamesVsFresh)}`);
+        if (notInFresh.length) violations.push(`${where}: ${notInFresh.length} programs the fresh load does not hold: ${notInFresh.slice(0, 12).join(', ')}`);
+        if (allowed !== undefined && programDelta !== allowed) violations.push(`${where}: ${record.programs} programs, fresh ${fresh.programs} (expected difference ${allowed}): ${JSON.stringify(row.programNamesVsFresh)}`);
         // Program sources: every program of this world must compile a shader text the fresh load compiles (a global
         // shader chunk or library edit left behind by another family's world shows up as programs of new text).
         if (record.sourceHashes && fresh.sourceHashes) {
@@ -573,10 +643,11 @@ try {
       table.push(row);
     }
     await writeFile(`${out}/${tag}-proof.json`, JSON.stringify({ chains: cfg.chains, expectPrograms: expect, table, violations }, null, 1));
-    console.log('step | shader errors | unlinked | broken draws | undrawn (of shown in view) | calls (fresh) | triangles (fresh) | programs (fresh) | program sources not in the fresh load (fresh ones not here) | pixels vs fresh | pixels vs rebuilt | pixels vs its own page\'s rebuilt | materials with other uniform values than there');
+    console.log('step | shader errors | unlinked | broken draws | undrawn (of shown in view) | calls (fresh) | triangles (fresh) | programs (fresh) +not in it -only there | program sources not in the fresh load (fresh ones not here) | pixels vs fresh | pixels vs rebuilt | pixels vs its own page\'s rebuilt | materials with other uniform values than there');
     for (const row of table) {
       console.log([`${row.chain}#${row.step} ${row.label}`, row.shaderErrors, row.unlinkedPrograms, row.drawnBroken, `${row.undrawn} (${row.inView})`,
-        `${row.calls} (${row.freshCalls ?? '-'})`, `${row.triangles} (${row.freshTriangles ?? '-'})`, `${row.programs} (${row.freshPrograms ?? '-'})`,
+        `${row.calls} (${row.freshCalls ?? '-'})`, `${row.triangles} (${row.freshTriangles ?? '-'})`,
+        `${row.programs} (${row.freshPrograms ?? '-'})${row.notInFresh ? ` +${row.notInFresh.length} -${row.freshOnly.length}` : ''}`,
         row.sourcesVsFresh ? `${row.sourcesVsFresh.extra} (${row.sourcesVsFresh.missing})` : '-',
         row.pixelsVsFresh ? `${row.pixelsVsFresh.changedPct}% (>12: ${row.pixelsVsFresh.over12Pct}%) max ${row.pixelsVsFresh.max}` : '-',
         row.pixelsVsRebuilt ? `${row.pixelsVsRebuilt.changedPct}% (>12: ${row.pixelsVsRebuilt.over12Pct}%) max ${row.pixelsVsRebuilt.max}` : '-',
@@ -616,6 +687,8 @@ try {
   failed = true;
   console.log(JSON.stringify({ error: String(error.stack ?? error).slice(0, 800) }));
 } finally { await browser.close(); }
-if (cfg.mode !== 'mask') console.log(violations.length ? `FAIL: ${violations.length} violations\n${violations.join('\n')}` : 'PASS: no shader errors, unlinked programs or undrawn meshes'
-  + (cfg.mode === 'proof' ? `; draw calls and triangles equal to fresh loads, programs too (with --expect ${cfg.expect || 'none'}); switched worlds equal to rebuilt ones at threshold 12` : ''));
+// A run that threw (a page that did not load, a timeout) proved nothing: it must not read as a pass.
+if (cfg.mode !== 'mask') console.log(violations.length ? `FAIL: ${violations.length} violations\n${violations.join('\n')}`
+  : failed ? 'FAIL: the run did not complete (the error is above); nothing was proved' : 'PASS: no shader errors, unlinked programs or undrawn meshes'
+  + (cfg.mode === 'proof' ? `; draw calls and triangles equal to fresh loads, no program a fresh load does not hold${cfg.expect ? ` and program counts with --expect ${cfg.expect}` : ''}; switched worlds equal to rebuilt ones at threshold 12` : ''));
 if (failed || violations.length) process.exitCode = 1;
