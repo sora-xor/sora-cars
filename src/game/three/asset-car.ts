@@ -10,6 +10,7 @@ import { addDetailLevels, CAR_DETAIL, detailLevels, selectDetailByScreen } from 
 import { createDetailedDriver } from './driver';
 import { buildColours, isFactoryHachiroku, resolvedBuild, type CarBuild } from '../car-builds';
 import { coarseTyreShadow } from './real/car-layer';
+import { isRealPicture } from './graphics';
 import { HACHIROKU_BONNET, HACHIROKU_FRAME, HACHIROKU_WHEEL_WIDTH } from './period-cars/hachiroku';
 import { flareTrack, kitPieces, wheelGeometry } from './period-cars/kit';
 import { carMaterials, flameColours, flamePulse, headLamp, neonGlow, neonGlowOpacity, NUMBER_SIZE, setFlamePaint, setRimFinish, STANCE, stripeFrame, tailGlow, tintGlass, type CarDecals } from './period-cars/model';
@@ -160,7 +161,8 @@ const castsCoupeShadow = (material: string) => material !== 'Windows' && materia
 /**
  * Round 27 (FRAME): surfaces inside the body's and the wheels' own shadow. They receive the sun's shadow but cast none
  * (as the period bodies' interiors: period-cars/model.ts): a fifth of the cars' shadow draws and a third of their
- * shadow triangles, with frames unchanged beyond the frame-to-frame noise (output/r27/frame/shadows).
+ * shadow triangles, with frames unchanged beyond the frame-to-frame noise (output/r27/frame/shadows). In the real picture
+ * only (final sweep): the pixel and clean pictures draw the shadows they drew before the round.
  */
 const ENCLOSED_SHADOW = /^(Interior|InteriorPlastic2?|Seatbelt|SteeringWheel|BrakeCaliper|Brake_Disc)$/;
 
@@ -559,7 +561,7 @@ function instantiate(template: Template, { flag, emblem, strip, number }: CarDec
     mesh.name = `Detailed coupe ${material.name}`;
     mesh.userData.shadowKey = `${surface.wheel}:${surface.fixed}:${surface.headlight}:${material.name}`;
     mesh.castShadow = castsCoupeShadow(material.name); mesh.receiveShadow = mesh.castShadow;
-    if (ENCLOSED_SHADOW.test(material.name)) mesh.castShadow = false;
+    if (isRealPicture() && ENCLOSED_SHADOW.test(material.name)) mesh.castShadow = false;
     if (mesh.castShadow && surface.shadowIndex) {
       let beautyIndex = surface.geometry.index!;
       mesh.userData.shadowIndexCount = surface.shadowIndex.count;

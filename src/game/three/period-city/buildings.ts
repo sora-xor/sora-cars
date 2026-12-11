@@ -1893,8 +1893,6 @@ function machiya(x: Context): void {
   // cream stripes at the street's distances). The same draws either way.
   const painted = shopArt.value > 0, groundSeed = random() * .6;
   if (painted) { x.tile = shopTiles(x, -w / 2 + .5, w / 2 - .5, ground - .35, .02, '', 'trad', groundSeed, SHOPPING.has(lot.district) ? 1.2 : 3); paintedPool(x, -w / 2 + .5, w / 2 - .5); }
-  // Round 27 (fifth pass), the real picture: an eatery's or a teahouse's rooms over the street are never a dark house's.
-  if (b.shojiMood === 1 && painted && x.tile >= 0 && EVENING_TILES.has(SHOP_TILES[x.tile]!.id)) b.shojiMood = 0;
   else {
     b.front('wall', -w / 2 + .5, w / 2 - .5, 0, .15, 0);
     b.window = [groundSeed, WINDOW_KIND.home]; b.colour.set('#8a7a5c');
@@ -1910,6 +1908,10 @@ function machiya(x: Context): void {
       b.box('metal', -w / 2 + .5, w / 2 - .5, 1.25, 1.31, -.02, .07, 'bk');
     }
   }
+  // Round 27 (fifth pass), the real picture: an eatery's or a teahouse's rooms over the street are never a dark house's.
+  // (Final sweep: after the plain front's block, never between `if (painted)` and its `else`: there the `else` became this
+  // line's, and every painted front built the plain one behind it as well, in the pixel and clean pictures too.)
+  if (b.shojiMood === 1 && painted && x.tile >= 0 && EVENING_TILES.has(SHOP_TILES[x.tile]!.id)) b.shojiMood = 0;
   // The bamboo inuyarai either side of the central doorway.
   if (detail === 2) {
     const bamboo = drift(new THREE.Color('#5a4630'), own, .08);
