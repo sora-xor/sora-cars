@@ -32,7 +32,7 @@
 // { name: { a: 'js', b: 'js', note } }: each string runs in the page with (world, T) before every frame of its state;
 // `T.real(area, values)` = window.__soraReal.configure, `T.main(fn)` runs fn just before the world's main render
 // and undoes what it returns after it, `T.hide(pred)` hides matching objects for one frame.
-// Wrap every run: /Users/takemiyamakoto/dev/sora-cars/tmp/dec05/capture-lock.sh perl -e 'alarm 480; exec @ARGV' node ...
+// Wrap every run with scripts/lib/capture-lock.sh perl -e 'alarm 480; exec @ARGV' node ...
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
