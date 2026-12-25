@@ -2,6 +2,88 @@
 
 # Kyoto 1986 — 蹴上・煉瓦の余韻 / Keage Brick Echo (`kyoto-1986`)
 
+## Building reconstruction update
+
+This supplements the original landmark table and its outstanding questions below. The footprints are scenery reservations, including approaches and terraces. Their centres come within 8 m of the modern location pins with both the published and reconstructed road widths. Metre heights, frontage divisions and colours are estimates.
+
+- **Daimaru, 2,152 m on the left.** The [store directions](https://www.daimaru.co.jp/kyoto/access.html) and [map pin](https://mapfan.com/spots/SCQ5C%2C0F6%2CW) place it on the north side of Shijō at Takakura. The 104 × 88 m block has a recessed eighth floor above the display windows and simpler postwar cladding. [Daimaru's restaurant history](https://think-local.dmdepart.jp/project/20231124kyoto1/) dates the eighth-floor dining room to 1974. The [store's renovation announcement](https://www.j-front-retailing.com/_data/news/kyouto%20kabe20140728.pdf#page=2) dates the 5 m wide, 7 m high bronze peacock to 1965. The model uses an original bronze fan relief. [Pre-renovation photographs](https://gipsymania.exblog.jp/4689992/) inform the east wall and green sign. The new classical frontage dates to 2014. The exact 1986 elevation and lettering remain unverified.
+- **Shijō, 1,945–2,980 m.** Narrow shops remain between the large stores. The ordinary taller frontages use four to seven floors and back rows stop at eight. These are visual estimates informed by the eight-storey store and [Kyoto's history of district height controls](https://www.city.kyoto.lg.jp/tokei/cmsfiles/contents/0000281/281294/guideline_takasa.pdf#page=17), which distinguishes the 1973 districts from the later 2007 reductions.
+- **Miyako Hotel, 5,054 m on the right.** The [hotel location](https://mapfan.com/spots/SCAQC%2CJ%2CNSSIH0) projects onto the uphill stretch before the hairpin. A 118 × 78 m reservation keeps the forest out of the terraces and guest wings. The [Kyoto Modern Architecture Festival](https://teket.jp/7795/58199) dates the eight-storey wing to 1960. The [Kyoto architectural survey, entry 70](https://www.aaj.or.jp/wp-content/themes/aaj/pdf/post210408.pdf#page=10) confirms the floor count and [its account of Kasui-en](https://www.aaj.or.jp/wp-content/themes/aaj/pdf/post210408.pdf#page=15) places the garden annex high on the hillside. The staggered balconies use the [Kyoto tourism federation's photograph](https://www.kyoto-kankou.or.jp/info_search/9509) as a later reference. The [hotel timeline](https://www.miyakohotels.ne.jp/westinkyoto/wedding/concept/history/) describes the centenary renovations. The precise condition of the smaller wings during 1986 is uncertain. The model omits the centenary colonnade and modern branding.
+
+### Okazaki's halls and Ichiriki
+
+Added 2026-12-24. All four are in the landmark table below. They had been left out, and the game had
+invented shops and flats on the park west of Jingū-michi. Positions come from the table's coordinates.
+Heights, bay counts, plans and colours are read by eye from photographs taken years later.
+
+- **National Museum of Modern Art, 6,012 m on the left.** It [opened on 25 October 1986](https://www.momak.go.jp/Japanese/about/history.html),
+  a month before this route's autumn. Grey panels on a square grid, glass towers at the corners and a low
+  curved gable, after [an account of the building](https://www.keihan.co.jp/navi/architecture/architecture202403.php).
+  The model is 18.7 m high. The research notes put it below the 24.4 m torii.
+- **Prefectural Library, 6,079 m on the left.** Takeda Goichi's 1909 building, entire until the 2001 rebuilding,
+  after [this photograph](https://commons.wikimedia.org/wiki/File:Kyoto_Prefectural_Library_20120901-001.jpg).
+  The glass block behind the facade is left out. The name over the entrance is raised bars, not lettering.
+- **Kyoto Kaikan, 6,291 m on the right.** Maekawa Kunio's hall of 1960 before the ROHM Theatre rebuilding:
+  brown tile, concrete columns and an upturned eave, after [a photograph of the old building](https://ja.wikipedia.org/wiki/ファイル:京都会館.jpg).
+  The present tall stage tower belongs to the [2016 theatre](https://data.shinkenchiku.online/articles/SK_2016_03_092-0).
+- **Ichiriki, 3,351 m on the right, in the Real picture.** The site is one landmark with the mouth of Hanamikōji beside it.
+  Red walls, bamboo guards and the crested curtain follow [a photograph of the lane side](https://commons.wikimedia.org/wiki/File:Ichiriki_Ochaya_2.jpg).
+  The front on Shijō and the rear wing are estimates.
+
+The tea-house galleries on the canal's north bank and the garden pavilions along Jingū-michi were invented, and were
+taken out on 2026-12-24. The [GSI aerial of 1979–83](https://cyberjapandata.gsi.go.jp/xyz/gazo2/17/114972/51911.jpg) shows
+trees along the bank and the road there, with a small flat-roofed building only at the far corner of the museum's
+grounds, away from the road. The waterside lanterns, the maples and the hedges stay; the lanterns are the game's own.
+
+### The Central Post Office and the Kumano shrine
+
+Added 2026-12-24 (`kyoto-civic.ts`), and both redrawn from photographs on 2026-12-25. The game had ordinary blocks on
+both sites. The photographs are later than 1986.
+
+- **Kyoto Central Post Office (京都中央郵便局), 13,016 m on the right.** It [moved here on 2 October
+  1961](https://ja.wikipedia.org/wiki/京都中央郵便局) and was [enlarged in 1983](https://retropost.net/kyotocentral/).
+  Six storeys and about 40 m are [published](https://bb-building.net/city/info/2210.html). The plan is
+  [OpenStreetMap's outline](https://www.openstreetmap.org/relation/2131181). The first model had the two parts the wrong way
+  round: the block of 1961 stands behind and faces the plaza on its east, and the block along Shiokōji-dōri is the extension
+  of 1983. Piers, windows and colours follow [photographs](https://commons.wikimedia.org/wiki/File:Kyoto-Central-Post-Office-01.jpg). The postal marks,
+  canopy, pillar boxes and mail yard were invented and are gone.
+- **Nissay Kyoto Yasaka Building, on the corner east of it.** White bands of tile round a curved corner, after
+  [photographs](https://bb-building.net/city/info/3266.html). It is [listed as completed in
+  1986](https://officee.jp/catalog/日本生命京都ヤサカビル/2121/); the month is unknown, so it stands dark behind a site fence.
+- **Kumano shrine (熊野神社), 6,947 m on the right.** The main hall, a three-bay nagare-zukuri building, [came from Shimogamo
+  in 1835](https://ja.wikipedia.org/wiki/熊野神社_%28京都市%29). The name pillar, notice board, lanterns, lion-dogs and the
+  worship hall's copper roof and curved porch follow [photographs](https://commons.wikimedia.org/wiki/File:Kyoto_Kumano-jinja_001.jpg). Sizes are estimates.
+  The stone torii is drawn smooth, its posts and beams each in one piece.
+
+### Higashi Honganji and the Karasuma island
+
+At 539 m the Goei-dō-mon stands about 70 m west of the reconstructed road centre.
+The [temple’s guide](https://www.higashihonganji.or.jp/worship/midokoro/) gives 21 × 13 m
+and a height of 27 m for the gate. It also confirms the heights of the two halls behind it,
+38 m for the Goei-dō and 29 m for the Amida-dō. The
+[Agency for Cultural Affairs register](https://kunishitei.bunka.go.jp/heritage/detail/102/00005095)
+records three passages, two storeys, a tiled hip-and-gable roof and attached galleries.
+The [temple’s photographs](https://gates.higashihonganji.or.jp/) informed the timberwork,
+bracket sets and eaves. The model simplifies the 真宗本廟 lettering on the upper gallery.
+Both gates date from 1911. The
+[temple newspaper](https://www.higashihonganji.or.jp/assets/pdf/doboshimbun/dobo2023_1.pdf#page=7)
+describes the southern gate’s roughly 6 m span, 11 m height and curved gable beneath a cypress-bark roof.
+
+The [1979–83 GSI aerial](https://cyberjapandata.gsi.go.jp/xyz/gazo2/17/114964/51921.jpg)
+places the gates about 78 m apart. A tree-lined island follows the bend while a local road runs
+straight past the moat. Parked coaches occupy part of its western edge. The model retains this
+arrangement through the approaches to both gates. [Kyoto City](https://www.city.kyoto.lg.jp/kensetu/page/0000284174.html)
+dates the public green combining the road and island to March 2023.
+The [Kyoto library’s account](https://crd.ndl.go.jp/reference/entry/reference/show?id=1000207894&page=ref_view)
+traces the bronze lotus fountain to 1914.
+
+The local road and parking strip together span approximately 13 m and the moat about 5 m in the
+model. These are estimates from the aerial. The wall tapers back to the surrounding scenery
+at each end of the island. The planting pattern, species, coach liveries, bridge details,
+fountain jets and dusk lighting are illustrative. Their exact appearance in 1986 remains unverified.
+
+## Original authoring notes
+
 Draft street route for SORA CARS, catalog code 26. It is authoring research, not a qualified track. Nothing here was written into the repository.
 
 | | |
@@ -198,12 +280,12 @@ The loop runs counter-clockwise, so the driver's left is the loop interior. Dist
 
 | id | 名称 / Name | lon, lat | Track km, side, distance | Footprint, height | 1986 appearance | Prom. |
 |---|---|---|---|---|---|---|
-| kyoto-station-1952 | 京都駅（3代目駅舎）/ Kyoto Station, 1952 building | ≈135.7590, 34.9863 (approx.) | 0.05, right, ≈100 m (across the plaza) | Long two-storey RC block with an 8-storey central tower; length unconfirmed (~200 m+) | Completed 27 May 1952, functionalist concrete; used until 1993. Signs read 国鉄 / JNR (JR only from 1 April 1987). Colour and lettering unconfirmed. | A |
+| kyoto-station-1952 | 京都駅（3代目駅舎）/ Kyoto Station, 1952 building | ≈135.7597, 34.9863 (tower) | 0.075, right, ≈100 m across the plaza | Long two-storey concrete block with a slender eight-storey tower near the Karasuma axis | JNR station with a covered arcade and a bus terminal over Porta. See below. | A |
 | kyoto-tower | 京都タワー / Kyoto Tower | 135.75933, 34.98755 | 0.15, left, 40 m | Base about 60×40 m (approx.), 31 m (9 storeys); tower to 131 m | Opened 28 December 1964. Milky-white monocoque shaft; red deck and top. "Kyoto Tower Hotel" in the base. No "Nidec" name (that came in 2024). | A |
 | higashi-honganji | 東本願寺 御影堂門・御影堂 / Higashi Honganji | gate 135.75943, 34.99100; hall 135.7584, 34.9914 | 0.54, left; gate 70 m, hall 163 m | Gate 27 m tall; Goei-dō about 76×58 m (unconfirmed), about 38 m high (unconfirmed) | Halls 1880–1895. No scaffolding: the hall retrofit was 2004–09 and the gate repair about 2011. A tree-lined median island in front; no 2023 plaza. | A |
 | daimaru | 大丸京都店 / Daimaru | ≈135.7618, 35.0040 | ≈2.15, left | Block-long department store | Present on Shijō; 1986 facade details unconfirmed. | C |
 | takashimaya-hankyu | 高島屋京都店・四条河原町阪急 / Takashimaya, Kawaramachi Hankyu | ≈135.7685 / 135.7693, 35.0035 | ≈2.70, right (SW and SE corners) | Department stores | Hankyu in the rebuilt Sumitomo building, open 15 October 1976 to 22 August 2010. Takashimaya's 1986 frontage unconfirmed. | B |
-| toka-saikan | 東華菜館 / Tōka-saikan | ≈135.77095, 35.00355 | 2.96, right, ≈29 m | Five storeys | Vories, December 1926. Spanish Baroque terracotta front (style per secondary sources). Beijing restaurant since after the war. | B |
+| toka-saikan | 東華菜館 / Tōka Saikan | ≈135.77099, 35.00358 | 2.969, right, ≈25 m | Five storeys and a rooftop tower | Vories, 1926. Spanish Baroque terracotta entrance, projecting name board, riverside dining galleries and a mosaic dome. Beijing restaurant since after the war. | B |
 | shijo-ohashi | 四条大橋 / Shijō Ōhashi | 135.7715, 35.0038 | 2.90–2.97, the road itself | About 65 m span | The 1942 bridge. | B |
 | kikusui | レストラン菊水 / Kikusui | ≈135.7722, 35.0041 | 3.08, left, ≈30 m | 5 storeys incl. roof | 1926 building at the Kawabata corner: triangular corner bay, mask reliefs, summer roof beer garden (closed in November). | B |
 | keihan-shijo | 京阪 四条駅・四条通り踏切 / Keihan Shijō station and crossing | ≈135.7721, 35.0038 | 3.03–3.09, across the road | Double track; platforms north (left) and south (right) | Barriers since November 1982; underground works hoarded along the bank. Two-tone green commuter trains and orange/red limited expresses. | A |
@@ -232,6 +314,47 @@ The loop runs counter-clockwise, so the driver's left is the loop interior. Dist
 | nishi-honganji | 西本願寺 御影堂門・御影堂 / Nishi Honganji | gate 135.75267, 34.99150 | 12.22, right, 33 m (gate) | Hall from 1636; long temple wall | No scaffolding (the Heisei restoration ran about 1999–2009). No World Heritage signs (inscribed 1994). | A |
 | central-post-office | 京都中央郵便局 / Central Post Office | 135.75675, 34.98665 | 13.02, right, 59 m | Mid-rise | Its 1986 building date (about 1961–62?) is unconfirmed. | C |
 | toji-pagoda | 東寺 五重塔 / Tōji pagoda | 135.7476, 34.9806 | 12.70, right-rear, ≈890 m | About 55 m | Rebuilt 1644; skyline only, over the railway. Visibility from the road is unconfirmed. | C |
+
+### Kyoto Station and the Karasuma forecourt
+
+[Kyoto City’s chronology](https://www2.city.kyoto.lg.jp/somu/rekishi/fm/nenpyou/toshi_nenpyo.html)
+dates the third station to 1952. The [station operator’s history and archival photograph](https://www.kyoto-station-building.co.jp/about/history/)
+show the two-storey concrete hall, narrow eight-storey tower, tall upper windows, entrance canopy,
+京都駅 and KYOTO STATION lettering and a 新快速 advertisement beside the station name. The
+[photograph](https://www.kyoto-station-building.co.jp/app/themes/kyoto-station-building/about/history/img/img_history_1952.png)
+is undated. It also shows a low stepped roof, rails and grouped equipment behind the signs.
+The model simplifies the advertisement and omits journey times and logos.
+
+The [city transport bureau](https://www.city.kyoto.lg.jp/kotsu/page/0000219240.html) records the new bus platforms
+and Porta opening on 27 November 1980. Its [1982 Mibu depot photograph](https://www.city.kyoto.lg.jp/kotsu/page/0000219241.html)
+guides the pale green, dark-banded buses. The [1979–83 GSI aerial](https://cyberjapandata.gsi.go.jp/xyz/gazo2/17/114964/51923.jpg)
+shows three long roof strips west of the entrance, a covered walk running south, a second
+north–south shelter, rows of waiting vehicles farther east and the broad service block above
+the west end of the hall. The modelled
+tower stands about 117 m east of the starting line and 101 m south of Shiokōji’s centreline, in
+line with Karasuma. The hall occupies the central 196 m of the frontage within a 125 m deep plot.
+
+The height of the tower (31 m), spacing of bays, shelter details, bus positions and lettering,
+roof equipment, traffic separators, bay markings, planting, light standards and entrances to Porta
+are estimates. The lights in the buses and under the shelters suggest the dusk service. Neither a direct 1986 plan nor the
+exact advertising in that year was available. The five stationary buses are scenery, clear of the
+race route. The reconstruction does not include the entire eastern taxi rank or rail platforms.
+
+### Tōka Saikan at the southwest end of Shijō Bridge
+
+The [1979–83 GSI aerial](https://cyberjapandata.gsi.go.jp/xyz/gazo2/17/114968/51915.jpg) locates the restaurant
+on the Kamo's west bank. The [GSI street map](https://cyberjapandata.gsi.go.jp/xyz/std/18/229937/103831.png)
+shows how the plot recedes westward behind the entrance on Shijō. Projecting it onto the course places
+the entrance near metre 2,972, just before the bridge.
+
+[The restaurant's architectural history](https://www.tohkasaikan.com/information/vories.html) and
+[Kyoto City's inventory](https://kyoto-irodoru.city.kyoto.lg.jp/mobile/shimogyo/tohkasaikanhonen.html)
+describe the surviving seafood reliefs. The [Kyoto architects’ association](https://www.kyotofu-kenchikushikai.jp/kyotodayori/pdf/2002.pdf#page=15)
+documents the five-storey building and terracotta portal. The roof tower and dining-room windows appear in
+the [original photograph reproduced in Elevator Journal 36](https://www.n-elekyo.or.jp/about/elevatorjournal/pdf/ElevatorJournal_No36_20211011.pdf#page=16).
+The projecting 東華菜館 sign follows a [6 August 1992 photograph](https://ameblo.jp/ryuw-3/entry-12958822367.html).
+Its exact 1986 lettering and colours are unconfirmed. The model estimates the dimensions, simplifies the
+shell ornament and leaves the roof terrace unfurnished.
 
 ---
 
@@ -324,7 +447,7 @@ The loop runs counter-clockwise, so the driver's left is the loop interior. Dist
 3. **No 1984–86 aerial.** GSI gazo3 and gazo4 have no central-Kyoto tiles. The individual 1985–87 photos on the GSI photo service (mapps) were not checked.
 4. **Keishin geometry:** exact positions of the Higashiyama-Sanjō and Keage safety islands; where the Keage–Kujōyama right-of-way left the road; and which high-floor express classes ran in 1986.
 5. **Colours and lettering:**
-   - The 1952 station's colour and lettering, its exact facade extent, and any "観光デパート" signs.
+   - The 1952 station's exact colours, facade extent, 1986 advertisement and any "観光デパート" signs.
    - The Central Post Office building date.
    - Kyoto Tower's 1986 night lighting.
    - The great torii's 1986 paint (it appears red-orange on the 1979–83 aerial).

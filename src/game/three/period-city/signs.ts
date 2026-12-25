@@ -4,11 +4,13 @@ import { EMBLEM_CIRCLE } from '../sora-emblem';
 /**
  * One canvas atlas of original 1986-style signage: vertical shop signs
  * (袖看板), shop fascias and rooftop billboards. Shop and company names are
- * invented; the SORA billboards draw the exact supplied emblem
+ * invented except on named landmarks. The SORA billboards draw the exact supplied emblem
  * (branding/sora-emblem-source.png), centred on the board above the
  * wordmark. Signs are internally lit boxes: the face is colour and emissive map.
  */
-const WIDTH = 2048, HEIGHT = 5376;
+// Street meshes use the original sheet as their UV space. Append landmark
+// strips below it and fit that space to the full canvas at sampling time.
+const WIDTH = 2048, STREET_HEIGHT = 5376;
 const VERTICAL = { width: 128, height: 512, columns: 16, rows: 3, top: 0 } as const;
 const FASCIA = { width: 512, height: 128, columns: 4, rows: 5, top: 1536 } as const;
 const BOARD = { width: 512, height: 256, columns: 4, rows: 3, top: 2176 } as const;
@@ -81,15 +83,167 @@ const LOCAL_FASCIA_WORDS: readonly (readonly [string, string])[] = [
 ];
 /** The iroha poem's kana, one per curve board on Irohazaka. */
 export const IROHA = [...'いろはにほへとちりぬるをわかよたれそつねならむうゐのおくやまけふこえてあさきゆめみしゑひもせすん'];
+// A separate strip for named landmarks, outside the random sign pools.
+const SITE_BOARDS = { width: 256, height: 64, columns: 8, top: STREET_HEIGHT };
+const SITE_NAMES = {
+  shirokiya: ['白木屋漆器店', '#492623', '#e2c188', true], mitsutaya: ['満田屋', '#251c18', '#e2c188', true],
+  akechidaira: ['明智平', '#f3e7cf', '#a32923'], ropeway: ['ロープウェイ', '#184867', '#fff8de'],
+  kurokamidaira: ['黒髪平', '#4a3626', '#fff8de'], nikkoGarden: ['日光植物園', '#233f31', '#fff8de'],
+  zeitakuMame: ['ぜいたく豆', '#412321', '#fff8de', true], tokyoKaikan: ['東京會舘', '#462622', '#e2c188', true],
+  yokohamaTrade: ['産業貿易センター', '#f3ead9', '#302f36'],
+  kyotoStation: ['京都駅', '#f5eee0', '#171c26'], kyotoRapid: ['新快速', '#f5eee0', '#1d3550'],
+  kyotoBus: ['市バス', '#f8f5de', '#154734'], kyotoPorta: ['ポルタ', '#7c312a', '#fff7e5'],
+  kyotoEnglish: ['KYOTO STATION', '#27262b', '#fffbe4'],
+  naraStation: ['奈良駅', '#182535', '#fff9e9'], aizuStation: ['会津若松駅', '#f5eee0', '#171c26'],
+  aizuBus: ['バスのりば', '#f5eee0', '#173555'], aizuSake: ['花春', '#9e3326', '#fff4c2', true],
+  naraStationEnglish: ['NARA STATION', '#182535', '#fff9e9'],
+  nikkoStation: ['日光駅', '#faf1df', '#252a2c'], tobuNikko: ['東武日光駅', '#17334c', '#ffeeda'],
+  nikkoBus: ['中禅寺温泉', '#f8f0df', '#252a30'],
+  yumotoStation: ['箱根湯本駅', '#fffdf6', '#163968'], yumotoTrain: ['強羅', '#fbf1e2', '#252833'],
+  yumotoShops: ['箱根みやげ名店街', '#fff0c9', '#123563'], yumotoCafe: ['Coffee', '#124331', '#fffae9', true],
+  ohiradai: ['大平台駅', '#fff4dd', '#142f59'], ohiradaiInn: ['旅館案内所', '#fff4dd', '#142f59'],
+  ohiradaiWelcome: ['歓迎', '#ffe5a0', '#b5402d', true], ohiradaiBaths: ['大平台温泉', '#ffe9a6', '#231f25', true],
+  ohiradaiBus: ['大平台', '#fcf2ce', '#143e5c'], ohiradaiShop: ['食料品・酒', '#88352e', '#ffebad'],
+  kawazu: ['蛙の滝', '#4a3024', '#efdcb4', true], kawazuStory: ['蛙の滝の伝説', '#4a3024', '#e0c8a5', true],
+  sennindai: ['仙人台', '#fff8ee', '#1b1b1c'], naraya: ['奈良屋旅館', '#30211b', '#ffdc98', true],
+  fujiya: ['富士屋ホテル', '#4a241c', '#ffd893', true], fujiyaEnglish: ['FUJIYA HOTEL', '#46221a', '#fff1cd', true],
+  picot: ['PICOT', '#532c21', '#ffebbb', true],
+  miyanoshita: ['宮ノ下駅', '#f6f2dd', '#0a2e5c'], miyaRail: ['箱根登山鉄道', '#a42d24', '#ffefbc'],
+  miyaBus: ['宮ノ下', '#f5e8cd', '#223853'], miyaPolice: ['宮ノ下派出所', '#183351', '#f8e8be'],
+  miyaWood: ['箱根寄木細工', '#45231c', '#fdda97', true], miyaCraft: ['WOODCRAFT', '#492822', '#f6dca9', true],
+  miyaSouvenirs: ['箱根みやげ', '#993626', '#ffefce', true], miyaTea: ['TEA ROOM', '#244238', '#ffe8c1', true],
+  miyaBaths: ['温泉旅館', '#674033', '#ffda90', true], miyaPhoto: ['写真・フィルム', '#f5ca40', '#392d25'],
+  mitsuyama: ['三ツ山羊羹本舗', '#bda28b', '#29221c', true], hatsuishi: ['鉢石', '#554231', '#ffe6ac', true],
+  yuzawaya: ['湯沢屋', '#3b281a', '#f9e2a9', true], sakeManju: ['酒饅頭', '#255338', '#ffefc8', true],
+  kanaya: ['日光金谷ホテル', '#383225', '#ffdd95', true], kanayaEnglish: ['KANAYA HOTEL', '#283128', '#ffeaa8', true],
+  hongu: ['本宮神社　→', '#412d21', '#f4e5b7', true],
+  jinja: ['深沙王堂', '#4a271c', '#ffe69c', true],
+  nikkoBashi: ['日光橋', '#383331', '#e6ca91', true], shinkyo: ['神橋', '#4b251b', '#ecd794', true],
+  nishiSando: ['西参道', '#3e3224', '#fff0c8', true], fujiyaKanko: ['冨士屋観光センター', '#fff6db', '#174d94'],
+  tobuKanko: ['東武観光センター日光店', '#fff1d6', '#623823'], nikkoYuba: ['日光ゆば', '#582319', '#ffecc9', true],
+  tamozawaVilla: ['田母沢御用邸', '#302b20', '#eacba2', true], tamozawaStop: ['田母沢', '#fff3d2', '#26252b'],
+  nikkoKaikan: ['日光市総合会館', '#533c30', '#f5ecd1'], kaikanStop: ['総合会館前', '#fff5d7', '#262431'],
+  yasukawa: ['安川町', '#163f76', '#fefbf3'], omoteSando: ['表参道', '#3b3224', '#f6e1b7', true],
+  nikkoParking: ['市営駐車場', '#183e76', '#fefdeb'], coaches: ['大型バス', '#174378', '#fffded'],
+  nikkoSoba: ['手打そば', '#322e23', '#f4eacd', true], nikkoWood: ['日光彫', '#3b241a', '#e8c388', true],
+  nikkoFood: ['お食事処', '#922f21', '#fff3dc', true], nikkoGifts: ['日光みやげ', '#4c3020', '#ffd197', true],
+  kikkaso: ['菊華荘', '#513326', '#ffd68a', true],
+  miyaAshi: ['芦ノ湖　←', '#143870', '#f6efee'], miyaGotemba: ['御殿場　↑', '#143870', '#f6efee'],
+  tokiwa: ['常盤橋', '#4c453b', '#e4d2a8', true],
+  asahiBashi: ['旭橋', '#382d21', '#f8db84', true], chitoseBashi: ['千歳橋', '#382d21', '#f8db84', true],
+  yumotoInformation: ['ようこそ箱根へ', '#f5ede0', '#213333'], yumotoBus: ['元箱根港', '#f2eee2', '#23252a'],
+  yumotoGuide: ['箱根観光案内', '#201e22', '#ffbc60'], yumotoLine: ['箱根町観光協会', '#201e22', '#f1ebca'],
+  tonosawaBashi: ['塔ノ澤橋', '#3b352a', '#f7e0af', true],
+  tamanoo: ['玉の緒橋', '#433a31', '#e9cf96', true],
+  ichinoyu: ['一の湯', '#453025', '#e8be84', true], ichinoyuCorner: ['一の湯', '#f6eddb', '#2f221b', true],
+  fukuzumiro: ['福住楼', '#70422c', '#f3dcb4', true],
+  yumotoHotel: ['湯本富士屋ホテル', '#274032', '#ffe6ac', true], ajisaiBashi: ['あじさい橋', '#332c27', '#ecd196', true],
+  shijoBridge: ['四条大橋', '#443526', '#edce86', true], marutamachiBridge: ['丸太町橋', '#364240', '#f1d799', true],
+  minamiza: ['南座', '#392126', '#ffcd7f', true], kaomise: ['顔見世', '#f6dfbc', '#321d21', true],
+  kyotoPost: ['京都中央郵便局', '#8d867b', '#2c2b2a'], kyotoPostEnglish: ['KYOTO CENTRAL POST OFFICE', '#8d867b', '#2c2b2a'],
+  kumano: ['熊野神社', '#8f8a7f', '#262422', true],
+} as const;
+// The stacked acrylic lightboxes along the Tokyo office streets have their
+// own palette. Keep their names out of the generic shop and resort pools.
+const TOKYO_PANELS = {
+  'コンピュータ': ['#bd1725', '#fff1d3'], 'パーソナル': ['#192d85', '#fff9e7'],
+  '椿会': ['#141126', '#ff8713'], '湯波': ['#e1dace', '#092769'],
+  '東雲電気': ['#17267c', '#ffdc99'], '天空生命': ['#b11422', '#ffebc8'],
+  '朝凪銀行': ['#094432', '#fff9de'], '計算センター': ['#b8bfb7', '#141d5b'],
+  '旅行案内': ['#133a84', '#fff2db'], '九段不動産': ['#1e1426', '#ffc159'],
+  '東都証券': ['#0a283f', '#fff4d6'], '大手町歯科': ['#ddd6b8', '#7b1120'],
+  '神田カメラ': ['#971024', '#ffda72'], '松風書店': ['#0b4035', '#fbe4ad'],
+  '音楽堂': ['#1d113b', '#ff959d'], '喫茶白鳥': ['#442021', '#ffc980'],
+} as const;
+export type TokyoPanel = keyof typeof TOKYO_PANELS;
+const PANEL_STRIP = { width: 128, height: 288, columns: 16,
+  top: SITE_BOARDS.top + SITE_BOARDS.height * Math.ceil(Object.keys(SITE_NAMES).length / SITE_BOARDS.columns) };
+const SERVICE_STRIP = { width: 256, height: 64, columns: 8,
+  top: PANEL_STRIP.top + PANEL_STRIP.height * Math.ceil(Object.keys(TOKYO_PANELS).length / PANEL_STRIP.columns) };
+const HEIGHT = SERVICE_STRIP.top + SERVICE_STRIP.height;
+const SERVICE_PRINTS = ['fire', 'closed', 'preparing', 'electric', 'gas', 'delivery', 'wednesday', 'tuesday'] as const;
+type ServicePrint = typeof SERVICE_PRINTS[number];
+export function servicePrint(key: ServicePrint): PrintRect {
+  return rect(SERVICE_STRIP, SERVICE_PRINTS.indexOf(key));
+}
+export function tokyoPanel(word: TokyoPanel): PrintRect {
+  return rect(PANEL_STRIP, Object.keys(TOKYO_PANELS).indexOf(word));
+}
+export function siteBoard(site: keyof typeof SITE_NAMES): PrintRect {
+  return rect(SITE_BOARDS, Object.keys(SITE_NAMES).indexOf(site));
+}
+/** New print rows extend the bottom of the atlas. The original street cells
+ * keep their mesh UVs, with the map transform moving them into the new page. */
+export const STREET_PRINT_SCALE = STREET_HEIGHT / HEIGHT;
 const FONT = '"Hiragino Kaku Gothic ProN", SoraJP, "Noto Sans JP", sans-serif';
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", SoraJP, serif';
+
+// The small pasted notices share a single strip with the meter registers.
+// Draw the two common messages stroke by stroke so their ink still works
+// on machines with no Japanese brush face.
+const brush = {
+  火: ['11 15 8 24', '23 5 22 21 18 32 5 41', '38 12 28 21', '22 18 28 32 41 40'],
+  の: ['23 10 18 24 11 32 6 30 5 23 9 15 18 9 28 8 36 13 39 20 37 29 31 35 23 38'],
+  用: ['7 6 8 22 6 34 3 41', '8 7 37 5 38 39 33 39', '10 17 34 16', '9 28 35 26', '22 7 21 39'],
+  心: ['8 19 4 33', '15 15 15 30 18 36 30 38 33 31', '20 6 27 13', '34 15 42 26'],
+  本: ['4 15 39 12', '22 4 23 42', '21 15 13 26 3 33', '24 15 32 24 42 30', '13 32 31 31'],
+  日: ['9 6 10 40', '10 7 34 5 35 40', '11 21 32 19', '11 38 34 37'],
+  休: ['14 4 8 16 2 22', '9 14 10 40', '15 15 40 12', '27 4 27 41', '25 16 20 27 13 34', '28 15 34 26 42 33'],
+  み: ['6 10 20 7 12 26 9 32 6 32 4 27 7 22 13 21 26 23 40 30', '33 14 31 27 26 35 21 39'],
+} as const;
+function serviceLettering(context: CanvasRenderingContext2D) {
+  context.save();
+  context.translate(0, SERVICE_STRIP.top);
+  const messages = { preparing: '準 備 中', delivery: '配達に出ております', wednesday: '水曜定休', tuesday: '火曜定休' };
+  SERVICE_PRINTS.forEach((key, i) => {
+    context.save();
+    context.translate(i * SERVICE_STRIP.width, 0);
+    if (key === 'gas' || key === 'electric') {
+      context.fillStyle = '#353635'; context.fillRect(0, 0, 256, 64);
+      context.font = '600 40px monospace';
+      const digits = key === 'gas' ? '04817' : '36028';
+      for (let j = 0; j < 5; j++) {
+        context.fillStyle = j === 4 ? '#933122' : '#171819'; context.fillRect(8 + 48 * j, 5, 46, 54);
+        context.fillStyle = '#ece4ce'; context.fillText(digits[j]!, 31 + 48 * j, 35);
+      }
+      context.fillStyle = 'rgba(166,193,198,.26)'; context.fillRect(6, 8, 244, 15);
+    } else {
+      context.fillStyle = key === 'fire' ? '#e3c993' : i % 2 ? '#f6efda' : '#dedac7';
+      context.fillRect(0,0,256,64);
+      context.fillStyle = 'rgba(169,134,65,.34)';
+      context.fillRect(8,2,43,10); context.fillRect(210,1,40,11);
+      context.fillRect(0,58,256,5);
+      if (key === 'closed' || key === 'fire') {
+        const letters = key === 'closed' ? ['本','日','休','み'] as const : ['火','の','用','心'] as const;
+        context.lineCap = context.lineJoin = 'round';
+        letters.forEach((letter, j) => {
+          context.strokeStyle = (key === 'closed' ? j > 1 : j === 0) ? '#9c291b' : '#282423';
+          context.save(); context.translate(20 + j*57, 9 + j%3); context.rotate((j-1)*.041);
+          brush[letter].forEach((path, k) => {
+            const p = path.split(' ').map(Number);
+            context.beginPath(); context.moveTo(p[0]!,p[1]!);
+            for (let n = 2; n < p.length; n += 2) context.lineTo(p[n]!, p[n+1]!);
+            context.lineWidth = k%2 ? 4.5 : 3.4; context.stroke();
+          });
+          context.restore();
+        });
+      } else {
+        context.fillStyle = key === 'preparing' ? '#7e251e' : '#2c302e';
+        context.font = '700 40px ' + SERIF;
+        context.fillText(messages[key],128,34,232);
+      }
+    }
+    context.restore();
+  });
+  context.restore();
+}
 
 let atlas: { texture: THREE.CanvasTexture; ready: Promise<void> } | undefined;
 
 function rect(region: { width: number; height: number; columns: number; top: number }, index: number): PrintRect {
   const x = index % region.columns * region.width, y = region.top + Math.floor(index / region.columns) * region.height;
   // Canvas rows run down; texture v runs up (flipY). Inset half a texel per side.
-  return [(x + .5) / WIDTH, 1 - (y + region.height - .5) / HEIGHT, (x + region.width - .5) / WIDTH, 1 - (y + .5) / HEIGHT];
+  return [(x + .5) / WIDTH, 1 - (y + region.height - .5) / STREET_HEIGHT, (x + region.width - .5) / WIDTH, 1 - (y + .5) / STREET_HEIGHT];
 }
 /** The atlas rectangle of sign `index` of a kind (wraps). */
 export function signPrint(kind: SignKind, index: number): PrintRect {
@@ -184,6 +338,7 @@ function draw(context: CanvasRenderingContext2D, emblem: HTMLImageElement | null
     if (scheme.rule) { context.strokeStyle = scheme.rule; context.lineWidth = 3; context.strokeRect(x + 12, y + 12, w - 24, h - 24); }
   };
   context.textAlign = 'center'; context.textBaseline = 'middle';
+  serviceLettering(context);
   VERTICAL_WORDS.forEach((word, index) => {
     const x = index % VERTICAL.columns * VERTICAL.width, y = VERTICAL.top + Math.floor(index / VERTICAL.columns) * VERTICAL.height;
     const scheme = SCHEMES[(index * 5 + 3) % SCHEMES.length]!, characters = [...word];
@@ -239,6 +394,53 @@ function draw(context: CanvasRenderingContext2D, emblem: HTMLImageElement | null
     context.strokeStyle = '#c8312b'; context.lineWidth = 8; context.beginPath(); context.arc(x + 64, y + 64, 46, 0, Math.PI * 2); context.stroke();
     context.fillStyle = '#1c1c22'; context.font = `800 64px ${FONT}`; context.fillText(kana, x + 64, y + 68);
   });
+  Object.values(SITE_NAMES).forEach(([name, ground, ink, serif], i) => {
+    const { width, height, columns } = SITE_BOARDS;
+    const x = width * (i % columns), top = SITE_BOARDS.top + height * Math.floor(i / columns);
+    context.fillStyle = ground;
+    context.fillRect(x, top, width, height);
+    context.fillStyle = ink;
+    if (name === SITE_NAMES.kawazuStory[0]) {
+      const lines = ['昔、村に病がはやったとき、夢に', '現れた蛙の願いを聞いて木陰を', 'つくると、病が治ったと伝わる。'];
+      context.font = '600 16px ' + SERIF;
+      for (let j = 0; j < lines.length; j++)
+        context.fillText(lines[j]!, x + width / 2, top + 13 + j * 19, width - 18);
+      return;
+    }
+    if (name === SITE_NAMES.ohiradaiInn[0]) {
+      context.font = `900 19px ${FONT}`;
+      context.fillStyle = '#9c3924';
+      context.fillText('大平台温泉郷', x + width / 2, top + 13, width - 18);
+      context.fillStyle = ink;
+      context.font = `900 37px ${FONT}`;
+      context.fillText(name, x + width / 2, top + 43, width - 18);
+      return;
+    }
+    if (name === SITE_NAMES.ohiradai[0] || name === SITE_NAMES.miyanoshita[0]) {
+      const miya = name === SITE_NAMES.miyanoshita[0];
+      context.font = `900 39px ${FONT}`;
+      context.fillText(miya ? '宮 ノ 下 駅' : '大 平 台 駅', x + width / 2, top + 22, width - 18);
+      context.font = '700 16px sans-serif';
+      context.fillText(miya ? 'MIYANOSHITA STATION' : 'OHIRADAI STATION', x + width / 2, top + 52, width - 18);
+      return;
+    }
+    context.font = serif ? `800 45px ${SERIF}` : `900 56px ${FONT}`;
+    context.fillText(name, x + width / 2, top + height / 2, width - 18);
+  });
+  Object.entries(TOKYO_PANELS).forEach(([word, [ground, ink]], index) => {
+    const { width, height, top, columns } = PANEL_STRIP;
+    const x = index % columns * width, y = top + Math.floor(index / columns) * height;
+    frame(x, y, width, height, { ground, ink });
+    const step = Math.min(112, (height - 25) / word.length);
+    context.font = `900 105px ${word === '椿会' || word === '喫茶白鳥' ? SERIF : FONT}`;
+    context.fillStyle = ink;
+    context.save();
+    context.translate(x + width / 2, y + height / 2);
+    context.scale(1, step / 111);
+    [...word].forEach((letter, i) => verticalCharacter(context, letter, 0, (i - (word.length - 1) / 2) * 111,
+      (cx, cy) => context.fillText(letter, cx, cy, width - 18)));
+    context.restore();
+  });
   BOARD_WORDS.forEach(([title, subtitle, schemeIndex], index) => {
     const x = index % BOARD.columns * BOARD.width, y = BOARD.top + Math.floor(index / BOARD.columns) * BOARD.height;
     if (schemeIndex < 0) {
@@ -266,6 +468,10 @@ export function signAtlas(emblemUrl: string): { texture: THREE.CanvasTexture; re
   const context = canvas.getContext('2d')!;
   draw(context, null);
   const texture = new THREE.CanvasTexture(canvas);
+  // Both the diffuse and emissive maps use this transform. Canvas V points up,
+  // so the extra strip begins below V=0 in the street's coordinates.
+  texture.repeat.y = STREET_PRINT_SCALE;
+  texture.offset.y = 1 - texture.repeat.y;
   texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8; texture.name = 'SORA period sign atlas';
   texture.generateMipmaps = true; texture.minFilter = THREE.LinearMipmapLinearFilter;
   const emblem = new Image();
@@ -304,6 +510,11 @@ export const VNEON_BOTTOM_V = (NEON_HEIGHT - VNEON.top - VNEON.height) / NEON_HE
  */
 const LANTERN = { width: 128, height: 256, columns: 8, rows: 1, top: 2816, left: 0 } as const;
 const BOX = { width: 128, height: 128, columns: 8, rows: 2, top: 2816, left: 1024 } as const;
+/** Last two rows of shop lights. UVs count from the bottom of the atlas. */
+export const BOX_REGION = {
+  left: BOX.left / NEON_WIDTH, top: 1 - BOX.top / NEON_HEIGHT,
+  across: NEON_WIDTH / BOX.width, high: NEON_HEIGHT / BOX.height,
+};
 const LANTERN_WORDS: readonly (readonly [string, string, string])[] = [
   ['やきとり', '#c8312b', '#1a1012'], ['酒', '#c8312b', '#1a1012'], ['おでん', '#d8402c', '#1a1012'], ['居酒屋', '#c8312b', '#f6ead2'],
   ['ラーメン', '#c8312b', '#f6ead2'], ['焼肉', '#b8281f', '#f6ead2'], ['寿司', '#f2ead8', '#c8312b'], ['SORA', '#f6f2e8', '#c8312b'],
@@ -328,7 +539,7 @@ const NEON_WORDS: readonly (readonly [string, string])[] = [
   ['パチンコ', '#ffd040'], ['LIVE', '#3ff0ff'], ['喫茶', '#ffe8c0'], ['ラーメン', '#ff5a3a'],
 ];
 const NOBORI_WORDS: readonly (readonly [string, string, string])[] = [
-  ['SORA', '#c8312b', '#ffffff'], ['SORA', '#c8312b', '#ffffff'], ['SORA', '#c8312b', '#ffffff'], ['SORA', '#c8312b', '#ffffff'],
+  ['SORA', '#c8312b', '#ffffff'], ['歓迎', '#efe9da', '#a92a26'], ['桜まつり', '#e9bcc8', '#7c1f36'], ['交通安全', '#e3b838', '#1d1a17'],
   ['ラーメン', '#c8312b', '#f6d77c'], ['営業中', '#f4f0e4', '#1f3f7a'], ['大売出し', '#f4f0e4', '#c8312b'], ['ゆ', '#1f4fae', '#ffffff'],
   ['たこ焼', '#e7782c', '#ffffff'], ['焼き鳥', '#2c2523', '#f2a640'], ['うどん', '#f4f0e4', '#2c2523'], ['カレー', '#e7b53a', '#8c1f24'],
   ['甘味処', '#1e6a4c', '#f4ead2'], ['団子', '#f8d2df', '#6b2a5c'], ['甘酒', '#f4f0e4', '#6b2a5c'], ['湯波', '#1e6a4c', '#ffffff'],
@@ -347,6 +558,13 @@ export function boxIndex(word: string): number { const i = BOX_WORDS.findIndex((
 export const SORA_NEON = NEON_WORDS.findIndex(([word]) => word === 'SORA');
 export const SORA_VNEON = VNEON_WORDS.findIndex(([word]) => word === 'SORA');
 export const SORA_NOBORI = NOBORI_WORDS.flatMap(([word], index) => word === 'SORA' ? [index] : []);
+/** The town's own cloths: a welcome, the cherry festival, the spring road-safety week. No shop flies these. */
+export const TOWN_NOBORI = { first: 1, last: 3 } as const;
+/** Any cloth for a painted street's lamp, by a whole number. The town's own hang only where they are asked for. */
+export function anyNobori(roll: number): number {
+  const index = roll % NEON_COUNTS.nobori;
+  return index >= TOWN_NOBORI.first && index <= TOWN_NOBORI.last ? SORA_NOBORI[0]! : index;
+}
 export function neonPrint(kind: NeonKind, index: number): PrintRect {
   const region = kind === 'neon' ? NEON : kind === 'nobori' ? NOBORI : kind === 'vneon' ? VNEON : kind === 'lantern' ? LANTERN : kind === 'box' ? BOX : BANNER;
   const count = region.columns * region.rows, i = ((index % count) + count) % count, left = 'left' in region ? region.left : 0;

@@ -1,6 +1,12 @@
 import * as THREE from 'three';
+import { isRealPicture } from '../graphics';
+import { hakoneBridge } from './hakone-bridges';
+import { deyamaSpans } from './deyama-spans';
 import type { CityMeshBuilder, CityMaterialKey, Vec3 } from './geometry';
-import { poseAt, type PeriodCityLayout, type PeriodStreetPlan } from './layout';
+import { kanreiWall } from './kanrei-domon';
+import { keageIncline } from './keage';
+import { tollCanopy } from './nara-roadside';
+import { CROSSING_DECK_HEIGHT, poseAt, type PeriodCityLayout, type PeriodStreetPlan } from './layout';
 
 /**
  * Structures the real roads pass through, over and beside (the Arcade courses' 1986 settings; sources in
@@ -28,7 +34,7 @@ function quad(b: CityMeshBuilder, key: CityMaterialKey, a: Vec3, c: Vec3, d: Vec
   b.face(key, [a, c, d, e], [nx, ny, nz]);
 }
 /** A beam along the road from p0 to p1 between two lateral offsets and two heights: its four long faces. */
-function beam(b: CityMeshBuilder, layout: PeriodCityLayout, key: CityMaterialKey, p0: number, p1: number,
+export function beam(b: CityMeshBuilder, layout: PeriodCityLayout, key: CityMaterialKey, p0: number, p1: number,
   l0: number, l1: number, y0: number, y1: number): void {
   const pose = poseAt(layout.course, (p0 + p1) / 2), left: Vec3 = [Math.cos(pose.heading), 0, -Math.sin(pose.heading)];
   const right: Vec3 = [-left[0], 0, -left[2]], P = (p: number, l: number, y: number) => at(layout, p, l, y);
@@ -38,7 +44,7 @@ function beam(b: CityMeshBuilder, layout: PeriodCityLayout, key: CityMaterialKey
   quad(b, key, P(p0, l1, y0), P(p0, l1, y1), P(p1, l1, y1), P(p1, l1, y0), l0 < l1 ? left : right);
 }
 /** An upright post in the road's frame at progress `p`: `half` metres square. */
-function post(b: CityMeshBuilder, layout: PeriodCityLayout, key: CityMaterialKey, p: number, lateral: number, half: number, y0: number, y1: number): void {
+export function post(b: CityMeshBuilder, layout: PeriodCityLayout, key: CityMaterialKey, p: number, lateral: number, half: number, y0: number, y1: number): void {
   const pose = poseAt(layout.course, p);
   b.frame(pose.x, pose.y, pose.z, pose.heading);
   b.box(key, lateral - half, lateral + half, y0, y1, -half, half, 'b');
@@ -54,6 +60,7 @@ const CONCRETE = '#8f8c86', STAINED = '#75736e';
  */
 function rockShed(b: CityMeshBuilder, layout: PeriodCityLayout, g: Gallery, from: number, to: number): void {
   const open = g.side, closed = -g.side, length = g.to - g.from, bay = length / 6, ceiling = 7.4, roof = 8.5;
+  const detail = isRealPicture() && layout.street.riverside === 'hakone' && closed === 1;
   const lo = Math.max(from, g.from), hi = Math.min(to, g.to);
   for (let k = Math.ceil(lo / 5); k * 5 < hi; k++) {
     const p0 = k * 5, p1 = Math.min(g.to, p0 + 5), w = poseAt(layout.course, p0).width + 2.3;
@@ -62,6 +69,7 @@ function rockShed(b: CityMeshBuilder, layout: PeriodCityLayout, g: Gallery, from
     // The cliff-side wall, stained by seepage, and the earth the cliff has shed onto the roof.
     b.colour.set(STAINED);
     beam(b, layout, 'wall', p0, p1, closed * w, closed * (w + 1.1), -.1, ceiling);
+    if (detail) kanreiWall(b, poseAt(layout.course, p0), poseAt(layout.course, p1), w, ceiling);
     b.colour.set('#4a4d3c');
     quad(b, 'ground', at(layout, p0, closed * (w + .6), roof), at(layout, p0, closed * (w + 17), roof + 9),
       at(layout, p1, closed * (w + 17), roof + 9), at(layout, p1, closed * (w + .6), roof), [0, 1, 0]);
@@ -75,6 +83,12 @@ function rockShed(b: CityMeshBuilder, layout: PeriodCityLayout, g: Gallery, from
       const lamp = at(layout, p0 + 2.5, 0, ceiling - .12), pose = poseAt(layout.course, p0 + 2.5);
       b.frame(pose.x, lamp[1], pose.z, pose.heading);
       b.colour.setRGB(2.6, 1.7, .8); b.box('lamp', -.45, .45, -.1, 0, -.9, .9);
+      if (detail) {
+        b.colour.setRGB(.71, .44, .17);
+        b.flat('lamp', -.45, .45, -.9, .9, -.1, -1);
+        b.tint('#635951').box('metal', -.5, .5, 0, .16, -.95, .95, '');
+        for (const z of [-.7, -.23, .23, .7]) b.box('metal', -.47, .47, -.138, -.095, z - .015, z + .015, '');
+      }
       b.frame(0, 0, 0, 0);
     }
   }
@@ -82,8 +96,19 @@ function rockShed(b: CityMeshBuilder, layout: PeriodCityLayout, g: Gallery, from
   for (let i = 0; i <= 6; i++) {
     const p = g.from + bay * i;
     if (p < from || p >= to) continue;
-    const w = poseAt(layout.course, p).width + 2.3;
+    const pose = poseAt(layout.course, p), w = pose.width + 2.3;
     b.colour.set(CONCRETE); post(b, layout, 'wall', p, open * w, .75, -.1, ceiling);
+    if (detail && i > 0 && i < 6) {
+      b.frame(pose.x, pose.y, pose.z, pose.heading);
+      const course = (tint: string, r: number, bottom: number, top: number) =>
+        b.tint(tint).box('wall', open * w - r, open * w + r, bottom, top, -r, r, '');
+      course(STAINED, .89, -.1, 1.12);
+      course('#a19c93', .94, 1.12, 1.26);
+      course('#6b655e', .8, 6.43, 6.51);
+      course('#a19c93', .89, 6.51, 6.72);
+      course(CONCRETE, 1.06, 6.72, ceiling);
+      b.frame(0, 0, 0, 0);
+    }
   }
   // The portals: a heavier frame with a stepped cornice and the plaque over the road.
   for (const [p, facing] of [[g.from, -1], [g.to, 1]] as const) {
@@ -133,6 +158,7 @@ function viaduct(b: CityMeshBuilder, layout: PeriodCityLayout, g: Gallery, from:
  * rib rising beside each kerb, hangers down to the deck, and lamp pillars at the four corners.
  */
 function tiedArch(b: CityMeshBuilder, layout: PeriodCityLayout, a: Arch): void {
+  if (layout.street.hakone1986) return hakoneBridge(b, layout, a.p, (a.span ?? 40) / 2, !!a.beside);
   const span = a.span ?? 40, rise = span / 5.5, steps = Math.max(8, Math.round(span / 3));
   const w = poseAt(layout.course, a.p).width;
   if (a.beside) {
@@ -184,6 +210,7 @@ function tiedArch(b: CityMeshBuilder, layout: PeriodCityLayout, a: Arch): void {
  * abutments, and the double-Warren truss of the Haya-kawa bridge runs on from it, out over the gorge to the right.
  */
 function railGirder(b: CityMeshBuilder, layout: PeriodCityLayout, a: Arch): void {
+  if (layout.street.hakone1986) return deyamaSpans(b, layout);
   const pose = poseAt(layout.course, a.p), w = pose.width, green = '#3c5a4c', under = 7.6;
   b.frame(pose.x, pose.y, pose.z, pose.heading);
   // Stone abutments either side, and the girder between them.
@@ -230,27 +257,37 @@ const RAIL = '#6d6a66', BALLAST = '#4a4641';
 function levelCrossing(b: CityMeshBuilder, layout: PeriodCityLayout, a: Arch): void {
   const pose = poseAt(layout.course, a.p), w = pose.width, tracks = a.tracks ?? 2, gauge = a.gauge ?? 1.067, [right, left] = a.reach ?? [30, 30];
   const x0 = -(w + right), x1 = w + left, lines = Array.from({ length: tracks }, (_, i) => (i - (tracks - 1) / 2) * 3.8), half = (tracks - 1) / 2 * 3.8 + 1.5;
-  b.frame(pose.x, pose.y, pose.z, pose.heading);
-  // The planked crossing in the roadway, and the ballast beyond the kerbs.
-  b.colour.set('#3b3835'); b.flat('stone', -w, w, -half, half, .016);
-  b.colour.set(BALLAST);
-  for (const [from, to] of [[x0, -(w + 1.7)], [w + 1.7, x1]] as const) if (to - from > 1) b.flat('ground', from, to, -half - .4, half + .4, .03);
+  const skew = a.skew ?? 0;
+  b.frame(pose.x, pose.y, pose.z, pose.heading - skew);
+  // On an oblique crossing the kerb cuts each rail at a different distance.
+  // Keep every signal and sleeper outside the asphalt even on the acute side.
+  const kerb = (lateral: number, z: number) => (lateral + z * Math.sin(skew)) / Math.cos(skew);
+  const verge = w + 1.7, h = half + .4, deck = skew ? CROSSING_DECK_HEIGHT : .016;
+  const planks = skew ? verge : w;
+  b.tint('#3b3835').face('stone', [[kerb(-planks, -half), deck, -half], [kerb(planks, -half), deck, -half],
+    [kerb(planks, half), deck, half], [kerb(-planks, half), deck, half]], [0, 1, 0]);
+  for (const x of [x0, x1]) {
+    const side = Math.sign(x) * verge;
+    if (Math.abs(x) - Math.abs(kerb(side, 0)) > 1) b.tint(BALLAST).face('ground',
+      [[x, .03, -h], [kerb(side, -h), .03, -h], [kerb(side, h), .03, h], [x, .03, h]], [0, 1, 0]);
+  }
   for (const z of lines) {
     b.colour.set(RAIL);
     for (const side of [-1, 1]) b.box('metal', x0, x1, .0, .05, z + side * gauge / 2 - .035, z + side * gauge / 2 + .035, 'b');
     // Sleepers on the open track.
     b.colour.set('#3a332c');
-    for (const [from, to] of [[x0, -(w + 1.7)], [w + 1.7, x1]] as const) for (let x = from + .4; x < to; x += .65) b.box('wall', x - .11, x + .11, .03, .045, z - gauge / 2 - .45, z + gauge / 2 + .45, 'b');
+    for (const [from, to] of [[x0, kerb(-verge, z)], [kerb(verge, z), x1]] as const) for (let x = from + .4; x < to; x += .65) b.box('wall', x - .11, x + .11, .03, .045, z - gauge / 2 - .45, z + gauge / 2 + .45, 'b');
   }
   // Crossing signals at the four corners: the post, the crossbuck, twin lamps and the raised arm.
   for (const side of [-1, 1]) for (const end of [-1, 1]) {
-    const x = side * (w + 1.05), z = end * (half + 1.4), face = -end as -1 | 1, zf = z - end * .1;
+    const z = end * (half + 1.4), x = kerb(side * (w + (skew ? 1.53 : 1.05)), z), face = (skew ? end : -end) as -1 | 1, zf = z + face * .1;
     for (let i = 0; i < 6; i++) { b.colour.set(i % 2 ? '#1c1c1e' : '#e6b422'); b.box('metal', x - .07, x + .07, i * .5, i * .5 + .5, z - .07, z + .07, 'b'); }
     b.colour.set('#e6b422');
     for (const lean of [-1, 1]) b.face('metal', [[x - lean * .62 - .07, 3.05, zf], [x - lean * .62 + .07, 3.05, zf], [x + lean * .62 + .07, 3.95, zf], [x + lean * .62 - .07, 3.95, zf]], [0, 0, face]);
     b.colour.set('#1c1c1e'); b.box('metal', x - .5, x + .5, 2.42, 2.82, z - .08, z + .08, '');
-    b.colour.setRGB(3.2, .22, .14);
-    for (const lamp of [-.28, .28]) b.front('lamp', x + lamp - .13, x + lamp + .13, 2.5, 2.76, zf - end * .02, face);
+    if (skew) b.tint('#7e3832'); // Unlit lenses at the open JNR crossing.
+    else b.colour.setRGB(3.2, .22, .14);
+    for (const lamp of [-.28, .28]) b.front(skew ? 'metal' : 'lamp', x + lamp - .13, x + lamp + .13, 2.5, 2.76, zf + face * .02, face);
     // The arm stands upright beside the post while the gate is open.
     for (let i = 0; i < 9; i++) { b.colour.set(i % 2 ? '#1c1c1e' : '#e6b422'); b.box('metal', x + side * .32 - .035, x + side * .32 + .035, 1 + i * .6, 1.6 + i * .6, z - .035, z + .035, 'b'); }
   }
@@ -271,7 +308,7 @@ function levelCrossing(b: CityMeshBuilder, layout: PeriodCityLayout, a: Arch): v
   }
   // Masts beyond the kerbs carry the contact wires over the road.
   for (const z of lines) {
-    for (const x of [-(w + 3.4), w + 3.4]) if (x > x0 + 1 && x < x1 - 1) {
+    for (const x of [kerb(-(w + 3.4), z + gauge / 2 + 1.36), kerb(w + 3.4, z + gauge / 2 + 1.36)]) if (x > x0 + 1 && x < x1 - 1) {
       b.colour.set('#4b4f4d'); b.box('metal', x - .11, x + .11, 0, 7.2, z + gauge / 2 + 1.25, z + gauge / 2 + 1.47, 'b');
       b.box('metal', x - .05, x + .05, 5.75, 5.85, z, z + gauge / 2 + 1.36, '');
     }
@@ -342,6 +379,7 @@ export function buildRoadStructures(b: CityMeshBuilder, layout: PeriodCityLayout
     if (g.kind === 'rock-shed') rockShed(b, layout, g, from, to);
     else if (g.kind === 'viaduct') viaduct(b, layout, g, from, to);
     else if (g.kind === 'freight-sidings') freightSidings(b, layout, g, from, to);
+    else if (g.kind === 'keage-incline') keageIncline(b, layout, g, from, to);
     else tramTrack(b, layout, g, from, to);
   }
   for (const a of layout.street.arches ?? []) {
@@ -349,6 +387,7 @@ export function buildRoadStructures(b: CityMeshBuilder, layout: PeriodCityLayout
     if (a.kind === 'tied-arch') tiedArch(b, layout, a);
     else if (a.kind === 'rail-girder') railGirder(b, layout, a);
     else if (a.kind === 'level-crossing') levelCrossing(b, layout, a);
+    else if (a.kind === 'toll-canopy') { const at = poseAt(layout.course, a.p); b.frame(at.x, at.y, at.z, at.heading); tollCanopy(b, at.width); }
   }
   b.frame(0, 0, 0, 0);
 }

@@ -1,3 +1,5 @@
+import { HANAMIKOJI } from './ichiriki';
+import { NISHI } from './kyoto-sites';
 /**
  * How each street route is dressed: districts by route sector, landmarks,
  * crossings, far silhouettes, planting and light. Presentation only; the
@@ -8,6 +10,8 @@ import { TOKYO_1986_CROSSINGS, TOKYO_1986_DISTRICTS, TOKYO_1986_LANDMARKS, TOKYO
 import { FAR_LAND_METRES_PER_DEGREE, farLand, type FarLandPlan } from './far-land';
 import { AIZU_WAKAMATSU_1986_LAND } from './generated/aizu-wakamatsu-1986-land';
 import { IROHAZAKA_1986_LAND } from './generated/irohazaka-1986-land';
+import { KUROKAMIDAIRA } from '../period-planting';
+import { NARA_TRACK_SKEW } from './nara-station';
 import { NARA_1986_LAND } from './generated/nara-1986-land';
 import { buildLandmark } from './landmarks';
 import { mountain, type PeriodDistant } from './skyline';
@@ -95,7 +99,7 @@ const IROHAZAKA_ORIGIN = { lat: 36.7387631, lon: 139.5272846 };
  * into a blue-violet haze so they step back ridge by ridge, as the cutscene-style repaints of the hairpins paint them.
  * Without it the valley side showed the sky's own lower half, a flat pink sheet below the guard wall. */
 const IROHAZAKA_LAND: FarLandPlan = {
-  origin: IROHAZAKA_ORIGIN, grid: IROHAZAKA_1986_LAND, floor: 700,
+  origin: IROHAZAKA_ORIGIN, grid: IROHAZAKA_1986_LAND, floor: 700, basin: 'daiya',
   towns: [
     { lat: 36.7500, lon: 139.6050, rx: 1800, rz: 900, lit: .7 },    // Nikko, from the shrines down to the stations
     { lat: 36.7370, lon: 139.5650, rx: 700, rz: 350, lit: .5 },     // Kiyotaki and the Furukawa works
@@ -118,13 +122,24 @@ const IROHAZAKA_LAND: FarLandPlan = {
 const IROHAZAKA: StreetScene = {
   style: 2, terrain: 'slope',
   districts: [{ right: 'rural', left: 'forest' }, forest, forest, forest, forest, forest,
-    { right: 'forest', left: 'park' }, forest, forest, forest, { right: 'rural', left: 'forest' }],
-  crossings: [{ p: 168, span: 80, kind: 'gorge', half: 30 }, { p: 654, span: 60, kind: 'gorge', half: 22 }],
+    forest, forest, forest, forest, { right: 'rural', left: 'forest' }],
+  // Tochigi bridge inventory BR0-090000-00693 and 00694, both built in 1964.
+  crossings: [{ p: 168, span: 80, kind: 'gorge', half: 28.5, mountainSpans: 1, asphaltWidth: 8 },
+    { p: 654, span: 60, kind: 'gorge', half: 41.4, mountainSpans: 3, asphaltWidth: 7.3 }],
   landmarks: [],
   street: { footbridges: [], guides: [{ p: 60, sign: guideIndex('中禅寺湖') }],
+    // The paved overlook is on the outside of れ, between wooded slopes.
+    kurokamidaira: KUROKAMIDAIRA,
+    // The turning loop leads to the old rest house beyond the timed road.
+    akechidaira: realBearing(IROHAZAKA_ORIGIN, 36.737194, 139.517698),
+    akechidairaSummit: realBearing(IROHAZAKA_ORIGIN, 36.737346, 139.514484),
+    // Houses at Umagaeshi only. The 1970s aerial shows a turning loop and car park at the top.
+    buildings: [{ from: 0, to: 120, character: 'hamlet' }, { from: 6884, to: 7080, character: 'undeveloped' },
+      { from: 7080, to: 7178, character: 'akechidaira' }],
     markers: IROHAZAKA_CURVES.map(([text, p, side]) => ({ p: p - 20, side, text })),
     // Fallen maple leaves wherever the maples stand (`trees`: sectors 0-10, the whole climb).
-    // Nikko's mountain roads run through cedar plantations and mixed forest, the cedars dark among the maples.
+    // The mixed woods thin out in conifers above Umagaeshi.
+    mountainWoods: 'irohazaka',
     // Gold leaves and thick kerb drifts through the afternoon chapters; the last chapter's dusk at Akechidaira keeps them
     // crimson and sparse (its repaint's dusk road is dark).
     litter: [[0, 7170]], cedars: [[0, 7170]], autumn: true, afternoonLeaves: { gold: .2, drifts: 12, until: 5730 } },
@@ -155,7 +170,7 @@ const AIZU_ORIGIN = { lat: 37.5068315, lon: 139.9311888 };
 /** The Aizu basin as the Byakkotai saw it from Iimoriyama (far-land.ts): 1986 Aizu-Wakamatsu round the dark castle
  * grounds, Kitakata and the villages over the harvested paddies, Bandai-san to the north-east. */
 const AIZU_LAND: FarLandPlan = {
-  origin: AIZU_ORIGIN, grid: AIZU_WAKAMATSU_1986_LAND, floor: 240,
+  origin: AIZU_ORIGIN, grid: AIZU_WAKAMATSU_1986_LAND, floor: 240, basin: 'aizu',
   towns: [
     { lat: 37.4970, lon: 139.9280, rx: 1600, rz: 1500 },             // the station, Nanokamachi and the castle town
     { lat: 37.4750, lon: 139.9250, rx: 1300, rz: 1000, lit: .6 },    // Monden, south of the castle
@@ -186,11 +201,27 @@ const AIZU: StreetScene = {
     { right: 'rural', left: 'town' }, { right: 'rural', left: 'forest' },
   ],
   crossings: [],
+  // The moat ends before the Sannomaru museum grounds, west of the sector cut.
+  overrides: [{ from: 4485, to: 4580, side: -1, district: 'park' }],
   // The keep stands 276 m inside its moats at the nearest, so it is drawn as a
   // far silhouette (unfogged, like the cutscenes' distant shapes) the whole way.
-  landmarks: [],
+  landmarks: [
+    // Ōmachi crossroads, then the former Daishi Bank next to Shirokiya on Nanokamachi.
+    { p: 946, side: 1, kind: 'koriyama-bank', clearance: 3.1, length: 13, depth: 12 },
+    { p: 1040, side: -1, kind: 'takiya-office', clearance: 3.3, length: 22, depth: 16 },
+    { p: 1061, side: -1, kind: 'shirokiya', clearance: 3.6, length: 17, depth: 15 },
+    { p: 1219, side: 1, kind: 'mitsutaya', clearance: 4.1, length: 13, depth: 16 },
+    { p: 4600, side: -1, kind: 'fukushima-museum', clearance: 42, length: 132, depth: 130, approach: 16 },
+  ],
   // Fallen maple leaves under the maples (`trees`: sectors 9-12, the climb up Iimoriyama).
   street: { footbridges: [], guides: [{ p: 900, sign: guideIndex('鶴ヶ城') }, { p: 5880, sign: guideIndex('飯盛山') }], litter: [[5947, 8057]],
+    aizuStation: realBearing(AIZU_ORIGIN, 37.5079, 139.9304),
+    airship: { p: 3630, forward: 343, left: -79, height: 106, yaw: -2.22 },
+    buildings: [{ from: 720, to: 1174, character: 'nanokamachi' }, { from: 1174, to: 2110, character: 'aizuTown' },
+      { from: 2110, to: 2730, character: 'hillside' }, { from: 2730, to: 3330, character: 'aizuTown' },
+      { from: 3918, to: 4578, character: 'civic' }, { from: 4578, to: 5150, character: 'hillside' },
+      { from: 5150, to: 5947, character: 'aizuTown' }, { from: 5947, to: 7666, character: 'hillside' },
+      { from: 7666, to: 8057, character: 'undeveloped' }],
     // Iimoriyama's flank, where the Byakkotai graves stand under old cedars.
     // Its forests rise as banks beside the road (no shared hillside), so their verges hold only the understory.
     cedars: [[6932, 8057]], autumn: true, forestBanks: true },
@@ -240,31 +271,54 @@ const KYOTO: StreetScene = {
   ],
   crossings: [{ p: 3012, span: 120, kind: 'river', half: 30 }, { p: 7548, span: 120, kind: 'river', half: 30 }],
   landmarks: [
-    { p: 50, side: -1, kind: 'kyoto-station-1952', clearance: 5, length: 160, depth: 100 },
+    { p: 75, side: -1, kind: 'kyoto-station-1952', clearance: 5, length: 196, depth: 125 },
     { p: 149, side: 1, kind: 'kyoto-tower', clearance: 32, length: 60, depth: 40 },
     // Higashi Honganji: the Amida-dō, the great gate on Karasuma, and the Goei-dō behind it.
     { p: 428, side: 1, kind: 'honganji-amidado', clearance: 113, length: 56, depth: 51 },
-    { p: 539, side: 1, kind: 'nandaimon', clearance: 56, length: 34, depth: 18 },
+    { p: 539, side: 1, kind: 'higashi-goeido-gate', clearance: 48, length: 40, depth: 24 },
     { p: 586, side: 1, kind: 'honganji-goeido', clearance: 124, length: 80, depth: 62 },
+    // North side of Shijō-dōri, west of Takakura. Reserve the whole block behind the shop windows.
+    { p: 2152, side: 1, kind: 'daimaru', clearance: 3.2, length: 104, depth: 88 },
+    // Reserve up to the middle of Kawaramachi (2822 m) from both sides. The shop walls stop 14 m short.
+    { p: 2760, side: -1, kind: 'takashimaya', clearance: 3.2, length: 124, depth: 94 },
+    { p: 2856, side: -1, kind: 'kawaramachi-hankyu', clearance: 3.2, length: 68, depth: 62 },
+    // Vories' restaurant. The river wall angles back toward Kiyamachi on the narrow southwest corner.
+    { p: 2969, side: -1, kind: 'toka-saikan', clearance: 2.8, length: 20, depth: 29 },
     // Minami-za, its lot running back across Kawabata-dōri to the river so the bridge sees it.
     { p: 3082, side: -1, kind: 'minamiza', clearance: 10, length: 76, depth: 42 },
     { p: 3554, side: -1, kind: 'yasaka-gate', clearance: 30, length: 22, depth: 20 },
+    // The hotel terraces and approach cut into the wooded bank. The slopes either side stay wooded.
+    { p: 5054, side: -1, kind: 'miyako-hotel', clearance: 10, length: 118, depth: 78 },
     { p: 5274, side: 1, kind: 'keage-power', clearance: 11, length: 62, depth: 22 },
     { p: 6065, side: -1, kind: 'kyoto-museum', clearance: 40, length: 112, depth: 72 },
+    // West of Jingū-michi: the modern art museum beside the canal (it had opened on 25 October 1986), then the library.
+    { p: 6012, side: 1, kind: 'modern-art-museum', clearance: 24, length: 36, depth: 72 },
+    { p: 6079, side: 1, kind: 'prefectural-library', clearance: 38, length: 46, depth: 25 },
     { p: 6173, side: -1, kind: 'otenmon', clearance: 188, length: 32, depth: 13 },
+    { p: 6291, side: -1, kind: 'kyoto-kaikan', clearance: 24, length: 102, depth: 78 },
+    // The Kumano shrine at the Higashiōji corner of Marutamachi-dōri.
+    { p: 6947, side: -1, kind: 'kumano-shrine', clearance: 3, length: 33, depth: 38, replaces: true },
     { p: 9832, side: -1, kind: 'sakurada-gate', clearance: 4, length: 20, depth: 70 },
     // Nishi Honganji on Horikawa: the Goei-dō and, on the street, its gate.
     { p: 12161, side: -1, kind: 'nishi-goeido', clearance: 111, length: 66, depth: 52 },
     { p: 12215, side: -1, kind: 'nandaimon', clearance: 14, length: 34, depth: 14 },
+    // The Central Post Office (1961, enlarged 1983) beside the station.
+    { p: 13016, side: -1, kind: 'kyoto-post-office', clearance: 3.4, length: 124, depth: 100, replaces: true },
   ],
   street: { footbridges: [], guides: [{ p: 1880, sign: guideIndex('四条通') }, { p: 2840, sign: guideIndex('祇園') },
     { p: 4800, sign: guideIndex('蹴上') }, { p: 8000, sign: guideIndex('京都御所') }, { p: 11900, sign: guideIndex('京都駅') }],
+    buildings: [{ from: 115, to: 1120, character: 'templeTown' }, { from: 1945, to: 2980, character: 'shijo' },
+      { from: 3160, to: 3534, character: 'gion' },
+      { from: 3534, to: 4844, character: 'templeTown' }, { from: 4844, to: 5963, character: 'hillside' },
+      { from: 11697, to: 12691, character: 'templeTown' }],
     // 1986: the Keihan main line still crossed Shijō-dōri at grade at the east end of the bridge (underground from 24
     // May 1987), and the Keishin line's trams ran down the middle of Sanjō-dōri from the Higashiōji corner to Keage
     // (until October 1997). Shijo station's staggered platforms stood either side of the road; on the right the line
     // runs across Minami-za's forecourt, which stands for Kawabata-dori.
     arches: [{ p: 6038, kind: 'heian-torii' }, { p: 3052, kind: 'level-crossing', tracks: 2, gauge: 1.435, reach: [50, 34], station: true }],
-    galleries: [{ from: 4160, to: 5100, kind: 'tram-track', side: 1 }],
+    airship: { p: 6038, forward: 244, left: 128, height: 101 },
+    galleries: [{ from: 4160, to: 5100, kind: 'tram-track', side: 1 },
+      { from: 5180, to: 5470, kind: 'keage-incline', side: -1 }],
     // Fallen maple leaves under the maples (`trees`: sectors 8-10, Keage to Okazaki and the great torii).
     litter: [[4844, 6528]], autumn: true, forestBanks: true, canals: [KYOTO_CANAL] },
   distant: [sky(KYOTO_ORIGIN, 34.9806, 135.7476, 25, (b, random) => buildLandmark(b, 'pagoda-toji', random)),
@@ -288,7 +342,7 @@ const NARA_ORIGIN = { lat: 34.6819736, lon: 135.8189031 };
 /** The basin below the driveway and the summit, out to the Ikoma ridge (far-land.ts): 1986 Nara, its western new
  * towns, Kōriyama and Tenri, the main roads, with Nara Park and the Heijō palace site dark between them. */
 const NARA_LAND: FarLandPlan = {
-  origin: NARA_ORIGIN, grid: NARA_1986_LAND, floor: 95,
+  origin: NARA_ORIGIN, grid: NARA_1986_LAND, floor: 95, basin: 'kasuga',
   towns: [
     { lat: 34.6825, lon: 135.8250, rx: 1500, rz: 1300 },             // the old town and both stations
     { lat: 34.6660, lon: 135.8180, rx: 1200, rz: 1000, lit: .7 },    // Kyōbate and Ōmori
@@ -325,19 +379,53 @@ const NARA: StreetScene = {
     { right: 'town', left: 'town' }, { right: 'nikko', left: 'town' }, { right: 'pond', left: 'temple' },
     { right: 'nikko', left: 'temple' }, { right: 'park', left: 'temple' }, { right: 'park', left: 'government' },
     { right: 'pond', left: 'town' }, { right: 'forest', left: 'town' }, forest,
-    { right: 'forest', left: 'onsen' }, forest, { right: 'park', left: 'forest' },
+    forest, forest, { right: 'park', left: 'forest' },
   ],
   crossings: [],
   landmarks: [
-    { p: 73, side: -1, kind: 'nara-station', clearance: 12, length: 42, depth: 20 },
+    // The 1984–86 aerial places the hall near p71, 48 m south. Reserve the whole
+    // east forecourt to the station-front road, including its planted island.
+    { p: 93, side: -1, kind: 'nara-station', clearance: 3.2, length: 88, depth: 124, gableToRoad: true },
+    { p: 780, side: 1, kind: 'zeitaku-mame', clearance: 1.7, length: 13.7, depth: 12.3 },
+    { p: 885, side: 1, kind: 'nanto-bank', clearance: 3.8, length: 25, depth: 22 },
+    // Kōfuku-ji's three-storey pagoda in the wood along the north side of Sanjō-dōri, and the Uneme shrine at the
+    // pond's corner across the road (GSI aerial, 1984-86).
+    { p: 1007, side: 1, kind: 'sanjunoto', clearance: 1.9, length: 78, depth: 45, replaces: true },
+    { p: 1036.5, side: -1, kind: 'uneme-shrine', clearance: 1.9, length: 16, depth: 16, replaces: true },
     { p: 1221, side: 1, kind: 'pagoda-kofukuji', clearance: 40, length: 20, depth: 20 },
+    // Kikusui-rō (1891 and 1901) at the corner before the torii, its gate on Sanjō-dōri (cultural register).
+    { p: 1402, side: -1, kind: 'kikusuiro', clearance: 2.2, length: 70, depth: 46, replaces: true },
     { p: 1448, side: -1, kind: 'kasuga-torii', clearance: 11, length: 11, depth: 3 },
+    // The National Museum's 1894 hall across the park, and the Prefectural Office behind the open car park (a bus
+    // terminal since 2019), with Noborioji-dōri along its south side.
+    { p: 1615, side: -1, kind: 'nara-museum', clearance: 154, length: 60, depth: 40 },
+    // South of it the bronze hall, and beyond the trees the new hall of 1972.
+    { p: 1572, side: -1, kind: 'nara-bronze-hall', clearance: 160.8, length: 30, depth: 29 },
+    { p: 1542.5, side: -1, kind: 'nara-new-hall', clearance: 253.7, length: 43, depth: 66 },
+    { p: 1768, side: 1, kind: 'nara-prefecture', clearance: 3.2, length: 120, depth: 238, approach: 8 },
     { p: 2433, side: -1, kind: 'daibutsuden', clearance: 270, length: 62, depth: 56 },
+    // The 1984–86 GSI aerial shows two groups of buildings off the loop, then
+    // forest. The inn sites project 81 and 48 m left of the compiled centreline.
+    { p: 4135, side: 1, kind: 'heijo-inn', clearance: 69, length: 38, depth: 18 },
+    { p: 4220, side: 1, kind: 'mikasa-inn', clearance: 45, length: 46, depth: 24 },
+    // The rest house at Jikkoku-dai inside the bend, and its car park.
+    { p: 5295, side: 1, kind: 'jikkokudai', clearance: 5.5, length: 22, depth: 27 },
+    { p: 5327, side: 1, kind: 'jikkokudai-yard', clearance: .6, length: 22, depth: 19, approach: 16 },
   ],
   // Fallen maple leaves under the maples (`trees`: sectors 1-11, Sarusawa-ike to the summit).
   // 1986: Sanjō-dōri crossed the JNR Kansai Main Line and Sakurai Line at grade beside the station (until 2008).
   street: { footbridges: [], guides: [{ p: 520, sign: guideIndex('奈良公園') }, { p: 1560, sign: guideIndex('東大寺') }], litter: [[1310, 6225]],
-    arches: [{ p: 44, kind: 'level-crossing', tracks: 3, gauge: 1.067, reach: [30, 30] }],
+    airship: { p: 1150, forward: 354, left: 31, height: 117 },
+    // Preserve the original procedural row starts east of the station-front
+    // crossing. Sub-metre digits seed the lot draws and are not surveyed data.
+    buildings: [{ from: 155, to: 1045, character: 'sanjo', rowStarts: {
+      left: [161.539197, 155.182183, 158.858267], right: [164.456182, 162.826832, 183.596794],
+    } }, { from: 1705, to: 1828, character: 'civic' },
+      // The street beyond the Prefectural Office keeps the plots it had before the office took its site.
+      { from: 1828, to: 1920, character: 'civic', rowStarts: { left: [1861.149926, 1849.13767, 1860.755862, 1857.9], right: [] } },
+      { from: 1920, to: 3180, character: 'hillside' }],
+    arches: [{ p: 60, kind: 'level-crossing', tracks: 3, gauge: 1.067, reach: [98, 55], skew: NARA_TRACK_SKEW },
+      { p: 3155, kind: 'toll-canopy' }],
     afternoonLeaves: { gold: .2, drifts: 12 },
     // The driveway's climb through the Kasuga hill forest, cedars among its old broadleaves.
     cedars: [[2785, 5580]], autumn: true },
@@ -386,8 +474,70 @@ const SUMMER_SCENES: Readonly<Record<string, StreetScene>> = Object.fromEntries(
     distant: scene.distant.map(item => item.land ? farLand({ ...item.land, autumn: 0, relief: item.land.relief && {} }) : item) },
 ]));
 
+// Align Yasaka's steps with the end of the view down Shijō, and bring the maples and
+// the leaf drifts into Gion. These are art placements only. The bend is unchanged.
+const gion = (scene: StreetScene): StreetScene => ({
+  ...scene,
+  // Marutamachi passes the south bank of the Gyoen as far as Karasuma. The
+  // remaining blocks to Horikawa are a mix of offices and low residential streets.
+  overrides: [...(scene.overrides ?? []),
+    // Past the Chion-in approach the temple-town shops face Higashiōji.
+    { from: 3760, to: 4164, side: -1, district: 'nikko' },
+    { from: 8732, to: 8940, side: -1, district: 'office' },
+    { from: 8940, to: 9156, side: -1, district: 'town' },
+    { from: 9156, to: 9344, side: -1, district: 'office' },
+    { from: 11700, to: 11936, side: -1, district: 'nikko' },
+    { from: 12516, to: 12692, side: -1, district: 'nikko' }],
+  // Nishi's two gates belong to its garden wall. Bring the halls forward
+  // so the roofs can be seen through the trees from the carriageway.
+  landmarks: [
+    ...scene.landmarks.map(site => {
+      if (site.kind === 'yasaka-gate') return { ...site, p: 3541, clearance: 11 };
+      if (site.kind === 'nandaimon') return { ...site, p: NISHI.gate, kind: 'nishi-goei-gate' as const, clearance: 9, depth: 16 };
+      if (site.kind === 'nishi-goeido') return { ...site, p: NISHI.gate, clearance: 43 };
+      return site;
+    }),
+    // Hanamikōji's mouth and the teahouse on its far corner, one site.
+    { p: 3351, side: -1, kind: 'ichiriki', clearance: 3.4, length: 28, depth: 34, approach: 6, approachOffset: (HANAMIKOJI.from + HANAMIKOJI.to) / 2 },
+    { p: 3073, side: 1, kind: scene.street?.autumn ? 'kikusui' : 'kikusui-summer', clearance: 3.65, length: 21, depth: 21.5 },
+    // Smaller plots by the western bridgehead. Their river walls face
+    // down Marutamachi, in full view before the turn towards the Gyoen.
+    { p: 7597, side: 1, kind: 'kamo-cafe', clearance: 4, length: 28, depth: 20 },
+    { p: 7599, side: -1, kind: scene.street?.autumn ? 'kamo-inn' : 'kamo-inn-summer', clearance: 4.1, length: 32, depth: 21 },
+    { p: NISHI.amida, side: -1, kind: 'nishi-amida-gate', clearance: 9, length: 24, depth: 14 },
+    { p: NISHI.amida, side: -1, kind: 'honganji-amidado', clearance: 47, length: 56, depth: 51 },
+  ],
+  street: scene.street && {
+    ...scene.street,
+    // Restart the rows at their existing lot seeds beyond the bridge.
+    buildings: scene.street.buildings?.map(run => run.character === 'gion'
+      ? { ...run, rowStarts: { left: [3163.739953,3168.299525], right: [] } } : run),
+    litter: scene.street.autumn ? [[3160, 3510], ...(scene.street.litter ?? [])] : undefined,
+    // Three blocks of glass over lit retail bays opposite the Horikawa temple wall.
+    realBlocks: [
+      { from: 12240, to: 12283, side: 1, typology: 'office', style: 'glass-boutique', storeys: 5, depth: 11 },
+      { from: 12308, to: 12343, side: 1, typology: 'office', style: 'glass-shops', storeys: 5, depth: 11 },
+      { from: 12366, to: 12402, side: 1, typology: 'office', style: 'glass-shops', storeys: 4, depth: 10 },
+    ],
+    // Keep the two-storey machiya rows. Only purpose-built inns get the extra floors.
+    realRise: ([-1, 1] as const).map(side => ({
+      row: 1, side, from: 3160, to: 3505, typologies: ['ryokan'], share: .83, storeys: [3, 4],
+    })),
+  },
+});
+const GION = gion(KYOTO), GION_SUMMER = gion(SUMMER_SCENES['kyoto-1986']!);
+
+// East of Jōkō-ji the back street returns to two-storey houses and
+// workshops before the wooded temple precincts on the hillside.
+const castleTown = (scene: StreetScene): StreetScene => ({
+  ...scene, overrides: [...(scene.overrides ?? []), { from: 5312, to: 5780, side: -1, district: 'town' }],
+});
+const WAKAMATSU = castleTown(AIZU), WAKAMATSU_SUMMER = castleTown(SUMMER_SCENES['aizu-wakamatsu-1986']!);
+
 /** The scene for a street route, if it has one. */
-export function streetScene(id: string, storySummer = false): StreetScene | undefined {
+export function streetScene(id: string, storySummer = false, real = false): StreetScene | undefined {
+  if (real && id === 'aizu-wakamatsu-1986') return storySummer ? WAKAMATSU_SUMMER : WAKAMATSU;
+  if (real && id === 'kyoto-1986') return storySummer ? GION_SUMMER : GION;
   return (storySummer ? SUMMER_SCENES : SCENES)[id];
 }
 

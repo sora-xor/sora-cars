@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import type { CityBuffers } from './city-buffers';
+import type { ShopChunk } from './mise';
+import type { PeriodLot } from './layout';
 import type { SignPools } from './signs';
 
 /** Shared city materials; every chunk merges each into one mesh. `tsuiji`: a temple's plastered earthen wall (築地塀), the
@@ -8,7 +11,7 @@ import type { SignPools } from './signs';
  * its light (red: the seed that decides when it is lit, as a window's; green: its light's level; blue: how far it is warmed).
  * `pool`: a lit front's light on the pavement (shop-light.ts); its print's u is the face's place along the pool (the ends' fade). */
 export type CityMaterialKey = 'wall' | 'stone' | 'roof' | 'metal' | 'glass' | 'sign' | 'lamp' | 'water' | 'ground' | 'floodlit' | 'neon' | 'flag' | 'awning'
-  | 'shop' | 'pool' | 'tsuiji' | 'leaf';
+  | 'shop' | 'pool' | 'tsuiji' | 'leaf' | 'painted' | 'flower' | 'ajisai' | 'granite' | 'steam' | 'forecourt';
 /** World-scale texture size per material; glass and print use their own UVs. */
 const SURFACE_METRES: Partial<Record<CityMaterialKey, number>> = { wall: 3, stone: 2, roof: 2, metal: 1.5, water: 6, ground: 4, floodlit: 3, tsuiji: 3 };
 export type Vec3 = readonly [number, number, number];
@@ -55,6 +58,11 @@ export const HALL_PLAIN = WINDOW_KIND.hall + 1 / 16384;
 /** A round lamp (a globe, a lantern, a drum): its light deepens toward its limb (materials.ts). Rides in a steady
  * lamp's unused phase. */
 export const ROUND_LAMP = 2;
+/** Flat prints and wrapped prints on the same draw as the rest of the lighting. Each has a
+ * unit interval of negative V with one unused unit between prints (materials.ts). */
+export const PAPER_LIGHT = { chochin: 1, shoji: 2, andon: 3, fanlight: 4 } as const;
+// The next negative UV interval is the seated guests' cutout sheet.
+export const GUEST_PRINT = 10;
 
 const FACE_UV = [[0, 0], [1, 0], [1, 1], [0, 1]] as const;
 
@@ -65,10 +73,14 @@ class Stream {
   readonly faceSizes: number[] = [];
   readonly positions: number[] = [];
   readonly normals: number[] = [];
+  /** Optional overrides for curved quads, packed as a float offset and four normals. */
+  smooth?: number[];
   readonly uvs: number[] = [];
   readonly colors: number[] = [];
   readonly windows: number[] = [];
   readonly patterns: number[] = [];
+  /** Runs of paper shades in the lamp batch, as first vertex, end, shop stamp. */
+  shades?: number[];
   /** Wall corners only (round 23): four floats a corner, the lit opening a wall face glows with (CityMeshBuilder.spill). */
   readonly spills: number[] = [];
 }
@@ -104,6 +116,12 @@ export const WALL_PATTERN = { plain: 0, tile: 1, brick: 2, seams: 3, panels: 4, 
 /** Round 27 (CITY, third pass), the real picture's builds only: a cloth hung in a doorway (a noren), plain to the finish (the
  * shader rounds it to plain), its negative fraction marking it to glow with the shop's light behind it toward night. */
 export const REAL_CLOTH_PATTERN = -.25;
+/** A rolling door keeps sheet metal's finish with horizontal interlocking slats. */
+export const REAL_SHUTTER_PATTERN = 3.375;
+/** Signed distances from the centre of one stained rail in local metres.
+ * A negative offset keeps the case separate from both ordinary frame UVs
+ * and the positive pole anchors used by the hairpin mirrors. */
+export const CEDAR_BIAS = 1024;
 
 /**
  * Building-local primitives written straight into per-material vertex streams.
@@ -116,6 +134,9 @@ export class CityMeshBuilder {
   private ox = 0; private oy = 0; private oz = 0; private c = 1; private s = 0;
   /** Current vertex colour (linear working space). */
   readonly colour = new THREE.Color();
+  /** Optional common anchor for a metal fixture in the untextured metal batch. */
+  metalAnchor: readonly [number, number] | null = null;
+  measureTimber = false;
   /** Current glass window: seed in [0, 1) and WINDOW_KIND. */
   window: [number, number] = [0, WINDOW_KIND.dark];
   /** Round 27, the real picture's builds only: the glass built meanwhile sits flush in its wall (REAL_FLUSH_PANE). */
@@ -126,6 +147,8 @@ export class CityMeshBuilder {
   shojiMood = 0;
   /** Current wall finish (WALL_PATTERN), drawn on wall faces. */
   pattern: number = WALL_PATTERN.plain;
+  /** While set, a granite face is rough rock, not a cut block: it takes the inside of one stone, so no picture draws a joint at its edges. */
+  uncut = false;
   /** Round 27 (CITY, third pass), the real picture's builds only: the current lot's wall paint, or null (as built). */
   paint: RealWallPaint | null = null;
   /** The lit opening the wall faces built meanwhile glow with (round 23), or null: an ordinary wall. */
@@ -147,6 +170,51 @@ export class CityMeshBuilder {
   /** Lamp animation written into a lamp face's UVs: phase (0-1) and mode (0 steady, 1 chasing bulbs, 2 a slow aviation blink,
    * 3 lit by day too: a stone lantern's firebox, glowing in a late-day route's golden hours as its repaints draw it). */
   animation: [number, number] = [0, 0];
+  private paperStamp = 0;
+  paperLight(kind: typeof PAPER_LIGHT[keyof typeof PAPER_LIGHT], draw: () => void): void {
+    const animation = this.animation, print = this.print;
+    const first = this.streams.get('lamp')?.positions.length ?? 0;
+    this.animation = [kind === PAPER_LIGHT.chochin ? ROUND_LAMP : 0, -2 * kind];
+    this.print = [0, 0, 1, 1];
+    try { draw(); } finally { this.animation = animation; this.print = print; }
+    const stream = this.streams.get('lamp');
+    if (stream && stream.positions.length > first) {
+      (stream.shades ??= []).push(first / 3, stream.positions.length / 3, this.paperStamp);
+    }
+  }
+  /** Optional Real picture fittings for a street-facing opening. */
+  frontage?: ShopChunk;
+  neonMount?: (points: readonly Vec3[], normal: Vec3) => boolean;
+  coachModel?: (x: number, y: number, z: number, city: string) => void;
+  /** Fitted by the local scenery batch only when the corresponding mesh has decoded. */
+  windowSeat?: (room: import('./engawa').WindowSeat, x: number, sill: number, z: number, width: number, side: -1 | 0 | 1) => boolean;
+  joinery?: (model: import('./roads-plan').StreetJoinery, x: number, y: number, z: number, sx: number, sy: number, stain: string, side?: -1 | 1) => boolean;
+  sobaCounter?: (lot: import('./layout').PeriodLot) => void;
+  drinkCabinet?: (x: number, colour: string) => void;
+  eveningCab?: (x: number, z: number, livery: string) => void;
+  callBox?: (x: number, y: number, z: number) => void;
+  lanternModel?: (x: number) => void;
+  globeModel?: (x: number, z: number) => void;
+  dispenser?: (x: number, z: number, brand: THREE.Color) => boolean;
+  paperFrame?: (x: number, y: number, z: number, scale: number) => void;
+  transformerModel?: (x: number) => void;
+  junctionModel?: (x: number) => void;
+  guideModel?: (x: number, sign: number) => void;
+  stationModel?: () => void;
+  bridgeModel?: (span: number, p: number, place: number) => boolean;
+  hallModel?: (x: number, z: number) => void;
+  toriiModel?: (x: number, z: number) => void;
+  sacredBridge?: () => void;
+  rootBedModel?: (z: number) => void;
+  fern?: (x: number, y: number, z: number, scale: number, turn: number, height: number) => void;
+  cedarBaseModel?: (z: number) => void;
+  daiyaBoulder?: (centre: Vec3, radius: number, height: number, angle: number, aspect: number) => void;
+  riverStone?: CityMeshBuilder['daiyaBoulder'];
+  innSign?: (x: number, y: number, projection: number, seed: number) => void;
+  spaRoof?: (seed: number, x: number, eaves: number) => boolean;
+  /** Local roof frame, before a streamed lot is merged into its chunk. */
+  roofEquipment?: (name: 'yagi' | 'cooler', lot: PeriodLot, x: number, y: number, z: number, height: number) => boolean;
+  roofCraft?: (lot: PeriodLot, eave: number, rise: number, overhang: number) => void;
   triangles = 0;
   /** While set, faces, beacons and plants are dropped: a builder runs for its random draws alone (round 22: modelled
    * clutter is left out before painted clutter, and the lot's streams stay as they were). */
@@ -187,8 +255,9 @@ export class CityMeshBuilder {
   readonly kitRuns: [CityMaterialKey, number, number][] = [];
 
   /** Lot frame: the facade's front-centre at grade and the world yaw of local +Z. */
-  frame(x: number, y: number, z: number, yaw: number): void {
+  frame(x: number, y: number, z: number, yaw: number, paperStamp = 0): void {
     this.ox = x - this.originX; this.oy = y; this.oz = z - this.originZ; this.c = Math.cos(yaw); this.s = Math.sin(yaw);
+    this.paperStamp = paperStamp;
   }
   tint(colour: THREE.Color | string | number): this { this.colour.set(colour); return this; }
   /** A local point in absolute world coordinates (light fixtures). */
@@ -222,6 +291,7 @@ export class CityMeshBuilder {
   /** A planar polygon (3 or 4 points), wound to face `normal` (local). */
   face(key: CityMaterialKey, points: readonly Vec3[], normal: Vec3): void {
     if (this.mute) return;
+    if (key === 'neon' && this.neonMount?.(points, normal)) return;
     let stream = this.streams.get(key);
     if (!stream) { stream = new Stream(); stream.kitBorn = this.inKit > 0; this.streams.set(key, stream); }
     else if (stream.kitBorn && !this.inKit) { stream.kitBorn = false; this.streams.delete(key); this.streams.set(key, stream); }
@@ -252,6 +322,27 @@ export class CityMeshBuilder {
     stream.colors.push(r, g, bl);
     if (key === 'glass') stream.windows.push(this.window[0], kind + (this.flush ? REAL_FLUSH_PANE : 0) + (this.shoji ? REAL_SHOJI_PANE + REAL_HOUSE_MOOD * this.shojiMood : 0));
     if (key === 'wall') stream.patterns.push(pattern);
+    // Railings and jambs share the steel draw. Only cut the rectangular
+    // faces of warm dark stock, leaving steel, curved pipes, paint and the
+    // traffic mirrors on their own mapping. Both ends carry the same half
+    // dimensions, so a flat varying can recover the four real edges.
+    let stock = 0, across: number = uAxis, along: number = vAxis, midU = 0, midV = 0;
+    if (key === 'metal' && this.measureTimber && !this.metalAnchor && corners === 4 &&
+        r > .018 && r < .37 && r > 1.38 * g && g > .94 * bl && g > .15 * r &&
+        (ax === 1 || ay === 1 || az === 1)) {
+      const du = Math.abs(a[uAxis] - c[uAxis]), dv = Math.abs(a[vAxis] - c[vAxis]);
+      const narrow = Math.min(du,dv), d = points[3]!;
+      if (narrow >= .018 && narrow < .47 && Math.max(du,dv) > 1.5 * narrow &&
+          a[vAxis] === b[vAxis] && c[vAxis] === d[vAxis] && a[uAxis] === d[uAxis] && c[uAxis] === b[uAxis]) {
+        if (du > dv) { across = vAxis; along = uAxis; }
+        midU = .5 * (a[across] + c[across]);
+        midV = .5 * (a[along] + c[along]);
+        // Stable across mirrored approaches, chunk origins and detail levels.
+        const code = Math.imul(Math.round((this.originX + this.ox) * 10 + midU * 1024), 73856093)
+          ^ Math.imul(Math.round((this.originZ + this.oz) * 10 + midV * 1024), 19349663);
+        stock = CEDAR_BIAS + ((code ^ (code >>> 15)) & 255);
+      }
+    }
     for (let index = 0; index < corners; index++) {
       const p = points[index]!;
       stream.positions.push(this.ox + p[0] * this.c + p[2] * this.s, this.oy + p[1], this.oz - p[0] * this.s + p[2] * this.c);
@@ -261,19 +352,36 @@ export class CityMeshBuilder {
         if (spill) { const [u, v] = spillReach(spill, p[0], p[1]); stream.spills.push(u, this.spillBelow && p[1] < spill.y0 ? -v : v, spill.kind + 1, spill.seed); }
         else stream.spills.push(0, 0, 0, 0);
       }
-      if (metres) {
+      if (key === 'metal' && this.metalAnchor) {
+        stream.uvs.push(this.metalAnchor[0], this.metalAnchor[1]);
+      } else if (stock) {
+        stream.uvs.push(p[across] - midU - stock, p[along] - midV);
+      } else if (metres) {
         // Planar, metre-scale mapping in the building's own frame.
         stream.uvs.push(p[uAxis] / metres, p[vAxis] / metres);
       } else if (key === 'lamp') {
-        stream.uvs.push(this.animation[0], this.animation[1]);
-      } else if (key === 'sign' || key === 'neon' || key === 'flag' || key === 'awning' || key === 'shop' || key === 'pool') {
+        if (this.animation[1] < 0) {
+          const [u0, v0, u1, v1] = this.print, k = FACE_UV[index]!;
+          stream.uvs.push(this.animation[0] + (k[0] ? u1 : u0), this.animation[1] - (k[1] ? v1 : v0));
+        } else stream.uvs.push(this.animation[0], this.animation[1]);
+      } else if (key === 'sign' || key === 'neon' || key === 'flag' || key === 'awning' || key === 'shop' || key === 'painted' || key === 'pool' || key === 'ajisai' || key === 'forecourt') {
         const [u0, v0, u1, v1] = this.print, k = FACE_UV[index]!;
         stream.uvs.push(u0 + (u1 - u0) * k[0], key === 'pool' && this.poolMetres ? this.poolMetres[index]! : v0 + (v1 - v0) * k[1]);
       } else {
-        const k = FACE_UV[index]!; stream.uvs.push(k[0], k[1]);
+        const k = FACE_UV[index]!;
+        if (this.uncut && key === 'granite') stream.uvs.push(.47 + .16 * k[0], .63 + .11 * k[1]); else stream.uvs.push(k[0], k[1]);
       }
     }
     this.triangles += corners - 2;
+  }
+
+  /** Smooth the last emitted paper, cloth or snow quad, even across a change of print.
+   * Keep the single flat normal per face in the other city streams. */
+  smoothPaper(key: 'lamp' | 'painted' | 'awning' | 'wall' | 'ground', a: Vec3, b: Vec3, c: Vec3, d: Vec3): void {
+    if (this.mute) return;
+    const stream = this.streams.get(key)!, smooth = stream.smooth ??= [];
+    smooth.push(stream.positions.length - 12);
+    for (const n of [a, b, c, d]) smooth.push(n[0] * this.c + n[2] * this.s, n[1], -n[0] * this.s + n[2] * this.c);
   }
 
   /** A rectangle in the plane z = const facing -Z (toward the street) or +Z. */
@@ -359,19 +467,43 @@ export class CityMeshBuilder {
    * streams clear once the last is taken.
    */
   *finishEach(): Generator<[CityMaterialKey, THREE.BufferGeometry]> {
+    for (const result of this.finishSlices()) if (result) yield result;
+  }
+
+  /** Large runs of steel can exceed 100,000 vertices. Give the streaming
+   * scheduler a chance to stop within a material, without publishing an
+   * incomplete buffer. Full builds just consume the same steps at once. */
+  *finishSlices(pool?: CityBuffers): Generator<[CityMaterialKey, THREE.BufferGeometry] | null> {
     for (const [key, stream] of this.streams) {
       if (!stream.positions.length) continue;
       const geometry = new THREE.BufferGeometry();
       // Each face with n corners contributes n - 2 triangles.
       const count = stream.positions.length / 3, indexCount = (count - 2 * stream.faceSizes.length) * 3;
       // 65535 is the restart marker for an unsigned 16-bit index.
-      const index = count > 65535 ? new THREE.Uint32BufferAttribute(indexCount, 1) : new THREE.Uint16BufferAttribute(indexCount, 1);
-      const normal = new THREE.Float32BufferAttribute(count * 3, 3), color = new THREE.Float32BufferAttribute(count * 3, 3);
-      const window = key === 'glass' ? new THREE.Float32BufferAttribute(count * 2, 2) : null;
-      const pattern = key === 'wall' ? new THREE.Float32BufferAttribute(count, 1) : null;
+      const Index = count > 65535 ? Uint32Array : Uint16Array;
+      // Store floats first, then indices and finally byte stamps so every
+      // view is aligned. Cloth is immediately subdivided and the metal
+      // index can be replaced, so keep those disposable arrays separate.
+      const floatBytes = 4 * (count * (11 + (key === 'glass' ? 2 : key === 'wall' ? 1 : 0)) + stream.spills.length);
+      const indexBytes = key === 'metal' ? 0 : indexCount * Index.BYTES_PER_ELEMENT;
+      const page = key !== 'flag' && pool?.acquire(geometry, floatBytes + indexBytes + (stream.shades ? count : 0));
+      let offset = 0;
+      const floats = (width: number, data?: number[]) => {
+        if (!page) return new THREE.Float32BufferAttribute(data ?? count * width, width);
+        const array = new Float32Array(page, offset, count * width);
+        offset += array.byteLength;
+        if (data) array.set(data);
+        return new THREE.BufferAttribute(array, width);
+      };
+      const index = page && indexBytes ? new THREE.BufferAttribute(new Index(page, floatBytes, indexCount), 1)
+        : count > 65535 ? new THREE.Uint32BufferAttribute(indexCount, 1) : new THREE.Uint16BufferAttribute(indexCount, 1);
+      const normal = floats(3), color = floats(3);
+      const window = key === 'glass' ? floats(2) : null;
+      const pattern = key === 'wall' ? floats(1) : null;
       const indices = index.array;
       let vertex = 0, element = 0;
       for (let face = 0; face < stream.faceSizes.length; face++) {
+        if (face && (face & 4095) === 0) yield null;
         const size = stream.faceSizes[face]!, forward = size > 0, corners = Math.abs(size);
         indices[element++] = vertex;
         indices[element++] = vertex + (forward ? 1 : 2);
@@ -392,12 +524,18 @@ export class CityMeshBuilder {
           if (pattern) pattern.setX(vertex, stream.patterns[face]!);
         }
       }
-      const position = new THREE.Float32BufferAttribute(count * 3, 3), positions = position.array;
+      const smooth = stream.smooth;
+      if (smooth) for (let i = 0; i < smooth.length; i += 13) {
+        const start = smooth[i]!;
+        for (let j = 0; j < 12; j++) normal.array[start + j] = smooth[i + j + 1]!;
+      }
+      if (count >= 16384) yield null;
+      const position = floats(3, stream.positions), positions = position.array;
       let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-      // Bound the coordinates as they are packed. The GPU sees the rounded float32 positions.
+      // Bound the rounded float32 positions uploaded to the GPU.
       for (let i = 0; i < positions.length; i += 3) {
-        const x = Math.fround(stream.positions[i]!), y = Math.fround(stream.positions[i + 1]!), z = Math.fround(stream.positions[i + 2]!);
-        positions[i] = x; positions[i + 1] = y; positions[i + 2] = z;
+        if (i && (i & 32767) === 0) yield null;
+        const x = positions[i]!, y = positions[i + 1]!, z = positions[i + 2]!;
         minX = Math.min(minX, x); maxX = Math.max(maxX, x);
         minY = Math.min(minY, y); maxY = Math.max(maxY, y);
         minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
@@ -405,11 +543,20 @@ export class CityMeshBuilder {
       geometry.setIndex(index);
       geometry.setAttribute('position', position);
       geometry.setAttribute('normal', normal);
-      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(stream.uvs, 2));
+      geometry.setAttribute('uv', floats(2, stream.uvs));
       geometry.setAttribute('color', color);
       if (window) geometry.setAttribute('cityWindow', window);
       if (pattern) geometry.setAttribute('cityPattern', pattern);
-      if (stream.spills.length) geometry.setAttribute('citySpill', new THREE.Float32BufferAttribute(stream.spills, 4));
+      if (stream.shades) {
+        // Unprinted lamps must still read zero on a recycled page.
+        const stamps = page ? new THREE.BufferAttribute(new Uint8Array(page, floatBytes + indexBytes, count).fill(0), 1)
+          : new THREE.Uint8BufferAttribute(count, 1);
+        const runs = stream.shades;
+        for (let j = 0; j < runs.length; j += 3) stamps.array.fill(runs[j + 2]!, runs[j], runs[j + 1]);
+        geometry.setAttribute('cityPaper', stamps);
+      }
+      if (stream.spills.length) geometry.setAttribute('citySpill', floats(4, stream.spills));
+      if (count >= 32768) yield null;
       geometry.boundingBox = new THREE.Box3(new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, maxY, maxZ));
       // Three centres the sphere on the float32 position bounds. Reuse those
       // bounds and visit the vertices once to find the same farthest distance.
@@ -420,6 +567,7 @@ export class CityMeshBuilder {
         radiusSq = Math.max(radiusSq, dx * dx + dy * dy + dz * dz);
       }
       geometry.boundingSphere = new THREE.Sphere(center, Math.sqrt(radiusSq));
+      this.streams.delete(key);
       yield [key, geometry];
     }
     this.streams.clear();

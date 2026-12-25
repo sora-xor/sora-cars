@@ -2,14 +2,15 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildColours, stockBuild, type CarBuild } from '../../car-builds';
 import { addDissolve, carNight } from '../asset-car';
-import { plateTexture } from '../car-plates';
 import type { CarModel } from '../car';
 import { BODY_SPECS } from '../period-cars/bodies';
 import { createPeriodCar } from '../period-cars/model';
 import type { PeriodCityLayout } from '../period-city/layout';
 import { LIGHT_EARLY_OUT_KEY } from '../spotlight-shading';
 import { buildKeiTruck, buildScooter, buildVan, type BodyMaterials } from './parked-bodies';
-import { glowFrom, KIND_BODY, PARKED_SLOTS, PARKED_VIEW_MARGIN, parkedCars, parkedSpots, wantedSpots, type ParkedKind, type ParkedSpot } from './parked-spots';
+import { isPlate, letterPlate, PLATE_VARIANTS, PlateAtlas, type PlateRegion } from './parked-plates';
+import { loadTaxi, TaxiRank } from './parked-taxi';
+import { glowFrom, KIND_BODY, PARKED_SLOTS, PARKED_VIEW_MARGIN, parkedCars, parkedSpots, wantedSpots, type ParkedKind, type ParkedSpot, type RoadsidePost } from './parked-spots';
 
 /**
  * Round 27 (CARS): the real picture's parked cars. The period city's monthly car parks (buildings.ts `parking`: painted
@@ -51,19 +52,19 @@ interface KindTemplate {
 
 /**
  * A batched mesh drawing one material group of every shown car: `ids` each kind's geometry in it (none: the kind has no
- * part in the group); instance k is slot k's car. `tint`: the instance colour is the car's paint or lower tone (else
+ * part in the group; the number plates' group: one per registration); instance k is slot k's car. `tint`: the instance colour is the car's paint or lower tone (else
  * white, the parts' own colours on their vertices).
  */
 interface Batch {
   readonly mesh: THREE.BatchedMesh;
-  readonly ids: ReadonlyMap<ParkedKind, number>;
+  readonly ids: ReadonlyMap<ParkedKind, readonly number[]>;
   readonly tint: 'paint' | 'lower' | null;
   readonly texture: THREE.DataTexture | null;
   readonly release: () => void;
 }
 
 const LAMP_LENSES = new Set(['LampCovers', 'Indicator', 'Reverse']);
-const HOOKS = { dissolve: addDissolve, night: () => () => {} };
+const HOOKS = { dissolve: addDissolve, night: () => () => {}, parked: true };
 
 /** The kinds a race body builds; the rest (parked-bodies.ts) wear the kei car's materials (its programs). */
 const bodyOf = (kind: ParkedKind) => kind in KIND_BODY ? KIND_BODY[kind as keyof typeof KIND_BODY] : null;
@@ -100,8 +101,8 @@ function boxGeometry(box: THREE.Box3): THREE.BufferGeometry {
 }
 
 /** Build a kind's car once and merge it (lamps unlit and unnamed for the car stages, no flag, emblem or driver). */
-function buildTemplate(kind: ParkedKind): KindTemplate {
-  const body = bodyOf(kind), build = kindBuild(kind), model = createPeriodCar(body ?? 'hibari', build, { plate: plateTexture() }, HOOKS);
+function buildTemplate(kind: ParkedKind, plate: THREE.Texture | undefined): KindTemplate {
+  const body = bodyOf(kind), build = kindBuild(kind), model = createPeriodCar(body ?? 'hibari', build, { plate }, HOOKS);
   let group = model.group;
   if (!body) {
     // Third pass: a kei truck, a van or a scooter in the kei car's materials (the donor itself is never shown).
@@ -280,13 +281,14 @@ function buildBatch(group: PartGroup): Batch {
     return at;
   };
   if (varyFinish) for (const m of all) finishOf(m);
-  const byKind = new Map<ParkedKind, THREE.BufferGeometry>();
-  for (const kind of new Set(group.parts.map(entry => entry.kind))) {
+  const byKind: [ParkedKind, THREE.BufferGeometry][] = [], lettered = all.some(isPlate);
+  for (const kind of new Set(group.parts.map(entry => entry.kind))) for (let variant = 0; variant < (lettered ? PLATE_VARIANTS : 1); variant++) {
     const pieces: THREE.BufferGeometry[] = [];
     // Three drew a car's opaque parts in their materials' order: the merged triangles keep it.
     const parts = group.parts.filter(entry => entry.kind === kind).map(entry => entry.part).sort((a, b) => idOf(a.material) - idOf(b.material));
     for (const part of parts) {
       const material = part.material as THREE.MeshStandardMaterial, piece = part.geometry.clone(), count = piece.attributes.position!.count;
+      if (isPlate(material)) letterPlate(piece, kind, variant);
       if (varyColour) {
         const colour = new Float32Array(count * 3);
         for (let i = 0; i < count; i++) colour.set([material.color.r, material.color.g, material.color.b], i * 3);
@@ -302,10 +304,10 @@ function buildBatch(group: PartGroup): Batch {
     }
     const merged = mergeGeometries(pieces, false);
     for (const piece of pieces) piece.dispose();
-    byKind.set(kind, merged);
+    byKind.push([kind, merged]);
   }
   let vertices = 0;
-  for (const geometry of byKind.values()) vertices += geometry.attributes.position!.count;
+  for (const [, geometry] of byKind) vertices += geometry.attributes.position!.count;
   const material = paintCopy(first);
   material.name = `SORA parked ${[...new Set(all.map(m => m.name))].join('+')}`;
   if (!first.transparent) material.side = THREE.FrontSide;
@@ -322,9 +324,9 @@ function buildBatch(group: PartGroup): Batch {
   if (!shared) addGlow(material);
   const mesh = new THREE.BatchedMesh(PARKED_SLOTS, vertices, 0, material);
   mesh.name = material.name;
-  const ids = new Map<ParkedKind, number>();
-  for (const [kind, geometry] of byKind) { ids.set(kind, mesh.addGeometry(geometry)); geometry.dispose(); }
-  const someId = ids.values().next().value!;
+  const ids = new Map<ParkedKind, number[]>();
+  for (const [kind, geometry] of byKind) { ids.set(kind, [...ids.get(kind) ?? [], mesh.addGeometry(geometry)]); geometry.dispose(); }
+  const someId = ids.values().next().value![0]!;
   for (let k = 0; k < PARKED_SLOTS; k++) { mesh.addInstance(someId); mesh.setVisibleAt(k, false); if (!shared) mesh.setColorAt(k, WHITE); }
   const part = group.parts[0]!.part;
   mesh.castShadow = part.shadow; mesh.receiveShadow = true; mesh.renderOrder = part.order;
@@ -341,6 +343,7 @@ function buildBatch(group: PartGroup): Batch {
 }
 
 export class ParkedCars {
+  readonly posts: RoadsidePost[] = [];
   /** Holds the stand-ins and the batches (`drawn`; the group itself stays visible). */
   readonly group = new THREE.Group();
   /**
@@ -360,14 +363,42 @@ export class ParkedCars {
   private readonly radii = new Array<number>(PARKED_SLOTS).fill(0);
   private layout: PeriodCityLayout | null = null;
   private spots: ParkedSpot[] = [];
+  /** Each spot's registration: its count among the course's vehicles of its kind. */
+  private readonly registrations = new Map<ParkedSpot, number>();
+  private plates: PlateAtlas | null = null;
   private readonly frustum = new THREE.Frustum();
   private readonly matrix = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere();
   private readonly box = new THREE.Box3();
   private readonly colour = new THREE.Color();
 
-  constructor() {
+  private rank: TaxiRank | null = null;
+  private request: AbortController | null = null;
+
+  constructor(private readonly taxiLoader = loadTaxi) {
     this.group.name = 'SORA real parked cars';
+  }
+
+  /** Keep ordinary saloons while the optional, more detailed rank is on its way. */
+  private prepareRank(wanted: boolean) {
+    if (!wanted) {
+      this.request?.abort();
+      this.request = null;
+      this.rank?.dispose();
+      this.rank = null;
+    } else if (!this.request && (this.taxiLoader !== loadTaxi || typeof window !== 'undefined')) {
+      const { signal } = this.request = new AbortController();
+      this.taxiLoader(signal).then(geometry => {
+        if (signal.aborted) { geometry.dispose(); return; }
+        try { this.rank = new TaxiRank(geometry); }
+        catch (error) { geometry.dispose(); throw error; }
+        // Parked taxis stay fixed to the street, so the world's temporal
+        // resolve can integrate the fine chrome and grille between frames.
+        this.group.add(this.rank.mesh);
+      }).catch(error => {
+        if (!signal.aborted) console.warn('Using saloon taxis', error);
+      });
+    }
   }
 
   private drawnGroup(): THREE.Group {
@@ -381,18 +412,24 @@ export class ParkedCars {
   }
 
   /** The course's parked cars near `progress` (the player's); `layout` null (another picture, no city) hides them all. */
-  update(layout: PeriodCityLayout | null, progress: number): void {
+  update(layout: PeriodCityLayout | null, progress: number, region: PlateRegion = 'tokyo'): void {
     let changed = false;
     if (layout !== this.layout) {
       for (let i = 0; i < PARKED_SLOTS; i++) if (this.slotSpot[i]) { this.show(i, null); changed = true; }
       this.layout = layout;
-      this.spots = layout ? parkedSpots(layout) : [];
+      this.spots = layout ? parkedSpots(layout, this.posts) : [];
+      this.registrations.clear();
+      const counts = new Map<ParkedKind, number>();
+      for (const { kind } of this.spots) counts.set(kind, 0);
+      for (const spot of this.spots) { const n = counts.get(spot.kind)!; this.registrations.set(spot, n); counts.set(spot.kind, n + 1); }
+      if (this.spots.length) (this.plates ??= new PlateAtlas()).letter(region);
       // Each kind present is built at the course's start, not in a race frame, and its parts are in the batches (in the
       // scene, hidden): the course's shader warm-up compiles their programs (round 27 third pass: Kyoto's first saloon,
       // 13% into the lap, compiled four mid-race).
       const kinds = [...new Set(this.spots.map(spot => spot.kind))].sort();
-      for (const kind of kinds) if (!this.templates.has(kind)) this.templates.set(kind, buildTemplate(kind));
+      for (const kind of kinds) if (!this.templates.has(kind)) this.templates.set(kind, buildTemplate(kind, this.plates?.texture));
       this.rebuild(kinds);
+      this.prepareRank(kinds.includes('taxi'));
     }
     const wanted = this.wanted;
     if (layout && this.spots.length) wantedSpots(this.spots, layout.course.length, layout.course.circuit, progress, wanted);
@@ -408,6 +445,7 @@ export class ParkedCars {
       if (free < 0) break;
       this.show(free, spot); changed = true;
     }
+    changed ||= this.rank?.readyToSwap ?? false;
     this.cull(changed);
     if (changed) parkedCars.version++;
   }
@@ -421,13 +459,15 @@ export class ParkedCars {
       const spot = this.slotSpot[i];
       let show = spot !== null;
       if (show && known) { this.sphere.set(this.centres[i]!, this.radii[i]! + PARKED_VIEW_MARGIN); show = this.frustum.intersectsSphere(this.sphere); }
-      if (show === this.drawnSlot[i]) continue;
+      if (show === this.drawnSlot[i] && !(spot?.kind === 'taxi' && this.rank?.readyToSwap)) continue;
       this.drawnSlot[i] = show; moved = true;
       const standIn = spot ? this.instances[i]!.get(spot.kind) : undefined;
       if (standIn) standIn.visible = show;
-      for (const batch of this.batches) batch.mesh.setVisibleAt(i, show && spot !== null && batch.ids.has(spot.kind));
+      const ordinary = show && spot !== null && !(spot.kind === 'taxi' && this.rank);
+      for (const batch of this.batches) batch.mesh.setVisibleAt(i, ordinary && batch.ids.has(spot.kind));
     }
     if (moved) for (const batch of this.batches) this.bound(batch);
+    this.rank?.update(this.slotSpot, this.drawnSlot, moved);
     let any = false;
     for (const batch of this.batches) any ||= batch.mesh.visible;
     if (this.drawn) this.drawn.visible = any && parkedCars.ladder && parkedCars.wanted;
@@ -462,9 +502,9 @@ export class ParkedCars {
     standIn.updateMatrix(); standIn.updateMatrixWorld();
     this.centres[slot]!.copy(template.sphere.center).applyMatrix4(standIn.matrix); this.radii[slot] = template.sphere.radius;
     for (const batch of this.batches) {
-      const id = batch.ids.get(spot.kind);
-      if (id === undefined) continue;
-      batch.mesh.setGeometryIdAt(slot, id);
+      const ids = batch.ids.get(spot.kind);
+      if (!ids) continue;
+      batch.mesh.setGeometryIdAt(slot, ids[this.registrations.get(spot)! % ids.length]!);
       batch.mesh.setMatrixAt(slot, standIn.matrix);
       if (batch.tint === 'paint') batch.mesh.setColorAt(slot, this.colour.set(spot.paint));
       else if (batch.tint === 'lower') {
@@ -525,6 +565,7 @@ export class ParkedCars {
   }
 
   dispose(): void {
+    this.prepareRank(false);
     this.disposeBatches();
     for (const template of this.templates.values()) {
       for (const part of template.parts) part.geometry.dispose();
@@ -532,6 +573,7 @@ export class ParkedCars {
       template.model.dispose?.();
     }
     this.templates.clear();
+    this.plates?.dispose(); this.plates = null;
     for (let i = 0; i < PARKED_SLOTS; i++) { parkedCars.objects[i] = null; parkedCars.colours[i] = null; }
     if (this.drawn && parkedCars.drawn === this.drawn) parkedCars.drawn = null;
     parkedCars.version++;

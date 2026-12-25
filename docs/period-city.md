@@ -105,6 +105,9 @@ Tokyo:
 | Hanzomon (palace gate) | across a moat causeway |
 | National Theatre (1966): the battened storehouse | Hayabusacho |
 | National Diet Building (1936): granite wings, portico, stepped-pyramid tower, a forecourt with lawns | the Diet front |
+| Parliamentary Museum: the white Ozaki Memorial Hall (1960) and its darker exhibition block (1972) | the north end of the Diet's front garden |
+| Foreign Ministry (1960, 1970): eight storeys of posts, beams and deep eaves round a court | inside the turn into Sakurada-dōri |
+| Finance Ministry (1943): a plain tiled square round two courts | across Kokkai-dōri from it |
 | Ministry of Justice (1895): red brick under the plain tiled roofs of its post-war repair | facing the moat east of Sakuradamon |
 | Metropolitan Police headquarters (1980): slab and antenna mast | the Sakuradamon corner |
 | Sakuradamon: Korai-mon and white gatehouse | across a moat causeway |
@@ -126,14 +129,18 @@ Arcade (each at its real place along the course's road; see [Arcade courses](#ar
   - Customs, "Queen" (1934, green dome), back across the block on the right of the road down from Shinkō-bashi, and the Prefectural Office, "King" (1928), on Kaigan-dōri;
   - the Silk Center (1959) at the Ōsanbashi entrance, and Ōsanbashi itself running 440 m out to sea with its 1964 terminal;
   - the Hotel New Grand (1927) and the Marine Tower (1961, seven red and white bands) on Yamashita Park-dōri; across the park's lawns, at its sea wall, Hikawa Maru in her 1986 marine-blue hull under NYK's black funnel with a white band and two red stripes (black again from December 1988);
+  - the Star Hotel (1984-2020), nine storeys between the New Grand and the Marine Tower;
+  - the Yokohama Doll Museum (opened 1 June 1986), lilac-grey under three gables, at the corner before Yamashita-bashi;
   - the Bund Hotel (1929-1999) past Yamashita-bashi, the blue neon of its Shell Room on the roof;
   - the Yokohama Port Symbol Tower (completed 18 July 1986) on Honmoku's D pier.
   - "Jack" (200 m inland of the route, its domes not restored until 1989) and Chinatown's present gate (1989) are no longer placed.
-- Nikkō (Routes 119 and 120): the 1912 JNR Nikkō Station (white clapboard, green trim, clock gable) and Tōbu Nikkō Station's 1979 mountain-lodge building, both on the right; Nikkō City Hall, the castle-like former Daimyō Hotel, above its 8 m stone wall on the left; Shinkyō beside Nikkō-bashi; the Tarō-sugi, a 43 m cedar some 550 years old, leaning over Route 120 just beyond the bridge (the road was never widened past it); the Tamozawa Imperial Villa's stone wall, plastered tile-capped wall and gate, its copper roofs green among the trees.
+- Nikkō (Routes 119 and 120): the 1912 JNR Nikkō Station (white clapboard, green trim, clock gable) and Tōbu Nikkō Station's 1979 mountain-lodge building, both on the right; the bronze of the priest Tenkai (1976) at the corner before Nikkō-bashi; Nikkō City Hall, the castle-like former Daimyō Hotel, above its 8 m stone wall on the left; Shinkyō beside Nikkō-bashi; the Tarō-sugi, a 43 m cedar some 550 years old, leaning over Route 120 just beyond the bridge (the road was never widened past it); the Tamozawa Imperial Villa's stone wall, plastered tile-capped wall and gate, its copper roofs green among the trees.
 
 Tokyo (added 2026-11-11 from [the 1986 check](../world/research/routes/tokyo-1986.md); every landmark's place now comes from projecting its real position, from OpenStreetMap, onto the route, which itself strays 40-220 m from the real streets; in route order): Hotel Grand Palace (1972) behind Kudanshita; the Kudanzaka stone lighthouse (高燈籠, 1871) opposite the shrine; the British Embassy's brick wall and chancery (1929) at Ichibanchō; the Supreme Court (1974) after the National Theatre; the Diet front garden's clock tower (1960); the Kokusai Building and Imperial Theatre (1966), Meiji Seimei Kan (1934) and the Yūsen Building (1978) on Hibiya-dōri; the Palace Hotel (1961) facing the Wadakura moat; Mitsui & Co. (1976) at Ōtemachi. The Budokan stands 200 m into Kitanomaru Park and Hotel Grand Palace 200 m behind the Kudanshita crossing, as they do. Yasukuni's first torii stands where it does on the shrine front, at its real size (25 m, a 34 m kasagi) and in the unpainted weathering steel of its 1974 rebuilding. Police headquarters now stands at the Sakuradamon corner with the Ministry of Justice beyond it, facing the moat, as they do.
 
 Four stretches differ from their sector's district (`TOKYO_1986_OVERRIDES`, found by sampling OpenStreetMap's moats, parks and buildings every 20 m along the loop): the National Theatre's and the Supreme Court's open forecourts at Hayabusachō; the Diet's front garden across the road from the Diet; Sakurada-dōri between Kasumigaseki's ministries, where a moat was drawn before though the real moat begins only at the Sakuradamon crossing; and Hibiya Park facing the moat from Iwaida-bashi to the Hibiya crossing, where office fronts stood before.
+
+A landmark marked `replaces` takes over an ordinary street's plots. The street is laid out as if the site were empty, then loses the blocks the site covers, so no block further along moves; a front that only overhangs keeps the part beside it, and the street keeps its zebra crossings. Kasumigaseki's ministries, the Parliamentary Museum, Yokohama's Star Hotel and Doll Museum, Nara's three-storey pagoda, Uneme shrine and Kikusui-rō, and Kyoto's Kumano shrine and Central Post Office use it.
 
 Corrected to 1986:
 - the Ministry of Justice carries the plain tiled roofs of its 1948–50 repair (the slate roofs and dormers are the 1991–94 restoration);
@@ -159,6 +166,7 @@ The Palace Side Building is shortened (about 104 m against its real 200 m) to fi
 - **Shop interiors:** shop fronts and petrol-station kiosks are lit with fluorescent tubes and shelves of softly glowing, colourful goods. Office ribbon windows have mullions.
 - **Route furniture** (`street.ts`):
   - **Zebra crossings:** with horizontal signals showing green, on straights away from landmarks, rivers and footbridges, at least 120 m apart (a neighbourhood rule that is chunk-independent): 10 on Tokyo's loop, 4 each on Hakone and Yokohama, 1 on Nikko.
+  - **Pedestrian heads** (`crossing-signals.ts`): the stop aspect is a pale figure on a fully lit red glass, as filament lamps showed it. The walking aspect stays unlit.
   - **Footbridges (歩道橋):** blue steel, with stairs and a place-name plate, at hand-placed spots (`TOKYO_1986_STREET`, `ARCADE_1986_STREET`).
   - **Overhead guide signs:** blue, with real destinations (九段下 / 皇居, 半蔵門, 霞が関 / 日比谷, 大手町 / 東京駅, 神保町 / 御茶ノ水, 箱根 / 小田原, 山下公園 / 横浜駅, 日光 / 中禅寺湖).
   - **Shopping-street lamps:** globes and banners along Kanda, Hakone's onsen streets and Nikko's street.
@@ -343,7 +351,11 @@ Code:
 - **Crossings**: the Haya-kawa under both arches (gorges); the canal at Shinkō-bashi (a river) and the Hori-kawa under the Kariba Line's 1984 viaduct at Yamashita-bashi (the expressway crossing); the Daiya beside Shinkyō and the Arasawa (a gorge).
 - **Far mountains** (`skyline.ts` `ARCADE_DISTANT`), at their real summits in the course's frame (`arcadeFramePoint`): Sengen-yama, Myōjōgatake, Myōjingatake and Kamiyama round Route 1 as rounded massifs (`massif`), and no Mt. Fuji, which cannot be seen from that stretch; Nantai-san's cone ahead to the left of Nikkō's street, Nyohō-san and Akanagi-san to the right, Nakimushi-yama across the Daiya. A far mountain stands clear of the course, on the real plan and on RaceV1's bends, by more than its own foot: Route 1 climbs to within 900 m of Sengen-yama's top, so it is narrow and stands on its 350 m terrace. The slopes the road is cut into are the banks.
 - **Far landmarks** (`open-ground.ts` `periodFarLandmarks`): the Marine Tower and the Symbol Tower show as far silhouettes before their own stretch is built.
-- **Cherries** on Sakura Pass stand only in the street plan's `blossom` ranges (by the Daiya, round Tamozawa, on the hillsides): Nikkō's main street has no cherry avenue.
+- **Nikkō stations.** Local races on the reconstructed Route 119 put both station squares on the right. Their entrances interrupt the kerb, street lights and barriers. The illustrated station-side river remains in the earlier rendering for recordings made before the width revision. See the [station notes](../world/research/arcade/nikko-route-119-120.md#station-approaches-on-the-reconstructed-road) for dimensions and sources.
+- **Hatsuishi and the Daiya.** The reconstructed route passes Yuzawaya, Mitsuyama and the entrance to the Kanaya Hotel before crossing Nikkō-bashi at 1,760 m. The 38 m span carries 11 m of asphalt, including the 10 m race surface, between two 2.5 m footways. The separate vermilion Shinkyō stands upstream. The crossing owns the channel and bank vegetation, so its scenery stays loaded until the camera has passed the upstream bend. [Route notes and measurements](../world/research/arcade/nikko-route-119-120.md#the-daiya-crossing) cover the two bridges and the offset of Tarō-sugi.
+- **Yasukawa and Nishi-sandō.** Route 120 follows the wooded bank of the Daiya before passing low shops on both sides. A gap opens at 2,305 m between the coach bays on the right and the 1972 civic hall on the left. The side road to Futarasan Shrine climbs between the tourist centres at 2,470 m. The [reconstruction notes](../world/research/arcade/nikko-route-119-120.md#yasukawa-and-the-civic-hall) distinguish evidence from estimates.
+- **Tamozawa.** The villa wall follows the grade for about 220 m. The north pedestrian gate opens at 3,009 m. A curved garden path leads to the carriage porch. The old weeping cherry stands inside the grounds, behind the front roofs.
+- **Cherries.** The reconstructed Sakura Pass has isolated spring trees near the stations, on the riverbank, behind the coach bays and in gardens, with scattered groups on the hillsides. Hatsuishi and Shinkyō stay clear of petals. The older replay keeps the decorative avenue. Campaign races keep summer foliage.
 - **Signs**: 宮ノ下 / 芦ノ湖 on Route 1, 山下公園 / 横浜駅 on Kaigan-dōri and 本牧ふ頭 ← / 磯子 ↑ before the left turn at Kominato, 日光 / 中禅寺湖 before Shinkyō and 中禅寺湖 / 明智平 on Route 120. Yokohama's footbridge is France-bashi (1984) at Yamashita-bashi.
 
 Kept from before: ryokan with lit shoji, 1970s hot-spring hotels, yosegi and manjū shops in the onsen stretches; quays with bollards and dark water, warehouses, container yards and gantry cranes in the harbour; machiya, shop-houses and ryokan on Nikkō's street. Towns stand on the level strip before the banks, and back rows follow the terrain. The Bay Bridge (1989) stays absent: in August 1986 it had no towers yet.
@@ -429,13 +441,39 @@ The slope terrain's own straight edge still shows near Nara's summit, now agains
 | Keage power station (1912): red brick, stone string courses, a slate hipped roof | Sanjō-dōri at Keage |
 | The Kyoto City Museum of Art (1933): tan wings and a central block under tiled roofs | Jingū-michi, beside the torii |
 | Heian Jingū's great torii (1929): vermilion pillars 24.4 m high, a black kasagi 33.9 m long | Across Jingū-michi, as an arch over the road |
+| The National Museum of Modern Art (opened 25 October 1986): grey panels, glass corner towers, a low curved gable | Jingū-michi, on the left before the torii |
+| The Prefectural Library (1909): pale walls, five arched windows, a dark mansard with round dormers | Jingū-michi, on the left past the torii |
+| Kyoto Kaikan (1960): brown tile and concrete columns under a deep upturned eave | Nijō-dōri, on the right |
+| Real adds Ichiriki's red walls and the mouth of Hanamikōji | Shijō-dōri in Gion, on the right |
+| The Kumano shrine: a stone fence and torii, the worship hall, and a main hall moved here in 1835 | Marutamachi-dōri at the Higashiōji corner, on the right |
+| The Central Post Office: the extension of 1983 on the street, the block of 1961 behind it facing the plaza, and the new Yasaka building beside them | Shiokōji-dōri beside the station, on the right |
 | Heian Jingū's Ōtenmon (1895): vermilion, two storeys, green-glazed tiles | At the head of Jingū-michi, seen ahead before the turn into Niōmon-dōri |
-| A castle gate standing in for Nijō-jō's Higashi Ōte-mon, using the Sakuradamon builder | Horikawa-dōri |
-| Nishi Honganji's Goei-dō (1636) behind its gate | Horikawa-dōri, near the finish |
+| Real adds Kikusui opposite Minami-za, with an angled dining bay and summer roof terrace | Shijō Ōhashi |
+| Real adds a shortened approach to Chion-in with a timber gate, stone steps and lanterns | Higashiōji beyond Yasaka |
+| A fictional clock café and timber inn overlook the Kamo in Real | West end of Marutamachi Bridge |
+| Nijō-jō's Higashi Ōte-mon, stone crossing and corner turret in Real. Pixel and Clean use the Sakuradamon model | Horikawa-dōri |
+| Nishi Honganji's Goei-dō (1636) behind its gate. Real adds the Amida-dō and models the two gates separately | Horikawa-dōri, near the finish |
 | JNR Nara Station (1934): a temple-roofed hall with its sōrin between low white wings | The start |
 | Kōfuku-ji's five-storey pagoda (1426), 50 m, unpainted timber with plaster in a band under the beams | Above Sarusawa-ike |
-| Kasuga Taisha's first torii (一之鳥居, 1634): vermilion, 6.75 m, the straight Kasuga kasagi | Where Sanjō-dōri enters Nara Park |
-| The Great Buddha Hall (大仏殿, 1709): 57 m wide and 49 m high, with its karahafu and gold shibi | 270 m back across Nara Park |
+| In Real, a stepped terrace leads up to the octagonal Nan’endō. A second break in the wall reveals a timber belfry | Sarusawa-ike and the edge of the deer park |
+| Kasuga Taisha's first torii (一之鳥居, 1634), 6.75 m. Real uses a taller gate and a second one up a lantern walk | Where Sanjō-dōri enters Nara Park |
+| The National Museum's 1894 hall (本館): yellow plaster and grey stone, copper-roofed, behind its gravel circle and pines | 154 m back across Nara Park, on the right |
+| Kōfuku-ji's three-storey pagoda (early Kamakura), 19 m, in the wood below the temple | Sanjō-dōri before Sarusawa-ike, on the left |
+| The Uneme shrine: a small hall with its back to the pond, inside vermilion fences | The pond's corner, on the right |
+| Kikusui-rō: the inn's three-storey house of 1901 and two-storey house of 1891, with glazed galleries, behind a gate and a white wall | Sanjō-dōri before Kasuga's first torii, on the right |
+| The Shin-Wakakusayama toll gate: a pale canopy over both lanes, its booth on the right-hand kerb | The foot of the climb, as an arch over the road |
+| The Jikkoku-dai rest house and its car park | Inside the bend at 5,295 m |
+| Kōfuku-ji's halls: Tōkondō (1415), Hokuendō (about 1210), the red temporary hall of 1819, the temporary hall of 1975, the treasure hall (1959) | On the temple's level ground behind the pagoda |
+| Nara National Museum's bronze hall and new hall (1972) | South and south-east of the 1894 hall, among trees |
+| Nara Prefectural Office (1965): low wings on pillars, a six-storey slab under an open eave, a tower with round openings | Behind the open 登大路 car park, on the left past Kōfuku-ji |
+| The Great Buddha Hall (大仏殿, 1709), with its karahafu and gold shibi | 270 m back across Nara Park in Pixel and Clean. Real brings the near model to the eastern shore of Daibutsu-ike |
+| In Real, a tea counter, parking bays and a timber lookout rail | Beyond the Wakakusa finish |
+
+The Nara courts are authored against the compiled bends in `nara-sites.ts`.
+Their positions and the extra structures are scenic estimates. The uphill
+walks at the two inns follow the existing landings. The lookout starts at
+the last road cross-section and keeps the mountain ridge visible between
+two groups of trees.
 
 The unpainted pagodas (Tōji, Yasaka, Kōfuku-ji, Yakushi-ji) share one builder, as the Nara cutscene paints Kōfuku-ji over Sarusawa-ike:
 - dark timber on every face: posts, a plank door, latticed side bays, and plaster only in a band under the beams;
@@ -663,7 +701,7 @@ On Midnight Circuit, measured the same way under heavy host load (1-minute load 
   - Irohazaka's kana boards are a plain provisional design. The 1986 boards are unconfirmed, and neither the 1995 nor the 2023 set may be shown.
   - Kyoto's Keage junction is modelled as a 24 m arc 18 m wide, more generous than the real Y-junction, so that the practice AI can take it.
   - Kyoto Tower's red is drawn on the drum's flared underside and the mast; the research describes a red deck and top without saying how much of the deck was red, and the tower's 1986 night lighting is unconfirmed.
-  - Two Kyoto gates are stand-ins drawn with other builders: Higashi Honganji's gate uses the Nandaimon builder, and Nijō-jō's gate uses the Sakuradamon builder.
+  - The Real Kyoto sites are interpretations. Chion-in uses the Nandaimon frame with a new gallery and eaves. The distances to the gates, halls and moat wall are compressed for the driving view.
   - Public car access in 1986 is unconfirmed for Aizu's Keizan forest road and for Nara's Tōdai-ji lane. The Wakakusa driveway's 1986 operation (one-way or two-way climb, hours, toll booth) is also unconfirmed.
   - The locals keep to the pavements and verges. Nara's deer never step into the road, though in life they stop the traffic. Nobody sells or feeds them shika senbei, and the Irohazaka monkeys never raid a car.
   - The research notes list every remaining open question (`world/research/routes/`).

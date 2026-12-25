@@ -1,24 +1,59 @@
+import { decorateOilSlick, setOilSlickWet } from './real/oil-slick';
+import { opaqueOrder } from './real/opaque-order';
 import * as THREE from 'three';
 import './driving-assets';
 import { ManagedTextureLoader } from './asset-texture-loader';
 import type { RaceState } from '../engine';
-import type { RenderOptions } from '../renderer';
+import type { RenderOptions, ReplayCamera } from '../renderer';
+import { CockpitCamera } from './real/cockpit';
+import { cabinLightField } from './real/cabin-light';
+import { realTubeLights, realWallLamps } from './real/city';
+import { rearUniforms } from './real/rear-view';
+import { bladeTime, wiperAngle } from './real/wipers';
 import type { CompiledStreetTrack } from '../street/track';
 import type { StreetRenderState, StreetRenderOptions } from '../street/renderer';
 import { CONTROL, LIVERIES, modulo } from '../rules';
 import { clubItem, clubLivery } from '../catalog';
-import { arcadeEnvironmentAt } from '../environment';
+import { periodStreetObjects, periodStreetTrack } from '../street/period-road';
+import { autumnCrown, avenueSpacing, avenueTree, floweringDensity, irohazakaCanopy, irohazakaStand, irohazakaVerge, irohazakaVista, kerbCrossingClear, plantingSite, woodlandDensity, woodlandTree } from './period-planting';
+import { hakoneFurniture, hakoneRoadside, inOhiradaiCurve } from './period-city/hakone-roadside';
+import { MOUNTAIN_BLOSSOM, nikkoFrontage } from './period-city/yasukawa-plan';
+import { kiyotakiOpening } from './period-city/kiyotaki-sites';
+import { daiyaGround, daiyaRoadside } from './period-city/daiya-plan';
+import { yasukawaGround } from './period-city/yasukawa-plan';
+import { inKanaya, kanayaGround } from './period-city/kanaya-plan';
+import { acrossGorge, hakoneGround } from './period-city/hakone-ground';
+import { yumotoGround } from './period-city/yumoto-plan';
+import { roadPlantingClear } from './period-city/planting';
+import { courseStops, stopPlantingClear } from './period-city/noriba';
+import { kasugaBasin, kasugaGlade } from './period-city/kasuga-hollow';
+import { hibiyaEntrance } from './period-city/hibiya';
+import { irohaOpening } from './period-city/iroha-sites';
+import { naraOpening } from './period-city/nara-sites';
+import { kyotoOpening } from './period-city/kyoto-sites';
+import { aizuOpening } from './period-city/aizu-walk';
+import { approachAt, fixtureStation } from './period-city/fixtures';
+import { roadSection } from '../road-sections';
+import { continuousLines, paintRoadLines } from '../road-lines';
 import { createCarModel, type CarModel } from './car';
+import { driverCast } from './driver-cast';
 import { createBuilding, createApartment, createTree, createStreetLamp, createSign, setFloweringCrown, setSignGlow, setWindowLights } from './scenery';
 import { createCinematicPass, RACE_TONE_MAPPING, RACE_TONE_MAPPING_EXPOSURE } from './cinematic';
 import { createPixelArtPass } from './pixel-art/pass';
-import { publishRealFrame, releaseRealFrame } from './real/frame';
+import { publishRealFrame, realFrame, releaseRealFrame } from './real/frame';
 import { createRealPass, type RealPass } from './real/pass';
+import { PASS_KEY_AZIMUTH } from './real/sunrise';
+import { chaseOpacity, chaseShoulder, gridOpacity, hairpinCorrection, pagodaApproach, startingLens, streetLens } from './real/chase';
+import { illustratedApproach } from './period-city/riverside';
 import { censusOf } from './real/scene-census';
-import { carLayerInputs, carLayerSupersample, carsOptions, lampRadiance, realSprayLight } from './real/car-layer';
+import { brakeLamp } from './real/brake-lamp';
+import { carLayerInputs, carLayerSupersample, carsOptions, realSprayLight, skyLightShare, vehicleLampLevel } from './real/car-layer';
 import { ParkedCars } from './real/parked-cars';
+import { plateRegion } from './real/parked-plates';
 import { lightOptions, REAL_POOL_AHEAD, RealLighting, realSpotLevel } from './real/light';
 import { realLight as realLightState } from './real/light-state';
+import { streetExposure } from './real/story-ink';
+import { tradeLightColour } from './period-city/shop-light';
 import { MAX_GROUND_EMITTERS, MAX_HAZARDS, type GroundEmitter, type GroundHazard } from './pixel-art/surfaces';
 import { createClusteredLighting } from '../../poc/clustered-lighting';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
@@ -27,24 +62,28 @@ import { scannedSurface, scannedSurfacesReady } from './surfaces';
 import { getPicture, getPixelFinish, isRealPicture, setDrawablePictures } from './graphics';
 import { picturesFor, probeLayouts } from './picture-support';
 import { CAR_DETAIL, loadDetailedCarFleet, setDetailedCarNight } from './asset-car';
-import { soraEmblemTexture, soraStripTexture } from './sora-emblem';
+import { soraEmblemTexture, soraStripTexture, soraWordmarkTexture } from './sora-emblem';
 import { TailStreaks } from './tail-streaks';
 import { loadDetailedScenery } from './asset-scenery';
-import { createRoadsideInfrastructure, guardrailGeometry, pedestrianRail, PedestrianRails } from './infrastructure';
+import { addGuardrailRun, approachRailSpan, createRoadsideInfrastructure, crossingRailSpan, guardrailGeometry, pedestrianRail, PedestrianRails } from './infrastructure';
 import { clearGiEmitters, courseGiLampHeads, decorateWorldGi, giSpotLevel, setGiSpotLayers, GI_EMITTERS, GI_LAMPS, GI_SHOPS, GiEmitterSelection, setGiEmitter, STREET_LAMP, worldGi } from './world-gi';
 import { streetPresentation } from '../street/presentation';
-import { createDrivingEffects } from './driving-effects';
-import { createCrashEffects } from './crash-effects';
+import { createDrivingEffects, SPRAY } from './driving-effects';
+import { createCrashEffects, type DebrisGround } from './crash-effects';
+import { createCarDamage, dentRoom, type CarDamageView } from './car-damage';
 import type { DriveEvent } from '../drive/race';
-import { SHINKO_1986, type ArcadeRoadRevision } from '../arcade-geography';
+import type { CarBody } from '../drive/parts';
+import { originalHarborStation, SHINKO_1986, shinkoStation, type ArcadeRoadRevision } from '../arcade-geography';
 import { courseDrawing, type DriveCourse } from '../drive/course';
-import { arcadeCourse as arcadeDriveCourse } from '../drive/setup';
+import { arcadeCourse as arcadeDriveCourse, arcadeDriveEnvironmentAt, localArcadeCourse } from '../drive/setup';
 import { createUnderstory, retainedPlantHeights, type UnderstoryField, type UnderstoryPatch } from './undergrowth';
 import { createSlopeTerrain, createTerrain, setTerrainRelief, terrainAutumnGolden, terrainGroundMaterial, terrainHeightAt, type SlopeTerrain } from './terrain';
+import { mountainChannels } from './period-city/mountain-bridge';
 import { createUrbanGround } from './urban-ground';
 import { createArcadeGround, createArcadeGroundField } from './arcade-ground';
-import { createUrbanPavingMaterial } from './urban-paving';
+import { createUrbanPavingMaterial, pavedFrontage } from './urban-paving';
 import { TreeBatch } from './tree-batch';
+import { NearbyFoliage } from './real/nature-ha';
 import { ForestMass } from './forest-mass';
 import { CANOPY_GAP_SHARE, setCanopyGapLight, setCanopyGapShare } from './canopy-gaps';
 import { VehicleAmbientOcclusion } from './vehicle-ambient';
@@ -56,12 +95,19 @@ import { CityBlockBatch } from './city-block-batch';
 import { createGroundHeightSampler } from './ground-sampler';
 import { createCityPlots, CityPlotBatch, cityPlotsPlantingClear, type CityPlotLayout } from './city-plots';
 import { installSpotlightEarlyOut, prepareSpotlightEarlyOut } from './spotlight-shading';
+import { cacheVectorUniforms } from './vector-uniforms';
 import { ArchitectureAmbient } from './architecture-ambient';
 import { CityGardenBatch, createCityGardens, type CityGardenLayout } from './city-gardens';
 import { decorateRoadFinish, shareSpecularLimits, type RoadFinish } from './road-finish';
 import { StreetPoolField } from './street-pools';
-import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, realRoadOneWay, setRealRoadCrossings, setRealRoadMarks, updateRealGround } from './real/road';
-import { buildRealRoadFurniture } from './real/road-furniture';
+import { decorateRealAsphalt, decorateRealCover, REAL_COVERS, realRoadOneWay, setRealRoadCrossings, setRealRoadMarks, updateRealGround, updateRealRoadLamps } from './real/road';
+import { setRealGroundTravel } from './real/road-glsl';
+import type { TyreWater } from './real/tyre-water';
+import { buildRealRoadFurniture, railStationCount } from './real/road-furniture';
+import { limitRoadDraw } from './real/probe-ranges';
+import { RailStations } from './rail-stations';
+import { loadSpeakers } from './real/hibiki';
+import { ClubBanners, clubSite, pipeClubSite } from './real/club-banners';
 import { decorateRealRail, RAIL_STEEL, railDayShare, setRailBeam } from './rail-finish';
 import { attachShopfront, setShopfrontGlow, shopfrontReady } from './shopfronts';
 import { createLocalCarReflections } from './reflections';
@@ -71,35 +117,45 @@ import { ARCADE_1986_STREET, ARCADE_DISTANT, MOAT, MovingFarLights, PeriodCity, 
   periodCityOpenRuns, periodCityRouteFrame, setPeriodCityLampHeads, setPeriodCityLighting,
   type CityFixture, type PeriodDistrict } from './period-city';
 import { streetScene, type StreetScene } from './period-city/street-scenes';
-import { setPeriodCityGolden } from './period-city/materials';
-import { arcadePeriodScenery, periodCityForestVegetationGround, shinkoYardSky, type PeriodLocals } from './period-city/layout';
+import { cityNight, periodCityClock, setPeriodCityGolden } from './period-city/materials';
+import { arcadePeriodScenery, deckOrTaper, mountainDeckSection, periodCityForestVegetationGround, shinkoYardSky, TOKYO_1986_STREET, type PeriodApproach, type PeriodLocals } from './period-city/layout';
 import { SIGN_REGIONS } from './period-city/signs';
 import { crownDusk, crownDuskGlsl, crownLight, crownLightGlsl, crownThin, crownThinGlsl, crownTranslucencyGlsl, LEAF_HASH_GLSL, leafGrowthGlsl, roadsideLeafGrowth } from './autumn-foliage';
 import { CarFleet, plateTexture, raceNumberTexture } from './period-cars/fleet';
 import { pavingUniforms } from './paving-joints';
-import { compileFor, forWarmSpotLayouts, materialTextures, programsNearUnitLimit, releaseRendererHolds, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
+import { StreamPrograms, compileFor, forWarmSpotLayouts, materialTextures, programsNearUnitLimit, releaseRendererHolds, shadowCasterBatches, waitForShaderPrograms, type ReadyShaderProgram } from './shader-warmup';
 import { assetUrl } from '../../asset-url';
 import { buildColours, type CarBuild } from '../car-builds';
 import { dawnSunLight, snapShadowTarget, type SunLightState } from './sun-light';
+import { useFirstCorner } from './flat-corner';
+import { dimBrokenHeadlights, placeHeadlights } from './headlight-pose';
 import { createRaceGovernor, type RaceGovernor } from './race-governor';
-import { createRealFloweringTree, createRealForestTree, createRealStreetTree, realFloweringKind, realForestKind, realKerbRow, realNatureTexturesLoading, setRealMoatCurbTree, setStreetSpecies, updateRealNature } from './real/nature-trees';
+import { updateRaceMatrices } from './scene-matrices';
+import { createRealFloweringTree, createRealForestTree, createRealStreetTree, kerbBedFootprint, realFloweringKind, realForestKind, realKerbRow, realNatureTexturesLoading, setKerbTree, setRealMoatCurbTree, setStreetSpecies, updateRealNature, type KerbBed } from './real/nature-trees';
 import { GROUND_FROM, GroundCover } from './real/nature-ground';
 import { decorateRealFarAutumn } from './real/nature-farland';
 import { PondEdges, pondShore } from './real/nature-pond';
-import { decorateRealWater } from './real/nature-water';
+import { decorateRealWater, setRealHarborWater } from './real/nature-water';
+import { CherryWind } from './real/cherry-wind';
+import { hasRoadBlossom } from './real/road-petals';
+import { illustratedPort } from './period-city/port-fronts';
+import { portSkyline } from './real/port-skyline';
 
 // Three's +Z-forward models have +X on the driver's LEFT. Native racing
 // coordinates are right-positive. Convert once at the boundary: west = +X,
 // north = +Z, and native lateral/yaw are negated. Rotations retain positive
 // scale so car liveries, signs, normals and shadows remain correctly oriented.
 interface Pose { x: number; y: number; z: number; heading: number; width: number; p: number }
-interface Course { storySummer?: boolean; roadRevision?: ArcadeRoadRevision; key: unknown; length: number; circuit: boolean; poses: Pose[]; style: number;
+interface Course { storySummer?: boolean; periodWidths?: true; roadRevision?: ArcadeRoadRevision; key: unknown; length: number; circuit: boolean; poses: Pose[]; style: number;
   /** An Arcade course drawn on its real road's plan (the driving model's course): its bends fold back on themselves
    * at hairpins, so its ground is built as a grid around the road rather than as strips beside it. */
   real?: boolean }
 interface VisualCar { retired?: boolean; p: number; lateral: number; yaw: number; slip: number; speed: number; color: string; accent?: string; aero?: boolean; boosting: boolean; braking: boolean; steer: number;
+  actor: number;
   /** Driving model only: damage points (100 wrecks), detached-part mask and a wreck still on the road. */
   damage?: number; detached?: number; wreck?: boolean;
+  /** Crush, hanging panels and bent wheels (drive/parts.ts). */
+  body?: CarBody;
   /** The car's body and parts (car-builds.ts); none draws the factory hachiroku. */
   build?: CarBuild }
 interface Hazard { id: string; kind: 'tree' | 'sign' | 'oil'; p: number; lateral: number; halfWidth: number; halfLength: number; broken: boolean }
@@ -335,7 +391,7 @@ const LAMP_POOL_HARBOR = { angle: 1.1, penumbra: 0.7, distance: 32 } as const;
  * for the pixel-art lamp columns (the 0.45 m lens spread by the road's
  * roughness: narrower columns read as stacked glyphs rather than reflections). */
 const LAMP_LENS = { radiance: 5, intensity: 620, position: new THREE.Vector3(0, 6.6, -1.28), width: 1.2 } as const;
-type StreetLamp = THREE.Group & { head: THREE.Vector3; lens: THREE.Vector3; distanceSq: number };
+type StreetLamp = THREE.Group & { head: THREE.Vector3; lens: THREE.Vector3; distanceSq: number; row: number };
 /** Environment irradiance on upward ground per unit environmentIntensity (the
  * dusk HDR; an estimate, checked by comparing the pixel-art lit fraction with
  * a render whose pool lights are off), for the pixel-art lamp-pool reference. */
@@ -488,7 +544,7 @@ const ARCADE_MOODS: readonly RaceMood[] = [
   // 2 Sakura Pass, Nikko: sunrise-wide. Peach and amber sky with the flat
   // cream disc ahead-left of the first climb (it stays in the chase view for
   // much of the lap), a low warm key with long shadows, and a drier road.
-  { daylight: 1, night: 'mountain', stars: 0, sunTurn: sunTurn(2.09), damp: 0.45,
+  { daylight: 1, night: 'mountain', stars: 0, sunTurn: sunTurn(PASS_KEY_AZIMUTH), damp: 0.45,
     lamp: new THREE.Color('#ffb468'), lampIntensity: 620, lampCone: LAMP_POOL },
 ];
 /** Tokyo keeps its five-chapter night -> dusk -> sunrise progression. */
@@ -542,7 +598,7 @@ function localsFor(course: Course): (p: number) => PeriodLocals | null {
 }
 /** A street course's dressing; Arcade courses (numeric keys) have none. */
 function sceneFor(course: Course): StreetScene | undefined {
-  return typeof course.key === 'number' ? undefined : streetScene((course.key as CompiledStreetTrack).id, course.storySummer);
+  return typeof course.key === 'number' ? undefined : streetScene((course.key as CompiledStreetTrack).id, course.storySummer, isRealPicture());
 }
 const sceneMoods = new WeakMap<StreetScene, RaceMood>();
 /** The light for a street route at a tick: Tokyo's chapter arc, or the route's own daylight keys. */
@@ -571,7 +627,7 @@ const summerDrivenCourses = new WeakMap<DriveCourse, Course>();
 function drivenCourse(id: number, drive: DriveCourse, storySummer = false): Course {
   const cache = storySummer ? summerDrivenCourses : drivenCourses;
   const cached = cache.get(drive); if (cached) return cached;
-  const course: Course = { key: id, storySummer, roadRevision: drive.roadRevision, length: drive.finish, circuit: false, poses: courseDrawing(drive).map(pose => ({ ...pose })), style: id,
+  const course: Course = { key: id, storySummer, periodWidths: drive.periodWidths, roadRevision: drive.roadRevision, length: drive.finish, circuit: false, poses: courseDrawing(drive).map(pose => ({ ...pose })), style: id,
     real: drive.topology === 'sprint' };
   cache.set(drive, course); return course;
 }
@@ -583,6 +639,17 @@ function streetCourse(track: CompiledStreetTrack, storySummer = false): Course {
       z: s.northMm / 1000, heading: -s.headingMicroturn * TAU / 1e6, width: s.halfWidthMm / 1000 })) };
   cache.set(track, course); return course;
 }
+/** The canvas fallback shares district boundaries, planting setbacks and
+ * world coordinates with the 3D city. Its lateral axis points east. */
+export function streetBackdrop(track: CompiledStreetTrack, storySummer = false) {
+  const course = streetCourse(track, storySummer);
+  const district = districtsFor(course);
+  return {
+    districtAt: (p: number, side: number) => district(p / 1000, side > 0 ? -1 : 1),
+    clear: (east: number, north: number, radius: number) => roadPlantingClear(course, -east / 1000, north / 1000, radius),
+  };
+}
+
 function poseAt(course: Course, progress: number): Pose {
   const p = course.circuit ? modulo(progress, course.length) : clamp(progress, course.poses[0]!.p, course.poses.at(-1)!.p);
   let lo = 0, hi = course.poses.length - 1;
@@ -590,6 +657,10 @@ function poseAt(course: Course, progress: number): Pose {
   const a = course.poses[lo]!, b = course.poses[hi]!, t = (p - a.p) / (b.p - a.p || 1);
   return { p, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t,
     heading: a.heading + (b.heading - a.heading) * t, width: a.width + (b.width - a.width) * t };
+}
+function carPitch(course: Course, progress: number): number {
+  const rise = poseAt(course, progress + 2).y - poseAt(course, progress - 2).y;
+  return -Math.atan2(rise, 4);
 }
 function point(p: Pose, lateral: number, up = 0, forward = 0): THREE.Vector3 {
   return new THREE.Vector3(p.x + Math.cos(p.heading) * lateral + Math.sin(p.heading) * forward,
@@ -652,7 +723,10 @@ export class RaceWorld {
    */
   get real(): RealPass {
     if (!this.realPass) {
-      this.realPass = createRealPass(this.renderer);
+      this.realPass = createRealPass(this.renderer, { output: this.output, surfaces: () => this.periodCity.surfaces,
+        street: () => this.periodCity, forest: this.forestMass,
+        shadowView: active => this.periodCity.shadowView(active),
+        keyLight: this.keyLight, headlights: this.headlights, mounts: this.tailStreaks });
       this.realPass.setMovers(this.cars.map(model => model.group));
     }
     return this.realPass;
@@ -681,6 +755,8 @@ export class RaceWorld {
   private realActive = false;
   /** Camera view of the last real-picture frame; a change is a cut that resets its temporal history. */
   private realView: string | null = null;
+  private readonly cockpit = new CockpitCamera();
+  private followedCar = -1;
   /** Dec 7: steps the pixel-art picture down while drawn frames run late (race-governor.ts). */
   private frameGovernor: RaceGovernor | null = null;
   /** This frame is not of a race being driven (the menus' attract race, a pause): the governor does not time it. */
@@ -689,9 +765,13 @@ export class RaceWorld {
   private pixelArtView: string | null = null;
   private readonly groupedLighting = this.renderingMode === 'grouped' ? createClusteredLighting() : null;
   readonly effects;
+  private tyreWater?: TyreWater;
+  private readonly sprayGrades: number[] = [];
   /** Sparks, smoke, fire and broken-off panels from the local driving model. */
   readonly crash;
   private crashTime: number | null = null;
+  /** Each car's dents, hanging panels and springs (car-damage.ts). */
+  private readonly carDamage = new Map<CarModel, CarDamageView>();
   private readonly crashCarState: { detached: number; velocity: THREE.Vector3; position: THREE.Vector3 }[] = [];
   readonly flag: THREE.Texture;
   /**
@@ -707,6 +787,8 @@ export class RaceWorld {
   readonly keyLight = new THREE.DirectionalLight(MOOD.keyDusk, 1.3);
   readonly fill = new THREE.HemisphereLight(MOOD.fillSky, MOOD.fillGround, 0.14);
   readonly road = new THREE.Group();
+  private wind: CherryWind | null = null;
+  private port: ReturnType<typeof portSkyline> | null = null;
   readonly cars: CarModel[] = [];
   /** Each slot's car to its build: the period bodies and built hachiroku (period-cars/fleet.ts). */
   private carFleet: CarFleet | null = null;
@@ -725,6 +807,7 @@ export class RaceWorld {
   /** A switchback route's single hillside, which also places its trees. */
   private slope: SlopeTerrain | null = null;
   private treeBatch?: TreeBatch;
+  private readonly shoots?: NearbyFoliage;
   /** Round 25: the wooded stretches' massed forest (forest-mass.ts); built for the picture the GPU probe chose. */
   private readonly forestMass: ForestMass;
   /** Round 27, the real picture: grass, sasa, ferns and leaf heaps on the banks (real/nature-ground.ts). */
@@ -774,9 +857,12 @@ export class RaceWorld {
   private readonly parkedCars = new ParkedCars();
   private readonly classicCity = new URLSearchParams(window.location.search).get('city') === 'classic';
   private readonly cityFixtures: CityFixture[] = [];
+  private readonly roadWindows: CityFixture[] = [];
   private periodDistrictAt: ((p: number, side: -1 | 1) => PeriodDistrict) | null = null;
   /** Three keys programs on the spot count. Only prepare layouts actually selected on this course and fleet. */
   private warmSpotLayout: 0 | 1 | 2 = 0;
+  private streamPrograms = new StreamPrograms();
+  private readonly initializedPrograms = new WeakSet<object>();
   private readonly spotWarmups = new Map<0 | 1 | 2, { state: 'loading' | 'ready' | 'failed' }>();
   /** Invalidates queued preparation when the course or fleet changes. */
   private warmGeneration = 0;
@@ -818,6 +904,8 @@ export class RaceWorld {
   private readonly lampPool = 40;
   /** All lamp heads for the current course, sorted by world X for the GI gather. */
   private giLampHeads: THREE.Vector3[] = [];
+  private lampStation: (p: number, side: number) => number | null = p => p;
+  private approaches: readonly PeriodApproach[] = [];
   /** This frame's road-finish pool dim (the share of the road's direct light taken off). */
   private roadPoolDim = 0;
   /** This frame's road-finish ambient dim. */
@@ -880,6 +968,7 @@ export class RaceWorld {
   giSpots = 1;
   private readonly streetPools = new StreetPoolField();
   private readonly giFixtures: CityFixture[] = [];
+  private readonly giTint = new THREE.Color();
   private readonly giFixturePoints: THREE.Vector3[] = [];
   private readonly giShopPicks = new GiEmitterSelection(GI_SHOPS);
   private readonly giLampPicks = new GiEmitterSelection(GI_LAMPS);
@@ -899,6 +988,11 @@ export class RaceWorld {
   /** The wet film every oil slick shares, compiled with the shader warm-up rather than on the first slick's sight. */
   private readonly oilFilm: THREE.MeshPhysicalMaterial;
   private readonly rails: THREE.InstancedMesh;
+  private readonly clubBanners?: ClubBanners;
+  private readonly railStations = new RailStations();
+  private speakers?: THREE.InstancedMesh;
+  private speakerSites = new Set<number>();
+  private hallTreeGap?: (p: number, side: number) => boolean;
 
   /** The picture family this world was built for (real or not): a change across it gets a fresh world (getRaceWorld). */
   readonly realPicture: boolean;
@@ -907,6 +1001,7 @@ export class RaceWorld {
   constructor(private readonly output: HTMLCanvasElement) {
     RectAreaLightUniformsLib.init();
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, alpha: false, antialias: false, powerPreference: 'high-performance' });
+    useFirstCorner(this.renderer);
     // Round 26 (Codex review #2): which pictures this GPU can render (their framebuffer layouts), before anything here
     // reads the picture; the race then draws the chosen picture or its fallback (graphics.ts racePicture), and with
     // none the 2D compatibility renderer (getRaceWorld).
@@ -923,6 +1018,7 @@ export class RaceWorld {
     this.forestMass = new ForestMass(); this.tailStreaks = new TailStreaks(); this.lampFarLights = new MovingFarLights(40);
     this.realPicture = isRealPicture();
     installSpotlightEarlyOut(this.renderer);
+    if (this.realPicture) this.renderer.setOpaqueSort(opaqueOrder(this.renderer));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = RACE_TONE_MAPPING;
     this.renderer.toneMappingExposure = RACE_TONE_MAPPING_EXPOSURE;
@@ -932,20 +1028,22 @@ export class RaceWorld {
     this.pixelArt = createPixelArtPass(this.renderer);
     // The real picture's own pass and light rig (its rain, air and sky) exist only in a real world.
     if (this.realPicture) { void this.real; void this.realLighting; }
-    this.localCarReflections = createLocalCarReflections(this.renderer);
+    this.localCarReflections = createLocalCarReflections(this.renderer, this.realPicture
+      ? { surfaces: () => this.periodCity.surfaces, street: () => this.periodCity, forest: this.forestMass } : {});
     this.groupedVisuals = this.regionRoute && getPixelFinish();
     this.pass.setPaintedPixelGroups(this.groupedVisuals);
     this.groupedLighting?.configure({
       strength: this.groupedVisuals ? 1 : 0,
       diffuseBands: 1, specularStrength: 0, shadeTint: .35,
     });
-    this.effects = createDrivingEffects(this.scene);
+    this.effects = createDrivingEffects(this.scene, this.realRig?.rain.wetLights.uniforms);
     this.crash = createCrashEffects(this.scene);
     const loader = new ManagedTextureLoader();
     this.flag = loader.load(asset('sora-flag.png')); this.flag.colorSpace = THREE.SRGBColorSpace;
     this.periodCity = new PeriodCity(asset('branding/sora-emblem-source.png'), asset('sprites/street-people.png'), asset('sprites/window-interiors.png'),
       asset('r22/shops/shopfronts-v3-night.webp'), asset('r21/people/street-people-ladder-v1.png'), asset('r22/shops/shopfronts-v3-day.webp'),
-      [asset('r22/people/street-people-ladder-v2-a.png'), asset('r22/people/street-people-ladder-v2-b.png')], asset('r25/city/shop-people-v1.png'));
+      [asset('r22/people/street-people-ladder-v2-a.png'), asset('r22/people/street-people-ladder-v2-b.png')], asset('r25/city/shop-people-v1.png'), this.flag);
+    this.periodCity.multiDraw = this.realPicture && this.renderer.extensions.has('WEBGL_multi_draw');
     this.periodCity.maxTextureSize = this.renderer.capabilities.maxTextureSize;
     this.periodCity.chunkBuilt = chunk => this.warmChunk(chunk);
     this.scene.add(this.periodCity.group); this.scene.add(this.parkedCars.group);
@@ -973,6 +1071,7 @@ export class RaceWorld {
     };
     this.oilFilm.customProgramCacheKey = () => 'sora-oil-asphalt-film-v1';
     this.vehicleAmbient.decorate(this.oilFilm);
+    if (this.realPicture) decorateOilSlick(this.oilFilm);
     this.scene.background = new THREE.Color('#202449');
     output.dataset.lightingAsset = 'loading';
     new HDRLoader().load(asset('lighting/qwantani-dusk.hdr'), texture => this.lightingLoaded(texture),
@@ -1020,8 +1119,12 @@ export class RaceWorld {
     for (let i = 0; i < 40; i++) { const t = createTree(i % 2, i % 2 === 0); this.trees.push(t); this.scene.add(t); }
     // 20 a side (refine round 4): the autumn routes' maples stand 8 m apart in two rows (see the population below).
     // Round 26: the real picture's flowering trees are photographed blossom, maple and summer cherry (real/nature-trees.ts).
-    for (let i = 0; i < 40; i++) { const t = isRealPicture() ? createRealFloweringTree(i + 300) : createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
+    for (let i = 0; i < 40; i++) { const t = isRealPicture() ? createRealFloweringTree(i + 300, true) : createTree(i + 300, true); t.visible = false; this.sakura.push(t); this.scene.add(t); }
     this.scene.add(this.forestMass.group);
+    if (isRealPicture()) {
+      this.shoots = new NearbyFoliage();
+      this.scene.add(this.shoots.group);
+    }
     this.scene.add(this.groundCover.group);
     if (isRealPicture()) this.groundCover.leaves.decorate(material => { this.vehicleAmbient.decorate(material); this.streetPools.decorate(material); });
     // Blossom, not leaf: pale pink without the leaf texture, glowing softly as
@@ -1054,7 +1157,8 @@ export class RaceWorld {
     // 26 m 0.275, 18 m 0.271); scene by scene it swings either way with where the lamps fall.
     const lampTemplate = createStreetLamp();
     for (let i = 0; i < this.lampPool; i++) {
-      const anchor = Object.assign(lampTemplate.clone(false), { head: new THREE.Vector3(), lens: new THREE.Vector3(), distanceSq: 0 });
+      // populate retains each post on its original side of the road.
+      const anchor = Object.assign(lampTemplate.clone(false), { head: new THREE.Vector3(), lens: new THREE.Vector3(), distanceSq: 0, row: i % 2 });
       this.lamps.push(anchor); this.scene.add(anchor);
     }
     // The housing and luminous face are each baked in lamp-local coordinates.
@@ -1063,12 +1167,16 @@ export class RaceWorld {
       if (!(part instanceof THREE.Mesh)) continue;
       const mesh = new THREE.InstancedMesh(part.geometry, part.material, this.lampPool);
       mesh.name = 'Instanced street lamps';
+      // These short, recycled rows change inside the sun volume. Recast
+      // their two small draws with the cars instead of invalidating the city.
+      mesh.userData.realMoving = true;
       mesh.castShadow = part.castShadow; mesh.receiveShadow = part.receiveShadow;
       mesh.count = 0; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.lampMeshes.push(mesh); this.scene.add(mesh);
     }
     const railMaterial = new THREE.MeshStandardMaterial({ color: '#727b80', roughness: 0.55, metalness: 0.65 });
-    this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.85, 0.13), railMaterial, 200);
+    // 196 runs plus end posts on both sides of four zebras and the garden drive.
+    this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.85, 0.13), railMaterial, 208);
     this.rails = new THREE.InstancedMesh(guardrailGeometry(), railMaterial, 200);
     // The beam's day finish (rail-finish.ts): its own material while the sun is up, the posts' steel otherwise.
     this.railBeam = new THREE.MeshStandardMaterial({ ...RAIL_STEEL });
@@ -1118,7 +1226,21 @@ export class RaceWorld {
     output.dataset.understoryAsset = 'loading';
     void createUnderstory({ maxPlants: 7000 }).then(field => this.understoryLoaded(field))
       .catch(error => this.loadFailed('understoryAsset', 'Forest understory failed to load.', error));
-    void Promise.all([loadDetailedScenery(), loadShopProps(), scannedSurfacesReady(),
+    const emblemUrl = asset('branding/sora-emblem-source.png');
+    // A wide white ring round the roof and bonnet emblems, so the exact emblem's red disc reads on a red car's roof
+    // seen at the chase camera's low angle (refine round 4; the garage's part viewer keeps the thin ring).
+    const carEmblem = soraEmblemTexture(emblemUrl, 512, .3), carStrip = soraStripTexture(emblemUrl), wordmark = soraWordmarkTexture(emblemUrl);
+    if (this.realPicture) {
+      this.clubBanners = new ClubBanners(carStrip, periodCityClock);
+      this.scene.add(this.clubBanners);
+    }
+    const speakersReady = this.realPicture && loadSpeakers(asset('models/hibiki/hibiki.glb'), cityNight, carEmblem, this.lampPool)
+      .then(mesh => {
+        if (this.disposed) { mesh.geometry.dispose(); mesh.material.dispose(); mesh.dispose(); return; }
+        this.speakers = mesh;
+        this.scene.add(mesh);
+      }).catch(error => console.warn('Course loudspeakers unavailable', error));
+    void Promise.all([loadDetailedScenery(), loadShopProps(), scannedSurfacesReady(), speakersReady,
       this.architectureAmbient.apply([...this.buildings, ...this.apartments]), this.periodCity.artReady()]).then(async ([assets, props]) => {
       // Round 26 review 3 #1: nothing for a world disposed while it loaded (and again after the await below).
       if (this.disposed) return;
@@ -1129,8 +1251,9 @@ export class RaceWorld {
         pine.visible = tree.visible; pine.userData = { ...pine.userData, ...tree.userData };
         this.scene.remove(tree); this.scene.add(pine); this.trees[i] = pine;
       });
-      const woodsTree = (seed: number) => isRealPicture() ? createRealForestTree(seed) : assets.createMatureTree(seed);
-      for (let i = 0; i < 112; i++) { const tree = woodsTree(i + 40); this.forest.push(tree); this.scene.add(tree); }
+      const woodsTree = (seed: number, near = false) => !isRealPicture() ? assets.createMatureTree(seed)
+        : near ? createRealStreetTree(seed, ['oak', 'sugi', 'beech', 'maple', 'pine'], .62, false) : createRealForestTree(seed);
+      for (let i = 0; i < 112; i++) { const tree = woodsTree(i + 40, true); this.forest.push(tree); this.scene.add(tree); }
       for (let i = 0; i < 96; i++) { const tree = woodsTree(i + 152); this.woodland.push(tree); this.scene.add(tree); }
       this.treeBatch = new TreeBatch([...this.trees, ...this.forest, ...this.woodland, ...(isRealPicture() ? this.sakura : [])], isRealPicture());
       // Round 27 (FRAME): one hidden hazard tree for the course warm-ups (three compiles hidden objects too): in the real
@@ -1182,12 +1305,8 @@ export class RaceWorld {
       await shopfrontReady();
       this.sceneryPlaced();
     }).catch(error => this.loadFailed('sceneryAsset', 'Detailed roadside assets failed to load.', error));
-    const emblemUrl = asset('branding/sora-emblem-source.png');
-    // A wide white ring round the roof and bonnet emblems, so the exact emblem's red disc reads on a red car's roof
-    // seen at the chase camera's low angle (refine round 4; the garage's part viewer keeps the thin ring).
-    const carEmblem = soraEmblemTexture(emblemUrl, 512, .3), carStrip = soraStripTexture(emblemUrl);
-    this.carFleet = new CarFleet(this.scene, { flag: this.flag, emblem: carEmblem, strip: carStrip, plate: plateTexture(), number: raceNumberTexture });
-    void loadDetailedCarFleet(this.flag, carEmblem, carStrip).then(fleet => this.carFleetLoaded(fleet))
+    this.carFleet = new CarFleet(this.scene, { flag: this.flag, emblem: carEmblem, strip: carStrip, wordmark, plate: plateTexture(), number: raceNumberTexture });
+    void loadDetailedCarFleet(this.flag, carEmblem, carStrip, wordmark).then(fleet => this.carFleetLoaded(fleet))
       .catch(error => this.loadFailed('carAsset', 'Detailed vehicle asset failed to load.', error));
   }
 
@@ -1273,6 +1392,7 @@ export class RaceWorld {
 
   private invalidateShaderWarmup(): void {
     this.warmGeneration++;
+    this.streamPrograms = new StreamPrograms();
     this.spotWarmups.clear();
     this.output.dataset.shaderAsset = 'loading';
   }
@@ -1303,7 +1423,7 @@ export class RaceWorld {
    * textures cost nothing again.
    */
   private async readyForDrawing(textures: readonly THREE.Texture[], generation: number): Promise<void> {
-    const programs = [...(this.renderer.info.programs ?? [])];
+    const programs = (this.renderer.info.programs ?? []).filter(program => !this.initializedPrograms.has(program));
     // compileAsync tracks material.currentProgram. A later reflection/shadow
     // variant can replace that pointer while an earlier variant still links.
     // Wait on every actual program before a first-use info-log query can block.
@@ -1311,7 +1431,10 @@ export class RaceWorld {
     if (generation !== this.warmGeneration) return;
     const tasks: (() => void)[] = [...programs.map(program => () => {
       // This idle slice can run after the owning course and its last material have been disposed.
-      if (program.usedTimes > 0) program.getUniforms();
+      if (program.usedTimes > 0) {
+        cacheVectorUniforms(program.getUniforms());
+        this.initializedPrograms.add(program);
+      }
     }),
       ...textures.map(texture => () => this.renderer.initTexture(texture))];
     return new Promise((resolve, reject) => {
@@ -1336,9 +1459,9 @@ export class RaceWorld {
   private warmChunk(chunk: THREE.Group): void {
     if (!this.spotWarmups.size) return; // The course's own warm-up covers it.
     prepareSpotlightEarlyOut(this.renderer, chunk);
-    const surfaces: THREE.Object3D[] = [];
-    chunk.traverse(object => { surfaces.push(object); });
-    const shadowBatches = shadowCasterBatches(chunk);
+    const surfaces = this.streamPrograms.collect(chunk);
+    const shadowBatches = shadowCasterBatches(chunk, this.streamPrograms.depth);
+    if (!surfaces.length && !shadowBatches.length) return;
     // Its textures still upload on first sight: an upload mid-race stalls the frame it lands in, idle or not.
     void this.warmShaders(warming => {
       forWarmSpotLayouts(this.warmSpotLayout, this.spotWarmups.keys(), level => this.applyGiSpotLayout(level), () => {
@@ -1346,34 +1469,41 @@ export class RaceWorld {
         for (const batch of shadowBatches)
           warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false, lights: !this.realActive }));
       });
-    }).catch(error => console.warn('Streamed scenery shader warm-up failed.', error));
+    }).catch(error => {
+      this.streamPrograms = new StreamPrograms();
+      console.warn('Streamed scenery shader warm-up failed.', error);
+    });
   }
 
   renderArcade(state: RaceState, options: RenderOptions, time: number): HTMLCanvasElement {
     // The course the race runs on: the driving model's (local races), or the same real road for RaceV1's.
-    const course = drivenCourse(state.trackId, options.course ?? arcadeDriveCourse(state.trackId), options.storySummer);
+    const drive = options.course ?? (state.cars[0]?.heading === undefined ? arcadeDriveCourse(state.trackId) : localArcadeCourse(state.trackId));
+    const course = drivenCourse(state.trackId, drive, options.storySummer);
     const controls = options.controls ?? 0;
     const cars = state.cars.map((car, i): VisualCar => {
       const appearance = options.appearances?.[i];
       const livery = clubLivery(LIVERIES[options.skins[i] ?? i % 6] ?? LIVERIES[0]!, appearance), build = options.builds?.[i] ?? undefined;
       // A club livery repaints the car; otherwise a build's own paint.
-      const base = { p: car.progress / 1000, lateral: -car.x / 1000, speed: car.speed * 0.03, accent: clubItem(appearance?.skin)?.accent,
+      const base = { actor: driverCast(options.names, i), p: car.progress / 1000, lateral: -car.x / 1000, speed: car.speed * 0.03, accent: clubItem(appearance?.skin)?.accent,
         color: build && !clubItem(appearance?.skin) ? buildColours(build).paint : livery.color, aero: appearance?.upgrade === 'club-aero-86', build };
       // The driving model supplies each car's real heading, slip, wheels and damage.
       if (car.heading !== undefined) return { ...base, retired: car.finishTick !== null || car.dnf && !car.solid, wreck: car.dnf && car.solid,
         yaw: -car.heading, slip: -(car.slip ?? 0), steer: -(car.wheel ?? 0), boosting: !!car.boosting, braking: !!car.braking,
-        damage: car.damage, detached: car.detached };
+        damage: car.damage, detached: car.detached, body: car.body };
       return { ...base, retired: car.dnf || car.finishTick !== null, yaw: clamp(-car.vx / 450, -0.42, 0.42),
         slip: i === options.playerSlot && controls & CONTROL.drift ? clamp(-car.vx / 450, -0.42, 0.42) : 0,
         boosting: i === options.playerSlot && !!(controls & CONTROL.boost) && car.energy >= 25 && car.speed > 0,
         braking: i === options.playerSlot && !!(controls & CONTROL.brake), steer: i === options.playerSlot ? ((controls & CONTROL.left ? 1 : 0) - (controls & CONTROL.right ? 1 : 0)) * 0.25 : 0 };
     });
-    const env = options.environment ?? arcadeEnvironmentAt(state.trackId, Math.round(state.tick));
+    const env = options.environment ?? arcadeDriveEnvironmentAt(state.trackId, Math.round(state.tick), drive);
     const hazards = env.objects.map(o => ({ id: `arc-${o.id}`, kind: o.kind, p: o.progress / 1000, lateral: -o.x / 1000,
       halfWidth: o.halfWidth / 1000, halfLength: o.halfLength / 1000, broken: options.broken?.includes(o.id) ?? false }));
     this.governorIdle = !!(options.attract || options.paused);
+    const began = performance.now();
     this.draw(course, cars, options.playerSlot, options.camera ?? 'chase', hazards, env.rain > 0, time, null,
-      options.events ? { events: options.events, props: hazards.filter(hazard => hazard.kind !== 'tree') } : null);
+      options.events ? { events: options.events, props: hazards.filter(hazard => hazard.kind !== 'tree') } : null,
+      options.gridIntro && state.tick === 0 ? options.countdown : undefined, options.raceSeconds ?? state.tick / 30);
+    dentRoom(performance.now() - began);
     return this.canvas;
   }
 
@@ -1393,11 +1523,14 @@ export class RaceWorld {
     // pixel or clean, draws its walls and pavements under the real picture's light.
     this.realRig?.release(this.scene, null, this.paintedSky);
     releaseRealFrame(this.camera);
+    this.shoots?.dispose();
     try {
       this.localCarReflections.dispose(); this.realPass?.dispose(); this.realRig?.dispose(); this.parkedCars.dispose();
       // Round 27: its cars leave the night registries, and three lets go of what it drew (review 2 #8: the shared
       // assets' dispose listeners kept every disposed world's renderer reachable).
       this.carFleet?.dispose();
+      for (const damage of this.carDamage.values()) damage.dispose();
+      this.carDamage.clear();
       for (const model of this.cars) model.dispose?.();
       releaseRendererHolds(this.scene);
     } finally {
@@ -1408,6 +1541,7 @@ export class RaceWorld {
 
   renderStreet(track: CompiledStreetTrack, state: StreetRenderState, options: StreetRenderOptions, time: number): HTMLCanvasElement {
     const cars = state.cars.map((car, i): VisualCar => ({
+      actor: driverCast(options.names, i),
       // A driving-model wreck (status 2) stays on the road until it is towed.
       retired: car.status !== 0 && !(car.status === 2 && car.solid === 1), wreck: car.status === 2 && car.solid === 1,
       p: car.progressMm / 1000, lateral: -car.lateralMm / 1000,
@@ -1415,13 +1549,20 @@ export class RaceWorld {
       color: options.builds?.[i] ? buildColours(options.builds[i]!).paint : LIVERIES[car.skin]?.color ?? LIVERIES[0]!.color, build: options.builds?.[i] ?? undefined, boosting: car.boosting === 1,
       braking: car.braking !== undefined ? car.braking === 1 : i === options.playerSlot && !!(options.controls & CONTROL.brake),
       steer: car.wheel !== undefined ? -car.wheel : clamp((car.velocityYawMicroturn - car.bodyYawMicroturn) * TAU / 1e6, -0.4, 0.4),
-      damage: car.damage, detached: car.detached }));
-    const hazards = (options.objects ?? []).map((o, i): Hazard => ({ id: `street-${o.id}`, kind: o.kind === 'oil' ? 'oil' : o.kind === 'tree_planter' ? 'tree' : 'sign',
+      damage: car.damage, detached: car.detached, body: car.body }));
+    const objects = state.periodWidths && options.objects ? periodStreetObjects(track, options.objects, state.streetRevision) : options.objects;
+    if (state.periodWidths) track = periodStreetTrack(track);
+    // v1–v3 and native races still collide at the old planter sites. A small
+    // race marker shows that footprint without drawing a tree in traffic.
+    const hazards = (objects ?? []).map((o, i): Hazard => ({ id: `street-${o.id}`, kind: o.kind === 'oil' ? 'oil' : 'sign',
       p: o.progressMm / 1000, lateral: -o.lateralMm / 1000, halfWidth: o.halfWidthMm / 1000, halfLength: o.halfLengthMm / 1000,
       broken: Math.floor((state.worldBrokenMask ?? 0) / 2 ** i) % 2 === 1 }));
     this.governorIdle = !!options.paused;
+    const began = performance.now();
     this.draw(streetCourse(track, options.storySummer), cars, options.playerSlot, options.camera ?? 'chase', hazards, (options.rain ?? 0) > 0,
-      options.paused ? state.tick / 30 : time, streetLight(track, state.tick), options.events ? { events: options.events, props: hazards } : null);
+      options.paused ? state.tick / 30 : time, streetLight(track, state.tick), options.events ? { events: options.events, props: hazards } : null,
+      0, options.raceSeconds ?? state.tick / 30);
+    dentRoom(performance.now() - began);
     return this.canvas;
   }
 
@@ -1453,7 +1594,8 @@ export class RaceWorld {
       this.vehicleAmbient.decorate(road);
       decorateRoadFinish(road).setEnabled(false);
       this.streetPools.decorate(road);
-      decorateRealAsphalt(road);
+      this.tyreWater = this.tailStreaks.tyreWater;
+      decorateRealAsphalt(road, this.tyreWater);
       this.roadMaterials.real = road;
     }
   }
@@ -1463,7 +1605,8 @@ export class RaceWorld {
     this.invalidateShaderWarmup();
     this.localCarReflections.invalidate();
     this.effects.reset();
-    this.crash.reset();
+    this.tyreWater?.reset();
+    this.crash.reset(); for (const damage of this.carDamage.values()) damage.reset();
     this.course = course; this.sceneryCell = NaN; this.lastProgress = NaN;
     this.shopAreaLightSlots.forEach(slot => { slot.fixtureId = null; slot.gain = 0; });
     this.shopAreaLights.forEach(light => { light.intensity = 0; });
@@ -1494,7 +1637,7 @@ export class RaceWorld {
     });
     // Palmate maple leaves on a rounded crown (scenery.ts), where the cherry's blossom sprays read as orange ovals.
     for (const tree of this.sakura) {
-      if (isRealPicture()) setStreetSpecies(tree, realFloweringKind(momiji, !!course.storySummer));
+      if (isRealPicture()) setStreetSpecies(tree, realFloweringKind(momiji && !course.storySummer, !!course.storySummer));
       else setFloweringCrown(tree, momiji || !!course.storySummer);
     }
     this.mapleLeaves.value = momiji ? 1 : 0;
@@ -1508,15 +1651,32 @@ export class RaceWorld {
       }
     });
     oldMaterials.forEach(material => material.dispose()); this.road.clear();
+    this.port = isRealPicture() && course.key === 1 ? portSkyline(course.poses, course.roadRevision) : null;
+    if (this.port) this.road.add(this.port.mesh);
+    this.wind = isRealPicture() && hasRoadBlossom(course) ? new CherryWind(course) : null;
+    if (this.wind) this.road.add(this.wind.mesh);
     for (const h of this.hazards.values()) {
       this.scene.remove(h);
       // Oil is unique to the track. Prop groups share their cached asset data.
       if (h instanceof THREE.Mesh) { h.geometry.dispose(); (h.material as THREE.Material).dispose(); }
     }
     this.hazards.clear();
+    const route = typeof course.key === 'number' ? `arcade-${course.key}` : (course.key as CompiledStreetTrack).id;
+    // Kyoto's lanterns have the same two batches and light anchors as
+    // the highway lamps. Keep both instance buffers across route changes.
+    if (isRealPicture()) {
+      const fixture = createStreetLamp(route);
+      this.lampMeshes.forEach((mesh, i) => {
+        const part = fixture.children[i] as THREE.Mesh;
+        mesh.geometry = part.geometry;
+        mesh.boundingSphere = null;
+      });
+    }
+    const sections = course.poses.map(p => roadSection(route, p.p, p.width, course.roadRevision));
     // Each ribbon uses shared native endpoints. Solid continuous triangles avoid the cracks of screen-space strips.
-    const ribbon = (left: (p: Pose) => number, right: (p: Pose) => number, up: number, material: THREE.Material, dashed = false) => {
-      const positions: number[] = [], uvs: number[] = [], widths: number[] = [], realRoad = this.roadReal && material === this.roadMaterial;
+    const ribbon = (left: (p: Pose) => number, right: (p: Pose) => number, up: number, material: THREE.Material) => {
+      const positions: number[] = [], uvs: number[] = [], widths: number[] = [], lanes: number[] = [];
+      const realRoad = this.roadReal && material === this.roadMaterial;
       // The asphalt scan covers 3 × 3 metres. Stretching it across 6 × 10
       // metres turns its aggregate and small cracks into oversized road damage.
       // The 3 m asphalt scan is drawn at twice its authored scale: aggregate
@@ -1525,27 +1685,39 @@ export class RaceWorld {
       const along = material === this.roadMaterial ? 6 : 10;
       for (let i = 0; i < course.poses.length - 1; i++) {
         const a = course.poses[i]!, b = course.poses[i + 1]!;
-        if (dashed && Math.floor(a.p / 5) % 2 !== 0) continue;
-        const corners = [point(a, left(a), up), point(a, right(a), up), point(b, right(b), up), point(b, left(b), up)];
-        const tex = [[left(a) / across, a.p / along], [right(a) / across, a.p / along], [right(b) / across, b.p / along], [left(b) / across, b.p / along]];
+        const sameLayout = realRoad && continuousLines(sections[i]!, sections[i + 1]!);
+        const la = left(a), ra = right(a), lb = left(b), rb = right(b);
+        const corners = [point(a, la, up), point(a, ra, up), point(b, rb, up), point(b, lb, up)];
+        const tex = [[la / across, a.p / along], [ra / across, a.p / along], [rb / across, b.p / along], [lb / across, b.p / along]];
         for (const index of [0, 2, 1, 0, 3, 2]) {
           const v = corners[index]!; positions.push(v.x, v.y, v.z); uvs.push(...tex[index]!);
-          if (realRoad) widths.push(index < 2 ? a.width : b.width);
+          if (realRoad) {
+            const section = sections[index < 2 ? i : i + 1]!;
+            widths.push(index < 2 ? ra : rb);
+            // The strip shares an integer lane count. Only the offsets interpolate.
+            lanes.push(sameLayout ? section.lanes : 1, section.edge, section.inner, section.pitch);
+          }
         }
       }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      if (realRoad) g.setAttribute('roadWidth', new THREE.Float32BufferAttribute(widths, 1));
+      if (realRoad) {
+        g.setAttribute('roadWidth', new THREE.Float32BufferAttribute(widths, 1));
+        g.setAttribute('roadLanes', new THREE.Float32BufferAttribute(lanes, 4));
+      }
       g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.computeVertexNormals();
       const mesh = new THREE.Mesh(g, material); mesh.receiveShadow = true; this.road.add(mesh);
+      if (this.realPicture) limitRoadDraw(mesh);
+      if (realRoad) this.tailStreaks.setRoad(mesh);
     };
-    const ground = course.style === 3 ? createUrbanPavingMaterial()
+    const pavedArcade = isRealPicture() && typeof course.key === 'number' && !!course.real && !this.classicCity;
+    const ground = course.style === 3 || pavedArcade ? createUrbanPavingMaterial(pavedArcade ? 6 : 3.15)
       : new THREE.MeshStandardMaterial({ ...scannedSurface('forest_ground_04'), color: '#a9a2a6', normalScale: new THREE.Vector2(0.7, 0.7), roughness: 1 });
     this.groundTextures = ground.userData.urbanPavingTextures ?? [ground.map, ground.normalMap, ground.roughnessMap];
     const shoulder = new THREE.MeshStandardMaterial({ ...scannedSurface('grey_plaster_03'), color: '#999b9e', roughness: 0.96 });
     for (const material of [ground, shoulder]) this.vehicleAmbient.decorate(material);
     if (isRealPicture()) {
       decorateRealCover(shoulder, REAL_COVERS.gutter);
-      if (course.style === 3) decorateRealCover(ground, REAL_COVERS.paving);
+      if (course.style === 3 || pavedArcade) decorateRealCover(ground, REAL_COVERS.paving);
     }
     // Round 23: the ground beyond the kerb and the gutter strip take the bounce light (world-gi.ts).
     decorateWorldGi(ground, { fill: 1.2, shops: 1, floor: .05, key: 'ground-v2' });
@@ -1569,10 +1741,11 @@ export class RaceWorld {
       if (open.some(run => run.district === 'forest') && scene?.terrain === 'slope') {
         // Autumn routes lay leaf drifts over the hillside (terrain.ts), as their repaints carpet every verge; a park beside
         // the road (Wakakusa-yama's summit lawns) grows straw-coloured grass instead.
-        this.slope = createSlopeTerrain(course.poses, [], wooded, !course.storySummer && scene?.trees?.kind === 'momiji' ? 1 : 0, (p, side) => districtAt(p, side) === 'park');
+        const dips = isRealPicture() && route === 'nara-1986' ? [kasugaBasin] : [];
+        this.slope = createSlopeTerrain(course.poses, dips, wooded, !course.storySummer && scene?.trees?.kind === 'momiji' ? 1 : 0, (p, side) => districtAt(p, side) === 'park');
         this.road.add(this.slope.group);
       } else if (open.some(run => run.district === 'forest')) this.road.add(createTerrain(course.poses, 2, (p, side) => districtAt(p, side < 0 ? -1 : 1) !== 'forest',
-        !course.storySummer && scene?.trees?.kind === 'momiji' ? 'autumn' : 'summer'));
+        !course.storySummer && scene?.trees?.kind === 'momiji' ? 'autumn' : 'summer', 'town'));
       this.cityGround = createGroundHeightSampler(urbanGround);
       // The city ground is clipped out of Nara's forest hills. Only vegetation samples those slopes; lots and
       // roadside structures keep the urban sampler, and the park's grazed lawns remain open.
@@ -1592,17 +1765,21 @@ export class RaceWorld {
       // flat strip before the banks rise. The harbour is flat and opens onto
       // the water at its quays; Nikko's gorge cuts across the route.
       // Street routes in a mountain style keep their own districts by sector.
-      const arcade = arcadePeriodScenery(course.style, course.roadRevision);
+      const base = arcadePeriodScenery(course.style, course.roadRevision, course.periodWidths);
+      const arcade = !scene && isRealPicture() ? (course.style === 1 ? illustratedPort(base) : illustratedApproach(base, course.style)) : base;
       const districtAt = scene ? districtsFor(course) : arcade.districtAt;
       const open = periodCityOpenRuns(course, districtAt), crossings = scene ? scene.crossings : arcade.crossings;
       const landmarks = scene ? scene.landmarks : arcade.landmarks, street = scene ? scene.street : arcade.street;
       this.periodDistrictAt = districtAt;
       const quay = (p: number, side: -1 | 1) => open.some(run => run.district === 'quay' && run.side === side && p >= run.start - 4 && p <= run.end + 4);
-      const gorge = (p: number) => crossings.some(c => Math.abs(p - c.p) < (c.half ?? 12) + 3.5);
+      const gorge = (p: number) => acrossGorge(crossings, p);
       // Yamashita Park ends at its sea wall, with the harbour beyond (the street plan's `seaPark`).
       const sea = scene ? undefined : street?.seaPark;
       const seaward = (p: number, side: -1 | 1) => !!sea && sea.side === side && p >= sea.from - 4 && p <= sea.to + 4;
-      const flat = (p: number, side: number) => gorge(p) || seaward(p, side < 0 ? -1 : 1) || ['harbour', 'freight-yard', 'quay'].includes(districtAt(p, side < 0 ? -1 : 1));
+      const flat = (p: number, side: number) => gorge(p) || (street?.nikkoStations && side < 0 && p < 420)
+        || (street?.nikkoStations && p >= 2225 && p <= 2428)
+        || (street?.hakone1986 && yumotoGround(p, side).flat)
+        || seaward(p, side < 0 ? -1 : 1) || ['harbour', 'freight-yard', 'quay'].includes(districtAt(p, side < 0 ? -1 : 1));
       // A real road is cut into its hillside: the land rises on one side and falls to the valley on the other.
       const banks = scene ? null : arcade.bankAt;
       setTerrainRelief(banks);
@@ -1616,17 +1793,21 @@ export class RaceWorld {
       };
       if (scene?.terrain === 'slope') {
         // Stacked hairpins share one hillside; the flat strip and banks would roof over the other legs.
-        const slope = this.slope = createSlopeTerrain(course.poses, crossings.map(c => {
-          const at = poseAt(course, c.p); return { x: at.x, z: at.z, radius: (c.half ?? 12) + 8, depth: 7 };
-        }), undefined, !course.storySummer && scene?.trees?.kind === 'momiji' ? 1 : 0);
+        const slope = this.slope = createSlopeTerrain(course.poses, mountainChannels(course, crossings),
+          undefined, !course.storySummer && scene?.trees?.kind === 'momiji' ? 1 : 0);
         this.road.add(slope.group);
         groundHeightAt = (x, z) => { const at = frame(x, z), h = slope.heightAt(x, z); return !at || gorge(at.p) || !Number.isFinite(h) ? null : h; };
       } else if (course.real) {
         // The real road turns back on itself at its hairpins and passes its own stretches a hillside apart: one ground
         // round all of it, each station's strip and banks blended with its neighbours' (arcade-ground.ts). Each station
         // says where its ground ends (a gorge's bridge, a quay, the sea wall) and whether it stays level.
-        const field = createArcadeGroundField(course.poses, (p, side) => ({ flat: flat(p, side),
-          edge: gorge(p) ? 0 : quay(p, side) ? QUAY.edge - .5 : seaward(p, side) ? sea!.edge - .5 : Infinity }));
+        const rawField = createArcadeGroundField(course.poses, (p, side) => ({ flat: flat(p, side),
+          paved: pavedArcade && pavedFrontage(districtAt(p, side)),
+          edge: gorge(p) ? 0 : street?.hakone1986 ? yumotoGround(p, side).edge
+            : districtAt(p, side) === 'ravine' ? .56 : quay(p, side) ? QUAY.edge - .5 : seaward(p, side) ? sea!.edge - .5 : Infinity }),
+          isRealPicture() && course.key === 0 ? 104 : 0);
+        const field = street?.hakone1986 ? hakoneGround(rawField, course)
+          : street?.nikkoStations ? yasukawaGround(daiyaGround(kanayaGround(rawField, course), course), course, frame) : rawField;
         this.road.add(createArcadeGround(course.poses, field, { strip: ground, bank: terrainGroundMaterial() }));
         const heightAt = (x: number, z: number) => field.heightAt(x, z) ?? NaN;
         // The forests' trees stand on it, clear of the other stretches of road, as on a switchback route's hillside.
@@ -1641,49 +1822,109 @@ export class RaceWorld {
         this.road.add(createTerrain(course.poses, course.style, flat));
       }
       this.periodCity.setCourse(course, { groundHeightAt, districtAt, localsAt: scene ? localsFor(course) : undefined, open, crossings, landmarks, street,
-        distant: scene ? scene.distant : [...ARCADE_DISTANT[course.style] ?? [], ...periodFarLandmarks(course, landmarks)],
+        // The gorge is closed to lots. Its banks still carry the riverside woods.
+        vegetationGroundHeightAt: scene?.terrain === 'slope' ? this.slope?.heightAt : undefined,
+        valley: !scene && (course.style === 0 || course.style === 2),
+        // A painted valley already contains the mountain chain. A second set
+        // of summits would cut across the forests and the winding road lights.
+        distant: scene ? scene.distant : [...(street?.riverside || street?.nikkoStations ? [] : ARCADE_DISTANT[course.style] ?? []), ...periodFarLandmarks(course, landmarks)],
         snow: scene ? scene.snow : !course.storySummer && course.style === 0 ? .9 : 0,
         signs: scene?.signs ? SIGN_REGIONS[scene.signs] : null });
     }
-    ribbon(p => -p.width - 1.65, p => p.width + 1.65, -0.015, shoulder);
-    ribbon(p => -p.width, p => p.width, 0, this.roadMaterial);
+    const bridges = this.periodCity.bridges().filter(site => site.mountainSpans || site.rail === 'concrete' || site.rail === 'giboshi');
+    // The concrete strip shows through as a shallow gutter beside the narrower
+    // asphalt. The white lines and the driveable road keep their own widths.
+    const shoulderEdge = (p: Pose) => p.width + (bridges.length ? mountainDeckSection(bridges, p.p, p.width).kerb - .02 : 1.65);
+    const asphaltEdge = (p: Pose) => bridges.length ? mountainDeckSection(bridges, p.p, p.width).asphalt : p.width;
+    ribbon(p => -shoulderEdge(p), shoulderEdge, -0.015, shoulder);
+    ribbon(p => -asphaltEdge(p), asphaltEdge, 0, this.roadMaterial);
     // The real picture paints its lines into the asphalt itself (real/road.ts). The ribbons' materials are made and
     // registered only here, so a real course leaves none unattached (the teardown finds materials through the road).
     if (!isRealPicture()) {
-      const paint = new THREE.MeshStandardMaterial({ color: '#d7cebe', roughness: 0.89 });
-      const yellow = new THREE.MeshStandardMaterial({ color: '#c2a368', roughness: 0.86 });
-      for (const material of [paint, yellow]) { this.vehicleAmbient.decorate(material); this.streetPools.decorate(material); }
-      for (const side of [-1, 1]) {
-        ribbon(p => side * p.width * 0.945 - 0.055, p => side * p.width * 0.945 + 0.055, 0.012, paint);
-        ribbon(p => side * p.width * 0.48 - 0.045, p => side * p.width * 0.48 + 0.045, 0.013, paint, true);
-        ribbon(() => side * 0.08 - 0.028, () => side * 0.08 + 0.028, 0.014, yellow);
+      const stripes = { white: [] as number[], yellow: [] as number[] };
+      for (let i = 0; i < course.poses.length - 1; i++) {
+        const a = course.poses[i]!, b = course.poses[i + 1]!;
+        paintRoadLines(sections[i]!, sections[i + 1]!, Math.floor((a.p + b.p) / 10) % 2 === 0, (from, to, colour) => {
+          const corners = [point(a, from - .075, .013), point(a, from + .075, .013), point(b, to + .075, .013), point(b, to - .075, .013)];
+          for (const index of [0, 2, 1, 0, 3, 2]) {
+            const v = corners[index]!; stripes[colour].push(v.x, v.y, v.z);
+          }
+        });
+      }
+      for (const colour of ['white', 'yellow'] as const) {
+        if (!stripes[colour].length) continue;
+        const paint = new THREE.MeshStandardMaterial({ color: colour === 'white' ? '#d7cebe' : '#c2a368', roughness: .89 });
+        this.vehicleAmbient.decorate(paint); this.streetPools.decorate(paint);
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(stripes[colour], 3)); g.computeVertexNormals();
+        const mesh = new THREE.Mesh(g, paint); mesh.receiveShadow = true; this.road.add(mesh);
       }
     }
     // The period city builds its own lot edges; its Arcade forests and the
     // classic city keep their boundary walls.
     const districts = this.periodDistrictAt;
+    const zebras = this.periodCity.zebraCrossings();
+    // Leave boarding points open in both kinds of rail. The raised walk
+    // stays at boarding height, unlike the lowered kerb across a driveway.
+    const approaches = this.periodCity.approaches();
+    const stops = isRealPicture() && this.periodCity.active ? courseStops(course) : [];
+    this.approaches = [...approaches, ...stops];
+    const hakone = this.periodCity.hakone1986, nikko = this.periodCity.nikko1986;
+    if (this.realPicture) {
+      this.speakerSites = this.periodCity.speakerSites();
+      this.hallTreeGap = this.periodCity.hallTreeGaps();
+    }
+    this.lampStation = (p, side) => (course.style === 2 && Math.abs(p) < 62 && districts?.(p, side < 0 ? -1 : 1) === 'ravine')
+      || (nikko && daiyaRoadside(p, side) && p < (side > 0 ? 1844 : 1820))
+      || (hakone && side > 0 && p >= 4950 && p < 5145)
+      ? null : fixtureStation(hakone && side > 0 && p === 6006 ? 6011 : p,
+        side, zebras, bridges, approaches, course.circuit ? course.length : 0);
     // The hillside's ground, for the real picture's boundary wall: only the spans it holds up (critique 3's E2).
+    const posts = isRealPicture() && this.periodCity.active ? this.parkedCars.posts : undefined;
+    this.parkedCars.posts.length = 0;
     const infrastructure = createRoadsideInfrastructure(course.poses, course.style === 3, !this.periodCity.active
-      || (course.style !== 3 && !!districts && ((p: number, side: number) => districts(p, side < 0 ? -1 : 1) === 'forest')),
-      this.slope?.heightAt);
+      || (course.style !== 3 && !!districts && ((p: number, side: number) =>
+        districts(p, side < 0 ? -1 : 1) === 'forest' && !(hakone && hakoneRoadside(p, side))
+        && !(nikko && (daiyaRoadside(p, side) || nikkoFrontage(p, side) || isRealPicture() && kiyotakiOpening(p, side))))),
+      this.slope?.heightAt, p => districts?.(p, -1) === 'ravine' || this.lampStation(p, -1) !== p
+        || (hakone && inOhiradaiCurve(p)), bridges, approaches, posts);
+    // The open mountain sky lights the upper lip of the steel and bounces
+    // off the ochre paving. Clear the shared rail tint when leaving the pass.
+    const iroha = isRealPicture() && route === 'irohazaka-1986';
+    this.railBeam.emissive.setHex(iroha ? 0xb4a59a : 0);
+    (this.posts.material as THREE.MeshStandardMaterial).emissive.setHex(iroha ? 0x776c69 : 0);
+    if (iroha) shoulder.emissive.setRGB(.078, .037, .021);
     // Kerbs and sidewalks too: under the low sunrise their rough concrete
     // otherwise scatters one smooth cream glare band along the shoulder,
     // where sunrise-wide's roadside stays diffuse (faint warm speckle).
     infrastructure.traverse(object => {
       if (!(object instanceof THREE.Mesh && object.material instanceof THREE.MeshStandardMaterial)) return;
-      if (object.name === 'Beveled curb and sidewalk') shareSpecularLimits(object.material, this.roadFinish, true);
+      // The indexed utility fittings include the shader-expanded cables.
+      if (this.realPicture) limitRoadDraw(object, !!object.geometry.index);
+      if (object.name === 'Beveled curb and sidewalk') {
+        shareSpecularLimits(object.material, this.roadFinish, true);
+        if (iroha) object.material.emissive.setRGB(.57, .32, .2);
+      }
       if (object.material.userData.worldGi) this.streetPools.decorate(object.material);
     });
     this.road.add(infrastructure);
     if (isRealPicture()) setRealRoadCrossings(this.periodCity.active ? this.periodCity.zebraCrossings() : [], typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id);
     if (isRealPicture()) {
       // Round 27 (ROAD): the period paint and road furniture (real/road-marks.ts, real/road-furniture.ts), once per course.
-      const dressing = scene ?? (typeof course.key === 'number' && this.periodDistrictAt ? arcadePeriodScenery(course.style, course.roadRevision) : undefined);
+      const dressing = scene ?? (typeof course.key === 'number' && this.periodDistrictAt ? arcadePeriodScenery(course.style, course.roadRevision, course.periodWidths) : undefined);
       const plan = setRealRoadMarks({ course, districtAt: this.periodDistrictAt, crossings: this.periodCity.active ? this.periodCity.zebraCrossings() : [],
-        bridges: dressing?.crossings ?? [], cityMirrors: p => !!dressing?.street?.litter?.some(([a, b]) => p >= a && p < b) });
-      const furniture = buildRealRoadFurniture(plan, course); if (furniture) this.road.add(furniture);
+        customFurniture: (p, side) => !!approachAt(stops, p, side, .3)
+          || (hakone && hakoneFurniture(p)) || (nikko && p >= 1730 && p < 1800),
+        bridges: dressing?.crossings ?? [], markers: this.periodCity.active ? dressing?.street?.markers : undefined,
+        cityMirrors: p => !!dressing?.street?.litter?.some(([a, b]) => p >= a && p < b) },
+        route === 'tokyo-1986' ? THREE.MathUtils.radToDeg(SUNRISE_AZIMUTH)
+          : route === 'nara-1986' || route === 'irohazaka-1986' ? scene?.mood.sun : undefined,
+        course.key === 2 ? this.periodCity.avenueTrees() : undefined,
+        course.key === 2 ? this.periodCity.avenueFronts : undefined);
+      const furniture = buildRealRoadFurniture(plan, course);
+      if (furniture) { limitRoadDraw(furniture); this.road.add(furniture); }
     }
-    this.giLampHeads = this.periodCity.active ? courseGiLampHeads(course, p => poseAt(course, p)) : [];
+    this.giLampHeads = this.periodCity.active ? courseGiLampHeads(course, p => poseAt(course, p), this.lampStation, posts) : [];
     // Round 25 (forest-mass.ts): the wooded stretches' massed forest, on the ground the trees already stand on.
     const slope = this.slope, wooded = districts;
     // The Arcade passes only: the street routes plant their own verges (period-city flora), which low-poly crowns crowded,
@@ -1693,17 +1934,32 @@ export class RaceWorld {
     const realMomiji = isRealPicture() && (course.style === 3 || course.style === 2) && sceneFor(course)?.trees?.kind === 'momiji';
     this.forestMass.setCourse(this.periodCity.active && (course.style !== 2 && course.style !== 3 && !sceneFor(course) || realMomiji) && slope && wooded ? { length: course.length, circuit: course.circuit,
       from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), groundAt: slope.heightAt,
-      clear: (x, z, radius, p, road) => slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),
+      clear: (x, z, radius, p, road) => stopPlantingClear(stops, x, z, radius)
+        && !(realMomiji && route === 'nara-1986' && kasugaGlade(x, z))
+        && slope.clearOfOtherLegs(x, z, p, road) && this.periodCity.plantingClear(x, z, radius),
       wooded: (p, side) => wooded(p, side) === 'forest', lamps: this.giLampHeads,
+      stand: realMomiji && route === 'irohazaka-1986' ? irohazakaStand : undefined,
       season: this.momiji && !course.storySummer ? 'autumn' : 'summer', ...(realMomiji ? course.style === 2 ? { verge: false, density: .35, sugi: .5 } : { verge: false, density: .5 } : {}) } : null);
     this.groundCover.setCourse(isRealPicture() && this.periodCity.active && districts ? { length: course.length, circuit: course.circuit,
       from: course.poses[0]!.p, to: course.poses.at(-1)!.p, pose: p => poseAt(course, p), season: this.momiji && !course.storySummer ? 'autumn' : 'summer',
       groundAt: (x, z) => { const h = slope?.heightAt(x, z); return h !== undefined && Number.isFinite(h) ? h : this.cityGround?.(x, z) ?? null; },
-      clear: (x, z, radius, p) => this.periodCity.plantingClear(x, z, radius) && (!slope || slope.clearOfOtherLegs(x, z, p, GROUND_FROM)),
-      cover: (p, side) => { const d = districts(p, side); return d === 'forest' ? 'wood' : ['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'].includes(d) ? 'open' : null; },
+      clear: (x, z, radius, p) => stopPlantingClear(stops, x, z, radius)
+        && this.periodCity.plantingClear(x, z, radius) && (!slope || slope.clearOfOtherLegs(x, z, p, GROUND_FROM)),
+      cover: (p, side) => {
+        // The stone cap beside Shinkyō, the walking route and the
+        // station-side approach have planting beds of their own.
+        if (nikko && (daiyaRoadside(p, side) && p < (side > 0 ? 1844 : 1806) || nikkoFrontage(p, side))) return null;
+        if (route === 'nara-1986' && side === 1 && p >= 3731 && p < 3746) return 'open';
+        const d = districts(p, side);
+        return d === 'forest' ? 'wood' : ['rural', 'park', 'moat', 'shrine', 'temple', 'pond', 'nikko'].includes(d) ? 'open' : null;
+      },
+      walkwayAt: bridges.length ? p => !deckOrTaper(bridges, p) : undefined,
+      canopy: scene?.street?.mountainWoods === 'irohazaka' ? irohazakaCanopy : undefined,
       litter: scene?.street?.litter, oneWay: realRoadOneWay(typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id) } : null);
     if (isRealPicture()) decorateRealFarAutumn(this.scene, this.momiji && !course.storySummer ? 1 : 0);
-    if (isRealPicture()) this.pondEdges.plant(this.scene, this.periodCity.group, this.periodCity.active ? this.periodCity.water : undefined, this.momiji && !course.storySummer, pondShore(course.poses, this.periodDistrictAt, scene?.street?.canals));
+    if (isRealPicture()) this.pondEdges.plant(this.scene, this.periodCity.group, this.periodCity.active ? this.periodCity.water : undefined,
+      this.momiji && !course.storySummer, pondShore(course.poses, this.periodDistrictAt, scene?.street?.canals),
+      (x, z, radius) => roadPlantingClear(course, x, z, radius));
   }
 
   private prepareCityBlocks(): void {
@@ -1731,11 +1987,12 @@ export class RaceWorld {
     // Keep shared stations fixed in the world. Only instances that have left
     // the visible window are reassigned to newly arriving stations.
     const populate = (groups: THREE.Group[], spacing: number, behind: number, phase: number,
-      update: (group: THREE.Group, station: number, p: number, side: number) => void) => {
+      update: (group: THREE.Group, station: number, p: number, side: number) => void,
+      avenue?: ReturnType<typeof avenueSpacing>) => {
       const stationCount = Math.max(1, Math.ceil(course.length / spacing));
       const step = course.circuit ? course.length / stationCount : spacing;
       const position = course.circuit ? modulo(progress, course.length) : progress;
-      const start = Math.floor((position - behind) / step);
+      const start = Math.floor((avenue ? avenue.grid(position - behind) : position - behind) / step);
       for (let sideIndex = 0; sideIndex < 2; sideIndex++) {
         const pool = groups.filter((_, i) => i % 2 === sideIndex);
         const count = course.circuit ? Math.min(pool.length, stationCount) : pool.length;
@@ -1755,10 +2012,23 @@ export class RaceWorld {
           if (existing && !refresh && groups !== this.trees) continue;
           const group = existing ?? available.pop()!;
           group.userData.raceSceneryStation = station;
-          update(group, station, station * step + (sideIndex ? phase : 0), sideIndex ? 1 : -1);
+          const offset = station * step + (sideIndex ? phase : 0);
+          const p = avenue ? avenue.road(offset) : offset;
+          update(group, avenue ? avenue.seed(station, p) : station, p, sideIndex ? 1 : -1);
         }
       }
     };
+    const periodCity = this.periodCity.active;
+    const crossings = this.periodCity.zebraCrossings(), lap = course.circuit ? course.length : 0;
+    const nikko = this.periodCity.nikko1986;
+    const kasuga = isRealPicture() && typeof course.key !== 'number' && (course.key as CompiledStreetTrack).id === 'nara-1986';
+    // The close, individually placed maples may overhang a bus stop. Keep
+    // their trunks and root flares off the paving, as for the massed forest.
+    const stops = periodCity && isRealPicture() ? courseStops(course) : [];
+    const clear = (x: number, z: number, radius: number) => periodCity
+      ? !(kasuga && kasugaGlade(x, z)) && !(nikko && inKanaya(course, x, z))
+        && stopPlantingClear(stops, x, z, Math.min(radius, .68)) && this.periodCity.plantingClear(x, z, radius)
+      : roadPlantingClear(course, x, z, radius);
     const layout = this.streetscape!, window = selectStreetscape(layout, progress);
     const assign = (pool: THREE.Group[], placements: readonly StreetscapePlacement[], variants: number) => {
       const available = new Set(pool), retained = new Map(pool.map(group => [group.userData.raceSceneryStation, group]));
@@ -1772,47 +2042,109 @@ export class RaceWorld {
         group.userData.streetscapeBlock = placement.block;
         place(group, placement.p, placement.side, placement.clearance, placement.kind !== 'tree');
         group.scale.fromArray(placement.scale); group.rotation.y += placement.yaw;
+        if (placement.kind === 'tree') group.visible = group.visible && clear(group.position.x, group.position.z, group.scale.x);
       }
     };
-    const periodCity = this.periodCity.active;
+    const route = typeof course.key === 'number' ? `arcade-${course.key}` : (course.key as CompiledStreetTrack).id;
+    const shifted = (p: number, shift: number) => course.circuit ? modulo(p + shift, course.length) : p + shift;
+    const authored = (p: number) => course.roadRevision === SHINKO_1986 ? originalHarborStation(p) : p;
+    const gion = isRealPicture() && sceneFor(course)?.signs === 'kyoto';
+    // Shijō has its own staggered row below the galleries. A second
+    // avenue of keyaki here would grow through the projecting inn signs.
+    const shijo = (p: number) => gion && p >= 3160 && p < 3510;
+    const tokyoGardens = isRealPicture() && route === 'tokyo-1986';
+    const irohaSites = isRealPicture() && route === 'irohazaka-1986';
+    const aizuGardens = isRealPicture() && route === 'aizu-wakamatsu-1986';
+    const clearing = (p: number, side: number, far = false) => (irohaSites && irohaOpening(p, side))
+      || (nikko && isRealPicture() && !far && kiyotakiOpening(p, side))
+      || (kasuga && naraOpening(p, side, far)) || (aizuGardens && aizuOpening(p, side, far)) || (gion && kyotoOpening(p, side, far));
+    const forecourt = (p: number, side: number) => (nikko && (daiyaRoadside(p, side) || nikkoFrontage(p, side)))
+      || clearing(p, side)
+      || (tokyoGardens && side < 0 && (hibiyaEntrance(p) || Math.abs(p - TOKYO_1986_STREET.torii!) < 16))
+      || !!approachAt(this.approaches, p, side, 2.5);
+    const avenue = avenueSpacing(route, course.roadRevision === SHINKO_1986 ? shinkoStation(2190) : 2190);
     assign(this.buildings, periodCity ? [] : window.buildings, 4);
     assign(this.apartments, periodCity ? [] : window.apartments, 2);
+    const beds: KerbBed[] = [];
     if (!periodCity) assign(this.trees, window.trees, 1);
-    // Ginkgo-style rows along the period city's set-back avenues and the
-    // Arcade passes: never in Kanda's tight frontage, on the moat curb (which
-    // plants its own) or along the harbour.
+    // Preserve the alignment of planted avenues, with individual gaps and growth.
     else populate(this.trees, 15, 60, 7.5, (tree, station, p, side) => {
+      const site = plantingSite(station, side, 'avenue');
+      const park = avenue?.kerb(p, site.shift, STREET_LAMP.spacing);
+      p = park?.p ?? shifted(p, site.shift * 1.2);
       const district = this.periodDistrictAt?.(p, side as -1 | 1);
-      // Kanda's pavements keep a row of young street trees at the kerb (the
-      // user's rain-night target), clear of the shopping-street lamps every 16 m.
+      const kind = avenueTree(route, authored(p), district, site.gap);
+      if (!kind || shijo(p) || forecourt(p, side) || course.style === 2 || this.hallTreeGap?.(p, side)) { tree.visible = false; return; }
+      // Keep the planters square to the kerb and clear of the shopping-street lamps.
       const kerb = district === 'kanda' || (isRealPicture() && realKerbRow(typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id, district));
-      place(tree, p, side, kerb ? 1.15 : 2.55, false);
-      if (isRealPicture()) setStreetSpecies(tree, kerb ? 'keyaki' : 'ginkgo', kerb ? -station * 2.39996 : null);
-      tree.scale.setScalar((kerb ? .66 : .62) + modulo(station * 5, 3) * .05);
-      tree.rotation.y += station * 2.39996;
-      tree.visible = tree.visible && course.style !== 2 && !['moat', 'harbour', 'freight-yard', 'quay'].includes(district ?? 'kanda')
-        && (!kerb || modulo(p, 16) > 3 && modulo(p, 16) < 13)
-        && this.periodCity.plantingClear(tree.position.x, tree.position.z, kerb ? .9 : 2.1);
-    });
-    // The Arcade forests keep their banks of trees, but none on the harbour.
-    const wooded = (p: number, side: number) => !periodCity || !['harbour', 'freight-yard', 'quay'].includes(this.periodDistrictAt?.(p, side as -1 | 1) ?? 'forest');
-    // Cherries line Nikko's Sakura Pass and Chidorigafuchi's moat (left) curb.
+      place(tree, p, side, park?.clearance ?? (kerb ? 1.15 : 2.55 + .35 * site.depth), false);
+      tree.scale.setScalar((kerb ? .61 : .59) + site.growth * .2);
+      // Pollard the street trees below the projecting trade signs at Kanda.
+      if (isRealPicture() && route === 'tokyo-1986' && district === 'kanda') {
+        tree.scale.multiplyScalar(side > 0 && p > 6640 && p < 6710 ? .51 : .76);
+      }
+      tree.rotation.y += site.yaw;
+      if (isRealPicture()) {
+        if (kerb) tree.visible = tree.visible && setKerbTree(tree, kind, site.yaw, p, crossings, clear, lap);
+        else setStreetSpecies(tree, kind);
+      } else if (kerb && !kerbCrossingClear(crossings, p, .9, lap)) tree.visible = false;
+      tree.visible = tree.visible && (!kerb || modulo(p, 16) > 3 && modulo(p, 16) < 13)
+        && clear(tree.position.x, tree.position.z, park?.radius ?? (kerb ? .9 : 2.1));
+      if (tree.visible && kerb && isRealPicture()) beds.push(kerbBedFootprint(tree, site.yaw));
+    }, avenue);
+    this.periodCity.setKerbBeds(beds);
+    // Keep water, the freight yards and Wakakusa's grazed summit clear.
+    const wooded = (p: number, side: number) => !periodCity
+      || woodlandDensity(route, authored(p), this.periodDistrictAt?.(p, side as -1 | 1), false, side) > 0;
+    // Wild cherries around Nikkō, and the planted walk on Chidorigafuchi's left curb.
     const flowering = sceneFor(course)?.trees;
     // On the real Nikkō road they stand only where its street plan says (none along the main street).
-    const groves = sceneFor(course) ? undefined : ARCADE_1986_STREET[course.style]?.blossom;
+    const groves = nikko ? MOUNTAIN_BLOSSOM : sceneFor(course) ? undefined : ARCADE_1986_STREET[course.style]?.blossom;
     const blossoming = (p: number, side: number) => periodCity && (!sceneFor(course) && course.style === 2
-      ? wooded(p, side) && (!groves || groves.some(([from, to]) => p >= from && p < to))
+      ? !(nikko && daiyaRoadside(p, side)) && wooded(p, side) && (!groves || groves.some(([from, to]) => p >= from && p < to))
       : !!flowering && (side > 0 || flowering.bothSides) && !!this.sakuraRange && p >= this.sakuraRange[0] && p <= this.sakuraRange[1]
         && (!flowering.bothSides || wooded(p, side)));
-    // Autumn maples (refine round 4): every repaint of the momiji routes lines both sides with a continuous wall of
-    // crowns, so they stand 8 m apart (cherries 12 m), every other one in a second row 6-9 m out, so the crowns overlap
-    // in depth rather than standing in one line; few are kept behind the chase camera, so the window reaches ahead.
-    const momiji = flowering?.kind === 'momiji';
-    populate(this.sakura, momiji ? 8 : 12, momiji ? 16 : 50, momiji ? 4 : 6, (tree, station, p, side) => {
-      place(tree, p, side, momiji && modulo(station, 2) === 1 ? 6 + modulo(station * 3, 4) : course.style === 3 ? 2.9 : 3.1, false);
-      tree.scale.setScalar(1.15 + modulo(station * 7, 4) * .08);
-      tree.rotation.y += station * 2.39996;
-      tree.visible = tree.visible && blossoming(p, side) && this.periodCity.plantingClear(tree.position.x, tree.position.z, 2.2)
+    // Chiyoda's 1979 Chidorigafuchi walk has roughly 100 cherries over 700 m.
+    // In the hills the flowering trees occur in loose groups at varied depths.
+    const momiji = flowering?.kind === 'momiji', walk = route === 'tokyo-1986';
+    const spacing = walk ? 7 : momiji ? 8 : 12;
+    populate(this.sakura, spacing, momiji || walk ? 16 : 50, spacing / 2, (tree, station, p, side) => {
+      const site = plantingSite(station, side, 'flowering');
+      p = shifted(p, site.shift * (walk ? .8 : 1.9));
+      const district = this.periodDistrictAt?.(p, side as -1 | 1);
+      // Smaller, staggered maples at the shop doors leave a view of the dining galleries.
+      const kerb = shijo(p) && modulo(station, 5) === (side > 0 ? 1 : 4);
+      if (kerb && !kerbCrossingClear(crossings, p, .85, lap)) { tree.visible = false; return; }
+      if (clearing(p, side)) { tree.visible = false; return; }
+      if (!kerb && (!blossoming(p, side) || site.gap >= floweringDensity(route, district))) { tree.visible = false; return; }
+      const iroha = irohaSites && !course.storySummer;
+      if (iroha) setStreetSpecies(tree, autumnCrown(irohazakaVerge(p, side), site.species, true));
+      // In the spring illustration the wild cherries grow behind the planted double row.
+      const behindWalk = isRealPicture() && course.key === 2 && !nikko && !course.storySummer;
+      const verge = iroha && irohazakaCanopy(p) > 0;
+      const offset = kerb ? 1.3 : walk ? 2.85 + site.depth * .45 : verge ? 3.1 + site.depth ** 2 * 3.6 : (behindWalk ? 7 : 2.9) + site.depth ** 2 * 6;
+      place(tree, p, side, offset, false);
+      if (district === 'forest') {
+        if (this.slope) tree.position.y = this.slope.heightAt(tree.position.x, tree.position.z);
+        else tree.position.y += terrainHeightAt(offset, p, side);
+      }
+      tree.scale.setScalar(kerb ? .43 + site.growth * .15 : 1.04 + site.growth * .36);
+      if (walk && isRealPicture()) {
+        // Use every second bay for the larger spreading crowns. Keep
+        // their lower boughs above the pedestrians and the water in view.
+        if (station % 2 !== 0) { tree.visible = false; return; }
+        tree.scale.setScalar(1.21 + .19 * site.growth);
+        tree.position.y -= .09;
+      }
+      if (verge) {
+        // Young broad crowns below the lamps alternate with taller,
+        // narrower ones. Keep the fork clear of the road edge.
+        const spread = .82 + .26 * site.depth;
+        tree.scale.set(spread, .97 + .35 * site.growth, spread);
+        tree.scale.multiplyScalar(1 - .19 * irohazakaVista(p));
+      }
+      tree.rotation.y += site.yaw;
+      tree.visible = tree.visible && Number.isFinite(tree.position.y) && clear(tree.position.x, tree.position.z, kerb ? .85 : 2.2)
         && (!this.slope || this.slope.clearOfOtherLegs(tree.position.x, tree.position.z, p, 2.5));
     });
     if (this.cityLayout && this.cityBatch) {
@@ -1824,70 +2156,82 @@ export class RaceWorld {
         && cityBlocksPlantingClear(this.cityLayout, tree.position.x, tree.position.z, 5.1 * tree.scale.x)
         && (!this.cityPlotLayout || cityPlotsPlantingClear(this.cityPlotLayout, tree.position.x, tree.position.z, 5.1 * tree.scale.x));
     }
-    // The period city plants only its palace side: pines along the moat curb,
-    // woods over the far stone wall, the park lawns and the shrine precinct.
-    const periodTree = (tree: THREE.Group, station: number, p: number, side: number, far: boolean) => {
-      const open = this.periodCity.openAt(p, side as -1 | 1), variant = modulo(station * 7 + (side > 0 ? 3 : 0), 11);
-      if (!open) { tree.visible = false; return; }
-      let offset = (far ? 26 : 8) + variant % 4 * (far ? 9 : 5), lift = 0;
-      // Chidorigafuchi's curb is planted with the cherries instead.
-      if (!far && open.district === 'moat' && this.sakuraRange && p >= this.sakuraRange[0] && p <= this.sakuraRange[1]) { tree.visible = false; return; }
-      if (open.district === 'moat') {
-        offset = far ? MOAT.water + moatWidth(p) + MOAT.batter + 5 + variant % 4 * 4.5 : 2.75 + variant % 2 * .35;
-        lift = far ? MOAT.top : 0;
-      } else if (open.district === 'forest' && !this.slope) lift = terrainHeightAt(offset, p, side);
-      place(tree, p, side, offset, false);
-      tree.position.y += lift;
-      if (open.district === 'forest' && this.slope) {
-        tree.position.y = this.slope.heightAt(tree.position.x, tree.position.z);
-        if (!Number.isFinite(tree.position.y) || !this.slope.clearOfOtherLegs(tree.position.x, tree.position.z, p, 3)) { tree.visible = false; return; }
+    // The same stand continues up the slope. The two pools scatter independently
+    // across it, retaining a species mix specific to that part of the road.
+    const plantWoods = (tree: THREE.Group, station: number, p: number, side: number, far: boolean) => {
+      const site = plantingSite(station, side, far ? 'ridge' : 'wood');
+      if (periodCity) p = shifted(p, site.shift * (far ? 3 : 1.9));
+      const district = this.periodDistrictAt?.(p, side as -1 | 1);
+      if (periodCity && (site.gap >= woodlandDensity(route, authored(p), district, far, side)
+        || (far ? clearing(p, side, true) : forecourt(p, side)))) {
+        tree.visible = false; return;
       }
-      tree.scale.setScalar((far ? 1.25 : .9) + variant % 3 * .18);
-      if (isRealPicture() && !far && open.district === 'moat') setRealMoatCurbTree(tree, variant, this.momiji && !course.storySummer);
-      tree.rotation.y += station * 2.39996;
-      tree.visible = tree.visible && (far || open.district !== 'moat' || variant % 3 !== 1)
-        && this.periodCity.plantingClear(tree.position.x, tree.position.z, 3);
-    };
-    populate(this.forest, 8, 65, 4, (tree, station, p, side) => {
-      if (isRealPicture()) setStreetSpecies(tree, realForestKind(station, side, this.momiji && !course.storySummer));
-      if (periodCity && course.style === 3) { periodTree(tree, station, p, side, false); return; }
-      const variant = modulo(station * 13 + (side > 0 ? 1 : 0), 7);
-      const offset = 19 + variant % 3 * 8;
+      const autumn = this.momiji && !course.storySummer;
+      if (isRealPicture()) setStreetSpecies(tree, periodCity
+        ? woodlandTree(route, authored(p), side, district, far, autumn, site.species)
+        : realForestKind(station + (far ? 5000 : 0), side, autumn));
+      if (periodCity && course.style === 3) {
+        const open = this.periodCity.openAt(p, side as -1 | 1), variant = Math.floor(site.growth * 11);
+        if (!open) { tree.visible = false; return; }
+        let offset = far ? 26 + site.depth * 27 : 8 + site.depth * 15, lift = 0;
+        if (open.district === 'moat') {
+          // Chidorigafuchi's curb is planted with the cherries instead.
+          if (!far && this.sakuraRange && p >= this.sakuraRange[0] && p <= this.sakuraRange[1]) { tree.visible = false; return; }
+          offset = far ? MOAT.water + moatWidth(p) + MOAT.batter + 5 + site.depth * 13.5 : 2.75 + site.depth * .35;
+          lift = far ? MOAT.top : 0;
+        } else if (open.district === 'forest' && !this.slope) lift = terrainHeightAt(offset, p, side);
+        place(tree, p, side, offset, false);
+        tree.position.y += lift;
+        if (open.district === 'forest' && this.slope) {
+          tree.position.y = this.slope.heightAt(tree.position.x, tree.position.z);
+          if (!Number.isFinite(tree.position.y) || !this.slope.clearOfOtherLegs(tree.position.x, tree.position.z, p, 3)) { tree.visible = false; return; }
+        }
+        tree.scale.setScalar((far ? 1.18 : .85) + site.growth * .53);
+        if (isRealPicture() && !far && open.district === 'moat') setRealMoatCurbTree(tree, variant, this.momiji && !course.storySummer);
+        if (isRealPicture() && route === 'tokyo-1986' && !far && open.district === 'moat') {
+          // Leave the stone wall and its reflection visible between the
+          // pines. Keep the older, taller trees on the palace bank.
+          if (station % 2 === 0) { tree.visible = false; return; }
+          tree.scale.multiplyScalar(.64 + site.growth * .1);
+          tree.position.y -= .12;
+        }
+        // Young maples on the narrow grass strip at Tsuruga-jō. Set the
+        // root flares into the verge and keep the parapet visible between them.
+        if (isRealPicture() && route === 'aizu-wakamatsu-1986' && open.district === 'moat') {
+          if (!far) {
+            // An opening in every three planting bays gives a
+            // clear view over the railing to the stonework and lanterns.
+            if (station % 3 === 1) { tree.visible = false; return; }
+            tree.scale.multiplyScalar(.43 + site.growth * .07);
+          }
+          tree.position.y -= .14;
+        }
+        tree.rotation.y += site.yaw;
+        const radius = !far && open.district === 'moat' ? 1.4 : 3;
+        tree.visible = tree.visible && clear(tree.position.x, tree.position.z, radius);
+        return;
+      }
+      const offset = far ? 54 + site.depth * 38 : 19 + site.depth * 16;
       place(tree, p, side, offset, false);
-      tree.scale.setScalar(1.35 + variant % 3 * 0.22);
-      tree.rotation.y += station * 2.39996;
-      if (course.style === 3) { tree.scale.multiplyScalar(0.75); tree.visible = tree.visible && variant < 2; }
-      else if (this.slope) {
+      tree.scale.setScalar((far ? 1.4 : 1.29) + site.growth * (far ? .66 : .54));
+      if (route === 'irohazaka-1986' && !course.storySummer && isRealPicture()) tree.scale.multiplyScalar(1 - .5 * irohazakaVista(p));
+      tree.rotation.y += site.yaw;
+      if (course.style === 3) {
+        tree.scale.multiplyScalar(.75);
+        tree.visible = tree.visible && !far && site.gap < .29;
+      } else if (this.slope) {
         tree.position.y = this.slope.heightAt(tree.position.x, tree.position.z);
         tree.visible = tree.visible && Number.isFinite(tree.position.y) && this.slope.clearOfOtherLegs(tree.position.x, tree.position.z, p, 3);
-      } else {
-        tree.position.y += terrainHeightAt(offset, p, side);
-      }
-      tree.visible = tree.visible && streetscapePlantingClear(layout, p, side as -1 | 1, offset, 5.1 * tree.scale.x);
+      } else tree.position.y += terrainHeightAt(offset, p, side);
+      tree.visible = tree.visible && clear(tree.position.x, tree.position.z, 3.6 * tree.scale.x)
+        && streetscapePlantingClear(layout, p, side as -1 | 1, offset, 5.1 * tree.scale.x);
       if (this.cityLayout) tree.visible = tree.visible
         && cityBlocksPlantingClear(this.cityLayout, tree.position.x, tree.position.z, 5.1 * tree.scale.x);
       if (this.cityPlotLayout) tree.visible = tree.visible
         && cityPlotsPlantingClear(this.cityPlotLayout, tree.position.x, tree.position.z, 5.1 * tree.scale.x);
-      if (periodCity) tree.visible = tree.visible && wooded(p, side) && this.periodCity.plantingClear(tree.position.x, tree.position.z, 3.6 * tree.scale.x);
-    });
-    // Continue the vegetation up the banks instead of ending every tree at the
-    // same shallow roadside strip and exposing an empty hill behind it.
-    populate(this.woodland, 12, 70, 6, (tree, station, p, side) => {
-      if (isRealPicture()) setStreetSpecies(tree, realForestKind(station + 5000, side, this.momiji && !course.storySummer));
-      if (periodCity && course.style === 3) { periodTree(tree, station, p, side, true); return; }
-      const variant = modulo(station * 19 + (side > 0 ? 3 : 0), 11);
-      const offset = 54 + variant % 3 * 19;
-      place(tree, p, side, offset, false);
-      tree.scale.setScalar(1.4 + variant % 4 * 0.22);
-      tree.rotation.y += station * 2.39996 + 0.9;
-      if (this.slope) {
-        tree.position.y = this.slope.heightAt(tree.position.x, tree.position.z);
-        tree.visible = tree.visible && Number.isFinite(tree.position.y) && this.slope.clearOfOtherLegs(tree.position.x, tree.position.z, p, 3);
-      } else tree.position.y += terrainHeightAt(offset, p, side);
-      tree.visible = tree.visible && course.style !== 3 && wooded(p, side)
-        && this.periodCity.plantingClear(tree.position.x, tree.position.z, 3.6 * tree.scale.x);
-      tree.visible = tree.visible && streetscapePlantingClear(layout, p, side as -1 | 1, offset, 5.1 * tree.scale.x);
-    });
+    };
+    populate(this.forest, 8, 65, 4, (tree, station, p, side) => plantWoods(tree, station, p, side, false));
+    populate(this.woodland, 12, 70, 6, (tree, station, p, side) => plantWoods(tree, station, p, side, true));
     const patchSpacing = 24, patchCount = Math.max(1, Math.ceil(course.length / patchSpacing));
     const patchStep = course.circuit ? course.length / patchCount : patchSpacing;
     const patchStart = Math.floor((progress - 48) / patchStep);
@@ -1898,14 +2242,14 @@ export class RaceWorld {
       for (let i = 0; i < 15; i++) for (const side of [-1, 1]) {
         const station = course.circuit ? modulo(patchStart + i, patchCount) : patchStart + i, p = station * patchStep;
         if (!course.circuit && (p < course.poses[0]!.p || p > course.poses.at(-1)!.p)) continue;
+        if (nikko && (daiyaRoadside(p, side) || nikkoFrontage(p, side))) continue;
         if (course.style === 3 && modulo(station, 3) !== 0) continue;
-        const at = poseAt(course, p), offset = course.style === 3 ? 18 : 31;
+        const at = poseAt(course, p), offset = course.style === 3 ? 18 : 31, width = course.style === 3 ? 5 : 16;
         if (!streetscapePlantingClear(layout, p, side as -1 | 1, offset, course.style === 3 ? 5 : 11)) continue;
         const center = point(at, side * (at.width + offset));
         if (this.cityLayout && !cityBlocksPlantingClear(this.cityLayout, center.x, center.z, 5)) continue;
-        if (this.cityPlotLayout && !cityPlotsPlantingClear(this.cityPlotLayout, center.x, center.z, Math.hypot(2.5, patchStep / 2))) continue;
-        if (!this.periodCity.plantingClear(center.x, center.z, Math.hypot(2.5, patchStep / 2)) || !wooded(p, side)
-          || this.periodCity.openAt(p, side as -1 | 1)?.district === 'moat') continue;
+        if (this.cityPlotLayout && !cityPlotsPlantingClear(this.cityPlotLayout, center.x, center.z, Math.hypot(width, patchStep) / 2)) continue;
+        if (!wooded(p, side) || this.periodCity.openAt(p, side as -1 | 1)?.district === 'moat') continue;
         const bankHeight = (distance: number, stationP: number) => {
           return course.style === 3 ? 0 : terrainHeightAt(distance, stationP, side);
         };
@@ -1917,11 +2261,13 @@ export class RaceWorld {
         const seed = station * 31 + side * 197;
         const heights = this.plantHeights.get(seed) ?? [];
         nextHeights.set(seed, heights);
-        patches.push({ seed, x: center.x, y: center.y, z: center.z,
-          heading: at.heading, width: course.style === 3 ? 5 : 16, depth: patchStep,
+        const c = Math.cos(at.heading), s = Math.sin(at.heading);
+        patches.push({ seed, placementKey: heights, x: center.x, y: center.y, z: center.z, clear,
+          heading: at.heading, width, depth: patchStep,
           density: course.style === 3 ? 0.45 : 0.85, detail: 'far', castShadow: i < 5,
           heightAt: retainedPlantHeights(heights, slope ? (x, z) => {
-            const there = point(poseAt(course, p + z), side * (at.width + offset + side * x)), h = slope.heightAt(there.x, there.z);
+            // A patch is a rigid rectangle, even inside a hairpin. Sample its actual roots.
+            const h = slope.heightAt(center.x + c * x + s * z, center.z - s * x + c * z);
             return Number.isFinite(h) ? h - center.y : 0;
           } : (x, z) => bankHeight(offset + side * x, p + z) - bankHeight(offset, p) + poseAt(course, p + z).y - at.y) });
       }
@@ -1929,42 +2275,74 @@ export class RaceWorld {
       this.plantHeights = nextHeights;
       this.understoryStart = patchStart;
     }
-    populate(this.lamps, STREET_LAMP.spacing, 50, 0, (lamp, _station, p, side) => place(lamp, p, side, STREET_LAMP.clearance));
+    populate(this.lamps, STREET_LAMP.spacing, 50, 0, (lamp, index, p, side) => {
+      const station = this.lampStation(p, side);
+      // A retained lamp skips this callback until its station changes.
+      lamp.userData.speaker = station === p && index > 0 && this.speakerSites.has(side * index);
+      if (station === null) lamp.visible = false;
+      else place(lamp, station, side, STREET_LAMP.clearance);
+    });
     this.closestLamps.length = 0;
+    const speakers = this.speakers;
+    if (speakers) speakers.count = 0;
     for (const lamp of this.lamps) {
       if (!lamp.visible) continue;
       lamp.updateWorldMatrix(true, false);
       lamp.head.set(0, STREET_LAMP.headHeight, -STREET_LAMP.arm).applyMatrix4(lamp.matrixWorld);
       lamp.lens.copy(LAMP_LENS.position).applyMatrix4(lamp.matrixWorld);
       for (const mesh of this.lampMeshes) mesh.setMatrixAt(this.closestLamps.length, lamp.matrix);
+      if (speakers && lamp.userData.speaker) speakers.setMatrixAt(speakers.count++, lamp.matrix);
       this.closestLamps.push(lamp);
     }
+    if (speakers && speakers.count) speakers.instanceMatrix.needsUpdate = true;
     for (const mesh of this.lampMeshes) {
       mesh.count = this.closestLamps.length; mesh.visible = mesh.count > 0;
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
     }
-    let index = 0;
-    const railCount = Math.max(1, Math.ceil(course.length / 5));
+    this.posts.count = this.rails.count = 0;
+    const banners = this.clubBanners;
+    if (banners) banners.count = 0;
+    const railCount = railStationCount(course.length);
     const railStep = course.circuit ? course.length / railCount : 5;
     const railProgress = course.circuit ? modulo(progress, course.length) : progress;
     const railStart = Math.floor((railProgress - 70) / railStep);
+    const decks = periodCity ? this.periodCity.bridges() : undefined;
     const pipes = this.realPedestrianRails();
     pipes?.begin(course, Math.floor(railStart / 20));
-    for (let station = railStart; station < railStart + 98; station++) for (const side of [-1, 1]) {
-      const p = (course.circuit ? modulo(station, railCount) : station) * railStep;
-      if (!course.circuit && (p < course.poses[0]!.p || p + railStep > course.poses.at(-1)!.p)) continue;
-      const a = poseAt(course, p), b = poseAt(course, p + railStep);
-      if (pipes && pedestrianRail(this.periodDistrictAt?.(p, side as -1 | 1))) {
-        pipes.add(point(a, side * (a.width + 0.6), 0.7), point(b, side * (b.width + 0.6), 0.7), a.heading); continue;
+    this.railStations.place({ course, refresh, start: railStart, circuitStations: course.circuit ? railCount : 0,
+      beams: this.rails, posts: this.posts, banners, pipes }, (railIndex, pipe) => {
+      const p = railIndex * railStep;
+      if (!course.circuit && (p < course.poses[0]!.p || p + railStep > course.poses.at(-1)!.p)) return;
+      // At Ōhiradai the guardrail follows the outer apron, with a break
+      // at the lane down to the lodge. The island has its own low kerb.
+      if (this.periodCity.hakone1986 && inOhiradaiCurve(p)) return;
+      const span = crossingRailSpan(p, railStep, crossings, this.roadReal, lap, decks);
+      if (!span) return;
+      const a = poseAt(course, span.from), b = poseAt(course, span.to);
+      for (const side of [-1, 1]) {
+        if (course.style === 2 && this.periodDistrictAt?.(p + railStep / 2, side as -1 | 1) === 'ravine') continue;
+        const drive = approachAt(this.approaches, p + railStep / 2, side, railStep / 2 + .1);
+        const district = this.periodDistrictAt?.(p, side as -1 | 1);
+        if (pipes && pedestrianRail(district)) {
+          const run = drive ? approachRailSpan(span.from, span.to, drive) : span;
+          if (!run) continue;
+          const start = run.from === span.from ? a : poseAt(course, run.from);
+          const end = run.to === span.to ? b : poseAt(course, run.to);
+          const first = point(start, side * (start.width + .6), .7), last = point(end, side * (end.width + .6), .7);
+          pipe(first, last, start.heading, span.last || end !== b, district);
+          if (banners && !drive && !span.first && !span.last && span.from === p && span.to === p + railStep
+            && pipeClubSite(railIndex, side, district)) banners.hangPipe(first, last, side, railIndex);
+          continue;
+        }
+        const before = this.rails.count;
+        addGuardrailRun(this.rails, this.posts, this.scratch, a, b, side, this.roadReal, periodCity ? course : null, span.first, span.last, drive);
+        if (banners && !drive && !span.first && !span.last && span.from === p && span.to === p + railStep
+          && this.rails.count > before && clubSite(railIndex, side, district)) banners.hang(this.scratch.matrix);
       }
-      this.scratch.position.copy(point(a, side * (a.width + 0.6), 0.43)); this.scratch.rotation.set(0, a.heading, 0); this.scratch.scale.set(1, 1, 1);
-      this.scratch.updateMatrix(); this.posts.setMatrixAt(index, this.scratch.matrix);
-      const start = point(a, side * (a.width + 0.6), 0.7), end = point(b, side * (b.width + 0.6), 0.7);
-      this.scratch.position.copy(start).lerp(end, 0.5); this.scratch.lookAt(end); this.scratch.scale.set(1, 1, start.distanceTo(end));
-      this.scratch.updateMatrix(); this.rails.setMatrixAt(index, this.scratch.matrix); index++;
-    }
-    this.posts.count = this.rails.count = index; this.posts.instanceMatrix.needsUpdate = this.rails.instanceMatrix.needsUpdate = true;
+    });
+    this.posts.instanceMatrix.needsUpdate = this.rails.instanceMatrix.needsUpdate = true;
+    banners?.upload();
     pipes?.end();
   }
 
@@ -1974,19 +2352,7 @@ export class RaceWorld {
   }
 
   private updateSceneMatrices(): void {
-    this.scene.matrixWorldNeedsUpdate = true;
-    this.scene.updateWorldMatrix(false, false);
-    for (const root of this.scene.children) {
-      const previous = this.rigidScenery.get(root);
-      if (!previous || !RaceWorld.rigidBatches && this.batchGroups.has(root)) { root.updateMatrixWorld(true); continue; }
-      root.matrixWorldNeedsUpdate = true;
-      root.updateWorldMatrix(false, false);
-      // Every descendant is parentWorld × its fixed local transform. Identical
-      // root matrices preserve the whole subtree, including the tree batch's source meshes.
-      if (previous.equals(root.matrixWorld)) continue;
-      for (const child of root.children) child.updateMatrixWorld(true);
-      previous.copy(root.matrixWorld);
-    }
+    updateRaceMatrices(this.scene, this.rigidScenery, this.batchGroups, RaceWorld.rigidBatches);
   }
 
   /**
@@ -2014,6 +2380,30 @@ export class RaceWorld {
     return windows;
   }
 
+  private damageOf(model: CarModel): CarDamageView {
+    let damage = this.carDamage.get(model);
+    if (!damage) this.carDamage.set(model, damage = createCarDamage(model));
+    return damage;
+  }
+
+  /** Follows one thrown piece along the course from `p`: the road under it, and the rails on either side of it. */
+  private debrisGround(course: Course, p: number): DebrisGround {
+    return (position, velocity) => {
+      let pose = poseAt(course, p);
+      p += (position.x - pose.x) * Math.sin(pose.heading) + (position.z - pose.z) * Math.cos(pose.heading);
+      pose = poseAt(course, p);
+      const outX = Math.cos(pose.heading), outZ = -Math.sin(pose.heading);
+      const lateral = (position.x - pose.x) * outX + (position.z - pose.z) * outZ, over = Math.abs(lateral) - pose.width - 0.45;
+      // Anything lower than the rail's top comes back off it; a high piece clears it.
+      if (over > 0 && over < 1.2 && position.y < pose.y + 0.85) {
+        const side = Math.sign(lateral), out = (velocity.x * outX + velocity.z * outZ) * side;
+        position.x -= outX * side * over; position.z -= outZ * side * over;
+        if (out > 0) { velocity.x -= outX * side * out * 1.3; velocity.z -= outZ * side * out * 1.3; }
+      }
+      return pose.y;
+    };
+  }
+
   /** Driving-model crashes: sparks at contacts, panels and props thrown down the road, smoke and fire from damaged cars. */
   private crashFrame(course: Course, cars: VisualCar[], crashes: { events: readonly DriveEvent[]; props: readonly Hazard[] } | null, time: number, near: THREE.Vector3): void {
     const reduced = this.reduced.matches, dt = Math.max(1e-3, time - (this.crashTime ?? time - 1 / 60));
@@ -2035,22 +2425,33 @@ export class RaceWorld {
       if (event.kind === 'wall' || event.kind === 'scrape' || event.kind === 'car' || event.kind === 'wreck') {
         const velocity = this.crashCarState[event.slot]?.velocity ?? forward;
         this.crash.sparks(at, velocity.clone().multiplyScalar(0.55), Math.min(event.kind === 'scrape' ? 4 : 18, event.kind === 'wreck' ? 14 : event.strength), time, reduced);
+        const psi = -(cars[event.slot]?.yaw ?? 0);
+        // The hit's change of velocity, turned from the road's axes to the car's, rocks the body on its springs.
+        if (model && (event.vs || event.vd)) this.damageOf(model).jolt(event.vs * Math.sin(psi) - event.vd * Math.cos(psi), event.vs * Math.cos(psi) + event.vd * Math.sin(psi));
+        if (event.strength > 9 && (event.kind === 'car' || event.kind === 'wall')) this.crash.glass(at, velocity, Math.min(40, Math.round(event.strength * 2)), 0, time, pose.y, reduced);
+      } else if (event.kind === 'loose') {
+        this.crash.sparks(at, forward.clone().multiplyScalar(event.vs * 0.5), 2, time, reduced);
       } else if (event.kind === 'part' && model?.breakPart) {
-        const piece = model.breakPart(event.other);
+        const piece = this.damageOf(model).take(event.other);
         if (!piece) continue;
         model.group.updateMatrixWorld();
         piece.object.applyMatrix4(model.group.matrixWorld);
         const velocity = forward.clone().multiplyScalar(event.vs * 0.82).addScaledVector(right, event.vd)
           .add(new THREE.Vector3(jitter(1) * 4, 2 + Math.abs(jitter(2)) * 4, jitter(3) * 4));
-        this.crash.debris(piece.object, velocity, new THREE.Vector3(jitter(4) * 14, jitter(5) * 14, jitter(6) * 14), time, piece.size, pose.y);
+        this.crash.debris(piece.object, velocity, new THREE.Vector3(jitter(4) * 14, jitter(5) * 14, jitter(6) * 14), time, piece.size, pose.y, this.debrisGround(course, event.s));
         this.crash.sparks(at, velocity.clone().multiplyScalar(0.3), 5, time, reduced);
+        // Lamps (bits 2 and 3) and mirrors (8 and 9) leave their glass behind.
+        if (event.other === 2 || event.other === 3) { this.crash.glass(piece.object.position, velocity, 22, 0, time, pose.y, reduced); this.crash.glass(piece.object.position, velocity, 8, 1, time, pose.y, reduced); }
+        else if (event.other === 6) this.crash.glass(piece.object.position, velocity, 16, 2, time, pose.y, reduced);
+        else if (event.other === 8 || event.other === 9) this.crash.glass(piece.object.position, velocity, 10, 0, time, pose.y, reduced);
       } else if (event.kind === 'prop') {
         const hazard = crashes?.props[event.other], source = hazard && this.hazards.get(hazard.id);
         if (!source) continue;
         const piece = withShadowMaterials(source, source.clone()); piece.visible = true;
         piece.position.copy(source.position); piece.quaternion.copy(source.quaternion); piece.scale.copy(source.scale);
         const velocity = forward.clone().multiplyScalar(event.vs).addScaledVector(right, event.vd).add(new THREE.Vector3(0, 2.5 + Math.abs(jitter(1)) * 3, 0));
-        this.crash.debris(piece, velocity, new THREE.Vector3(jitter(2) * 6, jitter(3) * 3, jitter(4) * 6), time, 1, poseAt(course, hazard.p).y);
+        this.crash.debris(piece, velocity, new THREE.Vector3(jitter(2) * 6, jitter(3) * 3, jitter(4) * 6), time, 1, poseAt(course, hazard.p).y, this.debrisGround(course, hazard.p));
+        if (model) this.damageOf(model).jolt(0, -event.strength);
       }
     }
     this.crash.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0);
@@ -2085,19 +2486,24 @@ export class RaceWorld {
     const shops = this.giShopPicks.select(points, reference, GI_SHOP_RANGE);
     for (let i = 0; i < shops; i++) {
       const pick = this.giShopPicks.picks[i]!;
-      const { position, target } = fixtures[pick.index]!;
+      const { position, target, hue } = fixtures[pick.index]!;
       // Out over the pavement from a little before the front, part way up its opening.
       const aim = this.giAim.set(target.x - position.x, 0, target.z - position.z);
       if (aim.lengthSq() < 1e-6) aim.set(0, -1, 0); else aim.normalize();
       const at = this.giAt.set(position.x, target.y + (position.y - target.y) * GI_SHOP_HEIGHT, position.z);
-      setGiEmitter(slot++, at, GI_SHOP_REACH, GI_SHOP_LIGHT, GI_SHOP_GAIN * pick.weight, aim, 1);
+      const tint = this.realActive ? tradeLightColour(hue, GI_SHOP_LIGHT, this.giTint) : GI_SHOP_LIGHT;
+      setGiEmitter(slot++, at, GI_SHOP_REACH, tint, GI_SHOP_GAIN * pick.weight, aim, 1);
     }
     clearGiEmitters(slot, GI_SHOPS);
     slot = GI_SHOPS;
     const lamps = this.giLampPicks.select(this.giLampHeads, reference, GI_LAMP_RANGE, true);
+    // LIGHT publishes a unit-luminance fixture. Use the same spectrum for
+    // the spill, keeping the existing bounce energy on the verge.
+    const lamp = this.realActive && lightOptions.rig > 0 ? this.giTint.copy(realLightState.lamps.colour)
+      .multiplyScalar(.2126 * mood.lamp.r + .7152 * mood.lamp.g + .0722 * mood.lamp.b) : mood.lamp;
     for (let i = 0; i < lamps; i++) {
       const pick = this.giLampPicks.picks[i]!;
-      setGiEmitter(slot++, this.giLampHeads[pick.index]!, GI_LAMP_REACH, mood.lamp, GI_LAMP_GAIN * pick.weight, GI_DOWN, GI_LAMP_SPREAD);
+      setGiEmitter(slot++, this.giLampHeads[pick.index]!, GI_LAMP_REACH, lamp, GI_LAMP_GAIN * pick.weight, GI_DOWN, GI_LAMP_SPREAD);
     }
     clearGiEmitters(slot, GI_EMITTERS);
   }
@@ -2110,8 +2516,9 @@ export class RaceWorld {
     return this.realLenses;
   }
 
-  private draw(course: Course, cars: VisualCar[], slot: number, view: 'chase' | 'bumper' | 'aerial', hazards: Hazard[], wet: boolean, time: number,
-    light: { readonly mood: RaceMood; readonly daylight: number } | null = null, crashes: { events: readonly DriveEvent[]; props: readonly Hazard[] } | null = null): void {
+  private draw(course: Course, cars: VisualCar[], slot: number, view: ReplayCamera, hazards: Hazard[], wet: boolean, time: number,
+    light: { readonly mood: RaceMood; readonly daylight: number } | null = null, crashes: { events: readonly DriveEvent[]; props: readonly Hazard[] } | null = null,
+    countdown = 0, raceSeconds = time): void {
     this.setCourse(course);
     const pixelFinish = getPixelFinish();
     const useStreetGi = pixelFinish && !this.regionRoute && this.renderingMode !== 'cinematic'
@@ -2139,8 +2546,9 @@ export class RaceWorld {
     this.placeScenery(course, player.p);
     this.periodCity.worldGiEnabled = Number.isFinite(this.giWorld) && this.giWorld > 0;
     this.periodCity.update(player.p, reset);
-    this.parkedCars.update(isRealPicture() && this.periodCity.active ? this.periodCity['layout'] : null, player.p);
-    this.periodCity.animate(player.p, this.reduced.matches ? 0 : time, this.lastRoadWetness);
+    this.parkedCars.update(isRealPicture() && this.periodCity.active ? this.periodCity['layout'] : null, player.p,
+      plateRegion(typeof course.key === 'number' ? course.key : (course.key as CompiledStreetTrack).id));
+    const crowdWetness = this.lastRoadWetness;
     const playerPosition = point(at, player.lateral);
     const closestLamps = this.closestLamps;
     // The real picture spends its pools on the road the camera sees: nearest a point ahead of the car (real/light.ts).
@@ -2253,14 +2661,11 @@ export class RaceWorld {
       const slot = this.shopAreaLightSlots[i]!;
       light.intensity = slot.fixtureId === null ? 0 : this.shopAreaLightLuminance * slot.gain;
     });
-    const carPose = { ...at, heading: at.heading + player.yaw };
-    // A build's yellow bulbs (car-builds.ts) light the road yellow.
+    // Real follows the car up and down the pass. Pixel and Clean keep their level lamps.
+    const playerPitch = carPitch(course, player.p);
     const beam = player.build?.headlights === 'yellow' ? 0xffd27a : 0xffedc3;
-    this.headlights.forEach((light, i) => {
-      light.color.setHex(beam);
-      const origin = point(at, player.lateral).add(point({ ...carPose, x: 0, y: 0, z: 0 }, i ? 0.66 : -0.66, 0.68, 2.0));
-      light.position.copy(origin); light.target.position.copy(origin).add(new THREE.Vector3(Math.sin(carPose.heading) * 18, -0.65, Math.cos(carPose.heading) * 18));
-    });
+    placeHeadlights(this.headlights, playerPosition, at.heading + player.yaw, this.realPicture ? playerPitch : 0, beam);
+    dimBrokenHeadlights(this.headlights, player.detached ?? 0, player.body?.loose ?? 0);
     // Rain eases in and out instead of stepping; a course change or seek snaps.
     this.weather = reset ? Number(wet) : this.weather + (Number(wet) - this.weather) * (1 - Math.exp(-dt * WEATHER_RATE));
     // Each Arcade track keeps its own cutscene mood; street routes bring their
@@ -2423,7 +2828,9 @@ export class RaceWorld {
     this.paintedSky.racingHorizon(this.hazeToward, this.hazeAway);
     this.pixelArt.setAtmosphere(this.paintedSun, this.hazeToward, this.hazeAway, THREE.MathUtils.smoothstep(daylight, .3, .9));
     this.pixelArt.setDaylight(daylight);
+    if (this.realRig) this.realRig.sky.capture = this.lightingTarget?.texture ?? null;
     if (isRealPicture() && lightOptions.rig > 0) this.realLighting.apply({ daylight, sunElevation: trueElevation, night: mood.night ?? 'city',
+      courseStyle: typeof course.key === 'number' ? course.style : undefined,
       weather: this.weather, golden, dawn, lampsOn, keyDirection: this.keyDirection, wet: roadWetness, time, height: this.output.height,
       route: (this.course?.key as { id?: string } | undefined)?.id }, {
       scene: this.scene, camera: this.camera, keyLight: this.keyLight, fill: this.fill, fog: this.fog, lampPools: this.lightPools,
@@ -2439,38 +2846,80 @@ export class RaceWorld {
     const realRain = isRealPicture() && lightOptions.rig > 0 ? realLightState.rain : this.weather;
     // The road's wetness is LIGHT's photograph's (realLightState.wet: a clear dry night's road is dry) while its rig draws.
     const realWetness = isRealPicture() ? Math.max(lightOptions.rig > 0 ? realLightState.wet : roadWetness, Math.min(1, 1.25 * realRain)) : roadWetness;
-    if (isRealPicture()) updateRealGround(realWetness, realRain, time);
+    if (isRealPicture()) {
+      setRealHarborWater(this.port?.x ?? 0, this.port?.z ?? 0, this.port?.radius ?? 0, this.port?.quays);
+      updateRealGround(realWetness, realRain, time);
+    }
+    // Ease back from the left shoulder at the rail, on narrow screens and through fast turns.
+    const aspect = this.output.width / this.output.height, mobile = aspect < 0.8;
+    if (view === 'cockpit' && !this.realPicture) view = 'chase';
+    const storyChase = view === 'chase' && isRealPicture();
+    const grid = storyChase && typeof course.key === 'number';
+    // Show the front three-quarter composition from the course paintings while
+    // both rows are stationary. The last second belongs entirely to the driver.
+    const opening = grid && aspect > 1.35 && countdown > 1.2 && player.speed === 0 && !this.reduced.matches;
+    const streetRoute = typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id;
+    const pond = storyChase && !this.reduced.matches && streetRoute === 'nara-1986'
+      ? pagodaApproach(at.p) : 0;
+    const lens = streetLens(this.speedEnvelope, this.reduced.matches ? 0 : ahead.heading - at.heading, pond, player.lateral, streetRoute);
+    // Leave the view up the station street open between the two starting lanes.
+    const gridShoulder = course.key === 2 ? .45 : .77;
+    const shoulder = storyChase && !(grid && this.reduced.matches)
+      ? chaseShoulder(aspect, at.width - player.lateral, this.speedEnvelope, ahead.heading - at.heading)
+        * (grid ? gridShoulder : lens.shoulder) : 0;
     if (this.carFleet?.sync(this.cars, cars.map(car => car?.build))) {
       // New bodies bring new paint: warm their reflection and shadow programs too.
       this.invalidateShaderWarmup();
+      for (const [model, damage] of this.carDamage) if (!this.cars.includes(model)) { damage.dispose(); this.carDamage.delete(model); }
       this.pixelArt.setMovers(this.cars.map(model => model.group)); this.realPass?.setMovers(this.cars.map(model => model.group));
     }
+    // The fleet can still be waiting for a driver or the requested body.
+    // Attach to the car actually on screen and stay outside a stand-in.
+    const followed = this.cars[slot]!;
+    if (view === 'cockpit' && !followed.cockpit) view = 'bumper';
+    const angle = opening ? 'grid' : view;
+    const realCut = reset || angle !== this.realView || followed.group.id !== this.followedCar;
+    this.followedCar = followed.group.id;
+    const wiping = !this.reduced.matches && realRain > .025 && lightOptions.rainDraw > 0;
     this.cars.forEach((model, i) => {
       const car = cars[i]; model.group.visible = !!car && !(view === 'bumper' && i === slot) && !(car?.retired && i !== slot);
       if (!car) { this.vehicleAmbient.setCar(i, model.group.position, 0, 0); return; }
       const cp = poseAt(course, car.p); model.group.position.copy(point(cp, car.lateral, 0.003));
       model.group.rotation.set(0, cp.heading + car.yaw, 0);
-      const grade = poseAt(course, car.p + 2).y - poseAt(course, car.p - 2).y;
-      model.group.rotateX(-Math.atan2(grade, 4));
+      const pitch = i === slot ? playerPitch : carPitch(course, car.p);
+      model.group.rotateX(pitch);
+      if (this.realActive) this.sprayGrades[i] = -Math.tan(pitch);
       if (model.group.position.distanceToSquared(point(at, player.lateral)) > 450 ** 2) model.group.visible = false;
       let gap = car.p - player.p;
       if (course.circuit) gap = modulo(gap + course.length / 2, course.length) - course.length / 2;
-      const inCameraCorridor = Math.abs(car.lateral - player.lateral) < 1.4;
-      const opacity = view === 'aerial' || i === slot || !inCameraCorridor ? 1 : clamp((gap + 2.9) / 2.2, 0, 1);
+      // Fade a following car only where it would pass through the sightline to the player.
+      const lateral = car.lateral - player.lateral;
+      const opacity = view === 'aerial' || view === 'cockpit' || i === slot ? 1 : opening ? gridOpacity(gap, lateral, true)
+        : storyChase ? chaseOpacity(gap, lateral, shoulder)
+        : Math.abs(lateral) < 1.4 ? clamp((gap + 2.9) / 2.2, 0, 1) : 1;
+      // Road contact and wet reflections follow the same sightline fade as the body.
+      model.group.userData.chaseOpacity = opacity;
       model.setOpacity(opacity); if (opacity === 0) model.group.visible = false;
       // A bumper camera hides the body for viewing but the physical car still
       // blocks sky light. Retired/distant cars and corridor fades clear the field.
       const castsAmbient = !(car.retired && i !== slot) && model.group.position.distanceToSquared(point(at, player.lateral)) <= 450 ** 2;
       this.vehicleAmbient.setCar(i, model.group.position, cp.heading + car.yaw, castsAmbient ? opacity : 0);
+      model.setDriver?.(car.actor);
       model.setAppearance(car.wreck ? sooty(car.color) : car.color, car.accent, car.aero);
-      model.setDamage?.(car.detached ?? 0);
       // Round 25 (cars): satin alloy rims unless a capture switches carWheelFinish off; the painted boost flame.
       model.setFinish?.(!this.pixelArtActive || this.pixelArt.carWheelFinish > 0, this.pixelArtActive && this.pixelArt.carFxPaint > 0);
-      model.animate(car.speed, car.steer, car.braking, car.boosting, time);
+      // The real picture's stop lamps are filament bulbs (real/brake-lamp.ts); every receiver below reads this level.
+      const stopLamp = this.realActive ? brakeLamp(carLayerInputs.braking[i], car.braking, dt) : undefined;
+      model.animate(car.speed, car.steer, car.braking, car.boosting, time, stopLamp);
+      this.damageOf(model).update(car.body, car.detached ?? 0, car.speed, time, this.reduced.matches);
+      // Keep the same phase on every camera, pause and replay seek. The
+      // other drivers start at different points in the motor cycle.
+      if (model.cockpit) model.cockpit.wipers.value = wiping ? wiperAngle(bladeTime(raceSeconds, i)) : 0;
       // Distant cars are drawn in their livery's palette ramp.
       this.pixelArt.setMoverColour(i, car.color);
-      if (this.realActive) { carLayerInputs.colours[i] = car.color; carLayerInputs.braking[i] = car.braking ? 1 : 0; }
+      if (this.realActive) { carLayerInputs.colours[i] = car.color; carLayerInputs.braking[i] = stopLamp!; }
     });
+    if (this.realPicture) setOilSlickWet(this.oilFilm, this.realActive ? realWetness : 0, skyLightShare(daylight));
     // Wet roads mirror the tail lamps in long red streaks (the user's rain-night target).
     this.tailStreaks.setLook(this.tailLook());
     // (The real picture lays its streaks once, after this frame's camera is placed, below: Codex review 1 #22.)
@@ -2478,16 +2927,27 @@ export class RaceWorld {
     if (reset) this.effects.reset();
     // Round 25 (cars): painted smoke and (carFxSpray) wet-road spray, fed the road's wetness.
     this.effects.setPainted(this.pixelArtActive && this.pixelArt.carFxPaint > 0, this.pixelArt.carFxSpray > 0);
-    if (this.realActive) this.effects.setRealSpray(carsOptions.spray > 0, realSprayLight(1 - dusk, this.scratchColor), lampRadiance(1 - dusk, 0) * carsOptions.sprayTail, dawn, carsOptions.sprayLamp);
+    const lampLevel = vehicleLampLevel(daylight, dawn);
+    if (this.realActive) this.effects.setRealSpray(carsOptions.spray > 0, realSprayLight(1 - skyLightShare(daylight), this.scratchColor),
+      carsOptions.sprayTail, dawn, carsOptions.sprayLamp, realRain);
     this.effects.update(cars.map((car, i) => {
       const cp = poseAt(course, car.p), heading = cp.heading + car.yaw;
-      const contacts = (this.cars[i]?.group.userData.rearTyreContacts ?? [[0.7, 0, -1.13], [-0.7, 0, -1.13]]) as number[][];
-      return { rearTyres: contacts.map(contact => {
+      const data = this.cars[i]?.group.userData;
+      const contacts = (data?.rearTyreContacts ?? [[0.7, 0, -1.13], [-0.7, 0, -1.13]]) as number[][];
+      const tyres = data?.tyreContacts as number[][] | undefined;
+      const contactAt = (contact: number[]) => {
         const tyre = point(cp, car.lateral).add(point({ ...cp, x: 0, y: 0, z: 0, heading }, contact[0]!, 0, contact[2]!));
         tyre.y = poseAt(course, car.p + contact[2]! * Math.cos(car.yaw) - contact[0]! * Math.sin(car.yaw)).y;
         return tyre;
-      }), heading, speed: car.speed, slip: car.slip, braking: car.braking, visible: !car.retired };
+      };
+      const fronts = this.realActive && carsOptions.plume > 0 && carsOptions.spray > 0 && !this.reduced.matches
+        && Math.max(realWetness, realRain) >= SPRAY.wet[0] && car.speed > 12 && tyres?.length === 4
+        ? [contactAt(tyres[0]!), contactAt(tyres[1]!)] : undefined;
+      return { rearTyres: contacts.map(contactAt), frontTyres: fronts, steer: car.steer, heading, grade: this.sprayGrades[i],
+        speed: car.speed, slip: car.slip, braking: car.braking, visible: !car.retired && (!storyChase || !!this.cars[i]?.group.visible) };
     }), time, wet, this.reduced.matches, Math.max(realWetness, realRain), this.camera.position);
+    this.tyreWater?.update(cars, this.cars, this.effects, slot, time, course.circuit ? course.length : 0,
+      this.realActive && realWetness > .6 && !this.reduced.matches && !reset, p => poseAt(course, p));
     for (const mesh of this.hazards.values()) mesh.visible = false;
     for (const hazard of hazards) {
       let relative = hazard.p - player.p;
@@ -2533,13 +2993,37 @@ export class RaceWorld {
       }
       const hp = poseAt(course, hazard.p); mesh.position.copy(point(hp, hazard.lateral, 0.025)); mesh.rotation.set(0, hp.heading, 0);
       mesh.visible = !hazard.broken;
-      if (hazard.kind === 'tree') mesh.scale.setScalar(0.65);
+      if (hazard.kind === 'tree') {
+        // Arcade's decorative trees are behind their own rail, but a returning
+        // bend may run through that verge. Test the trunk against the whole route.
+        const { x, z } = mesh.position;
+        mesh.visible = mesh.visible && (this.periodCity.active
+          ? this.periodCity.plantingClear(x, z, .8) : roadPlantingClear(course, x, z, .8));
+        mesh.scale.setScalar(.65);
+      } else if (hazard.kind === 'sign') {
+        const scale = Math.min(1, hazard.halfWidth / 1.04);
+        mesh.scale.set(scale, Math.max(.6, scale), 1);
+      }
     }
     this.crashFrame(course, cars, crashes, time, point(at, player.lateral));
-    const aspect = this.output.width / this.output.height, mobile = aspect < 0.8;
     this.camera.aspect = aspect;
+    // The driver's eyes and mouth are part of the same rig as the hands.
+    // Clip the head without editing the pose or its shadows.
+    this.camera.near = view === 'cockpit' ? .205 : .12;
     this.camera.fov = 55 + this.speedEnvelope * 5 + this.boostEnvelope * 3;
-    if (view === 'aerial') {
+    if (opening) {
+      const side = player.lateral >= 0 ? 1 : -1;
+      const t = THREE.MathUtils.smoothstep(3 - countdown, 0, 1.8);
+      // Roll in past the inns, across the quay or along the river. Keep the
+      // rival and the landmark beyond the rail in view throughout the move.
+      const lens = startingLens(course.style, t);
+      const offset = Math.min(at.width - .55, lens.offset);
+      this.camera.position.copy(point(at, side * offset, lens.height, lens.distance));
+      this.camera.lookAt(point(at, side * lens.pan, lens.aim));
+      this.camera.fov = lens.fov;
+    } else if (view === 'cockpit') {
+      this.cockpit.place(this.camera, followed.group, followed.cockpit!, player, bladeTime(raceSeconds, slot), realCut, this.reduced.matches);
+    } else if (view === 'aerial') {
       this.camera.position.copy(point(at, player.lateral * 0.35, 42, -28));
       this.camera.lookAt(point(at, player.lateral * 0.35, 0, 9)); this.camera.fov = 55;
     } else if (view === 'bumper') {
@@ -2548,25 +3032,81 @@ export class RaceWorld {
       this.camera.lookAt(anchor.add(new THREE.Vector3(Math.sin(yaw) * 30, ahead.y - at.y, Math.cos(yaw) * 30)));
     } else {
       const distance = (mobile ? 10.2 : 7.4) + this.speedEnvelope * 0.9 + this.boostEnvelope * 0.6;
-      this.camera.position.copy(point(at, player.lateral * 0.9, mobile ? 3.5 : 2.7, -distance));
-      const target = point(at, player.lateral * 0.5, 1.15 + (ahead.y - at.y) * 0.5, mobile ? 13 : 19);
+      const framing = storyChase ? THREE.MathUtils.smoothstep(aspect, .85, 1.6) : 0;
+      const centre = grid ? framing : 0;
+      const street = framing - centre;
+      // Open the frame to the facing dock and the top of the gantries.
+      const quay = course.key === 1 ? centre : 0;
+      // Keep the upper branches, shop eaves and dawn saddle above the pack.
+      const pass = course.key === 2 ? centre : 0;
+      // Look a little further out over the water on the high mountain road.
+      const river = centre && this.periodDistrictAt?.(Math.max(0, at.p), -1) === 'ravine'
+        ? centre * (1 - THREE.MathUtils.smoothstep(at.p, 130, 206)) : 0;
+      this.camera.fov += (lens.fov - 55 - this.speedEnvelope * 5) * street - 9.25 * centre + 2.35 * quay + 2.1 * pass;
+      // A lower boom keeps the horizon near eye level and gives the kerbs
+      // and buildings their street scale. Unwind the drop at racing speed.
+      const drop = framing * (.46 - .31 * this.speedEnvelope);
+      // Frame the near quarter panel, looking along the open lane. At speed
+      // the lens widens and the boom lifts clear of the cars ahead.
+      this.camera.position.copy(point(at, player.lateral * (.9 + .09 * centre + lens.follow * street) + 2.25 * shoulder,
+        mobile ? 3.5 : 2.7 + .13 * river + .16 * quay + .09 * pass + centre * (.23 * this.speedEnvelope - .39) + (lens.height - 2.7) * street - drop,
+        -distance - .68 * centre - .24 * river + (7.4 + .9 * this.speedEnvelope - lens.distance) * street));
+      const target = point(at, player.lateral * (.5 + .38 * centre + lens.aim * street) + (grid ? -1.15 : lens.pan) * shoulder - .62 * river + lens.turn * street,
+        1.15 + .39 * centre + .32 * drop + (grid ? .14 : .35) * shoulder + .59 * river + .28 * quay + .19 * pass + (.55 + .74 * pond + lens.tilt) * street + (ahead.y - at.y) * 0.5, mobile ? 13 : 19);
+      // Keep the camera inside the outer kerb on the mountain roads
+      // and the tight turn past the trees and banners at Okazaki. Hakone
+      // and Nikkō bend as sharply, with poles and lamps just past the rail.
+      if (storyChase && (course.key === 0 || course.key === 2
+        || streetRoute === 'irohazaka-1986' || streetRoute === 'aizu-wakamatsu-1986'
+        || streetRoute === 'kyoto-1986' || streetRoute === 'nara-1986')) {
+        const eye = this.camera.position;
+        const behind = poseAt(course, player.p - (distance + .68 * centre + .24 * river
+          + (lens.distance - 7.4 - .9 * this.speedEnvelope) * street));
+        const nx = Math.cos(behind.heading), nz = -Math.sin(behind.heading);
+        const delta = hairpinCorrection((eye.x - behind.x) * nx + (eye.z - behind.z) * nz, behind.width);
+        eye.x += delta * nx; eye.z += delta * nz;
+        // Turn the lens back toward the driver as the boom moves inward.
+        target.x -= 2.15 * delta * nx; target.z -= 2.15 * delta * nz;
+      }
       this.camera.lookAt(target);
     }
     this.camera.updateProjectionMatrix();
-    this.periodCity.placeSkyline(this.camera.position, daylight);
+    // A trackside camera can pass right beside a spectator even when
+    // the centre of the road is several lanes away. Use this frame's
+    // final lens position for the closest portrait detail.
+    this.periodCity.animate(player.p, this.reduced.matches ? 0 : time, crowdWetness, this.camera.position,
+      this.realActive && !this.reduced.matches ? cars : undefined);
+    // Both the sky and the finish change as the car leaves the starting town.
+    // Use distance along the course, so a seek or a camera cut gets the same light.
+    const openRoad = typeof course.key === 'number' ? THREE.MathUtils.smoothstep(at.p, 156, 384) : 1;
+    this.periodCity.placeSkyline(this.camera.position, daylight, openRoad, this.camera, playerPosition, view === 'cockpit');
+    if (isRealPicture()) {
+      const reflectWindows = course.key === 0 || course.key === 1 || streetRoute === 'tokyo-1986' || streetRoute === 'kyoto-1986';
+      const windows = realWetness > .6 && reflectWindows
+        ? this.periodCity.fixturesNear(this.camera.position, 82, this.roadWindows) : undefined;
+      updateRealRoadLamps(this.camera, closestLamps, lightOptions.rig > 0 ? realLightState.lamps : null, this.shopLights, windows);
+    }
     // Review 3 #20: lookAt turned the camera after its world matrix was last made; the stars and the moon read it.
     if (isRealPicture() && lightOptions.rig > 0) {
       this.camera.updateMatrixWorld();
-      this.realLighting.afterCamera(this.camera, this.output.width, this.output.height, dt, reset, this.reduced.matches, at.y);
+      this.realLighting.afterCamera(this.camera, this.output.width, this.output.height, dt, realCut, this.reduced.matches, at.y);
+      // The street camera swings across the lane on bends and during slides.
+      // Expose the wet pavement along that path, including the hairpin correction.
+      if (streetRoute) setRealGroundTravel(this.realLighting.rain.wetLights.uniforms.wetCameraVelocity.value);
     }
     // Everything is placed for this frame: the one matrix update every render below uses.
     this.updateSceneMatrices();
+    this.periodCity.green?.place(this.camera.position, this.trees, this.forest, this.woodland, this.sakura);
+    if (this.realActive) this.understory?.placeCover(this.camera.position, playerPosition, this.camera, this.keyLight);
     this.treeBatch?.update(this.camera, this.keyLight);
     this.updateWorldGi(mood, lampIntensity, windowGain);
+    this.wind?.update(player.p, this.camera.position, time, cars, this.reduced.matches);
     this.groundCover.place(player.p, this.camera.position, time, cars); this.pondEdges.update();
     // Off the period city the course's own lamps (the window LIGHT lights) light the crowns.
     if (isRealPicture()) updateRealNature(time, this.camera, this.giLampHeads.length ? this.giLampHeads : this.realLenses, mood.lamp, THREE.MathUtils.smoothstep(this.periodCity.night, .3, .65)
-      * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), realWetness, !this.giLampHeads.length);
+      * (this.lampIntensityFull > 0 ? Math.min(1, lampIntensity / this.lampIntensityFull) : 0), realWetness, !this.giLampHeads.length,
+      course.key === 0 ? 1 - THREE.MathUtils.smoothstep(at.p, 355, 470) : 0);
+    this.shoots?.update(this.camera.position, this.treeBatch?.group, this.forestMass.group, this.periodCity.group, this.camera);
     if (isRealPicture() && lightOptions.rig > 0) this.realLighting.afterGi();
     if (spotLevel > 0) this.streetPools.update(this.shopLights, spotLevel === 2 ? this.lightPools : []);
     const groupedVisuals = this.regionRoute && pixelFinish;
@@ -2579,10 +3119,9 @@ export class RaceWorld {
     // the pixel-art renderer draws the frame.
     this.pixelArtActive = pixelFinish && !this.regionRoute && this.renderingMode !== 'cinematic';
     this.realActive = isRealPicture();
-    const realCut = reset || view !== this.realView;
     if (this.realActive && realCut) this.real.resetHistory();
-    if (this.realActive) Object.assign(carLayerInputs, { night: 1 - dusk, wetness: realWetness, rain: realRain, daylight, player: slot });
-    this.realView = this.realActive ? view : null; // re-entering the real picture restarts its history
+    if (this.realActive) Object.assign(carLayerInputs, { night: 1 - dusk, lampLevel, wetness: realWetness, rain: realRain, daylight, player: slot });
+    this.realView = this.realActive ? angle : null; // re-entering the real picture restarts its history
     this.roadFinish.setSpotSpecularLimit(this.pixelArtActive ? PIXEL_ROAD_SPOT_SPECULAR : 0);
     this.roadFinish.setRelief(this.pixelArtActive ? this.pixelArt.roadReliefStrength : 1);
     if (this.pixelArtActive) {
@@ -2668,11 +3207,14 @@ export class RaceWorld {
     this.tailStreaks.setFineWidth(this.pixelArtActive ? this.pixelArt.wetFineWidth : 0);
     // Round 25 (cars): the lens-wide reflections, aimed from this frame's camera (placed above); re-laid when the
     // look changed since the streaks were placed, so a switch never shows one frame of the other look's matrices.
+    if (this.realActive) this.tailStreaks.setMotion(cars, this.realLighting.rain.wetLights);
     const tailLook = this.tailStreaks.look;
     this.tailStreaks.setLook(this.tailLook());
     if (this.tailStreaks.look > 0 || tailLook !== this.tailStreaks.look) this.tailStreaks.update(this.cars, this.lastRoadWetness, this.camera.position);
     // Round 26: the real picture's streaks and glow too (Codex's m1b review: aimed after the final camera placement).
     else if (this.realActive) this.tailStreaks.update(this.cars, realWetness, this.camera.position);
+    if (this.realActive) this.tyreWater?.light(this.realLighting.rain.wetLights,
+      carsOptions.spray > 0 && carsOptions.plume > 0 ? carsOptions.sprayTail * (.12 + .88 * realRain) : 0);
     this.pass.setPixelation(this.renderingMode === 'cinematic' && pixelFinish);
     // Streamed scenery can add materials after world creation. Install the
     // same analytic light-value shader on each newly visible material.
@@ -2688,19 +3230,28 @@ export class RaceWorld {
       .every(key => this.output.dataset[key] === 'detailed') && (!this.realPicture || !realNatureTexturesLoading());
     if (!assetsReady) return;
     if (!this.spotWarmups.has(this.warmSpotLayout)) {
+      // The compiler walks the scene synchronously, before the courseArt
+      // promise below resolves. Register both printed materials first.
+      if (this.realActive && !this.periodCity.preparePrintedFronts()) return;
+      if (this.realActive && !this.spotWarmups.size && !this.periodCity.prepareOpening(this.renderer)) return;
       const layout = this.warmSpotLayout;
       const job: { state: 'loading' | 'ready' | 'failed' } = { state: 'loading' };
       this.spotWarmups.set(layout, job);
+      this.streamPrograms = new StreamPrograms();
       this.output.dataset.shaderAsset = 'loading';
       prepareSpotlightEarlyOut(this.renderer, this.scene);
       const carGroups = this.cars.map(model => model.group);
       void this.warmShaders(warming => {
+        // Let route-specific scenery finish decoding before the countdown.
+        const courseArt = this.periodCity.courseArtReady;
+        if (courseArt) warming.push(courseArt);
         // Include HDR/probe paint variants, reflection capture, shadow casters,
         // and every active fullscreen pass under its actual output target.
         this.localCarReflections.warm(this.scene, carGroups,
           () => warming.push(this.renderer.compileAsync(this.scene, this.camera)));
         warming.push(this.localCarReflections.prepare(this.scene, carGroups));
-        for (const batch of shadowCasterBatches(this.scene))
+        this.streamPrograms.collect(this.periodCity.group);
+        for (const batch of shadowCasterBatches(this.scene, this.streamPrograms.depth))
           warming.push(compileFor(this.renderer, this.scene, this.camera, batch(), { fog: false, lights: !this.realActive }));
         const slick = new THREE.Mesh(OIL_FILM_SHAPE, this.oilFilm);
         prepareSpotlightEarlyOut(this.renderer, slick);
@@ -2709,7 +3260,14 @@ export class RaceWorld {
         alternateRail.material = this.rails.material === this.railBeam ? this.posts.material : this.railBeam;
         if (this.groupedVisuals) this.groupedLighting?.apply(alternateRail);
         prepareSpotlightEarlyOut(this.renderer, alternateRail);
-        warming.push(compileFor(this.renderer, this.scene, this.camera, [slick, alternateRail]));
+        const mountain = this.realActive && this.periodCity.mountainSurface();
+        const surfaces: THREE.Object3D[] = [slick, alternateRail];
+        if (mountain) {
+          prepareSpotlightEarlyOut(this.renderer, mountain);
+          surfaces.push(mountain);
+        }
+        warming.push(compileFor(this.renderer, this.scene, this.camera, surfaces)
+          .finally(() => { if (mountain) mountain.dispose(); }));
         warming.push((this.pixelArtActive ? this.pixelArt : this.realActive ? this.real : this.pass)
           .prepare(this.scene, this.camera, this.output.width, this.output.height, time));
         if (this.pixelArtActive) warming.push(this.paintedSky.compileArtCells(this.renderer, this.camera, this.scene));
@@ -2755,7 +3313,8 @@ export class RaceWorld {
         probePosition.y += 1.1;
         const reflection = this.localCarReflections.update(this.scene,
           this.cars.map(model => model.group), probePosition, time, this.treeBatch, this.giWorld,
-          isRealPicture() && this.realRig ? this.realRig.sky.generations * 2 + (this.realRig.sky.fading ? 1 : 0) : undefined);
+          isRealPicture() && this.realRig ? this.realRig.sky.generations * 2 + (this.realRig.sky.fading ? 1 : 0) : undefined,
+          this.realActive ? this.understory ?? undefined : undefined);
         this.output.dataset.localReflectionReady = String(reflection.ready);
         this.output.dataset.localReflectionGenerations = String(reflection.generations);
       }
@@ -2765,12 +3324,38 @@ export class RaceWorld {
           this.skyCells.value >= 2);
       // Round 26 (pipeline): the real picture's one read-only frame snapshot, after everything is placed (real/frame.ts).
       if (this.realActive) publishRealFrame({ camera: this.camera, view, time, cars: this.cars.map(model => model.group), playerSlot: slot, rain: realRain,
+        cockpit: view === 'cockpit' && lightOptions.rainDraw > 0 ? this.cockpit : undefined,
+        courseStyle: typeof course.key === 'number' ? course.style : undefined,
+        openRoad: this.periodCity.active && (course.key === 0 || course.key === 2)
+          ? streetExposure(openRoad, playerPosition, this.cityFixtures) : openRoad,
+        route: typeof course.key === 'number' ? undefined : (course.key as CompiledStreetTrack).id, daylight,
         wetness: realWetness, night: 1 - dusk, reset: realCut }, closestLamps, mood.lamp, lampIntensity);
+      if (this.realActive) {
+        const lights = this.realLighting.rain.wetLights;
+        lights.update(this.headlights, realFrame, this.tailStreaks, cars);
+        realFrame.cockpit?.spray.update(realFrame, cars, followed.cockpit?.drop, carsOptions.spray > 0 && carsOptions.plume > 0);
+        cabinLightField.update(realFrame, followed.cockpit, lights.uniforms, realTubeLights.value, realWallLamps.value);
+      }
+      if (this.realActive && view === 'cockpit' && this.keyLight.shadow.map !== null) {
+        const image = this.localCarReflections.rear(this.scene, realFrame, raceSeconds,
+          this.realLighting.rain.wetLights.uniforms.wetViewport.value, this.treeBatch);
+        if (image) {
+          const { x, y, z } = followed.group.position;
+          rearUniforms.soraRearMount.value.set(x, y, z, 1);
+          rearUniforms.soraRearImage.value = image;
+        }
+      }
       (this.pixelArtActive ? this.pixelArt : this.realActive ? this.real : this.pass)
         .render(this.scene, this.camera, this.output.width, this.output.height, time);
       // The governor's levels get their first draw after this frame (a preparation's first frame; after a resize).
       if (this.pixelArtActive) this.frameGovernor?.warm(this.scene, this.camera);
-    } finally { this.treeBatch?.showSources(); if (skyCells) this.paintedSky.endArtCells(); }
+    } finally {
+      // No mirror sampler can point at its own attachment in the next capture.
+      rearUniforms.soraRearImage.value = null;
+      rearUniforms.soraRearMount.value.w = 0;
+      this.treeBatch?.showSources();
+      if (skyCells) this.paintedSky.endArtCells();
+    }
     // A successful real first frame, after compilation and texture upload, is
     // the readiness boundary. Finishing the compile promise alone is not enough.
     this.output.dataset.shaderAsset = 'detailed';
@@ -2783,6 +3368,14 @@ export class RaceWorld {
 
 export function getRaceWorld(canvas: HTMLCanvasElement): RaceWorld | null {
   const cached = worlds.get(canvas);
+  // A lost WebGL canvas draws nothing. Copying it to the HUD would
+  // leave the previous frame in place and accumulate snow and sparks.
+  // Both race renderers can draw the road in 2D while Three restores
+  // its context. Keep the world, loaders and chosen picture intact.
+  if (cached?.renderer.getContext().isContextLost()) {
+    canvas.dataset.renderer = 'webgl-recovering';
+    return null;
+  }
   // Round 26 (Codex review #3): materials, road, city, light rig and warm-up are built for one picture family; a
   // Settings change across real and not real gets a fresh world on the same canvas (as a fresh load would).
   if (cached && cached.realPicture !== isRealPicture()) { cached.dispose(); worlds.delete(canvas); }

@@ -38,6 +38,7 @@ tower (1974), Sunshine 60 (1978), the Shinjuku towers to the Hilton (1985), Fuko
 | Hibiya Park | outer, Iwaida-bashi to Hibiya crossing | The park, not offices, faces the moat here [39] |
 | Hibiya Park Building | outer, Hibiya crossing | 1952, nine floors, 31 m [48] |
 | Kokusai Building and Imperial Theatre | outer | September 1966, nine floors, red-brown [40] |
+| Tokyo Kaikan | outer | Second main building, 1971–2015. Twelve floors, brick-coloured tile and cast aluminium on the two street fronts |
 | Meiji Seimei Kan | outer | 1934, eight floors, a five-storey Corinthian colonnade [41] |
 | Yūsen Building | outer | 1978, 15 floors, 70.4 m [47] |
 | Palace Hotel | palace side (unsourced) | October 1961, ten floors [43] |
@@ -69,10 +70,91 @@ Shōwa-kan (1999); Kitanomaru Square (2006); the Justice Ministry tower block (1
   garden, ministries rather than a moat along Sakurada-dōri, and Hibiya Park.
 - Corrections above (Justice roof, unlit Diet and palace gates); Tokyo Tower in the seven-band scheme of the 1986
   repaint with its main deck orange (the repaint's month is unconfirmed).
-- Missing from the table above and still not drawn: the Indian Embassy, the FM Center, the Foreign and Finance
-  ministries, Kensei Kinenkan, Tokyo Kaikan, the old Meteorological Agency, Gakushi Kaikan.
+- The Foreign and Finance Ministries and the Kensei Kinenkan were added on 2026-12-24 (next section).
+- Two buildings are left out on purpose. **Gakushi Kaikan** (1928, annexe 1937) stands more than 300 m from the
+  route behind other blocks, so no driver could see it. The **Indian Embassy** has no model because no source was found
+  for the building that stood there before the present one.
 - The road table itself is unchanged (it is the ledger member): its heights stand within 2.6 m of the GSI model on
   average and 7 m at worst.
+
+## Kasumigaseki's ministries and the Kensei Kinenkan
+
+Added 2026-12-24 (`kasumigaseki.ts`), in place of invented office blocks. Plans follow the GSI aerial survey of 1984–86
+(`gazo3`) and OpenStreetMap.
+
+| Building | Place | From the sources | Estimated |
+|---|---|---|---|
+| **外務省** (小坂秀雄): north wing 1960, central and south wings 1970 | Inside the turn into Sakurada-dōri, p 3,055–3,335 left | Three wings round a court with a lawn and a low block; eight storeys; posts and beams shown outside, deep eaves; two rows of trees along Kokkai-dōri; a forecourt with a planted island | Storey height (3.75 m), bays, colours, porch, rooftop plant |
+| **大蔵省** (begun 1934, in use 1940, completed 1943) | p 3,091–3,215 right, 29 m from the centreline | 124 × 131 m square round two courts with a cross wing; plain tiled walls (tiled only in 1963); three arches at the entrance; the steel top floors added in the west in 1978 | Five storeys at 4 m, the arches' place on the east side. The grey-brown tile, paired windows, pilaster strips and cornice follow [later photographs](https://commons.wikimedia.org/wiki/File:Ministry-of-Finance-Japan-01.jpg) |
+| **憲政記念館**: 尾崎記念会館 (海老原一郎, 1960) and the exhibition block for the opening of March 1972 | p 2,418–2,530 left, 31–85 m | The white 41 × 70 m roof with its court and the grey auditorium roof; the dark 36 m square block with its own court | Heights, columns, the split into two storeys |
+
+- The Foreign Ministry's present 新庁舎 dates from 1995 and is absent. MLIT's English page dates the central and south
+  wings to 1970; its 2021 list of government buildings gives 1960 for all of them. The page is followed.
+- Each site takes out only the invented blocks it covers (`replaces` in `layout.ts`); every other block stays.
+- The Diet's front garden now begins at 2,408 m, not 2,440 m: the aerial shows trees there, not an office block.
+- Sources: [MLIT on the Foreign Ministry](https://www.mlit.go.jp/english/2006/p_g_b_department/02_buildings/02_map_8.html) and
+  [its list of government buildings](https://www.mlit.go.jp/gobuild/content/001446285.pdf);
+  [Chiyoda City](https://visit-chiyoda.tokyo/app/spot/detail/698) and
+  [the Finance Ministry's magazine](https://www.mof.go.jp/public_relations/finance/denshi/202005/pageindices/index22.html) on the 大蔵省;
+  [the House of Representatives](https://www.shugiin.go.jp/internet/itdb_annai.nsf/html/statics/kensei/kensei-annai.htm) and
+  [the Cabinet Office](https://www8.cao.go.jp/chosei/koubun/miryoku/20230612/shiryou2.pdf) on the 憲政記念館;
+  [Gakushi Kaikan's dates](https://www.gltjp.com/zh-hant/directory/item/13892/).
+
+## Hanzōmon
+
+The FM Center stands on the outer side at 1,842 m, about 30 m after the gate.
+Its setback follows the game’s corner. The actual building centre lies roughly 75 m
+off the authored centreline. The 11-storey facade, angled glazing and stepped
+roofline follow a [photograph in a 1994 retrospective](https://www.socon.co.jp/asset/pdf/kentsu_20_sd.pdf#page=12).
+The [current footprint](https://www.openstreetmap.org/way/68523634) informs the
+L-shaped plan. Floor heights and mast dimensions are estimates. The building
+opened in 1985 and the rooftop omits the [later TOKYO FM branding](https://tfm.co.jp/company/pdf/news000013.pdf).
+
+## Hayabusachō forecourts
+
+At 1,990–2,215 m on the right, preserve the gardens all the way to the pavement in every picture. The 40 m setbacks and
+the 14 m and 22 m wide approaches are scene estimates. No shops stand on the lawns. The route and its elevations are unchanged.
+
+- The National Theatre's gardener began work there in 1979. He recalls roughly a hundred black pines over dwarf bamboo
+  across the grounds. The main cherry planting began in 2000. The game shows the roadside part of that garden with
+  low shrubs standing in for the bamboo. [Japan Arts Council interview with Yasuyuki Uchiyama](https://www.ntj.jac.go.jp/future/memory/related/article_s2_09/).
+- The Supreme Court's 1974 building has pale granite walls and an open paved approach.
+  [Supreme Court, 50 years of the courthouse](https://www.courts.go.jp/saikosai/vc-files/saikosai/2024/sihounomado/00_89sihounomado.pdf#page=4).
+  The theatre's site and neighbour also appear in the [Japan Arts Council site plans](https://www.ntj.jac.go.jp/assets/files/04_about/procurement/redevelopment/2021/20211110/s2_5_1.pdf#page=3).
+
+## Tokyo Kaikan on Hibiya-dōri
+
+The second Tokyo Kaikan stood between the Imperial Theatre and the Chamber of Commerce.
+[Tokyo Kaikan’s history](https://www.kaikan.co.jp/special/history.html) dates Yoshirō Taniguchi’s
+building to 1971. The National Diet Library [catalogues his March 1972 account](https://ndlsearch.ndl.go.jp/books/R000000004-I324725).
+The [Chamber’s site history](https://www.tokyo-cci.or.jp/news/field/file/release_1010896.pdf#page=2)
+describes the brick-coloured tiles. [Tama Art University’s photographs](https://www.tamabi.ac.jp/kankyou/kishimoto/tokyo/15_tokyokaikan/15tokyokaikan.htm)
+record the cast aluminium panels just before demolition. The canopy faces the theatre
+as shown on a [pre-redevelopment entrance map](https://www.koshuha.co.jp/wp-content/uploads/2024/07/zai_ei_87.pdf#page=52).
+
+The [old building’s map pin and twelve-storey listing](https://bb-building.net/tokyo/deta/210.html)
+place it at 4,642 m on the right. The mapped centre falls about 76 m from the authored
+road. The model follows the adjacent buildings’ 7 m setback to keep the frontage continuous.
+The [moat-side cornice](https://asabata.hatenablog.com/entry/2018/05/26/122830) follows
+the 31 m line. The 44 × 48 m main footprint, six rows of metal panels over two tiled
+floors, four recessed upper floors, roof heights and nameplates are estimates.
+The paved drop-off, waiting saloon and taxi are illustrative. The taxi uses the
+yellow and red livery documented for Tokyo’s major operators [51].
+
+## Ōtemachi weather headquarters
+
+The Japan Meteorological Agency's 1964 headquarters at Ōtemachi 1-3-4 faces
+the moat on the right at 6,010 m, between Mitsui and the Palace Side Building.
+The position follows the [agency's location map and photo](https://www.wxbc.jp/wp-content/uploads/2025/02/d9_forum/forum2025-01.pdf#page=2)
+on the game's simplified alignment. The forecourt, 14 m setback and tower
+positions are estimates.
+
+The [agency's 1982 photograph and construction history](https://www.jma.go.jp/jma/kishou/info/150th/chronicle/07_section1.pdf#page=18)
+show the eastern wing after it reached the full eight storeys. The [building dimensions](https://skyscraperclub.com/?p=9069)
+give a 90 m frontage, 31 m main roof and 53 m overall height. The model carries
+the [grey window bands and white lower floors](https://lovewalker.jp/elem/000/004/311/4311131/2/)
+of the moat side. The [Tokyo weather radar moved to Kashiwa in 1989](https://www.jma.go.jp/jma/kishou/info/150th/chronicle/00a_chronicle.pdf#page=237).
+Its 1986 silhouette is an interpretation of the photograph.
 
 ## Sources
 

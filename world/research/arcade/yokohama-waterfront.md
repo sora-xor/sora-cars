@@ -79,6 +79,23 @@ Sources for this section: [S1] https://kanagawashimbun-archives.jp/kanaloco/phot
   (1975), Hotel New Grand (1927), Star Hotel (1984), Marine Tower and the Doll Museum (June 1986); on the left the
   park, the viaduct and Hikawa Maru. Past Yamashita-bashi on the right, the Bund Hotel (1929–1999) with its blue
   "Shell Room" neon [26][29][30][31].
+- **Star Hotel スターホテル横浜** (`star-hotel.ts`), added 2026-12-24 and redrawn 2026-12-25, at 2,722 m on the right between the
+  New Grand and the Marine Tower. It opened in 1984 with [nine storeys and 126 rooms](https://bb-building.net/tokyo/deta-y/266.html)
+  and [closed in 2020](https://www.clipit.jp/kanagawa/2370/), whose photograph gives the bowed, ribbed balconies wrapping the
+  corner, the roof tower and the marble podium. The [outline](https://www.openstreetmap.org/way/86594865) is 21 × 33 m. The
+  photograph shows lettering on the tower; its date is unknown and it is left out.
+- **New Grand and Marine Tower** moved on 2026-12-25 to their mapped places, 2,668 m (from 2,705) and 2,815 m (from 2,843),
+  after OpenStreetMap's [hotel](https://www.openstreetmap.org/relation/2295631) and [tower](https://www.openstreetmap.org/way/319050351).
+- **Doll Museum 横浜人形の家** (坂倉建築研究所), added 2026-12-24 (`doll-museum.ts`) at 2,956 m on the right, 29 m from the
+  centreline. It [opened on 1 June 1986](https://es.city.yokohama.lg.jp/business/kyoso/public-facility/kaku-katsuyou/bunka/shitei2.files/0015_20190313.pdf),
+  two months before this course's night. The city describes [pale pink walls and gabled
+  roofs](https://www.city.yokohama.lg.jp/koyoko/2026/0932/0932-ys/). Five storeys, 31 m and a plan narrowing away from the road are
+  OpenStreetMap's. The lilac-grey tone, the arched oriel, the stair glazing with its red lattice and the stone triangles follow
+  [photographs](https://commons.wikimedia.org/wiki/File:YokohamaDollHouse.JPG) taken years later. The light on the gable ends is
+  the game's own, so that the pink shows at night. The footbridge from its deck to
+  the park (ポーリン橋) is left out: the city dates it to [1989](https://www.city.yokohama.lg.jp/koyoko/2026/0932/0932-ys/),
+  after the museum opened. ([Wikipedia](https://ja.wikipedia.org/wiki/横浜人形の家) gives 1986; the city's fuller account is
+  followed.) フランス橋 of 1984 is in the game.
 - **Floodlighting**: "Light-up Yokohama" was first held in 1986 as an experiment on twelve Kannai buildings; the month
   is unconfirmed [32].
 - **Shin-Yamashita**: the timber basin (1933) was still water until 1995–98 [33]. **Honmoku**: the US Navy housing was
@@ -86,6 +103,42 @@ Sources for this section: [S1] https://kanagawashimbun-archives.jp/kanaloco/phot
   on D pier, a red-orange crane at A pier [1][37].
 - **Chinatown**: the main gate was the 1955 concrete gate with a 中華街 plaque (rebuilt 1989 as today's Zenrinmon)
   [39][40]. It is not on this route.
+
+## Kenmin Hall and the paired plazas
+
+The hall faces Yamashita Park on the right at 2,200 m in local races and
+2,390 m on the earlier alignment. Projecting the [mapped footprint](https://www.openstreetmap.org/way/86579712)
+onto the traced road gives a roughly 120 m frontage with the entrance cut
+diagonally into the western corner. [Kanagawa Prefecture's building record](https://www.pref.kanagawa.jp/documents/32908/kihonkoso.pdf#page=16)
+dates the opening to January 1975 and records six above-ground floors and a
+35.5 m maximum height.
+
+The open forecourt is the hall's half of the paired plazas facing one another
+across the side street. [Yokohama's 1971 plan and elevation](https://www.city.yokohama.lg.jp/kurashi/machizukuri-kankyo/toshiseibi/toshin/kannaikangai/yamashitakoendori.files/0041_20250924.pdf#page=4)
+show this arrangement, extra pedestrian space and no vehicle entrance on the
+park side. The broad brick steps, pale walls and diagonal glazing are
+interpreted from [later entrance photographs](https://note.com/k_society_portal/n/nf952e37e25da).
+The exact 1986 step count, window divisions, colours and lamp positions are
+estimates.
+
+## Industrial Trade Center (産業貿易センター)
+
+The [Naka Ward chronology](https://www.city.yokohama.lg.jp/naka/shokai/gaiyo/nenpyo.html)
+dates the opening to November 1975. [Kanagawa Prefecture's building record](https://www.pref.kanagawa.jp/osirase/01/1103/johoteikyou/data/2018/001/06/0612/589007.pdf#page=1)
+gives eleven above-ground storeys, two basements and 4,065 m² of building
+coverage. On the right near 2,055 m (2,245 m on the earlier alignment), the
+[mapped office block](https://www.openstreetmap.org/way/86579722) has clipped
+corners and a roughly 60 × 50 m plan. The [low exhibition wing](https://www.openstreetmap.org/way/86595238)
+wraps around its western corner, leaving the park-facing entrance open to the east.
+
+[Yokohama's account of the original plan](https://www.city.yokohama.lg.jp/kurashi/machizukuri-kankyo/toshiseibi/toshin/kannaikangai/yamashitakoendori.files/0026_20250603.pdf#page=1)
+supports brick paving, a 3 m pedestrian extension and the paired public
+plazas. The model keeps the side street between the two squares, with
+no driveway across the park frontage. The white panels, square windows,
+roof name and planters follow [later exterior photographs](https://www.nakasha.net/access.php).
+The roughly 50 m roof height, setbacks, window spacing, lamps and planting are
+estimates. The [mapped circular basin](https://www.openstreetmap.org/way/316171534)
+on the Kenmin Hall side also appears in later views. Its original date is uncertain.
 
 ## Not there in August 1986
 

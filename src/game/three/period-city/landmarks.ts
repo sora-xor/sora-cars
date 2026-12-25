@@ -1,8 +1,49 @@
 import * as THREE from 'three';
-import { type CityMeshBuilder, type CityMaterialKey, type Vec3, WALL_PATTERN, WINDOW_KIND } from './geometry';
-import { printSlice, signIndex, signPrint } from './signs';
+import { isRealPicture } from '../graphics';
+import { mitsutaya, shirokiya } from './aizu-shops';
+import { koriyamaBank, takiyaOffice } from './aizu-banks';
+import { fukushimaMuseum } from './fukushima-museum';
+import { kawaramachiHankyu, takashimaya } from './kyoto-shops';
+import { kyotoStation1952 } from './kyoto-station';
+import { higashiGoeidoGate, higashiHallRoofs } from './higashi-honganji';
+import { minamizaFront } from './minamiza-front';
+import { nishiGate } from './nishi-gates';
+import { kamoInn } from './kamo-inn';
+import { kamoCafe } from './kamo-cafe';
+import { kikusui } from './kikusui';
+import { ichiriki } from './ichiriki';
+import { naraBronzeHall, naraMuseumHall, naraNewHall, naraPrefecture } from './nara-civic';
+import { dollMuseum } from './doll-museum';
+import { jikkokudai, jikkokudaiYard, sanjunoto, unemeShrine } from './nara-roadside';
+import { centralPostOffice, kumanoShrine } from './kyoto-civic';
+import { starHotel } from './star-hotel';
+import { kikusuiro } from './kikusuiro';
+import { tenkai } from './nikko-bronzes';
+import { financeMinistry, foreignMinistry, foreignMinistryCourt, parliamentaryMuseum } from './kasumigaseki';
+import { kyotoKaikan, modernArtMuseum, prefecturalLibrary } from './okazaki-halls';
+import { tokaSaikan } from './toka-saikan';
+import { kansuiro, kansuiroAnnex } from './kansuiro';
+import { fmCenter } from './fm-center';
+import { kenminHall } from './kenmin-hall';
+import { yokohamaTrade } from './yokohama-trade';
+import { sakuragichoHall } from './sakuragicho';
+import { otemachiWeather } from './otemachi-weather';
+import { insuranceOffice, kokusaiShops, mitsuiEntrance } from './marunouchi';
+import { plazaDirectory } from './tokyo-signs';
+import { realCity } from '../real/city';
+import { tokyoKaikan } from './tokyo-kaikan';
+import { dietBuilding } from './diet-building';
+import { nikkoGarden } from './nikko-garden';
+import { eave, paperLamp } from './town-eaves';
+import { stationKiosk } from './mountain-shops';
+import { INN_TERRACE, innEntrance } from './nara-inn';
+import { naraStation } from './nara-station';
+import { kofukuji } from './kofukuji';
+import { zeitakuMame } from './zeitaku-mame';
+import { PAPER_LIGHT, type CityMeshBuilder, type CityMaterialKey, type Vec3, WALL_PATTERN, WINDOW_KIND } from './geometry';
+import { printSlice, signIndex, signPrint, verticalIndex, verticalWordSlice } from './signs';
 import { hashInts } from './layout';
-import { LOBBY_LEVEL, LOBBY_WARMTH, shopArt, shopBays, shopBaySlice } from './shop-tiles';
+import { LOBBY_LEVEL, LOBBY_WARMTH, shopArt, shopBays, shopBaySlice, shopTileIndex, shopTilePrint } from './shop-tiles';
 
 /**
  * Famous buildings standing in 1986 along the routes, simplified to the
@@ -14,14 +55,21 @@ type Random = () => number;
 export type PeriodLandmarkKind = 'diet' | 'budokan' | 'kudan-kaikan' | 'national-theatre' | 'justice' | 'police'
   | 'daiichi' | 'kaijo' | 'palace-side' | 'jack' | 'queen' | 'king' | 'pagoda' | 'fujiya' | 'new-grand' | 'zenrinmon' | 'nikko-station'
   | 'pagoda-toji' | 'pagoda-yasaka' | 'pagoda-kofukuji' | 'tsuruga-keep' | 'sazaedo' | 'kyoto-tower' | 'yasaka-gate'
-  | 'nandaimon' | 'daibutsuden' | 'nara-station'
-  | 'honganji-goeido' | 'honganji-amidado' | 'nishi-goeido' | 'minamiza' | 'minamiza-summer' | 'keage-power' | 'kyoto-museum' | 'kyoto-station-1952'
+  | 'nandaimon' | 'daibutsuden' | 'nara-museum' | 'nara-bronze-hall' | 'nara-new-hall' | 'nara-prefecture' | 'nara-station' | 'zeitaku-mame' | 'nanto-bank' | 'heijo-inn' | 'mikasa-inn'
+  | 'nishi-goei-gate' | 'nishi-amida-gate'
+  | 'honganji-goeido' | 'honganji-amidado' | 'higashi-goeido-gate' | 'nishi-goeido' | 'minamiza' | 'minamiza-summer' | 'keage-power' | 'kyoto-museum' | 'kyoto-station-1952'
+  | 'kamo-inn' | 'kamo-inn-summer' | 'kamo-cafe' | 'ichiriki' | 'modern-art-museum' | 'prefectural-library' | 'kyoto-kaikan'
+  | 'daimaru' | 'takashimaya' | 'kawaramachi-hankyu' | 'toka-saikan' | 'kikusui' | 'kikusui-summer' | 'miyako-hotel' | 'shirokiya' | 'mitsutaya'
+  | 'koriyama-bank' | 'takiya-office' | 'fukushima-museum'
   | 'otenmon' | 'kasuga-torii' | 'pagoda-yakushiji' | 'pagoda-yakushiji-west' | 'dreamland-castle' | 'ikoma-towers'
   | 'yumoto-station' | 'red-brick' | 'symbol-tower' | 'tobu-nikko-station' | 'nikko-city-hall'
   | 'grand-palace' | 'kudan-lighthouse' | 'british-embassy' | 'supreme-court' | 'clock-tower' | 'kokusai' | 'meiji-seimei' | 'mitsui-bussan'
-  | 'yusen' | 'taro-sugi' | 'palace-hotel'
-  | 'fukuzumiro' | 'kansuiro' | 'ichinoyu' | 'silk-center' | 'osanbashi' | 'bund-hotel' | 'tamozawa-gate'
-  | 'sakuragicho-station' | 'specie-bank' | 'silk-conditioning' | 'daiichi-yokohama';
+  | 'yusen' | 'taro-sugi' | 'palace-hotel' | 'fm-center' | 'otemachi-weather' | 'tokyo-kaikan'
+  | 'nikko-garden'
+  | 'fukuzumiro' | 'kansuiro' | 'kansuiro-annex' | 'ichinoyu' | 'silk-center' | 'osanbashi' | 'bund-hotel' | 'tamozawa-gate'
+  | 'sakuragicho-station' | 'specie-bank' | 'silk-conditioning' | 'daiichi-yokohama' | 'kenmin-hall' | 'yokohama-trade' | 'doll-museum'
+  | 'foreign-ministry' | 'foreign-ministry-court' | 'finance-ministry' | 'parliamentary-museum'
+  | 'sanjunoto' | 'uneme-shrine' | 'jikkokudai' | 'jikkokudai-yard' | 'kyoto-post-office' | 'kumano-shrine' | 'star-hotel' | 'tenkai' | 'kikusuiro';
 
 /** A quad wound to face `hint`, with its true normal. */
 function quad(b: CityMeshBuilder, key: CityMaterialKey, points: readonly [Vec3, Vec3, Vec3, Vec3], hint: Vec3): void {
@@ -81,7 +129,7 @@ const LOBBY_HALL = 3.9;
  * showroom behind them would be wrong.
  */
 const HALL_LANDMARKS: ReadonlySet<PeriodLandmarkKind> = new Set(['daiichi', 'grand-palace', 'meiji-seimei', 'mitsui-bussan', 'yusen', 'palace-hotel', 'bund-hotel',
-  'new-grand', 'specie-bank', 'daiichi-yokohama', 'kokusai', 'kaijo', 'palace-side', 'silk-center']);
+  'new-grand', 'specie-bank', 'daiichi-yokohama', 'nanto-bank', 'kokusai', 'kaijo', 'palace-side', 'silk-center']);
 /** Whether the landmark being built takes painted halls (buildLandmark sets it). */
 let halls = false;
 /**
@@ -142,6 +190,7 @@ function sidePanes(b: CityMeshBuilder, random: Random, x: number, facing: -1 | 1
 /** The National Diet Building (1936): granite wings, a portico and the stepped-pyramid tower. Its nightly
  * floodlighting only began on 28 November 1990, so in 1986 it stands dark but for its windows and its tower light. */
 function diet(b: CityMeshBuilder, random: Random): void {
+  if (isRealPicture()) return dietBuilding(b, random);
   const granite = '#cfc8b8', shadow = '#bdb6a6';
   // The forecourt: a low wall with gate posts, lawns either side of the approach.
   block(b, 'stone', '#8e8a80', -110, -8, -.3, 1.1, 0, .6); block(b, 'stone', '#8e8a80', 8, 110, -.3, 1.1, 0, .6);
@@ -249,6 +298,12 @@ function justice(b: CityMeshBuilder, random: Random): void {
 /** The Dai-ichi Seimei Building (1938): a granite colonnade facing the Hibiya moat. */
 function daiichi(b: CityMeshBuilder, random: Random): void {
   const granite = '#bdb6a8', column = '#cac3b5';
+  if (isRealPicture()) {
+    insuranceOffice(b, random, 'daiichi', lobbyPane);
+    block(b, 'wall', granite, -30, 30, 31, 36, 8, 34);
+    panes(b, random, -28, 28, 31.6, 35.4, 8, 14, 1, 1.4, 2);
+    return;
+  }
   block(b, 'floodlit', granite, -37, 37, -.5, 31, 2, 40);
   panes(b, random, -35, 35, 5, 27, 2, 10, 6, 1.6, 2.3);
   for (let i = 0; i <= 10; i++) { const x = -35 + i * 7; block(b, 'floodlit', column, x - 1, x + 1, 4.5, 28, 0, 2, 'bk'); }
@@ -395,6 +450,56 @@ function zenrinmon(b: CityMeshBuilder): void {
   b.colour.set(gold); b.cylinder('metal', 0, 9.8, z, .25, .8, 8);
 }
 
+/** The clock hall and the long green galleries above Nikko's platform.
+ * The clock has a recessed milk-glass dial behind the hour marks and hands. */
+function nikkoClockHall(b: CityMeshBuilder): void {
+  const green = '#275347', rim = '#182f32', cream = '#e8d4ab';
+  for (const x of [-16, -13.5, -11, -8.5, -6, -3.85, -1.95, 0, 1.95, 3.85, 6, 8.5, 11, 13.5, 16]) {
+    const hall = Math.abs(x) < 5;
+    const z = hall ? 3.93 : 5.91, w = hall ? .77 : .85;
+    b.colour.setRGB(.83, .42, .196);
+    b.paperLight(PAPER_LIGHT.shoji, () => b.front('lamp', x - w, x + w, 4.42, 6.75, z));
+    for (const a of [x - w, x, x + w]) block(b, 'metal', green, a - .058, a + .058, 4.36, 6.82, z - .11, z + .02, 'bkt');
+    for (const y of [4.28, 6.05, 6.71]) block(b, 'metal', green, x - w - .09, x + w + .09, y, y + .144, z - .16, z + .04, 'bk');
+  }
+  for (const h of [4, 7.08, 9.92]) {
+    block(b, 'metal', rim, -5.15, 5.15, h - .16, h, 3.54, 4.44, 'k');
+    block(b, 'wall', cream, -5.15, 5.15, h, h + .08, 3.48, 4.4, 'k');
+  }
+  for (const s of [-1, 1] as const) {
+    block(b, 'metal', green, s * 4.87 - .14, s * 4.87 + .14, 4.04, 9.82, 3.8, 4.04, 'bkt');
+    for (const i of [1, 2, 3, 4]) {
+      const x = s * (1.22 + i * .69);
+      block(b, 'metal', green, x - .19, x + .19, 7.82, 9.22, 3.9, 4.01, 'bk');
+      for (let j = 0; j < 5; j++) {
+        b.colour.setRGB(.49, .218, .068);
+        b.front('lamp', x - .144, x + .144, 7.94 + .24 * j, 8.11 + .24 * j, 3.88);
+      }
+    }
+  }
+  stationDial(b, 8.5, 3.69, green, rim);
+}
+
+/** Clock with a milk-glass dial, a metal bezel and raised hour marks. */
+function stationDial(b: CityMeshBuilder, height: number, face: number, green: string, rim: string): void {
+  const point = (a: number, r: number, z: number, w = 0): Vec3 =>
+    [r * Math.sin(a) + w * Math.cos(a), height + r * Math.cos(a) - w * Math.sin(a), face + z];
+  for (let i = 0; i < 24; i++) {
+    const a = Math.PI * i / 12, end = a + Math.PI / 12;
+    b.colour.set(green);
+    b.face('metal', [point(a, 1.18, -.02), point(end, 1.18, -.02), point(end, .99, 0), point(a, .99, 0)], [0, 0, -1]);
+    b.colour.setRGB(1.68, 1.11, .47);
+    b.face('lamp', [point(0, 0, 0), point(a, .99, 0), point(end, .99, 0)], [0, 0, -1]);
+    if (i % 2 === 0) {
+      b.colour.set(rim);
+      b.face('metal', [point(a, .75, -.02, -.051), point(a, .95, -.02, -.051), point(a, .95, -.02, .051), point(a, .75, -.02, .051)], [0, 0, -1]);
+    }
+  }
+  b.colour.set(rim);
+  for (const [a, r] of [[-2.9, .62], [1.09, .83]] as const)
+    b.face('metal', [point(a, -.1, -.05, -.06), point(a, r, -.05, -.045), point(a, r, -.05, .045), point(a, -.1, -.05, .06)], [0, 0, -1]);
+}
+
 /** Nikkō Station (1912), the Japanese National Railways' until JR began in April 1987: white Western-style clapboard,
  * green trim, a central gable and its clock. */
 function nikkoStation(b: CityMeshBuilder, random: Random): void {
@@ -405,18 +510,20 @@ function nikkoStation(b: CityMeshBuilder, random: Random): void {
   hipRoof(b, roof, -19, 19, 5, 19, 7.5, 11);
   block(b, 'floodlit', white, -5, 5, -.3, 10, 4, 18);
   hipRoof(b, roof, -5.6, 5.6, 3.4, 18.6, 10, 13.5);
-  b.colour.setRGB(2, 1.9, 1.6); b.front('lamp', -.7, .7, 8.2, 9.4, 3.97);
+  if (isRealPicture()) nikkoClockHall(b);
+  else { b.colour.setRGB(2, 1.9, 1.6); b.front('lamp', -.7, .7, 8.2, 9.4, 3.97); }
   block(b, 'metal', '#3a4a44', -6, 6, 3.4, 3.7, -1.2, 4, 'k');
   b.colour.set('#ffe2b6'); b.soffit(-5.4, 5.4, -1, 3.8, 3.39);
   lobbyPane(b, random() * .3, '#4a4038', -3, 3, .2, 3.2, 3.95);
+  if (isRealPicture()) stationArcade(b, false);
 }
 
 /**
  * A pagoda roof with its corners turned up (反り): each side falls from the top ring to an eave that runs level at the
  * middle and lifts `lift` at the corners, with a thick tile edge and a dark soffit. Flat eaves read as thin slabs.
  */
-function pagodaRoof(b: CityMeshBuilder, tile: string, z: number, eave: number, top: number, low: number, high: number, lift: number, edge: number): void {
-  const corner = (sx: number, sz: number, r: number, y: number): Vec3 => [sx * r, y, z + sz * r];
+function pagodaRoof(b: CityMeshBuilder, tile: string, z: number, eave: number, top: number, low: number, high: number, lift: number, edge: number, x = 0): void {
+  const corner = (sx: number, sz: number, r: number, y: number): Vec3 => [x + sx * r, y, z + sz * r];
   const sides: readonly (readonly [number, number, number, number, Vec3])[] = [[-1, -1, 1, -1, [0, 1, -1]], [1, -1, 1, 1, [1, 1, 0]], [1, 1, -1, 1, [0, 1, 1]], [-1, 1, -1, -1, [-1, 1, 0]]];
   for (const [ax, az, bx, bz, hint] of sides) {
     const a = corner(ax, az, eave, low + lift), c = corner(bx, bz, eave, low + lift), m: Vec3 = [(a[0] + c[0]) / 2, low, (a[2] + c[2]) / 2];
@@ -428,7 +535,7 @@ function pagodaRoof(b: CityMeshBuilder, tile: string, z: number, eave: number, t
     b.colour.set(tile).multiplyScalar(.72);
     for (const [p, q] of [[a, m], [m, c]] as const) b.face('roof', [p, q, [q[0], q[1] - edge, q[2]], [p[0], p[1] - edge, p[2]]], out);
   }
-  b.colour.set('#2a2224'); b.flat('roof', -eave, eave, z - eave, z + eave, low - edge - .02, -1);
+  b.colour.set('#2a2224'); b.flat('roof', x - eave, x + eave, z - eave, z + eave, low - edge - .02, -1);
 }
 /**
  * The unpainted five-storey pagodas of Kyoto and Nara, as the Nara cutscene and its repaints paint Kōfuku-ji over
@@ -525,9 +632,206 @@ function kyotoTower(b: CityMeshBuilder, random: Random): void {
   b.colour.set('#c8402e'); b.cylinder('metal', 0, 126, z, .5, 4.5, 8);
   b.colour.setRGB(3.5, .3, .2); b.box('lamp', -.4, .4, 130.5, 131.3, z - .4, z + .4);
 }
+/** The Kyoto painting has one broad blue roof. Its slope gathers toward the ridge,
+ * with a second curve lifting the corners of each course of tiles. The two faces share
+ * the ridge and the returns close the ends right down to the dark soffit. */
+function yasakaRoof(b: CityMeshBuilder): void {
+  const z = 10, courses = 5, rows = 42;
+  // u runs along the ridge, t uphill from the eave. Keep a little of the upturn at the ridge ends.
+  const tile = (u: number, t: number, s: number, rise = 0): Vec3 => [
+    u * (10.72 - 2.88 * t),
+    13.6 + 4.42 * t ** 1.78 + (1.16 - .66 * t) * u ** 8 + rise,
+    z + s * (1 - t) * 6.94,
+  ];
+  const down = (a: Vec3, h: number): Vec3 => [a[0], a[1] - h, a[2]];
+  for (const s of [-1, 1]) {
+    for (let j = 0; j < courses; j++) {
+      const lo = j / courses, hi = (j + 1) / courses;
+      for (let i = 0; i < rows; i++) {
+        const u = 2 * i / rows - 1, v = 2 * (i + 1) / rows - 1;
+        const a = tile(u, lo, s), c = tile(v, lo, s), d = tile(v, hi, s), e = tile(u, hi, s);
+        b.colour.set(i % 3 === 1 ? '#434572' : '#353761');
+        quad(b, 'roof', [a, c, d, e], [0, 1, s]);
+        // Cool reflected light along one side of each raised roll, visible from below at dusk.
+        b.colour.setRGB(.052, .045, .14);
+        quad(b, 'lamp', [a, tile(u + .013, lo, s, .105), tile(u + .013, hi, s, .105), e], [0, 1, s]);
+        b.colour.set('#272643');
+        quad(b, 'roof', [tile(u + .013, lo, s, .105), tile(u + .024, lo, s), tile(u + .024, hi, s), tile(u + .013, hi, s, .105)], [0, 1, s]);
+        if (j !== 0) continue;
+        quad(b, 'roof', [a, c, down(c, .33), down(a, .33)], [0, 0, s]);
+        quad(b, 'roof', [down(a, .33), down(c, .33), [c[0] * .7, 13.2, z], [a[0] * .7, 13.2, z]], [0, -1, 0]);
+        b.colour.setRGB(.55, .18, .026);
+        quad(b, 'lamp', [down(a, .33), down(c, .33), down(c, .41), down(a, .41)], [0, 0, s]);
+        const [x, y, edge] = tile((u + v) / 2, 0, s);
+        block(b, 'floodlit', '#ac301f', x - .13, x + .13, y - .62, y - .39, Math.min(edge, edge - s * 1.65), Math.max(edge, edge - s * 1.65), 't');
+        b.colour.setRGB(1.06, .5, .13);
+        b.front('lamp', x - .085, x + .085, y - .59, y - .44, edge + s * .015, s < 0 ? -1 : 1);
+      }
+      for (const end of [-1, 1]) {
+        const a = tile(end, lo, s), c = tile(end, hi, s);
+        b.colour.set('#353455');
+        quad(b, 'roof', [a, c, [end * 7.65, 13.15, c[2]], [end * 7.65, 13.15, a[2]]], [end, 0, 0]);
+        b.colour.set('#6e6890');
+        quad(b, 'roof', [a, c, down(c, -.19), down(a, -.19)], [end, 0, s]);
+      }
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = tile(i / 12 - 1, 1, s), c = tile((i + 1) / 12 - 1, 1, s);
+      const x0 = Math.min(s * a[0], s * c[0]), x1 = Math.max(s * a[0], s * c[0]);
+      block(b, 'roof', '#3b384f', x0, x1, a[1] - .36, a[1] + .28, z - .25, z + .25);
+    }
+    const x = 7.98 * s;
+    block(b, 'roof', '#35314c', x - .23, x + .23, 18.03, 18.97, z - .39, z + .39);
+    b.colour.setRGB(.94, .45, .105); b.front('lamp', x - .108, x + .108, 18.43, 18.69, z - .405);
+  }
+}
+
+/** The gate seen straight up Shijō-dōri. The stair and lanterns share the reserved 22 m
+ * frontage. Low red and amber lamp values supply the reflected colour of the lit timber. */
+function litYasakaGate(b: CityMeshBuilder): void {
+  const red = '#de3e1a', dark = '#491f26', gold = '#db934d';
+  const trim = (x0: number, x1: number, y0: number, y1: number, z: number, brass = false) => {
+    if (brass) b.colour.setRGB(.93, .385, .071);
+    else b.colour.setRGB(.55, .04, .009);
+    b.front('lamp', x0, x1, y0, y1, z);
+  };
+  for (let i = 0; i < 8; i++) {
+    const h = (i + 1) * .295;
+    block(b, 'stone', i % 2 ? '#90899a' : '#7d7888', -10.84, 10.84, -.3, h, i * .67 + .05, 17.7);
+    block(b, 'stone', '#b2a4a1', -10.84, 10.84, h - .09, h, i * .67 + .01, i * .67 + .11, 'kt');
+    // The stair noses catch the light falling through the gate.
+    b.colour.setRGB(.115, .072, .085);
+    b.front('lamp', -8.23, 8.23, h - .095, h, i * .67);
+  }
+  // The two stone lanterns at the foot of the steps, with pierced fireboxes.
+  for (const x of [-9.22, 9.22]) {
+    const z = 3.2;
+    block(b, 'stone', '#897e78', x - 1.04, x + 1.04, .54, 2.58, z - .96, z + .96);
+    block(b, 'stone', '#c7b8a6', x - .54, x + .54, 2.58, 3.53, z - .54, z + .54);
+    block(b, 'stone', '#958e88', x - .9, x + .9, 3.53, 3.84, z - .9, z + .9);
+    b.colour.setRGB(1.3, .65, .17); b.box('lamp', x - .54, x + .54, 3.84, 4.96, z - .54, z + .54, 'bt');
+    for (const dx of [-.54, 0, .54]) block(b, 'metal', dark, x + dx - .075, x + dx + .075, 3.83, 4.94, z - .63, z - .53, 'bkt');
+    block(b, 'metal', dark, x - .6, x + .6, 4.31, 4.45, z - .66, z + .6, 'bt');
+    pagodaRoof(b, '#56516a', z, 1.18, .23, 5.05, 5.72, .24, .18, x);
+    revolve(b, 'stone', '#8d8479', [[.28, 5.7], [.32, 5.94], [.04, 6.33]], 8, x, z);
+  }
+  // Keep an open passage down the middle. The outside bays are deep shadow behind a gold lattice.
+  for (const x of [-5.08, 5.08]) {
+    block(b, 'wall', '#322333', x - 2.15, x + 2.15, 2.36, 7.52, 7.05, 12.58);
+    b.colour.setRGB(.26, .1, .024); b.front('lamp', x - 1.8, x + 1.8, 2.7, 4.46, 6.93);
+    for (let j = -5; j <= 5; j++) {
+      const a = x + j * .35;
+      block(b, 'floodlit', gold, a - .062, a + .062, 2.59, 6.85, 6.42, 6.55, 'bt');
+    }
+    for (const y of [2.52, 4.28, 6.68]) {
+      block(b, 'floodlit', red, x - 2, x + 2, y, y + .32, 6.22, 6.68, 'bk');
+      trim(x - 2, x + 2, y + .12, y + .28, 6.2);
+    }
+    b.colour.setRGB(.91, .43, .16); b.front('lamp', x - 2.05, x + 2.05, 7, 8.7, 6.31);
+  }
+  for (const x of [-7.22, -2.94, 2.94, 7.22]) {
+    for (const z of [6.35, 13.25]) {
+      b.colour.set(red); b.cylinder('floodlit', x, 2.39, z, .43, 6.79, 12);
+      b.colour.set('#857875'); b.cylinder('stone', x, 2.31, z, .62, .42, 8);
+    }
+    trim(x - .25, x + .25, 2.74, 8.4, 5.91);
+    trim(x - .27, x - .16, 2.82, 8.4, 5.9, true);
+    for (let j = 0; j < 3; j++) {
+      const w = .62 + .24 * j, y = 7.68 + .39 * j, z = 5.56 - .36 * j;
+      block(b, 'floodlit', red, x - w, x + w, y, y + .37, z, 6.77, 'k');
+      trim(x - w, x + w, y + .22, y + .35, z - .02);
+      trim(x - .18, x + .18, y + .06, y + .27, z - .03, true);
+    }
+  }
+  for (const y of [6.98, 7.72, 8.51]) {
+    block(b, 'floodlit', red, -7.71, 7.71, y, y + .32, 5.99, 13.65, 'k');
+    trim(-7.71, 7.71, y + .11, y + .27, 5.97);
+  }
+  // The two hanging lamps under the lintel, visible against the dark opening.
+  for (const x of [-1.94, 1.94]) {
+    block(b, 'metal', dark, x - .07, x + .07, 6.34, 7.06, 6.22, 6.36);
+    revolve(b, 'lamp', '#ffaf4d', [[.28, 5.09], [.54, 5.29], [.61, 5.8], [.54, 6.16], [.3, 6.39]], 10, x, 6.3);
+    b.colour.set('#54231d');
+    for (const y of [4.99, 6.37]) b.cylinder('metal', x, y, 6.3, .31, .14, 8);
+    for (const y of [5.35, 6]) b.cylinder('metal', x, y, 6.3, .585, .048, 10, false);
+  }
+  block(b, 'metal', dark, -.86, .86, 6.28, 7.58, 5.79, 6.4);
+  trim(-.75, .75, 6.52, 6.64, 5.77, true);
+  trim(-.75, .75, 7.28, 7.4, 5.77, true);
+  // Projecting gallery and six glowing upper bays.
+  block(b, 'floodlit', red, -8.74, 8.74, 8.83, 9.58, 4.14, 15.86, 'k');
+  trim(-8.75, 8.75, 8.99, 9.42, 4.12);
+  trim(-8.75, 8.75, 9.4, 9.51, 4.1, true);
+  block(b, 'floodlit', red, -6.54, 6.54, 9.52, 13.31, 6.15, 13.85);
+  // The road bends past the end of the gallery. Carry its rhythm around the corner.
+  for (const side of [-1, 1] as const) {
+    const x = 6.58 * side;
+    b.colour.setRGB(.61, .245, .07);
+    b.side('lamp', x, 6.35, 13.65, 10, 12.37, side);
+    for (let i = 0; i <= 12; i++) {
+      const z = 6.35 + i * 7.3 / 12;
+      const w = i % 3 === 0 ? .13 : .056;
+      block(b, 'floodlit', i % 3 === 0 ? red : dark, x - .16, x + .16, 9.58, 12.88, z - w, z + w, 'bt');
+    }
+    for (const y of [9.8, 11.42, 12.39]) {
+      b.colour.setRGB(.32, .028, .01);
+      b.side('lamp', x + side * .17, 6.1, 13.9, y, y + .21, side);
+    }
+    for (let i = 0; i < 8; i++) {
+      const z = 4.47 + 1.56 * i;
+      block(b, 'floodlit', red, 8.51 * side - .11, 8.51 * side + .11, 9.56, 11.02, z - .1, z + .1);
+      b.colour.setRGB(.56, .208, .042); b.side('lamp', 8.64 * side, z - .12, z + .12, 10.94, 11.16, side);
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    const x = (i - 2.5) * 2.1;
+    b.colour.setRGB(1.03, .47, .17);
+    b.front('lamp', x - .98, x + .98, 9.79, 12.51, 6.1);
+    if (i === 2 || i === 3) {
+      block(b, 'floodlit', '#9b2718', x - .85, x + .85, 9.83, 11.63, 5.99, 6.07, 'bk');
+      trim(x - .68, x + .68, 10.03, 11.44, 5.97);
+    } else {
+      for (let j = -2; j <= 2; j++) {
+        const u = x + j * .31;
+        block(b, 'metal', dark, u - .047, u + .047, 9.85, 11.47, 5.94, 6.08, 'bkt');
+      }
+    }
+  }
+  for (const y of [11.41, 12.35, 12.84]) {
+    block(b, 'floodlit', red, -6.83, 6.83, y, y + .29, 5.79, 6.22, 'bk');
+    trim(-6.82, 6.82, y + .04, y + .22, 5.78);
+  }
+  for (let i = -3; i <= 3; i++) {
+    const x = i * 2.1;
+    block(b, 'floodlit', red, x - .14, x + .14, 9.59, 13, 5.58, 5.89, 'bk');
+    trim(x - .12, x + .12, 9.61, 12.55, 5.57);
+    block(b, 'floodlit', red, x - .46, x + .46, 12.36, 12.78, 4.95, 6.03, 'k');
+    block(b, 'floodlit', red, x - .75, x + .75, 12.77, 13.26, 4.18, 6.03, 'k');
+    trim(x - .4, x + .4, 12.44, 12.65, 4.92, true);
+    trim(x - .72, x + .72, 12.97, 13.21, 4.16);
+  }
+  for (const y of [9.72, 10.29, 10.75]) {
+    block(b, 'floodlit', red, -8.67, 8.67, y, y + .16, 4.28, 4.5, 'bk');
+    trim(-8.67, 8.67, y + .03, y + .15, 4.26, y === 10.75);
+    for (const x of [-8.51, 8.51]) block(b, 'floodlit', red, x - .12, x + .12, y, y + .16, 4.45, 15.48);
+  }
+  for (let i = -10; i <= 10; i++) {
+    const x = i * .85;
+    block(b, 'floodlit', red, x - .09, x + .09, 9.56, 11.04, 4.1, 4.3);
+    trim(x - .07, x + .07, 9.63, 10.97, 4.08);
+    if (i % 2 === 0) trim(x - .13, x + .13, 10.98, 11.21, 4.07, true);
+  }
+  yasakaRoof(b);
+}
+
 /** Yasaka Shrine's west gate (西楼門, 1497) at the head of Shijō-dōri: a vermilion
  * two-storey gate under cypress-bark roofs, up its stone steps. */
 function yasakaGate(b: CityMeshBuilder, random: Random): void {
+  if (isRealPicture()) {
+    random(); // Keep the original upper window's draw in the landmark stream.
+    litYasakaGate(b);
+    return;
+  }
   const z = 9, vermilion = '#c8402e', white = '#f0ebe0', bark = '#4a3a30';
   for (let i = 0; i < 6; i++) block(b, 'stone', i % 2 ? '#9a958a' : '#8e897e', -10, 10, -.3, (i + 1) * .42, i * 1.05, z + 6);
   const y = 2.5;
@@ -565,25 +869,11 @@ function daibutsuden(b: CityMeshBuilder, random: Random): void {
   hipRoof(b, tile, -27.5, 27.5, z + 2, z + 50, 31.6, 46.6);
   for (const x of [-19.5, 19.5]) { b.colour.set(gold); b.box('metal', x - .9, x + .9, 46.4, 49.2, z + 25.2, z + 26.8, 'b'); }
 }
-/** JNR Nara Station (1934): a temple-roofed hall with its sōrin, between low white wings. */
-function naraStation(b: CityMeshBuilder, random: Random): void {
-  const white = '#ece6da', tile = '#3e4a4c', bronze = '#6b5a3a';
-  block(b, 'floodlit', white, -20, 20, -.3, 7, 6, 18);
-  panes(b, random, -19, 19, 1, 6.5, 6, 14, 2, 1.1, 2.2, WINDOW_KIND.home, '#3a4040');
-  hipRoof(b, tile, -21, 21, 5, 19, 7, 10);
-  block(b, 'floodlit', white, -7, 7, -.3, 12, 4, 18);
-  lobbyPane(b, random() * .3, '#4a4038', -4.5, 4.5, .3, 6, 3.95);
-  skirt(b, tile, 0, 11, 9.5, 9.5, 7.2, 7.2, 11.6, 13.4);
-  hipRoof(b, tile, -7.6, 7.6, 3.4, 18.6, 13.2, 19.6);
-  block(b, 'metal', bronze, -.18, .18, 19.4, 24, 10.82, 11.18);
-  for (let k = 0; k < 5; k++) block(b, 'metal', bronze, -.5, .5, 20.2 + k * .7, 20.4 + k * .7, 10.5, 11.5);
-}
-
 /** The great halls of the Hongan-ji, Kyoto's largest timber buildings: Higashi Honganji's
  * Goei-dō (1895), 76 m across and 38 m high, its Amida-dō (1895), and Nishi Honganji's
  * Goei-dō (1636). A veranda of columns before a wall of doors, a skirt roof, and a vast
  * tiled hipped-gable roof, on a stone podium. */
-function honganjiHall(b: CityMeshBuilder, random: Random, width: number, depth: number, height: number): void {
+function honganjiHall(b: CityMeshBuilder, random: Random, width: number, depth: number, height: number, higashi = false): void {
   const s = height / 38, hw = width / 2, z0 = 2, z1 = z0 + depth, zm = (z0 + z1) / 2, wood = '#5a4434', tile = '#464b52';
   block(b, 'stone', '#8e897e', -hw - 2, hw + 2, -.3, 1.5 * s, 0, z1 + 2);
   block(b, 'floodlit', '#e6dece', -hw + 4 * s, hw - 4 * s, 1.5 * s, 13 * s, z0 + 4 * s, z1 - 4 * s);
@@ -593,6 +883,7 @@ function honganjiHall(b: CityMeshBuilder, random: Random, width: number, depth: 
     const x = -hw + 4 * s + (i + .5) * (width - 8 * s) / bays;
     lobbyPane(b, random() * .4, '#3a2c22', x - 1.6 * s, x + 1.6 * s, 2.4 * s, 9.5 * s, z0 + 3.95 * s);
   }
+  if (higashi) return higashiHallRoofs(b, width, depth, height);
   skirt(b, tile, 0, zm, hw + 3 * s, depth / 2 + 3 * s, hw - 5 * s, depth / 2 - 5 * s, 12.6 * s, 17 * s);
   block(b, 'wall', wood, -hw + 6 * s, hw - 6 * s, 16.6 * s, 21 * s, z0 + 6 * s, z1 - 6 * s);
   hipRoof(b, tile, -hw - s, hw + s, z0 - s, z1 + s, 20.6 * s, height);
@@ -615,10 +906,141 @@ function minamiza(b: CityMeshBuilder, random: Random, maneki = true): void {
   }
   b.colour.set(tile); for (const x of [c - 9, c + 9]) b.face('roof', [[x - 6, 18.4, -1.2], [x + 6, 18.4, -1.2], [x, 21.8, .4]], [0, .4, -1]);
   hipRoof(b, tile, c - 23, c + 23, -1, 41, 18, 23);
-  block(b, 'wall', '#4a3a2e', c - 4, c + 4, 23, 27, 6, 12);
+  // The turret stands on the front pitch, well below the 23 m ridge.
+  block(b, 'wall', '#4a3a2e', c - 4, c + 4, 18, 27, 6, 12);
   block(b, 'wall', '#f0ebe0', c - 3.6, c + 3.6, 23.5, 26.5, 5.9, 6);
   hipRoof(b, tile, c - 5.2, c + 5.2, 4.8, 13.2, 27, 29.6);
+  if (isRealPicture()) minamizaFront(b, maneki);
 }
+/** Vertical department-store name on a green blade, seen on the eastbound approach.
+ * Plain strokes in sign-local coordinates, with +Z to the viewer's left. */
+function daimaruBlade(b: CityMeshBuilder): void {
+  block(b, 'metal', '#16584e', 49.2, 49.68, 5.32, 25.42, .18, 3.42, '');
+  const letters: Record<string, number[][]> = {
+    D: [[0, 0, 0, 1, .7, 1, 1, .75, 1, .25, .7, 0, 0, 0]],
+    A: [[0, 0, .5, 1, 1, 0], [.2, .39, .8, .39]],
+    I: [[.5, 0, .5, 1], [.19, 0, .81, 0], [.19, 1, .81, 1]],
+    M: [[0, 0, 0, 1, .5, .4, 1, 1, 1, 0]],
+    R: [[0, 0, 0, 1, .83, 1, 1, .86, 1, .64, .83, .5, 0, .5], [.52, .5, 1, 0]],
+    U: [[0, 1, 0, .2, .23, 0, .77, 0, 1, .2, 1, 1]],
+  };
+  b.colour.set('#fff4d6');
+  Array.from('DAIMARU').forEach((letter, row) => {
+    for (const path of letters[letter]!) for (let i = 2; i < path.length; i += 2) {
+      const dy = (path[i + 1]! - path[i - 1]!) * 2, dz = (path[i - 2]! - path[i]!) * 1.7;
+      const r = .115 / Math.hypot(dy, dz);
+      const pt = (k: number, side: number): Vec3 =>
+        [49.71, 22.73 - row * 2.78 + path[k + 1]! * 2 + side * dz * r, 2.65 - path[k]! * 1.7 - side * dy * r];
+      b.face('lamp', [pt(i - 2, -1), pt(i, -1), pt(i, 1), pt(i - 2, 1)], [1, 0, 0]);
+    }
+  });
+}
+
+/** Daimaru on Shijō. The spare 1960s cladding, the 1965 bronze peacock and the
+ * eighth-floor restaurant over the roof terrace all predate the 2014 recladding. */
+function daimaru(b: CityMeshBuilder, random: Random): void {
+  const enamel = '#ddd7c7', joint = '#a59e90', bronze = '#64523b', green = '#20584d';
+  b.pattern = WALL_PATTERN.panels;
+  block(b, 'wall', enamel, -51, 51, -.6, 27.8, 3.35, 87);
+  block(b, 'wall', '#bdb5a5', -44, 40, 27.8, 31.5, 15, 85);
+  block(b, 'metal', joint, -44.3, 40.3, 31.5, 31.8, 14.7, 85.3);
+  panes(b, random, -43, 39, 28, 31.4, 15, 30, 1, 2.42, 2.2, WINDOW_KIND.shop);
+  // The old east wall faces Takakura. Recessed bays survive on this side.
+  sidePanes(b, random, -51, -1, 6, 84, 5, 27, 22, 6, 1.85, 2.55);
+  sidePanes(b, random, 51, 1, 5, 85, 5, 27, 16, 6, 2.55, 2.15);
+  for (let i = 0; i <= 11; i++) {
+    const z = 6 + i * 78 / 11;
+    block(b, 'stone', '#c6b9a6', -51.3, -51, .2, 27.5, z - .33, z + .33);
+  }
+  b.pattern = WALL_PATTERN.plain;
+  for (const s of [-1, 1] as const) {
+    const x = s * 27.5;
+    // Deep vertical fins over each run of dark bronze window frames.
+    for (let i = -5; i <= 5; i++) {
+      const u = x + i * 3.8;
+      block(b, 'metal', joint, u - 1.5, u + 1.5, 5, 26.9, 3.23, 3.36);
+      panes(b, random, u - 1.45, u + 1.45, 5.1, 26.8, 3.22, 2, 6, 1.28, 2.22);
+      block(b, 'stone', enamel, u - 1.82, u - 1.47, 4.9, 27.1, 2.82, 3.35);
+    }
+    block(b, 'stone', '#e6dfcf', x - 21.5, x + 21.5, 26.9, 27.4, 2.78, 3.36);
+  }
+  // Broad display windows, doors on the centre line and a canopy of fluorescent tubes.
+  panes(b, random, -50, 50, .08, 4.06, 3.35, 20, 1, 4.76, 3.75, WINDOW_KIND.shop, '#413a37');
+  for (let x = -50; x <= 50; x += 5) {
+    block(b, 'metal', bronze, x - .16, x + .16, -.12, 4.16, 3.02, 3.35);
+    if (Math.abs(x) < 10) block(b, 'metal', bronze, x - .06, x + .06, 0, 3.9, 2.94, 3.02);
+  }
+  block(b, 'metal', green, -51.4, 51.4, 4.07, 4.71, .12, 3.38);
+  block(b, 'metal', '#b99864', -51.4, 51.4, 4.14, 4.24, .07, .12);
+  b.colour.set('#ffedc4'); b.soffit(-51, 51, .25, 3.31, 4.06);
+  daimaruBlade(b);
+  // A 5 × 7 m relief, abstracted into a fan of overlapping bronze feathers.
+  block(b, 'stone', '#eee4cd', -4.8, 4.8, 4.72, 19.5, 3.12, 3.36);
+  for (let i = -8; i <= 8; i++) {
+    const a = i * .17;
+    const point = (t: number, r: number): Vec3 => [2.5 * r * Math.sin(t), 9 + 4.75 * r * Math.cos(t), 2.97 - r * .19];
+    b.colour.set(i % 2 ? '#836b46' : '#695839');
+    b.face('metal', [point(a, .04), point(a - .087, .9), point(a, 1), point(a + .087, .9)], [0, 0, -1]);
+    const [x, y] = point(a, .84);
+    b.colour.set('#32635a');
+    b.face('metal', [[x - .13, y, 2.77], [x, y + .23, 2.77], [x + .13, y, 2.77], [x, y - .23, 2.77]], [0, 0, -1]);
+  }
+  revolve(b, 'metal', bronze, [[.09, 6.75], [.55, 8.64], [.16, 9.7], [.15, 10.3], [.3, 10.58], [0, 10.93]], 10, 0, 2.55);
+}
+
+/** Miyako Hotel at Keage. Two staggered guest wings on the wooded slope. The main
+ * wing has eight floors, with a low tiled garden pavilion farther up the hill. */
+function miyakoHotel(b: CityMeshBuilder, random: Random): void {
+  const cream = '#ded1b3', tile = '#ac8666', bronze = '#59483e';
+  // The forest bank rises under the terrace. Bury its foot through the uphill road's grade.
+  block(b, 'stone', '#74695b', -55, 55, -3, 7.8, 19, 64);
+  block(b, 'stone', '#b0a590', -55.4, 55.4, 7.8, 8.12, 18.6, 64.4);
+  // A rising entrance drive beside the terrace, with a low parapet on the valley side.
+  for (const [x0, x1, y0, y1] of [[-50, 29, -1.2, 8.12], [29, 44, 8.12, 8.12]]) {
+    b.colour.set('#827664');
+    quad(b, 'stone', [[x0, -2, 3], [x1, -2, 3], [x1, y1, 3], [x0, y0, 3]], [0, 0, -1]);
+    b.colour.set('#675e58');
+    quad(b, 'ground', [[x0, y0, 3], [x1, y1, 3], [x1, y1, 18.6], [x0, y0, 18.6]], [0, 1, 0]);
+    b.colour.set('#bcae9a');
+    quad(b, 'stone', [[x0, y0, 3], [x1, y1, 3], [x1, y1 + .68, 3], [x0, y0 + .68, 3]], [0, 0, -1]);
+  }
+  b.colour.set('#827664'); b.side('stone', 44, 3, 18.6, -2, 8.12, 1);
+  for (const x of [-43, -31, -20, -10, 4, 15]) {
+    const y = -1.2 + (x + 54) * 9.32 / 79;
+    block(b, 'stone', '#aa9782', x - 4, x + 4, -2, y, 1.2, 3);
+    block(b, 'wall', '#495737', x - 3.84, x + 3.84, y, y + .7, 1.36, 2.98);
+  }
+  b.pattern = WALL_PATTERN.tile;
+  for (const [left, right, front, floors, bays] of [[-53, 15, 30, 8, 17], [15, 54, 38, 6, 10]] as const) {
+    const roof = 13.4 + (floors - 1) * 3.25;
+    block(b, 'wall', tile, left, right, 8.12, roof, front, front + 22);
+    block(b, 'wall', cream, left - .45, right + .45, roof, roof + .67, front - 1.65, front + 22.4);
+    panes(b, random, left + 1, right - 1, 8.2, 13.22, front, bays, 1, 3.55, 4, WINDOW_KIND.lobby);
+    panes(b, random, left + .6, right - .6, 13.4, roof, front, bays, floors - 1, 3.37, 2.54, WINDOW_KIND.home);
+    for (let floor = 1; floor < floors; floor++) {
+      const y = 13.4 + (floor - 1) * 3.25;
+      block(b, 'wall', cream, left, right, y - .28, y + .1, front - 1.6, front + .05, '');
+      block(b, 'metal', bronze, left, right, y + .95, y + 1.05, front - 1.55, front - 1.44);
+      for (let j = 0; j <= bays; j++) {
+        const x = left + .6 + j * (right - left - 1.2) / bays;
+        block(b, 'metal', bronze, x - .056, x + .056, y, y + .99, front - 1.54, front - 1.45);
+      }
+    }
+    for (const s of [-1, 1] as const) {
+      const x = s < 0 ? left : right;
+      sidePanes(b, random, x, s, front + 2, front + 20, 13.4, roof, 5, floors - 1, 2.18, 1.95);
+    }
+  }
+  b.pattern = WALL_PATTERN.plain;
+  block(b, 'metal', bronze, -21, 5, 12.45, 12.91, 20.1, 30.1);
+  for (const x of [-19, 3]) revolve(b, 'stone', cream, [[.37, 8.12], [.32, 12], [.55, 12.45]], 10, x, 21.5);
+  b.colour.set('#ffdeb1'); b.soffit(-20.6, 4.6, 20.5, 29.8, 12.44);
+  block(b, 'stone', '#786957', 19, 49, 4, 26.4, 62, 75);
+  block(b, 'wall', '#8c7a64', 19, 49, 26.4, 30.4, 62, 75);
+  panes(b, random, 19.3, 48.7, 26.8, 30, 62, 14, 1, 1.88, 2.4, WINDOW_KIND.home);
+  hipRoof(b, '#45514d', 17.5, 50.5, 60.7, 76.3, 30.4, 33.4);
+}
+
 /** Keage power station (1912) on the Lake Biwa canal: a long two-storey hall of red brick with
  * stone string courses and tall paired windows, under a slate hipped roof. */
 function keagePower(b: CityMeshBuilder, random: Random): void {
@@ -671,31 +1093,72 @@ function keagePower(b: CityMeshBuilder, random: Random): void {
     b.beacon(x, 3.85, -8.8, 2.6, 1.7, .9, .5);
   }
 }
+/** The broad sides of the museum face the canal and the turn behind the
+ * torii. Recessed hall windows in two rows, with a sandstone belt between
+ * them. The entrance hall faces the avenue, so these wings stay dimmer. */
+function museumWing(b: CityMeshBuilder, s: -1 | 1, rear: boolean): void {
+  const x = 55 * s, start = rear ? s * 33.5 - 21.5 : 4, length = rear ? 43 : 66;
+  const relief = (colour: string, a: number, c: number, y: number, h: number, d: number) => {
+    if (rear) block(b, 'stone', colour, a, c, y, y + h, 70 - d, 70 + d, 'f');
+    else block(b, 'stone', colour, x - d, x + d, y, y + h, a, c, s > 0 ? 'l' : 'r');
+  };
+  const panel = (key: 'metal' | 'lamp' | 'stone', a: number, c: number, y: number, h: number, d: number) => {
+    if (rear) b.front(key, a, c, y, y + h, 70 + d, 1);
+    else b.side(key, x + d * s, a, c, y, y + h, s);
+  };
+  for (const [y, h] of [[1.6, .44], [7.1, .29], [13.17, .33]] as const)
+    relief('#b7a387', start, start + length, y, h, .28);
+  const bays = rear ? 8 : 13, pitch = (length - 1) / bays;
+  for (let bay = 0; bay < bays; bay++) {
+    const z = start + .5 + (bay + .5) * pitch;
+    relief('#e7c392', z - 2.7, z - 2.31, 2.05, 11.1, .22);
+    for (let floor = 0; floor < 2; floor++) {
+      const y = 2.74 + floor * 5.32;
+      b.tint('#553e37');
+      panel('metal', z - 1.44, z + 1.44, y, 3.51, .04);
+      const lit = (bay + floor * 3) % 5;
+      if (lit < 2) b.tint('#292537');
+      else b.colour.setRGB(.09 * lit, .037 * lit, .013 * lit);
+      for (const a of [z - 1.2, z + .08])
+        panel(lit < 2 ? 'metal' : 'lamp', a, a + 1.12, y + .18, 3.11, .08);
+      b.tint('#543d32');
+      panel('metal', z - 1.34, z + 1.34, y + 2.56, .14, .117);
+      b.tint('#ffe0a7');
+      panel('stone', z - 1.63, z + 1.63, y - .17, .17, .18);
+    }
+    if (bay % 2 === 0) {
+      b.colour.setRGB(2.23, .86, .14);
+      panel('lamp', z - 2.73, z - 2.28, 3.6, .84, .33);
+    }
+  }
+}
+
 /** The Kyoto City Museum of Art (1933) at Okazaki, in the Imperial Crown style: long tan wings
  * either side of a central block crowned by a tiled Japanese roof. */
 function kyotoMuseum(b: CityMeshBuilder, random: Random): void {
   const tan = '#c9b48e', tile = '#4a4e52';
-  for (const s of [-1, 1]) {
+  const real = isRealPicture();
+  for (const s of [-1, 1] as const) {
     const x0 = s < 0 ? -55 : 12, x1 = s < 0 ? -12 : 55;
     block(b, 'floodlit', tan, x0, x1, -.3, 14, 4, 70);
     panes(b, random, x0 + 2, x1 - 2, 3, 12, 4, 9, 2, 1.6, 3, WINDOW_KIND.dark, '#2e3036');
-    hipRoof(b, tile, x0 - 1, x1 + 1, 3, 71, 14, 17.5);
+    if (real) {
+      museumWing(b, s, false);
+      museumWing(b, s, true);
+      const mid = (x0 + x1) / 2;
+      // Continuous long slopes and a ridge cap along the depth of the hall.
+      skirt(b, tile, mid, 37, 22.5, 34, .26, 12, 14, 17.5);
+      block(b, 'roof', '#564753', mid - 22.5, mid + 22.5, 13.75, 14.03, 3, 71, 'bt');
+      block(b, 'roof', '#353348', mid - .34, mid + .34, 17.43, 17.81, 24.9, 49.1);
+    } else hipRoof(b, tile, x0 - 1, x1 + 1, 3, 71, 14, 17.5);
   }
   block(b, 'floodlit', tan, -12, 12, -.3, 20, 0, 34);
   lobbyPane(b, random() * .3, '#3a3430', -4, 4, .3, 8, -.03);
-  hipRoof(b, tile, -15.5, 15.5, -3, 37, 20, 30);
-}
-/** Kyoto Station's third building (1952), opposite the tower: a long, low concrete block with a
- * tall central block, set back across its open forecourt. Its JNR signs became JR only in April 1987. */
-function kyotoStation1952(b: CityMeshBuilder, random: Random): void {
-  const concrete = '#d8d4c8', z = 70;
-  b.colour.set('#8f8c86'); b.flat('stone', -80, 80, 0, z, -.03);
-  block(b, 'floodlit', concrete, -80, 80, -.3, 9, z, z + 28);
-  panes(b, random, -78, -18, 1, 8.4, z, 20, 2, 2.2, 2.4, WINDOW_KIND.lobby, '#3a4048');
-  panes(b, random, 18, 78, 1, 8.4, z, 20, 2, 2.2, 2.4, WINDOW_KIND.lobby, '#3a4048');
-  block(b, 'floodlit', concrete, -16, 16, -.3, 30, z + 2, z + 26);
-  panes(b, random, -14, 14, 9.6, 29, z + 2, 8, 6, 2.2, 2.2, WINDOW_KIND.office, '#3a4048');
-  lobbyPane(b, random() * .3, '#3a3a40', -12, 12, .3, 7.6, z - .03);
+  if (real) {
+    skirt(b, tile, 0, 17, 15.5, 20, .31, 4.5, 20, 30);
+    block(b, 'roof', '#564753', -15.5, 15.5, 19.6, 20.05, -3, 37, 'bt');
+    block(b, 'roof', '#353348', -.42, .42, 29.83, 30.44, 12, 22);
+  } else hipRoof(b, tile, -15.5, 15.5, -3, 37, 20, 30);
 }
 /** Heian Jingū's Ōtenmon (1895): a vermilion two-storey gate under green-glazed tiles. */
 function otenmon(b: CityMeshBuilder, random: Random): void {
@@ -749,6 +1212,127 @@ function ikomaTowers(b: CityMeshBuilder): void {
   }
 }
 
+/** The mountain stations at street level. Ticket counters in the centre, a row of small
+ * concession stands facing the road. The shop material puts shelves and customers behind the
+ * windows, with a projecting transom and an illuminated timetable rail framing each bay. */
+function stationArcade(b: CityMeshBuilder, yumoto: boolean): void {
+  const trades = yumoto
+    ? ['wagashi', 'souvenirs', 'tea', 'travel', 'reception', 'lounge', 'soba', 'sweets', 'bakery']
+    : ['buns', 'tea', 'travel', 'reception', 'lounge', 'souvenirs', 'soba'];
+  const n = trades.length, pitch = yumoto ? 5.5 : 4.9;
+  const z = yumoto ? 1.87 : 5.87, edge = yumoto ? -1.4 : 3.52;
+  const trim = yumoto ? '#25395a' : '#305049', rail = '#512d21';
+  const half = n * pitch / 2;
+  for (let i = 0; i < n; i++) {
+    const x = (i - (n - 1) / 2) * pitch, x0 = x - pitch / 2 + .16, x1 = x + pitch / 2 - .16;
+    // Nikko's central doors project in front of this wall.
+    const front = !yumoto && Math.abs(x) < 5 ? 3.86 : z;
+    b.print = shopTilePrint(shopTileIndex(trades[i]!));
+    b.colour.setRGB(.03 + .012 * i, 1.33, 0);
+    b.front('shop', x0, x1, .16, 2.92, front);
+    b.colour.setRGB(.94, .4, .11);
+    b.paperLight(PAPER_LIGHT.fanlight, () => b.front('lamp', x0, x1, 2.91, 3.55, front - .015));
+    for (let j = 1; j < 6; j++) {
+      const a = x0 + (x1 - x0) * j / 6;
+      block(b, 'metal', rail, a - .042, a + .042, 2.89, 3.65, front - .095, front, 'bkt');
+    }
+    for (const y of [.07, 2.85, 3.52]) block(b, 'metal', trim, x0 - .05, x1 + .05, y, y + .14, front - .14, front, 'bk');
+    for (const a of [x0, x1]) block(b, 'metal', rail, a - .105, a + .105, .1, 3.69, front - .12, front + .04, 'bkt');
+    // The standing timber posts, footings, and lamps at the outer edge of the platform roof.
+    const post = x - pitch / 2;
+    block(b, 'metal', trim, post - .11, post + .11, 0, 3.83, edge, edge + .23, 'bt');
+    block(b, 'stone', '#9b867c', post - .26, post + .26, -.12, .43, edge - .14, edge + .38);
+    block(b, 'metal', rail, post - .43, post + .43, 3.41, 3.68, edge - .05, edge + .32);
+    paperLamp(b, x + (i % 2 ? 1.42 : -1.46), 3.67, edge + .18, i % 3 !== 1);
+    stationKiosk(b, i, x, pitch, edge, trades[i]!, yumoto);
+    if (i % 2 === 0) {
+      const word = verticalIndex((yumoto ? ['箱根', 'みやげ', '温泉', 'そば', '喫茶'] : ['日光', '茶屋', 'みやげ', 'そば'])[i / 2]!);
+      const [lo, hi] = verticalWordSlice(word, 22);
+      const out = edge - 1.22, high = yumoto ? 4.69 : 3.62, low = yumoto ? 2.37 : 1.82;
+      block(b, 'metal', trim, post - .075, post + .075, low, high, out - .07, edge + .02, '');
+      b.print = printSlice(signPrint('vertical', word), lo, hi);
+      b.colour.set('#ffffff');
+      for (const side of [-1, 1] as const) b.side('sign', post + side * .085, out, edge - .08, low + .09, high - .09, side);
+      b.colour.setRGB(.95, .39, .105);
+      b.front('lamp', post - .038, post + .038, low + .05, high - .05, out - .085);
+    }
+  }
+  block(b, 'metal', trim, half - .11, half + .11, 0, 3.84, edge, edge + .23);
+  block(b, 'metal', trim, -half - .24, half + .24, 3.63, 3.92, edge - .16, z + .08, 'k');
+  b.colour.setRGB(.66, .25, .065);
+  b.front('lamp', -half, half, 3.69, 3.77, edge - .18);
+  // Seen at a slant from the grid, the station end is the first occupied room.
+  const end = yumoto ? 26.06 : 18.06;
+  for (const side of [-1, 1] as const) {
+    const a = end * side;
+    for (let i = 0; i < 2; i++) {
+      const z0 = z + .6 + i * 4.95;
+      b.colour.setRGB(.06, 1.3, 0);
+      b.print = shopTilePrint(shopTileIndex(i ? 'lounge' : 'kissaten'));
+      b.side('shop', a, z0, z0 + 4.58, .32, 3.37, side);
+      for (const v of [z0, z0 + 2.29, z0 + 4.58])
+        block(b, 'metal', trim, a - .12, a + .12, .25, 3.46, v - .082, v + .082, 'bt');
+    }
+    block(b, 'metal', trim, a - .36, a + .36, 3.44, 3.7, z + .12, z + 10.36);
+    // Returns are the first facade seen from each starting grid. Carry the gallery
+    // around the corner and give the long hall a lit cobalt side frieze.
+    const face = a + side * (yumoto ? .29 : .02);
+    const y0 = yumoto ? 4.35 : 4.43, y1 = yumoto ? 5.16 : 6.78;
+    for (let i = 0; i < 4; i++) {
+      const from = z + .47 + i * 2.71;
+      b.colour.setRGB(.87, .406, .135);
+      b.paperLight(yumoto ? PAPER_LIGHT.fanlight : PAPER_LIGHT.shoji,
+        () => b.side('lamp', face, from, from + 2.07, y0, y1, side));
+      for (const k of [0, .5, 1]) {
+        const v = from + k * 2.07;
+        block(b, 'metal', trim, face - .097, face + .097, y0 - .11, y1 + .12, v - .068, v + .068, 'bt');
+      }
+      for (const h of [y0 - .12, y1]) block(b, 'metal', trim, face - .135, face + .135, h, h + .13, from - .16, from + 2.23);
+    }
+    for (const v of [z + .24, z + 5.33, z + 10.31]) {
+      block(b, 'metal', rail, a - .14, a + .14, .19, 3.46, v - .12, v + .12, 'bt');
+      block(b, 'metal', rail, a - .47, a + .47, 3.31, 3.45, v - .09, v + .09, 't');
+      paperLamp(b, a + side * .48, 3.39, v, v < z + 4);
+    }
+  }
+  // Projecting outer beams, scalloped tile ends and warm ceiling lights over the platform.
+  eave(b, half * 2 + .36, yumoto ? 4.08 : 3.92, edge - .48, true, edge + .72);
+  for (let i = 0; i < n; i++) {
+    const a = i * pitch - half;
+    block(b, 'metal', rail, a - .28, a + .28, 3.28, 3.44, edge - .105, edge + .45, 'kt');
+    b.colour.setRGB(.68, .266, .053);
+    b.front('lamp', a - .21, a + .21, 3.31, 3.39, edge - .12);
+    b.soffit(a + .56, a + pitch - .56, edge + .32, edge + .52, 3.615);
+    if (yumoto) {
+      // Blue-and-white concrete fascia of the 1974 hall, with an illuminated slatted frieze.
+      b.colour.setRGB(.56 + .06 * (i % 3), .204, .048);
+      b.paperLight(PAPER_LIGHT.fanlight, () => b.front('lamp', a + .14, a + pitch - .14, 4.6, 5.21, 1.65));
+      for (const h of [4.53, 5.18]) block(b, 'metal', trim, a, a + pitch, h, h + .095, 1.53, 1.72, 'bk');
+    }
+  }
+  if (!yumoto) {
+    for (const x of [-5.57, -3.15, 3.15, 5.57]) {
+      block(b, 'metal', trim, x - .097, x + .097, .12, 3.42, -.86, -.64, 'bt');
+      block(b, 'stone', '#887c6c', x - .18, x + .18, -.06, .52, -.91, -.61, 'b');
+      block(b, 'metal', trim, x - .42, x + .42, 3.15, 3.39, -.97, -.54, 't');
+      paperLamp(b, x - .56 * Math.sign(x), 3.36, -.74, Math.abs(x) < 5);
+    }
+    eave(b, 12.2, 3.76, -1.46, true);
+    return;
+  }
+  // The hillside platform windows above the hall, seen by the whole starting field.
+  for (let x = -27; x <= 27; x += 6) {
+    b.colour.setRGB(.76, .355, .116); b.paperLight(PAPER_LIGHT.shoji, () => b.front('lamp', x - 2.28, x + 2.28, 6.04, 8.18, 8.91));
+    for (let j = -3; j <= 3; j++) {
+      const a = x + j * .76;
+      block(b, 'metal', trim, a - .057, a + .057, 5.96, 8.29, 8.78, 8.92, 'bkt');
+    }
+    for (const y of [5.95, 7.51, 8.17]) block(b, 'metal', trim, x - 2.34, x + 2.34, y, y + .11, 8.71, 8.92, 'bk');
+  }
+  block(b, 'metal', '#2f3347', -30, 30, 8.3, 8.53, 7.44, 9.05, 'k');
+  b.colour.setRGB(.55, .24, .058); b.front('lamp', -30, 30, 8.36, 8.42, 7.43);
+}
+
 /** Hakone-Yumoto Station as it stood from 1974 to 2009: a long single-storey concrete building in blue and white,
  * its concourse glazed to the road, the Tozan Railway's platform roof behind and above it. */
 function yumotoStation(b: CityMeshBuilder, random: Random): void {
@@ -768,6 +1352,7 @@ function yumotoStation(b: CityMeshBuilder, random: Random): void {
   block(b, 'wall', '#b9b5aa', -30, 30, 5.2, 8.6, 9, 18);
   b.colour.set('#56605e'); b.gableRoof('roof', -31, 31, 8, 19, 8.6, 1.6);
   for (let x = -27; x <= 27; x += 6) { b.window = [.4 + random() * .5, WINDOW_KIND.hall]; b.colour.set('#4a4a44'); b.front('glass', x - 2.2, x + 2.2, 6.1, 8.1, 8.97); }
+  if (isRealPicture()) stationArcade(b, true);
 }
 
 /** Shinkō Pier's No. 2 red-brick warehouse (1911), a bonded warehouse until 1989: 149 m of soot-dark brick, three
@@ -919,12 +1504,27 @@ function britishEmbassy(b: CityMeshBuilder, random: Random): void {
   b.pattern = WALL_PATTERN.plain;
   for (const [x0, x1] of [[-90, -6], [6, 90]] as const) block(b, 'stone', stone, x0 - .1, x1 + .1, 2.6, 2.9, -.1, .7);
   for (const x of [-6.6, 6]) { block(b, 'stone', stone, x, x + .9, -.3, 4.1, -.2, .8); b.colour.setRGB(2.2, 1.8, 1.2); b.box('lamp', x + .15, x + .75, 4.1, 4.7, .05, .65); }
-  b.colour.set('#2a2c2e'); for (let x = -5.2; x <= 5.2; x += .65) b.box('metal', x - .05, x + .05, .1, 3.2, .25, .35, 'b');
+  // Two leaves of the wrought-iron gate, hung from the stone piers.
+  b.tint('#282c2c');
+  for (const [left, right] of [[-5.72, -.04], [.04, 6.02]]) {
+    for (const y of [.42, .92, 2.76, 3.02]) b.box('metal', left, right, y, y + .09, .22, .38, '');
+    for (let i = 0; i <= 21; i++) {
+      const x = left + .05 + i * (right - left - .1) / 21;
+      const half = i === 0 || i === 21 ? .055 : .026;
+      b.box('metal', x - half, x + half, .4, 3.24, .3 - half, .3 + half);
+    }
+  }
   b.colour.set('#4f6a3e'); b.flat('ground', -88, 88, .8, 54, -.04);
   block(b, 'wall', cream, -34, 34, -.3, 11, 30, 50);
   panes(b, random, -32, 32, 1.2, 10.2, 30, 13, 2, 1.5, 2.6, WINDOW_KIND.home, '#3a3a40');
   hipRoof(b, slate, -35.5, 35.5, 28.6, 51.4, 11, 15.5);
   block(b, 'wall', cream, -8, 8, -.3, 12.6, 26, 32);
+  block(b, 'stone', stone, -6.24, 6.24, -.1, .27, 24.21, 26.2);
+  block(b, 'wall', '#3c3730', -1.27, 1.27, .27, 3.63, 25.76, 26.1);
+  for (const x of [-.61, .61]) {
+    b.window = [.31, WINDOW_KIND.lobby];
+    b.tint('#574c3a').front('glass', x - .47, x + .47, 1.28, 3.26, 25.73);
+  }
   for (const x of [-5.4, -1.8, 1.8, 5.4]) block(b, 'stone', stone, x - .5, x + .5, -.3, 9.4, 24.6, 25.6);
   block(b, 'stone', stone, -7, 7, 9.4, 10.6, 24.4, 26.2);
   for (const x of [-27, 27]) for (const z of [40]) block(b, 'wall', '#8a6e60', x - .9, x + .9, 14, 18.4, z - .9, z + .9);
@@ -977,12 +1577,19 @@ function kokusai(b: CityMeshBuilder, random: Random): void {
   b.window = [.5 + random() * .5, WINDOW_KIND.hall]; b.colour.set('#4a4038'); b.front('glass', 20, 40, .3, 3.1, -.14);
   block(b, 'metal', '#3a3a3e', 18, 42, 3.5, 3.9, -3.2, 0, 'k');
   b.colour.set('#ffe2b6'); b.soffit(19, 41, -3, -.2, 3.49);
+  if (isRealPicture()) kokusaiShops(b);
   block(b, 'wall', '#6c4033', -30, 30, 31, 35, 8, 32);
 }
 
 /** Meiji Seimei Kan (1934) at Babasaki-mon: eight floors of pale granite, five of them behind a giant Corinthian colonnade. */
 function meijiSeimei(b: CityMeshBuilder, random: Random): void {
   const granite = '#c9c1b0', column = '#d6cfbf';
+  if (isRealPicture()) {
+    insuranceOffice(b, random, 'meiji-seimei', lobbyPane);
+    panes(b, random, -33, 33, 27.5, 30.4, 2.04, 16, 1, 1.5, 2);
+    block(b, 'wall', granite, -35.6, 35.6, 31, 31.9, -.2, 40.2, '');
+    return;
+  }
   block(b, 'floodlit', granite, -35, 35, -.5, 31, 2.4, 40);
   block(b, 'stone', granite, -35.4, 35.4, -.5, 6.2, 0, 2.4, 'k');
   for (let i = 0; i < 5; i++) { const x = -28 + i * 14; lobbyPane(b, random() * .4, '#3a3a40', x - 2.2, x + 2.2, .6, 5.2, -.03); }
@@ -998,6 +1605,10 @@ function mitsuiBussan(b: CityMeshBuilder, random: Random): void {
   const dark = '#4a4640';
   block(b, 'wall', '#6a655c', -34, 34, -.5, 7, 0, 46);
   panes(b, random, -32, 32, 1, 6.2, 0, 12, 1, 3.6, 4.6, WINDOW_KIND.lobby);
+  if (isRealPicture()) {
+    mitsuiEntrance(b);
+    if (realCity.signage > 0) plazaDirectory(b);
+  }
   block(b, 'wall', dark, -27, 27, 7, 100, 4, 44);
   for (let x = -26.6; x <= 26.7; x += 3.8) { b.colour.set('#39362f'); b.box('wall', x - .3, x + .3, 7, 100, 3.5, 4, 'bk'); }
   panes(b, random, -26.4, 26.4, 8, 99, 4, 14, 23, 2.3, 2.6);
@@ -1057,7 +1668,7 @@ function palaceHotel(b: CityMeshBuilder, random: Random): void {
 /**
  * A tall wooden ryokan of the Haya-kawa gorge, as Tōnosawa's stand on the road: storey on storey of dark timber,
  * every floor a railed veranda (縁側) behind shoji lit from within, under shallow eaves of tile or sheet metal, a
- * karahafu porch at the street door. Fukuzumirō (1887, three storeys), Kansuirō (1919 and 1924, four) and Ichinoyu's
+ * karahafu porch at the street door. Fukuzumirō (1887, three storeys) and Ichinoyu's
  * main building (Meiji, with 1917 and 1922 additions, four).
  */
 function woodenRyokan(b: CityMeshBuilder, random: Random, storeys: number, width: number, roof: string, porch: boolean): void {
@@ -1187,7 +1798,8 @@ function sakuragichoStation(b: CityMeshBuilder, random: Random): void {
   quad(b, 'roof', [[-10.7, 10.2, 1.4], [0, 15.3, 1.4], [0, 15.3, 18.6], [-10.7, 10.2, 18.6]], [-1, 2, 0]);
   quad(b, 'roof', [[10.7, 10.2, 1.4], [0, 15.3, 1.4], [0, 15.3, 18.6], [10.7, 10.2, 18.6]], [1, 2, 0]);
   // The clock in the gable, lit at night, over three tall windows of many panes.
-  b.colour.setRGB(2.1, 2, 1.7); b.front('lamp', -1.1, 1.1, 11.3, 13.5, 1.96);
+  if (isRealPicture()) stationDial(b, 12.4, 1.83, '#594741', '#21192a');
+  else { b.colour.setRGB(2.1, 2, 1.7); b.front('lamp', -1.1, 1.1, 11.3, 13.5, 1.96); }
   for (const x of [-5.2, 0, 5.2]) { b.window = [.5 + random() * .4, WINDOW_KIND.hall]; b.colour.set('#4a4a44'); b.front('glass', x - 1.7, x + 1.7, 4.8, 9.8, 1.97); }
   // The canopy over the entrance, lit from beneath, and the lit concourse under it.
   block(b, 'wall', '#bdb4a2', -11, 11, 3.7, 4.2, -2.8, 2, 'k');
@@ -1205,6 +1817,7 @@ function sakuragichoStation(b: CityMeshBuilder, random: Random): void {
     b.box('metal', x - .1, x + .1, 7.4, 12.6, 22.8, 23, 'b'); b.box('metal', x - .1, x + .1, 7.4, 12.6, 33, 33.2, 'b');
     b.box('metal', x - .1, x + .1, 12.4, 12.6, 22.8, 33.2, 'b');
   }
+  if (isRealPicture()) sakuragichoHall(b);
 }
 
 /** The Yokohama Specie Bank's head office (1904), from 1967 the Kanagawa Prefectural Museum with the dome lost in 1923
@@ -1253,16 +1866,84 @@ function daiichiYokohama(b: CityMeshBuilder, random: Random): void {
   for (let k = 0; k < 9; k++) { const a = -Math.PI / 2 + k * Math.PI / 8; b.colour.set(column); b.cylinder('floodlit', 8 + Math.cos(a) * 8.3, -.4, 11 + Math.sin(a) * 8.3, .45, 13.9, 10); }
 }
 
+/** Nanto Bank on Sanjō (1926). The street face survived the 1953 extension.
+ * Four round columns stand in front of three recessed bays. The five windows
+ * above them have their own projecting stone hoods. See the Nara library plate. */
+function nantoBank(b: CityMeshBuilder, random: Random): void {
+  const granite = '#c5b9a5', pale = '#e0d5bd', shade = '#8f8271', bronze = '#57483e';
+  const brick = '#a36042', glass = '#313b41';
+  b.pattern = WALL_PATTERN.brick;
+  block(b, 'wall', brick, -11.8, 11.8, -.35, 13.4, 2.6, 21.3);
+  block(b, 'wall', '#87533e', -8.7, 8.7, 13.4, 16.5, 12.6, 21.3);
+  b.pattern = WALL_PATTERN.plain;
+  block(b, 'stone', shade, -11.9, 11.9, -.38, .84, 2.42, 21.4);
+  block(b, 'stone', granite, -6.8, 6.8, .84, 8.9, 2.4, 2.65);
+  for (const side of [-1, 1] as const) {
+    sidePanes(b, random, side * 11.8, side, 3, 21, 1, 13, 6, 3, 1.55, 2.55);
+    const x = 8.85 * side;
+    block(b, 'stone', granite, x - 1.32, x + 1.32, 1.14, 8.2, 2.39, 2.65);
+    panes(b, random, x - 1.2, x + 1.2, 1.18, 8.09, 2.38, 1, 2, 2.14, 2.9, WINDOW_KIND.office, glass);
+    for (const dx of [-1, 1]) block(b, 'stone', pale, x + dx - .06, x + dx + .06, 4.3, 5.12, 2.25, 2.4);
+  }
+  // Recessed bronze doors and fanlights, flanked by the banking hall.
+  for (let i = 0; i < 3; i++) block(b, 'stone', granite, -6.5, 6.5, 0, .2 * (i + 1), .11 + .28 * i, 2.7);
+  for (const x of [-3.8, 0, 3.8]) {
+    lobbyPane(b, random(), glass, x - 1.43, x + 1.43, .63, 7.94, 2.34);
+    block(b, 'metal', bronze, x - .065, x + .065, .64, 7.95, 2.22, 2.36);
+    for (const y of [3.62, 5.14, 6.53]) block(b, 'metal', bronze, x - 1.43, x + 1.43, y, y + .1, 2.22, 2.36);
+  }
+  block(b, 'stone', pale, -1.68, 1.68, 3.72, 4.04, 1.8, 2.5);
+  for (const x of [-5.7, -1.9, 1.9, 5.7]) {
+    block(b, 'stone', granite, x - .78, x + .78, .6, 1.55, .56, 2.16);
+    revolve(b, 'stone', pale, [[.72, 1.55], [.72, 1.71], [.54, 1.87], [.46, 7.78], [.62, 8.02]], 16, x, 1.35);
+    block(b, 'stone', granite, x - .74, x + .74, 7.96, 8.41, .76, 1.96);
+    // Paired Ionic scrolls read as concentric curls in silhouette at road speed.
+    for (const side of [-1, 1]) {
+      const cx = x + side * .57;
+      for (let j = 0; j < 12; j++) {
+        const point = (angle: number, r: number): Vec3 => [cx + Math.cos(angle) * r, 8.08 + Math.sin(angle) * r, .72];
+        const a = j * Math.PI / 6, c = (j + 1) * Math.PI / 6;
+        b.colour.set(pale);
+        quad(b, 'stone', [point(a, .26), point(c, .26), point(c, .12), point(a, .12)], [0, 0, -1]);
+      }
+    }
+  }
+  block(b, 'stone', granite, -12, 12, 8.4, 9.05, 2.12, 21.4);
+  block(b, 'stone', pale, -6.96, 6.96, 8.4, 9.3, .38, 2.66);
+  block(b, 'stone', pale, -12.2, 12.2, 9.04, 9.31, 1.93, 21.55);
+  for (const x of [-8.85, -4.05, 0, 4.05, 8.85]) {
+    block(b, 'stone', granite, x - 1.35, x + 1.35, 9.31, 12.58, 2.35, 2.6);
+    panes(b, random, x - 1.14, x + 1.14, 9.31, 12.4, 2.34, 1, 1, 2.21, 3, WINDOW_KIND.office, glass);
+    block(b, 'metal', bronze, x - .055, x + .055, 9.32, 12.4, 2.21, 2.33);
+    block(b, 'stone', pale, x - 1.56, x + 1.56, 12.42, 12.65, 2.03, 2.68);
+  }
+  block(b, 'stone', granite, -12, 12, 13.15, 14.06, 2.29, 21.5);
+  block(b, 'stone', pale, -12.28, 12.28, 14.06, 14.43, 1.82, 21.65);
+  block(b, 'metal', shade, -8.82, 8.82, 16.5, 16.72, 12.42, 21.48);
+}
+
 const BUILDERS: Readonly<Record<PeriodLandmarkKind, (b: CityMeshBuilder, random: Random) => void>> = {
   diet, budokan, 'kudan-kaikan': kudanKaikan, 'national-theatre': nationalTheatre, justice, police,
   daiichi, kaijo, 'palace-side': palaceSide, jack, queen, king, pagoda, fujiya, 'new-grand': newGrand,
   zenrinmon, 'nikko-station': nikkoStation,
   'pagoda-toji': b => timberPagoda(b, 55), 'pagoda-yasaka': b => timberPagoda(b, 46),
-  'pagoda-kofukuji': b => timberPagoda(b, 50), 'tsuruga-keep': tsurugaKeep, sazaedo,
-  'kyoto-tower': kyotoTower, 'yasaka-gate': yasakaGate, nandaimon, daibutsuden, 'nara-station': naraStation,
-  'honganji-goeido': (b, random) => honganjiHall(b, random, 76, 58, 38), 'honganji-amidado': (b, random) => honganjiHall(b, random, 52, 47, 29),
+  'pagoda-kofukuji': b => isRealPicture() ? kofukuji(b) : timberPagoda(b, 50), 'tsuruga-keep': tsurugaKeep, sazaedo,
+  'kyoto-tower': kyotoTower, 'yasaka-gate': yasakaGate, nandaimon, daibutsuden, 'nara-station': naraStation, 'nanto-bank': nantoBank,
+  'zeitaku-mame': zeitakuMame,
+  'heijo-inn': (b, random) => hillsideInn(b, random, false), 'mikasa-inn': (b, random) => hillsideInn(b, random, true),
+  'honganji-goeido': (b, random) => honganjiHall(b, random, 76, 58, 38, true), 'honganji-amidado': (b, random) => honganjiHall(b, random, 52, 47, 29, true),
+  'higashi-goeido-gate': higashiGoeidoGate,
+  'nishi-goei-gate': b => nishiGate(b), 'nishi-amida-gate': b => nishiGate(b, true),
   'nishi-goeido': (b, random) => honganjiHall(b, random, 62, 48, 29), minamiza, 'minamiza-summer': (b, random) => minamiza(b, random, false),
   'keage-power': keagePower, 'kyoto-museum': kyotoMuseum,
+  daimaru, takashimaya, 'kawaramachi-hankyu': kawaramachiHankyu, 'toka-saikan': tokaSaikan,
+  'kamo-inn': b => kamoInn(b, false), 'kamo-inn-summer': b => kamoInn(b, true), 'kamo-cafe': b => kamoCafe(b),
+  kikusui: b => kikusui(b), 'kikusui-summer': b => kikusui(b, true),
+  ichiriki: b => ichiriki(b), 'modern-art-museum': modernArtMuseum, 'prefectural-library': prefecturalLibrary, 'kyoto-kaikan': kyotoKaikan,
+  'miyako-hotel': miyakoHotel, shirokiya, mitsutaya,
+  'koriyama-bank': koriyamaBank, 'takiya-office': takiyaOffice,
+  'fukushima-museum': fukushimaMuseum,
+  'nara-museum': naraMuseumHall, 'nara-bronze-hall': naraBronzeHall, 'nara-new-hall': naraNewHall, 'nara-prefecture': naraPrefecture,
   'kyoto-station-1952': kyotoStation1952, otenmon, 'kasuga-torii': kasugaTorii,
   'pagoda-yakushiji': b => timberPagoda(b, 34), 'pagoda-yakushiji-west': b => timberPagoda(b, 34, '#b8402e'),
   'dreamland-castle': dreamlandCastle, 'ikoma-towers': ikomaTowers,
@@ -1270,11 +1951,18 @@ const BUILDERS: Readonly<Record<PeriodLandmarkKind, (b: CityMeshBuilder, random:
   'tobu-nikko-station': tobuNikkoStation, 'nikko-city-hall': nikkoCityHall,
   'grand-palace': grandPalace, 'kudan-lighthouse': kudanLighthouse, 'british-embassy': britishEmbassy, 'supreme-court': supremeCourt,
   'clock-tower': clockTower, kokusai, 'meiji-seimei': meijiSeimei, 'mitsui-bussan': mitsuiBussan, yusen, 'taro-sugi': taroSugi,
-  'palace-hotel': palaceHotel,
-  fukuzumiro: (b, random) => woodenRyokan(b, random, 3, 22, '#4a4e52', true), kansuiro: (b, random) => woodenRyokan(b, random, 4, 26, '#3e4448', true),
+  'palace-hotel': palaceHotel, 'fm-center': fmCenter, 'otemachi-weather': otemachiWeather,
+  'tokyo-kaikan': tokyoKaikan,
+  fukuzumiro: (b, random) => woodenRyokan(b, random, 3, 22, '#4a4e52', true), kansuiro, 'kansuiro-annex': kansuiroAnnex,
   ichinoyu: (b, random) => woodenRyokan(b, random, 4, 20, '#5a4a40', false), 'silk-center': silkCenter, osanbashi, 'bund-hotel': bundHotel,
-  'tamozawa-gate': tamozawaGate, 'sakuragicho-station': sakuragichoStation, 'specie-bank': specieBank,
+  'tamozawa-gate': tamozawaGate, 'nikko-garden': nikkoGarden, 'sakuragicho-station': sakuragichoStation, 'specie-bank': specieBank,
   'silk-conditioning': silkConditioning, 'daiichi-yokohama': daiichiYokohama,
+  'kenmin-hall': kenminHall,
+  'yokohama-trade': yokohamaTrade, 'doll-museum': dollMuseum,
+  'foreign-ministry': foreignMinistry, 'foreign-ministry-court': foreignMinistryCourt, 'finance-ministry': financeMinistry,
+  'parliamentary-museum': parliamentaryMuseum,
+  sanjunoto, 'uneme-shrine': unemeShrine, jikkokudai, 'jikkokudai-yard': jikkokudaiYard,
+  'kyoto-post-office': centralPostOffice, 'kumano-shrine': kumanoShrine, 'star-hotel': starHotel, tenkai, kikusuiro,
 };
 export function isBuildingLandmark(kind: string): kind is PeriodLandmarkKind { return kind in BUILDERS; }
 /** Build a landmark in the current frame (the reserved footprint's front-centre, facing the road). */
@@ -1283,4 +1971,34 @@ export function buildLandmark(b: CityMeshBuilder, kind: PeriodLandmarkKind, rand
   BUILDERS[kind](b, random);
   if (gableToRoad && kind === 'red-brick') redBrickWestEnd(b);
   halls = false;
+}
+
+/** The two inns above Nara, before their later remodelling. Approximate the
+ * roof groups on the GSI aerial with concrete wings, inset guest rooms and
+ * a low entrance hall. A retaining plinth meets the sloping ground. */
+function hillsideInn(b: CityMeshBuilder, random: Random, mikasa: boolean): void {
+  const half = mikasa ? 23 : 19, depth = mikasa ? 24 : 18, floors = mikasa ? 3 : 4;
+  const plaster = mikasa ? '#e0d6b9' : '#d1cbc2', tile = mikasa ? '#464f59' : '#545859';
+  const terrace = INN_TERRACE, top = terrace + floors * 3.1;
+  block(b, 'stone', '#716f65', -half, half, -4.5, terrace, 0, depth);
+  const left = 1 - half, right = half - 1, front = mikasa ? 10 : 7;
+  block(b, 'wall', plaster, left, right, terrace, top, front, depth - 1);
+  panes(b, random, left, right, terrace, top, front, mikasa ? 12 : 10, floors, 2.78, 1.92, WINDOW_KIND.home);
+  for (const sign of [-1, 1] as const) {
+    sidePanes(b, random, sign * right, sign, front, depth - 1, terrace, top, 3, floors, 1.5, 1.6);
+  }
+  for (let i = 1; i <= floors; i++) {
+    const y = terrace + i * 3.1;
+    block(b, 'stone', '#b8aea0', left, right, y - .27, y, front - .9, front);
+  }
+  if (mikasa) hipRoof(b, tile, -half, half, front - 1, depth, top, top + 1.9);
+  else {
+    block(b, 'roof', tile, -half, half, top, top + .45, front - 1, depth);
+    block(b, 'wall', plaster, left + 1, left + 7, top + .45, top + 3, front + 2, depth - 2);
+  }
+  // The inn's lower wing projects toward the entrance and turns the corner.
+  const x0 = mikasa ? left + 1 : -2, x1 = mikasa ? 4 : right - 1;
+  block(b, 'wall', plaster, x0, x1, terrace, terrace + 3.8, 2, front);
+  innEntrance(b, mikasa, random(), x0, x1);
+  hipRoof(b, tile, x0 - 1, x1 + 1, .5, front, terrace + 3.8, terrace + 5);
 }
