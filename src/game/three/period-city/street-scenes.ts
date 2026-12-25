@@ -410,7 +410,7 @@ const NARA: StreetScene = {
     { p: 4220, side: 1, kind: 'mikasa-inn', clearance: 45, length: 46, depth: 24 },
     // The rest house at Jikkoku-dai inside the bend, and its car park.
     { p: 5295, side: 1, kind: 'jikkokudai', clearance: 5.5, length: 22, depth: 27 },
-    { p: 5327, side: 1, kind: 'jikkokudai-yard', clearance: .6, length: 22, depth: 19, approach: 16 },
+    { p: 5327, side: 1, kind: 'jikkokudai-yard', clearance: .6, length: 22, depth: 19, approach: 13.6 },
   ],
   // Fallen maple leaves under the maples (`trees`: sectors 1-11, Sarusawa-ike to the summit).
   // 1986: Sanjō-dōri crossed the JNR Kansai Main Line and Sakurai Line at grade beside the station (until 2008).

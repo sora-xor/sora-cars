@@ -244,3 +244,23 @@ test("Yokohama's streets keep their blocks round the Star Hotel and the Doll Mus
     for (const lot of fresh) assert.ok(lot.row === 1 && gone.some(g => g.seed === lot.seed && lot.width < g.width) && !near(lot, 0), lot.id);
   }
 });
+
+test('moving the New Grand and the Marine Tower to their mapped places moves no other plot', () => {
+  for (const [revision, widths] of [[undefined, undefined], [SHINKO_1986, true]] as const) {
+    const run = arcadeDriveCourse(1, revision, widths), scene = arcadePeriodScenery(1, revision, widths), poses: PeriodCityPose[] = [];
+    for (let p = 0, x = 0, z = 0; p <= run.finish; p += 2) {
+      const heading = courseHeading(run, p);
+      poses.push({ p, x, z, y: 0, heading, width: 6 });
+      x += Math.sin(heading) * 2; z += Math.cos(heading) * 2;
+    }
+    const course = { length: run.finish, circuit: false, poses };
+    const lay = (landmarks: readonly PeriodLandmark[]) => createPeriodCityLayout(course, { ...scene, landmarks, groundHeightAt: () => 0, real: true }).lots;
+    const moved = scene.landmarks.filter(l => l.laidOutAt !== undefined), before = scene.landmarks.filter(l => !l.replaces).map(({ laidOutAt, ...l }) => ({ ...l, p: laidOutAt ?? l.p }));
+    assert.deepEqual(moved.map(l => l.kind).sort(), ['marine-tower', 'new-grand']);
+    const from = Math.min(...moved.map(l => l.p - l.length)) - 40, to = scene.landmarks.find(l => l.kind === 'doll-museum')!.p + 60;
+    const elsewhere = (lots: readonly PeriodLot[]) => lots.filter(l => l.side > 0 || l.p < from || l.p > to).map(l => `${l.id} ${l.width} ${l.typology}`);
+    assert.deepEqual(elsewhere(lay(scene.landmarks)), elsewhere(lay(before)));
+    const grounds = moved.map(l => landmarkFootprint(course, l));
+    for (const { id, footprint: f } of lay(scene.landmarks)) assert.ok(!grounds.some(g => inside(g, f.x, f.z)), `${id} stands on a hotel or the tower`);
+  }
+});

@@ -205,6 +205,9 @@ export interface PeriodLandmark {
   readonly gableToRoad?: boolean;
   /** The street is laid out as if the site were empty, then loses the lots the site covers: no other lot moves. */
   readonly replaces?: true;
+  /** Where the site stood when the street was laid out, for one moved since. The street is still laid out round that
+   * ground, then the site takes its own as with `replaces`: no other lot moves. */
+  readonly laidOutAt?: number;
 }
 /** Route furniture placed by hand: footbridges (歩道橋) and blue guide signs (`guide` atlas index), by progress. */
 export interface PeriodStreetPlan {
@@ -618,10 +621,10 @@ export const ARCADE_1986_LANDMARKS: readonly (readonly PeriodLandmark[])[] = [[
   { p: 2390, side: -1, kind: 'kenmin-hall', clearance: 4.5, length: 124, depth: 74 },
   // Hikawa Maru lies alongside Yamashita Park's sea wall, beyond its lawns.
   { p: 2689, side: 1, kind: 'liner', clearance: 65, length: 150, depth: 24 },
-  { p: 2668, side: -1, kind: 'new-grand', clearance: 8, length: 62, depth: 24 },
+  { p: 2668, laidOutAt: 2705, side: -1, kind: 'new-grand', clearance: 8, length: 62, depth: 24 },
   // Opened in 1984 between the New Grand and the Marine Tower (closed 2020). All three stand where the map has them.
   { p: 2722, side: -1, kind: 'star-hotel', clearance: 6, length: 25, depth: 36, replaces: true },
-  { p: 2815, side: -1, kind: 'marine-tower', clearance: 30, length: 24, depth: 24 },
+  { p: 2815, laidOutAt: 2843, side: -1, kind: 'marine-tower', clearance: 30, length: 24, depth: 24 },
   // Opened on 1 June 1986, at the corner before Yamashita-bashi.
   { p: 2956, side: -1, kind: 'doll-museum', clearance: 3.4, length: 40, depth: 76, replaces: true },
   { p: 3175, side: -1, kind: 'bund-hotel', clearance: 6, length: 44, depth: 24 },
@@ -747,8 +750,8 @@ export function arcadePeriodScenery(style: number, revision?: ArcadeRoadRevision
     ({ ...item, from: shinkoStation(item.from), to: shinkoStation(item.to) });
   return {
     districtAt, bankAt, crossings: crossings.map(movePoint),
-    landmarks: landmarks.map(item => item.kind === 'red-brick'
-      ? { ...movePoint(item), gableToRoad: true, clearance: 17 } : movePoint(item)),
+    landmarks: landmarks.map(item => item.kind === 'red-brick' ? { ...movePoint(item), gableToRoad: true, clearance: 17 }
+      : item.laidOutAt !== undefined ? { ...movePoint(item), laidOutAt: shinkoStation(item.laidOutAt) } : movePoint(item)),
     street: { ...street, buildings: street.buildings?.map(moveRange), footbridges: street.footbridges.map(shinkoStation), guides: street.guides.map(movePoint),
       // The first cargo warehouse on the mainland approach, facing the driver coming off Shinkō Bridge.
       namedWarehouse: { p: 1462, side: -1 as const },
@@ -1282,7 +1285,7 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
   const stats = { attempts: 0, placed: 0, road: 0, occupied: 0, grade: 0 };
   const namedWarehouse = options.street?.namedWarehouse;
   const reservedSites: PeriodFootprint[] = [];
-  const replacing: { site: PeriodLandmark; footprint: PeriodFootprint }[] = [];
+  const replacing: { site: PeriodLandmark; footprint: PeriodFootprint }[] = [], vacated: PeriodFootprint[] = [];
   let carvingShop: PeriodFootprint | undefined;
   let forestVerge: (x: number, z: number) => boolean = () => false;
   // Round 27, the real picture: the frontage lots inside a planned block's stretch give way to it (their draws and the
@@ -1399,7 +1402,11 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
     const f = landmarkFootprint(course, (landmark.approach && !landmark.approachOffset) || landmark.kind === 'british-embassy'
       ? { ...landmark, clearance: 0, depth: landmark.clearance + landmark.depth } : landmark);
     reservedSites.push(f);
-    if (landmark.replaces) replacing.push({ site: landmark, footprint: f });
+    if (landmark.laidOutAt !== undefined) {
+      const old = landmarkFootprint(course, { ...landmark, p: landmark.laidOutAt });
+      vacated.push(old); occupied.add(old, boxOf(old));
+    }
+    if (landmark.replaces || landmark.laidOutAt !== undefined) replacing.push({ site: landmark, footprint: f });
     else occupied.add(f, boxOf(f));
   }
   // A rock shed roofs the road and its verges, a viaduct's columns stand in a strip beside it, and a railway girder
@@ -1649,6 +1656,7 @@ export function createPeriodCityLayout(course: PeriodCityCourse, options: Period
     }
   }
   if (carvingShop) occupied.add(carvingShop, boxOf(carvingShop));
+  for (const old of vacated) occupied.remove(old, boxOf(old));
   for (const { site, footprint } of replacing) {
     const covered = lots.filter(({ footprint: f }) => overlaps(f, footprint, .3, Math.cos(f.yaw), Math.sin(f.yaw)));
     for (const lot of covered) { lots.splice(lots.indexOf(lot), 1); occupied.remove(lot.footprint, boxOf(lot.footprint)); stats.placed--; }

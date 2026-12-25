@@ -86,6 +86,7 @@ Sources for this section: [S1] https://kanagawashimbun-archives.jp/kanaloco/phot
   photograph shows lettering on the tower; its date is unknown and it is left out.
 - **New Grand and Marine Tower** moved on 2026-12-25 to their mapped places, 2,668 m (from 2,705) and 2,815 m (from 2,843),
   after OpenStreetMap's [hotel](https://www.openstreetmap.org/relation/2295631) and [tower](https://www.openstreetmap.org/way/319050351).
+  The street is still laid out round their old places (`laidOutAt` in `layout.ts`), so the plots and working yards beyond stay put.
 - **Doll Museum 横浜人形の家** (坂倉建築研究所), added 2026-12-24 (`doll-museum.ts`) at 2,956 m on the right, 29 m from the
   centreline. It [opened on 1 June 1986](https://es.city.yokohama.lg.jp/business/kyoso/public-facility/kaku-katsuyou/bunka/shitei2.files/0015_20190313.pdf),
   two months before this course's night. The city describes [pale pink walls and gabled
